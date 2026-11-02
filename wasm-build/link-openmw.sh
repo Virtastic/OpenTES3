@@ -133,6 +133,9 @@ else
   done
 fi
 cp "$ROOT/openmw/files/data/mp.omwscripts" "$ROOT/fsroot/resources/vfs/mp.omwscripts"
+# OT3-214: the mesh hand-fix list, read by the engine from the VFS at meshfixes/meshfixes.yaml.
+mkdir -p "$ROOT/fsroot/resources/vfs/meshfixes"
+cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vfs/meshfixes/meshfixes.yaml"
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native

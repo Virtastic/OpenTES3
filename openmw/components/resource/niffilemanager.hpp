@@ -2,7 +2,9 @@
 #define OPENMW_COMPONENTS_RESOURCE_NIFFILEMANAGER_H
 
 #include <atomic>
+#include <mutex>
 
+#include <components/nif/meshfixes.hpp>
 #include <components/nif/niffile.hpp>
 
 #include "resourcemanager.hpp"
@@ -38,8 +40,15 @@ namespace Resource
         static void setMeshCleanup(bool enabled) { sMeshCleanup = enabled; }
         static bool getMeshCleanup() { return sMeshCleanup; }
 
+        /// OT3-214: the hand-fix list, applied (before the cleanup pass, same switch) to the meshes it
+        /// names. Read once from the VFS on first use; missing = empty.
+        static constexpr const char* sMeshFixesPath = "meshfixes/meshfixes.yaml";
+        const Nif::MeshFixList& getMeshFixes();
+
     private:
         static std::atomic_bool sMeshCleanup;
+        std::once_flag mMeshFixesOnce;
+        Nif::MeshFixList mMeshFixes;
     };
 
 }

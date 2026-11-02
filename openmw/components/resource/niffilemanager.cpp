@@ -1,6 +1,7 @@
 #include "niffilemanager.hpp"
 
 #include <iostream>
+#include <iterator>
 
 #include <osg/Object>
 
@@ -58,6 +59,18 @@ namespace Resource
         OPENMW_NIF_STAT_END(Resource::NifStage::Parse, nifStatBegin);
         if (sMeshCleanup)
         {
+            if (const auto* fixes = getMeshFixes().find(name.value()))
+            {
+                const Nif::MeshFixStats fixed = Nif::applyMeshFixes(*file, *fixes);
+                if (fixed.mSkipped != 0 || (fixed.mHashMismatch && fixed.mApplied == 0))
+                    Log(Debug::Warning) << "Mesh fixes " << name.value() << ": " << fixed.mApplied << " applied, "
+                                        << fixed.mSkipped << " did not match"
+                                        << (fixed.mHashMismatch
+                                                   ? ", hash differs (file is " + Nif::hashToHex(file->mHash) + ")"
+                                                   : std::string());
+                else
+                    Log(Debug::Verbose) << "Mesh fixes " << name.value() << ": " << fixed.mApplied << " applied";
+            }
             const Nif::CleanupStats stats = Nif::cleanupFile(*file);
             if (stats.total() != 0)
                 Log(Debug::Verbose) << "Mesh cleanup " << name.value() << ": " << stats.mDegenerateTriangles
@@ -68,6 +81,28 @@ namespace Resource
         obj = new NifFileHolder(file);
         mCache->addEntryToObjectCache(name.value(), obj);
         return file;
+    }
+
+    const Nif::MeshFixList& NifFileManager::getMeshFixes()
+    {
+        std::call_once(mMeshFixesOnce, [this] {
+            const VFS::Path::NormalizedView path(sMeshFixesPath);
+            if (!mVFS->exists(path))
+                return;
+            try
+            {
+                Files::IStreamPtr stream = mVFS->get(path);
+                const std::string text((std::istreambuf_iterator<char>(*stream)), std::istreambuf_iterator<char>());
+                mMeshFixes = Nif::MeshFixList::parse(text);
+                Log(Debug::Info) << "Mesh fix list: " << mMeshFixes.size() << " meshes";
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Mesh fix list " << sMeshFixesPath << " ignored: " << e.what();
+                mMeshFixes = Nif::MeshFixList();
+            }
+        });
+        return mMeshFixes;
     }
 
     void NifFileManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const

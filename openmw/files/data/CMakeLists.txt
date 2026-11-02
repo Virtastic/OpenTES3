@@ -302,6 +302,7 @@ set(BUILTIN_DATA_FILES
     mygui/openmw_jail_screen.layout
     mygui/OpenMWResourcePlugin.xml
     mygui/skins.xml
+    meshfixes/meshfixes.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

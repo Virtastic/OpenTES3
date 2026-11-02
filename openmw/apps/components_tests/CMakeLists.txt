@@ -96,6 +96,7 @@ file(GLOB UNITTEST_SRC_FILES
 
     nif/node.hpp
     nif/testcleanup.cpp
+    nif/testmeshfixes.cpp
     nif/testphysics.cpp
 )
 
@@ -108,6 +109,10 @@ target_link_libraries(components-tests
     GMock::GMock
     components
 )
+
+# OT3-214: the shipped mesh fix list is checked to parse.
+target_compile_definitions(components-tests PRIVATE
+    OPENMW_MESHFIXES_YAML="${CMAKE_SOURCE_DIR}/files/data/meshfixes/meshfixes.yaml")
 
 if (WIN32)
     target_sources(components-tests PRIVATE ${CMAKE_SOURCE_DIR}/files/windows/other-apps.manifest)
