@@ -84,8 +84,30 @@ esac
 echo "==> shipping $TAG to $TEST_HOST"
 docker save "$TAG" | $SSH "$TEST_HOST" 'docker load'
 
-echo "==> (re)starting $NAME"
-$SSH "$TEST_HOST" "
+# --- candidate on a side port (OT3-117) ---------------------------------------------------
+# The new image runs NEXT TO the live one first, under $NAME-next, and has to pass the same
+# gates (front page, /healthz, the WS handshake) before it is allowed anywhere near the live
+# name and port. A broken image is removed here and the live container is never touched.
+#
+# engine: published on SIDE_PORT (default 18080) instead of $PORT; its Caddy proxies /ws, /w
+#         and /auth to the LIVE gateway, which is what it will do after the swap too.
+# server: no published port (as live). It must NOT share the live data dir: two gateways on
+#         the same SQLite stores at once is how you corrupt them. It gets a scratch copy of
+#         the small state (config.toml, s3.env, peer-password, stores) with gamedata bind-mounted
+#         read-only on top, and the copy is thrown away after the gate.
+CAND="${NAME}-next"
+SIDE_PORT="${SIDE_PORT:-18080}"
+CAND_DATA=/opt/openmw-mp-test/candidate-data
+case "$WHAT" in
+  engine) CAND_ARGS="-p ${SIDE_PORT}:8080 ${RUN_ARGS/-p ${PORT}:8080/}" ;;
+  server) CAND_ARGS="-v ${CAND_DATA}:/data -v /opt/openmw-mp-test/data/gamedata:/data/gamedata:ro \
+            --env-file /opt/openmw-mp-test/data/s3.env" ;;
+esac
+
+# start_container NAME IMAGE ARGS: graceful stop of whatever runs under NAME, then run IMAGE.
+start_container() {
+  local name="$1" image="$2" args="$3"
+  $SSH "$TEST_HOST" "
   set -e
   sudo mkdir -p /opt/openmw-mp-test/data /opt/morrowind-test/data 2>/dev/null || true
   docker network create $NETWORK >/dev/null 2>&1 || true
@@ -103,8 +125,8 @@ $SSH "$TEST_HOST" "
   # 45s matches docker-compose stop_grace_period (worlds 20 s + gateway close, OT3-128) and is
   # still short enough that a wedged process does not stall a deploy;
   # docker escalates to SIGKILL by itself after it.
-  docker stop --time 45 $NAME >/dev/null 2>&1 || true
-  docker rm -f $NAME >/dev/null 2>&1 || true
+  docker stop --time 45 $name >/dev/null 2>&1 || true
+  docker rm -f $name >/dev/null 2>&1 || true
   # Run as whoever owns the staged data dir. config.toml and s3.env are mode 600, so a
   # container whose user does not match cannot read them and dies at loadConfig(). The
   # image's own user is NOT a safe assumption: the legacy alpine image ran as uid 1000 and
@@ -112,8 +134,90 @@ $SSH "$TEST_HOST" "
   # it means restaging the data under a different owner cannot silently break the deploy.
   USER_FLAG=''
   if [ '$WHAT' = 'server' ]; then USER_FLAG=\"--user \$(stat -c '%u:%g' /opt/openmw-mp-test/data)\"; fi
-  docker run -d --name $NAME --restart unless-stopped --network $NETWORK \$USER_FLAG $RUN_ARGS $TAG >/dev/null
+  docker run -d --name $name --restart unless-stopped --network $NETWORK \$USER_FLAG $args $image >/dev/null
 "
+}
+
+# probe NAME PORT PATH -> HTTP status. A published port is probed from the host; an
+# unpublished container from inside the network.
+probe() {
+  local name="$1" port="$2" path="$3"
+  if [ -n "$port" ]; then
+    $SSH "$TEST_HOST" "curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://localhost:${port}${path}" || echo 000
+  else
+    $SSH "$TEST_HOST" "docker run --rm --network $NETWORK curlimages/curl:latest -s -o /dev/null -w '%{http_code}' --max-time 10 http://${name}:8080${path}" || echo 000
+  fi
+}
+
+# wait_healthy NAME PORT: up to 60 s for HEALTH_PATH to answer 200.
+wait_healthy() {
+  local code
+  for _ in $(seq 1 30); do
+    code=$(probe "$1" "$2" "$HEALTH_PATH")
+    [ "$code" = "200" ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# gate_candidate: front page / healthz / WS handshake against $CAND. An empty /worlds is a
+# valid state (all worlds are player-created), exactly as smoke-test.sh treats it.
+gate_candidate() {
+  local port=""; [ "$WHAT" = engine ] && port="$SIDE_PORT"
+  local failed=0 c wid ws worlds
+  if ! wait_healthy "$CAND" "$port"; then
+    echo "    FAIL $HEALTH_PATH never answered 200"; return 1
+  fi
+  echo "    ok   $HEALTH_PATH 200"
+  if [ "$WHAT" = engine ]; then
+    c=$(probe "$CAND" "$port" "/index.html")
+    [ "$c" = 200 ] && echo "    ok   /index.html 200" || { echo "    FAIL /index.html $c"; failed=1; }
+  fi
+  local base
+  if [ -n "$port" ]; then base="curl"; url="http://localhost:${port}"
+  else base="docker run --rm --network $NETWORK curlimages/curl:latest"; url="http://${CAND}:8080"; fi
+  worlds=$($SSH "$TEST_HOST" "$base -s --max-time 10 $url/worlds" || true)
+  wid=$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$worlds" | head -1)
+  if [ -n "$wid" ]; then
+    ws=000
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      ws=$($SSH "$TEST_HOST" "$base -s -o /dev/null -w '%{http_code}' --max-time 10 --http1.1 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' $url/w/$wid" || echo 000)
+      [ "$ws" = 101 ] && break
+      sleep 3
+    done
+    [ "$ws" = 101 ] && echo "    ok   /w/$wid upgrades (101)" || { echo "    FAIL /w/$wid got $ws"; failed=1; }
+  elif tr -d ' ' <<<"$worlds" | grep -q '"worlds":\[\]'; then
+    echo "    ok   /worlds empty (worlds are made on demand) - WS handshake not exercised"
+  else
+    echo "    FAIL /worlds did not answer a directory: ${worlds:0:120}"; failed=1
+  fi
+  return "$failed"
+}
+
+drop_candidate() {
+  $SSH "$TEST_HOST" "docker stop --time 10 $CAND >/dev/null 2>&1; docker rm -f $CAND >/dev/null 2>&1; \
+    [ '$WHAT' = server ] && sudo rm -rf $CAND_DATA; true" || true
+}
+
+echo "==> candidate $CAND"
+if [ "$WHAT" = server ]; then
+  # Copy the small state, not the game: gamedata is mounted read-only over it.
+  $SSH "$TEST_HOST" "sudo rm -rf $CAND_DATA && sudo rsync -a --exclude=/gamedata --exclude=/locker-blobs \
+    /opt/openmw-mp-test/data/ $CAND_DATA/"
+fi
+start_container "$CAND" "$TAG" "$CAND_ARGS"
+if ! gate_candidate; then
+  echo "FAILED: candidate $TAG did not pass the pre-swap gates; the live $NAME was not touched."
+  $SSH "$TEST_HOST" "docker logs --tail 40 $CAND" || true
+  drop_candidate
+  exit 1
+fi
+drop_candidate
+
+echo "==> swapping $NAME to $TAG"
+start_container "$NAME" "$TAG" "$RUN_ARGS"
 
 echo "==> health check"
 HEALTHY=0
