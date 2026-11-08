@@ -9,6 +9,9 @@ The removing commits are on the OpenTES3 branch (`git log --grep 'OT3-31'`, etc.
   private boot dropped (client Lua, page and launcher).
 - OT3-49 `e5e2e97c`: the per-world `[worlds]` config table is gone.
 - OT3-108 `fabb3ec2`: rest and wait move a personal clock offset; the shared sky never skips.
+- OT3-51 `acac47b7`: journal, globals, factions, bounty and topics are per character, never relayed.
+- OT3-82 `4ebc7ffa`: corpse and container loot is per character (each looter takes from their own copy).
+- OT3-155 `69fbaf4d`: a conversation is not a lock; any number of players talk to one NPC.
 
 | scenario | what it tested | removed by |
 |---|---|---|
@@ -26,3 +29,7 @@ The removing commits are on the OpenTES3 branch (`git log --grep 'OT3-31'`, etc.
 | s143-leader-level-scales-spawns | the party/world leader's level scales levelled spawns around a low-level guest | OT3-31, OT3-58 (nothing feeds `setPartyLevel` any more; spawns roll on the nearest avatar) |
 | s180-guest-leaves | a guest presses Leave / `where:home` and lands in their own world | OT3-58 (no own world to go home to) |
 | s195-party-roundtrip | Solo -> a friend's party -> home, and a friend who follows the join across worlds | OT3-31, OT3-58 |
+| s60-journal | A's journal stage is relayed to B's engine journal (shared log), echo guard, monotonic-max across players | OT3-51 (journals are per character and never relayed). Replaced by s197-own-journals; per-character survival on relog by s203 |
+| s60b-journal-off | `[sharing] journal = false` stops the relay | OT3-51 (nothing relays a journal whatever the key says; the key is no longer read). Covered by s197 without any rule |
+| s61-dialogue-lock | one player at a time may talk to an NPC; the second is refused and told who holds it | OT3-155 (every requester is granted). Replaced by s202-three-talk-to-fargoth |
+| s111-loot-the-kill | a corpse is ONE shared container: A's put is seen by B, both race a take and exactly one wins | OT3-82 (each character loots its own copy). Replaced by the own-loot steps of s198-party-kill-credit |
