@@ -1,13 +1,14 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s161: A TRADE IS SHARED FOR AS LONG AS THE WINDOW IS OPEN, AND THE CONVERSATION IS ONE.
+// s161: A TRADE IS SHARED FOR AS LONG AS THE WINDOW IS OPEN, AND THE CONVERSATION SURVIVES IT.
 //   160: the merchant's live container watch shared the chest's 15 s expiry, so a sale made
 //        after that went unreported (the item stayed in the seller's pack for everyone else,
 //        the purse delta never travelled). A opens a barter window, waits 16 s, sells; B then
 //        opens the same merchant and sees the item in the stock and the purse moved (a buy:
 //        nobody outdoors at Seyda Neen has a purse a sale could lower).
-//   162: the dialogue lock was released on the Dialogue -> Barter edge, so a second player
-//        could open the merchant mid-trade. While A is in the trade, B's dlg: is refused.
+//   162: the dialogue lock was released on the Dialogue -> Barter edge. Since OT3-155 a
+//        conversation is not a lock (s61 retired, s202): B's dlg: mid-trade is GRANTED, and
+//        A's conversation is still held through the trade window (B joining does not end it).
 // Trades go through the barter:sell: hook (player.lua -> global.lua mpTestBarter): one item
 // into the merchant's inventory, the purse down by its value, exactly what the trade window
 // does on a client that can click it.
@@ -65,12 +66,16 @@ export default async function run(ctx) {
   assert.notEqual(goldBefore, null, `barter:open found no living "${npc}" nearby`);
   ctx.log(`A opened the trade: purse ${goldBefore}`);
 
-  // 162: the trade window is the same conversation. B is still refused.
+  // 162 under OT3-155: B may talk to the merchant too while A trades, and A's conversation
+  // (which the trade window is part of) is not ended by it.
   await b.cmd(`dlg:${npc}`);
   await b.waitFor('(window.omw.state.dialogueLock||"") !== ""', STEP, 'B got a lock result');
-  const denied = await lockOf(b);
-  ctx.log(`B while A trades: ${JSON.stringify(denied)}`);
-  assert.equal(denied.granted, false, 'opening the trade window released A\'s dialogue lock: B walked into the conversation');
+  const joined = await lockOf(b);
+  ctx.log(`B while A trades: ${JSON.stringify(joined)}`);
+  assert.equal(joined.granted, true, 'B was refused a conversation while A traded (OT3-155: a conversation is not a lock)');
+  assert.equal((await lockOf(a)).granted, true, "A's conversation ended when the trade window opened or when B joined");
+  await b.cmd('dlg:release');
+  await ctx.sleep(1000);
 
   // 160: longer than a chest watch lives, then the sale. THE PURSE: the only NPCs outside at
   // Seyda Neen are guards and villagers with a barter gold of 0 (Arrille is indoors), so a
@@ -97,7 +102,7 @@ export default async function run(ctx) {
 
   // B opens the same merchant: the stock carries A's cuirass and the purse is what A left.
   await b.cmd(`dlg:${npc}`);
-  await b.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'B acquires the lock after A leaves');
+  await b.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'B talks to the merchant again');
   await b.cmd(`barter:open:${npc}`);
   await b.waitFor('(window.omw.state.barterGold||"") !== ""', STEP, 'B opened a barter window');
   await b.waitFor(stockWith(ITEM), STEP,

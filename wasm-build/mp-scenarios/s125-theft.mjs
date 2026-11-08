@@ -1,19 +1,14 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s125: STEALING HAS CONSEQUENCES, FOR THE WHOLE PARTY. A picks up something that belongs to
+// s125: STEALING HAS CONSEQUENCES, FOR THE THIEF. A picks up something that belongs to
 // the shopkeeper, in the shop, with the shopkeeper standing there. The take is a server
 // request (s79), the granted take runs the engine's own ActionTake -- which is where theft
-// is judged and the bounty raised -- the CrimeUpdate travels, and with [sharing] crime = true
-// the party carries one record: B, who took nothing, is wanted too. Without the real
-// ActionTake on the granted path, theft in a shared world would be free.
+// is judged and the bounty raised. Since OT3-51 the bounty is the thief's own record (the old
+// [sharing] crime switch is gone): A is wanted, B, who took nothing, stays clean. Without the
+// real ActionTake on the granted path, theft in a shared world would be free.
 import assert from 'node:assert/strict';
 
 export const managedPeer = true;
-// Crime is PERSONAL by default (backlog 353); this scenario is about the shared record.
-export const serverRules = `
-[sharing]
-crime = true
-`;
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
@@ -41,6 +36,7 @@ export default async function run(ctx) {
 
   await a.waitFor('Number(window.omw.state.bounty||"0") > 0', 60_000, 'A is wanted (the theft was judged on the granted take)');
   const ba = await bountyOf(a);
-  await b.waitFor('Number(window.omw.state.bounty||"0") > 0', STEP, 'B is wanted too (crime is shared with the party)');
+  await ctx.sleep(3000); // a wrongly relayed bounty would reach B within this
+  assert.equal(await bountyOf(b), 0, "B took nothing and is not wanted (OT3-51: crime is per character)");
   ctx.log(`ok: theft judged -- bounty A=${ba} B=${await bountyOf(b)}`);
 }

@@ -1,10 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s31 (M3): container transactionality. A spawns a chest (net-addressed; B holds a
-// placeholder object but the container STATE syncs), puts one item in, both clients open
-// it, then both race a take of the SAME single item. The server is the serialization
-// point: exactly one ContainerOpResult ok=true, and the canonical chest inventory drops
-// 1 -> 0 with no duplication (conservation at the source of truth).
+// s31 (M3, rewritten for OT3-82): container transactionality under PER-CHARACTER loot. A spawns
+// a chest (net-addressed; B holds a placeholder object), puts one item in. Since OT3-82 a
+// chest that is not a merchant is looted from each character's OWN copy (worldstate.ts
+// containerView): A's put lands in A's copy only, and B's open of the same chest shows the
+// shared roll (empty), not A's item. Then both race a take of A's item: A's take is served
+// from A's copy and wins; B's copy never held it, so B is refused 'gone'. A's copy drops
+// 1 -> 0, a second take by A is refused too (no duplication), and B's view stays empty.
 import assert from 'node:assert/strict';
 
 // A SYNC BOUND, not a frame-rate benchmark. 15 s was chosen against a machine with a GPU; on
@@ -87,15 +89,19 @@ export default async function run(ctx) {
   ctx.log(`  after the put, A still holds ${stillHeld} of the item`
     + ' (0 = it moved and the mirror is at fault; 1 = the transfer never happened)');
   await a.waitFor(chestHas(1), STEP_TIMEOUT, 'chest holds 1 item on A');
-  // B opens too (nil contents; the server already has canonical state) -> gets ContainerState.
+  // B opens the same chest: B sees its OWN view (the shared roll, empty), never A's put.
   await b.eval(`window.omw.send('chest:open:${netId}')`);
-  await b.waitFor(chestHas(1), STEP_TIMEOUT, 'chest state synced to B');
-  ctx.log('ok: canonical chest state on both clients');
+  await b.waitFor(
+    `Object.prototype.hasOwnProperty.call(JSON.parse(window.omw.state.containerItems||"{}"), "n:${netId}")`,
+    STEP_TIMEOUT, 'the chest to register in containerItems on B after open');
+  await ctx.sleep(1500); // a wrong relay of A's put would arrive within this
+  assert.ok(await b.eval(chestHas(0)), "B's view of the chest does not show A's put (OT3-82: per-character copies)");
+  ctx.log("ok: A's put is in A's copy only");
 
   // The race: both take the single item as simultaneously as the harness can manage.
   // chesttake goes out by net id untouched (global.lua mpChestTake -> sendContainerOpByNet):
-  // the server's canonical chest holds the wire name, so a local `Generated:` id would be
-  // refused as 'gone' on both sides and the race would have no winner.
+  // the server's chest holds the wire name, so a local `Generated:` id would be refused as
+  // 'gone' on both sides.
   await Promise.all([
     a.eval(`window.omw.send('chesttake::${netItemId}')`),
     b.eval(`window.omw.send('chesttake:${netId}:${netItemId}')`),
@@ -105,10 +111,18 @@ export default async function run(ctx) {
   const opA = JSON.parse(await a.eval('window.omw.state.chestOp'));
   const opB = JSON.parse(await b.eval('window.omw.state.chestOp'));
   ctx.log(`race results: A ok=${opA.ok} (${opA.reason ?? ''}), B ok=${opB.ok} (${opB.reason ?? ''})`);
-  assert.equal([opA, opB].filter((o) => o.ok).length, 1, 'exactly ONE take must win');
+  assert.equal(opA.ok, true, "A's take is served from A's own copy");
+  assert.equal(opB.ok, false, "B's copy never held A's item: B's take is refused");
+  assert.equal(opB.reason, 'gone', "B's refusal is 'gone'");
 
-  // Conservation: the canonical chest count is 0 on both — the item was taken once.
-  await a.waitFor(chestHas(0), STEP_TIMEOUT, 'chest empty on A');
-  await b.waitFor(chestHas(0), STEP_TIMEOUT, 'chest empty on B');
-  ctx.log('ok: no duplication — chest 1 -> 0, single winner');
+  // Conservation on A's copy: 1 -> 0, and taking again is refused (no duplication).
+  await a.waitFor(chestHas(0), STEP_TIMEOUT, "chest empty in A's copy");
+  // The mirror may republish the last result, so wait for the REFUSAL itself (the last one was ok).
+  await a.eval(`window.omw.send('chesttake::${netItemId}')`);
+  await a.waitFor('JSON.parse(window.omw.state.chestOp||"{}").ok === false', STEP_TIMEOUT,
+    'a second take of the one item is refused (no duplication)');
+  await ctx.sleep(1000);
+  assert.ok(await a.eval(chestHas(0)), "A's copy is still empty after the refused take");
+  assert.ok(await b.eval(chestHas(0)), "B's view is still empty");
+  ctx.log('ok: per-character chest -- A took its own item once, B never saw it, no duplication');
 }

@@ -3,9 +3,10 @@
 // s175: THE WORLD PROCESS RESTARTS AND THE WORLD IS STILL THE WORLD.
 //
 // Two players change the world: a door unlocked and opened,
-// a chest filled, an item dropped and picked up by the other player, eight hours rested away,
-// and the weather changed by whichever of them holds the region. Both clients must agree on
-// every one of those -- WEATHER included, which nothing in the suite had ever compared across
+// a chest filled (in the host's OWN copy: chests are per character since OT3-82, so the guest's
+// view stays empty), an item dropped and picked up by the other player, eight hours rested
+// away, and the weather changed by whichever of them holds the region. Both clients must agree
+// on every shared one of those -- WEATHER included, which nothing in the suite had ever compared across
 // two clients (world.lua MP_WorldWeather / core/weather.ts).
 //
 // Then the WORLD PROCESS restarts: not a reconnect, a new process on the same data dir. The
@@ -101,7 +102,9 @@ export default async function run(ctx) {
     });
     await G.waitFor(`!!${J('netObjects')}[${JSON.stringify(chestNet)}]`, STEP, 'the chest stands on the guest');
     await G.cmd(`chest:open:${chestNet}`);
-    await G.waitFor(holds(1), STEP, 'the guest sees the chest holding it');
+    await G.waitFor(`'n:${chestNet}' in ${J('containerItems')}`, STEP, 'the chest is registered on the guest on open');
+    await ctx.sleep(1500);
+    assert.ok(await G.eval(holds(0)), "the guest's view of the chest shows the host's put (OT3-82: per-character copies)");
 
     // ---- 3. an item dropped by the guest and picked up by the host.
     const itemG = await ownItem(G, [itemH]);
@@ -149,7 +152,8 @@ export default async function run(ctx) {
     const snap = async (c) => JSON.parse(await c.eval(snapshotExpr(chestNet, dropNet, netItem)));
     const [b1, b2] = await Promise.all([snap(H), snap(G)]);
     ctx.log(`before the restart: host=${JSON.stringify(b1)} guest=${JSON.stringify(b2)}`);
-    for (const k of ['doorOpen', 'doorLocked', 'chest', 'chestHolds', 'drop']) assert.equal(b1[k], b2[k], `before the restart they already disagree on ${k}`);
+    for (const k of ['doorOpen', 'doorLocked', 'chest', 'drop']) assert.equal(b1[k], b2[k], `before the restart they already disagree on ${k}`);
+    assert.deepEqual([b1.chestHolds, b2.chestHolds], [1, 0], 'before the restart: the host\'s copy holds the item, the guest\'s does not');
     assert.ok(Math.abs((b1.clock - b2.clock) - REST_HOURS) < 1, `the host should be ${REST_HOURS} h ahead of the guest before the restart: ${b1.clock} vs ${b2.clock}`);
 
     // ---- THE RESTART. SIGHUP: the gateway rolls every world -- stop, wait for the exit, start
@@ -194,9 +198,9 @@ export default async function run(ctx) {
     for (const by = Date.now() + 120_000; Date.now() < by;) {
       [a1, a2] = await Promise.all([snap(H), snap(G)]);
       bad = [];
-      for (const [who, s] of [['host', a1], ['guest', a2]]) {
-        for (const k of ['doorOpen', 'doorLocked', 'chest', 'chestHolds', 'drop']) if (s[k] !== b1[k]) bad.push(`${who}.${k}=${s[k]} (was ${b1[k]})`);
-        if (!(s.clock >= b1.clock - 0.25)) bad.push(`${who}.clock=${s.clock} went back from ${b1.clock}`);
+      for (const [who, s, was] of [['host', a1, b1], ['guest', a2, b2]]) {
+        for (const k of ['doorOpen', 'doorLocked', 'chest', 'chestHolds', 'drop']) if (s[k] !== was[k]) bad.push(`${who}.${k}=${s[k]} (was ${was[k]})`);
+        if (!(s.clock >= was.clock - 0.25)) bad.push(`${who}.clock=${s.clock} went back from ${was.clock}`);
       }
       if (Math.abs((a1.clock - a2.clock) - REST_HOURS) >= 1) bad.push(`clocks ${a1.clock} vs ${a2.clock}: the host's ${REST_HOURS} h offset was lost or shared`);
       const wOther = (a1.holder === 'true' ? a2 : a1).weather;

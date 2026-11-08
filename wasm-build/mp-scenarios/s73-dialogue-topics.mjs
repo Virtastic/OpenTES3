@@ -1,17 +1,12 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s73: a dialogue topic one player learns becomes askable for the other.
+// s73: a dialogue topic one player learns stays THAT player's (OT3-51, rewritten).
 //
-// Why this is shared at all: the JOURNAL already is. A guest's quest state routes through the
-// host's journal, so without topic sharing a guest can be looking at a quest in their log and
-// have no way to ask anyone about it, because the topic that quest turns on was learned by
-// someone else. Sharing the journal and not the topics is the inconsistent position.
-//
-// TES3MP synced these and is remembered for "server freezes caused by infinite topic packet
-// spam". That failure is a LOOP rather than volume -- B applies a topic, B's own diff then
-// reads it as something B did not have and sends it back -- so this scenario asserts the loop
-// is absent as carefully as it asserts the feature works. A test that only proved delivery
-// would pass just as happily on the version that melts the server.
+// v1 relayed topics because the journal was shared. Since OT3-51 the journal, the globals and
+// the topics are per character: TopicsLearned is persisted on the learner's own doc and never
+// relayed (core/quests.ts topics()). So A learning a topic must NOT reach B -- and the TES3MP
+// "infinite topic packet spam" loop this scenario used to guard against cannot start, because
+// nothing crosses at all: A must never get its own topic back either.
 //
 // RETAIL, and the reason is worth writing down because the first version of this file asserted
 // the opposite. "A topic is just a record id" is wrong: it is a RECORD. addTopic looks the id
@@ -55,35 +50,16 @@ export default async function run(ctx) {
 
   // 'learntopic:', not 'topic:'. The latter calls addTopic, which is invisible to the collection
   // quests.lua diffs, so nothing would ever be broadcast. This marks it locally learned for the
-  // diff and lets the real path run: diff -> TopicsLearned -> server relay -> B applies.
+  // diff and lets the real path run: diff -> TopicsLearned -> stored on A's doc, never relayed.
   await a.eval(`window.omw.send('learntopic:${TOPIC}')`);
   ctx.log(`  A learned ${TOPIC}`);
 
-  let got = false;
-  const by = Date.now() + 60_000;
-  while (Date.now() < by) {
-    const applied = await appliedOn(b);
-    if (applied.includes(TOPIC)) { got = true; break; }
-    await ctx.sleep(1000);
-  }
-  assert.ok(got, `B never applied ${TOPIC} from A -- the sync did not carry it`);
-  ctx.log(`  ok: B applied ${TOPIC}`);
-
-  // THE LOOP GUARD, and the whole reason this is safe to ship. B has just applied a topic it did
-  // not have; if B's own diff read that back as a local discovery it would send it to A, A would
-  // apply and re-send, and the two would trade it forever. That is the shape of the TES3MP
-  // "infinite topic packet spam" failure -- a LOOP, not volume.
-  //
-  // Asserted on A: A must never receive its own topic back. Checked after a settle long enough
-  // for a round trip to have happened if one were going to.
-  await ctx.sleep(6000);
+  // Long enough for a relay round trip to have happened if one were going to.
+  await ctx.sleep(10_000);
+  const afterB = await appliedOn(b);
+  assert.ok(!afterB.includes(TOPIC), `B applied ${TOPIC} from A -- topics are per character (OT3-51) and must not be relayed`);
   const appliedOnA = await appliedOn(a);
   assert.ok(!appliedOnA.includes(TOPIC),
-    `A applied its OWN topic back — the echo guard is not holding: ${JSON.stringify(appliedOnA)}`);
-
-  // ...and B must have applied it exactly once, not once per round trip.
-  const afterB = await appliedOn(b);
-  const times = afterB.filter((t) => t === TOPIC).length;
-  assert.equal(times, 1, `B applied ${TOPIC} ${times} times — it is bouncing`);
-  ctx.log('  ok: exactly one crossing, and nothing bounced back');
+    `A applied its OWN topic back -- something echoed it: ${JSON.stringify(appliedOnA)}`);
+  ctx.log('  ok: the topic stayed with A; nothing crossed or bounced back');
 }
