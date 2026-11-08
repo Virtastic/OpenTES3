@@ -4,11 +4,11 @@
 WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic.app).
 
 <p align="center">
-  <a href="https://opentes3.com"><img src="docs/hero-seyda-neen.jpg" alt="Morrowind running in a desktop Chrome tab: the opening town of Seyda Neen, with the Census office, a silt strider, and the player on the dock" width="850"></a>
+  <a href="https://play.opentes3.com"><img src="docs/hero-seyda-neen.jpg" alt="Morrowind running in a desktop Chrome tab: the opening town of Seyda Neen, with the Census office, a silt strider, and the player on the dock" width="850"></a>
 </p>
 
 <p>
-  <a href="https://opentes3.com"><b>▶ Play at opentes3.com</b></a> ·
+  <a href="https://play.opentes3.com"><b>▶ Play at play.opentes3.com</b></a> ·
   <a href="https://discord.gg/PzFfDkbSue">Discord</a> ·
   <a href="https://www.youtube.com/@Virtastic-Apps">YouTube</a> ·
   <a href="https://github.com/Virtastic/openmw-web/issues">Issues</a> ·
@@ -42,7 +42,7 @@ proxy details are in [`docs/ADVANCED.md`](docs/ADVANCED.md). Stuck? Ask in
 
 ## Playing
 
-Open [opentes3.com](https://opentes3.com) in desktop Chrome and sign in with Google or
+Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome and sign in with Google or
 Discord - those are the only sign-ins, and accounts are keyed on the provider's stable ID,
 never your email. The first time, upload `Morrowind.esm`, `Tribunal.esm` and `Bloodmoon.esm` as proof
 that you own the game (Game of the Year edition); after that the server streams the game data to your browser, on any machine. Create a

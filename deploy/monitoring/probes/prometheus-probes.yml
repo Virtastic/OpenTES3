@@ -3,7 +3,8 @@
 # OT3-136: Prometheus AGENT on a small box OUTSIDE OVH (the "one manual step" in README.md):
 # probes the public site once a minute through blackbox_exporter and remote_writes the
 # results to the same hosted backend as the game box (OT3-133), where ProbeDown in alerts.yml
-# pages. Only the virtastic host for now; opentes3.com is left alone until the owner moves it.
+# pages. v1 (morrowind.virtastic.app) and v2 (play.opentes3.com, plus the opentes3.com apex,
+# which 301s there; blackbox follows the redirect, so it fails if either hop does).
 global:
   scrape_interval: 1m
   scrape_timeout: 20s
@@ -22,6 +23,10 @@ scrape_configs:
           # Caddyfile keeps it off the internet); /worlds is answered by the same gateway
           # process, so it fails the same way. The on-box agent covers /healthz as up{job="omwmp"}.
           - https://morrowind.virtastic.app/worlds
+          # v2. No fixed world to WS-probe (all worlds are player-created); /worlds proves the gateway.
+          - https://play.opentes3.com/
+          - https://play.opentes3.com/worlds
+          - https://opentes3.com/
         labels: { check: http }
     relabel_configs: &blackbox
       - source_labels: [__address__]

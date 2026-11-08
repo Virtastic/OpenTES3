@@ -7,4 +7,4 @@ Disallow: /mwdata/
 Disallow: /w/
 Disallow: /worlds
 
-Sitemap: https://opentes3.com/sitemap.xml
+Sitemap: https://play.opentes3.com/sitemap.xml

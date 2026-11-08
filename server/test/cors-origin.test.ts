@@ -13,20 +13,20 @@ function run(headers: Record<string, string>): Map<string, string> {
   return set;
 }
 
-test('OT3-104: opentes3.com page uploading to its own host is allowed, with Vary: Origin', () => {
-  const h = run({ host: 'opentes3.com', origin: 'http://opentes3.com' });
+test('OT3-104: play.opentes3.com page uploading to its own host is allowed, with Vary: Origin', () => {
+  const h = run({ host: 'play.opentes3.com', origin: 'http://play.opentes3.com' });
   assert.equal(h.get('vary'), 'Origin');
-  assert.equal(h.get('access-control-allow-origin'), 'http://opentes3.com');
+  assert.equal(h.get('access-control-allow-origin'), 'http://play.opentes3.com');
 });
 
 test('OT3-104: an unlisted origin gets no ACAO but still Vary: Origin', () => {
-  const h = run({ host: 'opentes3.com', origin: 'https://evil.example' });
+  const h = run({ host: 'play.opentes3.com', origin: 'https://evil.example' });
   assert.equal(h.get('vary'), 'Origin');
   assert.equal(h.has('access-control-allow-origin'), false);
 });
 
 test('OT3-104: no Origin header (same-site fetch, curl) still varies on Origin', () => {
-  const h = run({ host: 'opentes3.com' });
+  const h = run({ host: 'play.opentes3.com' });
   assert.equal(h.get('vary'), 'Origin');
   assert.equal(h.has('access-control-allow-origin'), false);
 });

@@ -589,7 +589,7 @@ function validate(t: Tree): Config {
       maxBytesPerAccount: reqNum(t, 'locker', 'maxBytesPerAccount'),
       acceptByNameAndSize: optBool(t, 'locker', 'acceptByNameAndSize', true),
       publicBase: optStr(t, 'locker', 'publicBase', ''),
-      hosts: optStrArray(t, 'locker', 'hosts', ['opentes3.com']),
+      hosts: optStrArray(t, 'locker', 'hosts', ['play.opentes3.com', 'opentes3.com']),
       maxSaveBytesPerAccount: optNum(t, 'locker', 'maxSaveBytesPerAccount', 536870912),
       accessKeyId: optStr(t, 'locker', 'accessKeyId', ''),
       secretAccessKey: optStr(t, 'locker', 'secretAccessKey', ''),

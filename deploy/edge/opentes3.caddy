@@ -1,0 +1,47 @@
+# OpenTES3 (v2) site blocks for the SHARED EDGE Caddy (nl-caddy). OT3-93.
+#
+# Paste/import this next to the existing morrowind.virtastic.app (v1) site block; v1 keeps
+# running until v2's beta is stable. No Cloudflare (OT3-52 dropped it): this Caddy terminates
+# TLS itself with automatic certificates (ACME HTTP-01/TLS-ALPN-01), which needs DNS for both
+# names pointing at this box and ports 80 and 443 reaching nl-caddy.
+#
+# Upstream: the v2 ENGINE container (its own Caddy, deploy/Caddyfile, on :8080). That inner
+# Caddy owns the whole serving contract -- COOP/COEP/CORP, wasm MIME, brotli, Range, and the
+# /w/* /auth/* /locker/* ... proxy to the gateway -- so this block must stay a thin pass-through:
+#   - do NOT add encode/compression here (it would break Range on streamed assets and double-
+#     encode the precompressed .br files);
+#   - do NOT set or strip COOP/COEP here; they come from upstream and must survive untouched;
+#   - WebSockets (/w/<worldId>) need nothing special: Caddy's reverse_proxy upgrades them;
+#   - X-Forwarded-Proto is set to "https" by reverse_proxy automatically, and the inner Caddy
+#     forwards it to the gateway so sign-in return URLs are https.
+# Replace OPENTES3_UPSTREAM with the v2 engine container's name on the network nl-caddy shares
+# with it (e.g. opentes3:8080), or set it in nl-caddy's environment.
+
+play.opentes3.com {
+	reverse_proxy {$OPENTES3_UPSTREAM:opentes3:8080} {
+		# Client-supplied address headers are stripped again by the inner Caddy, but drop
+		# them at the first hop too so nothing downstream ever sees a forged one.
+		header_up -X-Real-IP
+		header_up -True-Client-IP
+		header_up -CF-Connecting-IP
+		# Keep game sockets alive across an edge config reload (default closes them at once,
+		# dropping every player); they end on their own within a day.
+		stream_close_delay 24h
+		# Large uploads to /locker and long-lived sockets: no response timeout, a generous dial.
+		transport http {
+			dial_timeout 10s
+		}
+	}
+	log {
+		output file /data/logs/play.opentes3.com.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+	}
+}
+
+# Bare apex: permanent redirect to the game host, keeping path and query.
+# (http://opentes3.com first gets Caddy's automatic http->https redirect, then this.)
+opentes3.com, www.opentes3.com {
+	redir https://play.opentes3.com{uri} permanent
+}

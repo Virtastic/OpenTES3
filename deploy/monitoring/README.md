@@ -62,7 +62,8 @@ Once a minute, from outside OVH, `probes/` checks `https://morrowind.virtastic.a
 and a `/w/vvardenfell` WebSocket handshake (must answer 101), and remote_writes the results to
 the same hosted backend. `ProbeDown` (alerts.yml) pages after two failures in a row, about
 2 min after the site stops answering. `ProberSilent` opens a ticket if the prober itself goes
-quiet. Only the virtastic host is probed; opentes3.com is added when the owner moves it.
+quiet. v2 is probed too: `https://play.opentes3.com/`, its `/worlds`, and the `https://opentes3.com/`
+apex (followed through its 301 to play). v2 has no fixed world, so no WS probe for it.
 
 `/healthz` is not probed from outside: the Caddyfile keeps it (with `/metrics` and `/status`)
 off the internet. `/worlds` is served by the same gateway process, and the on-box agent covers
