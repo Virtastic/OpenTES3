@@ -1344,6 +1344,12 @@ local function dispatch(cmd)
         -- takeowned: pick up the nearest item in this cell that BELONGS to someone -- a theft,
         -- through the same activation the hand uses, with the owner in the room (s125).
         if cmd == 'takeowned' then core.sendGlobalEvent('mpTestTakeOwned', {}) end
+        -- takeref:<recordId> | takeref:* | takeref:#<objectId>: pick up a placed CONTENT item
+        -- (Fargoth's ring, a quest note) through the same activation the hand uses -- the
+        -- ObjectTakeRequest path OT3-165 makes per character. '*' = the nearest carriable
+        -- content item, unowned first; '#<id>' = exactly that object (s201).
+        local takeRefArg = cmd:match('^takeref:(.+)$')
+        if takeRefArg then core.sendGlobalEvent('mpTestTakeRef', { arg = takeRefArg }) end
         local bountyN = cmd:match('^bounty:(%d+)$')
         if bountyN then core.sendGlobalEvent('mpTestBounty', { n = tonumber(bountyN) }) end
         -- jail: what the guard's "Go to jail" choice does (mp.goToJail = World::goToJail).

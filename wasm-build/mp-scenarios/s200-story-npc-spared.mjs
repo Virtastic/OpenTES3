@@ -1,0 +1,86 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s200: THE PLAYER AHEAD CANNOT TAKE FARGOTH AWAY FROM THE PLAYER BEHIND (OT3-164, OT3-155;
+// gate module 14 "grief locks", QA-PLAYTEST-V2 section 1). In one shared world a player who
+// finished a quest could kill its NPC -- or stand in his dialogue -- and the next player's
+// story was over. v2's answers, each asserted here on the real path:
+//
+//   1. STORY ACTORS TAKE NO PLAYER DAMAGE WITHOUT A LICENCE (OT3-164). The server pushes the
+//      peer a StoryLicense every 2 s (server.ts pushStoryLicence, content-table storyActors:
+//      Fargoth is one, licensed by no quest). A, who has FINISHED MS_FargothRing, hits Fargoth
+//      five times. Each blow reaches the peer that holds him (its "CombatHit on peer ... fargoth"
+//      line), the peer's veto spares it (companion.lua: "story actor fargoth spared a hit"), and
+//      on B's screen -- the holder's mirrored health -- Fargoth neither loses health nor dies.
+//   2. NOBODY LOCKS HIM (OT3-155): while A holds a conversation with Fargoth, B (behind, at
+//      stage 10) is granted one too.
+//   3. B's journal is untouched by A's being done (OT3-51).
+//
+// The hit is the hitn: test hook: real melee on the peer is the avatar's own swing (Phase 4C),
+// and the hook's blow rides the relay to the same onHit handler chain the veto sits in, with the
+// server-stamped attacker mapped to A's avatar (combat.lua attackInfoFrom).
+// RETAIL DATA + a simulating sim peer required.
+import assert from 'node:assert/strict';
+
+const STEP = 30_000;
+const BOOT = { retail: true, joinTimeoutMs: 420_000 };
+export const bootTimeoutMs = 420_000;
+const NPC = 'fargoth';
+const QUEST = 'ms_fargothring';
+const HITS = 5, DMG = 40; // 200 damage: several times a level-2 bosmer's health
+
+const probeOf = async (c) => (JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[NPC]) || null;
+const stageExpr = (stage) =>
+  `Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v===${stage})`;
+
+export default async function run(ctx) {
+  const simPeer = ctx.startSimPeer('-2,-9');
+  if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const a = await ctx.launchClient('story-a', '', BOOT);
+  const b = await ctx.launchClient('story-b', '', BOOT);
+  for (const c of [a, b]) {
+    await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors (the peer holds Seyda Neen)`);
+    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]`, 60_000, `${c.name} sees Fargoth`);
+  }
+  // A is done with Fargoth's story; B has just started it.
+  await a.cmd(`quest:${QUEST}:100`);
+  await b.cmd(`quest:${QUEST}:10`);
+  await a.waitFor(stageExpr(100), STEP, 'A finished the quest');
+  await b.waitFor(stageExpr(10), STEP, 'B at stage 10');
+  await ctx.sleep(5_000); // two StoryLicense pushes: the peer maps both avatars
+
+  // --- 1. A hits him; the peer spares him.
+  const hp0 = (await probeOf(b)).hp;
+  ctx.log(`Fargoth on B before: hp=${hp0} dead=${(await probeOf(b)).dead}`);
+  assert.ok(hp0 > 0, 'Fargoth must be alive with a known health to start');
+  const peerLinesBefore = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).length;
+  for (let i = 0; i < HITS; i++) { await a.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_000); }
+  await ctx.sleep(4_000);
+  const peerNew = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).slice(peerLinesBefore);
+  const arrived = peerNew.filter((l) => /CombatHit on peer: .*resolved=fargoth/i.test(l));
+  const spared = peerNew.filter((l) => /story actor fargoth spared a hit/i.test(l));
+  ctx.log(`peer: ${arrived.length} CombatHit(s) on Fargoth arrived, ${spared.length} spared`);
+  assert.ok(arrived.length > 0, `none of A's ${HITS} hits reached the peer holding Fargoth (hitFwd on A: ${await a.eval('window.omw.state.hitFwd')}) -- nothing was measured`);
+  assert.equal(spared.length, arrived.length, `every hit on Fargoth must be spared by the peer's OT3-164 veto (arrived ${arrived.length}, spared ${spared.length})`);
+  const after = await probeOf(b);
+  ctx.log(`Fargoth on B after ${HITS}x${DMG}: hp=${after.hp} dead=${after.dead}`);
+  assert.equal(after.dead, false, 'a player ahead killed a story actor (OT3-164)');
+  assert.ok(after.hp >= hp0, `Fargoth lost health to an unlicensed player (${hp0} -> ${after.hp})`);
+  ctx.log('ok: the player ahead could not hurt Fargoth');
+
+  // --- 2. A talks to him; B still can.
+  await a.cmd(`dlg:${NPC}`);
+  await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'A is talking to Fargoth');
+  await b.cmd(`dlg:${NPC}`);
+  await b.waitFor('(window.omw.state.dialogueLock||"") !== ""', STEP, 'B got an answer');
+  await b.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'B is granted a conversation while A holds one (OT3-155)');
+  assert.equal(JSON.parse(await a.eval('window.omw.state.dialogueLock')).granted, true, "B's conversation ended A's");
+  ctx.log('ok: both talk to Fargoth at once');
+
+  // --- 3. B's story is still B's.
+  await ctx.sleep(2_000);
+  assert.equal(await b.eval(stageExpr(10)), true, "A's finished quest moved B's journal");
+  await a.cmd('dlg:release'); await b.cmd('dlg:release');
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  ctx.log('PASS: the player ahead can neither kill nor monopolise the story NPC the player behind needs');
+}

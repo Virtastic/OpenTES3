@@ -3036,6 +3036,49 @@ local eventHandlers = {
         pcall(function() player:teleport(player.cell, best.position + util.vector3(40, 0, 8)) end)
         pcall(function() best:activateBy(player) end)
     end,
+    -- takeref (s201, OT3-165): the nearest carriable content item matching the argument,
+    -- activated by the player like takeowned. Mirrors takeRef = {id, rec, owned, d} or
+    -- {none = <why>} so the scenario can aim the second player at the SAME object.
+    mpTestTakeRef = function(data)
+        local player = playerScript()
+        if not (player and player.cell) then return end
+        local arg = tostring(data.arg or '*')
+        local wantObj = arg:match('^#(.+)$')
+        local best, bestD, bestOwned = nil, math.huge, true
+        local okScan, errScan = pcall(function()
+            for _, obj in ipairs(player.cell:getAll()) do
+                local ok, carry = pcall(function()
+                    return obj.contentFile ~= nil and types.Item.objectIsInstance(obj) and types.Item.isCarriable(obj)
+                end)
+                -- '*' skips loose coins: every character carries gold, so a count proves nothing.
+                local match = ok and carry and (wantObj and obj.id == wantObj
+                    or (not wantObj and ((arg == '*' and not tostring(obj.recordId):match('^gold_')) or obj.recordId == arg)))
+                if match then
+                    local owned = false
+                    pcall(function() owned = obj.owner ~= nil and (obj.owner.recordId ~= nil or obj.owner.factionId ~= nil) end)
+                    local d = (obj.position - player.position):length()
+                    -- '*': an unowned item beats any owned one (a theft is not what is tested).
+                    local better
+                    if not best then better = true
+                    elseif arg == '*' and owned ~= bestOwned then better = not owned
+                    else better = d < bestD end
+                    if better then best, bestD, bestOwned = obj, d, owned end
+                end
+            end
+        end)
+        if not best then
+            mp.set('takeRef', json.encode({ none = okScan and 'no match' or tostring(errScan) }))
+            print('[mp] takeref: nothing matches ' .. arg)
+            return
+        end
+        -- before: what the player held of it, so the scenario can tell the take landed.
+        local before = -1
+        pcall(function() before = types.Actor.inventory(player):countOf(best.recordId) end)
+        mp.set('takeRef', json.encode({ id = best.id, rec = best.recordId, owned = bestOwned, d = math.floor(bestD), before = before }))
+        print(string.format('[mp] takeref: %s (%s) owned=%s at %.0f', tostring(best.recordId), tostring(best.id), tostring(bestOwned), bestD))
+        pcall(function() player:teleport(player.cell, best.position + util.vector3(40, 0, 8)) end)
+        pcall(function() best:activateBy(player) end)
+    end,
     mpTestFaction = function(data) quests.testJoinFaction(data.id, data.rank) end,
     mpTestDialogue = function(data) quests.testActivateNpc(data.id) end,
     -- @testhook end
