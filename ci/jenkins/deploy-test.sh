@@ -216,6 +216,40 @@ if ! gate_candidate; then
 fi
 drop_candidate
 
+# --- remember what was live, so a failed swap can undo itself (OT3-121) -------------------
+# The image the live container is running RIGHT NOW (by id, not by tag: $TAG was just
+# overwritten by `docker load`) is tagged <repo>:prev before the swap. If any post-swap gate
+# fails, rollback() puts that image back under the live name and the deploy exits non-zero.
+PREV_TAG="${PREV_TAG:-${TAG%:*}:prev}"
+PREV_ID=$($SSH "$TEST_HOST" "docker inspect -f '{{.Image}}' $NAME 2>/dev/null" || true)
+if [ -n "$PREV_ID" ]; then
+  $SSH "$TEST_HOST" "docker tag $PREV_ID $PREV_TAG"
+  echo "==> live $NAME image ${PREV_ID:0:19} tagged $PREV_TAG (rollback target)"
+else
+  echo "==> no live $NAME container; nothing to roll back to if the swap fails"
+fi
+
+# rollback REASON...: log loudly, restore $PREV_TAG under $NAME, exit non-zero either way.
+# exit 1 = the new image failed and the previous one is back and healthy;
+# exit 3 = the new image failed AND the rollback did not come up healthy (site is down).
+rollback() {
+  echo "FAILED: $*"
+  $SSH "$TEST_HOST" "docker logs --tail 40 $NAME" 2>&1 || true
+  if [ -z "$PREV_ID" ]; then
+    echo "ROLLBACK: impossible, there was no previous $NAME container. $NAME is left running $TAG."
+    exit 1
+  fi
+  echo "==> ROLLBACK: restoring $NAME to $PREV_TAG (${PREV_ID:0:19})"
+  start_container "$NAME" "$PREV_TAG" "$RUN_ARGS"
+  if wait_healthy "$NAME" "$PORT"; then
+    echo "ROLLBACK: OK. $NAME is back on $PREV_TAG and healthy; $TAG was NOT deployed."
+    exit 1
+  fi
+  echo "ROLLBACK: FAILED. $NAME on $PREV_TAG did not become healthy either. THE SITE IS DOWN."
+  $SSH "$TEST_HOST" "docker logs --tail 40 $NAME" 2>&1 || true
+  exit 3
+}
+
 echo "==> swapping $NAME to $TAG"
 start_container "$NAME" "$TAG" "$RUN_ARGS"
 
@@ -262,17 +296,15 @@ if [ "$HEALTHY" = "1" ]; then
     if [ -z "$SPAWNABLE" ] && [ -n "$GWUP" ]; then
       echo "    no world runs at boot (all worlds are player-created) - peer capability not exercised here"
     elif [ -z "$SPAWNABLE" ]; then
-      echo "FAILED: the server cannot spawn a sim peer at all. Check the image was built from"
-      echo "        server/Dockerfile.simpeer (the alpine server/Dockerfile has NO peer binary),"
-      echo "        and that /data/gamedata contains Morrowind.esm."
-      exit 1
+      echo "        Check the image was built from server/Dockerfile.simpeer (the alpine"
+      echo "        server/Dockerfile has NO peer binary), and that /data/gamedata contains Morrowind.esm."
+      rollback "the server cannot spawn a sim peer at all"
     fi
     if [ -n "$PEERCRASH" ]; then
       # The crash line now carries the peer's own fatal output, so this says WHY.
       echo "    $PEERCRASH"
-      echo "FAILED: the sim peer is crashing. NPCs are unsimulated and cell authority flaps,"
-      echo "        which players see as rubber-banding shortly after entering a world."
-      exit 1
+      echo "        NPCs are unsimulated and cell authority flaps (rubber-banding after entering a world)."
+      rollback "the sim peer is crashing"
     fi
     if [ -n "$PEER" ]; then
       echo "    sim peer active - server-authoritative NPCs"
@@ -294,14 +326,11 @@ if [ "$HEALTHY" = "1" ]; then
   if [ -n "$SMOKE_URL" ]; then
     echo "==> contract check against $SMOKE_URL"
     if ! "$(dirname "$0")/smoke-test.sh" "$SMOKE_URL"; then
-      echo "FAILED: the deploy is live but does not satisfy the serving contract."
-      exit 1
+      rollback "the deploy is live but does not satisfy the serving contract at $SMOKE_URL"
     fi
   fi
   exit 0
 fi
 
-echo "FAILED: $NAME did not become healthy"
-$SSH "$TEST_HOST" "docker logs --tail 40 $NAME" || true
-exit 1
+rollback "$NAME did not become healthy on $TAG"
 
