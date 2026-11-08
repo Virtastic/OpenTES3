@@ -99,7 +99,6 @@ function layoutPos(i: number, n: number): { x: number; y: number } {
 const STEPS = RAMP ? listArg('steps', [8, 16, 24, 32]) : [arg('bots', 16)];
 const STEP_MINUTES = RAMP ? arg('step-minutes', 3) : arg('minutes', 5);
 const MAX_BOTS = STEPS[STEPS.length - 1]!;
-const CELLS = ONECELL ? 1 : arg('cells', 4);
 // --cellkey lets --attach share a cell with real browser clients, whose cell is retail
 // content ("-2,-9"), not the synthetic "0,0" the standalone ramp uses.
 const ONE_CELL_KEY = (() => {
@@ -143,6 +142,62 @@ const SERVER_PASSWORD = (() => {
   if (!v || v.startsWith('--')) throw new Error('--server-password needs a value');
   return v;
 })();
+// OT3-74/209: CAPACITY WITH THE PEER IN THE LOOP. Under --attach the server is a real one
+// (tier2 image, sim peer running), so the bots alone cannot see what matters: the peer's
+// frame interval, sim/real, its RSS and CPU. These flags let an attached run read them.
+//   --metrics-token <t>  bearer token of the attached server's [metrics]; enables the scrape
+//                        (peer frame p99, sim/real, held cells, loop p99, bytes out/session).
+//   --container <name>   docker container the attached server runs in; RSS + CPU of its node
+//                        and openmw (peer) processes are sampled per step via `docker exec ps`.
+//   --cellkeys "a;b;c"   spread the fleet over these REAL cell keys (bot i -> key i % len),
+//                        each bot anchored at its cell's centre plus the layout offset, and
+//                        cell hops cycle through the list. Replaces the synthetic "k,0" keys,
+//                        which the peer would have to load as open sea. See CELL_PRESETS.
+//   --json <file>        append each step row as one JSON line (the record a sweep keeps).
+function strArg(name: string): string {
+  const i = process.argv.indexOf(`--${name}`);
+  if (i === -1) return '';
+  const v = process.argv[i + 1];
+  if (!v || v.startsWith('--')) throw new Error(`--${name} needs a value`);
+  return v;
+}
+// Presets: `--cellkeys balmora` (one dense hub: Balmora's exterior and its neighbours) and
+// `--cellkeys spread20` (20 exterior cells across the Bitter Coast, Ascadian Isles and West
+// Gash, mutually out of interest range). Exterior cells only: the peer loads exteriors as
+// a 3x3 grid around each anchor, so these are the expensive case.
+const CELL_PRESETS: Record<string, string[]> = {
+  balmora: ['-3,-2', '-2,-2', '-3,-3', '-2,-3'],
+  spread20: [
+    '-2,-9', '-1,-9', '-3,-7', '-5,-5', '-3,-2', '-6,-1', '-2,2', '-4,6', '-8,3', '-11,10',
+    '0,-7', '2,-7', '3,-9', '5,-8', '6,-4', '1,-1', '3,2', '-1,6', '2,13', '6,12',
+  ],
+};
+const CELL_KEYS: string[] = (() => {
+  const v = strArg('cellkeys');
+  if (!v) return [];
+  const keys = CELL_PRESETS[v] ?? v.split(';').map((k) => k.trim()).filter(Boolean);
+  for (const k of keys) if (!/^-?\d+,-?\d+$/.test(k)) throw new Error(`--cellkeys: "${k}" is not an exterior cell key`);
+  return keys;
+})();
+const SCRAPE_TOKEN_ARG = strArg('metrics-token');
+const CONTAINER = strArg('container');
+const JSON_OUT = strArg('json');
+// --content "a,b,c": the attached world's content list, in load order. A server with game
+// data pins the list its peer loaded and refuses any other BAD_CONTENT, so bots must present
+// it (names-and-order gate; read it off the server log's content.authoritative line).
+const CONTENT_MANIFEST = strArg('content')
+  ? strArg('content').split(',').map((name, idx) => ({ name: name.trim(), size: 0, idx }))
+  : undefined;
+const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
+const cellKeyOf = (cell: number): string => (CELL_KEYS.length ? CELL_KEYS[cell % CELL_KEYS.length]! : `${cell},0`);
+// A bot in a real cell stands inside it: centre plus a small deterministic offset (well inside
+// the 8192-unit cell), so the cell it claims is the cell it is in.
+function spreadPos(cell: number, i: number): { x: number; y: number } {
+  const [cx, cy] = cellKeyOf(cell).split(',').map(Number) as [number, number];
+  const th = i * 2.399963229728653;
+  const r = 2500 * Math.sqrt((i % 16) / 16);
+  return { x: (cx + 0.5) * CELL_SIZE + r * Math.cos(th), y: (cy + 0.5) * CELL_SIZE + r * Math.sin(th) };
+}
 const MOVE_HZ = 15; // matches the real client's sampler
 const SAMPLE_MS = 10_000; // metrics cadence
 const SETTLE_MS = 15_000; // discarded head of each step: joins are not steady state
@@ -181,6 +236,19 @@ interface StepRow {
   // null = there was no actor stream to measure (spread mode), NOT zero divergence.
   divergent: number | null;
   worstLag: number | null;
+  // OT3-74/209 peer-in-the-loop columns. NaN = not measured (no --metrics-token/--container).
+  peerFrameP99: number; // worst region's frame-interval p99 at window end, ms (50 = on pace)
+  peerSimReal: number; // worst (lowest) region sim/real ratio
+  peerHeldCells: number;
+  peerActors: number;
+  loopP99Ms: number; // server event-loop delay p99 over the window
+  bytesOutPerSession: number; // server-side bytes/s/session over the window
+  relayChecksHz: number;
+  opQueueDepth: number;
+  peerRssMb: number;
+  peerCpuPct: number;
+  nodeRssMb: number;
+  nodeCpuPct: number;
 }
 
 // Synthetic actor load for the correctness invariant. 16 actors at the client's own move
@@ -208,10 +276,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // server has never incremented (Prometheus omits untouched label sets), which is the
 // honest reading — but a scrape that FAILS must never be silently reported as zero.
 async function scrapeMetrics(port: number): Promise<Record<string, number>> {
-  const res = await fetch(`http://127.0.0.1:${port}/metrics`, { headers: { Authorization: `Bearer ${METRICS_TOKEN}` } });
+  const token = SCRAPE_TOKEN_ARG || METRICS_TOKEN;
+  const res = await fetch(`http://127.0.0.1:${port}/metrics`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`/metrics scrape failed: ${res.status} ${res.statusText}`);
   const out: Record<string, number> = {
     move_shed: 0, actor_shed: 0, bp_move: 0, bp_actor: 0, buffered: 0, rate_msgs: 0, rate_bytes: 0,
+    // Peer series are per region: the worst region is the one that sets capacity. NaN, not
+    // 0, when no region reports -- "no peer sample" must never read as "a 0 ms frame".
+    peer_frame_p99: NaN, peer_sim_real: NaN, peer_held: 0, peer_actors: 0, peer_up: 0,
+    loop_p99: NaN, bytes_out: 0, sessions: 0, relay_checks: 0, op_queue: 0,
+  };
+  const worst = (k: string, v: number, hi: boolean) => {
+    const cur = out[k]!;
+    out[k] = Number.isNaN(cur) ? v : (hi ? Math.max(cur, v) : Math.min(cur, v));
   };
   for (const line of (await res.text()).split('\n')) {
     if (line.startsWith('#') || !line.trim()) continue;
@@ -226,6 +303,16 @@ async function scrapeMetrics(port: number): Promise<Record<string, number>> {
     else if (key === 'omwmp_backpressure_dropped_total{kind="move"}') out['bp_move'] = val;
     else if (key === 'omwmp_backpressure_dropped_total{kind="actor"}') out['bp_actor'] = val;
     else if (key === 'omwmp_outbound_buffered_bytes') out['buffered'] = val;
+    else if (key.startsWith('omwmp_peer_frame_interval_ms{') && key.includes('quantile="0.99"')) worst('peer_frame_p99', val, true);
+    else if (key.startsWith('omwmp_peer_sim_real_ratio{')) worst('peer_sim_real', val, false);
+    else if (key.startsWith('omwmp_peer_held_cells{')) out['peer_held']! += val;
+    else if (key.startsWith('omwmp_peer_active_actors{')) out['peer_actors']! += val;
+    else if (key.startsWith('omwmp_peer_up{')) out['peer_up']! += val;
+    else if (key === 'omwmp_event_loop_delay_p99_seconds') out['loop_p99'] = val;
+    else if (key === 'omwmp_bytes_out_total') out['bytes_out'] = val;
+    else if (key === 'omwmp_sessions_in_world') out['sessions'] = val;
+    else if (key === 'omwmp_relay_checks_total') out['relay_checks'] = val;
+    else if (key === 'omwmp_op_queue_depth') out['op_queue'] = val;
   }
   return out;
 }
@@ -245,6 +332,26 @@ function procStat(pid: number | undefined): { rssMb: number; cpuSec: number } {
   } catch {
     return { rssMb: NaN, cpuSec: NaN };
   }
+}
+
+// RSS + accumulated CPU of the processes inside an attached server's container, split into
+// node (server/gateway) and openmw (the sim peers). `ps time=` is [dd-]hh:mm:ss.
+interface ContainerStat { nodeRssMb: number; nodeCpuSec: number; peerRssMb: number; peerCpuSec: number; peers: number }
+function containerStat(): ContainerStat | null {
+  if (!CONTAINER) return null;
+  let out = '';
+  try { out = execFileSync('docker', ['exec', CONTAINER, 'ps', '-eo', 'rss=,time=,args=']).toString(); } catch { return null; }
+  const st: ContainerStat = { nodeRssMb: 0, nodeCpuSec: 0, peerRssMb: 0, peerCpuSec: 0, peers: 0 };
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(?:(\d+)-)?(\d+):(\d+):(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const mb = Number(m[1]) / 1024;
+    const sec = Number(m[2] ?? 0) * 86400 + Number(m[3]) * 3600 + Number(m[4]) * 60 + Number(m[5]);
+    const argv = m[6]!;
+    if (/\bopenmw\b/.test(argv) && !/node/.test(argv)) { st.peerRssMb += mb; st.peerCpuSec += sec; st.peers++; }
+    else if (/\bnode\b/.test(argv)) { st.nodeRssMb += mb; st.nodeCpuSec += sec; }
+  }
+  return st;
 }
 
 function rssMb(pid: number | undefined): number {
@@ -449,17 +556,17 @@ async function main(): Promise<void> {
       // win the fitness election and freeze every NPC in the cell for the real players,
       // which is exactly the failure s42 was reporting.
       client.simulatesActors = !ATTACH;
-      const { playerId } = await client.joinAsNew(name);
+      const { playerId } = await client.joinAsNew(name, undefined, CONTENT_MANIFEST);
       const welcomeMs = Date.now() - t;
       const cell = ONECELL ? 0 : i % CELLS;
-      const cellKey = ONECELL ? ONE_CELL_KEY : `${cell},0`;
+      const cellKey = ONECELL ? ONE_CELL_KEY : cellKeyOf(cell);
       // Laid out against the FINAL fleet size so positions never shift as the ramp grows —
       // a moving layout would change every pairwise distance mid-run and make the LOD tier
       // mix incomparable between steps.
       const layout = layoutPos(i, MAX_BOTS);
       const base = ONECELL
         ? { x: CELL_ORIGIN.x + layout.x, y: CELL_ORIGIN.y + layout.y }
-        : { x: cell * CELL_SIZE, y: 0 };
+        : CELL_KEYS.length ? spreadPos(cell, i) : { x: cell * CELL_SIZE, y: 0 };
       client.sendCellChange(cellKey, base.x, base.y, 0);
       const bot: Bot = {
         name, client, playerId, cell, cellKey, x: base.x, y: base.y, baseX: base.x, baseY: base.y,
@@ -480,13 +587,13 @@ async function main(): Promise<void> {
     const joinProbe = async (n: number): Promise<{ welcomeMs: number; firstBatchMs: number }> => {
       const t = Date.now();
       const client = await TestClient.connect(port);
-      await client.joinAsNew(`probe${n}x${Date.now()}`);
+      await client.joinAsNew(`probe${n}x${Date.now()}`, undefined, CONTENT_MANIFEST);
       const welcomeMs = Date.now() - t;
       // Anchored like the fleet: a probe posed at the world origin inside a retail cell is
       // culled by distance, so it would wait out the full timeout for a first batch that
       // was never going to arrive and report the join as slow rather than as mislocated.
-      client.sendCellChange(ONECELL ? ONE_CELL_KEY : '0,0',
-        ONECELL ? CELL_ORIGIN.x : 0, ONECELL ? CELL_ORIGIN.y : 0, 0);
+      const probeAt = ONECELL ? CELL_ORIGIN : CELL_KEYS.length ? spreadPos(0, 0) : { x: 0, y: 0 };
+      client.sendCellChange(ONECELL ? ONE_CELL_KEY : cellKeyOf(0), probeAt.x, probeAt.y, 0);
       let firstBatchMs = NaN;
       try {
         await client.waitBatch(() => true, 15_000);
@@ -545,8 +652,8 @@ async function main(): Promise<void> {
           const b = bots[(tick / (MOVE_HZ * 11)) % bots.length];
           if (b && !b.disconnected) {
             b.cell = (b.cell + 1) % CELLS;
-            b.cellKey = `${b.cell},0`;
-            b.x = b.cell * 8192;
+            b.cellKey = cellKeyOf(b.cell);
+            if (CELL_KEYS.length) { const p = spreadPos(b.cell, b.playerId); b.x = p.x; b.y = p.y; } else b.x = b.cell * 8192;
             b.client.sendCellChange(b.cellKey, b.x, b.y, 512);
           }
         }
@@ -716,7 +823,8 @@ async function main(): Promise<void> {
       // shows up as server latency — so its CPU is reported alongside, and any capacity
       // number taken while this is pegged is the HARNESS's limit, not the server's.
       const botCpu0 = procStat(process.pid);
-      const m0 = ATTACH ? null : await scrapeMetrics(port);
+      const m0 = ATTACH && !SCRAPE_TOKEN_ARG ? null : await scrapeMetrics(port);
+      const c0 = containerStat();
       const base = bots.map((b) => ({ rxBytes: b.rxBytes, rxFrames: b.rxFrames, pb: b.rxPlayerBatches, pe: b.rxPlayerEntries, ab: b.rxActorBatches }));
       for (const b of bots) { b.seqsSeen.clear(); b.sendersSeen.clear(); }
       const leaveView0 = bots.map((b) => b.client.inbox.events.filter((e) => e.name === 'PlayerLeaveView').length);
@@ -738,7 +846,8 @@ async function main(): Promise<void> {
       const dt = (Date.now() - winT0) / 1000;
       const cpu1 = procStat(serverPid);
       const botCpu1 = procStat(process.pid);
-      const m1 = ATTACH ? null : await scrapeMetrics(port);
+      const m1 = ATTACH && !SCRAPE_TOKEN_ARG ? null : await scrapeMetrics(port);
+      const c1 = containerStat();
       const rssEndStep = cpu1.rssMb;
       const cpuPct = ((cpu1.cpuSec - cpu0.cpuSec) / dt) * 100;
       const perBotBps = bots.map((b, i) => (b.rxBytes - base[i]!.rxBytes) / dt);
@@ -801,7 +910,10 @@ async function main(): Promise<void> {
       // and divergent — the run then printed "divergent=23" beside "PASS", which is worse
       // than printing nothing: a number that alarming and that wrong teaches an operator to
       // ignore the column that actually matters in one-cell runs.
-      const actorMeasured = sent > 0 || bots.slice(1).some((b) => b.rxActorBatches > 0);
+      // Under --attach the actor stream is the REAL peer's (or a browser holder's), whose refs
+      // and poses are not the synthetic ACTOR_REFS sequence, so agreement cannot be scored and
+      // every bot read as "divergent". Measured only for the fleet's own synthetic stream.
+      const actorMeasured = !ATTACH && (sent > 0 || bots.slice(1).some((b) => b.rxActorBatches > 0));
       if (ONECELL && !ATTACH && !peerHeld) {
         // The relay excludes the sender: an echo back to the holder would double every
         // client's actor cost and is worth failing on, not just noting.
@@ -842,7 +954,31 @@ async function main(): Promise<void> {
         pingMax: stepPings.length ? Math.max(...stepPings) : NaN,
         divergent: actorMeasured ? divergent : null,
         worstLag: actorMeasured ? worstLag : null,
+        peerFrameP99: m1 ? m1['peer_frame_p99']! : NaN,
+        peerSimReal: m1 ? m1['peer_sim_real']! : NaN,
+        peerHeldCells: m1 ? m1['peer_held']! : NaN,
+        peerActors: m1 ? m1['peer_actors']! : NaN,
+        loopP99Ms: m1 ? m1['loop_p99']! * 1000 : NaN,
+        bytesOutPerSession: m1 && m0 && m1['sessions']! > 0 ? (m1['bytes_out']! - m0['bytes_out']!) / dt / m1['sessions']! : NaN,
+        relayChecksHz: m1 && m0 ? (m1['relay_checks']! - m0['relay_checks']!) / dt : NaN,
+        opQueueDepth: m1 ? m1['op_queue']! : NaN,
+        peerRssMb: c1 ? c1.peerRssMb : NaN,
+        peerCpuPct: c1 && c0 ? ((c1.peerCpuSec - c0.peerCpuSec) / dt) * 100 : NaN,
+        nodeRssMb: c1 ? c1.nodeRssMb : NaN,
+        nodeCpuPct: c1 && c0 ? ((c1.nodeCpuSec - c0.nodeCpuSec) / dt) * 100 : NaN,
       };
+      if (m1 || c1) {
+        console.log(
+          `[peer] N=${row.n} frameP99=${row.peerFrameP99.toFixed(1)}ms simReal=${row.peerSimReal.toFixed(3)} held=${row.peerHeldCells} ` +
+          `actors=${row.peerActors} peerRss=${row.peerRssMb.toFixed(0)}MB peerCpu=${row.peerCpuPct.toFixed(0)}% ` +
+          `nodeRss=${row.nodeRssMb.toFixed(0)}MB nodeCpu=${row.nodeCpuPct.toFixed(0)}% loopP99=${row.loopP99Ms.toFixed(1)}ms ` +
+          `out/session=${(row.bytesOutPerSession / 1024).toFixed(1)}KB/s relayChecks=${row.relayChecksHz.toFixed(0)}/s opQueue=${row.opQueueDepth}`,
+        );
+      }
+      if (JSON_OUT) {
+        const { appendFileSync } = await import('node:fs');
+        appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), cellKeys: CELL_KEYS.length, onecell: ONECELL, ...row }) + '\n');
+      }
       rows.push(row);
       console.log(
         `[step] N=${row.n} alive=${row.alive} rss=${row.rssMb.toFixed(0)}MB cpu=${row.cpuPct.toFixed(0)}% botcpu=${row.botCpuPct.toFixed(0)}% ` +

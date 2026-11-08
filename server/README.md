@@ -276,6 +276,56 @@ The peer series (`omwmp_peer_frame_interval_ms`, `omwmp_peer_sim_real_ratio`, pe
 on /metrics for a real run: `soak.ts --attach <port>` at 25/50/100/200 with a peer, spread and
 with 50 in Balmora. `maxPlayers` stays 256 until that run publishes the peer's number.
 
+### With the peer in the loop (OT3-74 / OT3-209)
+
+Run a real world (tier2 image: node server + sim peer) and attach the bots to it. The bots
+read the peer series from /metrics and the peer's RSS/CPU from the container:
+
+```sh
+# config.toml in <datadir>: [server] password, maxPlayers = 256; [limits] maxConnsPerIp = 1000,
+# loginPerMinPerIp = 100000; [metrics] enabled = true, token = "cap-scrape"
+docker run -d --name omw-cap --network host -e OMW_DEFAULT_MODE=single -e OMW_PORT=18737 \
+  -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2
+npx tsx bots/soak.ts --attach 18737 --metrics-token cap-scrape --container omw-cap \
+  --content builtin.omwscripts,morrowind.esm,tribunal.esm,bloodmoon.esm,mp.omwscripts \
+  --cellkeys spread20 --layout spread --bots 100 --minutes 10 --prefix p100_ --json cap.jsonl
+```
+
+- `--content` must equal the server log's `content.authoritative` list, or every bot is
+  refused `BAD_CONTENT`.
+- `--cellkeys spread20` puts the fleet on 20 real exterior cells (`balmora` = the 4 Balmora
+  cells, or a `;`-separated list). Without it bots claim synthetic `k,0` keys.
+- Do NOT pass `--server-password` against a real peer: it stands up a fake system peer, and a
+  system peer with the wrong content list gets the real peer `simpeer.disabled_permanently`
+  (seen on the first try of this run; the container had to be restarted).
+- Each step prints a `[peer]` line: worst region frame-interval p99, lowest sim/real, held
+  cells, peer RSS and CPU, node RSS and CPU, loop p99, server bytes out per session, relay
+  checks/s. `--json` appends the full row.
+
+**First numbers, INDICATIVE ONLY.** 2-minute steps, one container reused across steps, on
+the shared 32-core laptop at load average **15-38** (other agents were building). The peer is
+mostly one thread, so contention inflates its frame time; do not quote these as a capacity.
+
+| bots | cells | peer frame p99 ms | sim/real | held cells | peer RSS MB | peer CPU % | node CPU % | loop p99 ms | out KB/s/session | relay checks/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 25 | spread20 | 684 | 0.45 | 162 | 417 | 124 | 6 | 22.5 | 2.6 | 643 |
+| 50 | spread20 | 815 | 0.33 | 162 | 460 | 159 | 10 | 32.9 | 2.3 | 2221 |
+| 50 | balmora | 117 | 1.00 | 16 | 239 | 76 | 27 | 75.1 | 13.3 | 35915 |
+
+What this already says: the wall for spread players is the **peer**, not Node. Every anchor
+loads a 3x3 exterior grid, so 20 spread cells is ~160 held cells, and the peer fell to under
+half real time at 25 bots while Node sat at 6-10 % CPU. A Balmora hub is cheap for the peer
+(16 cells, real time) and moves the cost to Node's pose fan-out (36k relay checks/s, loop p99
+75 ms, 71 backpressure drops). Both are far past the 50 ms p99 budget even at 25 spread, so
+the ceiling per region peer is well below 25 spread players on this box; how far below needs
+the idle run.
+
+**Still to run, on an idle box:** 25/50/100/200 bots, spread20 and balmora, 10 min steps, fresh
+container per step. OT3-209 (100 bots over 20 cells with two active phases each) is blocked:
+`World.phaseOverlays` is not wired to anything in production yet (step 18), so no phase can be
+activated on a server and the "phased" half of that soak cannot be produced; the unphased
+100-over-20 run above is its baseline.
+
 ### Client cost per avatar (render LOD)
 
 Measured with `wasm-build/measure-avatar-cost.sh` (removed in OT3-240; in git history), which runs all three arms back to back so
