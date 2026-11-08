@@ -329,6 +329,15 @@ if [ "$HEALTHY" = "1" ]; then
       rollback "the deploy is live but does not satisfy the serving contract at $SMOKE_URL"
     fi
   fi
+  # OT3-111: both public hosts. The edge Caddy (no CDN, nothing to purge) serves the game at
+  # PUBLIC_HOST and 301s APEX_HOST to it. Empty PUBLIC_HOST = skip, as for SMOKE_URL.
+  PUBLIC_HOST="${PUBLIC_HOST-}"; APEX_HOST="${APEX_HOST-}"
+  if [ -n "$PUBLIC_HOST" ]; then
+    echo "==> host gate: $PUBLIC_HOST${APEX_HOST:+ (+ $APEX_HOST redirect)}"
+    if ! "$(dirname "$0")/host-gate.sh" "$PUBLIC_HOST" "$APEX_HOST"; then
+      rollback "the public host gate failed for $PUBLIC_HOST${APEX_HOST:+ / $APEX_HOST}"
+    fi
+  fi
   exit 0
 fi
 
