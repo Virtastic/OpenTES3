@@ -688,7 +688,6 @@ namespace MWMP
                 [script] { MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script); },
                 "MPStartGlobalScript");
         };
-        api["setLocalSummons"] = [](bool enabled) { setLocalSummons(enabled); };
         // OT3-88: the server's [rules].difficulty wins over the local slider (scaleDamage).
         api["setDifficulty"] = [](int difficulty) { setDifficultyOverride(difficulty); };
         // Peer only: the world owner's level, which levelled lists roll against everywhere

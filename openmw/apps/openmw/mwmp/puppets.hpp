@@ -186,7 +186,7 @@ namespace MWMP
      *  Summon effects must not spawn a creature here: the same effect reaches the avatar
      *  (PlayerActiveSpells) and the peer's summon is the one that fights and is relayed. A
      *  local copy is a ghost with its own AI whose blows on puppets are cancelled. Toggled by
-     *  scripts/mp (mp.setLocalSummons) from the cell's holder state; default on (singleplayer). */
+     *  scripts/mp (mp.setLocalSpawns) from the cell's holder state; default on (singleplayer). */
     void setLocalSummons(bool enabled);
     bool localSummonsEnabled();
     /** The same switch, by its real name: every RUNTIME ACTOR SPAWN on a client -- summons,

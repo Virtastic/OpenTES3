@@ -607,7 +607,7 @@ end
 
 -- SUMMONS SPAWN WHERE THEY FIGHT. Our Summon effect reaches the avatar, and the peer's
 -- creature is the one that engages and is relayed to everyone -- so while a holder simulates
--- our cell the engine must not spawn a local copy too (mwmp/puppets.hpp setLocalSummons).
+-- our cell the engine must not spawn a local copy too (mwmp/puppets.hpp setLocalSpawns).
 -- Re-evaluated as the holder comes and goes; degraded mode (no peer) keeps local summons.
 -- Mirrors the engine's own default (mwmp/puppets.cpp): a human multiplayer client starts
 -- with local spawns OFF, before the first cell loads; only a confirmed degraded world (joined,
