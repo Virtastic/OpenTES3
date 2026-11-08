@@ -177,8 +177,11 @@ return {
                     local rid = string.lower(self.object.recordId)
                     if actors and actors[rid] and attack.attacker then
                         local byAvatar = section:get('byAvatar') or {}
+                        local avatars = section:get('avatars') or {}
                         local lic = byAvatar[attack.attacker.id]
-                        if lic and not lic[rid] then
+                        -- An avatar the licence does not map yet (spawned since the last push)
+                        -- is a player all the same: refused until a licence says otherwise.
+                        if (lic and not lic[rid]) or (not lic and avatars[attack.attacker.id]) then
                             print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
                             return false
                         end

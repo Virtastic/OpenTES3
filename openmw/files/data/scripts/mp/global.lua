@@ -605,6 +605,7 @@ local function spawnPuppet(id, pose)
     end
     puppets[id] = { obj = obj, name = name }
     puppetBodies[obj.id] = id
+    combat.noteAvatarBody(obj, true) -- OT3-164: a player's body, mapped or not
     applyAvatarPhase(id) -- a new body (respawn, rebuild) keeps its player's phase
     -- THE WOLF. The appearance relay carries isWerewolf and a change rebuilds the body -- and
     -- the body was always built a man: nothing set the form on it. A transformed player looked
@@ -632,6 +633,7 @@ local function despawnPuppet(id)
     local p = puppets[id]
     if not p then return end
     puppets[id] = nil
+    pcall(combat.noteAvatarBody, p.obj, false) -- OT3-164
     if mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, p.obj, {}) end -- OT3-207: drop the body's tag
     pcall(function() puppetBodies[p.obj.id] = nil end)
     av.avatarStatsLast[id] = nil

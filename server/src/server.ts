@@ -235,7 +235,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Phase 3/4 content classification (quest items, unique actors, notable items). Loaded
   // from the SHARED dir so every world in a deployment classifies identically; missing =
   // vanilla defaults, never a boot failure.
-  const contentTable = await ContentTable.load(sharedDir);
+  // OT3-164: the image build writes the scanner's tables to ./phase-tables (Dockerfile).
+  const contentTable = await ContentTable.load(sharedDir, process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables'));
   world.setQuestItems(contentTable.questItems);
   world.setStashes(contentTable.stashes); // OT3-179
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
@@ -720,6 +721,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  world.storyActors = new Set(contentTable.storyActors.keys()); // OT3-164: a story actor's death respawns
   world.personalDisposition = (player, ref, cellKey, d) => quests.notePersonalDisposition(player, ref, cellKey, d);
 
   // Phase C. The store is opened here so its lifetime matches the server's; social.stop()
@@ -1844,15 +1846,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // avatar spawned since the last one needs mapping. A few hundred bytes every 2 s.
   const pushStoryLicence = (): void => {
     if (contentTable.storyActors.size === 0) return;
-    const journalOf = (p: { charId: string }) => playerStore.getCached(p.charId)?.journal ?? {};
+    // Per character (OT3-51): only the character's own journal licenses it.
     const humans = roster.humansInWorld().filter((p) => !p.bot).map((p) => ({
       id: p.id,
-      journal: journalOf(p),
-      party: (socialStore.partyOf(p.accountKey)?.members ?? [])
-        .filter((a) => a !== p.accountKey)
-        .map((a) => roster.activeForAccount(a))
-        .filter((m): m is Player => m !== undefined)
-        .map(journalOf),
+      journal: playerStore.getCached(p.charId)?.journal ?? {},
     }));
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
@@ -1860,11 +1857,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const simPeerTick = setInterval(() => { simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = () => simPeerPass();
+  ctx.onPeerJoined = () => { simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
     if (p.system || p.bot) return;
+    pushStoryLicence(); // OT3-164: map the joiner before their first swing, not up to 2 s later
     markPlayed();
     try { socialStore.setPresence(p.accountKey, presenceWorld, p.name, p.cellKey, false, Date.now(), 'public', p.charId); }
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }

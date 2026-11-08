@@ -9,6 +9,9 @@
 //   phase-stages.json    per stage "<quest>:<index>": journal text, finished flag, and every
 //                        world effect that stage triggers, with the script chain it came through
 //   script-classes.json  per script: startup / global / local / targeted, who starts and stops it
+//   story-kills.json     OT3-164: per actor, the quest stages that are reached through its death
+//                        (actor -> [{quest, index, source}]); the server licenses a character to
+//                        hurt a protected story actor only while on such a quest and below the stage
 //
 // Attribution. A script body (an INFO result or an SCPT text) is split into blocks: the top
 // level and each if/elseif/else body. An effect belongs to
@@ -131,6 +134,50 @@ export function parseScript(text) {
   }
   for (const b of blocks) stagesSet.push(...b.journals);
   return { effects: all, stagesSet };
+}
+
+/**
+ * OT3-164: the stages a script body reaches through an actor's DEATH. A `Journal`/`SetJournalIndex`
+ * inside an `if` whose condition reads `GetDeadCount "actor"` as at least one (> 0, >= 1, == 1+, != 0),
+ * or -- with `ownActor` set, for a local script attached to that actor -- `OnDeath`, is a stage that
+ * needs that actor dead. Returns [{ actor, quest, index }].
+ */
+export function killStages(text, ownActor) {
+  const out = [];
+  const stack = [[]]; // per if-frame: the actors whose death the current branch requires
+  const lines = text.split(/\r?\n/);
+  const deadIn = (line) => {
+    const actors = [];
+    const re = /getdeadcount\s*,?\s*"?([^"\s,)]+(?:\s[^"\s,)]+)*?)"?\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/gi;
+    let m;
+    while ((m = re.exec(line))) {
+      const op = OPS[m[2]], n = Number(m[3]);
+      if ((op === 'gt' && n >= 0) || (op === 'ge' && n >= 1) || (op === 'eq' && n >= 1) || (op === 'ne' && n === 0)) actors.push(m[1].toLowerCase());
+    }
+    if (ownActor) {
+      const d = line.match(/\bondeath\b\s*\)?\s*(?:(==|=|!=|>=|>)\s*(\d+))?/i);
+      if (d && (!d[1] || (OPS[d[1]] === 'eq' && d[2] === '1') || (OPS[d[1]] === 'ne' && d[2] === '0') || (OPS[d[1]] === 'gt' && d[2] === '0') || (OPS[d[1]] === 'ge' && d[2] === '1'))) actors.push(ownActor);
+    }
+    return actors;
+  };
+  for (const raw of lines) {
+    const line = stripComment(raw).trim();
+    if (!line) continue;
+    const head = line.toLowerCase().match(/^(if|elseif|else|endif)\b/)?.[1];
+    const outer = () => stack[stack.length - 2] ?? [];
+    if (head === 'if') { stack.push([...stack[stack.length - 1], ...deadIn(line)]); continue; }
+    if (head === 'elseif') { stack[stack.length - 1] = [...outer(), ...deadIn(line)]; continue; }
+    if (head === 'else') { stack[stack.length - 1] = [...outer()]; continue; }
+    if (head === 'endif') { if (stack.length > 1) stack.pop(); continue; }
+    const need = stack[stack.length - 1];
+    if (!need.length) continue;
+    const w = words(line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, ''));
+    const op = w[0]?.toLowerCase();
+    if ((op === 'journal' || op === 'setjournalindex') && w[1] && /^-?\d+$/.test(w[2] ?? '')) {
+      for (const actor of new Set(need)) out.push({ actor, quest: w[1].toLowerCase(), index: Number(w[2]) });
+    }
+  }
+  return out;
 }
 
 /** Pick a load order from a Data Files directory. */
@@ -403,7 +450,36 @@ export function scan(files) {
   }
   for (const c of Object.values(cellTable)) c.phaseKeys.sort();
 
-  return { cells: cellTable, quests, stages, scriptClasses: classes, report };
+  // OT3-164: stages reached through an actor's death. Three sources: an INFO whose filter is
+  // `Dead <actor>` at least one and whose result sets a stage; a script whose GetDeadCount
+  // condition encloses a Journal call; and an actor's own local script's OnDeath block.
+  const storyKills = {};
+  const addKill = (actor, quest, index, source) => {
+    const list = (storyKills[actor] ??= []);
+    if (!list.some((k) => k.quest === quest && k.index === index)) list.push({ quest, index, source });
+  };
+  for (const dial of db.dials.values()) {
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      const dead = info.conds.filter((c) => {
+        if (c.type !== '6' || !c.name || c.value === null) return false;
+        const cmp = Number(c.cmp), v = c.value;
+        return (cmp === 0 && v >= 1) || (cmp === 1 && v === 0) || (cmp === 2 && v >= 0) || (cmp === 3 && v >= 1);
+      }).map((c) => c.name);
+      const from = `info:${dial.id}:${info.id}`;
+      for (const st of parseScript(info.result).stagesSet) for (const a of dead) addKill(a, st.quest, st.index, from);
+      for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from);
+    }
+  }
+  for (const [id, text] of db.scripts) {
+    for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
+    for (const obj of db.attached.get(id) ?? []) {
+      for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`);
+    }
+  }
+  for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
+
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, report };
 }
 
 export function writeTables(outDir, t) {
@@ -413,6 +489,7 @@ export function writeTables(outDir, t) {
   w('phase-quests.json', t.quests);
   w('phase-stages.json', t.stages);
   w('script-classes.json', t.scriptClasses);
+  w('story-kills.json', t.storyKills);
   w('phase-scan-report.json', t.report);
 }
 

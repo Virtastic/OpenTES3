@@ -686,6 +686,40 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
   await peer.closed;
 });
 
+// OT3-164: a licensed character's kill of a story actor must not end everyone else's story. The
+// body is one actor in the shared world, so its death is recorded as respawning: past 72 h it
+// stands again, where a plain content NPC stays dead.
+test('a story actor killed by a licensed player stands again after fCorpseRespawnDelay', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, time: { scale: 0 } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('PlayerCellChange');
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant')).value as { epoch: number }).epoch;
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: ACTOR_REF, deathNo: 1, killedRecordId: 'smuggler' });
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: { __refnum: { index: 44, contentFile: 0 } }, deathNo: 1, killedRecordId: 'Fargoth' });
+  await peer.waitEvent('WorldKillCount', (v) => (v as { refId?: string }).refId === 'Fargoth');
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Walker');
+  await b.waitEvent('PlayerList');
+  const deathsAfter = async (hours: number) => {
+    server.api.world.advanceTime(hours);
+    b.sendCellChange('5,5', 0, 0, 0);
+    await b.waitEvent('PlayerCellChange');
+    b.inbox.events.length = 0;
+    b.sendCellChange('0,0', 0, 0, 0);
+    return ((await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { deaths: string[] }).deaths.sort();
+  };
+  assert.deepEqual(await deathsAfter(10), ['c:42:0', 'c:44:0'], 'ten hours on, both dead');
+  assert.deepEqual(await deathsAfter(70), ['c:42:0'], 'past 72 h the story actor stands again; the plain NPC stays dead');
+  peer.close();
+  await peer.closed;
+});
+
 // Backlog 209 -- pins worldstate.ts handleActorMoveBatch being SYNCHRONOUS (commit 56e147e1:
 // no `this.enqueue(...)` around it). With the world mutation chain parked behind a cold cell
 // read that never returns, the holder's NPC stream must still reach an observer at once.

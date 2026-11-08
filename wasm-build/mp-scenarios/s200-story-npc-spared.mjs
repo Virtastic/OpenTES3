@@ -14,13 +14,27 @@
 //   2. NOBODY LOCKS HIM (OT3-155): while A holds a conversation with Fargoth, B (behind, at
 //      stage 10) is granted one too.
 //   3. B's journal is untouched by A's being done (OT3-51).
+//   4. A LICENSED KILL LANDS (OT3-164, per character). The licence comes from the game data's
+//      kill stages (scan-quests.mjs story-kills.json). Retail has no stage that needs Fargoth
+//      dead, so this scenario hands the server a one-line table (OMW_PHASE_TABLES) saying the
+//      death reaches ms_fargothring 100: B, on the quest at 10, is licensed; A, at 100, is not
+//      (step 1 still holds). B's blows are not spared and Fargoth dies. The body is one actor in
+//      the shared world, so A sees the corpse too; the server records the death as RESPAWNING
+//      (worldstate.ts storyActors, unit-tested in actor.test.ts) so other characters get him back.
 //
 // The hit is the hitn: test hook: real melee on the peer is the avatar's own swing (Phase 4C),
 // and the hook's blow rides the relay to the same onHit handler chain the veto sits in, with the
 // server-stamped attacker mapped to A's avatar (combat.lua attackInfoFrom).
 // RETAIL DATA + a simulating sim peer required.
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+// Step 4's licence: a kill-stage table as the image build writes it, for this run's server only.
+const PHASE = mkdtempSync(join(tmpdir(), 's200-phase-'));
+writeFileSync(join(PHASE, 'story-kills.json'), JSON.stringify({ fargoth: [{ quest: 'ms_fargothring', index: 100, source: 's200' }] }));
+export const serverEnv = { OMW_PHASE_TABLES: PHASE };
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
@@ -80,7 +94,17 @@ export default async function run(ctx) {
   await ctx.sleep(2_000);
   assert.equal(await b.eval(stageExpr(10)), true, "A's finished quest moved B's journal");
   await a.cmd('dlg:release'); await b.cmd('dlg:release');
+
+  // --- 4. B's quest calls for the kill (the table above): B's blows land and Fargoth dies.
+  await ctx.sleep(3_000);
+  const peerBefore4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).length;
+  for (let i = 0; i < HITS * 2 && !(await probeOf(a))?.dead; i++) { await b.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_000); }
+  await a.waitFor(`!!(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).dead`, STEP,
+    'Fargoth died to the licensed player (B, on the quest below the kill stage)');
+  const peer4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).slice(peerBefore4);
+  assert.equal(peer4.filter((l) => /story actor fargoth spared a hit/i.test(l)).length, 0, "the licensed player's hits were spared");
+  ctx.log('ok: the licensed player killed Fargoth');
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log('PASS: the player ahead can neither kill nor monopolise the story NPC the player behind needs');
+  ctx.log('PASS: the player ahead can neither kill nor monopolise the story NPC; the player whose quest needs the kill can');
 }

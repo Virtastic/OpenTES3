@@ -55,7 +55,7 @@ function run(files: Buffer[][]) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), report: j('phase-scan-report.json') };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), report: j('phase-scan-report.json') };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -164,4 +164,24 @@ test('a later file in the load order replaces a script and adds a stage', () => 
   assert.ok(eff.some((e: { ref?: string }) => e.ref === 'crate_01'));
   assert.ok(!eff.some((e: { ref?: string }) => e.ref === 'miner_guard'));
   assert.deepEqual(t.quests.q_rescue.branches, [20, 30, 40]);
+});
+
+// OT3-164: stages reached through an actor's death, for the story-actor licence.
+test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that set a stage', () => {
+  // Dead filter: type '6', function '00', comparison '3' (>=), name; value 1.
+  const t = run([[
+    dial('Q_Kill', 4), info({ id: 'j10', index: 10 }), info({ id: 'j20', index: 20 }),
+    dial('some topic', 0),
+    info({ id: 't1', result: 'Journal "Q_Kill" 20', conds: [['16003Crassius Curio', 1]] }),
+    info({ id: 't2', result: 'Journal "Q_Kill" 10', conds: [['16003Unrelated Guy', 0]] }), // >= 0: not a death
+    scpt('watcher', 'begin watcher\nif ( GetDeadCount "caius cosades" > 0 )\n  Journal "Q_Kill" 30\nendif\nif ( GetDeadCount "fargoth" == 0 )\n  Journal "Q_Kill" 40\nendif\nend'),
+    scpt('nibscript', 'begin nibscript\nif ( OnDeath == 1 )\n  Journal "Q_Fail" 1\nendif\nend'),
+    record('NPC_', [['NAME', z('nibani maesa')], ['SCRI', z('nibscript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; source: string }[]>;
+  assert.deepEqual(k['crassius curio']?.map((x) => [x.quest, x.index]), [['q_kill', 20]], 'Dead filter on the INFO that sets the stage');
+  assert.equal(k['unrelated guy'], undefined, 'Dead >= 0 does not require a death');
+  assert.deepEqual(k['caius cosades']?.map((x) => [x.quest, x.index]), [['q_kill', 30]], 'GetDeadCount > 0 encloses the Journal');
+  assert.equal(k['fargoth'], undefined, 'GetDeadCount == 0 means ALIVE');
+  assert.deepEqual(k['nibani maesa']?.map((x) => [x.quest, x.index]), [['q_fail', 1]], "OnDeath in the actor's own script");
 });

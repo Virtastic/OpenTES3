@@ -5699,5 +5699,27 @@ do
     and ac:find('not types.Player.objectIsInstance(target)', 1, true) ~= nil)
 end
 
+print('OT3-164 story licence: an unmapped PLAYER is refused, a non-player source is not')
+do
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return nil end })
+  combat.handlers.MP_StoryLicense({ actors = { 'Fargoth', 'crassius curio' }, players = { ['3'] = { 'crassius curio' }, ['4'] = {} } })
+  local fargoth, crassius, rat = { recordId = 'fargoth' }, { recordId = 'Crassius Curio' }, { recordId = 'rat' }
+  check('a licensed player may hurt the actor their quest needs dead', combat.storyMayHurt(crassius, 3) == true)
+  check('a mapped player without the licence may not', combat.storyMayHurt(crassius, 4) == false)
+  check('nor may the licensed player hurt a different story actor', combat.storyMayHurt(fargoth, 3) == false)
+  check('a player not mapped yet (joined since the last push) is refused', combat.storyMayHurt(fargoth, 99) == false)
+  check('a non-player source (no attackerId) is not vetoed', combat.storyMayHurt(fargoth, nil) == true)
+  check('an ordinary actor is not protected', combat.storyMayHurt(rat, 99) == true)
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('the melee veto refuses an avatar body the licence does not map yet',
+    cp:find("(not lic and avatars[attack.attacker.id])", 1, true) ~= nil)
+  check('every avatar body is noted on spawn and dropped on despawn',
+    gl:find('combat.noteAvatarBody(obj, true)', 1, true) ~= nil and gl:find('pcall(combat.noteAvatarBody, p.obj, false)', 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

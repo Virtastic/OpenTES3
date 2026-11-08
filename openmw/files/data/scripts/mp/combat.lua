@@ -391,13 +391,25 @@ combat.handlers.MP_StoryLicense = function(data)
     section:set('byAvatar', byAvatar)
 end
 
--- A player's spell on a story actor lands only with a licence for it. Unknown attacker (no
--- licence received yet, a non-player source) = allowed: the rule degrades permissive.
+-- OT3-164: every player avatar body on this peer, licensed or not yet mapped, so the melee veto
+-- (companion.lua) can tell a player's avatar from an NPC attacker. Kept by global.lua's puppet
+-- spawn/despawn; a body spawned since the last StoryLicense is in here before it is in byAvatar.
+local avatarBodies = {}
+function combat.noteAvatarBody(obj, on)
+    if not mp.isSystem() then return end
+    avatarBodies[obj.id] = on and true or nil
+    pcall(function() require('openmw.storage').globalSection('mpStory'):set('avatars', avatarBodies) end)
+end
+
+-- A player's spell on a story actor lands only with a licence for it. A non-player source (no
+-- attackerId) is allowed; a PLAYER the licence does not map yet (just joined, before the next
+-- push) is refused: the rule defaults closed for players.
 function combat.storyMayHurt(victim, attackerId)
     local rid = victim.recordId and string.lower(victim.recordId)
     if not (rid and story.actors[rid]) then return true end
+    if attackerId == nil then return true end
     local lic = story.byPlayer[tostring(attackerId)]
-    return lic == nil or lic[rid] == true
+    return lic ~= nil and lic[rid] == true
 end
 
 function combat.init(d)

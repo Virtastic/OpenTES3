@@ -36,9 +36,10 @@ interface ContentTableDoc {
   spells?: Record<string, { mag: number; dur: number }>;
   races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number> }>;
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
-  // OT3-164: actor record id -> the quest ids whose journal entry licenses killing it. A story
-  // actor takes no damage from a player unless they (or a party member online) have started
-  // one of its quests. [] = nobody may hurt it.
+  // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
+  // operator override; the game data's own kill stages come from story-kills.json, see
+  // StoryKills). A story actor takes no damage from a player unless THAT character's quest
+  // calls for the kill. [] = only what the game data says.
   storyActors?: Record<string, string[]>;
   // OT3-179: personal stashes, as "<cellKey>|<refKey>" (e.g. "balmora, south wall cornerclub|c:1234:0").
   // Each character sees only what they put in; the content's own items never appear.
@@ -77,8 +78,10 @@ const DEFAULT_UNIQUE_ACTORS = [
   'trebonius artorius', 'hasphat antabolis', 'sharn gra-muzgob', 'nibani maesa',
   'sul-matuul', 'wulf', 'azura', 'gilvas barelo', 'king hlaalu helseth',
 ];
-// ponytail: conservative. Only actors nobody's quest asks you to kill; the ones a quest does
-// (Dagoth Ur, Almalexia, the Archmage route) stay off until an operator lists their quests.
+// The protected set. Which quest stage licenses a kill is not listed here: it is derived from the
+// game data at image build (tools/scan-quests.mjs story-kills.json: Dead filters, GetDeadCount
+// conditions and OnDeath blocks that set a stage), so a quest that needs one of these dead
+// licenses exactly the characters on it.
 const DEFAULT_STORY_ACTORS: Record<string, string[]> = Object.fromEntries([
   'fargoth', 'caius cosades', 'hasphat antabolis', 'sharn gra-muzgob', 'nibani maesa',
   'sul-matuul', 'divayth fyr', 'yagrum bagarn', 'mehra milo', 'vivec_god', 'azura', 'wulf',
@@ -104,6 +107,8 @@ export class ContentTable {
   readonly notableItems: ReadonlySet<string>;
   readonly items: ReadonlySet<string> | undefined;
   readonly storyActors: ReadonlyMap<string, string[]>;
+  // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
+  private storyKills = new Map<string, { quest: string; index: number }[]>();
   readonly stashes: ReadonlySet<string>;
   private readonly doc: ContentTableDoc;
 
@@ -119,18 +124,29 @@ export class ContentTable {
       .map(([id, qs]) => [id.toLowerCase(), qs.map((q) => q.toLowerCase())]));
   }
 
+  /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
+  setStoryKills(table: Record<string, { quest: string; index: number }[]>): void {
+    this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
+      [a.toLowerCase(), ks.filter((k) => typeof k?.quest === 'string' && Number.isFinite(k.index))
+        .map((k) => ({ quest: k.quest.toLowerCase(), index: k.index }))]));
+  }
+
   /**
    * OT3-164: which story actors each player may hurt. `players` holds EVERY human given (an
    * empty list = may hurt none), so the peer can tell a human's avatar from an NPC attacker.
-   * A quest counts once started; whether it is still on the stage that wants the kill is not known.
+   * PER CHARACTER: only the character's OWN journal counts (a party member's quest does not
+   * license them). A game-data kill stage licenses while the character is on that quest and
+   * still below the stage the death reaches; an operator-listed quest licenses once started.
    */
-  storyLicence(humans: { id: number; journal: Record<string, number>; party: Record<string, number>[] }[]):
+  storyLicence(humans: { id: number; journal: Record<string, number> }[]):
     { actors: string[]; players: Record<number, string[]> } {
     const players: Record<number, string[]> = {};
     for (const h of humans) {
-      const started = new Set<string>();
-      for (const j of [h.journal, ...h.party]) for (const q of Object.keys(j)) started.add(q.toLowerCase());
-      players[h.id] = [...this.storyActors].filter(([, qs]) => qs.some((q) => started.has(q))).map(([id]) => id);
+      const j = new Map(Object.entries(h.journal).map(([q, i]) => [q.toLowerCase(), i]));
+      players[h.id] = [...this.storyActors].filter(([id, qs]) =>
+        qs.some((q) => j.has(q))
+        || (this.storyKills.get(id) ?? []).some((k) => { const have = j.get(k.quest); return have !== undefined && have < k.index; }),
+      ).map(([id]) => id);
     }
     return { actors: [...this.storyActors.keys()], players };
   }
@@ -189,7 +205,22 @@ export class ContentTable {
   // <dataDir>/content-table.json, else the vanilla defaults. A malformed file is loud and
   // falls back rather than taking the world down: the rules it feeds are gameplay, not
   // safety, and a world that refuses to boot over a mod list is worse than a permissive one.
-  static async load(dataDir: string): Promise<ContentTable> {
+  static async load(dataDir: string, phaseDir?: string): Promise<ContentTable> {
+    const table = await ContentTable.loadDoc(dataDir);
+    if (phaseDir) {
+      try {
+        const kills = JSON.parse(await readFile(join(phaseDir, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number }[]>;
+        table.setStoryKills(kills);
+        const story = [...table.storyActors.keys()].filter((a) => kills[a]?.length);
+        log('info', 'content_table.story_kills', { actors: Object.keys(kills).length, storyActorsWithKillStages: story });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_kills', { error: String(err) });
+      }
+    }
+    return table;
+  }
+
+  private static async loadDoc(dataDir: string): Promise<ContentTable> {
     try {
       const raw = await readFile(join(dataDir, 'content-table.json'), 'utf8');
       const doc = JSON.parse(raw) as ContentTableDoc;

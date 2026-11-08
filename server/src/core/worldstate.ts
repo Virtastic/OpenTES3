@@ -358,6 +358,13 @@ export class WorldState {
   // Phase 3 public economy: named/unique actors whose corpses drop nothing in a world
   // that respawns everything, and whether this world enforces that rule at all.
   private uniqueActors: ReadonlySet<string> = new Set();
+  // OT3-164: protected story actors (content-table storyActors). One licensed character's kill
+  // must not end everyone else's story, and an NPC body is one actor in the shared world -- it
+  // cannot be dead for one character and alive for another. So a story actor's death is
+  // recorded as RESPAWNING: it stands again after CORPSE_RESPAWN_HOURS like a levelled spawn.
+  // The kill tally (GetDeadCount) is per character already (charKills), so only the killer
+  // and witnesses' quests see the death.
+  storyActors: ReadonlySet<string> = new Set();
   private noDrop = false;
 
   // OT3-178: bound items may not reach the ground or a container; `lootParty` names who
@@ -1223,7 +1230,9 @@ export class WorldState {
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
     if ((deaths[ref.key]?.deathNo ?? -Infinity) >= deathNo) return; // duplicate death event
-    deaths[ref.key] = { deathNo, atH: nowH, ...(body.get('respawns') === true ? { respawns: true } : {}) };
+    const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
+    const respawns = body.get('respawns') === true || (deadRecord !== undefined && this.storyActors.has(deadRecord)); // OT3-164
+    deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
