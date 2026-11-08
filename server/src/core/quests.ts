@@ -124,6 +124,8 @@ export interface QuestCtx {
   holderOf?(cellKey: string): number | undefined;
   // #366: anomaly sink (moderation), same contract as movement/playerstate.
   noteAnomaly?(accountKey: string, kind: string): void;
+  // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
+  busyOf?(player: Player): boolean;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
   partyMembers?(accountKey: string): string[];
   // OT3-91: pay a co-present party member the quest credit gave nothing (see helperrewards.ts).
@@ -132,8 +134,23 @@ export interface QuestCtx {
   inQueue?(fn: () => Promise<void> | void): Promise<void>;
 }
 
-/** OT3-90: a party member who has not pressed anything for this long earns no party credit. */
+/** OT3-90: a party member who has shown no sign of being at the keyboard for this long earns
+ *  no party credit (nor helper gold, OT3-91). */
 export const PARTY_CREDIT_AFK_MS = 5 * 60_000;
+
+/** OT3-90/105: is this member at the keyboard for party credit? Movement input is only one sign:
+ *  a player reading a conversation, in the inventory or bartering sends no PlayerInput at all.
+ *  So a member counts as present when ANY of these holds -- PlayerInput, or a keyboard-only event
+ *  (menu/dialogue edge, dialogue line, container, pickup, chat; Player.lastActivityAt) within
+ *  PARTY_CREDIT_AFK_MS, or right now busy in a menu (OT3-105, server-capped and cleared by damage)
+ *  or in a conversation (ended after DIALOGUE_IDLE_MS of silence). Anti-AFK farming still holds:
+ *  someone who walked away sends none of these, and both live states expire on their own. */
+export function presentForCredit(m: Pick<Player, 'lastInputAt' | 'lastActivityAt'>, now: number,
+  live: { busy?: boolean; talking?: boolean } = {}): boolean {
+  if (live.busy || live.talking) return true;
+  const fresh = (t: number | undefined) => t !== undefined && now - t <= PARTY_CREDIT_AFK_MS;
+  return fresh(m.lastInputAt) || fresh(m.lastActivityAt);
+}
 
 type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
 
@@ -414,7 +431,7 @@ export class Quests {
   }
 
   // OT3-90: party credit. A member gets the stage the writer just reached when they are
-  // online, co-present (same or visible cell), not AFK, already on the quest (eligibility:
+  // online, co-present (same or visible cell), not AFK (presentForCredit), already on the quest (eligibility:
   // a quest they never started, e.g. another faction's, gives nothing) and behind it. Only
   // ever forward: a member at or past the stage keeps theirs, so a branch they already took
   // is never overwritten. Each write is to the member's OWN journal (OT3-51), and their
@@ -428,7 +445,7 @@ export class Quests {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
       if (!m || m.system || !m.inWorld || !cellsVisible(player.cellKey, m.cellKey)) continue;
-      if (m.lastInputAt === undefined || now - m.lastInputAt > PARTY_CREDIT_AFK_MS) continue;
+      if (!presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) })) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
       if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
       this.ctx.players.update(m.charId, (doc) => {

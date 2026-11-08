@@ -53,6 +53,11 @@ const REBASE_MAX = 8192;
  *  and PROTOCOL.md already promises the global tier is rate limited. Nobody sustains five
  *  lines a second, and the burst absorbs a pasted paragraph or a client catching up, so this
  *  is invisible to a person and ends a flood without disconnecting anybody. */
+// OT3-90/105: events only a player at the keyboard sends (no timer or regen sends these), so
+// they count as presence for party credit alongside PlayerInput (Player.lastActivityAt).
+const USER_ACTIVITY_EVENTS = new Set([
+  'UiBusy', 'DialogueLock', 'TopicsLearned', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend',
+]);
 const CHAT_PER_SEC = 5;
 const CHAT_BURST = 20;
 
@@ -881,6 +886,7 @@ export class Connection implements Peer {
     // No AdminCommand event any more. Operator commands enter through ONE door, the
     // dashboard's POST /admin/api/command (server.ts runCommand -> Admin.exec); a client
     // cannot ask for them. The in-game admin window that sent this is gone with it.
+    if (!this.isSystem && USER_ACTIVITY_EVENTS.has(name)) this.player.lastActivityAt = Date.now(); // OT3-90/105
     if (this.ctx.m7.handleEvent(this.player, name, value)) return; // M7 family
     if (this.ctx.trades?.handleEvent(this.player, name, value)) return; // OT3-177
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163

@@ -95,6 +95,11 @@ export interface Player {
   // Wall-clock of the newest PlayerInput frame from this connection; the peer's avatar pose
   // only overrides the client-authored one while this is fresh (per-player degraded mode).
   lastInputAt?: number;
+  // OT3-90/105: wall-clock of the newest event that only a player at the keyboard sends -- a
+  // menu or dialogue edge, a dialogue line, a container or pickup, chat (connection.ts
+  // USER_ACTIVITY_EVENTS). A player reading a conversation or sorting a chest sends no
+  // PlayerInput, and party credit must not read that as AFK (quests.ts presentForCredit).
+  lastActivityAt?: number;
   // Wall-clock of the peer's newest avatar-bars report for this player; while fresh the
   // client's own PlayerStatsDynamic assertion is ignored (Phase 4A one-writer rule).
   peerStatsAt?: number;

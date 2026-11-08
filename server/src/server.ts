@@ -717,6 +717,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
+    busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.personalDisposition = (player, ref, cellKey, d) => quests.notePersonalDisposition(player, ref, cellKey, d);

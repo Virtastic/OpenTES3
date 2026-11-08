@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Quests } from '../src/core/quests';
+import { Quests, presentForCredit, PARTY_CREDIT_AFK_MS } from '../src/core/quests';
 import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
@@ -13,12 +13,13 @@ import { tmpDataDir } from './helpers';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[] } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[] } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
   const list: Player[] = [];
   const sent = new Map<string, Sent[]>();
+  const helped: string[] = [];
 
   const add = (acct: string, cellKey = '0,0'): Player => {
     const box: Sent[] = [];
@@ -48,10 +49,12 @@ function harness(opts: { worldGlobals?: string[]; party?: string[] } = {}) {
     regressAllowed: () => false,
     ...(opts.party ? { partyMembers: (a: string) => (opts.party!.includes(a) ? opts.party! : [a]) } : {}),
     ...(opts.worldGlobals ? { worldGlobals: opts.worldGlobals } : {}),
+    ...(opts.busy ? { busyOf: (p: Player) => opts.busy!.includes(p.accountKey) } : {}),
+    helperReward: (_w: Player, h: Player) => void helped.push(h.accountKey),
   });
 
   return {
-    quests, players, add,
+    quests, players, add, helped,
     events: (acct: string, name: string) => (sent.get(acct) ?? []).filter((e) => e.name === name),
     journalOf: (acct: string) => players.getCached(acct)?.journal ?? {},
     setJournal: (acct: string, questId: string, idx: number) =>
@@ -155,5 +158,42 @@ test('party credit reaches co-present active members on the quest, and only forw
   // near's client echoes the relayed entry: a no-op, and no ping-pong back to lead.
   w.quests.handleEvent(near, 'JournalEntry', entry('MQ', 20));
   assert.equal(w.events('lead', 'JournalEntry').length, 0);
+  await w.close();
+});
+
+// OT3-90/105: presence for credit is not only movement input. A member reading a conversation,
+// in a menu or sorting a chest sends no PlayerInput; they are at the keyboard all the same.
+test('presentForCredit: input, keyboard-only events, busy and talking count; silence does not', () => {
+  const now = 1_000_000_000;
+  const old = now - PARTY_CREDIT_AFK_MS - 1;
+  assert.equal(presentForCredit({ lastInputAt: now }, now), true, 'fresh input');
+  assert.equal(presentForCredit({ lastInputAt: old }, now), false, 'stale input, nothing else');
+  assert.equal(presentForCredit({}, now), false, 'never pressed anything');
+  assert.equal(presentForCredit({ lastInputAt: old, lastActivityAt: now - 60_000 }, now), true, 'a dialogue line / menu edge a minute ago');
+  assert.equal(presentForCredit({ lastInputAt: old, lastActivityAt: old }, now), false, 'both stale: AFK');
+  assert.equal(presentForCredit({ lastInputAt: old }, now, { busy: true }), true, 'in a menu right now');
+  assert.equal(presentForCredit({}, now, { talking: true }), true, 'in a conversation right now');
+  assert.equal(presentForCredit({ lastInputAt: old }, now, { busy: false, talking: false }), false);
+});
+
+test('a party member in a menu or a dialogue still gets party credit and helper gold (OT3-90/91/105)', async () => {
+  const w = harness({ party: ['lead', 'menu', 'reader', 'helper', 'gone'], busy: ['menu', 'helper'] });
+  const now = Date.now();
+  const stale = now - 10 * 60_000;
+  const lead = w.add('lead', '0,0');
+  const menu = w.add('menu', '0,0');     // no input for 10 min, but in the inventory right now
+  const reader = w.add('reader', '0,0'); // no input for 10 min, read a dialogue line a minute ago
+  const helper = w.add('helper', '0,0'); // not on the quest, in a menu: helper gold
+  const gone = w.add('gone', '0,0');     // walked away: nothing for 10 min
+  (lead as { lastInputAt?: number }).lastInputAt = now;
+  for (const p of [menu, reader, helper, gone]) (p as { lastInputAt?: number }).lastInputAt = stale;
+  (reader as { lastActivityAt?: number }).lastActivityAt = now - 60_000;
+  (gone as { lastActivityAt?: number }).lastActivityAt = stale;
+  for (const a of ['lead', 'menu', 'reader', 'gone']) w.setJournal(a, 'MQ', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('MQ', 20));
+  assert.equal(w.journalOf('menu').MQ, 20, 'a member busy in a menu is credited');
+  assert.equal(w.journalOf('reader').MQ, 20, 'a member reading dialogue (recent keyboard-only event) is credited');
+  assert.equal(w.journalOf('gone').MQ, 10, 'a member silent for 10 min is still AFK');
+  assert.deepEqual(w.helped, ['helper'], 'helper gold reaches the busy helper, not the AFK one');
   await w.close();
 });
