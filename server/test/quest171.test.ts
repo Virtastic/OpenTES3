@@ -24,7 +24,7 @@ async function party(t: T, sharing?: Record<string, unknown>) {
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
 
-    configOverride: { server: { password: PEER_PASS }, login: { allowHarnessAuth: true }, sharing: { journal: true, questVars: true, factions: true, ...sharing } } as never,
+    configOverride: { server: { password: PEER_PASS }, login: { allowHarnessAuth: true }, sharing: { ...sharing } } as never,
   });
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -110,7 +110,7 @@ test('the global-script union is bounded to the peer and the characters online',
 test('a client write refused as peer-owned is answered with the peer value', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { questVars: true, worldGlobals: ['mp_world_gate'] } } as never,
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { worldGlobals: ['mp_world_gate'] } } as never,
   });
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -138,7 +138,7 @@ test('a client write refused as peer-owned is answered with the peer value', asy
 test('a rejoiner is given world globals with their seqs, and a stale write is answered', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { questVars: true, worldGlobals: ['mp_world_seq'] } } as never,
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { worldGlobals: ['mp_world_seq'] } } as never,
   });
   t.after(() => server.close());
   const a = await TestClient.connect(server.port);
@@ -164,7 +164,7 @@ test('a rejoiner is given world globals with their seqs, and a stale write is an
 test("a member var is filed under the object's own cell, which must be in the writer's reach", async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { journal: true, questVars: true, factions: true } },
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } },
   });
   t.after(() => server.close());
   const a = await TestClient.connect(server.port);

@@ -85,10 +85,8 @@ export interface Config {
   };
   content: { enforce: 'strict' | 'names' | 'off'; allowStockSwap: boolean };
   sharing: {
-    journal: boolean;
-    questVars: boolean;
-    factions: boolean;
-    crime: boolean;
+    // OT3-51/OT3-113: journal, quest globals, factions and crime are per character; the old
+    // journal/questVars/factions/crime switches are ignored (warned once at load).
     map: boolean;
     regressAllowlist: string[];
     // Phase 4: mwscript globals that are WORLD state rather than a character's quest
@@ -570,10 +568,6 @@ function validate(t: Tree): Config {
       allowStockSwap: reqBool(t, 'content', 'allowStockSwap'),
     },
     sharing: {
-      journal: reqBool(t, 'sharing', 'journal'),
-      questVars: reqBool(t, 'sharing', 'questVars'),
-      factions: reqBool(t, 'sharing', 'factions'),
-      crime: reqBool(t, 'sharing', 'crime'),
       map: reqBool(t, 'sharing', 'map'),
       regressAllowlist: reqStrArray(t, 'sharing', 'regressAllowlist'),
       worldGlobals: reqStrArray(t, 'sharing', 'worldGlobals'),
@@ -943,6 +937,14 @@ export function loadConfig(dataDir: string, override?: DeepPartial<Config>, shar
   // OT3-40: the invite code is gone. A leftover [login] inviteCode / inviteHelpUrl changes nothing; say so.
   if (operatorTrees.some((t) => t && isTree(t['login']) && ('inviteCode' in t['login'] || 'inviteHelpUrl' in t['login'])))
     log('warn', 'config.ignored_invite_code', { fix: 'delete [login] inviteCode and inviteHelpUrl: the invite code was removed; use allowRegistration' });
+  // OT3-51/OT3-113: journal, quest globals, factions and crime are per character, so the old
+  // [sharing] switches for them change nothing. A config that still states them loads; say so once.
+  {
+    const dead = ['journal', 'questVars', 'factions', 'crime'];
+    const stated = dead.filter((k) => operatorTrees.some((t) => t && isTree(t['sharing']) && k in t['sharing']));
+    if (stated.length)
+      log('warn', 'config.ignored_sharing', { keys: stated, fix: `delete [sharing] ${stated.join(', ')}: progression is per character (OT3-51); only map is shared` });
+  }
   // THE GATEWAY CREDENTIAL GENERATES ITSELF. A world process proves to the gateway that it is
   // part of the platform with a shared secret, and without one a player cannot create a world
   // from inside the game at all. Requiring an operator to invent and paste a string into

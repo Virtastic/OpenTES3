@@ -86,7 +86,8 @@ const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
 
-export type ShareFamily = 'journal' | 'questVars' | 'factions' | 'crime' | 'map';
+// OT3-51/OT3-113: only the map is still a shared family; progression is per character.
+export type ShareFamily = 'map';
 
 export const QUEST_EVENTS = new Set([
   'JournalEntry',
@@ -538,7 +539,7 @@ export class Quests {
       return;
     }
     // Phase 4: character-shadowed globals are the DEFAULT, and shadowing is PERSISTENCE,
-    // not relaying — so it happens whatever the questVars sharing policy says. Store on
+    // not relaying — so it happens for every character alike. Store on
     // the character (a rejoin or world hop restores the player's own quest state) and
     // relay to nobody: relaying is what makes two party members at different stages
     // overwrite each other forever.

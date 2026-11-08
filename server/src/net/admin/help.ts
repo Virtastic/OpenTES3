@@ -105,10 +105,6 @@ export const HELP: Record<string, FieldHelp> = {
   'economy.refuseUnownedDrops': { text: 'Refuse an attempt to drop an item the server does not believe the player is holding. Off by default while the item-tracking path matures, expect occasional false refusals if you turn it on.' },
 
   // --- sharing --------------------------------------------------------------------------
-  'sharing.journal': { text: 'Share quest journal progress between players. Off gives everyone their own private journal.' },
-  'sharing.questVars': { text: 'Share the script variables that drive quests. Off means each player advances quests independently.' },
-  'sharing.factions': { text: 'Share faction rank and reputation.' },
-  'sharing.crime': { text: 'Share bounties and crime state, so one player\'s theft is everyone\'s problem.' },
   'sharing.map': { text: 'Share explored map territory.' },
   'sharing.regressAllowlist': { text: 'Quest ids allowed to move BACKWARDS. Most quests only ever advance, so a lower stage arriving is normally a bug and is ignored; list the exceptions here.' },
   'sharing.worldGlobals': { text: 'Quest globals that belong to the world rather than to each character. Everything not listed here is kept per-character.' },

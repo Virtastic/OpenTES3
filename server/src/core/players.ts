@@ -118,8 +118,8 @@ export interface Player {
   cellStateBurstAt?: number;
   /** OT3-81: custom record ids this client already holds (RecordsSync sent or authored by it). */
   knownRecords?: Set<string>;
-  // THE BOUNTY THE WORLD HOLDS THIS PLAYER TO, live. Not doc.bounty: with [sharing] crime the
-  // party has ONE criminal record (shared.bounty), and before OT3-31 a guest's crime was persisted on
+  // THE BOUNTY THE WORLD HOLDS THIS PLAYER TO, live. Not doc.bounty: before OT3-51 a shared-crime
+  // party had ONE criminal record (shared.bounty), and before OT3-31 a guest's crime was persisted on
   // the campaign they were visiting, so the guest's own doc said 0 while the owner's said the
   // guest's number. Seeding avatars from the doc hunted the host for the
   // guest's murder and let the guest walk. Set on join from the world's view, updated on

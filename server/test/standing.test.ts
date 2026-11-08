@@ -66,7 +66,7 @@ test("personal crime: a guest's welcome carries their own bounty, not the host's
   const { SocialStore } = await import('../src/core/socialstore');
   const dataDir = tmpDataDir();
   new SocialStore(dataDir).addFriend('host', 'guest', Date.now());
-  const personal = { login: { allowHarnessAuth: true }, sharing: { crime: false } } as never;
+  const personal = { login: { allowHarnessAuth: true } } as never;
   const home = await startServer({ requireGameData: false, dataDir: tmpDataDir(), sharedDir: dataDir, port: 0, host: '127.0.0.1', worldId: 'priv-guest', configOverride: personal });
   const g0 = await TestClient.connect(home.port);
   await g0.joinAsNew('Guest', 'hunter22');
@@ -163,7 +163,7 @@ test("with factions off, a guest's rank lands on the guest's doc, not the host's
   const { SocialStore } = await import('../src/core/socialstore');
   const dataDir = tmpDataDir();
   new SocialStore(dataDir).addFriend('host', 'guest', Date.now());
-  const off = { login: { allowHarnessAuth: true }, sharing: { factions: false } } as never;
+  const off = { login: { allowHarnessAuth: true } } as never;
   const world = await startServer({ requireGameData: false, dataDir: tmpDataDir(), sharedDir: dataDir, port: 0, host: '127.0.0.1', worldId: 'priv-host', configOverride: off });
   t.after(() => world.close());
   const host = await TestClient.connect(world.port);

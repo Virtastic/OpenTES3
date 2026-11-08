@@ -115,7 +115,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | key | default | meaning |
 |---|---|---|
 | `plugins` | `["motd", "respawn", "death-penalty", "pvp", "sharing"]` | built-in plugins to load, in order |
-| `[sharing] journal/questVars/factions/crime/map` | `true` | per-family M6 sharing; `false` = individual mode (stored per-player, never relayed) |
+| `[sharing] map` | `true` | shared explored map (M7). Journal, quest globals, factions and crime are per character (OT3-51/113); the old `journal/questVars/factions/crime` keys are ignored with a warning |
 | `[sharing] regressAllowlist` | `[]` | quest ids allowed to move backwards; everything else is monotonic-max |
 | `[rules] respawnCellKey/X/Y/Z` | `"village"`, `0,0,0` | where the respawn plugin sends the dead (placeholder demo coords) |
 | `[rules] deathPenalty` | `"none"` | death-penalty plugin mode (`"none"` = no-op seed) |

@@ -22,7 +22,7 @@ async function world(t: { after(fn: () => unknown): void }) {
     configOverride: {
       server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 },
       // Two relayed world globals so the gate is observable on the wire.
-      sharing: { questVars: true, worldGlobals: ['mp_test_global', 'mp_dialogue_only'] },
+      sharing: { worldGlobals: ['mp_test_global', 'mp_dialogue_only'] },
     },
   });
   t.after(() => server.close());
