@@ -12,7 +12,7 @@
 //      they fell for DOWNED_MS while the party is told; a party member's Restore Health
 //      (spell or scroll) stands them up in place. Unrevived, they respawn by the order below.
 //   1. The operator's configured respawn point, if they set one.
-//   1b. The friendly settlement this character last visited (entered a building of): outside
+//   1b. The last town with a temple or chapel this character visited (entered a building of): outside
 //       the door they used. All items kept.
 //   1c. The nearest temple or shrine this character has visited (OT3-174), all items kept.
 //   2. WHERE YOU DIED. Not ideal (it can loop in a bad spot) but it is recoverable, and it is

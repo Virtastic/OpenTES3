@@ -228,22 +228,18 @@ const MOVE_WINDOW_MS = 200;
 const SHRINE_CELL = /\b(temple|chapels?|high fane|imperial shrine)\b|^maar gan, shrine$/i;
 const EXTERIOR_CELL = /^-?\d+,-?\d+$/;
 const MAX_SHRINES = 64;
-// The friendly settlements a dead character comes back to: the one whose building they last
-// entered. Morrowind names every town interior "<Town>, <Place>", so the prefix is the town.
-// Vvardenfell, Tribunal and Bloodmoon towns, Great House strongholds and Legion forts; no
-// ruins, caves, camps or Telvanni towers of hostile wizards.
+// The towns a dead character comes back to: the last one with a temple or chapel whose
+// building they entered (any building -- the tavern counts; they reappear outside its door).
+// Morrowind names every town interior "<Town>, <Place>" (Mournhold "<Place>: <Room>" too), so
+// the prefix is the town. Towns without a Tribunal temple, Imperial chapel or shrine (Seyda
+// Neen, Caldera, Pelagiad, Hla Oad...) do not count: you go back to the last one that did.
 export const FRIENDLY_SETTLEMENTS = new Set([
-  'seyda neen', 'balmora', 'vivec', 'ald-ruhn', "ald'ruhn", 'ald velothi', 'caldera', 'dagon fel',
-  'ebonheart', 'gnaar mok', 'gnisis', 'hla oad', 'khuul', 'maar gan', 'molag mar', 'pelagiad',
-  'sadrith mora', 'wolverine hall', 'suran', 'tel aruhn', 'tel branora', 'tel mora', 'tel vos',
-  'vos', 'tel uvirith', 'ghostgate', 'buckmoth legion fort', 'moonmoth legion fort',
-  'fort pelagiad', 'fort darius', 'fort moonmoth', 'fort buckmoth', 'hlormaren', 'rethan manor',
-  'falensarano', 'indarys manor', 'bal isra', 'mournhold', 'raven rock', 'skaal village',
-  'fort frostmoth', 'thirsk',
+  'balmora', 'vivec', 'ald-ruhn', "ald'ruhn", 'gnisis', 'maar gan', 'molag mar', 'suran',
+  'ghostgate', 'ebonheart', 'sadrith mora', 'wolverine hall', 'vos', 'mournhold',
+  'mournhold temple', 'fort frostmoth',
 ]);
 export function settlementOf(cellKey: string): string | undefined {
-  const comma = cellKey.indexOf(',');
-  const town = (comma > 0 ? cellKey.slice(0, comma) : cellKey).trim().toLowerCase();
+  const town = cellKey.split(/[,:]/)[0]!.trim().toLowerCase();
   return FRIENDLY_SETTLEMENTS.has(town) ? town : undefined;
 }
 

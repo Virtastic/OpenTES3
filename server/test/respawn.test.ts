@@ -191,17 +191,19 @@ test('a repeat death within 5 minutes returns weakened, from level 5', (t) => {
 // The last friendly settlement visited beats the nearest shrine.
 test('back outside the last friendly settlement visited, ahead of any shrine', () => {
   const { api, events } = partyApi({ shrines: [BALMORA], fell: { cellKey: '-2,6', x: -15000, y: 50000, z: 100 } });
-  Object.assign(api, { settlementOf: () => ({ name: 'seyda neen', cellKey: '-2,-9', x: -11000, y: -71000, z: 120 }) });
+  Object.assign(api, { settlementOf: () => ({ name: 'balmora', cellKey: '-2,-9', x: -11000, y: -71000, z: 120 }) });
   respawn.onPlayerDeath!(api, DEAD);
   const res = events.find((e) => e.name === 'PlayerResurrect');
   assert.deepEqual(res!.body, { cellKey: '-2,-9', x: -11000, y: -71000, z: 120, restoreHp: true });
 });
 
-test('settlementOf: town interiors count, ruins and caves do not', async () => {
+test('settlementOf: temple-town interiors count; templeless towns, ruins and caves do not', async () => {
   const { settlementOf } = await import('../src/net/connection');
   assert.equal(settlementOf('Balmora, Council Club'), 'balmora');
-  assert.equal(settlementOf('seyda neen, arrille\'s tradehouse'), 'seyda neen');
+  assert.equal(settlementOf('seyda neen, arrille\'s tradehouse'), undefined, 'no temple in Seyda Neen');
+  assert.equal(settlementOf('Gnisis, Madach Tradehouse'), 'gnisis');
   assert.equal(settlementOf('Mournhold, Royal Palace: Courtyard'), 'mournhold');
+  assert.equal(settlementOf('Mournhold Temple: Reception Area'), 'mournhold temple');
   assert.equal(settlementOf('Arkngthand, Hall of Centrifuge'), undefined);
   assert.equal(settlementOf('Addamasartus'), undefined);
 });
