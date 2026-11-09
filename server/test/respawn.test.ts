@@ -207,3 +207,11 @@ test('settlementOf: temple-town interiors count; templeless towns, ruins and cav
   assert.equal(settlementOf('Arkngthand, Hall of Centrifuge'), undefined);
   assert.equal(settlementOf('Addamasartus'), undefined);
 });
+
+test('the last temple town beats even the operator\'s configured point', () => {
+  const { api, events } = fakeApi({ positions: { 1: { cellKey: '-2,6', x: 0, y: 0, z: 0 } } });
+  Object.assign(api, { settlementOf: () => ({ name: 'balmora', cellKey: '-3,-2', x: 1, y: 2, z: 3 }) });
+  respawn.onPlayerDeath!(api, DEAD);
+  const res = events.find((e) => e.name === 'PlayerResurrect');
+  assert.equal((res!.body as { cellKey: string }).cellKey, '-3,-2');
+});

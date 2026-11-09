@@ -11,9 +11,9 @@
 //   0. DOWNED (OT3-174): with a party member online, nobody respawns at once. They lie where
 //      they fell for DOWNED_MS while the party is told; a party member's Restore Health
 //      (spell or scroll) stands them up in place. Unrevived, they respawn by the order below.
-//   1. The operator's configured respawn point, if they set one.
-//   1b. The last town with a temple or chapel this character visited (entered a building of): outside
-//       the door they used. All items kept.
+//   1. The last town with a temple or chapel this character visited (entered a building of):
+//      outside the door they used. All items kept. Ahead of even the configured point.
+//   1b. The operator's configured respawn point, if they set one.
 //   1c. The nearest temple or shrine this character has visited (OT3-174), all items kept.
 //   2. WHERE YOU DIED. Not ideal (it can loop in a bad spot) but it is recoverable, and it is
 //      strictly better than the alternative below.
@@ -90,13 +90,13 @@ function respawnNow(api: PluginApi, player: PluginPlayer) {
   // so a where-you-fell below it comes back at the surface of the same spot: breath
   // restored, able to swim for the shore. Interiors keep their own water levels, which the
   // server does not know; the operator's configured point is untouched.
-  const town = configured ? undefined : api.settlementOf?.(player.id);
+  const town = api.settlementOf?.(player.id); // ahead of even the configured point
   const settlement = town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined;
   const shrine = configured || settlement ? undefined : nearestShrine(api, player.id, whereTheyFell);
   const surfaced = whereTheyFell && !configured && !settlement && !shrine && /^-?\d+,-?\d+$/.test(whereTheyFell.cellKey) && whereTheyFell.z < 0
     ? { ...whereTheyFell, z: 32 }
     : undefined;
-  const dest = configured ?? settlement ?? shrine ?? surfaced ?? whereTheyFell;
+  const dest = settlement ?? configured ?? shrine ?? surfaced ?? whereTheyFell;
   if (!dest) {
     // No configured point, and no pose yet (died before ever moving). Nothing to send
     // — the client keeps its own position rather than being teleported into the void.
@@ -110,7 +110,7 @@ function respawnNow(api: PluginApi, player: PluginPlayer) {
   if (weak) api.chat(player.id, { channel: 'server', text: 'You died again so soon: you return weakened (half health, magicka and fatigue).' });
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
-    via: configured ? 'configured' : settlement ? `settlement:${town!.name}` : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
+    via: settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
   });
 }
 
