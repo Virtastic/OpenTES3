@@ -2176,10 +2176,17 @@ const tool = (icon, title, blurb, bodyHtml, btnId, btnLabel, extra = '') => html
  */
 const CELL_UNITS = 8192;
 const REGION_TONES = ['#0d6efd', '#198754', '#d63384', '#fd7e14', '#6f42c1', '#20c997', '#dc3545', '#6c757d'];
+let worldMapBg; // { x0, y0, x1, y1, px, url } once fetched; null when the server has none
 async function pageMap() {
   setTitle('Map', 'Who is where, and the health of each region peer. Live.');
   view().innerHTML = html`<div id="mapBox"></div>`;
   const box = $('#mapBox');
+  if (worldMapBg === undefined) {
+    try {
+      const m = await worldApi('/worldmap');
+      worldMapBg = { ...m, url: `data:image/png;base64,${m.png}` };
+    } catch { worldMapBg = null; }
+  }
   const draw = async () => {
     let o;
     try { o = await worldApi('/overview'); } catch (e) {
@@ -2192,8 +2199,9 @@ async function pageMap() {
     const players = o.players || [];
     const outside = players.filter((p) => p.pos && /^-?\d+,-?\d+$/.test(p.cellKey || ''));
     const inside = players.filter((p) => !outside.includes(p));
-    // Vvardenfell's grid is roughly -20..30 x -20..30; widen to whoever is outside it.
-    let x0 = -20, x1 = 30, y0 = -20, y1 = 30;
+    // The drawn world's bounds (else Vvardenfell's rough -20..30 grid); widen to whoever is outside it.
+    const bg = worldMapBg;
+    let x0 = bg ? bg.x0 : -20, x1 = bg ? bg.x1 + 1 : 30, y0 = bg ? bg.y0 : -20, y1 = bg ? bg.y1 + 1 : 30;
     for (const p of outside) {
       const cx = Math.floor(p.pos.x / CELL_UNITS), cy = Math.floor(p.pos.y / CELL_UNITS);
       x0 = Math.min(x0, cx - 1); x1 = Math.max(x1, cx + 2); y0 = Math.min(y0, cy - 1); y1 = Math.max(y1, cy + 2);
@@ -2223,7 +2231,10 @@ async function pageMap() {
           <div class="card-header"><h3 class="card-title"><i class="bi bi-map me-2"></i>Players, ${players.length} online</h3>
             <div class="card-tools">${raw(legend)}</div></div>
           <div class="card-body"><svg id="liveMap" viewBox="0 0 ${W} ${H}" class="w-100 border rounded"
-            style="background:#e9f2f9" role="img" aria-label="Map of online players">${raw(dots)}</svg>
+            style="background:#5f7fa0" role="img" aria-label="Map of online players">${raw(bg ? html`<image href="${bg.url}"
+              x="${px((bg.x0) * CELL_UNITS).toFixed(1)}" y="${py((bg.y1 + 1) * CELL_UNITS).toFixed(1)}"
+              width="${((bg.x1 - bg.x0 + 1) * sc).toFixed(1)}" height="${((bg.y1 - bg.y0 + 1) * sc).toFixed(1)}"
+              preserveAspectRatio="none" style="image-rendering:pixelated"/>` : '')}${raw(dots)}</svg>
             ${raw(inside.length ? html`<p class="small text-secondary mt-2 mb-0">Indoors: ${inside
               .map((p) => `${p.name} (${p.cellKey || '?'}, ${p.region || '?'})`).join(', ')}</p>` : '')}
           </div></div></div>

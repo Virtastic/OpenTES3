@@ -86,6 +86,7 @@ import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell } from './core/movement';
+import { worldMapFor } from './core/worldmap';
 import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSettings, hashContentFiles, type GameData } from './core/gamedata';
 
 // [rules] timeSkip="owner": the one world has no owning player, so moving the shared clock is a
@@ -1010,6 +1011,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metricsSnapshot: () => summariseMetrics(),
     // OT3-192: the Economy page. OT3-189's counters as JSON: gold in/out by source since this
     // process started, and the items gained most over the last 1-2 hours.
+    worldMap: () => {
+      const dir = gameDataDir(sharedDir);
+      const gd = detectGameData(dir, orderedContent(dir, sharedDir));
+      return gd.ok ? worldMapFor(gd.dir, gd.contentFiles) : undefined;
+    },
     economy: () => {
       const sources: GoldSource[] = ['loot', 'merchant', 'quest', 'trade', 'admin', 'other'];
       const rows = sources.map((source) => ({ source,

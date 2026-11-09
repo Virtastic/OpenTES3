@@ -37,6 +37,7 @@
 //   POST /admin/api/saves/uploaded     [owner]     confirm one landed
 //   GET  /admin/api/logs               [moderator] ring buffer + on-disk history
 //   GET  /admin/api/metrics            [moderator] the existing registry, as JSON
+//   GET  /admin/api/worldmap           [moderator] the live map's background image (land records)
 //   GET  /admin/api/economy            [moderator] gold sources/sinks, top item movers (OT3-192)
 //   GET  /admin/api/signups?days=      [moderator] new accounts, probation, limiter, shared IPs, bans (OT3-192)
 //   GET  /admin/api/accounts           [moderator]
@@ -142,6 +143,8 @@ export interface AdminDeps {
   metricsSnapshot(): unknown;
   /** OT3-192: the Economy page (gold sources and sinks, top item movers). */
   economy?(): unknown;
+  /** The live map's background: the world drawn from the game's land records, or undefined. */
+  worldMap?(): { png: Buffer; x0: number; y0: number; x1: number; y1: number; px: number } | undefined;
   /** OT3-192: the Signups & abuse page (recent accounts, probation, limiter, shared IPs, bans). */
   signups?(days: number): unknown;
   gameDataDir: string;
@@ -1018,6 +1021,13 @@ export function adminRoutes(deps: AdminDeps) {
     }
 
     // OT3-192: the Economy and Signups & abuse pages. Absent deps (the gateway) = 404 below.
+    if (method === 'GET' && path === '/admin/api/worldmap' && deps.worldMap) {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      const m = deps.worldMap();
+      if (!m) { json(res, 404, { error: 'no game data to draw the map from' }); return true; }
+      json(res, 200, { x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, px: m.px, png: m.png.toString('base64') });
+      return true;
+    }
     if (method === 'GET' && path === '/admin/api/economy' && deps.economy) {
       if (!await gate(req, res, auth, 'moderator')) return true;
       json(res, 200, deps.economy());
