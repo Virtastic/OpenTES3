@@ -58,6 +58,8 @@ export interface PluginApi {
   shrinesOf?(playerId: number): { shrines: { cellKey: string; x: number; y: number; z: number; ex?: number; ey?: number }[]; outside?: { x: number; y: number } };
   /** OT3-174: the character's base health, when their stats are known. */
   maxHealthOf?(playerId: number): number | undefined;
+  /** The friendly settlement this character last entered a building of, and where to respawn. */
+  settlementOf?(playerId: number): { name: string; cellKey: string; x: number; y: number; z: number } | undefined;
   /** OT3-199: the character's rank in a faction (lowercase id, e.g. 'fighters guild'), or
    *  undefined when not a member (or expelled). */
   factionRankOf?(playerId: number, factionId: string): number | undefined;

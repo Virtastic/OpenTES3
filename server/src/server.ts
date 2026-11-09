@@ -366,6 +366,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         .filter((m): m is Player => m !== undefined && m.inWorld)
         .map((m) => m.id);
     },
+    settlementOf: (playerId) => {
+      const p = roster.get(playerId);
+      return p ? playerStore.getCached(p.charId)?.settlement : undefined;
+    },
     shrinesOf: (playerId) => {
       const p = roster.get(playerId);
       return { shrines: (p && playerStore.getCached(p.charId)?.shrines) || [], outside: p?.lastOutside };

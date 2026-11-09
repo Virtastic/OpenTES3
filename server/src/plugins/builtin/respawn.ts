@@ -12,7 +12,9 @@
 //      they fell for DOWNED_MS while the party is told; a party member's Restore Health
 //      (spell or scroll) stands them up in place. Unrevived, they respawn by the order below.
 //   1. The operator's configured respawn point, if they set one.
-//   1b. The nearest temple or shrine this character has visited (OT3-174), all items kept.
+//   1b. The friendly settlement this character last visited (entered a building of): outside
+//       the door they used. All items kept.
+//   1c. The nearest temple or shrine this character has visited (OT3-174), all items kept.
 //   2. WHERE YOU DIED. Not ideal (it can loop in a bad spot) but it is recoverable, and it is
 //      strictly better than the alternative below.
 //
@@ -88,11 +90,13 @@ function respawnNow(api: PluginApi, player: PluginPlayer) {
   // so a where-you-fell below it comes back at the surface of the same spot: breath
   // restored, able to swim for the shore. Interiors keep their own water levels, which the
   // server does not know; the operator's configured point is untouched.
-  const shrine = configured ? undefined : nearestShrine(api, player.id, whereTheyFell);
-  const surfaced = whereTheyFell && !configured && !shrine && /^-?\d+,-?\d+$/.test(whereTheyFell.cellKey) && whereTheyFell.z < 0
+  const town = configured ? undefined : api.settlementOf?.(player.id);
+  const settlement = town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined;
+  const shrine = configured || settlement ? undefined : nearestShrine(api, player.id, whereTheyFell);
+  const surfaced = whereTheyFell && !configured && !settlement && !shrine && /^-?\d+,-?\d+$/.test(whereTheyFell.cellKey) && whereTheyFell.z < 0
     ? { ...whereTheyFell, z: 32 }
     : undefined;
-  const dest = configured ?? shrine ?? surfaced ?? whereTheyFell;
+  const dest = configured ?? settlement ?? shrine ?? surfaced ?? whereTheyFell;
   if (!dest) {
     // No configured point, and no pose yet (died before ever moving). Nothing to send
     // — the client keeps its own position rather than being teleported into the void.
@@ -106,7 +110,7 @@ function respawnNow(api: PluginApi, player: PluginPlayer) {
   if (weak) api.chat(player.id, { channel: 'server', text: 'You died again so soon: you return weakened (half health, magicka and fatigue).' });
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
-    via: configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
+    via: configured ? 'configured' : settlement ? `settlement:${town!.name}` : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
   });
 }
 
@@ -137,7 +141,7 @@ export const respawn: Plugin = {
     for (const id of party) {
       api.chat(id, { channel: 'party', text: `${player.name} is down. Restore Health (spell or scroll) on them within ${secs} s to revive them.` });
     }
-    api.chat(player.id, { channel: 'party', text: `You are down. Your party has ${secs} s to revive you before you return to the nearest shrine.` });
+    api.chat(player.id, { channel: 'party', text: `You are down. Your party has ${secs} s to revive you before you return to the last town you visited.` });
     api.log('info', 'respawn.downed', { id: player.id, party });
   },
 

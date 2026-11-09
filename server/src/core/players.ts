@@ -149,7 +149,7 @@ export interface Player {
   // #35: the last player whose harmful hit/spell was relayed at this player (PvP kill
   // attribution in server.ts onPlayerDeath, when fresh).
   lastHitBy?: { id: number; name: string; at: number };
-  lastOutside?: { x: number; y: number };
+  lastOutside?: { x: number; y: number; cellKey?: string; z?: number };
   // OT3-177: a trade swap rewrote this character's doc; their inventory declarations are held
   // until the client says it applied it (trade.ts), so a stale one cannot undo the swap.
   tradeHoldUntil?: number; // OT3-174: the last exterior spot they left, for "nearest shrine"

@@ -173,6 +173,10 @@ export interface PlayerDoc {
   // outdoor spot they walked in from (ex/ey; absent when they came from another interior
   // before ever being outside). Respawn picks the nearest. Most recent last, capped.
   shrines?: { cellKey: string; x: number; y: number; z: number; ex?: number; ey?: number }[];
+  // The friendly settlement this character last walked into a building of, and where to put
+  // them back: on the doorstep outside when they came in from outdoors, else where they
+  // arrived inside. Respawn prefers it over the nearest shrine.
+  settlement?: { name: string; cellKey: string; x: number; y: number; z: number };
   // OT3-199/201: once-per-character reward keys already paid (daily contracts, festival gifts).
   // Most recent last, capped (MAX_CLAIMS): a dropped old key is a day or a year long gone.
   claims?: string[];

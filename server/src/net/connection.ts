@@ -228,6 +228,24 @@ const MOVE_WINDOW_MS = 200;
 const SHRINE_CELL = /\b(temple|chapels?|high fane|imperial shrine)\b|^maar gan, shrine$/i;
 const EXTERIOR_CELL = /^-?\d+,-?\d+$/;
 const MAX_SHRINES = 64;
+// The friendly settlements a dead character comes back to: the one whose building they last
+// entered. Morrowind names every town interior "<Town>, <Place>", so the prefix is the town.
+// Vvardenfell, Tribunal and Bloodmoon towns, Great House strongholds and Legion forts; no
+// ruins, caves, camps or Telvanni towers of hostile wizards.
+export const FRIENDLY_SETTLEMENTS = new Set([
+  'seyda neen', 'balmora', 'vivec', 'ald-ruhn', "ald'ruhn", 'ald velothi', 'caldera', 'dagon fel',
+  'ebonheart', 'gnaar mok', 'gnisis', 'hla oad', 'khuul', 'maar gan', 'molag mar', 'pelagiad',
+  'sadrith mora', 'wolverine hall', 'suran', 'tel aruhn', 'tel branora', 'tel mora', 'tel vos',
+  'vos', 'tel uvirith', 'ghostgate', 'buckmoth legion fort', 'moonmoth legion fort',
+  'fort pelagiad', 'fort darius', 'fort moonmoth', 'fort buckmoth', 'hlormaren', 'rethan manor',
+  'falensarano', 'indarys manor', 'bal isra', 'mournhold', 'raven rock', 'skaal village',
+  'fort frostmoth', 'thirsk',
+]);
+export function settlementOf(cellKey: string): string | undefined {
+  const comma = cellKey.indexOf(',');
+  const town = (comma > 0 ? cellKey.slice(0, comma) : cellKey).trim().toLowerCase();
+  return FRIENDLY_SETTLEMENTS.has(town) ? town : undefined;
+}
 
 export class Connection implements Peer {
   state: SessionState = 'CONNECTED';
@@ -249,9 +267,21 @@ export class Connection implements Peer {
   // OT3-174: where a dead character can come back. Leaving the outdoors remembers where (an
   // interior has no world coordinates); arriving in a temple or chapel records it as visited.
   private noteShrine(player: Player, oldCell: string | undefined, cellKey: string,
-    prev: { x: number; y: number } | undefined, x: number, y: number, z: number): void {
-    if (oldCell !== undefined && EXTERIOR_CELL.test(oldCell) && prev) player.lastOutside = { x: prev.x, y: prev.y };
-    if (this.isSystem || player.bot || !SHRINE_CELL.test(cellKey)) return;
+    prev: { x: number; y: number; z: number } | undefined, x: number, y: number, z: number): void {
+    if (oldCell !== undefined && EXTERIOR_CELL.test(oldCell) && prev) {
+      player.lastOutside = { x: prev.x, y: prev.y, cellKey: oldCell, z: prev.z };
+    }
+    if (this.isSystem || player.bot) return;
+    const town = EXTERIOR_CELL.test(cellKey) ? undefined : settlementOf(cellKey);
+    if (town) {
+      // Outside the door they used, when they just came in from outdoors; else inside.
+      const o = oldCell !== undefined && EXTERIOR_CELL.test(oldCell) ? player.lastOutside : undefined;
+      const at = o?.cellKey !== undefined && o.z !== undefined
+        ? { name: town, cellKey: o.cellKey, x: o.x, y: o.y, z: o.z }
+        : { name: town, cellKey, x, y, z };
+      this.ctx.players.update(player.charId, (doc) => { doc.settlement = at; });
+    }
+    if (!SHRINE_CELL.test(cellKey)) return;
     const out = player.lastOutside;
     const at = { cellKey, x, y, z, ...(out ? { ex: out.x, ey: out.y } : {}) };
     this.ctx.players.update(player.charId, (doc) => {
