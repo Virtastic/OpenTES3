@@ -51,6 +51,7 @@ export function harness(o: Opts = {}) {
     isKillGlobal: () => false,
     isKillEffect: (a, k) => a === ACTOR && (o.kinds ?? []).includes(k),
     talking: (p) => quests.talkingOrJustTalked(p.id),
+    isHuman: (id) => { const p = players.get(id); return !!p && p.system !== true; },
     sharesKill: (killerId, m) => {
       const k = players.get(killerId);
       return !!k && partyOf(k.accountKey).includes(m.accountKey) && quests.creditEligible(k, m);
@@ -303,4 +304,27 @@ test('3: content table: OnDeath kinds from the analysis (AddItem on the player, 
   assert.equal(ct.isKillEffect('trebonius', 'item'), true);
   assert.equal(ct.isKillEffect('trebonius', 'topic'), true);
   assert.equal(ct.isKillEffect('rat', 'item'), false, 'AddItem on itself, not the player');
+});
+
+// ---------------------------------------------------------------- 4. the kill tally
+
+test('4: tally: the killer and a sharing party member count; a bystander is counted (observe) or not credited (enforce)', () => {
+  for (const mode of ['observe', 'enforce'] as const) {
+    const h = harness({ mode, party: [['p1', 'p3']] });
+    const a = h.add(1), b = h.add(2), mate = h.add(3);
+    const kill = { recordId: ACTOR, cellKey: '0,0', killerId: a.id };
+    assert.equal(h.kills.tallyCredit(a, kill), true);
+    assert.equal(h.kills.tallyCredit(mate, kill), true, 'party');
+    assert.equal(h.kills.tallyCredit(b, kill), mode === 'observe', mode);
+  }
+});
+
+test('4: tally: no human killer (a guard, a fall, the peer as holder): every witness, as before; off: everyone', () => {
+  const h = harness({ mode: 'enforce' });
+  const b = h.add(2);
+  assert.equal(h.kills.tallyCredit(b, { recordId: ACTOR, cellKey: '0,0' }), true);
+  assert.equal(h.kills.tallyCredit(b, { recordId: ACTOR, cellKey: '0,0', killerId: 99 }), true, 'the peer is the holder, not a killer');
+  const off = harness({ mode: 'off' });
+  const ob = off.add(2); off.add(1);
+  assert.equal(off.kills.tallyCredit(ob, { recordId: ACTOR, cellKey: '0,0', killerId: 1 }), true);
 });

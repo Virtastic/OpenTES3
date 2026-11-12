@@ -494,6 +494,10 @@ export class WorldState {
   setCharacterKills(k: NonNullable<WorldState['charKills']>): void {
     this.charKills = k;
   }
+  /** OT3-319: may this witness's own tally count the death? (core/killeffects.ts tallyCredit:
+   *  the killer, the party sharing it and, OT3-319 assists, who fought it; [sharing]
+   *  killEffectCheck decides what happens to a bystander.) Unset = every witness, as before. */
+  tallyCredit?: (p: Player, kill: { recordId: string; cellKey: string; killerId?: number }) => boolean;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must
   // not be farmable. Off by default — a private or party campaign keeps vanilla loot.
@@ -1977,6 +1981,8 @@ export class WorldState {
       // their own (OT3-51): the killer's, plus every human who saw it die -- an unattributed
       // death (a guard, a fall) still counts for whoever was there, as vanilla counts it for its
       // one player. Someone across the map who never saw it keeps their quest step open.
+      // OT3-319: a death a human killer is named for counts for the killer, their party and
+      // whoever fought it (tallyCredit); a bystander is counted / refused per killEffectCheck.
       const count = this.cells.bumpKill(killedRecordId);
       const witnesses: number[] = [];
       for (const p of this.roster.inWorld()) {
@@ -1988,6 +1994,9 @@ export class WorldState {
           continue;
         }
         if (p.bot || !inPhase || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
+        // OT3-319: a "kill N of X" gate (GetDeadCount, a Dead dialogue filter) is the killer's
+        // and their party's, not every stranger's in sight -- unless nobody human killed it.
+        if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}) })) continue;
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });

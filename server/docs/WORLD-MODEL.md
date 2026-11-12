@@ -278,6 +278,13 @@ Under enforce a faction change or topic is not stored; an item is counted and lo
 because nothing server-side can take it out of the pack. Disposition is not covered: a client
 reports it only when its own conversation ends, so an OnDeath ModDisposition never reaches the
 server as anyone's.
+
+The kill tally follows the same rule (OT3-319). Vanilla gates "kill X" quests on `GetDeadCount`
+(107 retail scripts) and on `Dead` dialogue filters (about 1800 retail INFOs), and in single
+player that count is the one player's. A death with no human killer named (a guard, a fall, an
+NPC held by the peer) still counts for every human who saw it. A death a human is named for
+counts for the killer and a party member who shares it; any other witness is a bystander, counted
+under observe (`kind="tally"`) and not credited under enforce.
 A sim-peer journal entry with no causer at a stage no recent death reaches is dropped and counted
 (OT3-319, `[sharing] peerJournalFallback = "drop"`, the default). With script classes off every
 client runs the same local scripts in its active cells (the peer runs only those within some

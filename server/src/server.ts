@@ -674,6 +674,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
+    isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
     sharesKill: (killerId, m): boolean => {
       const killer = roster.get(killerId);
       if (!killer || killer.system || m.system) return false;
@@ -682,6 +683,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   world.onKill = (kill) => { killEffects.noteKill(kill); hooks.actorKilled(kill); }; // OT3-292
+  world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {
     if (p.system || p.bot) return undefined;

@@ -38,6 +38,10 @@ export interface KillEffectsCtx {
   talking?(p: Player): boolean;
   /** The killer's party members this reporter shares the kill with (OT3-90 rule). */
   sharesKill(killerId: number, reporter: Player): boolean;
+  /** OT3-319: is this id an online human (not the sim peer, not a bot)? ActorDeath's
+   *  killerPlayerId is the reporting HOLDER (actors.lua ownIdFn), so a peer-held NPC's death
+   *  names the peer: that is no killer at all. Unset (tests) = every id is a human. */
+  isHuman?(id: number): boolean;
 }
 
 interface Death { recordId: string; cellKey: string; killerId?: number; at: number }
@@ -93,6 +97,18 @@ export class KillEffects {
     return d === undefined || this.flag(reporter, kind, what, d);
   }
 
+  /** OT3-319: does witness `p`'s own kill tally (GetDeadCount, Dead filters) count this death?
+   *  Yes for a death no human is named for (a guard, a fall: every witness, as before), the
+   *  killer, a party member sharing the kill and an assist; a bystander is counted (observe) or
+   *  not credited (enforce). Off: every witness. */
+  tallyCredit(p: Player, kill: { recordId: string; cellKey: string; killerId?: number }): boolean {
+    const mode = this.ctx.mode();
+    if (mode === 'off' || p.system === true || kill.killerId === undefined || kill.killerId === p.id) return true;
+    if (this.ctx.isHuman && !this.ctx.isHuman(kill.killerId)) return true; // the holder, not a killer
+    if (this.ctx.sharesKill(kill.killerId, p)) return true;
+    return this.flag(p, 'tally', kill.recordId, { ...kill, at: Date.now() });
+  }
+
   /** The killer of a recent death linked to this stage (the peer's unattributed journal). */
   killerOfStage(quest: string, index: number, now = Date.now()): { found: boolean; killerId?: number; cellKey?: string } {
     this.prune(now);
@@ -103,7 +119,7 @@ export class KillEffects {
     return { found: false };
   }
 
-  private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic', what: string, d: Death): boolean {
+  private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic' | 'tally', what: string, d: Death): boolean {
     const mode = this.ctx.mode();
     metrics.killEffectBystander.inc({ kind, mode });
     log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, killerId: d.killerId, mode });
