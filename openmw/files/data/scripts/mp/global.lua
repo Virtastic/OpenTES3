@@ -1692,7 +1692,14 @@ local eventHandlers = {
         if not player then return end
         pcall(function()
             local level = types.Player.getCrimeLevel(player) or 0
-            types.Player.setCrimeLevel(player, math.max(0, math.floor(level + data.bounty + 0.5)))
+            if type(data.total) == 'number' then
+                -- crime-law F7: the server's new record. Idempotent: a CrimeUpdate echo that
+                -- already carried this raise is not added to again.
+                quests.noteServerBounty(data.total)
+                types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))
+            else
+                types.Player.setCrimeLevel(player, math.max(0, math.floor(level + data.bounty + 0.5)))
+            end
         end)
         -- A crime against a guildmate expels (backlog 144): vanilla does it in commitCrime,
         -- which only the peer ran. Same test as vanilla: a rank in the victim's faction.

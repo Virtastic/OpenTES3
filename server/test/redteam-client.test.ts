@@ -383,6 +383,27 @@ test('a paid fine reaches every peer as CrimeCleared for that character; a refus
   assert.equal(cleared().length, 0, 'only a drop TO zero from a bounty clears (no second CrimeCleared)');
 });
 
+// crime-law F7: a theft claimed against the figure the client last heard, crossing a
+// peer-reported raise in flight, is added to the record -- not refused as a drop (an honest
+// player flagged) -- and the PlayerCrime carries the new total so the client cannot add it twice.
+test('a claim from a stale base crossing a peer raise adds up once and flags nobody', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Thief');
+  a.sendEvent('CrimeUpdate', { bounty: 40 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40);
+  peer.sendEvent('PlayerCrime', { id: a.playerId, bounty: 100, kind: 'assault' });
+  const pc = (await a.waitEvent('PlayerCrime')).value as { bounty: number; total?: number };
+  assert.equal(pc.total, 140, 'PlayerCrime names the new record');
+  a.sendEvent('CrimeUpdate', { bounty: 50, base: 40 }); // a theft of 10, sent before the raise landed
+  const echo = (await a.waitEvent('CrimeUpdate')).value as { bounty: number };
+  assert.equal(echo.bounty, 150, 'the theft is added to the raised record');
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'thief')).crime_drop ?? 0, 0, 'no cheat flag');
+  a.sendEvent('CrimeUpdate', { bounty: 0, base: 150 }); // a bare drop from the right base is still refused
+  assert.equal(((await a.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 150);
+});
+
 test('#396 the arrest window counts as the conversation the fine is paid in', async (t) => {
   const { server } = await boot(t);
   const peer = await TestClient.simPeer(server.port, PEER_PASS);

@@ -1008,6 +1008,7 @@ export class Connection implements Peer {
       this.ctx.quests.raiseBounty(target, bounty);
       target.peer.sendEvent('PlayerCrime', {
         bounty,
+        total: target.bounty ?? bounty, // crime-law F7: the new record; the client applies max(own, total)
         ...(typeof kv === 'string' ? { kind: kv.slice(0, 16) } : {}),
         ...(faction ? { faction } : {}),
       });

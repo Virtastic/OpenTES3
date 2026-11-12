@@ -4955,6 +4955,14 @@ do
     package.loaded['scripts.mp.quests'] = nil
     package.loaded['scripts.mp.actors'] = nil
   end
+  do -- crime-law F7: a client applies the PlayerCrime total once and sends its base
+    local gl = src('openmw/files/data/scripts/mp/global.lua')
+    local ql = src('openmw/files/data/scripts/mp/quests.lua')
+    check('MP_PlayerCrime with a total sets max(own, total), never adds it on top',
+      gl:find("types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))", 1, true) ~= nil)
+    check('the client CrimeUpdate carries the server base it last applied',
+      ql:find("mp.sendEvent('CrimeUpdate', { bounty = level, base = serverBounty })", 1, true) ~= nil)
+  end
   do -- crime-law F1/F2/F7: the engine keeps crime hostility per CHARACTER (source checks; C++)
     local cb = src(ENG .. 'mwmechanics/combat.cpp')
     check('getFightTerm adds the per-character grudge toward that avatar only',

@@ -1366,7 +1366,7 @@ export class Quests {
   }
 
   private crime(player: Player, body: LTable): void {
-    const bounty = finite(body.get('bounty'));
+    let bounty = finite(body.get('bounty'));
     const kind = body.get('kind');
     if (bounty === undefined || bounty < 0 || (kind !== undefined && !str(kind))) {
       this.drop(player, 'CrimeUpdate', 'invalid shape');
@@ -1379,6 +1379,16 @@ export class Quests {
     // correlation is the conversation itself: a drop within 10 s of this player's own
     // DialogueLock traffic (pay the fine / go to jail) stands, any other is refused.
     // The record is the character's own (OT3-51); the peer still has to hunt this avatar.
+    // crime-law F7: `base` is the last server total the client had applied. A claim made before
+    // a peer-reported raise reached it (PlayerCrime) is relative to that base: its own change is
+    // added to the current record instead of being read as a drop (which refused the client's
+    // theft, flagged an honest player and, with the late PlayerCrime, counted the raise twice).
+    const baseRaw = finite(body.get('base'));
+    const base = baseRaw !== undefined && baseRaw >= 0 ? baseRaw : undefined;
+    const claimed = bounty;
+    if (player.system !== true && base !== undefined && base < (player.bounty ?? 0)) {
+      bounty = Math.max(0, (player.bounty ?? 0) + (claimed - base));
+    }
     // ECONOMY FIX 8. (a) An ARREST is held open: the arrest window takes no lock and stamps
     // nothing on close, so a player who read the guard's lines for more than 10 s had the fine
     // refused and was arrested again. It stands for FORCED_DIALOGUE_MS from the arrest.
@@ -1409,6 +1419,7 @@ export class Quests {
     player.bounty = bounty;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
     if (before > 0 && bounty === 0 && player.system !== true) this.crimeCleared(player);
+    if (bounty !== claimed) player.peer.sendEvent('CrimeUpdate', { bounty }); // converge the client
   }
 
   // Dialogue topics: the character's own knowledge, persisted with its journal (OT3-51).

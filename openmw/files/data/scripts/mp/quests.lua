@@ -111,6 +111,7 @@ local globalQueued = {} -- name -> true while it is in globalQueue
 local factions = {} -- factionId -> fingerprint string
 local factionsSeeded = false
 local bounty = nil -- last seen crime level
+local serverBounty = nil -- crime-law F7: the last server total we applied (sent as `base`)
 local peerLevel = {} -- peer only: last level per avatar id (or 'shared'), backlog 140
 
 -- THE AVATAR'S BOUNTY IS THE SERVER'S NEWEST WORD (OT3-278), peer only. Two messages carry it:
@@ -391,8 +392,15 @@ local function diffCrime()
     local first = bounty == nil
     bounty = level
     if not first then
-        mp.sendEvent('CrimeUpdate', { bounty = level })
+        -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
+        -- peer-reported raise in flight is read relative to it, not as a drop.
+        mp.sendEvent('CrimeUpdate', { bounty = level, base = serverBounty })
     end
+end
+-- The newest server statement of our own bounty (echo, restore, PlayerCrime total).
+function quests.noteServerBounty(n)
+    n = tonumber(n)
+    if n ~= nil then serverBounty = n end
 end
 
 -- ================================================================== dialogue topics
@@ -1178,6 +1186,7 @@ handlers.MP_CrimeUpdate = function(data)
     if not player then return end
     if data.byId ~= nil and data.byId == deps.ownIdFn() then return end -- own echo
     bounty = level -- echo guard
+    serverBounty = level
     types.Player.setCrimeLevel(player, level) -- global-only setter; we ARE global
 end
 

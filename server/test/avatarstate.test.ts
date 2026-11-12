@@ -139,11 +139,11 @@ test('a guard reaching an avatar on the peer reaches the owner as PlayerArrest; 
   // ...and a crime the avatar committed on the peer reaches the owner as an increment.
   peer.sendEvent('PlayerCrime', { id: a.playerId, bounty: 40, kind: 'assault' });
   const crime = await a.waitEvent('PlayerCrime');
-  assert.deepEqual(crime.value, { bounty: 40, kind: 'assault' }, 'the increment and kind reach the owner');
+  assert.deepEqual(crime.value, { bounty: 40, kind: 'assault', total: 40 }, 'the increment, kind and new record reach the owner');
   // ...with the victim's faction when there is one (backlog 144: the owner expels itself).
   peer.sendEvent('PlayerCrime', { id: a.playerId, bounty: 40, kind: 'assault', faction: 'mages guild' });
   const guild = await a.waitEvent('PlayerCrime', (v) => (v as { faction?: string }).faction !== undefined);
-  assert.deepEqual(guild.value, { bounty: 40, kind: 'assault', faction: 'mages guild' });
+  assert.deepEqual(guild.value, { bounty: 40, kind: 'assault', faction: 'mages guild', total: 80 });
 
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
