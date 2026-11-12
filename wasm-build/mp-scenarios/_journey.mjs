@@ -111,3 +111,100 @@ export async function closeWindows(ctx, c) {
 
 /** Server events named `event` whose JSON mentions every one of `needles` (strings). */
 export const srvWith = (ctx, event, ...needles) => srvEvents(ctx, event).filter((e) => { const s = JSON.stringify(e); return needles.every((n) => s.includes(n)); });
+
+// ---------------------------------------------------------------- character creation windows
+// s183's way of answering the real chargen windows, shared so a second scenario does not carry
+// a second copy: each window is opened by its UI mode (the window the dialogue result's
+// Enable*Menu opens), the name is typed on the keyboard, a list row and OK are real clicks.
+// Needs `export const windowSize = '1280,720'` (the race window alone is 640x433).
+const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
+const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
+
+/** What character creation made of us: {name, race, class, sign} (the whoami hook). */
+export async function whoami(c) {
+  await c.eval("window.omw.state.whoami = ''; 'cleared'");
+  await c.cmd('whoami');
+  await c.waitFor('String(window.omw.state.whoami||"").length > 0', 15_000, `${c.name}: the whoami hook answered`);
+  const raw = String(await c.eval('window.omw.state.whoami||""'));
+  if (!raw.startsWith('{')) throw new Error(`${c.name}: whoami answered ${raw}`);
+  return JSON.parse(raw);
+}
+
+/** Escape until no engine window is up (a forced greeting, a message box of the opening). */
+export async function escapeWindows(ctx, c, tries = 4) {
+  for (let i = 0; i < tries && (await uiModeOf(c)) !== 'none'; i++) {
+    await c.eval(`document.getElementById('canvas').focus()`);
+    await c.key(ESC);
+    await ctx.sleep(900);
+  }
+}
+
+// A point inside a centred MyGUI window, in page coordinates.
+const inWindow = (c, winW, winH, x, y) => c.eval(`(function(){ var cv = document.getElementById('canvas'),
+  r = cv.getBoundingClientRect(), sx = r.width / cv.width, sy = r.height / cv.height;
+  var L = Math.floor((cv.width - ${Number(winW)}) / 2), T = Math.floor((cv.height - ${Number(winH)}) / 2);
+  return { x: r.left + (L + ${Number(x)}) * sx, y: r.top + (T + ${Number(y)}) * sy }; })()`);
+
+async function openMode(ctx, c, mode) {
+  for (let i = 0; i < 3 && (await uiModeOf(c)) !== mode; i++) {
+    await c.cmd(`ui:${mode}`);
+    await c.waitFor(`window.omw.state.uiMode === ${JSON.stringify(mode)}`, 15_000, `${mode} opened`).catch(() => {});
+  }
+  if ((await uiModeOf(c)) !== mode) throw new Error(`${c.name}: the ${mode} window never opened (uiMode=${await uiModeOf(c)})`);
+  await ctx.sleep(800);
+}
+
+/** The name window: typed, then Enter (or its OK button). */
+export async function chargenName(ctx, c, name) {
+  await openMode(ctx, c, 'ChargenName');
+  await c.eval(`document.getElementById('canvas').focus()`);
+  for (const ch of name) await c.key({ key: ch, code: `Key${ch.toUpperCase()}`, keyCode: ch.toUpperCase().charCodeAt(0), text: ch });
+  await c.key(ENTER);
+  await c.waitFor(`window.omw.state.uiMode !== 'ChargenName'`, 10_000, 'the name was accepted').catch(async () => {
+    const q = await inWindow(c, 320, 97, 285, 71); await c.clickAt(q.x, q.y); // the OK button
+  });
+  await c.waitFor(`window.omw.state.uiMode !== 'ChargenName'`, 10_000, `${c.name}: the name window closed after typing "${name}" (Enter, then its OK button)`);
+}
+
+// Click a row of a list, then OK. OK sits bottom-right in the button box (or at a fixed spot);
+// sweep from the right edge inward so OK -- the rightmost button -- is met before Back.
+async function pickAndOk(ctx, c, mode, win, row, okFixed) {
+  await openMode(ctx, c, mode);
+  const r = await inWindow(c, win.w, win.h, row.x, row.y);
+  await c.clickAt(r.x, r.y);
+  await ctx.sleep(600);
+  const tries = okFixed ? [okFixed, { x: okFixed.x, y: okFixed.y + 6 }, { x: okFixed.x - 8, y: okFixed.y }]
+    : [14, 22, 30, 38].flatMap((dx) => [12, 18, 24].map((dy) => ({ x: win.w - dx, y: win.h - dy })));
+  for (const p of tries) {
+    const q = await inWindow(c, win.w, win.h, p.x, p.y);
+    await c.clickAt(q.x, q.y);
+    await ctx.sleep(1000);
+    const now = await uiModeOf(c);
+    if (now !== mode) { ctx.log(`  ${c.name} ${mode}: OK at ${p.x},${p.y} -> ${now}`); return; }
+  }
+  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it`);
+}
+
+/** RACE (640x433, list at 264,39; OK at 532,397), CLASS PICK (491x316, list at 8,8), BIRTHSIGN
+ *  (527x378, list at 8,8): one row of each list, `rowDy` GUI units below the first row (0 = the
+ *  first row, s183; two players pass different offsets to end up different characters). */
+export async function chargenPicks(ctx, c, rowDy = 0) {
+  await pickAndOk(ctx, c, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + rowDy }, { x: 557, y: 412 });
+  await pickAndOk(ctx, c, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + rowDy });
+  await pickAndOk(ctx, c, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + rowDy });
+}
+
+/** Out of the prison ship through its hatches into the Seyda Neen exterior, still in creation
+ *  (s187/s313's loop). Returns the exterior cell key. */
+export async function leaveShip(ctx, c) {
+  const outdoors = /^-?\d+,-?\d+$/;
+  for (let tries = 0; tries < 6 && !outdoors.test(await cellOf(c)); tries++) {
+    await escapeWindows(ctx, c);
+    await c.cmd('door:enter');
+    await c.waitFor(`/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))`, 8_000, 'outdoors').catch(() => {});
+    ctx.log(`  ${c.name} hatch try ${tries}: cell=${await cellOf(c)} uiMode=${await uiModeOf(c)} door=${await c.eval('window.omw.state.doorEnter||""')}`);
+  }
+  const cell = await cellOf(c);
+  if (!outdoors.test(cell)) throw new Error(`${c.name} never reached the Seyda Neen exterior (still in "${cell}")`);
+  return cell;
+}
