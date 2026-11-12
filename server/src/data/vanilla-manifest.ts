@@ -14,7 +14,7 @@
 // told every player "this server has no game manifest configured yet".
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readdir, stat, writeFile, access, rename } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile, access, rename } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { log } from '../log';
 import type { VanillaManifest } from './locker';
@@ -66,15 +66,37 @@ async function buildVanillaManifest(dataFilesDir: string): Promise<VanillaManife
   return { files: records };
 }
 
+/** Size + mtime of each retail master present in `dir` (the vanilla manifest's stamp). */
+async function mastersStamp(dir: string): Promise<Record<string, { size: number; mtimeMs: number }>> {
+  const out: Record<string, { size: number; mtimeMs: number }> = {};
+  for (const n of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {
+    try { const st = await stat(join(dir, n)); out[n] = { size: st.size, mtimeMs: Math.round(st.mtimeMs) }; } catch { /* absent */ }
+  }
+  return out;
+}
+
 /** Write <sharedDir>/vanilla-manifest.json from the server's own game data if it is not
  *  already there. Returns true if it generated one. Never throws: a locker that cannot be
  *  configured must not stop the server from running single-player-adjacent work. */
 export async function ensureVanillaManifest(sharedDir: string, dataFilesDir: string): Promise<boolean> {
   const out = join(sharedDir, 'vanilla-manifest.json');
+  // OT3-278 (tables): a manifest THIS function wrote carries a stamp of the masters it hashed
+  // (size + mtime); when the server's data changed since (another edition, a patched ESM) it is
+  // regenerated instead of accepting the old hashes forever. An operator-supplied manifest (no
+  // stamp) always wins, as before.
+  let refresh = false;
   try {
-    await access(out);
-    return false; // already present; an operator-supplied one always wins
-  } catch { /* not there — build it below */ }
+    const cur = JSON.parse(await readFile(out, 'utf8')) as { stamp?: { generatedBy?: string; masters?: Record<string, { size: number; mtimeMs: number }> } };
+    if (cur.stamp?.generatedBy !== 'server') return false;
+    const now = await mastersStamp(dataFilesDir);
+    if (JSON.stringify(now) === JSON.stringify(cur.stamp.masters ?? {})) return false;
+    log('warn', 'locker.manifest_stale', { path: out, was: cur.stamp.masters, now, note: 'the server\'s game data changed since the manifest was generated: regenerating' });
+    refresh = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      try { await access(out); return false; } catch { /* gone: build it */ }
+    }
+  }
   // No game data at all (a free-demo or data-less server): nothing to hash, and not an error.
   // This used to reach readdir and log locker.manifest_generate_failed ENOENT at error level
   // on every such boot; the gamedata.detect line already says the data is missing.
@@ -87,8 +109,8 @@ export async function ensureVanillaManifest(sharedDir: string, dataFilesDir: str
   try {
     // Hashing a full install is minutes of I/O on first boot and nothing thereafter. Say so,
     // or it reads as a hang.
-    log('info', 'locker.manifest_generating', { from: dataFilesDir, note: 'first boot only' });
-    const manifest = await buildVanillaManifest(dataFilesDir);
+    log('info', 'locker.manifest_generating', { from: dataFilesDir, note: refresh ? 'game data changed' : 'first boot only' });
+    const manifest = { ...await buildVanillaManifest(dataFilesDir), stamp: { generatedBy: 'server', masters: await mastersStamp(dataFilesDir) } };
     if (manifest.files.length === 0) {
       log('warn', 'locker.manifest_empty', { from: dataFilesDir,
         reason: 'no game files found — uploads will be refused until a manifest exists' });
