@@ -33,9 +33,14 @@ export default async function run(ctx) {
   await ctx.sleep(5000);
   const count = async (id) => { await a.cmd(`count:${id}`); await ctx.sleep(400); return Number(await a.eval('window.omw.state.count||"-1"')); };
   await a.cmd('hitn:mudcrab:200');
+  // The blow goes to the peer and the death comes back: a fixed 5 s was the whole budget for
+  // that round trip under software rendering. Wait for the probe to show the body (soft: the
+  // probe lists own-cell actors only), then the old settle.
+  await a.waitFor('((JSON.parse(window.omw.state.actorProbe||"{}")["mudcrab"]||{}).dead === true)', 60_000, 'the mudcrab died')
+    .catch((e) => ctx.log(`(no dead mudcrab in the probe: ${e.message}; looting anyway)`));
   await ctx.sleep(5000);
   await a.cmd('loot:mudcrab:*');
-  await a.waitFor('String(window.omw.state.lootTest||"").length > 0', 10_000, 'the loot command ran');
+  await a.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, 'the loot command ran');
   const res = String(await a.eval('window.omw.state.lootTest'));
   const item = String(await a.eval('window.omw.state.lootItem||""'));
   // moveInto zeroes the moved object's own count, so 'moved:N' can read 0 after a real move;
