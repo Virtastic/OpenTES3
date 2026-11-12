@@ -84,6 +84,11 @@ export function tbl(v: LValue | undefined): LTable | undefined {
 export function finite(v: LValue | undefined): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
+/** OT3-278 (wire audit): a finite number inside [min, max] (an integer when `int`), else undefined. */
+export function bounded(v: LValue | undefined, min: number, max: number, int = false): number | undefined {
+  const n = finite(v);
+  return n !== undefined && n >= min && n <= max && (!int || Number.isInteger(n)) ? n : undefined;
+}
 /** A non-empty string of at most `max` chars (default: a record id's 64). */
 export function str(v: LValue | undefined, max = 64): string | undefined {
   return typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;

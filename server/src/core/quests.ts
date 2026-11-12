@@ -9,7 +9,7 @@
 //   locals   cell-scoped, stored in the cell doc
 // Individual mode stores per-player and never relays.
 
-import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike } from '../proto/lser';
+import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike, bounded } from '../proto/lser';
 import { objRefToJs, parseObjRef, parseRefKey, type ObjRef } from '../proto/ref';
 import type { Player, Roster } from './players';
 import { INPUT_DRIVING_MS } from './players';
@@ -28,6 +28,10 @@ import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
 import type { KillEffects } from './killeffects';
 import { metrics } from '../metrics';
+// OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
+// the hundreds; a bounty past ten million is no crime spree a player can commit.
+const MAX_FACTION_REP = 100_000;
+const MAX_BOUNTY = 10_000_000;
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
 // The bound is the JournalSync frame: an entry is 12 LSER nodes ({q,i,d,m,dm}), so 5000 is
@@ -1270,7 +1274,8 @@ export class Quests {
     if (player.system) return;
     const factionId = str(body.get('factionId'));
     const rank = finite(body.get('rank'));
-    const reputation = body.get('reputation') === undefined ? undefined : finite(body.get('reputation'));
+    // OT3-278 (wire audit): bounded, not only finite (vanilla reputation stays in the hundreds).
+    const reputation = body.get('reputation') === undefined ? undefined : bounded(body.get('reputation'), -MAX_FACTION_REP, MAX_FACTION_REP);
     const expelledRaw = body.get('expelled');
     const expelled = expelledRaw === undefined ? undefined : expelledRaw === true;
     if (
@@ -1380,9 +1385,9 @@ export class Quests {
   }
 
   private crime(player: Player, body: LTable): void {
-    let bounty = finite(body.get('bounty'));
+    let bounty = bounded(body.get('bounty'), 0, MAX_BOUNTY, true); // OT3-278 (wire audit): an integer, bounded
     const kind = body.get('kind');
-    if (bounty === undefined || bounty < 0 || (kind !== undefined && !str(kind))) {
+    if (bounty === undefined || (kind !== undefined && !str(kind))) {
       this.drop(player, 'CrimeUpdate', 'invalid shape');
       return;
     }
@@ -1401,7 +1406,7 @@ export class Quests {
     const base = baseRaw !== undefined && baseRaw >= 0 ? baseRaw : undefined;
     const claimed = bounty;
     if (player.system !== true && base !== undefined && base < (player.bounty ?? 0)) {
-      bounty = Math.max(0, (player.bounty ?? 0) + (claimed - base));
+      bounty = Math.min(MAX_BOUNTY, Math.max(0, (player.bounty ?? 0) + (claimed - base))); // integration: the rebased figure keeps wire's bound
     }
     // ECONOMY FIX 8. (a) An ARREST is held open: the arrest window takes no lock and stamps
     // nothing on close, so a player who read the guard's lines for more than 10 s had the fine
