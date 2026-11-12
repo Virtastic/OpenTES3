@@ -1465,6 +1465,7 @@ local eventHandlers = {
     -- page's partyWorld (toast, fade, Stories panel); the server already sent the deltas.
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,
     MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end, -- OT3-114
+    mpVoiceNote = function(data) pcall(actors.noteVoice, data) end, -- OT3-278 (peer only)
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,
     MP_PartyFinder = function(data) toPlayer('MP_PartyFinder', data) end,
     MP_PartyFollowPrompt = function(data) toPlayer('MP_PartyFollowPrompt', data) end,

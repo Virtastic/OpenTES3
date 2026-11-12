@@ -1748,6 +1748,25 @@ local script = {
         end)(),
     },
     eventHandlers = {
+        -- OT3-278: COMBAT VOICES COME FROM THE HOLDER. The peer's engine runs the real AI, which
+        -- rolls iVoiceAttackOdds per swing and picks the line (DialogueManager::say) -- to a
+        -- headless engine. It tells Lua which info it picked (luamanagerimp onDialogueResponse);
+        -- the peer relays exactly that line as ActorSay, so every viewer hears the same shout.
+        DialogueResponse = function(data)
+            if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end
+            local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
+            if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' then return end
+            pcall(function()
+                for _, info in ipairs(core.dialogue.voice.records[rec].infos) do
+                    if info.id == data.infoId then
+                        if info.sound then
+                            core.sendGlobalEvent('mpVoiceNote', { actor = data.actor, file = info.sound, text = info.text })
+                        end
+                        return
+                    end
+                end
+            end)
+        end,
         -- OT3-294: DOWNED IS NOT DEAD. The engine holds a downed body dead, and when its death
         -- animation ends (~5 s) it fires Died, which the builtin music script answers with the
         -- death music (data-mw scripts/omw/music/music.lua). mp.omwscripts is attached after

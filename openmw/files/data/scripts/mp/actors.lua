@@ -1181,10 +1181,30 @@ function actors.noteCrimeCombat(n, pursue)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
+-- OT3-278: A COMBAT VOICE THE HOLDER'S ENGINE PICKED (player.lua DialogueResponse, peer only).
+-- Same road as a scripted Say; at most one per actor per VOICE_GAP_S so a swing-by-swing roll
+-- cannot flood the cell. Never a player's avatar (their own engine voices them).
+local VOICE_GAP_S = 2
+local voiceAt = {}
+function actors.noteVoice(d)
+    local obj = type(d) == 'table' and d.actor or nil
+    if not (mp.isSystem() and obj and obj:isValid() and type(d.file) == 'string') then return end
+    if deps and deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return end
+    local cellKey = actors.cellKeyOfObj(obj)
+    if not (cellKey and held[cellKey]) then return end
+    local now = core.getRealTime()
+    local key = refKeyOf(obj)
+    if voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
+    voiceAt[key] = now
+    local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
+        text = type(d.text) == 'string' and d.text or nil }, obj)
+    if body then mp.sendEvent('ActorSay', body) end
+end
+
 actors.handlers.MP_ActorSay = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] or type(data.file) ~= 'string' then return end
-    pcall(core.sound.say, data.file, obj, type(data.text) == 'string' and data.text or nil)
+    pcall(core.sound.say, data.file, obj, (type(data.text) == 'string' and data.text ~= '') and data.text or nil)
 end
 
 local function aimAt(obj, target, escort)
@@ -1373,13 +1393,9 @@ actors.handlers.MP_ActorAI = function(data)
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
             local pursue = data.pursue == true
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
-            -- The provoking shout (#227): AiCombat rolls iVoiceAttackOdds per swing on the
-            -- holder, whose engine is headless; rolled once here, at the fight's start.
-            if not pursue and puppetActors[refKeyOf(obj)] then
-                pcall(function()
-                    if math.random(0, 99) < (tonumber(core.getGMST('iVoiceAttackOdds')) or 0) then mp.say(obj, 'attack') end
-                end)
-            end
+            -- The provoking shout (#227) is no longer rolled here (OT3-278): each viewer rolled
+            -- its own, so viewers heard different things. The holder relays the line its own AI
+            -- picked (actors.noteVoice -> ActorSay), and every viewer plays that one.
         else
             pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
         end

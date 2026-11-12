@@ -1880,8 +1880,13 @@ do
     and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)', 1, true) ~= nil
     and ws:find("const ai = body.get('ai');", 1, true) ~= nil)
   -- #227: the provoking shout on the puppet, through the new binding.
-  check('MP_ActorAI combat rolls iVoiceAttackOdds into mp.say(obj, attack)',
-    ac:find("mp.say(obj, 'attack')", 1, true) ~= nil and lb:find('api["say"]', 1, true) ~= nil)
+  -- OT3-278: ...replaced: viewers no longer roll it; the holder relays its engine's own pick.
+  local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('combat voices: no per-viewer roll; the peer relays the line its AI picked as ActorSay',
+    ac:find("mp.say(obj, 'attack')", 1, true) == nil and ac:find('function actors.noteVoice(d)', 1, true) ~= nil
+    and ac:find("if body then mp.sendEvent('ActorSay', body) end", 1, true) ~= nil
+    and plsrc:find("if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end", 1, true) ~= nil
+    and plsrc:find("core.sendGlobalEvent('mpVoiceNote'", 1, true) ~= nil)
   -- #385: the chargen sanctuary is the two vanilla cells by exact name, not any 'census'.
   do -- OT3-237: one copy of the shared helpers, in scripts/mp/shared.lua
     package.loaded['scripts.mp.shared'] = nil
