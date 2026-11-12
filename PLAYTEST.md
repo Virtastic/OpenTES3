@@ -22,6 +22,10 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
   Rest/Wait, as in Morrowind (it no longer opens chat). **O** opens the Social window (players,
   friends, party). The shortcuts follow the key's position, so on AZERTY or other layouts they
   are the keys where Enter and O sit on a US keyboard. If keys stop reaching the game, click it.
+- **Gamepad:** a controller moves, fights and works the game's own menus, and while downed **Y**
+  held gives up, **X** calls for help. Chat, the Social window and the page's pop-ups need the
+  keyboard and mouse (there is no controller button for them). The page says so when a
+  controller connects.
 - **If you go down** (only if the server has it on): **G** held gives up, **H** calls for help.
 - **Reporting:** one line per problem in the session channel: time (UTC), your character name,
   where you were, what you saw, and a screenshot. For a stuck or broken game, add `?hud=1` to the
@@ -104,7 +108,7 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
 - [ ] Keyboard rebinding (Options → Controls) persists across reload
 - [ ] Mouse sensitivity / invert
 - [ ] Pointer-lock mouse-look re-acquires cleanly after Esc
-- [ ] Gamepad (if you have one) — movement, camera, menus, activate
+- [ ] Gamepad (if you have one) — movement, camera, menus, activate (chat/Social need the keyboard; expected)
 
 ## 8. Stability / performance (longer session)
 - [ ] 20–30 min of play: no crash, no runaway memory (tab stays responsive)

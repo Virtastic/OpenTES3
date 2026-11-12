@@ -1577,6 +1577,22 @@ window.omw = (function(){
      }
      document.addEventListener('pointerlockchange', function(){ setTimeout(tick, 400); });
      setInterval(tick, 500);
+     // OT3-159 GAMEPAD, said honestly once per load: the engine reads a controller, the page's
+     // own HTML (chat, Social, its dialogs) does not. Same slot as the hint above.
+     /*PADNOTE*/
+     var PAD_NOTE = 'Controller connected: it moves, fights and works the game\'s menus. Chat, the Social '
+       + 'window and the page\'s pop-ups still need the keyboard and mouse.';
+     /*END PADNOTE*/
+     var padSaid = false;
+     window.addEventListener('gamepadconnected', function(){
+       if (padSaid) return; padSaid = true;
+       var n = document.createElement('div');
+       n.id = 'omw-pad-note'; n.setAttribute('role', 'status'); n.setAttribute('aria-live', 'polite');
+       n.style.cssText = hint.style.cssText; n.style.display = ''; n.style.top = '84px';
+       n.textContent = PAD_NOTE;
+       document.body.appendChild(n);
+       setTimeout(function(){ n.remove(); }, 10000);
+     });
      document.addEventListener('fullscreenchange', function(){
        try {
          var kb = navigator.keyboard;

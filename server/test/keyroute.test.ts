@@ -67,3 +67,12 @@ test('no page key handler still takes T, and the Lua side no longer opens chat o
   const lua = new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url);
   if (existsSync(lua)) assert.doesNotMatch(readFileSync(lua, 'utf8'), /key\.symbol == 't'/);
 });
+
+test('gamepad: the page says honestly what a controller cannot reach', opts, () => {
+  const m = /\/\*PADNOTE\*\/([\s\S]*?)\/\*END PADNOTE\*\//.exec(html);
+  assert.ok(m, 'note block present');
+  const note = new Function(`${m[1]}; return PAD_NOTE;`)() as string;
+  assert.match(note, /Chat, the Social window and the page's pop-ups still need the keyboard and mouse/);
+  assert.match(html, /addEventListener\('gamepadconnected'/);
+  assert.match(html, /n\.id = 'omw-pad-note'; n\.setAttribute\('role', 'status'\)/);
+});
