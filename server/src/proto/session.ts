@@ -331,6 +331,8 @@ export function pong(clientTime: number, serverTime: number): string {
   return JSON.stringify({ t: 'SessionPong', clientTime, serverTime });
 }
 
-export function disconnectMsg(code: DisconnectCode, detail: string): string {
-  return JSON.stringify({ t: 'SessionDisconnect', code, detail });
+// `recovering` (OT3-278): the world is up but nothing simulates it; the client keeps redialling
+// past its first-dial grace instead of reporting the server unreachable.
+export function disconnectMsg(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): string {
+  return JSON.stringify({ t: 'SessionDisconnect', code, detail, ...(extra?.recovering ? { recovering: true } : {}) });
 }

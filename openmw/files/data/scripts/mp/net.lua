@@ -718,6 +718,13 @@ dispatch.SessionDisconnect = function(msg)
     -- survived (or through a fresh ticket if the world forgot it, which a restart guarantees).
     if TRANSIENT_DISCONNECT[msg.code] then
         mp.set('serverRestarting', '1')
+        -- OT3-278: the world is UP but nothing simulates it (its sim peer is being recovered).
+        -- Not "unreachable": keep redialling past the first-dial grace for as long as the server
+        -- keeps saying so, and get in by ourselves once it is simulated again.
+        mp.set('serverRecovering', msg.recovering == true and '1' or '')
+        if msg.recovering == true and not everJoined then
+            switchDeadline = core.getRealTime() + 60
+        end
         return
     end
     if msg.code ~= 'AUTH_FAILED' then

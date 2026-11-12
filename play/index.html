@@ -6422,7 +6422,11 @@ window.omw = (function(){
         // SERVER told us it was restarting — that is a deploy or a rolling restart, it is
         // expected, it is brief, and saying so is the difference between "something broke" and
         // "hang on a second".
-        if (String(window.omw.state.serverRestarting || '') === '1') {
+        // OT3-278: up, but its simulation is down; the redial keeps going until it is back.
+        if (String(window.omw.state.serverRecovering || '') === '1') {
+          if (everJoinedOnce || window.__omwLoading.up()) window.__omwLoading.show('The world is recovering', 'Its simulation is restarting. You will be let in automatically…');
+          else setStatus('The world is recovering. You will be let in automatically…');
+        } else if (String(window.omw.state.serverRestarting || '') === '1') {
           window.__omwLoading.show('The server is restarting', 'Putting you back in…');
         } else if (everJoinedOnce) window.__omwLoading.show('Connection lost', 'Reconnecting…');
         // NEVER BACK OVER A RUNNING GAME. Before the first join the boot screen is either still
@@ -6444,7 +6448,7 @@ window.omw = (function(){
         setStatus('Reconnected.');
         // Back in. Consume the restart flag so an ordinary drop later is not still blamed on a
         // restart that finished minutes ago.
-        try { window.omw.state.serverRestarting = ''; } catch (e) {}
+        try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {}
       }
     }
     // A request or invite that arrived through the 10 s snapshot (the sender is in another

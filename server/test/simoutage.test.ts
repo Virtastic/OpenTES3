@@ -1,0 +1,196 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278: "Refuse players when the sim peer is dead, and have a recovery." SimHealth (the
+// policy, on an injected clock) and the whole loop on the wire: an established world loses its
+// peer, joiners are refused retryably, players inside keep their session for the grace and are
+// then sent to the reconnect screen, and the supervisor's slow retry brings the peer back with no
+// server restart, after which joiners get in.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
+import { SimHealth } from '../src/core/simhealth';
+import type { SimPeerDisabled } from '../src/core/simpeer';
+import { onLog } from '../src/log';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir, MANIFEST } from './helpers';
+
+function clockHealth(over: Partial<ConstructorParameters<typeof SimHealth>[0]> = {}) {
+  let t = 5_000_000;
+  const h = new SimHealth({
+    expected: () => true, refuseJoinsAfterMs: 120_000, outageGraceMs: 300_000, exitAfterMs: 3_600_000,
+    refusalLogEveryMs: 60_000, now: () => t, ...over,
+  });
+  return { h, advance: (ms: number) => { t += ms; }, now: () => t };
+}
+const disabled = (now: number, kind: SimPeerDisabled['kind'] = 'crash_loop'): SimPeerDisabled =>
+  ({ reason: kind === 'misconfig' ? 'BAD_PROTO: x' : 'crash loop: 5 early exits in a row', kind, since: now, attempts: 0, retryAt: now + 60_000 });
+
+test('SimHealth: a short restart admits joiners; past refuseJoinsAfter (or disabled) they are refused', () => {
+  const { h, advance, now } = clockHealth();
+  h.update(false, undefined);
+  assert.equal(h.state, 'starting');
+  h.update(true, undefined);
+  assert.equal(h.state, 'up');
+  assert.equal(h.refusal(), undefined);
+  h.update(false, undefined); // the peer died
+  assert.equal(h.state, 'restarting');
+  advance(119_000);
+  assert.equal(h.refusal(), undefined, 'an ordinary restart: admitted, they wait on the settle hold');
+  advance(1_000);
+  assert.match(String(h.refusal()), /recovering.*automatically/);
+  assert.equal(h.state, 'recovering');
+  h.update(true, undefined);
+  assert.equal(h.refusal(), undefined, 'simulated again: admitted');
+  h.update(false, disabled(now(), 'misconfig'));
+  assert.match(String(h.refusal()), /operator/, 'a disabled peer refuses at once and says a human was alerted');
+  assert.equal(h.snapshot().kind, 'misconfig');
+});
+
+test('SimHealth: one state line per change, and refusal lines rate-limited', () => {
+  const { h, advance } = clockHealth({ refuseJoinsAfterMs: 0 });
+  const lines: Record<string, unknown>[] = [];
+  const off = onLog((e) => { if (e.event === 'sim.state' || e.event === 'sim.join_refused') lines.push(e); });
+  try {
+    h.update(true, undefined);
+    h.update(false, undefined);
+    for (let i = 0; i < 50; i++) { h.refusal(); h.noteRefused('1.2.3.4'); advance(1_000); }
+    h.update(false, undefined);
+    const states = lines.filter((e) => e.event === 'sim.state').map((e) => e['to']);
+    assert.deepEqual(states, ['up', 'recovering'], 'not one per refusal or per tick');
+    const refused = lines.filter((e) => e.event === 'sim.join_refused');
+    assert.equal(refused.length, 1, '50 refusals inside a minute: one line');
+    advance(10_000); h.noteRefused('1.2.3.4');
+    const again = lines.filter((e) => e.event === 'sim.join_refused');
+    assert.equal(again.length, 2);
+    assert.equal(again[1]!['suppressed'], 49, 'the next line says how many were folded into it');
+  } finally { off(); }
+});
+
+test('SimHealth: grace eviction and the last-resort exit fire once per outage', () => {
+  const { h, advance } = clockHealth({ outageGraceMs: 300_000, exitAfterMs: 600_000 });
+  h.update(true, undefined);
+  h.update(false, undefined);
+  advance(299_000); h.update(false, undefined);
+  assert.equal(h.takeEviction(), false, 'inside the grace players keep their session');
+  advance(1_000);
+  assert.equal(h.takeEviction(), true);
+  assert.equal(h.takeEviction(), false, 'once');
+  assert.equal(h.takeExit(), false);
+  advance(300_000);
+  assert.equal(h.takeExit(), true);
+  assert.equal(h.takeExit(), false, 'once: no restart storm from one process');
+  h.update(true, undefined);
+  h.update(false, undefined);
+  advance(300_000);
+  assert.equal(h.takeEviction(), true, 'a new outage gets its own eviction');
+});
+
+test('SimHealth: a world with no peer expected (test host, soak server) is never judged', () => {
+  const { h, advance } = clockHealth({ expected: () => false, refuseJoinsAfterMs: 0, outageGraceMs: 1, exitAfterMs: 1 });
+  h.update(false, undefined);
+  advance(10_000_000);
+  assert.equal(h.state, 'off');
+  assert.equal(h.refusal(), undefined);
+  assert.equal(h.takeEviction(), false);
+  assert.equal(h.takeExit(), false);
+});
+
+// The fake engine: SIGTERM ends it, as a real stopped process would.
+function fakeChild(): ChildProcess {
+  const c = new EventEmitter() as unknown as ChildProcess;
+  Object.assign(c, { pid: 4244, stdout: null, stderr: null,
+    kill: () => { queueMicrotask(() => c.emit('exit', 0, 'SIGTERM')); return true; } });
+  return c;
+}
+
+const until = async (what: string, ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!(await ok())) {
+    if (Date.now() > end) assert.fail(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+test('on the wire: an established world loses its peer, refuses joiners retryably, keeps insiders for the grace, and recovers by itself', async (t) => {
+  const PASS = 'peer-secret-outage';
+  const dir = tmpDataDir();
+  mkdirSync(join(dir, 'gamedata'), { recursive: true });
+  for (const f of ['Morrowind.esm', 'Morrowind.bsa']) writeFileSync(join(dir, 'gamedata', f), 'x');
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32 },
+      simPeer: { misconfigRetrySec: 7, outageGraceSec: 3, exitAfterUnsimulatedSec: 0 } as never },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const events: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (/^(sim\.|simpeer\.(disabled|recovery|recovered))/.test(String(e.event))) events.push(e); }));
+  const status = async () => (await (await fetch(`http://127.0.0.1:${server.port}/status`)).json()) as { sim: { state: string } };
+
+  // Established: the supervisor's peer comes up and pins the list; a player is in.
+  await until('peer spawned', () => spawned.length === 1);
+  const peer = await TestClient.simPeer(server.port, PASS, 'simpeer-world');
+  await until('simulated', async () => (await status()).sim.state === 'up');
+  const inside = await TestClient.connect(server.port);
+  t.after(() => inside.close());
+  assert.ok((await inside.joinAsNew('Insider'))['playerId']);
+
+  // The peer is refused at hello (an outdated image) and the running one dies with it.
+  const bad = await TestClient.connect(server.port);
+  bad.sendJson({ t: 'SessionHello', proto: 2, engineHash: '', lserVersion: 0, manifest: [], system: true, simulatesActors: true });
+  assert.equal((await bad.waitJson('SessionDisconnect'))['code'], 'BAD_PROTO');
+  bad.close();
+  peer.close();
+  await until('recovering', async () => (await status()).sim.state === 'recovering');
+
+  // A new joiner: refused, retryable, flagged so the client keeps redialling.
+  const late = await TestClient.connect(server.port);
+  late.hello(MANIFEST);
+  const bye = await late.waitJson('SessionDisconnect');
+  assert.equal(bye['code'], 'SHUTDOWN');
+  assert.equal(bye['recovering'], true);
+  assert.match(String(bye['detail']), /automatically/);
+  late.close();
+  // The insider is still in (a short outage keeps the session) ...
+  assert.equal(inside.ws.readyState, inside.ws.OPEN, 'kept through the start of the outage');
+  // ... until the grace runs out: then to the reconnect screen, retryable.
+  const evicted = await inside.waitJson('SessionDisconnect', 10_000);
+  assert.equal(evicted['code'], 'SHUTDOWN');
+  assert.equal(evicted['recovering'], true);
+  assert.ok(events.some((e) => e.event === 'sim.outage_evict'));
+
+  // RECOVERY, no restart: after misconfigRetrySec the supervisor probes again; this time the
+  // peer is the right build, says hello, and the world reopens.
+  await until('recovery probe spawned', () => spawned.length === 2, 20_000);
+  const back = await TestClient.connect(server.port);
+  back.system = true;
+  back.hello();
+  await back.waitJson('SessionHelloOk');
+  back.serverPassword = PASS;
+  back.login('simpeer-world', PASS);
+  await back.waitJson('SessionWelcome');
+  back.sendJson({ t: 'SessionReady' });
+  t.after(() => back.close());
+  await until('up again', async () => (await status()).sim.state === 'up');
+  assert.ok(events.some((e) => e.event === 'simpeer.recovered'), 'the disabled state is cleared by the hello');
+
+  const after = await TestClient.connect(server.port);
+  t.after(() => after.close());
+  assert.ok((await after.joinAsNew('AfterRecovery'))['playerId'], 'a joiner gets in with no server restart');
+  const states = events.filter((e) => e.event === 'sim.state').map((e) => e['to']);
+  assert.deepEqual(states.slice(-2), ['recovering', 'up']);
+});
+
+test('the peerless test host (no game data, no peer) admits players and reports sim off', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  assert.ok((await c.joinAsNew('Tester'))['playerId']);
+  const st = (await (await fetch(`http://127.0.0.1:${server.port}/status`)).json()) as { sim: { state: string } };
+  assert.equal(st.sim.state, 'off');
+});

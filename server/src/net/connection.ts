@@ -161,6 +161,9 @@ export interface ServerCtx {
   /** Is the world actually being SIMULATED — the peer holding cells, not merely connected?
    *  Clients hold their loading screen on this. */
   simReady?(cellKey?: string): boolean;
+  /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
+   *  detail to refuse a joiner with (undefined = admit), and the rate-limited refusal log. */
+  simHealth?: { refusal(): string | undefined; noteRefused(ip: string): void };
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -507,12 +510,12 @@ export class Connection implements Peer {
     this.disconnect(code, detail);
   }
 
-  disconnect(code: DisconnectCode, detail: string): void {
+  disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void {
     if (this.state === 'CLOSED') return;
     log('info', 'conn.disconnect', { ip: this.ip, code, detail, player: this.player?.name });
     this.closeCounted = true;
     metrics.disconnects.inc({ code });
-    this.sendText(disconnectMsg(code, detail));
+    this.sendText(disconnectMsg(code, detail, extra));
     this.cleanup();
     // Behind the disconnect frame on the harness FIFO (backlog 339): a synchronous close
     // overtook the delayed frame and the client only ever saw the close code.
@@ -1755,13 +1758,23 @@ export class Connection implements Peer {
     // TRANSIENT code: the client's first-dial grace redials on SHUTDOWN instead of failing.
     if (!this.isSystem && this.ctx.gameDataOk && this.ctx.config.simPeer.enabled
         && !this.ctx.content.isAuthoritative) {
-      // OT3-278: a peer disabled before it ever reported is not coming. Refuse rather than let
-      // the first player's manifest define a world nothing simulates (setup-mode style).
+      // OT3-278: a peer disabled before it ever reported is not coming soon. Refuse rather than
+      // let the first player's manifest define a world nothing simulates; the supervisor keeps
+      // retrying it, so the refusal is retryable and the client gets in once it reports.
       const disabled = this.ctx.simPeers?.disabledReason;
-      if (disabled) log('error', 'conn.unsimulated_world_refused', { ip: this.ip, reason: disabled });
+      const why = disabled ? this.ctx.simHealth?.refusal() : undefined;
+      if (disabled) this.ctx.simHealth?.noteRefused(this.ip); // sim.join_refused, rate-limited
       this.disconnect('SHUTDOWN', disabled
-        ? 'this world cannot run yet — its simulation is disabled; the operator needs to check the server'
-        : 'the world is starting; retrying shortly');
+        ? (why ?? 'the world is recovering — its simulation is restarting; you will be let in automatically')
+        : 'the world is starting; retrying shortly', disabled ? { recovering: true } : undefined);
+      return;
+    }
+    // OT3-278: an ESTABLISHED world whose peer is dead (disabled, or gone past
+    // [simPeer].refuseJoinsAfterSec) refuses joiners the same retryable way.
+    const outage = this.isSystem ? undefined : this.ctx.simHealth?.refusal();
+    if (outage !== undefined) {
+      this.ctx.simHealth!.noteRefused(this.ip);
+      this.disconnect('SHUTDOWN', outage, { recovering: true });
       return;
     }
     const contentCheck = this.ctx.content.check(msg.manifest);

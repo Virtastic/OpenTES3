@@ -88,6 +88,7 @@ import { log, logHistory } from './log';
 import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
+import { SimHealth } from './core/simhealth';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
@@ -164,6 +165,8 @@ export interface StartOptions {
   /** In-process callers only (the test suite): how a sim peer process is started. Lets a test
    *  stand two region peers up as its own sockets (OT3-204). Never a config key. */
   simPeerSpawner?: Spawner;
+  /** OT3-278 tests: replaces the SIGTERM the last-resort outage exit sends itself. */
+  onSimOutageExit?: () => void;
 }
 
 export interface RunningServer {
@@ -744,6 +747,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let peerRollImpl: () => string[] | 'busy' = () => [];
   // OT3-193: per-region peer health and the cell -> region map, for the dashboard's live map.
   let peerHealthImpl: () => unknown[] = () => [];
+  // OT3-278: assigned once the supervisor exists (below); /status and the dashboard read it.
+  let simHealthImpl: SimHealth | undefined;
   let regionOfImpl: (cellKey: string) => string | null = () => null;
   const stateCtx: StateCtx = {
     onDamaged: (p) => busy.damaged(p),
@@ -1269,6 +1274,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         pos: p.pose ? { x: Math.round(p.pose.x), y: Math.round(p.pose.y) } : null,
       })),
       peers: peerHealthImpl(),
+      sim: simHealthImpl?.snapshot() ?? null, // OT3-278: up / restarting / recovering, and why
     }),
     reports: async (limit) => ({
       reports: (await moderation.reports.list(Math.min(Math.max(1, limit || 20), 100))).map(reportView),
@@ -1378,6 +1384,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Live, not configured: the supervisor's own count of running engines. One peer carries
     // the whole world now, so this is normally 0 or 1.
     peerCount: simPeers.running,
+    // OT3-278: the gateway's /worlds and the launcher's Online card read this.
+    sim: simHealthImpl?.snapshot() ?? { state: 'off', unsimulatedSec: 0 },
     pvp: config.rules.pvp,
     mode: 'public',
     players: roster.humansInWorld().map((p) => ({
@@ -2379,7 +2387,51 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }
   };
   simPeerTick.unref();
+  // OT3-278: WHEN THE PEER DIES. simHealth turns "is a peer in the world" + the supervisor's
+  // disabled state into refusals, the grace-period eviction, the last-resort exit and the
+  // status/metrics (core/simhealth.ts). Judged only where a peer is expected, so the peerless
+  // test host and the soak server (simPeer.enabled = false) are never refused.
+  const simHealth = new SimHealth({
+    expected: () => config.simPeer.enabled && ctx.gameDataOk === true,
+    refuseJoinsAfterMs: Math.max(0, config.simPeer.refuseJoinsAfterSec ?? 120) * 1000,
+    outageGraceMs: Math.max(0, config.simPeer.outageGraceSec ?? 300) * 1000,
+    exitAfterMs: Math.max(0, config.simPeer.exitAfterUnsimulatedSec ?? 3600) * 1000,
+  });
+  const feedSimHealth = (): void => simHealth.update(
+    roster.inWorld().some((p) => p.system === true && simPeers.keyOfAccount(p.name) !== SPARE_KEY),
+    simPeers.disabledState);
+  simHealthImpl = simHealth;
+  world.simOutage = () => simHealth.state === 'starting' || simHealth.state === 'restarting' || simHealth.state === 'recovering';
+  ctx.simHealth = {
+    refusal: () => { feedSimHealth(); return simHealth.refusal(); },
+    noteRefused: (ip) => { metrics.simOutageRefused.inc({}); simHealth.noteRefused(ip); },
+  };
+  const simHealthTick = setInterval(() => {
+    feedSimHealth();
+    if (simHealth.takeEviction()) {
+      // Past the grace: the reconnect screen beats standing in a frozen world. SHUTDOWN parks a
+      // resume ticket (cleanup), the client's ladder redials, and the refusal above keeps it
+      // waiting until the world is simulated again -- then it rejoins in place.
+      const inside = roster.humansInWorld();
+      log('error', 'sim.outage_evict', { players: inside.length, unsimulatedMs: simHealth.unsimulatedMs() });
+      for (const p of inside) p.peer.disconnect('SHUTDOWN', simHealth.refusal() ?? 'the world is recovering', { recovering: true });
+    }
+    if (simHealth.takeExit()) {
+      // Last resort: the same graceful path SIGTERM takes (flush, SHUTDOWN to everyone). The
+      // gateway starts the world fresh on the next dial; the timer restarts with the process,
+      // so this fires at most once per exitAfterUnsimulatedSec.
+      log('error', 'sim.outage_exit', { unsimulatedMs: simHealth.unsimulatedMs(), reason: simPeers.disabledReason ?? null });
+      if (opts.onSimOutageExit) opts.onSimOutageExit(); else process.kill(process.pid, 'SIGTERM');
+    }
+  }, 2_000);
+  simHealthTick.unref();
+  feedSimHealth();
   metrics.simPeerRunning.addCollector(() => simPeers.running);
+  unhooks.push(
+    metrics.worldSimulated.addCollector(() => (simHealth.state === 'up' || simHealth.state === 'off' ? 1 : 0)),
+    metrics.worldUnsimulatedSec.addCollector(() => Math.round(simHealth.unsimulatedMs() / 1000)),
+    metrics.simPeerDisabled.addCollector(() => (simPeers.disabledState ? 1 : 0)),
+  );
   const unhookRegionMetrics = [
     metrics.opQueueDepth.addCollector(() => world.queueDepth),
     metrics.sessionsInRegion.addCollector(() => {
@@ -2743,6 +2795,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // would keep a closed server's config alive and fire on the next server's log lines.
       unhookNotifier();
       clearInterval(simPeerTick);
+      clearInterval(simHealthTick);
       simPeers.stopAll(); // never leave an engine running after the server it fed is gone
       moveBroadcaster.stop();
       await m7.stop();

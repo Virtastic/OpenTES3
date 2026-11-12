@@ -304,7 +304,7 @@ test('OT3-278: a brand-new world whose peer was disabled before it ever reported
   for (const f of ['Morrowind.esm', 'Morrowind.bsa']) writeFileSync(join(gd, f), 'x');
   const server = await startServer({ requireGameData: false, configOverride: { server: { password: PEER_PASS } }, dataDir: dir, port: 0, host: '127.0.0.1' });
   const seen: Record<string, unknown>[] = [];
-  const off = onLog((e) => { if (e.event === 'conn.unsimulated_world_refused' || e.event === 'content.authoritative') seen.push(e); });
+  const off = onLog((e) => { if (e.event === 'sim.join_refused' || e.event === 'content.authoritative') seen.push(e); });
   try {
     server.config.simPeer.enabled = true;
     // An outdated peer image: refused BAD_PROTO before it can pin, so the supervisor disables it.
@@ -318,10 +318,12 @@ test('OT3-278: a brand-new world whose peer was disabled before it ever reported
       c.hello(MANIFEST.filter((e) => e.name !== name));
       const bye = await c.waitJson('SessionDisconnect');
       assert.equal(bye['code'], 'SHUTDOWN', `${name}: refused, not admitted`);
-      assert.match(String(bye['detail']), /cannot run/, `${name}: told the world cannot run`);
+      // OT3-278: retryable and honest: the operator is alerted, the client is let in by itself.
+      assert.match(String(bye['detail']), /operator|recovering/, `${name}: told why`);
+      assert.equal(bye['recovering'], true, `${name}: flagged so the client keeps redialling`);
       c.ws.close();
     }
-    assert.equal(seen.filter((e) => e.event === 'conn.unsimulated_world_refused').length, 2, 'each refusal is logged');
+    assert.equal(seen.filter((e) => e.event === 'sim.join_refused').length, 1, 'refusals are logged rate-limited (one line per minute)');
     assert.match(String(seen[0]?.['reason']), /BAD_PROTO/, 'the log names why the peer is disabled');
     assert.equal(seen.some((e) => e.event === 'content.authoritative'), false, 'no content list was pinned');
   } finally {

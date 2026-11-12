@@ -308,6 +308,13 @@ export const metrics = {
   simPeerCrashed: reg(new Counter('omwmp_simpeer_crashed_total', 'Sim peers that exited unexpectedly.', [])),
   simPeerRefused: reg(
     new Counter('omwmp_simpeer_refused_total', 'Sim peer starts declined.', ['reason'])),
+  // OT3-278: is anything simulating this world, and for how long has nothing been. Alert on
+  // omwmp_world_simulated == 0 for longer than a restart (a few minutes); simpeer_disabled = 1
+  // means the supervisor is in its slow recovery loop and the log line simpeer.disabled says why.
+  worldSimulated: reg(new Gauge('omwmp_world_simulated', '1 while a sim peer is in the world simulating it, 0 during an outage (worlds with no peer configured report 1).')),
+  worldUnsimulatedSec: reg(new Gauge('omwmp_world_unsimulated_seconds', 'Seconds the current sim outage has lasted (0 while simulated).')),
+  simPeerDisabled: reg(new Gauge('omwmp_simpeer_disabled', '1 while the sim peer supervisor is disabled and retrying on its slow recovery backoff.')),
+  simOutageRefused: reg(new Counter('omwmp_sim_outage_refused_total', 'Joins refused because nothing simulates the world.', [])),
 
   // GATEWAY-ONLY (these render on the gateway process, which supervises worlds; a world
   // process leaves them at zero). worldRefused is the one to alert on: reason="memory" (the

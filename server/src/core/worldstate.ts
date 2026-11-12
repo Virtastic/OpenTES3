@@ -1326,6 +1326,14 @@ export class WorldState {
   // where the guard escorts you to the door — and ends in the Census and Excise Office. The
   // two rooms can be matched by name; the walk between them cannot, and that is exactly where
   // the escort stalled, because the peer anchored the exterior and puppeted the guard.
+  /** OT3-278: a sim peer is expected but nothing simulates the world (server.ts SimHealth).
+   *  While true, a cell with no holder is NOT a peerless cell whose humans decide: client
+   *  claims that would stand in for the simulation (spawns, reveal toggles, loot seeds) wait. */
+  simOutage: () => boolean = () => false;
+  private outageHolds(cellKey: string): boolean {
+    return this.simOutage() && !isChargenCell(cellKey) && !this.hasPlayerInChargen(cellKey);
+  }
+
   hasPlayerInChargen(cellKey: string): boolean {
     for (const p of this.roster.interest.inCell(cellKey) ?? []) if (p.inChargen === true) return true;
     return false;
@@ -2156,6 +2164,10 @@ export class WorldState {
       }
       this.recentScriptSpawns.set(dupKey, first ?? { at: now, by: player.id });
       const holder = this.authority.holderOf(cellKey);
+      if (holder === undefined && this.outageHolds(cellKey)) { // OT3-278: the peer spawns it once it is back
+        player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });
+        return;
+      }
       const to = (holder === undefined ? undefined : this.roster.get(holder)) ?? player; // no simulator: the asker's own engine
       to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id });
       log('info', 'world.actor_spawn_forwarded', { recordId, cellKey, by: player.name, to: to.name });
@@ -2608,7 +2620,8 @@ export class WorldState {
       // is refused outright, not just inside the window below. Cells no simulator holds keep
       // last-writer-wins between humans (a far quest cell's Startup disables, 213/218).
       const holder = ref.kind === 'ref' ? this.authority.holderOf(cellKey) : undefined;
-      if (holder !== undefined && this.roster.get(holder)?.system === true) {
+      if ((holder !== undefined && this.roster.get(holder)?.system === true)
+          || (ref.kind === 'ref' && holder === undefined && this.outageHolds(cellKey))) { // OT3-278: nor while it is down
         log('debug', 'world.enabled_peer_only', { key: ref.key, cellKey, from: player.name });
         return;
       }
@@ -2775,7 +2788,8 @@ export class WorldState {
       // seed; gold moves by delta). A non-holder's roll legitimately differs and is never
       // credited -- the cell stays unseeded until the holder (or peer) opens it.
       const holder = this.authority.holderOf(cellKey);
-      if (player.system !== true && holder !== undefined && holder !== player.id) {
+      if (player.system !== true && ((holder !== undefined && holder !== player.id)
+          || (holder === undefined && this.outageHolds(cellKey)))) { // OT3-278: unseeded until simulated
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
         return;
       }

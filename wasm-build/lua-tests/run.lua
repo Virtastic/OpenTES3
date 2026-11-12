@@ -72,6 +72,21 @@ local net = require('scripts.mp.net')
 local json = require('scripts.mp.json')
 net.onJson(json.encode({ t = 'SessionDisconnect', code = 'SHUTDOWN', detail = 'server shutting down' }))
 check('SHUTDOWN publishes serverRestarting for the page', env.calls.testSet['serverRestarting'] == '1')
+check('a plain SHUTDOWN is not a recovering world', (env.calls.testSet['serverRecovering'] or '') == '')
+-- OT3-278: refused because nothing simulates the world: still transient, flagged for the page,
+-- and the first-dial grace is extended so a fresh joiner keeps redialling until it gets in.
+fresh()
+env = stubs.install({})
+net = require('scripts.mp.net')
+json = require('scripts.mp.json')
+net.onJson(json.encode({ t = 'SessionDisconnect', code = 'SHUTDOWN', detail = 'the world is recovering', recovering = true }))
+check('recovering SHUTDOWN stays transient', net.state ~= 'Failed', 'state=' .. tostring(net.state))
+check('recovering SHUTDOWN publishes serverRecovering', env.calls.testSet['serverRecovering'] == '1')
+do
+  local f = assert(io.open('./openmw/files/data/scripts/mp/net.lua')):read('*a')
+  check('recovering extends the first-dial grace (never-joined clients keep dialling)',
+    f:find("if msg.recovering == true and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
+end
 
 -- ============================================================ identity.lua: acquisition report
 -- Closes the race that made drop conservation unenforceable: the inventory snapshot is a 2 s

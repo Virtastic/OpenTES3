@@ -17,7 +17,7 @@ export interface Peer {
   // peer. Backpressure/shed rules are identical. See nextBroadcastSeq for why sharing the
   // envelope seq across recipients is safe.
   sendBinaryFrame(type: number, frame: Buffer): boolean;
-  disconnect(code: DisconnectCode, detail: string): void;
+  disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --
