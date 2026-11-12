@@ -17,17 +17,19 @@ import { isChargenCell } from '../src/core/movement';
 
 type P = { cellKey: string; inChargen?: boolean };
 
-// The rule simPeerTick applies when choosing which occupied cells to anchor.
+// The rule simPeerTick applies when choosing which occupied cells to anchor. OT3-278: only
+// the named rooms are excluded. The exterior leg used to be excluded too, whenever anyone in it
+// was mid-creation -- which unsimulated Seyda Neen, the town every new tester starts in, for
+// everyone. The protection moved from the CELL to the VIEWER: the creating player is never told
+// there is a holder and never sent the actor stream (chargenview.test.ts pins that half).
 function anchorable(players: P[]): string[] {
-  const inChargen = new Set(players.filter((p) => p.inChargen === true).map((p) => p.cellKey));
   return [...new Set(players.map((p) => p.cellKey))].sort()
-    .filter((c) => !isChargenCell(c) && !inChargen.has(c));
+    .filter((c) => !isChargenCell(c));
 }
 
-test('the exterior leg of chargen is protected, though its name says nothing', () => {
-  // -2,-9 is Seyda Neen. Nothing in the NAME marks it as part of the opening.
-  assert.deepEqual(anchorable([{ cellKey: '-2,-9', inChargen: true }]), [],
-    'the cell holding a player mid-creation must not be anchored');
+test('the exterior leg of chargen IS anchored: a creating player does not unsimulate the town', () => {
+  assert.deepEqual(anchorable([{ cellKey: '-2,-9', inChargen: true }]), ['-2,-9'],
+    'the peer simulates Seyda Neen for everyone; the creator\'s view is private instead');
 });
 
 test('the same cell IS anchored once creation finishes', () => {
@@ -49,7 +51,7 @@ test('one player creating does not unsimulate everyone else', () => {
   // be narrow regardless.
   assert.deepEqual(
     anchorable([{ cellKey: '-2,-9', inChargen: true }, { cellKey: '3,4' }, { cellKey: '-15,2' }]),
-    ['-15,2', '3,4'],
+    ['-15,2', '-2,-9', '3,4'],
   );
 });
 

@@ -35,4 +35,6 @@ test('during an outage, a chargen player in the cell lifts the hold only for the
   await sleep(400);
   assert.ok(!b.c.inbox.events.some((e) => e.name === 'ObjectSpawnRefused' && (e.value as { tempId?: number }).tempId === 902),
     'the chargen player\'s own claim is not held (the escort walk)');
+  // OT3-278: and it goes to the chargen player's OWN engine (its private view), never the shared world.
+  await b.c.waitEvent('QuestSpawn', (v) => (v as { recordId?: string }).recordId === 'chargen boat guard', 3000);
 });

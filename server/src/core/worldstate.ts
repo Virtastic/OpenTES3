@@ -297,6 +297,13 @@ function takenBy(doc: CellDoc, charId: string | undefined): string[] {
   return Object.keys(doc.taken).filter((k) => doc.taken![k]!.includes(charId));
 }
 
+/** OT3-278: does this player receive the shared actor stream (batches and actor events)? Not a
+ *  character still in creation: it is never told a cell has a holder, its engine runs the
+ *  opening's actors itself, and a peer frame would puppet over them (authorityEnter). */
+export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean {
+  return p.system === true || p.inChargen !== true;
+}
+
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
   arrivals?: readonly ArrivalRow[]): Record<string, JsLike> {
@@ -906,9 +913,9 @@ export class WorldState {
 
   // Actor relays exclude the sender: the holder simulates locally and doesn't puppet its
   // own actors.
-  private relayCellExcept(cellKey: string, exceptId: number, name: string, body: JsLike): void {
+  private relayCellExcept(cellKey: string, exceptId: number, name: string, body: JsLike, actorOnly = false): void {
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      if (p.id !== exceptId) p.peer.sendEvent(name, body);
+      if (p.id !== exceptId && (!actorOnly || actorStreamed(p))) p.peer.sendEvent(name, body);
     });
   }
 
@@ -1018,9 +1025,10 @@ export class WorldState {
   private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey): void {
     const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
     if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
-    if (!this.phaseStream.phased(tagCell)) { this.relayCellExcept(cellKey, exceptId, name, body); return; }
+    // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
+    const phased = this.phaseStream.phased(tagCell);
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      if (p.id === exceptId || !this.refPresentFor(p, tagCell, refKey)) return;
+      if (p.id === exceptId || !actorStreamed(p) || (phased && !this.refPresentFor(p, tagCell, refKey))) return;
       p.peer.sendEvent(name, body);
     });
   }
@@ -1331,59 +1339,39 @@ export class WorldState {
   // cell had no holder at all, so NPCs were frozen for anyone who walked a cell away from
   // wherever the peer happened to be standing.
   authorityEnter(player: Player, cellKey: string): void {
-    // THE CHARGEN SANCTUARY, ENFORCED HERE because this is the choke point every claim goes
-    // through — the anchor list in simPeerTick is only one caller, and the peer ALSO claims a
-    // cell the ordinary way when it walks into one (connection.ts PlayerCellChange). Filtering
-    // only the anchor list left that path wide open, which is how the peer ended up holding
-    // the Imperial Prison Ship after following a player indoors.
-    //
-    // Holding it is what breaks the opening: the client then attaches puppets over the chargen
-    // actors and disables their AI, so Morrowind's own scripts — the only thing that advances
-    // chargenstate — run in the peer's world, where creation is already finished. The guard
-    // never comes for you because on the peer he already did.
-    // AND IT MUST REVOKE, NOT ONLY REFUSE. The filter below stops the peer CLAIMING a cell a
-    // chargen player already stands in. It does nothing about the reverse order — peer first,
-    // player second — which used to be nearly impossible (the peer was only started once a
-    // human was already in a cell, so their chargen state was known before it could claim
-    // anything) and became the common case the moment the peer started booting on CONNECT.
-    // It now spawns into Seyda Neen while the player is still loading, claims it, and the
-    // player then walks into their own creation sequence with the guard already puppeted and
-    // his AI switched off: he stands there, the escort never fires, and the player is stuck.
+    // CHARGEN IS A PRIVATE VIEW, NOT A PRIVATE CELL (OT3-278). A character still in creation
+    // runs the opening's scripts on its own engine: it is never an occupant here, so it is
+    // never told the cell has a holder (actors.lua then never attaches puppets or switches the
+    // chargen actors' AI off), and the actor stream, actor events and script locals skip it
+    // (handleActorMoveBatch, relayActor, quests.ts memberVar). The CELL is unaffected: the peer
+    // holds and simulates Seyda Neen for everyone else exactly as if nobody were in creation.
+    // This replaced a sanctuary that refused (and evicted) the peer from any cell a chargen
+    // player stood in -- so every new character froze the starting town for everyone in it,
+    // and a character parked unfinished froze it indefinitely. ChargenComplete (connection.ts)
+    // calls this again with inChargen false: from then on they are an ordinary occupant.
+    // The two named chargen ROOMS stay unheld for all (the peer never claims them, below).
     if (!player.system && player.inChargen === true) {
-      const holder = this.authority.holderOf(cellKey);
-      if (holder !== undefined && this.roster.get(holder)?.system === true) {
-        log('info', 'authority.chargen_evict', { cellKey, holder, player: player.name });
-        this.authorityLeave(holder, cellKey, true);
-      }
+      log('debug', 'authority.chargen_private', { cellKey, player: player.name });
+      return;
     }
-    const cells = (player.system ? loadedCells(cellKey) : [cellKey])
-      .filter((c) => !isChargenCell(c) && !this.hasPlayerInChargen(c));
+    const cells = (player.system ? loadedCells(cellKey) : [cellKey]).filter((c) => !isChargenCell(c));
     if (cells.length === 0) return;
     this.enqueue(async () => {
       for (const c of cells) await this.authority.onEnter(player.id, c);
     });
   }
 
-  // Is anyone in this cell still creating their character? Chargen is not a place, it is a
-  // STATE: it starts in the Imperial Prison Ship, walks through ordinary Seyda Neen exterior —
-  // where the guard escorts you to the door — and ends in the Census and Excise Office. The
-  // two rooms can be matched by name; the walk between them cannot, and that is exactly where
-  // the escort stalled, because the peer anchored the exterior and puppeted the guard.
   /** OT3-278: a sim peer is expected but nothing simulates the world (server.ts SimHealth).
    *  While true, a cell with no holder is NOT a peerless cell whose humans decide: client
    *  claims that would stand in for the simulation (spawns, reveal toggles, loot seeds) wait. */
   simOutage: (cellKey: string) => boolean = () => false; // OT3-301: per region with [[simPeer.regions]]
-  // OT3-322 (L2): the hold is lifted in a real chargen room, and for the claim of a player who is
-  // itself still in chargen (the walk through the Seyda Neen exterior between the two rooms) --
-  // no longer for the WHOLE cell whenever anyone there is in chargen: one character parked in
-  // creation lifted the outage holds for everybody standing near it.
-  private outageHolds(cellKey: string, by: Player): boolean {
-    return this.simOutage(cellKey) && !isChargenCell(cellKey) && by.inChargen !== true;
-  }
-
-  hasPlayerInChargen(cellKey: string): boolean {
-    for (const p of this.roster.interest.inCell(cellKey) ?? []) if (p.inChargen === true) return true;
-    return false;
+  // OT3-322 (L2) / OT3-278: the hold is lifted only in a real chargen room. A character in
+  // creation is held like anyone in a shared cell: what its opening does there (toggles, loot
+  // seeds) is its own engine's, never the shared doc's -- and its script spawns go to its own
+  // engine regardless (objectSpawn), so the escort walk needs no exemption. One character
+  // parked in creation therefore lifts nothing, for anyone, anywhere outside those two rooms.
+  private outageHolds(cellKey: string, _by: Player): boolean {
+    return this.simOutage(cellKey) && !isChargenCell(cellKey);
   }
 
   // Cell change out or disconnect. Captured id/cell because the roster entry may already
@@ -1593,7 +1581,9 @@ export class WorldState {
     // was a moderation note on every new character (prod, 16 in 72 h, all c:397568:1).
     // Only DURING creation: the census office is an ordinary room afterwards, and a finished
     // character's claim there must not vanish (a dismissal swallowed left the companion following).
-    if (player.inChargen === true && isChargenCell(cellKey)) return;
+    // OT3-278: and in ANY cell while in creation -- the Seyda Neen exterior is peer-held now,
+    // and a chargen escort claim relayed to the peer would walk the shared guard for everyone.
+    if (player.inChargen === true) return;
     await this.expireFollows();
     // #363: RECRUITING IS A CONVERSATION, like travel: the player who holds (or just held,
     // 5 s) this NPC's dialogue lock may say it follows them. A claim already theirs may be
@@ -1647,7 +1637,7 @@ export class WorldState {
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
-    this.relayCellExcept(cellKey, player.id, 'ActorAI', { ...lToJs(body) as Record<string, JsLike> });
+    this.relayCellExcept(cellKey, player.id, 'ActorAI', { ...lToJs(body) as Record<string, JsLike> }, true); // OT3-278: not into a chargen view
   }
 
   /** OT3-291: a client-class script's AiFollow / AiEscort on `player` -- the followClaim rules
@@ -1685,6 +1675,16 @@ export class WorldState {
         return;
       }
       this.authority.setSnapshot(cellKey, { actors: lToJs(actors) as JsLike });
+      return;
+    }
+    // OT3-278: A CHARACTER IN CREATION TALKS ONLY TO ITS OWN ACTORS. It never holds a cell
+    // (authorityEnter) and its engine runs the opening's actors locally, so every claim it
+    // makes about one (escort follow, a dialogue AITravel, a script Position, a disposition)
+    // is about its private copy. Relayed, the peer would move the shared NPC for everyone, and
+    // a second new character in the same census office would have its scripted NPCs walked by
+    // the first one's script. ActorAI follow claims are dropped the same way (followClaim).
+    if (player.system !== true && player.inChargen === true && name !== 'ActorSnapshot') {
+      log('debug', 'actor.dropped', { from: player.name, name, why: 'in chargen: private view' });
       return;
     }
     // OT3-267: a human's claim about an actor (follow, travel, combat, position, disposition)
@@ -2099,7 +2099,7 @@ export class WorldState {
     let frame: Buffer | undefined;
     const out = payload;
     const deliver = (p: Player): void => {
-      if (p.id === player.id) return;
+      if (p.id === player.id || !actorStreamed(p)) return; // OT3-278: chargen is a private view
       // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
       // cell is never strided or culled: those are the NPCs standing next to them.
       // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so
@@ -2133,6 +2133,7 @@ export class WorldState {
           if (!ghost) continue;
           let gframe: Buffer | undefined;
           for (const p of g.players) {
+            if (!actorStreamed(p)) continue;
             if (!this.streamReaches(p, c, cx, cy, cellKey, batchNo)) continue;
             gframe ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), ghost);
             p.peer.sendBinaryFrame(MSG_ACTOR_MOVE_BATCH, gframe);
@@ -2219,6 +2220,14 @@ export class WorldState {
         return;
       }
       this.recentScriptSpawns.set(dupKey, first ?? { at: now, by: player.id });
+      // OT3-278: A CHARACTER IN CREATION SPAWNS INTO ITS OWN VIEW. Its opening runs on its own
+      // engine (authorityEnter), so a script's PlaceAtPC there is that engine's to place, never
+      // the holder's: forwarded to the peer it would put a chargen actor in everyone's town.
+      if (player.inChargen === true && player.system !== true) {
+        player.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id });
+        log('info', 'world.actor_spawn_private', { recordId, cellKey, by: player.name });
+        return;
+      }
       const holder = this.authority.holderOf(cellKey);
       if (holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: the peer spawns it once it is back
         player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });

@@ -61,6 +61,16 @@ export function isChargenCell(cellKey: string | undefined): boolean {
   return k === 'seyda neen, census and excise office' || k === 'imperial prison ship';
 }
 
+/** OT3-278: where Morrowind's opening can put a character: the two chargen rooms and the
+ *  Seyda Neen exteriors around the dock and the census office (-2,-9 and its neighbours).
+ *  Bounds what being in creation explains (connection.ts same-cell jumps): a character
+ *  parked unfinished elsewhere is judged like anyone. */
+export function isChargenArea(cellKey: string | undefined): boolean {
+  if (isChargenCell(cellKey)) return true;
+  const e = parseExterior(String(cellKey ?? ''));
+  return e !== null && Math.abs(e.x + 2) <= 1 && Math.abs(e.y + 9) <= 1;
+}
+
 export function parseExterior(cellKey: string): { x: number; y: number } | null {
   const m = EXTERIOR_RE.exec(cellKey);
   return m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;

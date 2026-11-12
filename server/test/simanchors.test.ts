@@ -163,10 +163,12 @@ test('on the wire: two players at opposite edges of one cell are two anchors', a
   assert.deepEqual(xs, [100, 8000], 'each anchor stands where its player stands');
 });
 
-// THE 3x3 IS HELD, AND THE OPENING STAYS UNHELD. A player's neighbour cells go to the peer (so
-// their NPCs are simulated once and puppeted on every screen); nothing within one cell of
-// someone still creating a character does.
-test('on the wire: the peer holds the 3x3 around a player, but nothing next to a player in chargen', async (t) => {
+// THE 3x3 IS HELD, AND A CREATING PLAYER DOES NOT CHANGE THAT. A player's neighbour cells go
+// to the peer (so their NPCs are simulated once and puppeted on every screen). OT3-278: this
+// used to assert the reverse -- nothing within one cell of someone in chargen held -- which
+// unsimulated the starting town for everyone. The creator's view is private instead: they are
+// never told a holder exists (chargenview.test.ts).
+test('on the wire: the peer holds the 3x3 around every player, a player in chargen included, and never tells that player', async (t) => {
   const PEER_PASS = 'peer-secret-3';
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } } });
@@ -187,7 +189,7 @@ test('on the wire: the peer holds the 3x3 around a player, but nothing next to a
   await join('Veteran', '5,5');
   const granted = new Set<string>();
   const until = Date.now() + 12_000;
-  while (Date.now() < until && granted.size < 9) {
+  while (Date.now() < until && granted.size < 18) {
     for (const e of peer.inbox.events) if (e.name === 'ActorAuthorityGrant') granted.add((e.value as { cellKey: string }).cellKey);
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -195,8 +197,10 @@ test('on the wire: the peer holds the 3x3 around a player, but nothing next to a
     assert.ok(granted.has(`${5 + dx},${5 + dy}`), `the veteran's neighbour ${5 + dx},${5 + dy} was not held`);
   }
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-    assert.ok(!granted.has(`${-2 + dx},${-9 + dy}`), `held next to a player in chargen: ${-2 + dx},${-9 + dy}`);
+    assert.ok(granted.has(`${-2 + dx},${-9 + dy}`), `not held next to a player in chargen: ${-2 + dx},${-9 + dy}`);
   }
+  const nb = server.roster.get(newbie)!;
+  assert.equal(nb.inChargen, true);
 });
 
 // The peer's dummy follows the first player's cell. Walking out of a cell nobody STANDS in used

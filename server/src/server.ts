@@ -2204,11 +2204,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // scripts then run only in the peer's world, where the tutorial is already over, so
     // nobody advances the sequence and character creation stalls forever.
     //
-    // Unheld is the CORRECT state here: with no holder the client never attaches puppets and
-    // keeps running its own local AI, which is exactly what the opening needs. Named chargen
-    // rooms are filtered, plus any cell holding a player who has not finished creation (the
-    // walk between those rooms is ordinary exterior and cannot be recognised by name).
-    const inChargenCells = new Set(humans.filter((p) => p.inChargen === true).map((p) => p.cellKey!));
+    // Unheld is the CORRECT state for the two named rooms. The walk between them (ordinary
+    // Seyda Neen exterior) is NOT unheld any more (OT3-278): it is where every new tester
+    // appears, and refusing the peer there froze the starting town for everyone whenever anyone
+    // was in creation. The chargen player's own view is private instead -- never told the cell
+    // has a holder, never sent the actor stream (worldstate.ts authorityEnter, actorStreamed) --
+    // so their engine still runs the opening while the peer simulates the cell for the rest.
+    // A chargen player anchors like anyone: a held cell also refuses their opening's toggles
+    // and loot seeds into the shared doc (OT3-166, OT3-130).
     const now = Date.now();
     const idleMs = Math.max(0, config.simPeer.anchorIdleSec) * 1000;
     // A JUST-JOINED PLAYER'S CELL IS NOT YET WHERE THEY ARE. The client reports 0,0 for a few
@@ -2222,7 +2225,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // anchor position is the one thing that reintroduces frozen NPCs.
     for (const p of settled) {
       const ck = p.cellKey!;
-      if (isChargenCell(ck) || inChargenCells.has(ck)) continue;
+      if (isChargenCell(ck)) continue;
       const prev = heldAnchors.get(ck);
       heldAnchors.set(ck, {
         x: p.pose?.x ?? prev?.x ?? 0,
@@ -2246,20 +2249,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // cell: every player is an anchor at their OWN position (below), so every NPC a player's
     // engine processes (within its processing range of that player) is within the same range
     // of an anchor on the peer -- the peer simulates everything it holds that anyone can see.
-    // Never within one cell of someone still in character creation: the sanctuary around
-    // the opening (see inChargenCells above) must stay unheld, neighbours included.
-    const chargenNear = (ck: string): boolean => {
-      if (isChargenCell(ck) || inChargenCells.has(ck)) return true;
-      const e = parseExterior(ck);
-      if (!e) return false;
-      for (const c of inChargenCells) {
-        const f = parseExterior(c);
-        if (f && Math.abs(f.x - e.x) <= 1 && Math.abs(f.y - e.y) <= 1) return true;
-      }
-      return false;
-    };
+    // (A chargen player rings like anyone, OT3-278: see the rooms note above.)
+    const chargenNear = (ck: string): boolean => isChargenCell(ck);
     for (const p of settled) {
-      if (p.inChargen === true) continue;
       const e = parseExterior(p.cellKey!);
       if (!e) continue;
       for (let dx = -1; dx <= 1; dx++) {

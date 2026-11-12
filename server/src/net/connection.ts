@@ -26,7 +26,7 @@ import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
-import { MAX_ABS_COORD , isChargenCell, parseExterior, cellsVisible, acceptPeerPose } from '../core/movement';
+import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
@@ -1522,7 +1522,7 @@ export class Connection implements Peer {
         const sinceLast = last === undefined ? Infinity : now - last.at;
         const fromLast = last === undefined ? Infinity : Math.hypot(x - last.x, y - last.y, z - last.z);
         const moving = sinceLast <= 5_000 && fromLast <= SAME_CELL_JUMP + MAX_PLAUSIBLE_SPEED * sinceLast / 1000;
-        const explained = moving || player.inChargen === true || recent(player.lastCastAt) || recent(player.lastDoorAt)
+        const explained = moving || (player.inChargen === true && isChargenArea(cellKey)) || recent(player.lastCastAt) || recent(player.lastDoorAt)
           // Travel (silt strider, boat, guild guide) fires from a conversation that may have been
           // open far longer than 5 s: an open one explains the jump too (prod 2026-10-20, 53 ku).
           || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000);

@@ -1,8 +1,9 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s187: FINISHING CHARACTER CREATION, THE TOWN'S NPCS DO NOT DRIFT. A character in creation stands
-// in cells nobody holds (the opening's scripts must run on the player's own engine; worldstate.ts
-// hasPlayerInChargen), so the browser runs Seyda Neen's NPCs itself. When creation ends the peer
+// s187: FINISHING CHARACTER CREATION, THE TOWN'S NPCS DO NOT DRIFT. A character in creation is never
+// told its cell has a holder (the opening's scripts must run on the player's own engine; OT3-278
+// worldstate.ts authorityEnter: a private view -- the peer still holds the cell for everyone else),
+// so the browser runs Seyda Neen's NPCs itself. When creation ends the peer
 // takes the cell over and every NPC becomes a puppet of the peer's copy. Prod (2026-10-14, session
 // t5byrpz0, 16:18:28 character.created): for 20 s after that, NPCs drawn p50 ~200 u from the paths
 // the peer streamed. No loading screen covers this moment: the player is walking.
@@ -52,7 +53,7 @@ export default async function run(ctx) {
     return;
   }
   // A provisional id, as the launcher gives a new character: the server then has this player IN
-  // creation (conn.chargen_state inChargen=true) and evicts the peer from their cell, as on prod.
+  // creation (conn.chargen_state inChargen=true) and keeps them out of the cell's authority, as on prod.
   const charId = 'c' + randomBytes(12).toString('hex');
   const a = await ctx.launchClient('fresh', '', { ...BOOT, charId });
   await a.dismissTour(15_000);
@@ -71,7 +72,7 @@ export default async function run(ctx) {
   const cell = await st(a, 'cell');
   assert.match(cell, /^-?\d+,-?\d+$/, `never reached the Seyda Neen exterior (still in "${cell}")`);
   ctx.log(`in creation outdoors: cell=${cell} chargenDone=${await st(a, 'chargenDone')} holder=${await st(a, 'authorityHolder')} puppeted=${await st(a, 'puppetedActors')}`);
-  assert.equal((await st(a, 'authorityHolder')) || 'none', 'none', 'the server must leave a creating player\'s cell unheld (the chargen sanctuary)');
+  assert.equal((await st(a, 'authorityHolder')) || 'none', 'none', 'the server must not tell a creating player its cell has a holder (the private chargen view)');
   await ctx.sleep(15_000); // the browser's own town, as through the opening walk
 
   await a.cmd('gvar:chargenstate:-1');

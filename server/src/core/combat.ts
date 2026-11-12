@@ -312,6 +312,12 @@ export class Combat {
       this.drop(attacker, name, 'attacker not near the target cell');
       return null;
     }
+    // OT3-278: a character in creation fights its OWN copies of the actors (it is never told a
+    // cell has a holder, so its engine runs them): its hits never reach the shared actor.
+    if (attacker.system !== true && attacker.inChargen === true) {
+      this.drop(attacker, name, 'in chargen: private view');
+      return null;
+    }
     // OT3-268: a viewer in a variant's phase hitting the original hits the variant.
     const routed = attacker.system ? undefined : this.ctx.variantRouteFor?.(attacker, target.cellKey, target.ref.key);
     if (routed !== undefined) this.ctx.ghostFight?.(attacker, target.cellKey, target.ref.key, routed); // OT3-274
