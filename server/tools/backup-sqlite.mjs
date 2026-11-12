@@ -15,7 +15,7 @@
 // `{}` in --ship is replaced by the archive path. Exit nonzero = no good backup this hour.
 
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync, chmodSync } from 'node:fs';
+import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 
@@ -31,10 +31,15 @@ if (!opt('--data')) { console.error('usage: backup-sqlite.mjs --data <dir> [--ou
 // -wal/-shm are folded into the VACUUM INTO image, so they are not copied.
 // OT3-305: social.sqlite is a WAL database like the .db files; it was copied raw (main file and
 // -wal at two different instants, no integrity check) and its -wal/-shm went into the archive.
+// OT3-322: symbolic links are skipped, never followed (a link to /etc/shadow or to a dir outside
+// the data dir would otherwise be copied into the archive), and so is anything not a plain file.
+// readdir's Dirent reports the link itself (lstat), not its target.
 function walk(dir) {
   const found = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
+    if (e.isSymbolicLink()) { console.warn(`skipped symlink ${relative(data, p)}`); continue; }
+    if (!e.isDirectory() && !e.isFile()) continue;
     if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out) found.push(...walk(p)); }
     else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json') found.push(p);
   }
@@ -57,6 +62,8 @@ try {
   if (dbs.length === 0) throw new Error(`no .db / .sqlite files under ${data}`);
   for (const src of files) {
     const dst = join(stage, relative(data, src));
+    // Never write outside the staging dir under --out.
+    if (relative(stage, dst).startsWith('..') || lstatSync(src).isSymbolicLink()) throw new Error(`refusing ${src}`);
     mkdirSync(dirname(dst), { recursive: true });
     if (!isDb(src)) { copyFileSync(src, dst); continue; }
     const db = new DatabaseSync(src);

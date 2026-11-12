@@ -86,6 +86,35 @@ PHASE_TABLES="${PHASE_TABLES:-image}"
 ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
 
+# OT3-322: every value that reaches a remote shell is validated against a conservative pattern
+# here, and is also %q-quoted where it is interpolated (q below). Nothing secret is echoed.
+bad_arg() { echo "deploy-compose: $1 '$2' does not match $3" >&2; exit 2; }
+check() { [[ "$2" =~ $3 ]] || bad_arg "$1" "$2" "$3"; }
+RE_HOST='^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$'
+RE_DIR='^/[A-Za-z0-9._/-]+$'
+RE_TAG='^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$'
+RE_INT='^[0-9]{1,5}$'
+RE_URL='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+RE_CID='^[0-9a-f]{12,64}$'
+check HOST "$HOST" "$RE_HOST"
+for v in ENGINE_DIR PEER_DIR DATA_DIR BACKUP_DIR; do
+  check "$v" "${!v}" "$RE_DIR"
+  case "/${!v}/" in */../*|*/./*) bad_arg "$v" "${!v}" "a path without . or .. components" ;; esac
+done
+for v in ENGINE_TAG PEER_TAG ENGINE_PREV PEER_PREV; do check "$v" "${!v}" "$RE_TAG"; done
+check STOP_GRACE "$STOP_GRACE" "$RE_INT"
+check HEALTH_TIMEOUT "$HEALTH_TIMEOUT" "$RE_INT"
+check GATE_URL "$GATE_URL" "$RE_URL"
+check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
+[ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
+
+q() { printf '%q' "$1"; }
+qENGINE_DIR="$(q "$ENGINE_DIR")"; qPEER_DIR="$(q "$PEER_DIR")"
+qDATA_DIR="$(q "$DATA_DIR")"; qBACKUP_DIR="$(q "$BACKUP_DIR")"
+qENGINE_TAG="$(q "$ENGINE_TAG")"; qPEER_TAG="$(q "$PEER_TAG")"
+qENGINE_PREV="$(q "$ENGINE_PREV")"; qPEER_PREV="$(q "$PEER_PREV")"
+qSQLITE_OUT="$(q "$BACKUP_DIR/sqlite-$STAMP")"; qTARBALL="$(q "$BACKUP_DIR/data-$STAMP.tar.gz")"
+
 # Environment switches that weaken production checks (server/src/config.ts, server/src/core/,
 # server/docker-entrypoint.sh). The deploy refuses a compose config that sets any of them to a
 # value other than empty or 0, unless --allow-test-env.
@@ -102,14 +131,13 @@ TEST_ONLY_ENV=(
 say() { echo "==> $*"; }
 # local command
 run() { echo "+ $*"; [ "$DRY" = 1 ] || "$@"; }
-# local pipeline / compound command
-runsh() { echo "+ $1"; [ "$DRY" = 1 ] || bash -c "$1"; }
 # remote command (one string, run by the remote shell)
-remote() { echo "+ ssh $HOST '$1'"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes "$HOST" "$1"; }
+remote() { echo "+ ssh $HOST -- $1"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "$HOST" "$1"; }
 # remote command whose output is captured; prints a placeholder in a dry run
-remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST '$1'" >&2; echo "<$2>"; else ssh -o BatchMode=yes "$HOST" "$1"; fi; }
+remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST -- $1" >&2; echo "$3"; else ssh -o BatchMode=yes -- "$HOST" "$1"; fi; }
 
-compose() { remote "cd '$1' && docker compose $2"; }
+# compose DIR ARGS: DIR is %q-quoted here; ARGS are literal words or already-validated integers.
+compose() { remote "cd $(q "$1") && docker compose $2"; }
 
 # Run a script (stdin) on the host with positional arguments; the script text is never
 # interpolated, every argument is %q-quoted for the remote shell.
@@ -118,7 +146,7 @@ remote_script() {
   script="$(cat)"
   for a in "$@"; do args+=("$(printf '%q' "$a")"); done
   echo "+ ssh $HOST bash -s -- ${args[*]} <<'EOF'"; printf '%s\n' "$script" | sed 's/^/    | /'; echo "  EOF"
-  [ "$DRY" = 1 ] || ssh -o BatchMode=yes "$HOST" bash -s -- "${args[@]}" <<<"$script"
+  [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "$HOST" bash -s -- "${args[@]}" <<<"$script"
 }
 
 # ---------------------------------------------------------------- 0. pre-flight
@@ -158,14 +186,17 @@ fi
 
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/7 tag the running images :prev on $HOST"
-ENGINE_CID="$(remote_out "cd '$ENGINE_DIR' && docker compose ps -q | head -n1" engine-container)"
-PEER_CID="$(remote_out "cd '$PEER_DIR' && docker compose ps -q | head -n1" peer-container)"
+# The dry run stands in a placeholder id that passes the same check as a real one.
+ENGINE_CID="$(remote_out "cd $qENGINE_DIR && docker compose ps -q | head -n1" engine-container 0123456789ab)"
+PEER_CID="$(remote_out "cd $qPEER_DIR && docker compose ps -q | head -n1" peer-container 0123456789cd)"
+[ -z "$ENGINE_CID" ] || check ENGINE_CID "$ENGINE_CID" "$RE_CID"
+[ -z "$PEER_CID" ] || check PEER_CID "$PEER_CID" "$RE_CID"
 HAVE_PREV=1
 if [ -z "$ENGINE_CID" ] || [ -z "$PEER_CID" ]; then
   echo "    no running container in one of the projects: first deploy, no rollback target"
   HAVE_PREV=0
 else
-  remote "docker tag \$(docker inspect -f '{{.Image}}' $ENGINE_CID) $ENGINE_PREV && docker tag \$(docker inspect -f '{{.Image}}' $PEER_CID) $PEER_PREV"
+  remote "docker tag \$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID")) $qENGINE_PREV && docker tag \$(docker inspect -f '{{.Image}}' $(q "$PEER_CID")) $qPEER_PREV"
 fi
 
 # ---------------------------------------------------------------- 2. stop
@@ -184,12 +215,12 @@ say "3/7 back up $DATA_DIR on $HOST (cold: the server is stopped)"
 if [ "$HAVE_PREV" = 1 ]; then
   # The previous peer image ships tools/backup-sqlite.mjs (WORKDIR /app); --volumes-from gives
   # it the stopped container's /data. Every .db must pass integrity_check or it exits non-zero.
-  if ! remote "umask 077 && mkdir -p -m 700 '$BACKUP_DIR' && chmod 700 '$BACKUP_DIR' && docker run --rm --volumes-from $PEER_CID -v '$BACKUP_DIR':/backups --entrypoint node $PEER_PREV tools/backup-sqlite.mjs --data /data --out /backups/sqlite-$STAMP --keep 1000 && chmod -R go-rwx '$BACKUP_DIR/sqlite-$STAMP'"; then
+  if ! remote "umask 077 && mkdir -p -m 700 $qBACKUP_DIR && chmod 700 $qBACKUP_DIR && docker run --rm --volumes-from $(q "$PEER_CID") -v $qBACKUP_DIR:/backups --entrypoint node $qPEER_PREV tools/backup-sqlite.mjs --data /data --out $(q "/backups/sqlite-$STAMP") --keep 1000 && chmod -R go-rwx $qSQLITE_OUT"; then
     echo "FAILED: the SQLite backup failed; refusing to deploy" >&2; restart_old; exit 1
   fi
 fi
 # A plain tarball of the whole data dir too (excluding the retail data and older backups).
-if ! remote "umask 077 && mkdir -p -m 700 '$BACKUP_DIR' && chmod 700 '$BACKUP_DIR' && test -d '$DATA_DIR' && tar -C '$DATA_DIR' --exclude=./gamedata --exclude=./backups -czf '$BACKUP_DIR/data-$STAMP.tar.gz' . && test -s '$BACKUP_DIR/data-$STAMP.tar.gz' && chmod 600 '$BACKUP_DIR/data-$STAMP.tar.gz'"; then
+if ! remote "umask 077 && mkdir -p -m 700 $qBACKUP_DIR && chmod 700 $qBACKUP_DIR && test -d $qDATA_DIR && tar -C $qDATA_DIR --exclude=./gamedata --exclude=./backups -czf $qTARBALL . && test -s $qTARBALL && chmod 600 $qTARBALL"; then
   echo "FAILED: the data tarball failed; refusing to deploy" >&2; restart_old; exit 1
 fi
 echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
@@ -200,9 +231,11 @@ echo "    $BACKUP_DIR/*-<stamp> by hand once a newer deploy has proven healthy."
 # ---------------------------------------------------------------- 4. ship
 say "4/7 ship $ENGINE_TAG and $PEER_TAG"
 for tag in "$ENGINE_TAG" "$PEER_TAG"; do
-  if ! runsh "docker save '$tag' | gzip | ssh -o BatchMode=yes '$HOST' 'gunzip | docker load'"; then
+  # A pipeline, not a string: nothing here is re-parsed by a local shell.
+  echo "+ docker save $(q "$tag") | gzip | ssh -o BatchMode=yes -- $HOST 'gunzip | docker load'"
+  if [ "$DRY" != 1 ] && ! { docker save "$tag" | gzip | ssh -o BatchMode=yes -- "$HOST" 'gunzip | docker load'; }; then
     echo "FAILED: could not ship $tag" >&2
-    [ "$HAVE_PREV" = 1 ] && remote "docker tag $ENGINE_PREV $ENGINE_TAG && docker tag $PEER_PREV $PEER_TAG" || true
+    [ "$HAVE_PREV" = 1 ] && remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
     restart_old; exit 1
   fi
 done
@@ -220,14 +253,14 @@ say "5/7 docker compose up -d"
 wait_healthy() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   if [ "$DRY" = 1 ]; then
-    remote "cd '$PEER_DIR' && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)"
-    remote "cd '$ENGINE_DIR' && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
+    remote "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)"
+    remote "cd $qENGINE_DIR && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
     return 0
   fi
   while [ "$SECONDS" -lt "$deadline" ]; do
     local peer eng
-    peer="$(ssh -o BatchMode=yes "$HOST" "cd '$PEER_DIR' && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)" 2>/dev/null || true)"
-    eng="$(ssh -o BatchMode=yes "$HOST" "cd '$ENGINE_DIR' && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/ && echo ok" 2>/dev/null || true)"
+    peer="$(ssh -o BatchMode=yes -- "$HOST" "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)" 2>/dev/null || true)"
+    eng="$(ssh -o BatchMode=yes -- "$HOST" "cd $qENGINE_DIR && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/ && echo ok" 2>/dev/null || true)"
     echo "    peer=$peer engine=$eng"
     [ "$peer" = healthy ] && [ "$eng" = ok ] && return 0
     sleep 5
@@ -237,13 +270,13 @@ wait_healthy() {
 
 rollback() {
   echo "FAILED: $*" >&2
-  remote "cd '$PEER_DIR' && docker compose logs --tail 60" || true
+  remote "cd $qPEER_DIR && docker compose logs --tail 60" || true
   if [ "$HAVE_PREV" != 1 ]; then
     echo "ROLLBACK: impossible, there was no previous deployment. The new images are left running." >&2
     exit 1
   fi
   say "ROLLBACK to $ENGINE_PREV / $PEER_PREV"
-  remote "docker tag $ENGINE_PREV $ENGINE_TAG && docker tag $PEER_PREV $PEER_TAG" || true
+  remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
   up_both || true
   echo "ROLLBACK: images restored. DATA IS NOT ROLLED BACK: if the new server wrote or migrated" >&2
   echo "the data, restore $BACKUP_DIR/sqlite-$STAMP (or data-$STAMP.tar.gz) by hand (server/README.md)." >&2

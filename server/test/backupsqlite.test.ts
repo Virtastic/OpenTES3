@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -43,4 +43,34 @@ test('a live WAL social.sqlite is backed up as a consistent image, without its -
       db.close();
     }
   } finally { social.close(); players.close(); }
+});
+
+test('OT3-322: symbolic links in the data dir are skipped, not followed', () => {
+  const base = mkdtempSync(join(tmpdir(), 'bk-sqlite-'));
+  const data = join(base, 'data');
+  const outside = join(base, 'outside');
+  mkdirSync(data);
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret.txt'), 'not part of the data dir\n');
+  const outsideDb = new DatabaseSync(join(outside, 'other.db'));
+  outsideDb.exec('CREATE TABLE t (v TEXT)');
+  outsideDb.close();
+  const db = new DatabaseSync(join(data, 'players.db'));
+  db.exec('CREATE TABLE t (v TEXT)');
+  db.close();
+  writeFileSync(join(data, 'chat.log'), 'hello\n');
+  symlinkSync(join(outside, 'secret.txt'), join(data, 'link.txt'));
+  symlinkSync(join(outside, 'other.db'), join(data, 'link.db'));
+  symlinkSync(outside, join(data, 'linkdir'));
+  const out = join(base, 'backups');
+  const r = spawnSync(process.execPath, ['tools/backup-sqlite.mjs', '--data', data, '--out', out], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /backup ok: 1 dbs/);
+  const x = join(base, 'x');
+  mkdirSync(x);
+  const archive = readdirSync(out).find((f) => f.endsWith('.tar.gz'))!;
+  assert.equal(spawnSync('tar', ['xzf', join(out, archive), '-C', x]).status, 0);
+  assert.deepEqual(readdirSync(x).sort(), ['chat.log', 'players.db'], 'no symlink or its target in the archive');
+  assert.deepEqual(readdirSync(outside).sort(), ['other.db', 'secret.txt'], 'nothing written outside --out');
+  assert.deepEqual(readdirSync(out).filter((f) => !f.endsWith('.tar.gz')), [], 'only the archive under --out');
 });
