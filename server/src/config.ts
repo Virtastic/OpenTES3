@@ -968,8 +968,13 @@ function validate(t: Tree): Config {
   };
 }
 
-// Resolves both from src/ (tsx) and dist/ (bundle): ../config.default.toml.
-const DEFAULTS_URL = new URL('../config.default.toml', import.meta.url);
+// Resolves both from src/ (tsx) and dist/ (bundle): ../config.default.toml. A bundled tool in
+// dist/tools/ (check-config.mjs, OT3-304) is one level deeper, so it finds ../../ instead.
+const DEFAULTS_URL = ((): URL => {
+  const near = new URL('../config.default.toml', import.meta.url);
+  const far = new URL('../../config.default.toml', import.meta.url);
+  return !existsSync(near) && existsSync(far) ? far : near;
+})();
 
 /** Every "section.key" an operator actually WROTE, across all non-default sources.
  *  Needed because a merged value cannot be told apart from a shipped default, and some rules

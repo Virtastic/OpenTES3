@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, wr
 import { join, dirname } from 'node:path';
 import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
+import { logProfileCheck } from './configcheck';
 import { AccountStore } from './core/accounts';
 import { ContentTable } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
@@ -287,7 +288,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // from the SHARED dir so every world in a deployment classifies identically; missing =
   // vanilla defaults, never a boot failure.
   // OT3-164: the image build writes the scanner's tables to ./phase-tables (Dockerfile).
-  const contentTable = await ContentTable.load(sharedDir, process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables'));
+  const phaseTablesDir = process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables');
+  const contentTable = await ContentTable.load(sharedDir, phaseTablesDir);
+  // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
+  logProfileCheck(config, log, phaseTablesDir);
   world.setQuestItems(contentTable.questItems);
   world.setStashes(contentTable.stashes); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272

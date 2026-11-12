@@ -41,9 +41,10 @@ await build({ ...common, entryPoints: ['src/testpeer.ts'], outfile: 'dist/testpe
 // entry points so a deploy can run it out of the shipped image with no world and no player.
 await build({ ...common, entryPoints: ['src/peercheck.ts'], outfile: 'dist/peercheck.mjs' });
 // OT3-278: the offline data tools, runnable in the production image (which has no tsx and no
-// src/): `node dist/tools/migrate-quest-facts.mjs ...` against a COPY of the data. See
+// src/): `node dist/tools/migrate-quest-facts.mjs ...` against a COPY of the data (and OT3-304's
+// check-config, which reads a config.toml). See
 // server/README.md (runbook). test/toolsbuild.test.ts keeps this list in step.
-for (const tool of ['migrate-quest-facts', 'repair-fact-keys']) {
+for (const tool of ['migrate-quest-facts', 'repair-fact-keys', 'check-config']) {
   await build({ ...common, entryPoints: [`tools/${tool}.ts`], outfile: `dist/tools/${tool}.mjs` });
 }
 // OT3-293: the shared mod module (src/modlib/) as ONE browser ES module, for the single-player

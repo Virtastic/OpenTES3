@@ -188,14 +188,22 @@ let trustedHops = new BlockList();
 let cdnHeader = '';
 let cdnNets = new BlockList();
 
-/** Applied once at boot from [limits] (gateway/main.ts, server.ts). Throws on a bad entry. */
-export function configureProxyTrust(t: ProxyTrust): void {
+/** The checks configureProxyTrust applies, without applying anything: throws on a bad entry.
+ *  tools/check-config.ts and the boot profile check (src/configcheck.ts) call this, so they
+ *  refuse exactly what boot refuses. */
+export function validateProxyTrust(t: ProxyTrust): { hops: BlockList; cdn: BlockList; header: string } {
   const hops = blockList(t.trustedProxies, '[limits].trustedProxies');
   const cdn = blockList(t.cdnRanges, '[limits].cdnRanges');
   const header = t.cdnClientIpHeader.trim().toLowerCase();
   if (header && t.cdnRanges.length === 0) {
     throw new Error('[limits].cdnClientIpHeader needs [limits].cdnRanges (the CDN\'s own addresses)');
   }
+  return { hops, cdn, header };
+}
+
+/** Applied once at boot from [limits] (gateway/main.ts, server.ts). Throws on a bad entry. */
+export function configureProxyTrust(t: ProxyTrust): void {
+  const { hops, cdn, header } = validateProxyTrust(t);
   trustedHops = hops; cdnHeader = header; cdnNets = cdn;
 }
 

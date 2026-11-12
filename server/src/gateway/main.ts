@@ -30,6 +30,7 @@ import { writeCaddyfile } from '../net/admin/caddy-config';
 import { gameDataDir } from '../core/gamedata';
 import { presentMods, readModDoc } from '../core/mods';
 import { configureProxyTrust } from '../net/http';
+import { logProfileCheck } from '../configcheck';
 
 const { values } = parseArgs({
   options: {
@@ -69,6 +70,8 @@ enableFileLog(sharedDir);
 const config = loadConfig(sharedDir, undefined, sharedDir);
 // OT3-278: who the client is behind several proxies (net/http.ts clientIp).
 configureProxyTrust(config.limits);
+// OT3-304: the deploy profile check as one summary line (the worlds log theirs with the tables).
+logProfileCheck(config, log);
 const port = Number(values.port ?? 8080);
 // ALERTS FROM THIS PROCESS TOO. The notifier was wired only inside a game, so the events
 // that matter most to whoever runs the platform -- world.at_cap, world.crashloop,
