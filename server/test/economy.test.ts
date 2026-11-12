@@ -95,6 +95,13 @@ test('quest items never deplete: two players can each take the Puzzle Box', asyn
   });
   const r4 = await a.waitEvent('ContainerOpResult');
   assert.equal((r4.value as { ok: boolean; reason?: string }).ok, false, 'ordinary loot is still finite');
+  // OT3-278 (quest-solvability R19): an item a quest checks but no table names -- a unique book in
+  // one chest -- is still there once for the next character: the chest is per character.
+  b.sendEvent('ContainerOpRequest', {
+    ref: { __refnum: { index: 77, contentFile: 0 } }, cellKey: '0,0',
+    opId: 6, op: 'take', itemId: 'iron_dagger', n: 1,
+  });
+  assert.equal(((await b.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok, true, "Alice's take emptied Bob's chest");
   a.close();
   b.close();
 });
