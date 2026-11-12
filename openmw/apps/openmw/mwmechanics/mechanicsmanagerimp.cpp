@@ -34,6 +34,7 @@
 #include "actor.hpp"
 #include "actors.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/phases.hpp"
 #include "actorutil.hpp"
 #include "aicombat.hpp"
 #include "aipursue.hpp"
@@ -1245,6 +1246,12 @@ namespace MWMechanics
         // puppets are players; a runtime-spawned NPC puppet has no content file either).
         const ESM::RefNum actorRef = actor.getCellRef().getRefNum();
         if (MWMP::isAvatar(actorRef) || MWMP::isPlayerPuppet(actorRef))
+            return false;
+
+        // OT3-270: a crime against an actor in one phase (a fork's variant) is seen and reported
+        // only by actors of that phase; an actor tagged for other phases saw nothing. Untagged
+        // actors are in every phase (mwmp/phases.hpp), so an unphased world is unchanged.
+        if (!victim.isEmpty() && !MWMP::phasesMeet(actorRef, victim.getCellRef().getRefNum()))
             return false;
 
         if (actor.getClass().getCreatureStats(actor).getAiSequence().isInCombat(victim))

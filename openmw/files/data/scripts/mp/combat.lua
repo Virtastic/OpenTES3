@@ -467,10 +467,10 @@ function combat.forkGate(victim, attackerId)
     local okr, rid = pcall(function() return string.lower(victim.recordId) end)
     if not okr then return false end
     local lic = story.byPlayer[tostring(attackerId)]
-    local okd, dead = pcall(function() return types.Actor.isDead(victim) end)
-    local okc, cf = pcall(function() return victim.contentFile end)
-    local verdict = forkrule.decide({ story = story.actors[rid] == true, licensed = lic ~= nil and lic[rid] == true,
-        content = okc and cf ~= nil, dead = okd and dead == true })
+    local info = forkrule.actorInfo(victim, types) -- OT3-270: content, Respawn flag, Fight
+    info.story = story.actors[rid] == true
+    info.licensed = lic ~= nil and lic[rid] == true
+    local verdict = forkrule.decide(info)
     if verdict ~= 'fork' then return false end
     combat.requestFork(victim, tonumber(attackerId), nil)
     return true

@@ -136,7 +136,8 @@ export interface CellDoc {
   // .liveDeaths). Older docs hold a bare deathNo; WorldState.deathsOf upgrades them in place.
   actorOverrides?: unknown;
   // `story`: written by the OT3-164 stopgap only; OT3-269 clears such a death on first read.
-  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true }>;
+  // `reset` (OT3-270): a unique actor's shared death, forgotten after UNIQUE_RESET_HOURS.
+  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true }>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal

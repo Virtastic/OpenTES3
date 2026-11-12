@@ -7,15 +7,41 @@
 --              starting health. Only ever on the ORIGINAL content actor: a variant (a runtime
 --              copy, no content file) is the fight itself and takes the blow normally.
 --   nil     -- an ordinary hit.
--- info = { story, licensed, content, dead } (booleans).
+-- info = { story, licensed, content, dead, respawning (booleans), fight (number) }.
+--
+-- OT3-270: every unique content actor dies per character, not only story actors. Unique = placed
+-- by a content file (a levelled spawn or a summon is a runtime object: no content file) and not
+-- Respawn-flagged. Of those, the ones NOT hostile by default (AI Fight below HOSTILE_FIGHT)
+-- fork on a player's blow; hostile-by-default ones fight in the shared world (they aggro on
+-- sight: forking on aggro would copy a whole cave per player and exhaust the phase budget) and
+-- die per character at death instead (server: worldstate.ts `reset`, fork.ts sharedDeath).
+-- Story actors fork on a licensed blow whatever their Fight.
 local forkrule = {}
+
+forkrule.HOSTILE_FIGHT = 80
 
 function forkrule.decide(i)
     if type(i) ~= 'table' then return nil end
     if i.story and not i.licensed then return 'spare' end
     if i.dead or not i.content then return nil end
     if i.story then return 'fork' end
-    return nil
+    if i.respawning then return nil end
+    if (tonumber(i.fight) or 0) >= forkrule.HOSTILE_FIGHT then return nil end
+    return 'fork'
+end
+
+-- The engine facts about `obj` the verdict needs beyond the licence (types = openmw.types).
+function forkrule.actorInfo(obj, types)
+    local info = { content = false, dead = false, respawning = false, fight = 0 }
+    local okc, cf = pcall(function() return obj.contentFile end)
+    info.content = okc and cf ~= nil and cf ~= ''
+    local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
+    info.dead = okd and dead == true
+    local okr, resp = pcall(function() return obj.type.record(obj).isRespawning end)
+    info.respawning = okr and resp == true
+    local okf, fight = pcall(function() return types.Actor.stats.ai.fight(obj).modified end)
+    info.fight = (okf and tonumber(fight)) or 0
+    return info
 end
 
 return forkrule

@@ -185,13 +185,11 @@ return {
                     if aid and (lic or avatars[aid]) then
                         local actors = section:get('actors') or {}
                         local rid = string.lower(self.object.recordId)
-                        local okd, dead = pcall(function() return types.Actor.isDead(self) end)
-                        local verdict = require('scripts.mp.forkrule').decide({
-                            story = actors[rid] == true,
-                            licensed = lic ~= nil and lic[rid] == true,
-                            content = self.object.contentFile ~= nil,
-                            dead = okd and dead == true,
-                        })
+                        local fr = require('scripts.mp.forkrule')
+                        local info = fr.actorInfo(self.object, types) -- OT3-270: content, Respawn flag, Fight
+                        info.story = actors[rid] == true
+                        info.licensed = lic ~= nil and lic[rid] == true
+                        local verdict = fr.decide(info)
                         if verdict == 'spare' then
                             print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
                             return false

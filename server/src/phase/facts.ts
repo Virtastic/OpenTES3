@@ -108,24 +108,26 @@ export const viewerKeyOf = phaseKeyOf;
 
 /** What the peer's PhaseOverlay can express of a fact set (see the header for the rest).
  *  With `cellKey`, a ref moved out of that cell projects to disabled (hidden there).
- *  OT3-269: `forked` projects to `forked[ref] = id`: it changes nothing in the peer's tags by
- *  itself (the original stays present in the phase), but it makes the PEER key unique to the
- *  fork, and the variant in that phase (withPeerVariants) then takes the original's place. */
+ *  OT3-269: `forked` projects to the fork's id in `forked`: it changes nothing in the peer's
+ *  tags by itself (the original stays present in the phase), but it makes the PEER key unique
+ *  to the fork, and the variant in that phase (withPeerVariants) then takes the original's place.
+ *  OT3-270: the IDS are projected, not the refs, so a second actor joining a running fork (same
+ *  id) leaves the key -- and the variants already fighting in it -- where they are. */
 export function overlayOf(facts: CellFacts | undefined, cellKey?: string): PhaseOverlay {
   const enabled: string[] = [];
   const disabled: string[] = [];
-  let forked: Record<string, string> | undefined;
+  let forked: Set<string> | undefined;
   for (const r of Object.keys(facts ?? {}).sort()) {
     const f = facts![r]!;
     if (f.t === 'dead' || f.t === 'disabled') disabled.push(r);
     else if (f.t === 'enabled') enabled.push(r);
     else if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) disabled.push(r);
-    else if (f.t === 'forked') (forked ??= {})[r] = f.id;
+    else if (f.t === 'forked') (forked ??= new Set()).add(f.id);
   }
   const o: PhaseOverlay = {};
   if (enabled.length) o.enabled = enabled;
   if (disabled.length) o.disabled = disabled;
-  if (forked) o.forked = forked;
+  if (forked) o.forked = [...forked].sort();
   return o;
 }
 

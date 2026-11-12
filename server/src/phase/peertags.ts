@@ -23,8 +23,8 @@ export const BASE_PHASE = 'base';
 export interface PhaseOverlay {
   enabled?: string[];
   disabled?: string[];
-  /** OT3-269: refKey -> fork id. Only distinguishes the peer key; peerPhaseView ignores it. */
-  forked?: Record<string, string>;
+  /** OT3-269/270: the fork ids held here. Only distinguishes the peer key; peerPhaseView ignores it. */
+  forked?: string[];
 }
 
 export interface PeerPhaseView {

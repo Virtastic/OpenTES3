@@ -1873,6 +1873,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.onForkRequest = (req) => { forks.request(req); };
   world.onVariantDeath = (d) => { forks.onDeath(d); };
+  world.onSharedUniqueDeath = (cellKey, refKey, credited) => { forks.sharedDeath(cellKey, refKey, credited); }; // OT3-270
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)

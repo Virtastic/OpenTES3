@@ -634,7 +634,9 @@ test('a follow claim survives a world restart', async (t) => {
 // even the engine's own CellStore::respawn was undone the moment the cell was entered again.
 // A death now carries the world hour it happened at and is forgotten after
 // fCorpseRespawnDelay (72 h), together with the placed entry of a peer-rolled levelled spawn.
-// OT3-10: only levelled spawns and Respawn-flagged records expire; a plain content NPC stays dead.
+// OT3-10: only levelled spawns and Respawn-flagged records expire after 72 h. OT3-270: a plain
+// (unique) content NPC's shared death resets after 2 h: it stays dead only for the characters
+// credited with it, through their own fact (phasefork.test.ts).
 test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse with it', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
@@ -670,12 +672,14 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
       { deaths: string[]; placed: { netId: number }[] };
   };
 
-  const at10 = await stateAfter(10);
-  assert.deepEqual(at10.deaths.sort(), ['c:42:0', 'c:43:0', `n:${netId}`].sort(), 'ten hours on, all three are still dead');
+  const at1 = await stateAfter(1);
+  assert.deepEqual(at1.deaths.sort(), ['c:42:0', 'c:43:0', `n:${netId}`].sort(), 'an hour on, all three are still dead');
+  const at10 = await stateAfter(9);
+  assert.deepEqual(at10.deaths.sort(), ['c:43:0', `n:${netId}`].sort(), 'ten hours on the unique NPC stands again for the world (OT3-270)');
   assert.equal(at10.placed.length, 1, 'the levelled corpse is still placed');
 
   const at80 = await stateAfter(70);
-  assert.deepEqual(at80.deaths, ['c:42:0'], 'past 72 h only the plain content NPC is still dead; the flagged one may respawn');
+  assert.deepEqual(at80.deaths, [], 'past 72 h the flagged one and the levelled spawn may respawn too');
   assert.equal(at80.placed.length, 0, 'the levelled spawn goes with its death: the peer rolls a fresh one');
 
   // The forgotten record does not shadow a fresh kill of the respawned actor.
@@ -721,7 +725,9 @@ test('a story death the OT3-164 stopgap recorded is cleared once; a new one is a
     return ((await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { deaths: string[] }).deaths.sort();
   };
   assert.deepEqual(await deathsAfter(0.1), ['c:42:0', 'c:44:0'], 'the stopgap\'s story death is gone at once; a new story death is not flagged');
-  assert.deepEqual(await deathsAfter(3), ['c:42:0', 'c:44:0'], 'past the old 2 h nothing respawns: no story timer any more');
+  const story = doc.actorDeaths!['c:44:0'] as { story?: true; reset?: true };
+  assert.equal(story.story, undefined, 'no story flag is written any more');
+  assert.equal(story.reset, true, 'OT3-270: it is an ordinary unique death: it resets for the world (the credited keep it dead)');
   assert.equal('c:45:0' in (doc.actorDeaths ?? {}), false, 'cleared from the doc, once');
   peer.close();
   await peer.closed;

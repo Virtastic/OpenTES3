@@ -26,7 +26,9 @@ test('pure: `forked` makes a peer key of its own per fork id, changes nothing on
   assert.equal(validFact({ t: 'forked' }), false);
   const f1: CellFacts = { [X]: { t: 'forked', id: 'one' } };
   const f2: CellFacts = { [X]: { t: 'forked', id: 'two' } };
-  assert.deepEqual(overlayOf(f1), { forked: { [X]: 'one' } }, 'the original stays present in the phase (no disabled)');
+  assert.deepEqual(overlayOf(f1), { forked: ['one'] }, 'the original stays present in the phase (no disabled)');
+  assert.equal(peerKeyOf({ ...f1, 'c:51:0': { t: 'forked', id: 'one' } }), peerKeyOf(f1),
+    'OT3-270: a second actor joining the same fork keeps the key (the variants fighting in it stay)');
   assert.ok(peerKeyOf(f1), 'a fork alone gives a peer phase');
   assert.notEqual(peerKeyOf(f1), peerKeyOf(f2), 'two forks of one actor never share a phase');
   assert.equal(peerKeyOf({ [X]: { t: 'forked', id: 'one' } }), peerKeyOf(f1), 'everyone forked together shares one key');
@@ -112,7 +114,7 @@ test('pure: a licensed first blow forks: fact for the attacker, a variant in the
   assert.equal(h.forks.request(req(1)), 'already', 'a second blow before the retag keeps the same fork');
   assert.equal(h.forks.size, 1);
   assert.equal(h.forks.request(req(2)), 'unlicensed', 'an unlicensed player never forks (the peer spares the blow)');
-  assert.equal(h.forks.request(req(1, { recordId: 'rat' })), 'not_forkable', 'P7: story actors only');
+  assert.equal(h.forks.request(req(3, { recordId: 'rat', refKey: 'c:60:0' })), 'forked', 'OT3-270: any player forks a unique actor the peer asks about');
   assert.equal(h.forks.request(req(1, { refKey: 'n:5' })), 'not_forkable', 'content actors only');
   assert.equal(h.forks.request(req(99)), 'no_player');
 });
@@ -185,6 +187,46 @@ test('pure: who forks with the attacker: party members near, licensed or present
   assert.deepEqual(h.facts.get('C')![CELL]![X], { t: 'dead' }, 'the death is every member\'s');
 });
 
+test('OT3-270 pure: a second actor joins the running fork (key unchanged); a death waits for the last fight', () => {
+  const h = harness();
+  h.forks.request(req(1));
+  const K = h.keyOf('B')!;
+  assert.equal(h.forks.request(req(1, { recordId: 'guard', refKey: 'c:61:0' })), 'forked');
+  assert.equal(h.keyOf('B'), K, 'the key did not move: the first variant keeps fighting');
+  assert.ok(h.variants.has(`${CELL}|c:61:0|${K}`), 'the second variant stands in the same phase');
+  assert.equal(h.forks.size, 1);
+  h.forks.onDeath({ cellKey: CELL, refKey: 'c:61:0', phase: K, witnesses: [1], deathNo: 1 });
+  assert.equal((h.facts.get('B')![CELL]!['c:61:0'] as Fact).t, 'forked', 'held while X still fights (one key change later, not two)');
+  assert.equal(h.keyOf('B'), K);
+  h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1], deathNo: 1 });
+  assert.deepEqual(h.facts.get('B')![CELL], { [X]: { t: 'dead' }, 'c:61:0': { t: 'dead' } }, 'both written when the fork ends');
+  assert.equal(h.forks.size, 0);
+});
+
+test('OT3-270 pure: one fight of two abandoned goes back to the world at once; a held death survives the other\'s disengage', () => {
+  const h = harness();
+  h.forks.request(req(1));
+  const K = h.keyOf('B')!;
+  h.forks.request(req(1, { recordId: 'guard', refKey: 'c:61:0' }));
+  h.forks.request(req(1, { recordId: 'trader', refKey: 'c:62:0' }));
+  h.forks.onDeath({ cellKey: CELL, refKey: 'c:62:0', phase: K, witnesses: [1], deathNo: 1 });
+  h.variants.delete(`${CELL}|c:61:0|${K}`); // the guard's copy retired (P9: it left the cell)
+  assert.equal(h.forks.sweep(), 1);
+  assert.equal(h.facts.get('B')![CELL]!['c:61:0'], undefined, 'the guard is back in the world for B');
+  assert.equal(h.keyOf('B'), K, 'still fighting X: the key holds');
+  h.variants.delete(`${CELL}|${X}|${K}`); // B walks away from X
+  h.forks.sweep();
+  assert.deepEqual(h.facts.get('B')![CELL], { 'c:62:0': { t: 'dead' } }, 'the trader B killed stays dead; X stands whole');
+});
+
+test('OT3-270 pure: a shared unique death is `dead` for every credited character without a fact on it', () => {
+  const h = harness();
+  h.facts.set('C', { [CELL]: { 'c:70:0': { t: 'disabled' } } });
+  assert.deepEqual(h.forks.sharedDeath(CELL, 'c:70:0', [1, 2, 3, 2, 99]), ['B', 'A'], 'C already holds a fact; 99 is nobody');
+  assert.deepEqual(h.facts.get('B')![CELL]!['c:70:0'], { t: 'dead' });
+  assert.deepEqual(h.facts.get('C')![CELL]!['c:70:0'], { t: 'disabled' });
+});
+
 // ---------------------------------------------------------------------------- wired
 
 const PEER_PASS = 'peer-secret-1';
@@ -197,7 +239,7 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true } },
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 } },
   });
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
@@ -231,8 +273,8 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     const all = peer.inbox.events.filter((e) => e.name === 'WorldCellState' && (e.value as Body)['cellKey'] === CELL);
     return (all[all.length - 1] ?? ev).value as Body;
   };
-  const forkHit = (playerId: number) => peer.sendEvent('ActorForkRequest',
-    { cellKey: CELL, epoch, ref: R(50), recordId: 'Fargoth', playerId, hp: { c: 70, b: 100 } });
+  const forkHit = (playerId: number, index = 50, recordId = 'Fargoth') => peer.sendEvent('ActorForkRequest',
+    { cellKey: CELL, epoch, ref: R(index), recordId, playerId, hp: { c: 70, b: 100 } });
   return { server, peer, epoch, join, license, lastPeerState, forkHit, close };
 }
 
@@ -363,4 +405,62 @@ test('wired: walking away abandons the fork (B back in the base, X whole); a non
   await settle();
   assert.equal(server.forks.size, 0);
   void peer;
+});
+
+// ------------------------------------------------------------------ OT3-270 wired
+
+const viewOf = async (who: { c: TestClient }) => {
+  who.c.sendCellChange('5,5', 5 * 8192, 5 * 8192, 0);
+  await who.c.waitEvent('PlayerCellChange');
+  who.c.inbox.events.length = 0;
+  who.c.sendCellChange(CELL, 4096, 4096, 0);
+  return (await who.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { deaths: string[]; disabled: string[] };
+};
+
+test('OT3-270 wired: killing a quest giver blocks only the killer\'s quest; others still talk to him', async (t) => {
+  const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');     // the killer: no licence needed for a non-story unique actor
+  const b = await join('Brannoc');  // another player who still needs him
+  const GIVER = 'c:60:0';
+  await lastPeerState(() => forkHit(a.id, 60, 'quest_giver'));
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.ok(K, 'the attacker forked');
+  peer.sendEvent('ActorDeath', { ref: R(60), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'quest_giver' });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > 0, 'the killer sees the death');
+  await settle(300);
+  assert.equal(evs(b.c, 'ActorDeath').length, 0);
+  assert.equal((await viewOf(a)).disabled.includes(GIVER), true, 'gone for the killer');
+  const vb = await viewOf(b);
+  assert.equal(vb.disabled.includes(GIVER) || vb.deaths.includes(GIVER), false, 'alive for everyone else');
+  b.c.sendEvent('DialogueLock', { ref: R(60), cellKey: CELL, want: true });
+  assert.equal(((await b.c.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true, 'B still takes quests from him');
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('DialogueLock', { ref: R(60), cellKey: CELL, want: true });
+  const ra = (await a.c.waitEvent('DialogueLockResult')).value as { granted: boolean; reason?: string };
+  assert.equal(ra.granted, false, 'the killer cannot talk to a man dead in their world');
+});
+
+test('OT3-270 wired: a hostile unique actor dies in the shared world: dead for the credited, back for others after 2 h; a Respawn-flagged death untouched', async (t) => {
+  const { server, peer, epoch, join } = await world(t);
+  const a = await join('Avis');
+  const BANDIT = 'c:61:0';
+  peer.sendEvent('ActorDeath', { ref: R(61), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bandit' });
+  peer.sendEvent('ActorDeath', { ref: R(62), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'rat', respawns: true });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'both deaths relayed (shared fights)');
+  await settle(300);
+  assert.equal(server.phases.wantedKeyOf(a.charId, CELL) !== undefined, true, 'the witness now holds dead:bandit');
+  const cells = (server.world as unknown as { cells: { get(k: string): Promise<{ actorDeaths?: Record<string, { reset?: true; respawns?: true }> }> } }).cells;
+  const doc = await cells.get(CELL);
+  assert.equal(doc.actorDeaths![BANDIT]!.reset, true, 'the shared body is a resetting death');
+  assert.equal(doc.actorDeaths!['c:62:0']!.reset, undefined, 'a Respawn-flagged actor keeps the 72 h rule');
+  const va = await viewOf(a);
+  assert.deepEqual(va.deaths.sort(), [BANDIT, 'c:62:0'], 'the corpses lie there while fresh');
+  server.api.world.advanceTime(2.5);
+  const b = await join('Brannoc');  // never saw it
+  const vb = await viewOf(b);
+  assert.equal(vb.deaths.includes(BANDIT) || vb.disabled.includes(BANDIT), false, 'past 2 h the bandit stands again for everyone else');
+  assert.equal(vb.deaths.includes('c:62:0'), true, 'the Respawn-flagged one waits its 72 h');
+  const va2 = await viewOf(a);
+  assert.equal(va2.disabled.includes(BANDIT), true, 'but stays gone for the character who saw it die');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the later arrival holds no fact');
 });

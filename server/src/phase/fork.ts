@@ -42,6 +42,32 @@
 // P11 can replace it): by default the attacker plus party members in or beside the cell who are
 // licensed for the actor or present for credit (quests.ts presentForCredit). Only those whose
 // peer phase in the cell is the attacker's own join (they then share the fork's phase key).
+//
+// OT3-270 (P8): PER-CHARACTER DEATHS FOR EVERY UNIQUE CONTENT ACTOR. Maintainer rule (2026-11-11):
+// every content-file NPC or creature that is not a levelled spawn and not Respawn-flagged dies
+// per character, quest-relevant or not, so nobody can empty a town for everyone. Which actors,
+// with no table beyond what exists: a content ref ('c:') is placed by the content files; a
+// levelled spawn and a summon are runtime refs ('n:' or none), and the Respawn flag rides the
+// peer's own reports (forkrule.lua reads it for the fork, actors.lua's ActorDeath `respawns` for
+// a death). The boundary (forkrule.lua) is:
+//   - NOT hostile by default (AI Fight < 80: townsfolk, quest givers, guards, traders): any
+//     player's blow forks exactly as a licensed story fight does (story actors still need the
+//     licence), so the fight, the death and the corpse are private from the first blow;
+//   - hostile by default (Fight >= 80: the bandit in a quest cave, most creatures): they aggro
+//     on sight, and forking on aggro would copy a whole cave once per player and exhaust the
+//     phase budget, so they fight in the SHARED world. Their death is captured at death: every
+//     credited human (the kill-credit rule: the killer and everyone in phase who saw it, the
+//     same set whose GetDeadCount it bumped) gets `dead` (sharedDeath), and the shared body is
+//     recorded `reset` and stands again for everyone else after UNIQUE_RESET_HOURS
+//     (worldstate.ts);
+//   - levelled spawns, Respawn-flagged actors and summons: shared, today's rules.
+// The same `reset` + witnesses' facts covers any other shared death of a unique actor (a guard or
+// a creature killing an NPC, a fall), so no unique actor stays dead for the whole world.
+// A character already fighting in a fork who strikes a second actor in the cell adds it to the
+// SAME fork (same id: the peer key does not move; the new variant joins the phase). A death in a
+// fork with other fights still running is held until the last of them ends, then every `dead` is
+// written at once (one key change, instead of orphaning the variants still fighting). The kill
+// credit is not held (it is the tally, written at the death).
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -65,14 +91,18 @@ export interface ForkRequest {
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string }
 
+/** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
+ *  gone: its variant was retired without a death (it goes back to the world). */
+export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone' }
+
 export interface Fork {
   id: string;
   cellKey: string;
-  refKey: string;
-  recordId?: string;
   phase: string;
   members: string[];
   attacker: number;
+  /** The actors fought in this fork (refKey -> state). The first is the one that started it. */
+  actors: Map<string, ForkActor>;
   since: number;
 }
 
@@ -98,7 +128,8 @@ export interface ForkDeps {
   /** A protected story actor (content-table storyActors): only a licensed player forks it. */
   isStory(recordId: string): boolean;
   licensed(p: ForkPlayer, recordId: string): boolean;
-  /** OT3-270 extends what forks; P7: story actors only. */
+  /** Does this request fork? Default (OT3-270): every content actor the peer asks about -- the
+   *  peer decides by forkrule.lua (not hostile by default, not Respawn-flagged). */
   forkable?(req: ForkRequest, story: boolean): boolean;
   /** The characters who fork with `attacker` (P11 replaces it). Default: the attacker alone. */
   sharers?(attacker: ForkPlayer, ctx: { cellKey: string; refKey: string; recordId?: string }): string[];
@@ -117,9 +148,15 @@ export class PhaseForks {
   get size(): number { return this.forks.size; }
   all(): Fork[] { return [...this.forks.values()]; }
 
-  /** The live fork whose variant is (cellKey, refKey, phase). */
+  /** The fork fighting (cellKey, refKey) in phase `phase`. */
   find(cellKey: string, refKey: string, phase: string): Fork | undefined {
-    for (const f of this.forks.values()) if (f.cellKey === cellKey && f.refKey === refKey && f.phase === phase) return f;
+    for (const f of this.forks.values()) if (f.cellKey === cellKey && f.phase === phase && f.actors.has(refKey)) return f;
+    return undefined;
+  }
+
+  /** The running fork `charId` is a member of in `cellKey`. */
+  private forkOf(charId: string, cellKey: string): Fork | undefined {
+    for (const f of this.forks.values()) if (f.cellKey === cellKey && f.members.includes(charId)) return f;
     return undefined;
   }
 
@@ -132,14 +169,14 @@ export class PhaseForks {
     const rid = req.recordId?.toLowerCase();
     const story = rid !== undefined && this.deps.isStory(rid);
     if (story && !this.deps.licensed(p, rid)) { count('refused_unlicensed'); return 'unlicensed'; }
-    if (!(this.deps.forkable ? this.deps.forkable(req, story) : story)) { count('refused_not_forkable'); return 'not_forkable'; }
+    if (this.deps.forkable && !this.deps.forkable(req, story)) { count('refused_not_forkable'); return 'not_forkable'; }
     const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {
       // A blow from a member whose variant is still standing: the peer's original did not see the
       // retag yet. Keep the variant fighting them; nothing else to do.
       const f = this.forks.get(cur.id);
-      if (f && this.deps.variantState(f.cellKey, f.refKey, f.phase) === 'live') {
-        this.deps.requestVariant(f.cellKey, f.refKey, f.phase, { combat: p.id });
+      if (f && f.actors.get(req.refKey)?.state === 'live' && this.deps.variantState(f.cellKey, req.refKey, f.phase) === 'live') {
+        this.deps.requestVariant(f.cellKey, req.refKey, f.phase, { combat: p.id });
         count('already');
         return 'already';
       }
@@ -147,6 +184,24 @@ export class PhaseForks {
       // dead / disabled / moved: the original is not in their world (a stale hit). Nothing to fork.
       count('refused_has_fact');
       return 'refused';
+    }
+
+    const seed: VariantStats | undefined = req.hp ? { hp: req.hp } : undefined;
+    // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
+    const running = this.forkOf(p.charId, req.cellKey);
+    if (running && this.deps.keyOf(p.charId, req.cellKey) === running.phase) {
+      const join = running.members.filter((c) => this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined || c === p.charId);
+      if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
+        this.rollback(join, req.cellKey, req.refKey, running.id);
+        count('refused_write');
+        return 'refused';
+      }
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...(seed ? { seed } : {}) });
+      if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
+      running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
+      count('joined');
+      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase });
+      return 'forked';
     }
 
     const wanted = (c: string) => this.deps.wantedKeyOf(c, req.cellKey);
@@ -167,15 +222,14 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
-    const seed: VariantStats | undefined = req.hp ? { hp: req.hp } : undefined;
     const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...(seed ? { seed } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
-    this.forks.set(id, { id, cellKey: req.cellKey, refKey: req.refKey, ...(rid ? { recordId: rid } : {}), phase, members: uniq,
-      attacker: p.id, since: this.now() });
+    this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(),
+      actors: new Map([[req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' }]]) });
     count('forked');
     log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase, attacker: p.id, members: uniq.length });
     return 'forked';
@@ -200,32 +254,56 @@ export class PhaseForks {
     if (holding.length) this.deps.writeFacts(holding, cellKey, refKey, undefined);
   }
 
-  /** world.onVariantDeath: the fork's copy died. Its members' fact becomes `dead`. True = ours. */
+  /** world.onVariantDeath: a fork's copy died. Its members' fact becomes `dead` -- at once when
+   *  it was the fork's last running fight, else when the last one ends. True = ours. */
   onDeath(d: VariantDeath): boolean {
     const f = this.find(d.cellKey, d.refKey, d.phase);
-    if (!f) return false;
-    this.forks.delete(f.id);
-    const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[f.refKey]; return x?.t === 'forked' && x.id === f.id; });
-    if (holding.length) this.deps.writeFacts(holding, f.cellKey, f.refKey, { t: 'dead' });
+    const a = f?.actors.get(d.refKey);
+    if (!f || !a || a.state !== 'live') return false;
+    a.state = 'dead';
     metrics.phaseForks.inc({ result: 'killed' });
-    log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: f.refKey, refId: f.recordId ?? null, members: holding.length });
+    log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
+      held: [...f.actors.values()].some((x) => x.state === 'live') });
+    if (![...f.actors.values()].some((x) => x.state === 'live')) this.finish(f, 'killed');
     return true;
   }
 
-  /** The 2 s pass, after world.sweepVariants: a fork whose variant is gone is abandoned (its
-   *  members go back to the base with the original), and a `forked` fact no live fork owns (a
-   *  restart, a write that outlived its fork) is cleared. */
+  /** The fork ends: every actor that died in it is `dead` for the members, every other one goes
+   *  back to the world (its `forked` fact cleared). */
+  private finish(f: Fork, why: string): void {
+    this.forks.delete(f.id);
+    for (const a of f.actors.values()) this.release(f, a);
+    log('info', 'phase.fork_end', { id: f.id, cellKey: f.cellKey, why, actors: f.actors.size,
+      dead: [...f.actors.values()].filter((a) => a.state === 'dead').length, members: f.members.length });
+  }
+
+  /** Writes what the fork leaves of one actor: `dead` when it died in it, else no fact. */
+  private release(f: Fork, a: ForkActor): void {
+    const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; });
+    if (holding.length) this.deps.writeFacts(holding, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
+  }
+
+  /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
+   *  actor goes back to the world: its fact cleared, the original whole), a fork with no fight
+   *  left ends, and a `forked` fact no live fork owns (a restart, a write that outlived its
+   *  fork) is cleared. */
   sweep(): number {
     let n = 0;
     for (const f of [...this.forks.values()]) {
-      const st = this.deps.variantState(f.cellKey, f.refKey, f.phase);
-      if (st === 'live') continue;
-      if (st === 'dead') continue; // onDeath is on its way (same death report)
-      this.forks.delete(f.id);
-      this.rollback(f.members, f.cellKey, f.refKey, f.id);
-      metrics.phaseForks.inc({ result: 'disengaged' });
-      log('info', 'phase.fork_disengaged', { id: f.id, cellKey: f.cellKey, refKey: f.refKey, members: f.members.length });
-      n++;
+      let changed = false;
+      for (const a of f.actors.values()) {
+        if (a.state !== 'live') continue;
+        const st = this.deps.variantState(f.cellKey, a.refKey, f.phase);
+        if (st === 'live' || st === 'dead') continue; // a 'dead' report is on its way to onDeath
+        a.state = 'gone';
+        changed = true;
+        metrics.phaseForks.inc({ result: 'disengaged' });
+        log('info', 'phase.fork_disengaged', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, members: f.members.length });
+        n++;
+        // Other fights still run under the same id (the key does not move): back to the world now.
+        if ([...f.actors.values()].some((x) => x.state === 'live')) this.release(f, a);
+      }
+      if (changed && ![...f.actors.values()].some((x) => x.state === 'live')) this.finish(f, 'disengaged');
     }
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
@@ -242,6 +320,22 @@ export class PhaseForks {
       }
     }
     return n;
+  }
+
+  /** OT3-270: a unique actor (content, not Respawn-flagged) died in the SHARED world (a hostile-
+   *  by-default fight, or any death no fork held). Every credited character who does not yet hold
+   *  a fact on it gets `dead`: it stays gone for them when the shared body stands again. */
+  sharedDeath(cellKey: string, refKey: string, credited: number[]): string[] {
+    const chars: string[] = [];
+    for (const id of new Set(credited)) {
+      const p = this.deps.player(id);
+      if (!p || p.system === true || p.bot === true) continue;
+      if (this.deps.facts(p.charId, cellKey)?.[refKey] !== undefined) continue;
+      chars.push(p.charId);
+    }
+    if (chars.length) this.deps.writeFacts(chars, cellKey, refKey, { t: 'dead' });
+    if (chars.length) metrics.phaseForks.inc({ result: 'shared_death' });
+    return chars;
   }
 
   /** Server shutdown / tests. The variants go with the peer's state; facts are swept on return. */

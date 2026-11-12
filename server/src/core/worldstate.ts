@@ -120,6 +120,13 @@ const GOLD_RESTOCK_HOURS = 24;
 // each boot is a fresh game, so a forgotten Fargoth would stand back up for good. No GMST
 // table is read server-side; the value is the unmodded default, like GOLD_RESTOCK_HOURS.
 const CORPSE_RESPAWN_HOURS = 72;
+// OT3-270: a UNIQUE actor (a content ref without the Respawn flag) that dies in the shared world
+// is gone only for the characters credited with the death (their `dead` fact, phase/fork.ts
+// sharedDeath); for everyone else the body is forgotten after this many game hours and the
+// engine's CellStore::respawn stands it up again. Two game hours is about four minutes of real
+// time at the default timescale: long enough to loot the corpse, short enough that nobody's
+// story waits on it.
+const UNIQUE_RESET_HOURS = 2;
 
 // Morrowind's calendar collapsed to one number so two readings can be compared; only
 // DIFFERENCES matter, so the epoch is arbitrary.
@@ -569,6 +576,8 @@ export class WorldState {
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[] }) => void;
   /** OT3-292: the same death and credited humans, with the actor's address, for OnDeath delivery. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
+  /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
+  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[]) => void;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -1683,7 +1692,9 @@ export class WorldState {
     // and an unlicensed blow is vetoed on the peer, so a story actor no longer dies here at the
     // hands of a player; any other death of it is an ordinary content death.
     const respawns = body.get('respawns') === true;
-    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}) };
+    // OT3-270: a unique actor's shared death resets for the world (the credited keep it dead).
+    const unique = !phased && !respawns && ref.key.startsWith('c:');
+    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(unique ? { reset: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
@@ -1730,6 +1741,7 @@ export class WorldState {
       }
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
+      if (unique) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses); // OT3-270
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
@@ -2789,8 +2801,10 @@ export class WorldState {
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
       // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
       const legacyStory = d.story === true;
-      if (!legacyStory && !key.startsWith('n:') && d.respawns !== true) continue; // content NPCs stay dead (OT3-10)
-      if (!legacyStory && nowH - d.atH < CORPSE_RESPAWN_HOURS) continue;
+      // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
+      // shared death (`reset`), which the credited characters keep through their own fact.
+      if (!legacyStory && !key.startsWith('n:') && d.respawns !== true && d.reset !== true) continue;
+      if (!legacyStory && nowH - d.atH < (d.reset === true ? UNIQUE_RESET_HOURS : CORPSE_RESPAWN_HOURS)) continue;
       delete deaths[key];
       delete doc.placed[key];
       this.cells.markDirty(cellKey);

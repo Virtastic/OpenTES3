@@ -5778,7 +5778,18 @@ do
   check('licensed blow on the original: fork', fr.decide({ story = true, licensed = true, content = true }) == 'fork')
   check('licensed blow on the variant (no content file): an ordinary hit', fr.decide({ story = true, licensed = true, content = false }) == nil)
   check('a corpse never forks', fr.decide({ story = true, licensed = true, content = true, dead = true }) == nil)
-  check('an ordinary actor: an ordinary hit (P7)', fr.decide({ story = false, content = true }) == nil)
+  check('OT3-270: a unique actor not hostile by default forks on any player\'s blow', fr.decide({ story = false, content = true, fight = 30 }) == 'fork')
+  check('OT3-270: hostile by default (Fight >= 80) fights in the shared world', fr.decide({ story = false, content = true, fight = 80 }) == nil)
+  check('OT3-270: a Respawn-flagged actor stays shared', fr.decide({ story = false, content = true, fight = 0, respawning = true }) == nil)
+  check('OT3-270: a levelled spawn / summon (no content file) stays shared', fr.decide({ story = false, content = false, fight = 0 }) == nil)
+  check('a story actor forks on a licensed blow whatever its Fight', fr.decide({ story = true, licensed = true, content = true, fight = 100 }) == 'fork')
+  local fakeTypes = { Actor = { isDead = function() return false end, stats = { ai = { fight = function(o) return { modified = o.fight } end } } } }
+  local function obj(t) t.type = { record = function(o) return { isRespawning = o.resp } end }; return t end
+  local inf = fr.actorInfo(obj({ contentFile = 'morrowind.esm', fight = 90, resp = true }), fakeTypes)
+  check('actorInfo reads content file, Respawn flag and Fight', inf.content and inf.respawning and inf.fight == 90 and not inf.dead)
+  local inf2 = fr.actorInfo({}, {})
+  check('actorInfo on a bare object: a runtime, peaceful, non-respawning actor (never throws)',
+    inf2.content == false and inf2.respawning == false and inf2.fight == 0)
   check('garbage in: nil', fr.decide(nil) == nil)
 
   local env = stubs.install({ system = true })
@@ -5792,6 +5803,7 @@ do
   local avatar = { id = 'av3', recordId = 'player' }
   combat.noteAvatarBody(avatar, true, 3)
   local crassius = { id = 'cc', recordId = 'Crassius Curio', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local rat = { id = 'rt', recordId = 'rat', contentFile = 'morrowind.esm', isValid = function() return true end }
   local function forks() local n = {} for _, e in ipairs(env.calls.events) do if e.name == 'ActorForkRequest' then n[#n + 1] = e.body end end return n end
   combat.onForkHit({ actor = crassius, attacker = avatar, damage = 30, successful = true })
   local f = forks()
@@ -5806,12 +5818,13 @@ do
     combat.forkGate(crassius, 3) == true)
   check('...an NPC source never forks', combat.forkGate(crassius, nil) == false)
   check('...an unlicensed player is the veto\'s, not a fork', combat.forkGate(crassius, 4) == false)
+  check('OT3-270: an unlicensed player\'s spell on a peaceful unique actor forks too', combat.forkGate(rat, 4) == true)
   local copy = { id = 'cc2', recordId = 'Crassius Curio', isValid = function() return true end }
   check('...and a runtime copy (the variant itself) takes the spell', combat.forkGate(copy, 3) == false)
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('companion.lua: a fork verdict withholds the blow and tells the global script',
     cp:find("elseif verdict == 'fork' then", 1, true) ~= nil and cp:find("core.sendGlobalEvent('mpForkHit'", 1, true) ~= nil
-    and cp:find('content = self.object.contentFile ~= nil', 1, true) ~= nil)
+    and cp:find('fr.actorInfo(self.object, types)', 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua routes mpForkHit to combat.onForkHit', gl:find('combat.onForkHit(data)', 1, true) ~= nil)
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
