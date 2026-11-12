@@ -1253,6 +1253,15 @@ namespace MWMechanics
         // actors are in every phase (mwmp/phases.hpp), so an unphased world is unchanged.
         if (!victim.isEmpty() && !MWMP::phasesMeet(actorRef, victim.getCellRef().getRefNum()))
             return false;
+        // crime-law F6: and a PHASED victim (someone's private copy, which bystanders do not
+        // see) is witnessed only by actors tagged into one of its phases; an untagged guard or
+        // townsperson saw nothing.
+        if (!victim.isEmpty() && actor != victim)
+        {
+            const MWMP::PhaseMask victimMask = MWMP::phaseMaskOf(victim.getCellRef().getRefNum());
+            if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)
+                return false;
+        }
 
         if (actor.getClass().getCreatureStats(actor).getAiSequence().isInCombat(victim))
             return false;

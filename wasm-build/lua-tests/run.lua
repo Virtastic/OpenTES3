@@ -4963,6 +4963,8 @@ do
     check('the client CrimeUpdate carries the server base it last applied',
       ql:find("mp.sendEvent('CrimeUpdate', { bounty = level, base = serverBounty })", 1, true) ~= nil)
   end
+  check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
+    mm:find('if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)', 1, true) ~= nil)
   do -- crime-law F1/F2/F7: the engine keeps crime hostility per CHARACTER (source checks; C++)
     local cb = src(ENG .. 'mwmechanics/combat.cpp')
     check('getFightTerm adds the per-character grudge toward that avatar only',
