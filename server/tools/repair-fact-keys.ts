@@ -13,10 +13,22 @@
 //     as-is and never touched, whatever else matches);
 //   - it IS a ref of its cell in the raw (scanner-keyed) phase-refs.json;
 //   - mapped scanner -> world (rekeyPhaseTable's mapping) it becomes a key that IS a phase ref
-//     of the cell, and the character has no fact under that key already (else: `conflict`).
-// A key whose file index names no content plugin of the list (builtin.omwscripts, an index past
-// the end) that the rule above cannot place is reported `unresolved` and left alone. Any other
-// key is not judged (a fact on a ref the tables do not list may be perfectly valid).
+//     of the cell, and the character has no fact under that key already (else: `conflict`);
+//   - AND IT IS PROVABLY NOT A WORLD KEY: its file index names no content plugin of the world's
+//     list. In practice that is index 0 (builtin.omwscripts holds no refs, so `c:R:0` can only
+//     be the scanner's Morrowind.esm), or any other index whose entry is not an .esm/.esp/
+//     .omwaddon, or one past the end of the list.
+// A key that matches everything above but whose index IS a plugin of the world's list is
+// `ambiguous` and NEVER rewritten: `c:R:1` may be a scanner-space Tribunal ref, or a perfectly
+// valid fact on Morrowind.esm ref R that the phase tables simply do not list (they hold only
+// phase-relevant refs). Nothing in the store or the tables can tell the two apart -- that
+// takes the plugin's own ref list -- so the tool reports it and a human decides (edit by hand
+// from the report, with the backup). Facts written by the legacy paths on a Morrowind.esm ref
+// are always index 0 and always provable; only their refs on the SECOND and later scanner files
+// land here.
+// A key whose file index names no content plugin that the rule above cannot place is reported
+// `unresolved` and left alone. Any other key is not judged (a fact on a ref the tables do not
+// list may be perfectly valid).
 // A doc stamped with a different list (PlayerDoc.keyspace) is skipped: the server brings it
 // into the world's list on load first; run again after that.
 // Snapshots (players.db `snapshots`) are not rewritten: a restore from before the repair brings
@@ -49,7 +61,7 @@ export interface RepairOptions {
 }
 export interface KeyFinding {
   charId: string; cellKey: string; refKey: string;
-  outcome: 'rewrite' | 'conflict' | 'unresolved';
+  outcome: 'rewrite' | 'conflict' | 'ambiguous' | 'unresolved';
   to?: string; id?: string;
 }
 export interface RepairReport {
@@ -109,14 +121,17 @@ export function repairFactKeys(o: RepairOptions): RepairReport {
           const file = Number(m[2]);
           const to = scanToWorld.get(file);
           const target = to === undefined ? undefined : contentRefKey(Number(m[1]), to);
+          // Provably not a world key: the index names no plugin of the world's list.
+          const notWorld = !PLUGIN.test(world[file] ?? '');
           if (refKey in r && target !== undefined && target in w) {
             const id = w[target]?.id;
+            if (!notWorld) { report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'ambiguous', to: target, ...(id ? { id } : {}) }); continue; }
             if (target in facts) { report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'conflict', to: target, ...(id ? { id } : {}) }); continue; }
             report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'rewrite', to: target, ...(id ? { id } : {}) });
             facts[target] = facts[refKey]!;
             delete facts[refKey];
             touched = true;
-          } else if (!PLUGIN.test(world[file] ?? '')) {
+          } else if (notWorld) {
             report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'unresolved' });
           }
         }
@@ -158,7 +173,8 @@ export function formatRepairReport(r: RepairReport): string {
   }
   for (const k of r.skippedStamped) out.push(`  skipped    ${k}: stamped with another content list (let the server load it first)`);
   const n = (o: KeyFinding['outcome']): number => r.findings.filter((f) => f.outcome === o).length;
-  out.push(`totals: rewrite ${n('rewrite')}, conflict ${n('conflict')}, unresolved ${n('unresolved')}, skipped ${r.skippedStamped.length}`);
+  out.push(`totals: rewrite ${n('rewrite')}, conflict ${n('conflict')}, ambiguous ${n('ambiguous')}, unresolved ${n('unresolved')}, skipped ${r.skippedStamped.length}`);
+  if (n('ambiguous')) out.push('ambiguous: may be a valid fact on a ref the phase tables do not list; never rewritten. Check each by hand.');
   if (r.backup) out.push(`backup: ${r.backup}\n  restore: stop the server; cp ${r.backup} ${r.playersDb}; rm -f ${r.playersDb}-wal ${r.playersDb}-shm`);
   if (r.applied) out.push(`applied: ${r.applied.keysRewritten} keys in ${r.applied.charactersWritten} characters`);
   else if (r.mode === 'dry-run' && n('rewrite')) out.push('dry run: nothing written. Re-run with --apply --backup-dir <dir> to rewrite.');

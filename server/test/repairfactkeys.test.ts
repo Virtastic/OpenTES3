@@ -41,8 +41,15 @@ function facts(dir: string, key: string): Record<string, Record<string, unknown>
 }
 
 const CHARS = {
-  // Legacy: scanner keys. c:10:0 -> c:10:1 (Morrowind), c:12:1 -> c:12:2 (Tribunal).
+  // Legacy: scanner keys. c:10:0 -> c:10:1 (Morrowind) is provable (index 0 is
+  // builtin.omwscripts, which holds no refs). c:12:1 would map to c:12:2 (Tribunal) but index 1 IS
+  // Morrowind.esm: it may be a valid fact on a Morrowind ref the tables do not list -> ambiguous.
   legacy: { facts: { [CELL]: { 'c:10:0': { t: 'dead' }, 'c:12:1': { t: 'disabled' } } } },
+  // THE REVIEW CASE: a real fact on Morrowind.esm ref 20 (not phase-relevant), while the scanner's
+  // file 1 (Tribunal) has a phase ref 20 in the same cell. Must never become c:20:2.
+  real: { facts: { [CELL]: { 'c:20:1': { t: 'dead' } } } },
+  // An index past the end of the world's list is provably not a world key either.
+  pastEnd: { facts: { [CELL]: { 'c:10:7': { t: 'dead' } } } },
   // Valid as-is: c:11:1 and c:13:1 are the world keys of scanner c:11:0 / c:13:0. Never touched.
   modern: { keyspace: WORLD, facts: { [CELL]: { 'c:11:1': { t: 'dead' }, 'c:13:1': { t: 'enabled' } } } },
   // Both the scanner key and its world key: conflict, left alone.
@@ -61,12 +68,14 @@ test('dry run reports, writes nothing; findings are conservative', () => {
   assert.deepEqual(got, [
     'both c:13:0 conflict c:13:1',
     'legacy c:10:0 rewrite c:10:1',
-    'legacy c:12:1 rewrite c:12:2',
+    'legacy c:12:1 ambiguous c:12:2',
     'odd c:99:0 unresolved',
+    'pastEnd c:10:7 unresolved',
+    'real c:20:1 ambiguous c:20:2',
   ]);
   assert.deepEqual(r.skippedStamped, ['other']);
   assert.deepEqual(Object.keys(facts(dir, 'legacy')[CELL]!), ['c:10:0', 'c:12:1'], 'dry run wrote nothing');
-  assert.match(formatRepairReport(r), /rewrite 2, conflict 1, unresolved 1, skipped 1/);
+  assert.match(formatRepairReport(r), /rewrite 1, conflict 1, ambiguous 2, unresolved 2, skipped 1/);
 });
 
 test('--apply needs a backup dir, writes a verified backup, rewrites only the legacy keys, and is idempotent', () => {
@@ -75,8 +84,10 @@ test('--apply needs a backup dir, writes a verified backup, rewrites only the le
   const backupDir = join(dir, 'backups');
   const r = repairFactKeys({ data: dir, tables, apply: true, backupDir });
   assert.ok(r.backup && existsSync(r.backup));
-  assert.deepEqual(r.applied, { keysRewritten: 2, charactersWritten: 1 });
-  assert.deepEqual(facts(dir, 'legacy')[CELL], { 'c:10:1': { t: 'dead' }, 'c:12:2': { t: 'disabled' } });
+  assert.deepEqual(r.applied, { keysRewritten: 1, charactersWritten: 1 });
+  assert.deepEqual(facts(dir, 'legacy')[CELL], { 'c:10:1': { t: 'dead' }, 'c:12:1': { t: 'disabled' } }, 'the ambiguous key stays');
+  assert.deepEqual(facts(dir, 'real')[CELL], CHARS.real.facts[CELL], 'a valid Morrowind.esm fact is never rewritten');
+  assert.deepEqual(facts(dir, 'pastEnd')[CELL], CHARS.pastEnd.facts[CELL]);
   assert.deepEqual(facts(dir, 'modern')[CELL], CHARS.modern.facts[CELL]);
   assert.deepEqual(facts(dir, 'both')[CELL], CHARS.both.facts[CELL]);
   assert.deepEqual(facts(dir, 'odd')[CELL], CHARS.odd.facts[CELL]);

@@ -660,8 +660,15 @@ Run it on a COPY of the data first, with the server stopped (players.db is opene
    `node --import tsx tools/repair-fact-keys.ts --data /data [--shared <dir>] --tables phase-tables > report.txt`
    (`--content-list builtin.omwscripts,Morrowind.esm,...` only for a world.db with no stamped list;
    `--json` for a machine-readable report). Each line is one fact key:
-   - `rewrite` - not a phase ref of its cell in the world's key space, but a ref of the raw
-     (scanner) table that maps onto one: it will move to the printed key.
+   - `rewrite` - not a phase ref of its cell in the world's key space, a ref of the raw
+     (scanner) table that maps onto one, AND provably not a world key: its file index names no
+     content plugin of the world's list (index 0 = builtin.omwscripts, which holds no refs; a
+     non-plugin entry; past the end). It will move to the printed key.
+   - `ambiguous` - the same match, but the file index IS a plugin of the world's list (`c:R:1`
+     is Morrowind.esm): it may be a scanner-space ref of the next scanner file, or a valid fact
+     on a Morrowind.esm ref the phase tables do not list. Never rewritten; check each by hand
+     (legacy facts on Morrowind.esm refs are always index 0, so these are only ever refs of
+     Tribunal/Bloodmoon/mods in the scanner's numbering).
    - `conflict` - the character already has a fact under the mapped key: left alone.
    - `unresolved` - its file index names no content plugin (builtin.omwscripts, past the end)
      and the tables cannot place it: left alone, decide by hand.
