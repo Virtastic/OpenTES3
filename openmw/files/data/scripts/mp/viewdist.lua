@@ -8,13 +8,16 @@
 local camera = require('openmw.camera')
 local mp = require('openmw.mp')
 local ctl = require('scripts.mp.viewdistctl')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 -- The sim peer renders nothing; its frame time is the simulation's, not a player's.
 if mp.isSystem() then return {} end
 
 local state = nil
 
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     engineHandlers = {
         onFrame = function(dt) -- 0 while paused: the controller skips it
             local ceiling = camera.getBaseViewDistance()
@@ -26,4 +29,4 @@ return {
             end
         end,
     },
-}
+})

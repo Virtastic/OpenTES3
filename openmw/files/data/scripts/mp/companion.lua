@@ -148,7 +148,9 @@ local function releaseHold()
     end)
 end
 
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     engineHandlers = {
         -- OT3-278: THE HOLD OUTLIVES A RELOAD. The parking Wander is in the saved AI stack, but
         -- heldSince was not: after a reload nothing released it and the NPC stayed parked on
@@ -447,4 +449,4 @@ return {
             if type(slots) == 'table' then pcall(types.Actor.setEquipment, self, slots) end
         end,
     },
-}
+})

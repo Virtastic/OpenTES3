@@ -21,6 +21,7 @@ local I = require('openmw.interfaces')
 local mp = require('openmw.mp')
 local util = require('openmw.util')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 -- PvP POLICY, pushed by avatars.lua (mpAvatarPolicy) on spawn, on every server PvpPairs and on
 -- a cadence. The peer resolves avatar-vs-avatar melee NATIVELY, so the server's pvp plugin
@@ -396,7 +397,9 @@ local function forwardSkillUse(skillid, useType)
     core.sendGlobalEvent('mpAvatarSkillUse', { obj = self.object, skill = skillid, useType = useType or 0 })
 end
 
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     interfaceName = 'MPAvatar',
     interface = { version = 1, skillUsed = forwardSkillUse },
     engineHandlers = {
@@ -819,4 +822,4 @@ return {
             strike.input(bit(data.flags, 3), core.getRealTime())
         end,
     },
-}
+})

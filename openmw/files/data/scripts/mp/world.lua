@@ -16,6 +16,7 @@ local world = require('openmw.world')
 local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 local worldmp = {}
 
@@ -782,8 +783,9 @@ handlers.MP_RecordCreateRefused = function(data)
 end
 
 handlers.MP_RecordsSync = function(data)
+    -- OT3-278: each record isolated: one the engine refuses must not lose every later one.
     for _, entry in ipairs(data.records or {}) do
-        applyRecord(entry)
+        guard.entry('RecordsSync', applyRecord, entry)
     end
 end
 

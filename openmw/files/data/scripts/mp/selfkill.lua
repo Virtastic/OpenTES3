@@ -8,6 +8,7 @@
 local core = require('openmw.core')
 local self = require('openmw.self')
 local types = require('openmw.types')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 types.Actor.stats.dynamic.health(self).current = 0
 -- Removing ourselves inside onInit would race the engine's script setup; do it on the
@@ -17,7 +18,9 @@ types.Actor.stats.dynamic.health(self).current = 0
 -- forever, logging ~80 errors in a single scenario. Ask the global script instead, and only
 -- once — an unguarded retry reproduces the same spin if removal is ever delayed.
 local asked = false
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     engineHandlers = {
         onUpdate = function()
             if asked then return end
@@ -25,4 +28,4 @@ return {
             core.sendGlobalEvent('mpRemoveSelfKill', { obj = self.object })
         end,
     },
-}
+})

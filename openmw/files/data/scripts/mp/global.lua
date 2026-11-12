@@ -2067,7 +2067,7 @@ local eventHandlers = {
     MP_PlayerTitles = function(data)
         local t = {}
         for _, row in ipairs(data.titles or {}) do
-            if type(row.id) == 'number' and row.faction then t[row.id] = { faction = row.faction, rank = row.rank } end
+            if type(row) == 'table' and type(row.id) == 'number' and row.faction then t[row.id] = { faction = row.faction, rank = row.rank } end
         end
         plateState.titles = t
         plateState.sig = nil -- resend with the new titles
@@ -2180,6 +2180,10 @@ local eventHandlers = {
         -- before the second is in-world, so only the SECOND player's puppet went missing.
         local count = 0
         for _, e in ipairs(batch) do
+            -- OT3-278: an entry without an id or a numeric position is not routable: skipped
+            -- here, before the arithmetic below threw for the whole batch.
+            if type(e) == 'table' and e.id ~= nil and type(e.x) == 'number' and type(e.y) == 'number'
+                and type(e.z) == 'number' then
             count = count + 1
             entryBuf[count] = e
             if tiered then
@@ -2187,6 +2191,7 @@ local eventHandlers = {
                 d2Buf[count] = dx * dx + dy * dy + dz * dz
             else
                 d2Buf[count] = -1 -- not comparable: always near, never degraded
+            end
             end
         end
         local maxNear = tiered and (f.lodNearMaxAvatars or 0) or 0
@@ -2207,6 +2212,8 @@ local eventHandlers = {
         local nearLeft = maxNear > 0 and maxNear or math.huge
         for i = 1, count do
             local e = entryBuf[i]
+            -- OT3-278: each entry isolated: one that throws does not stop the players after it.
+            guard.entry('MoveBatch', function()
             if e.id ~= net.playerId then
                 lastPose[e.id] = { x = e.x, y = e.y, z = e.z }
                 local f = e.flags or 0
@@ -2258,6 +2265,7 @@ local eventHandlers = {
                     end
                 end
             end
+            end)
         end
         -- Mirrored so a capacity run can prove puppets really ARE being degraded. Without
         -- it, a "tiered" run that silently classified every avatar as near would report a
@@ -2981,7 +2989,7 @@ local eventHandlers = {
     MP_PlayerList = function(data)
         roster = {}
         for _, p in ipairs(data.players or {}) do
-            roster[#roster + 1] = { id = p.id, name = p.name }
+            if type(p) == 'table' and p.id ~= nil then roster[#roster + 1] = { id = p.id, name = p.name } end -- OT3-278
         end
         mirrorRoster()
     end,

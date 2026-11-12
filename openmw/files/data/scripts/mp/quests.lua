@@ -926,20 +926,21 @@ handlers.MP_JournalSync = function(data)
     for _, e in ipairs(data.journalLog or {}) do
         local idx = asInt(e.i)
         if type(e.q) == 'string' and idx and type(e.d) == 'number' then
-            applyJournalEntry(e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1 })
+            -- OT3-278: each isolated: one that throws must not lose the rest or journalSynced.
+            guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1 })
         end
     end
     for questId, index in pairs(data.quests or {}) do
         local idx = asInt(index)
         -- The map is the campaign's CURRENT stage, restarts included: authoritative over the
         -- log above, which may hold later stages of a quest that was since restarted.
-        if type(questId) == 'string' and idx then applyJournalEntry(questId, idx, nil, true) end
+        if type(questId) == 'string' and idx then guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, true) end
     end
     -- The campaign's learned topics (backlog 51), through the same path a live TopicsLearned
     -- takes -- so they land in the baseline and are never re-announced as a discovery.
-    if type(data.topics) == 'table' then quests.applyTopics(data.topics) end
-    if type(data.topicLog) == 'table' then quests.applyTopicEntries(data.topicLog) end -- OT3-278 (state F4)
-    if type(data.factionReactions) == 'table' then quests.applyReactions(data.factionReactions) end -- OT3-278 (state F7)
+    if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
+    if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
+    if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
     -- Anything we observed locally before the sync landed is now diffed AGAINST it.
     for questId, index in pairs(pendingJournal) do

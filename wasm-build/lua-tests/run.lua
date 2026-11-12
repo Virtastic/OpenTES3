@@ -2171,7 +2171,7 @@ do
   check('TopicsLearned is persisted (doc.topics) and JournalSync replays it via applyTopics',
     qs:find('doc.topics = [...set].slice(-MAX_TOPICS);', 1, true) ~= nil
     and qs:find("sendEvent('JournalSync', { quests, journalLog, topics, ", 1, true) ~= nil
-    and q:find("if type(data.topics) == 'table' then quests.applyTopics(data.topics) end", 1, true) ~= nil)
+    and q:find("if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end", 1, true) ~= nil)
   -- #230: TalkedToPc read/written through the binding, persisted, re-applied by object id.
   check('talked-to NPCs are reported, persisted and re-flagged on relog',
     lb:find('api["talkedTo"]', 1, true) ~= nil and lb:find('api["setTalkedTo"]', 1, true) ~= nil
@@ -11156,6 +11156,39 @@ do
     pl:find("if not e or type(e.x) ~= 'number' or type(e.y) ~= 'number' or type(e.z) ~= 'number' then return end", 1, true) ~= nil
       and not ac:find("\n%s+mp%.set%('actorProbe', json%.encode"))
   package.loaded['scripts.mp.downed'] = nil
+end
+
+-- Sweep (a)/(b): every entry script dispatches through guard.script, and the wire batches that
+-- apply state isolate each entry.
+do
+  local MP = './openmw/files/data/scripts/mp/'
+  local bare = {}
+  for line in io.open('./openmw/files/data/mp.omwscripts'):read('*a'):gmatch('[^\n]+') do
+    local f = line:match('^[%u,]+:%s*scripts/mp/([%w_]+%.lua)')
+    if f then
+      local src = io.open(MP .. f):read('*a')
+      if not (src:find('\nreturn guard%.script%(') or src:find('return guard.script(script', 1, true)) then bare[#bare + 1] = f end
+    end
+  end
+  check('every mp entry script returns its handlers through guard.script (one guarded dispatcher per script)', #bare == 0,
+    table.concat(bare, ', '))
+  local w = io.open(MP .. 'world.lua'):read('*a')
+  local q = io.open(MP .. 'quests.lua'):read('*a')
+  local g = io.open(MP .. 'global.lua'):read('*a')
+  check('RecordsSync, JournalSync and MoveBatch apply each entry isolated',
+    w:find("guard.entry('RecordsSync', applyRecord, entry)", 1, true) ~= nil
+      and q:find("guard.entry('JournalSync.log', applyJournalEntry", 1, true) ~= nil
+      and g:find("guard.entry('MoveBatch', function()", 1, true) ~= nil)
+  -- RecordsSync, executed: the record after a refused one still lands.
+  local applied = {}
+  local rs = excerpt(MP .. 'world.lua', 'handlers.MP_RecordsSync = function(data)\n', '\nhandlers.MP_WorldCellReset', 'local handlers = {}',
+    'return handlers.MP_RecordsSync', { guard = freshGuard(),
+      applyRecord = function(e) if e.bad then error('createRecord refused') end; applied[#applied + 1] = e.id end })
+  if rs then
+    local logged, ok = captureLog(function() rs()({ records = { { id = 1 }, { bad = true }, { id = 3 } } }) end)
+    check('RecordsSync: a refused record does not lose the ones after it', ok and #applied == 2 and applied[2] == 3
+      and saidLine(logged, '[mp] entry RecordsSync failed'))
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

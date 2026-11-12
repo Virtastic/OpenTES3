@@ -19,6 +19,7 @@ local Interp = require('scripts.mp.interp')
 local Drift = require('scripts.mp.drift') -- OT3-278: player puppets' drift telemetry
 local drift = nil -- created on the first player pose
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 -- G2 render LOD. tier arrives stamped on each MP_Pose by global.lua (which knows where the
 -- local player is); 0 = near, 1 = mid, 2 = far.
@@ -780,7 +781,9 @@ local function onUpdate(dt)
     self.controls.jump = jumped
 end
 
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     engineHandlers = {
         onInit = function(initData)
             playerId = initData and initData.playerId
@@ -1014,4 +1017,4 @@ return {
             core.sendGlobalEvent('mpPuppetDetached', { obj = self.object })
         end,
     },
-}
+})

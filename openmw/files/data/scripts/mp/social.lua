@@ -19,6 +19,7 @@ local self = require('openmw.self')
 
 
 local json = require('scripts.mp.json')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 -- One-line notices go to the HTML chat feed (bottom-right, rendered by index.html from the
 -- chatLog mirror that player.lua keeps), the same place join/leave and connection notices
@@ -230,7 +231,9 @@ pcall(function()
     end
 end)
 
-return {
+-- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
+-- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
+return guard.script({
     engineHandlers = {
         onInputAction = function(id)
             if SOCIAL_ACTION == nil or id ~= SOCIAL_ACTION then return end
@@ -384,6 +387,7 @@ return {
         -- the same row a FriendList carries, applied to the friend row and the party member in place.
         MP_PresenceDelta = function(data)
             for _, c in ipairs(data.changes or {}) do
+                if type(c) ~= 'table' then c = {} end -- OT3-278: a malformed change matches nobody
                 for _, f in ipairs(friends) do
                     if f.acct == c.acct then
                         f.online = c.online == true
@@ -524,4 +528,4 @@ return {
             render()
         end,
     },
-}
+})
