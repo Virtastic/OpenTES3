@@ -513,3 +513,13 @@ test('sim peer: 10k identical stderr lines within a second become a handful of l
     assert.equal((seen[1] as { times: number }).times, 9999);
   } finally { off(); }
 });
+
+// OT3-288: the script range gate is switchable without a rebuild. The env is always set, so the
+// peer never guesses: '1' by default (and for scriptRangeGate = true), '0' when it is off.
+test('sim peer: [simPeer].scriptRangeGate reaches the spawner as OPENMW_MP_SCRIPT_RANGE_GATE', () => {
+  for (const [over, want] of [[{}, '1'], [{ scriptRangeGate: true }, '1'], [{ scriptRangeGate: false }, '0']] as const) {
+    const { sup, spawned } = harness(over);
+    sup.ensure('world');
+    assert.equal(spawned[0]!.env.OPENMW_MP_SCRIPT_RANGE_GATE, want, JSON.stringify(over));
+  }
+});

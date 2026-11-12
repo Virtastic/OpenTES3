@@ -1682,7 +1682,9 @@ local eventHandlers = {
         -- only ~3072 units into a neighbour against the 7168 range).
         local out = {}
         for _, a in ipairs((data and data.anchors) or {}) do
-            if a.x and a.y then out[#out + 1] = { x = a.x, y = a.y, z = a.z or 0 } end
+            -- idle (OT3-288): a cell held after its last player left; the engine keeps only
+            -- that cell loaded, with no ring around it and no processing range.
+            if a.x and a.y then out[#out + 1] = { x = a.x, y = a.y, z = a.z or 0, idle = a.idle == true } end
         end
         -- Interiors come as NAMES: they have no grid coordinate, so they cannot ride in the
         -- anchor list. Held exactly like an exterior anchor — the peer keeps the room loaded

@@ -687,12 +687,13 @@ namespace MWWorld
 
     // ------------------------------------------------ MP simulation anchors
 
-    void Scene::setSimAnchors(
-        const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors)
+    void Scene::setSimAnchors(const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors,
+        const std::vector<osg::Vec3f>& idle)
     {
         // Positions update UNCONDITIONALLY — they are only read by the mechanics range
         // checks, and a stale anchor position is the one thing that reintroduces frozen NPCs.
-        mSimAnchorPositions = anchors;
+        // Idle anchors are deliberately NOT here (OT3-288): nobody is near them to see a tick.
+        mSimAnchorGrid.assign(anchors);
 
         // Grid work is gated on the DERIVED cell-coordinate set: positions change every
         // resend (players move), and rebuilding the cell grid every 5 s for no reason is
@@ -710,11 +711,26 @@ namespace MWWorld
                 derived.push_back(coord);
         }
 
-        const bool exteriorsChanged = mSimAnchors != derived;
+        // Idle cells: their own cell only. One that is also a live anchor's cell is covered by
+        // that anchor's grid already, so it is left out rather than listed twice.
+        std::vector<osg::Vec2i> idleCells;
+        idleCells.reserve(idle.size());
+        for (const osg::Vec3f& a : idle)
+        {
+            const ESM::ExteriorCellLocation loc
+                = ESM::positionToExteriorCellLocation(a.x(), a.y(), worldspace);
+            const osg::Vec2i coord(loc.mX, loc.mY);
+            if (std::find(derived.begin(), derived.end(), coord) == derived.end()
+                && std::find(idleCells.begin(), idleCells.end(), coord) == idleCells.end())
+                idleCells.push_back(coord);
+        }
+
+        const bool exteriorsChanged = mSimAnchors != derived || mSimIdleCells != idleCells;
         const bool interiorsChanged = mSimAnchorInteriors != interiors;
         if (!exteriorsChanged && !interiorsChanged)
             return;
         mSimAnchors = std::move(derived);
+        mSimIdleCells = std::move(idleCells);
 
         if (interiorsChanged)
         {
@@ -767,7 +783,8 @@ namespace MWWorld
         for (const osg::Vec2i& a : mSimAnchors)
             if (std::abs(a.x() - x) <= mHalfGridSize && std::abs(a.y() - y) <= mHalfGridSize)
                 return true;
-        return false;
+        // An idle anchor's own cell is loaded too (OT3-288), just nothing around it.
+        return std::find(mSimIdleCells.begin(), mSimIdleCells.end(), osg::Vec2i(x, y)) != mSimIdleCells.end();
     }
 
     std::vector<osg::Vec3f> Scene::getSimAnchorPositions() const
@@ -775,7 +792,7 @@ namespace MWWorld
         // The REAL positions, not cell centres: the range checks follow players exactly —
         // 7168 units around each of them, identical to what a single-player client gets —
         // with a vanilla 3x3 grid loaded around each (mSimAnchors, derived above).
-        return mSimAnchorPositions;
+        return mSimAnchorGrid.positions();
     }
 
     void Scene::changeCellGrid(const osg::Vec3f& pos, ESM::ExteriorCellLocation playerCellIndex, bool changeEvent)
@@ -804,6 +821,11 @@ namespace MWWorld
                             keep = true;
                             break;
                         }
+                // An idle anchor keeps its own cell, and only that (OT3-288).
+                if (!keep)
+                    keep = std::find(mSimIdleCells.begin(), mSimIdleCells.end(),
+                               osg::Vec2i(cell->getCell()->getGridX(), cell->getCell()->getGridY()))
+                        != mSimIdleCells.end();
                 if (!keep)
                     unloadCell(cell, navigatorUpdateGuard.get());
             }
@@ -888,6 +910,16 @@ namespace MWWorld
                 if (std::find(anchorCells.begin(), anchorCells.end(), c) == anchorCells.end())
                     anchorCells.push_back(c);
             });
+        // Idle anchors (OT3-288): their own cell, normally still loaded from when it was live, so
+        // this queues nothing. No navmesh grid is added for them above: nothing there processes.
+        for (const osg::Vec2i& a : mSimIdleCells)
+        {
+            const std::pair<int, int> c(a.x(), a.y());
+            if (std::abs(a.x() - playerCellX) <= mHalfGridSize && std::abs(a.y() - playerCellY) <= mHalfGridSize)
+                continue;
+            if (std::find(anchorCells.begin(), anchorCells.end(), c) == anchorCells.end())
+                anchorCells.push_back(c);
+        }
         sortCellsToLoad(playerCellX, playerCellY, anchorCells);
         if (mSimAnchorWorldspace != playerCellIndex.mWorldspace)
             mSimAnchorQueue.setExteriors({});

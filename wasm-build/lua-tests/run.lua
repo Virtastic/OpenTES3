@@ -6094,5 +6094,15 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-288 SimAnchors: the idle flag reaches the engine binding')
+do
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('MP_SimAnchors passes idle = true through per anchor',
+    gl:find('idle = a.idle == true', 1, true) ~= nil)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('mp.setSimAnchors splits idle anchors into their own list',
+    lb:find('(*a)["idle"]', 1, true) ~= nil and lb:find('setSimAnchors(out, rooms, idle)', 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

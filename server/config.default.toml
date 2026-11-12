@@ -659,7 +659,18 @@ maxPeers = 0
 # a Seyda Neen house; the street was unloaded behind them, cold-loaded on the way out, and for a
 # window no NPC was streamed -- the street's NPCs then jumped up to ~800 u to where the peer had
 # them. Held cells cost the peer AI ticks, not correctness.
+# Kept at 300 with OT3-288: past anchorRingIdleSec an idle anchor costs the peer ONE loaded cell
+# (no 3x3 around it, nothing ticking, no scripts), so the long hold is now cheap.
 anchorIdleSec = 300
+# OT3-288: seconds an emptied exterior stays a FULL anchor (its 3x3 loaded and ticking) before it
+# goes to the peer flagged idle and keeps only its own cell. 120 covers the 75 s shop visit above
+# with room; a player coming back after that finds the cell itself loaded and the ring reloads.
+anchorRingIdleSec = 120
+# OT3-288: on the peer, local scripts (mwscript and Lua onUpdate) on objects more than the actors
+# processing range (7168 u) from every player do not run -- the same range that already freezes
+# the actors there. This differs from vanilla, which runs every loaded cell's scripts; set false
+# to get that back (passed to the peer as OPENMW_MP_SCRIPT_RANGE_GATE, read once at start).
+scriptRangeGate = true
 idleReapMs = 120000               # reap a peer whose world has had no humans this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.

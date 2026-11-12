@@ -28,7 +28,11 @@ namespace MWMechanics
      *  THE ONE COPY. This reduction used to be pasted per call site, and the animation/
      *  movement gate was missed: NPCs in anchored cells got AI that decided to attack and a
      *  character controller that never moved anyone — frozen NPCs under a healthy holder.
-     *  Every range gate calls this (or inSimProcessingRange below); never paste a third copy. */
+     *  Every range gate calls this (or inSimProcessingRange below); never paste a third copy.
+     *
+     *  OT3-288: exact for any result up to `actors processing range` (the anchors are looked up
+     *  in the cells around the actor, MWWorld::SimAnchorGrid); beyond that range the value is
+     *  only guaranteed to be beyond it too. Every caller compares against that range. */
     float nearestSimDistanceSqr(const osg::Vec3f& actorPos);
 
     /** Should this actor be processed at all? True inside `actors processing range` of the
@@ -36,6 +40,14 @@ namespace MWMechanics
      *  distance across a door is meaningless (the room may be a mile away in world units), so
      *  a range check would cull exactly the NPCs the server asked to simulate. */
     bool inSimProcessingRange(const MWWorld::Ptr& actor);
+
+    /** SIM PEER ONLY (OPENMW_MP_SYSTEM, with anchors set), OT3-288: should this object's local
+     *  scripts (mwscript and Lua onUpdate) skip this frame? True when it is outside
+     *  inSimProcessingRange: its cell is loaded only as the ring around a player (or held idle)
+     *  and nobody is within the processing range. Never for the peer's own player, an avatar or
+     *  a puppet. Always false on clients and in single player, which run every active cell's
+     *  scripts as vanilla does, and on the peer when OPENMW_MP_SCRIPT_RANGE_GATE=0. */
+    bool skipSimScripts(const MWWorld::Ptr& ptr);
 
     /** The player, or on the sim peer a PLAYER'S BODY (an avatar): every rule gated on
      *  "attacker == getPlayer()" -- the sneak-attack critical, weapon skill use, OnPCHitMe --

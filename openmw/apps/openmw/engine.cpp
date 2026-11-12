@@ -90,6 +90,7 @@
 #include "mwworld/actionteleport.hpp"
 #include "mwworld/globals.hpp"
 #ifdef __EMSCRIPTEN__
+#include "mwmechanics/actorutil.hpp"
 #include "mwmechanics/drawstate.hpp"
 #include "mwworld/inventorystore.hpp"
 #include "mwworld/player.hpp"
@@ -228,6 +229,11 @@ void OMW::Engine::executeLocalScripts()
         // OT3-95: script classes (mwmp/puppets.hpp) -- a world script runs on the peer only,
         // a client one on the client only.
         if (!MWMP::scriptRunsHere(script.first.getRefIdString()))
+            continue;
+        // OT3-288, sim peer only: a ref in a cell loaded only as the ring around a player (or
+        // held idle), outside every player's processing range, does not run its script this
+        // frame -- the same range that already freezes the actors there. False everywhere else.
+        if (MWMechanics::skipSimScripts(script.second))
             continue;
         MWScript::InterpreterContext interpreterContext(&script.second.getRefData().getLocals(), script.second);
         // OT3-283: a local script run starts with no causer; an avatar's blow (OnPCHitMe set

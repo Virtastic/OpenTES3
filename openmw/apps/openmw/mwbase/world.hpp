@@ -99,6 +99,7 @@ namespace MWWorld
     class Cell;
     class DateTimeManager;
     class Weather;
+    class SimAnchorGrid;
 
     typedef std::vector<std::pair<MWWorld::Ptr, MWMechanics::Movement>> PtrMovementList;
 }
@@ -582,6 +583,9 @@ namespace MWBase
         /// Empty for a normal client, where the player is the only anchor. Mechanics uses it so
         /// actors near ANY anchor keep processing, instead of only those near the player.
         virtual std::vector<osg::Vec3f> getSimAnchorPositions() const = 0;
+        /// The same positions bucketed by cell (OT3-288): per-actor range checks read this
+        /// instead of copying and looping over every anchor.
+        virtual const MWWorld::SimAnchorGrid& getSimAnchorGrid() const = 0;
         /// True when this cell is an interior held for the server; its actors must keep
         /// processing regardless of how far the local player is.
         virtual bool isAnchoredInterior(const MWWorld::CellStore* cell) const = 0;
@@ -603,8 +607,10 @@ namespace MWBase
         /// Exteriors anchor by WORLD POSITION (a player's live pose, so coverage follows
         /// players exactly instead of snapping to cell centres); interiors by cell id — an
         /// interior has no coordinate, so the two lists cannot be merged.
+        /// `idle` (OT3-288): exterior positions held only by the server's idle hold; each keeps
+        /// its own cell loaded and nothing else (no 3x3, no navmesh grid, no processing range).
         virtual void setSimAnchors(const std::vector<osg::Vec3f>& anchors,
-            const std::vector<ESM::RefId>& interiors) = 0;
+            const std::vector<ESM::RefId>& interiors, const std::vector<osg::Vec3f>& idle) = 0;
 
         /// Preload VFX associated with this effect list
         virtual void preloadEffects(const ESM::EffectList* effectList) = 0;

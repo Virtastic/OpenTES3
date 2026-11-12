@@ -32,6 +32,8 @@ export interface SimPeerSettings {
   restartBackoffMs: number;
   /** E1 measurement: OPENMW_OSG_STATS_FILE for the peer; empty/absent = off. */
   osgStatsFile?: string;
+  /** OT3-288: OPENMW_MP_SCRIPT_RANGE_GATE for the peer; absent = on. */
+  scriptRangeGate?: boolean;
 }
 
 // Injected so tests can drive the supervisor without launching a real engine.
@@ -292,6 +294,9 @@ export class SimPeerSupervisor {
       // does the peer cache" estimate into a number, with zero engine change. Off by default:
       // the file grows for the peer's whole life.
       ...(s.osgStatsFile ? { OPENMW_OSG_STATS_FILE: s.osgStatsFile } : {}),
+      // OT3-288: '0' = every loaded cell's local scripts run (no processing-range gate);
+      // anything else = the gate (actorutil skipSimScripts). Always set, so the peer never guesses.
+      OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
     };
     let child: ChildProcess;
     try {

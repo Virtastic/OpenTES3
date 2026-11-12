@@ -2764,6 +2764,11 @@ namespace MWWorld
         return mWorldScene->getSimAnchorPositions();
     }
 
+    const MWWorld::SimAnchorGrid& World::getSimAnchorGrid() const
+    {
+        return mWorldScene->getSimAnchorGrid();
+    }
+
     void World::adjustActorPosition(const MWWorld::Ptr& actor, const osg::Vec3f& offset)
     {
         MWPhysics::Actor* physicActor = mPhysics->getActor(actor);
@@ -2792,10 +2797,10 @@ namespace MWWorld
                 object->getTransform(), nullptr);
     }
 
-    void World::setSimAnchors(
-        const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors)
+    void World::setSimAnchors(const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors,
+        const std::vector<osg::Vec3f>& idle)
     {
-        mWorldScene->setSimAnchors(anchors, interiors);
+        mWorldScene->setSimAnchors(anchors, interiors, idle);
     }
 
     ESM::RefId World::findExteriorPosition(std::string_view nameId, ESM::Position& pos)

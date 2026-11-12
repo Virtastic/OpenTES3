@@ -1175,8 +1175,11 @@ namespace MWMP
         // grid coordinate, so it cannot ride in the anchor list — and without it a peer could
         // only ever simulate the one room its own avatar stood in, which left every indoor
         // player unsimulated (Morrowind's opening is entirely indoors).
+        // An anchor with `idle = true` (OT3-288) is a cell the server holds after its last player
+        // left: the engine keeps that one cell loaded and nothing around it (Scene::setSimAnchors).
         api["setSimAnchors"] = [](const sol::table& anchors, const sol::optional<sol::table>& interiors) {
             std::vector<osg::Vec3f> out;
+            std::vector<osg::Vec3f> idle;
             out.reserve(anchors.size());
             for (std::size_t i = 1; i <= anchors.size(); ++i)
             {
@@ -1186,8 +1189,9 @@ namespace MWMP
                 const sol::optional<float> x = (*a)["x"];
                 const sol::optional<float> y = (*a)["y"];
                 const sol::optional<float> z = (*a)["z"];
+                const sol::optional<bool> isIdle = (*a)["idle"];
                 if (x && y)
-                    out.emplace_back(*x, *y, z.value_or(0.f));
+                    (isIdle.value_or(false) ? idle : out).emplace_back(*x, *y, z.value_or(0.f));
             }
             std::vector<ESM::RefId> rooms;
             if (interiors)
@@ -1200,7 +1204,7 @@ namespace MWMP
                         rooms.push_back(ESM::RefId::stringRefId(*name));
                 }
             }
-            MWBase::Environment::get().getWorld()->setSimAnchors(out, rooms);
+            MWBase::Environment::get().getWorld()->setSimAnchors(out, rooms, idle);
         };
 
         // THE PAGE BRIDGE (PROTOCOL.md client contract). Three calls, all production:

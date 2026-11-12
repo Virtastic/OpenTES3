@@ -13,6 +13,8 @@
 // interiors riding separately by NAME (an interior has no coordinate).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 import { parseExterior, isChargenCell } from '../src/core/movement';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -310,4 +312,118 @@ test('on the wire: walking out of an anchored interior never tells the player it
   await new Promise((r) => setTimeout(r, 300));
   const lost = c.inbox.events.filter((e) => e.name === 'ActorAuthorityInfo' && (e.value as Info).holderId === undefined);
   assert.equal(lost.length, 0, `told the holder was lost for: ${lost.map((e) => (e.value as Info).cellKey)}`);
+});
+
+// OT3-288, on the wire: an emptied exterior is a FULL anchor for anchorRingIdleSec, then flagged
+// `idle` (the peer keeps that one cell, no ring) until anchorIdleSec drops it. The cell is still
+// claimed. A player coming back makes it live again at once. anchorRingIdleSec = 0 here: idle
+// the first pass after the street empties.
+test('on the wire: an emptied street goes idle after anchorRingIdleSec and live again on return', async (t) => {
+  const PEER_PASS = 'peer-secret-8';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 },
+      simPeer: { anchorIdleSec: 60, anchorRingIdleSec: 0 } } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Shopper');
+  await c.waitEvent('PlayerList');
+  type Anchors = { anchors: { x: number; y: number; idle?: boolean }[]; interiors: string[] };
+  const nextPass = async (pred: (a: Anchors) => boolean, what: string) =>
+    (await peer.waitEvent('SimAnchors', (v) => pred(v as Anchors), 12_000).catch(() => assert.fail(what))).value as Anchors;
+  c.sendCellChange('-3,-2', -20000, -12000, 0);
+  let a = await nextPass((v) => v.anchors.length === 1 && v.anchors[0]!.idle === undefined, 'the street never anchored live');
+
+  const shop = 'balmora, ravirr: trader';
+  c.sendCellChange(shop, 1, 1, 0);
+  a = await nextPass((v) => v.anchors.length === 1 && v.anchors[0]!.idle === true, 'the emptied street never went idle');
+  assert.equal(Math.round(a.anchors[0]!.x), -20000, 'idle at the last pose');
+  assert.deepEqual(a.interiors, [shop]);
+
+  c.sendCellChange('-3,-2', -19000, -12500, 0);
+  a = await nextPass((v) => v.anchors.length === 1 && v.anchors[0]!.idle === undefined, 'the street stayed idle with a player back in it');
+  assert.equal(Math.round(a.anchors[0]!.x), -19000, 'live again at the player');
+});
+
+test('anchorRingIdleSec defaults to 120: an idle hold keeps a full anchor through a shop visit', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  assert.equal(server.config.simPeer.anchorRingIdleSec, 120);
+  assert.equal(server.config.simPeer.anchorIdleSec, 300);
+  assert.equal(server.config.simPeer.scriptRangeGate, true, 'the script range gate is on by default');
+});
+
+// OT3-288: the server holds exactly what the peer has loaded. When an anchor goes idle the peer
+// keeps only its own cell, so its ring cells are released (revoked) at that moment -- except
+// those another live player's 3x3 covers -- and on return they are claimed again and their
+// record is sent to the peer again (it resolved nothing while they were unloaded).
+test('on the wire: an idle anchor releases its ring (not its cell, not a live ring), and re-claims it with its record on return', async (t) => {
+  const PEER_PASS = 'peer-secret-9';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 },
+      simPeer: { anchorIdleSec: 60, anchorRingIdleSec: 0 } } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const join = async (name: string, cell: string, x: number, y: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(cell, x, y, 0);
+    return c;
+  };
+  const cellOf = (v: unknown) => (v as { cellKey: string }).cellKey;
+  const mover = await join('Mover', '0,0', 100, 100);
+  await join('Stayer', '2,0', 16500, 100); // its 3x3 covers 1,-1 / 1,0 / 1,1
+  await peer.waitEvent('ActorAuthorityGrant', (v) => cellOf(v) === '-1,-1', 12_000)
+    .catch(() => assert.fail('the mover\'s ring was never held'));
+  await new Promise((r) => setTimeout(r, 2_500));
+
+  mover.sendCellChange('balmora, ravirr: trader', 1, 1, 0);
+  const until = Date.now() + 12_000;
+  while (Date.now() < until && server.world.peerHolds?.('-1,-1')) await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 2_500)); // one more pass
+  const peerId = server.world.holderOf('0,0');
+  assert.notEqual(peerId, undefined, 'the idle cell itself is still claimed');
+  for (const ck of ['-1,-1', '-1,0', '-1,1', '0,-1', '0,1']) {
+    assert.equal(server.world.peerHolds?.(ck), false, `ring cell ${ck} still in the hold`);
+    assert.notEqual(server.world.holderOf(ck), peerId, `ring cell ${ck} still claimed by the peer`);
+  }
+  for (const ck of ['0,0', '1,-1', '1,0', '1,1']) {
+    assert.equal(server.world.peerHolds?.(ck), true, `${ck} released: the idle cell and a live ring stay held`);
+    assert.equal(server.world.holderOf(ck), peerId, `${ck} no longer claimed by the peer`);
+  }
+
+  peer.inbox.events.length = 0;
+  mover.sendCellChange('0,0', 200, 200, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => cellOf(v) === '-1,-1', 12_000)
+    .catch(() => assert.fail('the ring was not claimed again on return'));
+  await peer.waitEvent('WorldCellState', (v) => cellOf(v) === '-1,-1', 12_000)
+    .catch(() => assert.fail('the re-claimed ring cell\'s record was not sent to the peer again'));
+});
+
+test('[simPeer].scriptRangeGate = false parses and goes to the supervisor as the peer env', async (t) => {
+  const envs: NodeJS.ProcessEnv[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { simPeer: { scriptRangeGate: false, binary: '/fake/openmw' } },
+    simPeerSpawner: (_k, env) => {
+      envs.push(env);
+      // A child that never says anything and exits when told to.
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(), stderr: new EventEmitter(), pid: 1,
+        kill: () => { queueMicrotask(() => child.emit('exit', 0, 'SIGTERM')); return true; },
+      });
+      return child as unknown as ChildProcess;
+    } });
+  t.after(() => server.close());
+  assert.equal(server.config.simPeer.scriptRangeGate, false);
+  server.config.simPeer.enabled = true; // the next pass starts the default region's peer
+  const until = Date.now() + 8_000;
+  while (Date.now() < until && envs.length === 0) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(envs[0]?.OPENMW_MP_SCRIPT_RANGE_GATE, '0', 'the config switch reaches the spawned peer');
 });

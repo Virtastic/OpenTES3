@@ -6,6 +6,7 @@
 #include <osg/ref_ptr>
 
 #include "positioncellgrid.hpp"
+#include "simanchorgrid.hpp"
 #include "simanchorqueue.hpp"
 #include "ptr.hpp"
 
@@ -133,7 +134,7 @@ namespace MWWorld
         // Empty of anchors — every normal client — this is exactly vanilla behaviour.
         //
         // TWO REPRESENTATIONS, ONE SOURCE. The server sends WORLD POSITIONS (each player's
-        // live pose). mSimAnchorPositions keeps them raw for the mechanics range checks —
+        // live pose). mSimAnchorGrid keeps them raw for the mechanics range checks —
         // 7168 units around each player, exactly what a single-player client gets. The grid
         // coordinates derived from them drive cell LOADING (mSimAnchors), and only a change
         // in the DERIVED set re-runs the grid: positions move every tick, and rebuilding the
@@ -141,8 +142,18 @@ namespace MWWorld
         // The old cell-centre form covered the anchored cell but reached only ~3072 units
         // into any neighbour (centre-to-corner is 5793 against a 7168 range), leaving a ring
         // of loaded-but-frozen cells — the same bug class the anchors exist to fix.
-        std::vector<osg::Vec3f> mSimAnchorPositions;
+        // OT3-288: the positions live in a cell-bucketed grid, so a range gate looks at the
+        // anchors near an actor instead of looping over every anchor for every actor.
+        SimAnchorGrid mSimAnchorGrid;
         std::vector<osg::Vec2i> mSimAnchors;
+
+        // IDLE anchors (OT3-288): exterior cells the server still holds after their last player
+        // left (anchorIdleSec), sent flagged `idle`. Each keeps ONLY its own cell loaded: no 3x3
+        // around it, no navmesh grid of its own, and no processing range (its position is not in
+        // mSimAnchorGrid), so a held street costs one loaded cell and no per-frame work. The hold
+        // still does its job -- a player stepping back out finds that cell loaded, its actors
+        // where they were -- and becomes a full live anchor again the moment they do.
+        std::vector<osg::Vec2i> mSimIdleCells;
 
         // Interiors held for the server, by cell name. An interior has NO grid coordinate, so
         // it cannot be expressed in mSimAnchors — which is why a peer used to be able to
@@ -193,8 +204,10 @@ namespace MWWorld
         /// Server-driven (the sim peer's world server sends the list); empty for a real
         /// client. Exteriors are WORLD POSITIONS (players' live poses); `interiors` are held
         /// by name — an interior has no grid coordinate to anchor on.
-        void setSimAnchors(
-            const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors = {});
+        /// `idle` (OT3-288) are exterior positions held only for the idle hold: their own cell
+        /// stays loaded, nothing around it, and they do not count for the processing range.
+        void setSimAnchors(const std::vector<osg::Vec3f>& anchors, const std::vector<ESM::RefId>& interiors = {},
+            const std::vector<osg::Vec3f>& idle = {});
 
         /// True when `cell` is an interior this process is holding for the server. Actors there
         /// must keep processing however far the local player is, because "distance" is
@@ -206,6 +219,9 @@ namespace MWWorld
 
         /// World-space positions of the simulation anchors, for range checks in mechanics.
         std::vector<osg::Vec3f> getSimAnchorPositions() const;
+
+        /// The same positions bucketed by cell, for per-actor range checks (OT3-288).
+        const SimAnchorGrid& getSimAnchorGrid() const { return mSimAnchorGrid; }
 
         Scene(MWWorld::World& world, MWRender::RenderingManager& rendering, MWPhysics::PhysicsSystem* physics,
             DetourNavigator::Navigator& navigator);

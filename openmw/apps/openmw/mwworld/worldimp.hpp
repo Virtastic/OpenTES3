@@ -192,11 +192,12 @@ namespace MWWorld
         Scene& getWorldScene() { return *mWorldScene; }
 
         std::vector<osg::Vec3f> getSimAnchorPositions() const override;
+        const MWWorld::SimAnchorGrid& getSimAnchorGrid() const override;
         void adjustActorPosition(const MWWorld::Ptr& actor, const osg::Vec3f& offset) override;
         void phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask) override;
 
         void setSimAnchors(const std::vector<osg::Vec3f>& anchors,
-            const std::vector<ESM::RefId>& interiors) override;
+            const std::vector<ESM::RefId>& interiors, const std::vector<osg::Vec3f>& idle) override;
         bool isAnchoredInterior(const MWWorld::CellStore* cell) const override;
         bool isWithinActiveGrids(int x, int y) const override;
 

@@ -1547,7 +1547,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   isPeerImpl = (p) => p.system === true && allPeersImpl().includes(p);
   // Anchors held past occupancy (idle-decay): cellKey -> last known position + expiry.
   // Walking a cell border must not flap the peer's grid; dropping an anchor is cheap.
-  const heldAnchors = new Map<string, { x: number; y: number; z: number; until: number }>();
+  // `seen`: the last pass a settled player stood in it (OT3-288: idle after anchorRingIdleSec).
+  const heldAnchors = new Map<string, { x: number; y: number; z: number; until: number; seen: number }>();
   // The exterior cells AROUND each player, held for their NPCs (cellKey -> expiry). Both
   // engines load and run the 3x3 around a player; holding only the middle cell left each
   // engine running its own AI for the eight around it, so NPCs across a cell border stood in
@@ -1556,6 +1557,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // client puppets them (actors.lua attaches on the first ActorMoveBatch for an actor).
   const heldRing = new Map<string, number>();
   world.peerHolds = (cellKey) => heldAnchors.has(cellKey) || heldRing.has(cellKey);
+  // OT3-288: ring cells released because their anchor went idle (the peer unloaded them). Their
+  // record must be sent again when they are claimed again: what the peer was sent while they
+  // were unloaded resolved no refs. Entries go once that resend is out.
+  const releasedRing = new Set<string>();
   // OT3-263: per-character world facts -> phase keys -> the peer's active overlays. Unset
   // facts everywhere = both hooks answer undefined and every body is today's.
   const phases = new PhaseIndex({
@@ -1602,11 +1607,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     warnedUnsimulated: string;          // throttle for simpeer.cells_unsimulated
     sender: AnchorSender;               // which SimAnchors messages are worth sending (OT3-135)
     senderPeer?: number;
+    reclaim: Map<string, boolean>;      // OT3-288: released ring cells claimed again: record sent yet
   }>();
   const rtOf = (region: string) => {
     let r = regionRt.get(region);
     if (!r) {
-      r = { claimed: new Set(), ring: new Map(), lastAnchorCells: '', warnedUnsimulated: '', sender: new AnchorSender() };
+      r = { claimed: new Set(), ring: new Map(), lastAnchorCells: '', warnedUnsimulated: '', sender: new AnchorSender(), reclaim: new Map() };
       regionRt.set(region, r);
     }
     return r;
@@ -1652,6 +1658,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (roster.humanCount === 0) {
       heldAnchors.clear();
       heldRing.clear();
+      releasedRing.clear();
     }
 
     // CHARGEN CELLS ARE NEVER SIMULATED BY THE PEER, and this is not an optimisation.
@@ -1690,6 +1697,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         y: p.pose?.y ?? prev?.y ?? 0,
         z: p.pose?.z ?? prev?.z ?? 0,
         until: now + idleMs,
+        seen: now,
       });
     }
     // An EXTERIOR outlives its last human by anchorIdleSec (a door hop, a reconnect). An
@@ -1733,6 +1741,35 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (until <= now || heldAnchors.has(ck) || chargenNear(ck)) heldRing.delete(ck);
     }
 
+    // IDLE ANCHORS (OT3-288). An emptied exterior stays a full anchor for anchorRingIdleSec (a
+    // door hop, a shop visit), then goes to the peer flagged `idle`: the peer keeps that ONE cell
+    // and unloads the 3x3 around it. The server must hold exactly what the peer has loaded, so
+    // its ring cells leave heldRing at that moment -- authority, peerHolds and the ring-record
+    // bookkeeping then follow as at the end of the hold -- unless a live anchor's 3x3 still
+    // covers them. The idle cell itself stays held and claimed.
+    const ringIdleMs = Math.max(0, config.simPeer.anchorRingIdleSec) * 1000;
+    const idleAnchors = new Set<string>();
+    for (const [ck, a] of heldAnchors) {
+      if (parseExterior(ck) && !occupied.has(ck) && now - a.seen >= ringIdleMs) idleAnchors.add(ck);
+    }
+    if (idleAnchors.size > 0) {
+      const liveRing = new Set<string>();
+      for (const ck of heldAnchors.keys()) {
+        const e = parseExterior(ck);
+        if (!e || idleAnchors.has(ck)) continue;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) liveRing.add(`${e.x + dx},${e.y + dy}`);
+      }
+      for (const ck of idleAnchors) {
+        const e = parseExterior(ck)!;
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const n = `${e.x + dx},${e.y + dy}`;
+            if (heldRing.has(n) && !liveRing.has(n)) { heldRing.delete(n); releasedRing.add(n); }
+          }
+        }
+      }
+    }
+
     // EVERY held cell is covered, interior or exterior, by ONE peer. Exteriors anchor by
     // position; interiors anchor by NAME, because an interior has no coordinate. Both are
     // held without the peer standing in them, so players spread across the map are all
@@ -1770,9 +1807,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       anchorPlayers.push({ cellKey: ck, x: p.pose.x, y: p.pose.y, z: p.pose.z });
       anchoredByPlayer.add(ck);
     }
+    // Idle anchors go flagged (see idleAnchors above): the peer keeps that ONE cell loaded -- so
+    // a player stepping back out finds it, its actors where they were -- and drops the 3x3
+    // around it, its navmesh and its processing range. Not dropped outright: that would bring
+    // back the cold reload the hold exists to prevent.
     for (const ck of [...heldAnchors.keys()].sort()) {
       const a = heldAnchors.get(ck)!;
-      if (parseExterior(ck) && !anchoredByPlayer.has(ck)) anchorPlayers.push({ cellKey: ck, x: a.x, y: a.y, z: a.z });
+      if (!parseExterior(ck) || anchoredByPlayer.has(ck)) continue;
+      const idle = idleAnchors.has(ck);
+      anchorPlayers.push({ cellKey: ck, x: a.x, y: a.y, z: a.z, ...(idle ? { idle: true } : {}) });
     }
     // The split: each region's peer gets its own SimAnchors (a player near a border anchors both
     // sides), and claims only the cells it owns.
@@ -1850,7 +1893,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         world.authorityLeave(peerPlayer.id, gone, true);
         rt.claimed.delete(gone);
       }
+      // OT3-288: a ring cell released when its anchor went idle and now claimed again gets its
+      // record on the pass AFTER the claim (same reason as the ring below: SimAnchors only
+      // requests the load). Dropped from the bookkeeping if it is released again first.
+      for (const ck of [...rt.reclaim.keys()]) if (!own.has(ck)) rt.reclaim.delete(ck);
+      for (const [ck, sent] of [...rt.reclaim]) {
+        if (!sent) { world.sendCellState(peerPlayer, ck); rt.reclaim.delete(ck); releasedRing.delete(ck); }
+      }
       for (const ck of part.claim) {
+        if (!rt.claimed.has(ck) && releasedRing.has(ck)) rt.reclaim.set(ck, false);
         // Re-assert even a CLAIMED cell whose holder is no longer the peer: the peer's own
         // avatar cell change (handleCellChange) releases the cell it walked out of, and the
         // claimed-diff alone would never re-enter it. authorityEnter is idempotent.

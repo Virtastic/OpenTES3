@@ -29,7 +29,10 @@ export const DEFAULT_REGION = 'world';
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
 export interface RegionDef { id: string; rects: Rect[] }
 export type Pos = { x: number; y: number; z: number };
-export type AnchorPlayer = Pos & { cellKey: string };
+/** An anchor on the wire. `idle` (OT3-288): held only by the idle hold, nobody in it; the peer
+ *  keeps that one cell loaded and nothing around it. Absent = a live anchor. */
+export type Anchor = Pos & { idle?: true };
+export type AnchorPlayer = Anchor & { cellKey: string };
 
 const REGION_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -131,8 +134,8 @@ export function parseRegionDefs(raw: unknown): RegionDef[] {
 }
 
 export interface RegionAnchors {
-  /** Player positions this peer must tick around. */
-  anchors: Pos[];
+  /** Player positions this peer must tick around (and idle-held cells, flagged). */
+  anchors: Anchor[];
   /** Interiors this peer holds, by name. */
   interiors: string[];
   /** Held cells (exteriors + ring + interiors) whose authority belongs to this peer. */
@@ -159,6 +162,11 @@ export function partitionAnchors(
   }
   for (const p of players) {
     if (!parseExterior(p.cellKey)) continue;
+    // An idle anchor holds only its own cell, so only that cell's region hears of it.
+    if (p.idle) {
+      out.get(map.regionOf(p.cellKey))!.anchors.push({ x: p.x, y: p.y, z: p.z, idle: true });
+      continue;
+    }
     for (const r of map.regionsTouching(p.cellKey)) out.get(r)!.anchors.push({ x: p.x, y: p.y, z: p.z });
   }
   for (const v of out.values()) {
@@ -182,12 +190,12 @@ export const ANCHOR_HEARTBEAT_MS = 6_000;
  * the peer replaces its anchor set wholesale (Scene::setSimAnchors).
  */
 export class AnchorSender {
-  private last?: { anchors: Pos[]; interiors: string; at: number };
+  private last?: { anchors: Anchor[]; interiors: string; at: number };
 
   /** Forget what was sent (a new peer process starts from nothing). */
   reset(): void { this.last = undefined; }
 
-  shouldSend(next: { anchors: Pos[]; interiors: string[] }, now: number, force = false): boolean {
+  shouldSend(next: { anchors: Anchor[]; interiors: string[] }, now: number, force = false): boolean {
     const interiors = next.interiors.join('\n');
     const prev = this.last;
     let send = force || prev === undefined || prev.interiors !== interiors
@@ -197,7 +205,8 @@ export class AnchorSender {
       // move is harmless, it just sends.
       for (let i = 0; i < next.anchors.length; i++) {
         const a = prev.anchors[i]!, b = next.anchors[i]!;
-        if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > ANCHOR_DRIFT_UNITS) { send = true; break; }
+        // An anchor going idle (or live again) changes what the peer loads: always a send.
+        if (a.idle !== b.idle || Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > ANCHOR_DRIFT_UNITS) { send = true; break; }
       }
     }
     if (send) this.last = { anchors: next.anchors.map((a) => ({ ...a })), interiors, at: now };

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <string_view>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -12,6 +13,7 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
+#include "../mwworld/simanchorgrid.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include <components/settings/values.hpp>
@@ -60,16 +62,20 @@ namespace MWMechanics
     float nearestSimDistanceSqr(const osg::Vec3f& actorPos)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        float best = (world->getPlayerPtr().getRefData().getPosition().asVec3() - actorPos).length2();
-        for (const osg::Vec3f& anchor : world->getSimAnchorPositions())
-        {
-            // Horizontal plane only: an actor up a tower or down a cave must not read as out
-            // of range on height alone.
-            const float dx = anchor.x() - actorPos.x();
-            const float dy = anchor.y() - actorPos.y();
-            best = std::min(best, dx * dx + dy * dy);
-        }
-        return best;
+        const float best = (world->getPlayerPtr().getRefData().getPosition().asVec3() - actorPos).length2();
+        // Horizontal plane only: an actor up a tower or down a cave must not read as out of
+        // range on height alone.
+        const MWWorld::SimAnchorGrid& anchors = world->getSimAnchorGrid();
+        if (anchors.empty())
+            return best;
+        // OT3-288: only the anchors in the 3x3 cells around the actor, which is exact for any
+        // value up to a cell (see SimAnchorGrid). Every caller compares against the actors
+        // processing range, so while that fits in a cell the answer they act on is unchanged; a
+        // larger range takes the full loop.
+        const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+        if (range <= MWWorld::SimAnchorGrid::sCellSize)
+            return std::min(best, anchors.nearestNearbySqr(actorPos));
+        return std::min(best, anchors.nearestAllSqr(actorPos));
     }
 
     bool isPlayerOrAvatar(const MWWorld::Ptr& actor)
@@ -133,6 +139,28 @@ namespace MWMechanics
             return true;
         const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
         return nearestSimDistanceSqr(actor.getRefData().getPosition().asVec3()) <= range * range;
+    }
+
+    bool skipSimScripts(const MWWorld::Ptr& ptr)
+    {
+        static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;
+        // Switchable without a rebuild: the server sets "0" from [simPeer].scriptRangeGate=false.
+        static const bool gateOn = [] {
+            const char* v = std::getenv("OPENMW_MP_SCRIPT_RANGE_GATE");
+            return v == nullptr || std::string_view(v) != "0";
+        }();
+        if (!simPeer || !gateOn || ptr.isEmpty() || ptr.getCell() == nullptr)
+            return false;
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        // No anchors yet (a peer still booting): vanilla, everything around the dummy runs.
+        if (world->getSimAnchorGrid().empty())
+            return false;
+        if (ptr == world->getPlayerPtr())
+            return false;
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        if (MWMP::isAvatar(ref) || MWMP::isPuppet(ref))
+            return false;
+        return !inSimProcessingRange(ptr);
     }
 
     void applyLevelup(const MWWorld::Ptr& actor, const std::vector<ESM::Attribute::AttributeID>& attributes)

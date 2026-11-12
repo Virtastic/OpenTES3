@@ -31,6 +31,8 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmechanics/actorutil.hpp"
+
 #include "../mwrender/bonegroup.hpp"
 #include "../mwrender/postprocessor.hpp"
 
@@ -304,7 +306,14 @@ namespace MWLua
 
             float frameDuration = MWBase::Environment::get().getFrameDuration();
             for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
-                asLocal(ptr)->update(isPaused ? 0 : frameDuration);
+            {
+                LocalScripts* local = asLocal(ptr);
+                // OT3-288, sim peer only: no onUpdate for an object outside every player's
+                // processing range (timers and events still run). False everywhere else.
+                if (MWMechanics::skipSimScripts(local->getPtrOrEmpty()))
+                    continue;
+                local->update(isPaused ? 0 : frameDuration);
+            }
             mGlobalScripts.update(isPaused ? 0 : frameDuration);
 
             mScriptTracker.unloadInactiveScripts(lua);

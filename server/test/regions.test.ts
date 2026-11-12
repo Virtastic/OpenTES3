@@ -191,3 +191,26 @@ test('on the wire: a peer serves its own region only; the other region is unsimu
   assert.equal(e2.inbox.events.filter((x) => x.name === 'SimReady').length, eastBefore, 'the east region was not announced to');
   void w; void e;
 });
+
+// OT3-288: an idle anchor holds only its own cell, so it goes to that cell's region alone, keeps
+// its flag on the wire, and a live player at a border still anchors both sides.
+test('an idle anchor goes only to its own cell\'s region, flagged; a live one at the border to both', () => {
+  const m = new RegionMap(TWO);
+  const parts = partitionAnchors(m, [
+    { cellKey: '0,5', x: 10, y: 40970, z: 0, idle: true }, // east, on the border
+    { cellKey: '0,7', x: 20, y: 57350, z: 0 },             // east, on the border, live
+  ], ['0,5', '0,7']);
+  assert.deepEqual(parts.get('east')!.anchors, [{ x: 10, y: 40970, z: 0, idle: true }, { x: 20, y: 57350, z: 0 }]);
+  assert.deepEqual(parts.get('west')!.anchors, [{ x: 20, y: 57350, z: 0 }], 'the idle anchor loads no ring across the border');
+});
+
+test('AnchorSender: an anchor going idle (or live again) is sent at once, without drift or heartbeat', () => {
+  const s = new AnchorSender();
+  const live = { anchors: [{ x: 0, y: 0, z: 0 }], interiors: [] };
+  const idle = { anchors: [{ x: 0, y: 0, z: 0, idle: true as const }], interiors: [] };
+  assert.equal(s.shouldSend(live, 0), true);
+  assert.equal(s.shouldSend(live, 1000), false);
+  assert.equal(s.shouldSend(idle, 2000), true, 'going idle changes what the peer loads');
+  assert.equal(s.shouldSend(idle, 3000), false);
+  assert.equal(s.shouldSend(live, 4000), true, 'live again');
+});

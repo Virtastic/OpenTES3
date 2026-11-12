@@ -47,6 +47,13 @@ export interface Config {
      *  border does not flap the peer's grid. Dropping an anchor is cheap — the engine unloads
      *  cells no anchor covers — so this is purely hysteresis. */
     anchorIdleSec: number;
+    /** OT3-288: after this many seconds with nobody in it, a held exterior anchor goes to the
+     *  peer flagged `idle`: the peer keeps that one cell loaded and drops the 3x3 around it and
+     *  its processing range. Before that it is a full anchor (a door hop, a shop visit). */
+    anchorRingIdleSec: number;
+    /** OT3-288: skip local scripts (mwscript, Lua onUpdate) on objects outside every player's
+     *  processing range on the peer. false = they all run, as before. */
+    scriptRangeGate: boolean;
     /** OT3-77: hand-cut region peers, `[[simPeer.regions]]` (id, rects = [[x0,y0,x1,y1],...]). Absent = one region, 'world'. */
     regions?: RegionDef[];
     /** With 2+ regions, keep one started-and-idle peer to promote on demand (default true). */
@@ -570,6 +577,8 @@ function validate(t: Tree): Config {
       startCell: reqStr(t, 'simPeer', 'startCell'),
       maxPeers: reqNum(t, 'simPeer', 'maxPeers'),
       anchorIdleSec: optNum(t, 'simPeer', 'anchorIdleSec', 300),
+      anchorRingIdleSec: optNum(t, 'simPeer', 'anchorRingIdleSec', 120),
+      scriptRangeGate: optBool(t, 'simPeer', 'scriptRangeGate', true),
       regions: (() => { try { return parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']); } catch (e) { return fail('[[simPeer.regions]]', String((e as Error).message)); } })(),
       warmSpare: optBool(t, 'simPeer', 'warmSpare', true),
       osgStatsFile: optStr(t, 'simPeer', 'osgStatsFile', ''),
