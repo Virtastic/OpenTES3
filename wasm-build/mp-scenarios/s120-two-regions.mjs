@@ -24,7 +24,7 @@ async function killOne(ctx, c, victim, label) {
   const died = fight.done;
   ctx.log(`${label}: ${fight.swings} real swing(s)`);
   ctx.log(`${label}: "${victim}" ${died ? 'died' : 'NEVER died'} (holder=${await holderOf(c)}, hitFwd=${await c.eval('window.omw.state.hitFwd')})`);
-  return died;
+  return { died, swings: fight.swings };
 }
 
 export default async function run(ctx) {
@@ -87,8 +87,14 @@ export default async function run(ctx) {
   });
   assert.ok(va && vb, `need a living actor in each cell: A=${JSON.stringify(Object.keys(pa))} B=${JSON.stringify(Object.keys(pb))}`);
 
-  const [da, db] = await Promise.all([killOne(ctx, a, va, 'A in Seyda Neen'), killOne(ctx, b, vb, 'B two cells north')]);
-  assert.ok(da, `A's fight did not resolve: the peer is not simulating A's cell`);
-  assert.ok(db, `B's fight did not resolve: the peer is not simulating B's cell (the second anchor)`);
+  const [fa, fb] = await Promise.all([killOne(ctx, a, va, 'A in Seyda Neen'), killOne(ctx, b, vb, 'B two cells north')]);
+  // NOT ONE SWING IS NOT A STATUE (2026-11-12 run: A's mudcrab at the shore stayed 148-159 u off after
+  // every snap, A swung 0 times while the peer's mudcrab bit A's avatar to death -- the cell WAS
+  // simulated). Say that the swinger never got in reach instead of blaming the anchor.
+  for (const [f, who, v] of [[fa, 'A', va], [fb, 'B', vb]]) {
+    assert.ok(f.died || f.swings > 0, `${who} never got within reach of "${v}" (0 real swings): the approach failed, not the peer`);
+  }
+  assert.ok(fa.died, `A's fight did not resolve: the peer is not simulating A's cell`);
+  assert.ok(fb.died, `B's fight did not resolve: the peer is not simulating B's cell (the second anchor)`);
   ctx.log('ok: one peer simulated both occupied cells; both fights resolved');
 }
