@@ -79,7 +79,7 @@ const EFFECT_RULES: Record<string, Rule> = {
 
 // A VFS path as the engine reports one: relative, no parent hops, no drive or scheme, one of the
 // mesh / texture extensions the base items carry. '' is an icon the engine accepts (no icon).
-const PATH_CHARS = /^[A-Za-z0-9 _\-.'()\\/]+$/;
+const PATH_CHARS = /^[^\x00-\x1f\x7f:*?"<>|]+$/; // mod paths carry &, +, # and non-ASCII: refuse only what no VFS path has
 function okPath(v: string, exts: RegExp): boolean {
   if (v.length > MAX_PATH || !PATH_CHARS.test(v)) return false;
   if (v.startsWith('/') || v.startsWith('\\') || /(^|[\\/])\.\.([\\/]|$)/.test(v)) return false;
