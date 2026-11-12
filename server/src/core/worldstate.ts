@@ -3448,6 +3448,11 @@ export class WorldState {
       if (!legacyStory && nowH - d.atH < after) continue;
       delete deaths[key];
       delete doc.placed[key];
+      // OT3-278: and its loot row (the shared roll and every character's looted copy). Kept, it
+      // was sent on the next entry and applied to the RESPAWNED actor: it stood up with what its
+      // looter left (nothing, or a no-drop strip), and its next corpse was that row again.
+      // Without it the peer's onCorpse seeds the next death afresh.
+      delete doc.containers[key];
       this.cells.markDirty(cellKey);
     }
     return Object.keys(deaths);

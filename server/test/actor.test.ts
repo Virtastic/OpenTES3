@@ -690,6 +690,47 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
   await peer.closed;
 });
 
+// OT3-278: a respawned actor does not come back carrying its looted corpse: the death's expiry
+// takes the loot row (shared roll and every character's copy) with it.
+test('an expired death forgets its corpse loot row', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, time: { scale: 0 } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('PlayerCellChange');
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant')).value as { epoch: number }).epoch;
+  const RAT = { __refnum: { index: 43, contentFile: 0 } };
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: RAT, deathNo: 1, killedRecordId: 'rat', respawns: true });
+  await peer.waitEvent('WorldKillCount', (v) => (v as { refId?: string }).refId === 'rat');
+  peer.sendEvent('ContainerOpen', { ref: RAT, cellKey: '0,0', contents: [{ id: 'rat meat', n: 2 }] }); // onCorpse
+  await peer.waitEvent('ContainerState');
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Looter');
+  b.sendCellChange('0,0', 0, 0, 0);
+  await b.waitEvent('PlayerCellChange');
+  b.sendEvent('ContainerOpRequest', { ref: RAT, cellKey: '0,0', opId: 1, op: 'take', itemId: 'rat meat', n: 2 });
+  assert.equal(((await b.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok, true);
+  const enter = async () => {
+    b.sendCellChange('5,5', 0, 0, 0);
+    await b.waitEvent('PlayerCellChange');
+    b.inbox.events.length = 0;
+    b.sendCellChange('0,0', 0, 0, 0);
+    return (await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as
+      { deaths: string[]; containers: Record<string, { items: unknown[] }> };
+  };
+  server.api.world.advanceTime(1);
+  const dead = await enter();
+  assert.deepEqual(dead.containers['c:43:0']?.items, [], 'the looter sees the corpse they emptied');
+  server.api.world.advanceTime(80);
+  const back = await enter();
+  assert.deepEqual(back.deaths, []);
+  assert.equal(back.containers['c:43:0'], undefined, 'the respawned rat was sent its looted corpse row');
+});
+
 // OT3-269: the OT3-164 stopgap (a story actor's shared death respawning after 2 h) is gone: a
 // licensed fight forks into the killer's phase (phasefork.test.ts). A story actor's death that
 // still reaches the shared world is an ordinary content death, and a death the stopgap wrote
