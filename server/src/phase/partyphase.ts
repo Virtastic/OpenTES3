@@ -78,6 +78,9 @@ interface Follow { anchorId: number; anchorChar: string; lostAt?: number }
 export class PartyPhase {
   /** player id -> whom they follow. */
   private follows = new Map<number, Follow>();
+  /** party id -> its anchor's account at the last refresh (an ex-anchor who now follows shifts
+   *  with reason anchor_changed, not joined: their world changed because the anchor did). */
+  private lastAnchor = new Map<number, string>();
   constructor(private deps: PartyPhaseDeps) {}
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
@@ -112,13 +115,21 @@ export class PartyPhase {
       if (next) {
         if (cur && cur.anchorChar === next.anchorChar) { cur.anchorId = next.anchorId; cur.lostAt = next.lostAt; continue; }
         this.follows.set(p.id, next);
-        shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur ? 'anchor_changed' : 'joined' });
+        const party = this.deps.partyOf(p.accountKey);
+        const wasAnchor = party !== undefined && this.lastAnchor.get(party.id) === p.accountKey;
+        shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur || wasAnchor ? 'anchor_changed' : 'joined' });
       } else if (cur) {
         this.follows.delete(p.id);
         shifts.push({ player: p, from: cur.anchorChar, to: undefined, reason });
       }
     }
     for (const id of [...this.follows.keys()]) if (!seen.has(id)) this.follows.delete(id);
+    const anchors = new Map<number, string>();
+    for (const p of this.deps.players()) {
+      const party = p.system === true ? undefined : this.deps.partyOf(p.accountKey);
+      if (party && !anchors.has(party.id)) anchors.set(party.id, this.deps.anchorOf(party));
+    }
+    this.lastAnchor = anchors;
     return shifts;
   }
 

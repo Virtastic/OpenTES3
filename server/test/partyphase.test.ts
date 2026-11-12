@@ -68,7 +68,7 @@ test('resolver: a co-present member follows the anchor; the anchor is unaffected
   w.anchors.set(party.id, 'b');
   const s2 = w.pp.refresh();
   assert.deepEqual(s2.map((s) => [s.player.name, s.from, s.to, s.reason]).sort(),
-    [['a', undefined, b.charId, 'joined'], ['b', a.charId, undefined, 'you_anchor']]);
+    [['a', undefined, b.charId, 'anchor_changed'], ['b', a.charId, undefined, 'you_anchor']]); // a was the anchor: its world moved because the anchor did
   assert.equal(w.pp.worldOf(a, CELL), b.charId);
   assert.equal(w.pp.worldOf(b, CELL), b.charId);
   // b leaves: the party is gone, a is back in their own world at once (no grace).
