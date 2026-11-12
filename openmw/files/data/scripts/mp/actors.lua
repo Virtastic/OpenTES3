@@ -1017,6 +1017,12 @@ end
 -- target (any target, not only a player). Global context cannot read an actor's AI stack,
 -- so this is the only "is it fighting" the follow-teleport (global.lua) can ask.
 local inCombat = {}
+-- refKey -> the PLAYER id it fights (nil: nobody, or a non-player foe). For the mind-spell gate
+-- (combat.lua mindRefusal): a player's Calm or Frenzy must not take another player's fight.
+local combatFoe = {}
+function actors.combatFoeOf(obj)
+    return combatFoe[refKeyOf(obj)]
+end
 
 -- The dialogue lock lives in quests.lua; required lazily (both load inside global.lua).
 local function talkingTo(obj)
@@ -1031,9 +1037,10 @@ end
 function actors.noteCombat(obj, target)
     if not (obj and obj:isValid()) then return end
     inCombat[refKeyOf(obj)] = (target ~= nil) or nil
+    local foeId = target ~= nil and deps.playerIdOf and deps.playerIdOf(target) or nil
+    combatFoe[refKeyOf(obj)] = foeId
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
-    local foeId = deps.playerIdOf and deps.playerIdOf(target) or nil
     if not actors.isHolderOf(cellKey) then
         -- Not ours to say -- except "it now fights ME", the result of a taunt or of resisting
         -- arrest, which happens on this client and nowhere else. The server admits it from the

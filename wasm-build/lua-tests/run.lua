@@ -6078,6 +6078,46 @@ do
     and ac:find('not types.Player.objectIsInstance(target)', 1, true) ~= nil)
 end
 
+print('combat fix: mind spells on a SHARED actor never take another player\'s fight')
+do
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  local T = package.loaded['openmw.types']
+  T.NPC.objectIsInstance = function(o) return o.npc == true end
+  T.NPC.record = function(o) return { class = o.class or 'commoner' } end
+  local V = {}
+  V.__index = V
+  V.__sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, V) end
+  function V:length() return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
+  local function at(x) return setmetatable({ x = x, y = 0, z = 0 }, V) end
+  package.loaded['scripts.mp.variants'] = { isVariant = function(o) return o.variant == true end }
+  package.loaded['scripts.mp.actors'] = { combatFoeOf = function(o) return o.foe end }
+  local bodies = { [3] = { id = 'b3', position = at(0) }, [4] = { id = 'b4', position = at(5000) } }
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ puppetObjOf = function(id) return bodies[id] end, ownIdFn = function() return nil end })
+  combat.noteAvatarBody(bodies[3], true, 3)
+  combat.noteAvatarBody(bodies[4], true, 4)
+  package.loaded['openmw.world'].activeActors = { bodies[3], bodies[4] }
+  local rat = { recordId = 'rat', position = at(100) }
+  local fought = { recordId = 'rat', position = at(100), foe = 4 }
+  local mine = { recordId = 'rat', position = at(100), foe = 3 }
+  local copy = { recordId = 'rat', position = at(4900), foe = 4, variant = true }
+  local guard = { recordId = 'imperial guard', npc = true, class = 'Guard', position = at(100) }
+  check('calm on an idle shared creature lands', combat.mindRefusal(rat, 3, 'CalmCreature') == nil)
+  check('calm on a creature fighting ANOTHER player is refused', combat.mindRefusal(fought, 3, 'calmcreature') == 'fights another player')
+  check('demoralize/rally on it too', combat.mindRefusal(fought, 3, 'demoralizecreature') ~= nil and combat.mindRefusal(fought, 3, 'rallyhumanoid') ~= nil)
+  check('calm on a creature fighting the CASTER lands', combat.mindRefusal(mine, 3, 'calmcreature') == nil)
+  check('on a private copy everything lands', combat.mindRefusal(copy, 3, 'frenzycreature') == nil and combat.mindRefusal(copy, 3, 'calmcreature') == nil)
+  check('frenzy/command never on a shared guard', combat.mindRefusal(guard, 3, 'frenzycreature') == 'a guard' and combat.mindRefusal(guard, 3, 'commandcreature') == 'a guard')
+  check('frenzy with nobody else near lands', combat.mindRefusal(rat, 3, 'frenzycreature') == nil)
+  bodies[4].position = at(600)
+  check('frenzy next to another player is refused', combat.mindRefusal(rat, 3, 'frenzycreature') == 'another player is near')
+  check('a damage effect is never judged here', combat.mindRefusal(fought, 3, 'firedamage') == nil)
+  check('a non-player source is never judged', combat.mindRefusal(fought, nil, 'calmcreature') == nil)
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('OT3-164 story licence: an unmapped PLAYER is refused, a non-player source is not')
 do
   stubs.install({ system = true })

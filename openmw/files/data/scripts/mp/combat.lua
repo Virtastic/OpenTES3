@@ -40,6 +40,45 @@ local NEVER_ON_ACTORS = idSet({ 'commandhumanoid', 'frenzyhumanoid', 'divineinte
 
 local lastHitTaken = nil -- diagnostic mirror for the scenarios
 
+-- MIND SPELLS ON A SHARED ACTOR (Calm, Demoralize, Rally, Frenzy/Command Creature; Command and
+-- Frenzy Humanoid never land at all). One actor serves every player, so one player's Calm took
+-- another's fight away and a Frenzy turned a creature or a guard on whoever stood near. The
+-- conservative rule: on a SHARED actor a mind effect lands only when the actor fights nobody
+-- else -- it is not in combat with another player (its foe is the caster, or no player);
+-- Frenzy also never lands while another player stands within MIND_CLEAR_RANGE (the creature
+-- would turn on them), and never on a guard. A private copy (a forked fight's variant) is the
+-- caster's own: everything lands there. Returns the refusal reason, or nil.
+local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
+    rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
+local MIND_CLEAR_RANGE = 2048
+function combat.mindRefusal(victim, attackerId, effectId)
+    local id = string.lower(tostring(effectId))
+    if not MIND_GATED[id] or attackerId == nil then return nil end
+    if variants.isVariant(victim) then return nil end
+    local okA, actorsMod = pcall(require, 'scripts.mp.actors')
+    local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
+    if foe ~= nil and tostring(foe) ~= tostring(attackerId) then return 'fights another player' end
+    if id == 'frenzycreature' or id == 'commandcreature' then
+        local okG, guard = pcall(function()
+            return types.NPC.objectIsInstance(victim) and string.lower(types.NPC.record(victim).class or '') == 'guard'
+        end)
+        if okG and guard then return 'a guard' end
+    end
+    if id == 'frenzycreature' then
+        local caster = deps and deps.puppetObjOf(tonumber(attackerId))
+        local okN, near = pcall(function()
+            for _, other in ipairs(require('openmw.world').activeActors) do
+                local pid = combat.avatarPlayerOf(other)
+                if pid and tostring(pid) ~= tostring(attackerId) and other ~= caster
+                    and (other.position - victim.position):length() <= MIND_CLEAR_RANGE then return true end
+            end
+            return false
+        end)
+        if okN and near then return 'another player is near' end
+    end
+    return nil
+end
+
 -- --------------------------------------------------------------- outbound
 
 -- Raw attack forwarded from a puppet's onHit handler (see puppet.lua). `data.victim` is the
@@ -349,8 +388,12 @@ combat.handlers.MP_CombatSpellHit = function(data)
         local allowed = {}
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
+            local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
             if e and never[string.lower(tostring(e.id))] then
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
+            elseif mindWhy then
+                print(string.format('[mp] spell %s: mind effect %s from player %s refused on shared %s (%s)',
+                    tostring(spellId), tostring(e.id), tostring(data.attackerId), tostring(victim.recordId), mindWhy))
             else
                 allowed[#allowed + 1] = i
             end
@@ -406,6 +449,11 @@ end
 -- spawn/despawn; a body spawned since the last StoryLicense is in here before it is in byAvatar.
 -- OT3-269: the value is the body's player id (true when the caller did not say).
 local avatarBodies = {}
+function combat.avatarPlayerOf(obj)
+    local ok, id = pcall(function() return obj.id end)
+    local v = ok and avatarBodies[id] or nil
+    return type(v) == 'number' and v or nil
+end
 function combat.noteAvatarBody(obj, on, playerId)
     if not mp.isSystem() then return end
     avatarBodies[obj.id] = on and (tonumber(playerId) or true) or nil
