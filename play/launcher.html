@@ -268,6 +268,7 @@
   <a class="ch-link" id="src-signin" href="/play" hidden>Sign in to play on any device</a>
   <div class="sp-tools">
     <button id="sp-saves" class="btn btn-ghost" type="button">Saves</button>
+    <a id="sp-mods" class="btn btn-ghost" href="mods.html">Mods</a>
   </div>
   <label class="note muted" style="display:block; margin-top:14px; cursor:pointer">
     <input type="checkbox" id="sp-safe"> Play without my mods (safe mode)
@@ -955,6 +956,7 @@
      const box = $('sv-groups');
      box.innerHTML = '<p class="note muted">Reading your saves…</p>';
      try { await S.migrate(); } catch(e){ /* the move retries on the next visit or boot */ }
+     if (window.__omwSaveBadgePrep) { try { await window.__omwSaveBadgePrep(); } catch(e){} }
      saves = [];
      for (const src of S.SOURCES) { try { saves = saves.concat(await S.listSaves(src)); } catch(e){} }
      box.innerHTML = '';
@@ -1020,6 +1022,48 @@
      say(msg, bad.length && !done.length ? 'err' : 'ok');
      render();
    });
+ })();
+</script>
+<script>
+ // WHICH PROFILE MADE A SAVE (OT3-293). index.html stamps each new save with the boot that
+ // first saw it (localStorage omw.sp.saveProfiles.<source>); here the save list says so, and
+ // warns when that boot's plugins are not all in the active profile, naming them, with a
+ // one-click switch back when that profile still exists. Loading is still the engine's call.
+ (function(){
+   if (!window.__omwChooserMode || !window.OmwSpMods) return;
+   const M = window.OmwSpMods;
+   let ctx = null;
+   window.__omwSaveBadgePrep = async function(){
+     ctx = null;
+     if (!navigator.storage || !navigator.storage.getDirectory) return;
+     const modlib = await import('./modlib.mjs');
+     const st = await M.state(modlib);
+     const content = [];
+     st.active.doc.mods.forEach((m) => { if (m.enabled) m.plugins.forEach((p) => { if (p.enabled) content.push(p.file); }); });
+     ctx = { st, content };
+   };
+   window.__omwSaveBadge = function(v, nm){
+     if (!ctx) return;
+     const e = (M.lsGet('omw.sp.saveProfiles.' + v.source) || {})[v.key];
+     if (e && e.profileName) nm.querySelector('.sv-meta').textContent += ' · ' + e.profileName;
+     const mm = M.saveMismatch(e, ctx.content, ctx.st.profiles);
+     if (!mm) return;
+     const b = document.createElement('span'); b.className = 'sv-badge'; b.textContent = 'Mods differ';
+     nm.firstChild.after(b);
+     const why = document.createElement('span'); why.className = 'sv-meta';
+     why.textContent = 'Made with "' + (mm.profileName || 'another profile') + '". Not in "' + ctx.st.active.name + '": ' + mm.missing.join(', ') + '.';
+     nm.appendChild(why);
+     if (mm.canSwitch && mm.profile !== ctx.st.active.id) {
+       const sw = document.createElement('button'); sw.type = 'button'; sw.className = 'btn btn-ghost';
+       sw.style.marginTop = '6px'; sw.textContent = 'Switch to ' + (mm.profileName || 'that profile');
+       sw.onclick = async () => {
+         await M.saveProfiles(M.switchProfile(ctx.st.profiles, mm.profile));
+         document.getElementById('sv-note').textContent = 'Now using "' + (mm.profileName || mm.profile) + '".';
+         document.getElementById('sp-saves').click();
+       };
+       nm.appendChild(sw);
+     }
+   };
  })();
 </script>
 </body></html>

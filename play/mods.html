@@ -1,0 +1,437 @@
+<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web --><meta charset="utf-8">
+<title>Mods</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>
+ /* The front page's own look (play/launcher.html): same tokens, same buttons, same panels. */
+ :root{
+   --ash:#0c0a09; --panel:#16110d; --panel-2:#1e1711; --line:#3a2e20;
+   --ink:#ece0c6; --muted:#a5987e; --faint:#7c705c;
+   --bronze:#8a6838; --bronze-hi:#c69a52; --gold:#d3a84e; --gold-hi:#eecb78;
+   --ember:#c65a2e; --err:#e0836a; --ok:#a9c48a;
+ }
+ *{box-sizing:border-box}
+ html,body{margin:0; min-height:100%}
+ body{background:var(--ash); color:var(--ink);
+   font:16px/1.6 "Optima","Gill Sans","Gill Sans MT",-apple-system,"Segoe UI",Roboto,sans-serif;
+   -webkit-font-smoothing:antialiased; padding:clamp(40px,6vh,72px) 22px 48px; display:flex; justify-content:center}
+ body::before{content:''; position:fixed; inset:0; z-index:-2; pointer-events:none;
+   background:radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.30), rgba(198,90,46,.05) 34%, transparent 60%),
+     radial-gradient(90% 60% at 50% 134%, rgba(233,180,90,.16), transparent 56%)}
+ [hidden]{display:none !important}
+ main{width:min(760px,100%)}
+ .m-kicker{font-size:10.5px; letter-spacing:.22em; text-transform:uppercase; font-weight:600; color:var(--faint)}
+ h1{margin:6px 0 0; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-weight:600; font-size:34px; line-height:1.2}
+ h2{margin:26px 0 8px; font:600 11px/1 "Optima","Gill Sans",-apple-system,sans-serif; letter-spacing:.17em; text-transform:uppercase; color:var(--gold)}
+ p{color:var(--muted); font-size:14px; line-height:1.64; margin:8px 0}
+ a{color:var(--gold)} a:hover{color:var(--gold-hi)}
+ .panel{margin-top:14px; background:linear-gradient(160deg,var(--panel-2),var(--panel)); border:1px solid rgba(138,104,56,.5);
+   border-radius:9px; padding:18px 20px}
+ .btn{display:inline-flex; align-items:center; gap:8px; font:600 12.5px/1 "Optima","Gill Sans",-apple-system,"Segoe UI",sans-serif;
+   letter-spacing:.12em; text-transform:uppercase; padding:12px 20px; border-radius:4px; cursor:pointer;
+   transition:background .16s ease, color .16s ease, border-color .16s ease; border:1px solid}
+ .btn-ghost{background:transparent; color:var(--gold); border-color:var(--bronze)}
+ .btn-ghost:hover{border-color:var(--gold); color:var(--gold-hi); background:rgba(211,168,78,.10)}
+ .btn-primary{background:linear-gradient(180deg,var(--gold),var(--bronze)); color:#1a1207; border-color:var(--gold-hi)}
+ .btn-primary:hover{background:linear-gradient(180deg,var(--gold-hi),var(--gold)); color:#140e05}
+ .btn.sm{padding:7px 10px; font-size:10.5px}
+ .btn[disabled]{opacity:.5; cursor:default}
+ .btn:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .mod:focus-visible{outline:2px solid var(--gold); outline-offset:3px}
+ .row{display:flex; flex-wrap:wrap; gap:10px; align-items:center}
+ select, input[type=text]{padding:9px 11px; border-radius:5px; background:rgba(8,6,3,.6); border:1px solid var(--line); color:var(--ink);
+   font:14px/1.2 -apple-system,"Segoe UI",sans-serif; max-width:100%}
+ label{color:var(--muted); font-size:14px}
+ input[type=checkbox]{width:18px; height:18px; accent-color:var(--gold); vertical-align:-3px}
+ .note{margin-top:6px; font-size:13px; min-height:18px; color:var(--muted)}
+ .note.err{color:var(--err)} .note.ok{color:var(--ok)}
+ .mods{list-style:none; margin:10px 0 0; padding:0}
+ .mod{border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-top:10px;
+   background:linear-gradient(170deg,rgba(26,20,11,.9),rgba(12,9,5,.92))}
+ .mod.drag{opacity:.5} .mod.over{border-color:var(--gold)}
+ .mod .hd{display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center}
+ .mod .nm{flex:1 1 200px; min-width:0; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-size:18px; color:var(--ink); overflow-wrap:anywhere}
+ .mod .grip{cursor:grab; color:var(--faint); user-select:none; font-size:18px; padding:0 4px}
+ .mod .meta{display:block; font:600 10.5px/1.6 "Optima","Gill Sans",sans-serif; letter-spacing:.09em; text-transform:uppercase; color:var(--faint)}
+ .plugins{list-style:none; margin:8px 0 0; padding:0 0 0 26px}
+ .plugins li{display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:3px 0; font-size:14px; color:var(--ink)}
+ .plugins .gc{color:var(--muted); font-size:13px}
+ .warn{color:var(--err); font-size:13px}
+ .tag{display:inline-block; padding:1px 6px; border-radius:3px; border:1px solid var(--bronze); color:var(--bronze-hi);
+   font:600 10px/1.5 "Optima","Gill Sans",sans-serif; letter-spacing:.08em; text-transform:uppercase}
+ details{margin-top:10px} summary{cursor:pointer; color:var(--gold); font-size:14px}
+ .conf{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--muted); overflow-wrap:anywhere; margin:6px 0 0; padding:0; list-style:none}
+ progress{width:100%; height:10px; accent-color:var(--gold)}
+ .drop{border:1px dashed var(--bronze); border-radius:8px; padding:14px; text-align:center; color:var(--muted); font-size:14px; margin-top:10px}
+ .drop.over{border-color:var(--gold); color:var(--ink)}
+ .sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap}
+ @media (max-width:520px){ h1{font-size:27px} body{padding-left:16px; padding-right:16px} .panel{padding:14px} .plugins{padding-left:6px} }
+</style>
+</head>
+<body>
+<main aria-labelledby="mm-title">
+  <div class="m-kicker">Morrowind &middot; single player</div>
+  <h1 id="mm-title">Mods</h1>
+  <p>Your mods stay in this browser and are never uploaded. They apply to single player only, never to Morrowind Online.
+     <a href="/?play=sp">Back to Morrowind</a></p>
+  <p class="note err" id="mm-unsupported" hidden>This browser cannot keep mods (it has no private file storage). Try a current Chrome, Edge or Firefox.</p>
+
+  <section class="panel" aria-labelledby="pf-h">
+    <h2 id="pf-h" style="margin-top:0">Profile</h2>
+    <div class="row">
+      <label for="pf-sel">Active profile</label>
+      <select id="pf-sel"></select>
+      <button class="btn btn-ghost sm" id="pf-dup" type="button">Duplicate</button>
+      <button class="btn btn-ghost sm" id="pf-ren" type="button">Rename</button>
+      <button class="btn btn-ghost sm" id="pf-del" type="button">Delete</button>
+    </div>
+    <p class="note" id="pf-note"></p>
+    <div class="row" style="margin-top:6px">
+      <label for="game-sel">Check against</label>
+      <select id="game-sel">
+        <option value="goty">Morrowind with Tribunal and Bloodmoon</option>
+        <option value="mw">Morrowind only</option>
+        <option value="demo">The free demo</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="add-h">
+    <h2 id="add-h" style="margin-top:0">Add a mod</h2>
+    <div class="row">
+      <button class="btn btn-primary" id="add-dir" type="button">Add a folder</button>
+      <label class="btn btn-ghost" for="add-zip-in">Add a .zip</label>
+      <input type="file" id="add-zip-in" accept=".zip,application/zip" hidden>
+      <input type="file" id="add-dir-in" webkitdirectory multiple hidden>
+    </div>
+    <div class="drop" id="drop">or drop a .zip here</div>
+    <p class="note">Folders and .zip files work. A .7z or .rar must be unpacked first, then added as a folder: the server can open
+      those with a separate program, a browser cannot.</p>
+    <div id="add-prog" hidden>
+      <progress id="add-bar" max="1" value="0" aria-labelledby="add-what"></progress>
+      <div class="row"><span class="note" id="add-what"></span><button class="btn btn-ghost sm" id="add-cancel" type="button">Cancel</button></div>
+    </div>
+    <p class="note" id="add-note" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="list-h">
+    <h2 id="list-h" style="margin-top:0">Load order</h2>
+    <p>Later mods win when two provide the same file. Drag a mod, or use its Up and Down buttons.</p>
+    <p class="note" id="op-note" hidden></p>
+    <ol class="mods" id="ops" aria-label="Mods from this server"></ol>
+    <ol class="mods" id="mods" aria-label="Your mods"></ol>
+    <p class="note" id="mods-empty" hidden>No mods yet.</p>
+    <div id="checks"></div>
+    <p class="sr" id="live" aria-live="assertive"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="st-h">
+    <h2 id="st-h" style="margin-top:0">Storage</h2>
+    <p class="note" id="st-note"></p>
+    <button class="btn btn-ghost" id="rm-all" type="button">Remove all single-player mods</button>
+    <p class="note" id="rm-note" role="status" aria-live="polite"></p>
+  </section>
+</main>
+<script src="spsaves.js"></script>
+<script src="spmods.js"></script>
+<script id="mods-logic">
+ // THE MANAGER'S DECISIONS (OT3-293), DOM-free so server/test/modsui.test.ts runs them.
+ window.OmwModsUi = (function(){
+   var BASES = { goty: ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'], mw: ['Morrowind.esm'],
+                 demo: ['openmw-template.omwgame', 'Land.esp', 'ExampleSuite.omwaddon'] };
+   // The flat plugin order a profile loads (enabled mods, enabled non-groundcover plugins).
+   function flatOrder(modlib, doc){
+     var out = [];
+     doc.mods.forEach(function(m){
+       m.plugins.forEach(function(p){
+         if (modlib.isGroundcover(p) || !/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file)) return;
+         out.push({ file: p.file, masters: p.masters || [], enabled: m.enabled && p.enabled, mod: m.slug });
+       });
+     });
+     return out;
+   }
+   // modlib's report, per plugin: missing masters block that plugin only; misordered ones can
+   // be fixed. resolveMods also orders masters first at boot, so "misordered" is a warning.
+   function checks(modlib, doc, game){
+     var order = flatOrder(modlib, doc), base = BASES[game] || BASES.goty;
+     var rep = modlib.checkMasters(order, base);
+     var byPlugin = {};
+     rep.missing.forEach(function(x){ (byPlugin[x.plugin.toLowerCase()] = byPlugin[x.plugin.toLowerCase()] || { missing: [], misordered: [] }).missing.push(x.master); });
+     rep.misordered.forEach(function(x){ (byPlugin[x.plugin.toLowerCase()] = byPlugin[x.plugin.toLowerCase()] || { missing: [], misordered: [] }).misordered.push(x.master); });
+     return { report: rep, byPlugin: byPlugin, order: order, base: base };
+   }
+   // "Fix order": modlib's fixOrder is per PLUGIN; the list here orders MODS. Each mod moves to
+   // where its first plugin lands in the fixed order (mods without plugins keep their place).
+   function fixModOrder(modlib, doc, game){
+     var c = checks(modlib, doc, game);
+     var r = modlib.fixOrder(c.order, c.base);
+     if (!r.ok) return r;
+     var rank = {};
+     r.order.forEach(function(f, i){ var p = c.order.filter(function(x){ return x.file === f; })[0]; if (p && rank[p.mod] === undefined) rank[p.mod] = i; });
+     var keyed = doc.mods.map(function(m, i){ return { m: m, k: rank[m.slug] !== undefined ? rank[m.slug] : null, i: i }; });
+     var withRank = keyed.filter(function(x){ return x.k !== null; }).sort(function(a, b){ return a.k - b.k; });
+     var j = 0, mods = keyed.map(function(x){ return x.k === null ? x.m : withRank[j++].m; });
+     return { ok: true, doc: Object.assign({}, doc, { mods: mods }), moved: r.moved };
+   }
+   // Conflicts, from modlib.fileWinners over the enabled mods' file lists.
+   function conflicts(modlib, mods){
+     return modlib.fileWinners(mods.filter(function(m){ return m.enabled; }).map(function(m){
+       return { slug: m.name || m.slug, files: (m.fileList || []).map(function(f){ return f.p; }) };
+     }));
+   }
+   // A plugin is groundcover by an explicit switch, or by modlib's name rule ("grass" anywhere).
+   function groundcoverState(modlib, p){
+     if (p.groundcover === true) return { on: true, why: 'set' };
+     if (p.groundcover === false) return { on: false, why: 'set' };
+     return { on: modlib.isGroundcover({ file: p.file }), why: modlib.isGroundcover({ file: p.file }) ? 'name' : 'none' };
+   }
+   return { BASES: BASES, flatOrder: flatOrder, checks: checks, fixModOrder: fixModOrder, conflicts: conflicts,
+            groundcoverState: groundcoverState };
+ })();
+</script>
+<script>
+ // THE MANAGER'S PAGE WIRING (OT3-293).
+ (function(){
+   'use strict';
+   const $ = (id) => document.getElementById(id), M = window.OmwSpMods, S = window.OmwSpSaves, U = window.OmwModsUi;
+   let modlib = null, st = null, ops = [], busy = null;
+   const game = () => $('game-sel').value;
+   function live(t){ $('live').textContent = ''; setTimeout(() => { $('live').textContent = t; }, 30); }
+   function say(id, t, cls){ $(id).textContent = t; $(id).className = 'note' + (cls ? ' ' + cls : ''); }
+   try { $('game-sel').value = localStorage.getItem('omw.sp.modsGame') || 'goty'; } catch(e){}
+   $('game-sel').addEventListener('change', () => { try { localStorage.setItem('omw.sp.modsGame', game()); } catch(e){} render(); });
+
+   async function save(){ await M.saveProfiles(st.profiles); M.markChanged([]); await reload(); }
+   async function reload(){ st = await M.state(modlib); render(); usage(); }
+   const active = () => M.activeProfile(st.profiles);
+   function setActiveDoc(doc){ const a = active(); a.doc = doc; }
+
+   async function usage(){
+     const u = await S.usage();
+     const mine = st.installed.reduce((n, m) => n + (m.bytes || 0), 0);
+     say('st-note', 'Mods use ' + S.fmtBytes(mine) + '. This site uses ' + (u ? S.fmtBytes(u.usage) + ' of ' + S.fmtBytes(u.quota) + ' the browser allows (' + S.fmtBytes(Math.max(0, u.quota - u.usage)) + ' free).' : 'an unknown amount.'));
+     $('rm-all').textContent = 'Remove all single-player mods and free ' + S.fmtBytes(mine);
+     $('rm-all').disabled = !st.installed.length;
+   }
+
+   function el(tag, attrs, text){ const e = document.createElement(tag); Object.assign(e, attrs || {}); if (text !== undefined) e.textContent = text; return e; }
+   function renderProfiles(){
+     const sel = $('pf-sel'); sel.innerHTML = '';
+     st.profiles.profiles.forEach((p) => sel.appendChild(el('option', { value: p.id, selected: p.id === st.profiles.active }, p.name)));
+     const v = active().id === M.VANILLA;
+     $('pf-del').disabled = v; $('pf-ren').disabled = v;
+     say('pf-note', v ? 'Vanilla plays without any of your mods. Duplicate it, or pick another profile, to add some.' : '');
+   }
+   function renderOps(){
+     const ol = $('ops'); ol.innerHTML = '';
+     $('op-note').hidden = !ops.length;
+     if (ops.length) say('op-note', 'From this server (optional in single player; online always uses them):');
+     ops.forEach((m) => {
+       const li = el('li', { className: 'mod' }), hd = el('div', { className: 'hd' });
+       const id = 'op-' + m.slug, cb = el('input', { type: 'checkbox', id: id });
+       const ov = active().operator || {};
+       cb.checked = typeof ov[m.slug] === 'boolean' ? ov[m.slug] : m.singlePlayerDefault !== false;
+       cb.addEventListener('change', async () => { active().operator = Object.assign({}, active().operator, { [m.slug]: cb.checked }); await save(); live(m.name + (cb.checked ? ' on' : ' off')); });
+       const lb = el('label', { htmlFor: id, className: 'nm' }, m.name);
+       lb.appendChild(el('span', { className: 'meta' }, (m.plugins || []).join(', ') || 'no plugins'));
+       hd.append(cb, lb, el('span', { className: 'tag' }, 'Server'));
+       li.appendChild(hd); ol.appendChild(li);
+     });
+   }
+   function renderMods(){
+     const ol = $('mods'), doc = active().doc, vanilla = active().id === M.VANILLA;
+     const chk = U.checks(modlib, doc, game());
+     ol.innerHTML = '';
+     $('mods-empty').hidden = doc.mods.length > 0;
+     doc.mods.forEach((m, i) => {
+       const li = el('li', { className: 'mod', draggable: !vanilla }), hd = el('div', { className: 'hd' });
+       li.dataset.i = i;
+       const grip = el('span', { className: 'grip', title: 'Drag to reorder' }, '☰'); grip.setAttribute('aria-hidden', 'true');
+       const id = 'mod-' + m.slug, cb = el('input', { type: 'checkbox', id: id, checked: m.enabled, disabled: vanilla });
+       cb.addEventListener('change', async () => { m.enabled = cb.checked; await save(); live(m.name + (cb.checked ? ' on' : ' off')); });
+       const lb = el('label', { htmlFor: id, className: 'nm' }, m.name);
+       lb.appendChild(el('span', { className: 'meta' }, m.files + ' files · ' + S.fmtBytes(m.bytes) + (m.archives.length ? ' · ' + m.archives.join(', ') : '')));
+       const up = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || i === 0 }, 'Up');
+       up.setAttribute('aria-label', 'Move ' + m.name + ' up');
+       const dn = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || i === doc.mods.length - 1 }, 'Down');
+       dn.setAttribute('aria-label', 'Move ' + m.name + ' down');
+       const move = async (to, btn) => {
+         setActiveDoc(M.moveMod(doc, i, to)); await save();
+         live(m.name + ' moved to position ' + (to + 1) + ' of ' + doc.mods.length);
+         const b = document.querySelector('#mods li[data-i="' + to + '"] button[aria-label^="' + btn + '"]');
+         if (b && !b.disabled) b.focus(); else { const c = document.getElementById(id); if (c) c.focus(); }
+       };
+       up.addEventListener('click', () => move(i - 1, 'Move ' + m.name.replace(/"/g, '') + ' up'));
+       dn.addEventListener('click', () => move(i + 1, 'Move ' + m.name.replace(/"/g, '') + ' down'));
+       const ren = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Rename');
+       ren.setAttribute('aria-label', 'Rename ' + m.name);
+       ren.addEventListener('click', async () => {
+         const n = prompt('New name for ' + m.name, m.name);
+         if (n && n.trim()) { await M.renameMod(m.slug, n.trim()); await reload(); live('Renamed to ' + n.trim()); }
+       });
+       const rm = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Remove');
+       rm.setAttribute('aria-label', 'Remove ' + m.name);
+       rm.addEventListener('click', async () => {
+         if (!confirm('Remove ' + m.name + ' from this browser? This frees ' + S.fmtBytes(m.bytes) + ' and takes it out of every profile.')) return;
+         await M.removeMod(m.slug); await reload(); live(m.name + ' removed'); $('mods-empty').hidden || $('add-dir').focus();
+       });
+       hd.append(grip, cb, lb, up, dn, ren, rm);
+       li.appendChild(hd);
+       // Plugins: a switch each, the groundcover classification with its override, masters.
+       const pl = el('ul', { className: 'plugins' });
+       m.plugins.forEach((p, j) => {
+         const pli = el('li'), pid = id + '-p' + j;
+         const pcb = el('input', { type: 'checkbox', id: pid, checked: p.enabled, disabled: vanilla });
+         pcb.addEventListener('change', async () => { p.enabled = pcb.checked; await save(); live(p.file + (pcb.checked ? ' on' : ' off')); });
+         pli.append(pcb, el('label', { htmlFor: pid }, p.file));
+         if (/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file)) {
+           const g = U.groundcoverState(modlib, p), gid = pid + '-gc';
+           const gcb = el('input', { type: 'checkbox', id: gid, checked: g.on, disabled: vanilla });
+           gcb.addEventListener('change', async () => { p.groundcover = gcb.checked; await save(); live(p.file + (gcb.checked ? ' loads as groundcover' : ' loads as a normal plugin')); });
+           const gl = el('label', { htmlFor: gid, className: 'gc' }, ' groundcover' + (g.why === 'name' ? ' (from its name)' : ''));
+           pli.append(el('span', { className: 'gc' }, ''), gcb, gl);
+         }
+         const bad = chk.byPlugin[p.file.toLowerCase()];
+         if (bad && m.enabled && p.enabled) {
+           if (bad.missing.length) pli.appendChild(el('span', { className: 'warn' }, 'Needs ' + bad.missing.join(', ') + ', which is not loaded: this plugin will be left out.'));
+           if (bad.misordered.length) pli.appendChild(el('span', { className: 'warn' }, 'Loads before its master ' + bad.misordered.join(', ') + '.'));
+         }
+         pl.appendChild(pli);
+       });
+       if (m.plugins.length) li.appendChild(pl);
+       // Drag and drop (the buttons do the same from the keyboard and on a phone).
+       li.addEventListener('dragstart', (e) => { busy = i; li.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch(_){} });
+       li.addEventListener('dragend', () => { li.classList.remove('drag'); busy = null; });
+       li.addEventListener('dragover', (e) => { if (busy === null) return; e.preventDefault(); li.classList.add('over'); });
+       li.addEventListener('dragleave', () => li.classList.remove('over'));
+       li.addEventListener('drop', async (e) => {
+         e.preventDefault(); li.classList.remove('over');
+         if (busy === null || busy === i) return;
+         const from = busy, moved = doc.mods[from];
+         setActiveDoc(M.moveMod(doc, from, i)); await save();
+         live(moved.name + ' moved to position ' + (i + 1) + ' of ' + doc.mods.length);
+       });
+       ol.appendChild(li);
+     });
+     renderChecks(chk);
+   }
+   function renderChecks(chk){
+     const box = $('checks'), doc = active().doc; box.innerHTML = '';
+     if (chk.report.misordered.length) {
+       const p = el('p', { className: 'warn' }, chk.report.misordered.length + ' plugin(s) are listed before a master they need. ');
+       const fix = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Fix order');
+       fix.addEventListener('click', async () => {
+         const r = U.fixModOrder(modlib, doc, game());
+         if (!r.ok) { live(r.reason === 'cycle' ? 'These plugins need each other: ' + r.cycle.join(', ') : 'A master is missing, so no order can fix it.'); return; }
+         setActiveDoc(r.doc); await save(); live('Order fixed: ' + (r.moved.join(', ') || 'nothing moved'));
+       });
+       p.appendChild(fix); box.appendChild(p);
+     }
+     const conf = U.conflicts(modlib, doc.mods);
+     if (conf.length) {
+       const d = el('details'), s = el('summary', {}, conf.length + ' file' + (conf.length === 1 ? '' : 's') + ' provided by more than one mod (the later mod wins)');
+       const ul = el('ul', { className: 'conf' });
+       conf.slice(0, 500).forEach((c) => ul.appendChild(el('li', {}, c.path + ' → ' + c.winner + ' (over ' + c.losers.join(', ') + ')')));
+       if (conf.length > 500) ul.appendChild(el('li', {}, '… and ' + (conf.length - 500) + ' more'));
+       d.append(s, ul); box.appendChild(d);
+     }
+     const w = M.sizeWarning(doc.mods);
+     if (w) box.appendChild(el('p', { className: 'warn' }, 'The mods switched on add ' + S.fmtBytes(w.bytes) + ' (' + S.fmtBytes(w.pluginBytes) + ' of plugins). Above '
+       + S.fmtBytes(w.limit) + ' of files or ' + S.fmtBytes(w.pluginLimit) + ' of plugins the game may run out of memory: the browser limits how much a tab can use, and plugins are held in memory whole.'));
+     if (doc.mods.some((m) => m.enabled) && !chk.report.missing.length && !chk.report.misordered.length && !conf.length && !w)
+       box.appendChild(el('p', { className: 'note ok' }, 'Every switched-on plugin has its masters.'));
+   }
+   function render(){ if (!st) return; renderProfiles(); renderOps(); renderMods(); }
+
+   // ---- profiles ----
+   $('pf-sel').addEventListener('change', async () => { st.profiles = M.switchProfile(st.profiles, $('pf-sel').value); await save(); live('Profile ' + active().name); });
+   $('pf-dup').addEventListener('click', async () => {
+     const n = prompt('Name for the copy', active().name + ' (copy)'); if (!n) return;
+     st.profiles = M.duplicateProfile(st.profiles, active().id, n.trim());
+     // A copy of Vanilla starts with every mod off but editable.
+     await save(); live('Profile ' + active().name + ' created');
+   });
+   $('pf-ren').addEventListener('click', async () => {
+     const n = prompt('New name', active().name); if (!n || !n.trim()) return;
+     active().name = n.trim(); await save(); live('Profile renamed to ' + active().name);
+   });
+   $('pf-del').addEventListener('click', async () => {
+     if (!confirm('Delete the profile ' + active().name + '? Your mods stay installed.')) return;
+     st.profiles = M.deleteProfile(st.profiles, active().id); await save(); live('Profile deleted; now ' + active().name);
+   });
+
+   // ---- adding ----
+   let ctl = null;
+   function progress(on){ $('add-prog').hidden = !on; $('add-dir').disabled = on; }
+   async function run(fn){
+     ctl = new AbortController(); progress(true); say('add-note', '');
+     const opts = { signal: ctl.signal, onProgress: (p) => {
+       $('add-bar').max = p.totalBytes || 1; $('add-bar').value = p.bytes;
+       $('add-what').textContent = 'Copying ' + p.done + ' of ' + p.total + ' files (' + S.fmtBytes(p.bytes) + ' of ' + S.fmtBytes(p.totalBytes) + ')';
+     } };
+     let r;
+     try { r = await fn(opts); } catch(e){ r = { ok: false, why: String(e && e.message || e) }; }
+     progress(false);
+     if (r.ok) {
+       say('add-note', 'Added ' + r.mod.name + '.' + (r.otherFolders && r.otherFolders.length ? ' It also had ' + r.otherFolders.join(', ') + ' (not added; add those folders on their own if you want them).' : ''), 'ok');
+       S.askPersist();
+       await reload();
+     } else say('add-note', r.cancelled ? 'Cancelled: nothing was kept.' : 'Not added: ' + r.why, r.cancelled ? '' : 'err');
+   }
+   $('add-cancel').addEventListener('click', () => { if (ctl) ctl.abort(); });
+   $('add-zip-in').addEventListener('change', (e) => {
+     const f = e.target.files && e.target.files[0]; e.target.value = '';
+     if (f) addFile(f);
+   });
+   function addFile(f){
+     if (/\.(7z|rar)$/i.test(f.name)) { say('add-note', f.name + ': .7z and .rar cannot be opened in a browser. Unpack it, then add the folder.', 'err'); return; }
+     run((o) => M.addZip(modlib, f, o));
+   }
+   $('add-dir').addEventListener('click', async () => {
+     if (!window.showDirectoryPicker) { $('add-dir-in').click(); return; }
+     let h;
+     try { h = await window.showDirectoryPicker({ id: 'omw-mod', mode: 'read' }); } catch(e){ if (e && e.name !== 'AbortError') say('add-note', 'The folder could not be opened.', 'err'); return; }
+     const list = [];
+     const walk = async (d, rel) => { for await (const [n, c] of d.entries()) {
+       const p = rel ? rel + '/' + n : n;
+       if (c.kind === 'directory') await walk(c, p);
+       else { const f = await c.getFile(); list.push({ path: p, size: f.size, blob: async () => f }); }
+     } };
+     say('add-note', 'Reading the folder…');
+     await walk(h, '');
+     run((o) => M.addFolder(modlib, list, h.name, o));
+   });
+   $('add-dir-in').addEventListener('change', (e) => {
+     const files = Array.from(e.target.files || []); e.target.value = '';
+     if (!files.length) return;
+     const top = String(files[0].webkitRelativePath || '').split('/')[0] || 'Mod';
+     const list = files.map((f) => ({ path: String(f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name, size: f.size, blob: async () => f }));
+     run((o) => M.addFolder(modlib, list, top, o));
+   });
+   const drop = $('drop');
+   drop.addEventListener('dragover', (e) => { if (busy !== null) return; e.preventDefault(); drop.classList.add('over'); });
+   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) addFile(f); });
+
+   $('rm-all').addEventListener('click', async () => {
+     if (!confirm('Remove every single-player mod from this browser? Profiles are kept, empty.')) return;
+     const freed = st.installed.reduce((n, m) => n + (m.bytes || 0), 0);
+     await M.removeAll(); await reload(); say('rm-note', 'Removed. ' + S.fmtBytes(freed) + ' freed.', 'ok');
+   });
+
+   (async function start(){
+     if (!M || !navigator.storage || !navigator.storage.getDirectory) { $('mm-unsupported').hidden = false; return; }
+     try { modlib = await import('./modlib.mjs'); }
+     catch(e){ $('mm-unsupported').textContent = 'The mod rules could not be loaded (' + (e && e.message || e) + ').'; $('mm-unsupported').hidden = false; return; }
+     window.__omwModsReady = true;
+     await reload();
+     // The server's own mods, offered as switches. Only a verified owner is served the list
+     // (the hosted copy); anyone else gets a 403/404 and sees just their own mods. A GET of
+     // what the server already serves: nothing is sent.
+     try {
+       const r = await fetch('mwdata-mods.json', { cache: 'no-store' });
+       if (r.ok) { const d = await r.json(); ops = (d && Array.isArray(d.mods) ? d.mods : []).map((m) => ({ slug: m.slug, name: m.name || m.slug, plugins: m.plugins || [], singlePlayerDefault: m.singlePlayerDefault })); render(); }
+     } catch(e){}
+   })();
+ })();
+</script>
+</body></html>

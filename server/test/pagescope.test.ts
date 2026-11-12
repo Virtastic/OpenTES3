@@ -266,11 +266,12 @@ test('every identifier in play/launcher.html resolves in its own scope chain',
   }
 });
 
-// OT3-293 part 2: the two plain scripts every single-player page loads (spsaves.js,
-// spmods.js), each against the BASE allowlist plus only
+// OT3-293 part 2: the single-player mod manager page and the two plain scripts every
+// single-player page loads (spsaves.js, spmods.js), each against the BASE allowlist plus only
 // what it declares itself (and, for the page, what those two scripts put on window).
 for (const [label, file, extra] of [
-  ['play/spsaves.js', 'spsaves.js', [] as string[]],
+  ['play/mods.html', 'mods.html', [] as string[]],
+  ['play/spsaves.js', 'spsaves.js', []],
   ['play/spmods.js', 'spmods.js', []],
 ] as const) {
   const path = join(import.meta.dirname, '..', '..', 'play', file);
