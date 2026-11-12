@@ -214,6 +214,15 @@ peerWorldSeedOnly = false
 # engine. "drop" (default): counted in omwmp_peer_story_dropped_total{kind="journal_fallback"};
 # "holders": the old fallback, credited to every online player who has that quest, map-wide.
 peerJournalFallback = "drop"
+# OT3-319: NPC local variables (MWScript locals; quest NPCs keep "talked to" / "doOnce" flags
+# there). A client's own write is already its character's (OT3-113). On (default): a sim-peer
+# write to an NPC's locals within 3 s of exactly one character touching that NPC (their own write,
+# forwarded to the peer, or an activation) is the peer's copy reacting to that character, so it is
+# filed on that character and sent to them only, not to the cell or the shared record; a peer write
+# with no such causer is shared as before but is not pushed into the engine of a character who
+# keeps a different value of its own; and a character's own var is never refused because the peer
+# drove it in the last 5 s. Counted in omwmp_member_var_isolation_total{result}.
+memberVarIsolation = true
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

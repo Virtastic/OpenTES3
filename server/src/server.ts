@@ -964,6 +964,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
     killEffects,
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
+    memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292

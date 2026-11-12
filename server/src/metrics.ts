@@ -398,6 +398,12 @@ export const metrics = {
   // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it).
   peerStoryDropped: reg(
     new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
+  // OT3-319: NPC locals with script classes off ([sharing] memberVarIsolation). result:
+  // peer_attributed (a peer write after one character's touch went to that character only) |
+  // own_not_overwritten (an unattributed peer value not pushed over a character's own) |
+  // own_kept (a character's own var written while the peer drove it: kept, not refused).
+  memberVarIsolation: reg(
+    new Counter('omwmp_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
   // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander
   // (core/killeffects.ts; kind: journal | global, mode: observe | enforce).
   killEffectBystander: reg(

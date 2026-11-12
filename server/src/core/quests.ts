@@ -168,6 +168,11 @@ export interface QuestCtx {
   // local scripts in its active cells and its own character's globals, so the character the
   // stage belongs to writes it itself; 'holders': the old fallback, every online holder of the quest.
   peerJournalFallback?(): 'drop' | 'holders';
+  // OT3-319: NPC locals with script classes off ([sharing] memberVarIsolation, default on): a
+  // peer write that follows one character's touch of that NPC is that character's; a peer write
+  // with no causer never overwrites a character's own value; a character's own var is never
+  // refused for the peer having driven it.
+  memberVarIsolation?(): boolean;
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -293,9 +298,10 @@ export class Quests {
   // The same predicate as worldstate.ts hears(): the holder anchors far cells while its own
   // avatar stands elsewhere, and an NPC's locals written in one of them must reach the
   // engine that runs that NPC's script (backlog 222).
-  private relayCell(cellKey: string, exceptId: number, name: string, body: JsLike): void {
+  private relayCell(cellKey: string, exceptId: number, name: string, body: JsLike, skip?: (p: Player) => boolean): void {
     for (const p of this.ctx.roster.inWorld()) {
       if (p.id === exceptId) continue;
+      if (skip?.(p) === true) { metrics.memberVarIsolation.inc({ result: 'own_not_overwritten' }); continue; }
       // (prod 2026-10-26) No script locals into a character still in creation: see memberVar.
       if (p.inChargen === true) continue;
       if (cellsVisible(p.cellKey, cellKey) || (p.system === true && this.ctx.holderOf?.(cellKey) === p.id)) p.peer.sendEvent(name, body);
@@ -345,6 +351,7 @@ export class Quests {
     if (player.system === true) return;
     if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ObjectActivated', 'activation from afar'); return; }
     player.questTriggerAt = Date.now();
+    this.noteMemberTouch(player, cellKey, ref.key); // OT3-319
   }
 
   // OT3-95: a client activated an object whose local script is WORLD-class (scripts/mp/
@@ -749,6 +756,29 @@ export class Quests {
   private peerGlobalAt = new Map<string, { at: number; value: number }>();
   private peerMemberAt = new Map<string, { at: number; value: number }>();
   private peerMemberWrites = 0;
+  // OT3-319: cellKey|refKey -> the human who last touched that object's locals (their own
+  // MemberVarUpdate, forwarded to the peer, or an ObjectActivated). A peer write to the same
+  // object within MEMBER_CAUSE_MS is the peer's copy reacting to that character's action.
+  private memberTouch = new Map<string, { id: number; charId: string; at: number; other?: boolean }>();
+  static MEMBER_CAUSE_MS = 3_000;
+  private noteMemberTouch(player: Player, cellKey: string, refKey: string, now = Date.now()): void {
+    if (player.system === true || player.bot === true || this.ctx.memberVarIsolation?.() !== true) return;
+    const k = `${cellKey}|${refKey}`;
+    const prev = this.memberTouch.get(k);
+    // Two characters touching the same NPC inside the window: nobody's (the shared path).
+    const other = prev !== undefined && prev.id !== player.id && now - prev.at <= Quests.MEMBER_CAUSE_MS;
+    this.memberTouch.set(k, { id: player.id, charId: player.charId, at: now, ...(other ? { other: true } : {}) });
+    if (this.memberTouch.size > 4096) for (const [kk, t] of this.memberTouch) if (now - t.at > Quests.MEMBER_CAUSE_MS) this.memberTouch.delete(kk);
+  }
+  private memberCauser(cellKey: string, refKey: string, now: number): Player | undefined {
+    const t = this.memberTouch.get(`${cellKey}|${refKey}`);
+    if (!t || t.other || now - t.at > Quests.MEMBER_CAUSE_MS) return undefined;
+    const h = this.ctx.roster.get(t.id);
+    return h && h.charId === t.charId && h.system !== true ? h : undefined;
+  }
+  private ownMemberVar(charId: string, cellKey: string, refKey: string, name: string): number | undefined {
+    return this.ctx.players.getCached(charId)?.memberVars?.[cellKey]?.[refKey]?.[name];
+  }
 
   private globalVar(player: Player, body: LTable): void {
     const name = str(body.get('name'));
@@ -966,6 +996,19 @@ export class Quests {
     }
     const memberKey = `${cellKey}|${ref.key}|${name}`;
     const nowMs = Date.now();
+    const isolate = this.ctx.memberVarIsolation?.() === true;
+    if (isolate && player.system === true) {
+      // OT3-319: the peer's copy of this NPC's script reacting to one character's touch (their
+      // own write forwarded to it, their activation): that character's, like their own write.
+      const causer = this.memberCauser(cellKey, ref.key, nowMs);
+      if (causer) {
+        metrics.memberVarIsolation.inc({ result: 'peer_attributed' });
+        log('debug', 'quest.member_peer_attributed', { name, ref: ref.key, to: causer.name });
+        if (causer.bot !== true) this.storeCharMemberVar(causer.charId, cellKey, ref, name, value, causer.name);
+        if (causer.inWorld && causer.inChargen !== true && cellsVisible(causer.cellKey, cellKey)) causer.peer.sendEvent('MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) });
+        return;
+      }
+    }
     if (player.system === true) {
       this.peerMemberAt.set(memberKey, { at: nowMs, value });
       // Backlog 196: one entry per cell|ref|name the peer ever wrote, never removed -- prune
@@ -976,7 +1019,10 @@ export class Quests {
       }
     } else {
       const owned = this.peerMemberAt.get(memberKey);
-      if (owned !== undefined && nowMs - owned.at <= INPUT_DRIVING_MS) {
+      // OT3-319: a var this character already keeps as its own is never refused for the peer.
+      const mine = isolate && player.bot !== true && this.ownMemberVar(player.charId, cellKey, ref.key, name) !== undefined;
+      if (mine && owned !== undefined && nowMs - owned.at <= INPUT_DRIVING_MS) metrics.memberVarIsolation.inc({ result: 'own_kept' });
+      if (!mine && owned !== undefined && nowMs - owned.at <= INPUT_DRIVING_MS) {
         log('debug', 'quest.member_peer_owned', { name, ref: ref.key, from: player.name });
         // Told, like a refused global (above): the writer's watch cache thinks its value went out.
         if (owned.value !== value) player.peer.sendEvent('MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>), value: owned.value });
@@ -991,12 +1037,20 @@ export class Quests {
     // cell-scoped and shared.
     if (player.system !== true) {
       if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+      this.noteMemberTouch(player, cellKey, ref.key, nowMs);
       const peer = this.ctx.peerFor ? this.ctx.peerFor(cellKey) : this.ctx.worldPeer?.();
       if (peer && peer.id !== player.id) peer.peer.sendEvent('MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) });
       return;
     }
     void this.storeMemberVar(cellKey, ref, name, value, player.name);
-    this.relayCell(cellKey, player.id, 'MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) });
+    // OT3-319: an unattributed peer value is the world's; it does not overwrite, in a
+    // character's engine, the value that character keeps as its own (OT3-113).
+    const skip = !isolate ? undefined : (p: Player) => {
+      if (p.system === true || p.bot === true) return false;
+      const own = this.ownMemberVar(p.charId, cellKey, ref.key, name);
+      return own !== undefined && own !== value;
+    };
+    this.relayCell(cellKey, player.id, 'MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) }, skip);
   }
 
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {

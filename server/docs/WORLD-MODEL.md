@@ -276,6 +276,14 @@ player's range) and its own character's globals, so the character a stage belong
 from its own engine; the old fallback credited every online holder of the quest, map-wide
 (`"holders"` restores it).
 
+NPC local variables are quest state too (a "talked to" or "doOnce" flag). A client's own write is
+its character's (OT3-113). With `[sharing] memberVarIsolation` (default on, OT3-319), the peer's
+write to an NPC's locals within 3 s of exactly one character touching that NPC (their own write,
+which the peer is told, or an activation) is the peer's copy reacting to that character. It is
+filed on that character and sent to them alone. A peer write with no such causer is shared as
+before, but it is not pushed into the engine of a character who keeps a different value of its
+own, and a character's own var is never refused because the peer drove it.
+
 With script classes off the peer still runs every quest script, and its seed is still the union of
 every character's story globals. `[sharing] peerStoryIsolation` (default on) keeps that from
 reaching a character (OT3-284). A peer write to a story global no longer takes ownership of the

@@ -160,6 +160,8 @@ export interface Config {
     /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
      *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
     peerJournalFallback: 'drop' | 'holders';
+    /** OT3-319: NPC locals follow the character whose action set them (default on). */
+    memberVarIsolation: boolean;
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -768,6 +770,7 @@ function validate(t: Tree): Config {
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
+      memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
