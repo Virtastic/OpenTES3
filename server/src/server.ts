@@ -53,6 +53,7 @@ import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
 import { refusals } from './core/refusals';
+import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
 import { cureCheck, customEffects } from './core/curecheck';
 import { castCheck } from './core/castcheck';
@@ -963,6 +964,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
+  // OT3-379: money supply, wealth spread and merchant purses, one slice of saved rows per tick.
+  const econStats = new EconStats({ source: sqliteEconSource(join(sharedDir, 'players.db'), join(opts.dataDir, 'world', 'world.db')) });
+  const econUnhooks = econStats.hookMetrics();
+  const econTick = setInterval(() => econStats.tick(), ECON_TICK_MS);
+  (econTick as { unref?: () => void }).unref?.();
   // OT3-278: a body hurt by the peer just before its session closed stays a while (core/combatlinger.ts).
   const combatLinger = new CombatLinger({
     now: () => Date.now(),
@@ -3305,6 +3311,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       restartCountdown.stop();
       clearInterval(pluginTick);
       clearInterval(itemSourceTick);
+      clearInterval(econTick);
+      for (const u of econUnhooks) u();
+      econStats.close();
       clearInterval(cureTick);
       unhookGauge();
       for (const u of unhooks) u();
