@@ -24,6 +24,8 @@ export const managedPeer = true;
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
 
+// OT3-278 (false-positives F14): honest play with the production checks ON (testhost.ts).
+export const serverEnv = { HARNESS_REAL_CHECKS: '1' };
 export default async function run(ctx) {
   if (!existsSync(join(ROOT, 'play', 'mwdata', 'Morrowind.esm'))) {
     ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)');

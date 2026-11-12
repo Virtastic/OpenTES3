@@ -13,6 +13,8 @@ const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProb
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const DEST = { x: -12288, y: -69632, z: 87 };
 
+// OT3-278 (false-positives F14): honest play with the production checks ON (testhost.ts).
+export const serverEnv = { HARNESS_REAL_CHECKS: '1' };
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
   if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }

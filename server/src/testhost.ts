@@ -71,6 +71,8 @@ const maxPlayers = maxPlayersArg ?? 64; // connsPerIp sizing only
 // own tests; here they would only measure themselves.
 const connsPerIp = Number(values['conns-per-ip'] ?? maxPlayers * 4 + 8);
 
+const REAL_CHECKS = /^(1|true|on|yes)$/i.test(process.env.HARNESS_REAL_CHECKS ?? '');
+
 const server = await startServer({
   requireGameData: false,
   dataDir,
@@ -83,7 +85,12 @@ const server = await startServer({
     ...(values.gateway ? { gateway: { url: values.gateway } } : {}),
     // harness: the scenarios drive what the anti-cheat refuses on purpose (#390 #393 #394).
     // Both the direct world and every gateway-spawned one boot through this entry point.
-    limits: { maxConnsPerIp: connsPerIp, loginPerMinPerIp: 100000, harness: true },
+    // OT3-278 (false-positives F14): HARNESS_REAL_CHECKS=1 keeps the production checks ON (stat
+    // raises, level rate, cures, same-cell jumps, melee under a holder) and allows only the test
+    // LOGIN ([login] allowHarnessAuth, which is also what admits a testHooks build): the
+    // scenarios that play honestly then reach each check's honest edge.
+    limits: { maxConnsPerIp: connsPerIp, loginPerMinPerIp: 100000, harness: !REAL_CHECKS, ...(REAL_CHECKS ? { probationHours: 0 } : {}) },
+    ...(REAL_CHECKS ? { login: { allowHarnessAuth: true } } : {}),
     ...(values['metrics-token']
       ? { metrics: { enabled: true, token: values['metrics-token'] } }
       : {}),
