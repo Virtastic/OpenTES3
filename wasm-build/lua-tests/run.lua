@@ -8248,6 +8248,39 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-323: a staff `/refstate ... clear` of a SHARED death reaches the sim peer (it holds the
+-- cell) as the same ObjectEnabled { revive }. Its copy is the real actor, not a puppet: the same
+-- handler must stand it up in place, and actors.lua's revive edge then tells everyone.
+print('objects.lua -- the sim peer revives its own dead copy on a cleared shared death (OT3-323)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  stubs.install({ system = true })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local M = package.loaded['openmw.mp']
+  local resurrected = 0
+  M.resurrect = function(o) resurrected = resurrected + 1; o.dead = false end
+  local npc = { id = 'f1', recordId = 'fargoth', enabled = false, dead = true }
+  function npc:isValid() return true end
+  function npc:sendEvent() end
+  ty.Actor.isDead = function(o) return o.dead == true end
+  ty.Actor.objectIsInstance = function() return true end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return nil end,
+    noticeFn = function() end, ownIdFn = function() return 50 end })
+  local ok, err = pcall(objects.handlers.MP_ObjectEnabled, { ref = npc, cellKey = '-2,-9', byId = 0, enabled = true, revive = true })
+  check('the peer applies the clear: its dead, disabled copy is enabled and resurrected in place',
+    ok and npc.dead == false and npc.enabled == true and resurrected == 1, tostring(err))
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('...and the holder\'s revive edge (not dead after tracked.dead) sends ActorRevive to the server',
+    ac:find("if tracked.dead then\n                mp.sendEvent('ActorRevive'", 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
 print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
 do

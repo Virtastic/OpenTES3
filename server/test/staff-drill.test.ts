@@ -380,3 +380,39 @@ test('list: staff see account, character key, party, a down and a private fight 
   const player = { ...x.staff, rank: 0 } as Player;
   assert.equal((await x.admin.execRec(player, 'list', [])).message, '#1 Ann [player] Seyda Neen\n#2 Bob [player] Seyda Neen');
 });
+
+// OT3-323: the clear reaches the SIM PEER too. The peer holds the cell (often from far away, so it
+// is not "near"); WorldState.hears() lets a holder hear every cell relay, so it is sent the same
+// ObjectEnabled { enabled, revive } as the players and stands its own copy up in place
+// (objects.lua reviveBody -> mp.resurrect; actors.lua's revive edge then sends ActorRevive).
+test('refstate clear: the sim peer holding the cell is sent ObjectEnabled with revive, like the players in range', async () => {
+  const cells = new CellStore(tmpDataDir());
+  await cells.ready();
+  const roster = new Roster();
+  const world = new WorldState(roster, cells);
+  const CELL = '-2,-9';
+  const got: { who: string; name: string; body: Record<string, unknown> }[] = [];
+  const mk = (id: number, name: string, cellKey: string | undefined, system = false) => {
+    const p = { id, name, charId: `${name}#1`, cellKey, inWorld: true, ...(system ? { system: true } : {}),
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => got.push({ who: name, name: n, body: b }) } } as unknown as Player;
+    roster.interest.add(p);
+    return p;
+  };
+  const peer = mk(50, 'simpeer', 'Vivec, Arena', true); // stands in another cell, holds CELL
+  mk(1, 'Ann', CELL);
+  mk(2, 'Far', '10,10');
+  (world as unknown as { authority: { holderOf(c: string): number | undefined } }).authority.holderOf = (c) => (c === CELL ? peer.id : undefined);
+  const doc = await cells.get(CELL);
+  (doc.actorDeaths ??= {})['c:50:1'] = { deathNo: 1, atH: 10, reset: true };
+  (doc.enabled ??= {})['c:60:1'] = false;
+  assert.deepEqual(await world.staffClearRef(CELL, 'c:50:1', 'Adm'), { wasDead: true, wasDisabled: false });
+  const dead = got.filter((e) => e.name === 'ObjectEnabled');
+  assert.deepEqual(dead.map((e) => e.who).sort(), ['Ann', 'simpeer'], 'the holder peer and the player in range; not a player far away');
+  for (const e of dead) assert.equal(e.body.revive, true);
+  assert.equal(dead[0]!.body.enabled, true);
+  got.length = 0;
+  await world.staffClearRef(CELL, 'c:60:1', 'Adm');
+  const peerGot = got.find((e) => e.who === 'simpeer');
+  assert.equal(peerGot?.body.enabled, true, 'a disable-only clear re-enables the peer\'s copy');
+  assert.equal(peerGot?.body.revive, undefined, 'and carries no revive');
+});
