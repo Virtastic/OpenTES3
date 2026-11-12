@@ -1,0 +1,77 @@
+# Playtest incident card (staff)
+
+Written for the 2026-11-16 mixed-progress party session (PLAYTEST.md section 14). It came out
+of a dry run of each incident against the code (OT3-159).
+
+**Where commands go.** Admin dashboard, **Console** page: type the line exactly as shown. There
+is no chat command path: `/x` typed in game chat is plain chat. The same line also works as
+`POST /admin/api/command {"line":"/list"}` with a dashboard session. A name or cell with
+spaces goes in double quotes (`"Seyda Neen, Arrille's Tradehouse"`). A dashboard
+**moderator** runs at rank 2 (rank 1 when their account's in-game rank is lower). The
+**owner** runs at rank 3. Every command writes one row to the **Audit** page
+(`GET /admin/api/audit`), refusals included. The reply tells you what changed. Staff cannot
+act on someone of equal or higher rank.
+
+**Marks.** **T** = covered by a test (most are in `server/test/staff-drill.test.ts`). **R** =
+checked by reading the code only.
+
+## Find people first
+
+| Need | Command | Check after |
+|---|---|---|
+| Who is online, where, with whom | `/list`: id, name, (account charKey), rank, cell, `party: …`, `DOWNED`, `fork <id>`, `SIM PEER` | Use the **name** or **charKey** in every command below. **T** |
+| Map, region, mute state per player | Dashboard Overview (`GET /admin/api/overview`): players with cell, region, pos, muted, anomalies; `sim` | **R** |
+
+## Incidents
+
+| # | Incident | Command / route (rank) | What it does | Check after | |
+|---|---|---|---|---|---|
+| 1 | Stuck in world, still connected | `/send <player> @respawn [reason]` or `/send <player> <otherPlayer>` (1) | Live teleport, no disconnect. The client loads the cell itself, so this works when the cell is unsimulated or the peer is down. | The player says they arrived. If not, use the next row. | **T** |
+| 1 | Endless loading, broken cell, client wedged | `/unstick <player\|account\|charKey> <reason>` (1) | Disconnects them (if online) and moves the **saved** position to the respawn point (`[rules] respawn*`). Works offline and during an outage. | They rejoin at the respawn point. | **T** (existing) |
+| 1 | Staff go to them | `/tpto <player>` (1). Works only with your own character in the world, not from the dashboard alone. | | | **R** |
+| 2 | Look at one character's quest | `/quest <player>` (journal), `/quest <player> fargoth` (filter), `/quest <player> globals` (story globals) (0 for yourself, 1 for others). Online only. | Read only. | | **T** |
+| 2 | Look at a character's world facts | `/facts <player\|charKey>`, or dashboard Players → World facts (`GET /admin/api/facts?who=`) (1). Online or offline. | Facts per cell, ref, kind and quest stage, and whose world they are viewing (party). | | **T** (factadmin.test.ts) |
+| 2 | One fact is wrong (NPC gone or dead only for them) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>`; whole cell: `clearcell "<cellKey>"`; everything: `clearall`; one quest's facts: `clearquest <questId>` (1) | Live: the player's screen changes at once, with no disconnect. Party followers who see this character's world change with it. A follower's **own** facts change only their own world. | The reply lists removed, kept and failed. A fact that another reached quest also produces is **kept**. | **T** (factadmin.test.ts) |
+| 2 | Stage skipped or wrong, encounter never spawned | `/quest set <player> <questId> <index> [effects]` / `/quest clear <player> <questId>` (1) | **Disconnects** the player and edits the journal on disk. Clears their spawn cooldowns and the quest's later-stage facts. `effects` also applies the world changes of stages up to `index`. | The player rejoins and sees the new journal. Party members see nothing until then. | **T** (offline-staff, quest-effects) |
+| 2 | Undo a whole character to before the break | `/restore <player> <minutesAgo> <reason>` (2) | Disconnects them and restores a snapshot. Facts come back with the snapshot. | The reply gives the snapshot time. | **T** (restore.test.ts) |
+| 3 | Quest NPC dead or disabled for **everyone** | `/refstate "<cellKey>" <refKey>` (1) | Shows the shared death (unique: back in 2 h; open-world: 72 h; or stays dead) and shared disable, and the last 5 writes: who sent each (usually the sim peer) and the killer. Kept in memory since this process started. | Older history: logs with `text=<refKey>` (row 10). | **T** |
+| 3 | Clear it | `/refstate "<cellKey>" <refKey> clear -- <reason>` (2) | Drops the shared death and disable (a script's stored *enable* stays). Live `ObjectEnabled` to everyone in range **except** players whose own fact governs that ref. | The NPC stands for the others. If the sim peer's copy still lies dead, it stands at the peer's next load of the cell. The whole-cell hammer is `resetCell` (owner, dashboard action). | **T** |
+| 4 | Private fight never ends, player is a ghost to others, original looks dead to them | `/forks` or `/forks <player\|cellKey>` (1), then `/forks end <id> -- <reason>` (1) | Retires the fork's live copies on the peer and clears the `forked` facts live. A copy that already died stays dead for the members, as at a normal end. | `/list` no longer shows `fork <id>`. Log `phase.fork_staff_end`. | **T** |
+| 5 | Stuck downed | `/downed` (list, including parked downs of offline characters and owed respawns), then `/downed revive <player>` (1) | Stands them up where they lie, with the normal HP fraction and protection window, and no helper reward. | Log `downed.revived` with method `staff`. | **T** |
+| 5 | Dead and never respawns, or should respawn instead | `/respawn <player\|charKey> [reason]` (1) | Downed on: ends a live down (as if they gave up), drops a parked down or owed respawn, then respawns. Downed off: the plain respawn. Offline with a parked down: dropped, and the next login is ordinary. | The player is at the respawn point. | **T** |
+| 5 | Keeps dying on respawn | `/downed unprotect <player>` lifts protection early (rarely what you want). `/send <player> @respawn` gets them away from the killer. Check `/refstate` on the killer. | | | **T** |
+| 6 | What do they have | `/inventory <player\|charKey> [text]` (1) | Saved inventory record (online: as of the last client sync) and their item-source tally. Worst characters for the whole server: `GET /admin/api/itemsources`. | | **T** |
+| 6 | Lost item | `/restoreitem <player> <recordId> <count> <reason>` (2). Disconnects and edits the doc. Live alternative: `/give <player> <recordId> <count> <reason>` (2, online). | Both are ledgered. `/give` credits item sources as `staff`. | | **T** (existing) |
+| 6 | Duplicated item | `/takeitem <player> <recordId> <count\|all> <reason>` (2) | Disconnects, removes from the saved doc, ledgers it. | The reply gives the count removed. "holds no …" means nothing changed. | **T** |
+| 7 | Chat abuse | `/mute <account> <minutes\|perm> [reason]`, `/unmute <account>` (1). `/chatlog <player> [minutes]` (1) for evidence. | | | **T** (existing) |
+| 7 | Remove from session | `/kick <player> [reason]` (1). `/ban <account> [30m\|12h\|7d\|perm] <reason>` (2) bans the **account** (OAuth sign-ins map to their account). `/ipban <player\|ip> …` (2) only when `[limits] trustedProxies` is set behind the proxy. `/logins <account>` (2) lists alts. | | | **T** (existing) |
+| 7 | Duel or PvP harassment | `/pvpoff <player> [reason]` (1) | Ends their duel and drops their PvP flag, which stays off for 5 min. The arena pit is PvP by standing in it: `/send` them out. | | **T** |
+| 7 | Offensive name | `/rename <player> <new name> -- <reason>` (1) | Renames the **character** and disconnects the player. Others see the new name when they rejoin. This is not the handle-change path. Staff **cannot** change an account **handle**; the player changes it on the sign-in page. | | **T** (existing) |
+| 7 | Reports | `/reports [n]`, `/triage <#> claim\|close\|open` (1), dashboard Reports page | | | **T** (existing) |
+| 8 | Sim peer state | Overview `sim: {state, unsimulatedSec, reason, kind, nextRetrySec}`, `simRegions`. Logs: `sim.state`, `simpeer.cells_unsimulated`. | Recovery is automatic (server/README.md "When the sim peer dies"). Players see "The world's simulation is restarting". | | **R** |
+| 8 | Force a peer restart | `POST /admin/api/peers/rolling-restart` (owner) | One region at a time. | Log has the outcome. | **R** |
+| 8 | Restart the world process | First `/schedule 5m <text>` (2) or the broadcast action. Then `POST /admin/api/restart` (owner). | SIGTERM path: flush, SHUTDOWN, resume tickets parked, so clients rejoin in place. Downs and duels are memory only and are **lost**: a downed body comes back dead and takes one plain respawn. | | **R** |
+| 8 | Maintenance | `POST /admin/api/maintenance {"on":true,"message":"…"}` (owner) | Disconnects everyone and refuses joins until `{"on":false}`. | | **R** |
+| 9 | Broadcast | Dashboard broadcast action (`POST /admin/api/action {"kind":"broadcast","detail":"…"}`) (moderator), or `/motd <text>` (2, also sets the MOTD) | | | **R** |
+| 9 | Cap players, close registration, probation, mid-session | `/live` (show), `/live maxPlayers 40`, `/live registration closed`, `/live probationHours 0` (owner) | In memory until the next restart, so save it in Settings too. maxPlayers: players already in stay. Probation: each player's next login. Registration: sign-up inside the game connection. A gateway front door uses its own config. | | **T** |
+| 9 | `[rules] downed` on/off | Settings page plus restart only (built at boot) | Players down at the restart: see row 8 restart. | | **R** |
+| 10 | Logs for a bug report | `GET /admin/api/logs?since=2026-11-16T18:00Z&until=2026-11-16T18:30Z&text=<charKey or name or cell>[&filter=phase.]` (moderator) | Reads the current file and all 5 rotations (about 40 MB), oldest first, up to 20 000 lines. | | **T** |
+| 10 | Snapshot / backup now | `GET /admin/api/export` (owner): tar of the data dir, checkpointed | | Keep it with the session notes. | **R** |
+| 10 | Per-character state | `/inventory`, `/facts`, `/quest … globals` per character in the bug list. A full doc: the export above (`players.db`). | | | **R** |
+
+## Metrics to save at the end (`GET /metrics`, bearer `[metrics] token`; or `GET /admin/api/metrics`)
+
+| Metric | Trouble when |
+|---|---|
+| `omwmp_world_simulated` / `omwmp_world_unsimulated_seconds` / `omwmp_region_unsimulated_seconds` | simulated 0 for more than 120 s (joins refused), any outage over 10 min |
+| `omwmp_simpeer_crashed_total`, `omwmp_simpeer_disabled` | more than 1 crash in the session; disabled = 1 |
+| `omwmp_peer_frame_interval_ms` (p99), `omwmp_peer_sim_real_ratio` | p99 > 50 ms (peer behind); ratio well under 1 |
+| `omwmp_item_increase_total{result="unexplained"}` vs `explained` | a steady stream from ONE character (`/admin/api/itemsources`); a sprinkle across everyone is missing coverage |
+| `omwmp_phase_captures_total{result="unattributed"}` vs `captured` | unattributed growing with quest activity: effects landing in the shared world (incident 3) |
+| `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` | any steady growth: clients claiming stages the tables do not allow |
+| `omwmp_phase_cells_over_alert`, `omwmp_phase_capped_total`, `omwmp_phase_max_per_cell` | over_alert > 0; capped growing (players refused their own world) |
+| `omwmp_phase_forks_total{result}` | `staff_end` > 0 or `stale` growing: forks not ending by themselves |
+| `omwmp_disconnects_total`, `omwmp_pong_timeout_drops_total` | a jump that matches a peer restart or lag |
+| `omwmp_backpressure_dropped_total`, `omwmp_outbound_buffered_bytes` | drops growing: a client or the box cannot keep up |
+| `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
+| `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |

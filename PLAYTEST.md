@@ -922,6 +922,10 @@ log `item.pickup_claim_mismatch` / `item.barter_claim_refused`. Sources by resul
 AddItem on the player, dialogue rewards), `harvest`, `alchemy`, `trade`, `staff`, `reward`; still
 heuristic: `purchase_*`; still wildcard for old clients: `quest`.
 
+**When something breaks** (staff): the one-page incident card, [docs/PLAYTEST-OPS.md](docs/PLAYTEST-OPS.md):
+incident -> exact Console command or route -> what to check after, verified against the code
+(OT3-159). Commands go in the dashboard Console, not game chat.
+
 **Reporting.** There is no in-game bug report (the Social panel's report is for reporting a
 *player*, and refuses yourself). One line per problem in the session channel: time (UTC), both
 character names, the cell, what each player saw, and a screenshot from each side for anything
