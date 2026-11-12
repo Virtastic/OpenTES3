@@ -1,0 +1,204 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278: core/itemsource.ts -- observe-only attribution of inventory increases.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { metrics } from '../src/metrics';
+import { ItemSources, itemSources, PENDING_MS, CREDIT_BACK_MS, RING, MAX_PENDING, MAX_CHARS } from '../src/core/itemsource';
+import type { Player } from '../src/core/players';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
+
+const inv = (o: Record<string, number>) => Object.entries(o).map(([id, n]) => ({ id, n }));
+const before = (o: Record<string, number>) => new Map(Object.entries(o));
+const P = (charId = 'c1', extra: Partial<Player> = {}) => ({ charId, accountKey: 'acct', cellKey: 'seyda neen', ...extra }) as Player;
+const BASE = { iron_dagger: 1 }; // a non-empty `before`, so nothing is the baseline declaration
+const got = (result: string, source: string) => metrics.itemIncrease.get({ result, source }) ?? 0;
+
+function fresh(): ItemSources { metrics.itemIncrease.reset(); return new ItemSources(); }
+
+test('each server-seen source explains the matching increase', () => {
+  for (const kind of ['pickup', 'container', 'trade', 'staff', 'reward', 'script'] as const) {
+    const s = fresh(); const p = P();
+    s.credit(p, kind, 'Ebony_Shield', 2, 'balmora', 1000);
+    s.observe(p, before(BASE), inv({ ...BASE, ebony_shield: 2 }), 2000);
+    assert.equal(got('explained', kind), 1, kind);
+    assert.equal(s.tally('c1')!.explained, 1);
+  }
+});
+
+test('wildcard credits: a content-ref pickup explains one id, a journal entry a few', () => {
+  const s = fresh(); const p = P();
+  s.credit(p, 'pickup', undefined, 1, 'x', 1000);
+  s.observe(p, before(BASE), inv({ ...BASE, a: 1, b: 1 }), 1500);
+  assert.equal(got('explained', 'pickup'), 1);
+  s.sweep(1500 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 1, 'the second id was not covered by a one-use wildcard');
+  s.credit(p, 'quest', undefined, 1, 'x', 20_000);
+  s.observe(p, before(BASE), inv({ ...BASE, c: 1, d: 1, e: 1 }), 20_500);
+  assert.equal(got('explained', 'quest'), 3);
+});
+
+test('benign classes: baseline, chargen, bound, engine-minted, gold with a hint', () => {
+  const s = fresh();
+  s.observe(P(), before({}), inv({ common_shirt_01: 1, gold_001: 50 }), 1000);
+  assert.equal(got('explained', 'baseline'), 2);
+  s.observe(P('c2', { inChargen: true }), before(BASE), inv({ ...BASE, pick: 1 }), 1000);
+  assert.equal(got('explained', 'chargen'), 1);
+  s.observe(P('c3'), before(BASE), inv({ ...BASE, bound_dagger: 1, 'Generated:0x5': 1 }), 1000);
+  assert.equal(got('explained', 'bound'), 1);
+  assert.equal(got('explained', 'crafted'), 1);
+  s.observe(P('c4', { goldHint: { source: 'merchant', at: 900 } }), before({ gold_001: 10 }), inv({ gold_001: 300 }), 1000);
+  assert.equal(got('explained', 'gold_merchant'), 1);
+});
+
+test('the test-hook give shape: a known item from nowhere is unexplained, logged, tallied, NOT refused', () => {
+  const s = fresh(); const p = P();
+  const b = before(BASE); const a = inv({ ...BASE, daedric_katana: 1 });
+  const bSnap = JSON.stringify([...b]); const aSnap = JSON.stringify(a);
+  s.observe(p, b, a, 1000);
+  assert.equal(got('unexplained', 'none'), 0, 'held for a late credit first');
+  s.sweep(1000 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 1);
+  assert.deepEqual(s.tally('c1'), { unexplained: 1, unexplainedItems: 1, unexplainedValue: 0, likely: 0, explained: 0 });
+  assert.equal(JSON.stringify([...b]), bSnap, 'before is read-only');
+  assert.equal(JSON.stringify(a), aSnap, 'after is read-only');
+  assert.deepEqual(s.worst().map((w) => w.charId), ['c1']);
+});
+
+test('a value estimate is summed when the server has one', () => {
+  const s = fresh(); s.valueOf = (id) => (id === 'daedric_katana' ? 3000 : undefined);
+  s.observe(P(), before(BASE), inv({ ...BASE, daedric_katana: 2 }), 1000);
+  s.sweep(1000 + PENDING_MS + 1);
+  assert.equal(s.tally('c1')!.unexplainedValue, 6000);
+});
+
+test('ordering: a credit that arrives after the report, within the window, explains it', () => {
+  const s = fresh(); const p = P();
+  s.observe(p, before(BASE), inv({ ...BASE, netch_leather_boots: 1 }), 1000);
+  s.credit(p, 'container', 'netch_leather_boots', 1, 'x', 1000 + PENDING_MS - 1);
+  s.sweep(1000 + PENDING_MS + 100);
+  assert.equal(got('explained', 'container'), 1);
+  assert.equal(got('unexplained', 'none'), 0);
+  // ...and too late does not.
+  s.observe(p, before(BASE), inv({ ...BASE, x: 1 }), 50_000);
+  s.sweep(50_000 + PENDING_MS + 1);
+  s.credit(p, 'container', 'x', 1, 'x', 50_000 + PENDING_MS + 2);
+  assert.equal(got('unexplained', 'none'), 1);
+});
+
+test('stale and spent credits do not explain; partial coverage leaves the rest pending', () => {
+  const s = fresh(); const p = P();
+  s.credit(p, 'pickup', 'arrow', 5, 'x', 0);
+  s.observe(p, before(BASE), inv({ ...BASE, arrow: 5 }), CREDIT_BACK_MS + 1);
+  s.sweep(CREDIT_BACK_MS + PENDING_MS + 2);
+  assert.equal(got('unexplained', 'none'), 1, 'a credit older than the window is not used');
+  s.credit(p, 'pickup', 'arrow', 3, 'x', 100_000);
+  s.observe(p, before({ ...BASE, arrow: 5 }), inv({ ...BASE, arrow: 10 }), 100_001);
+  s.sweep(100_001 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 2, '3 of 5 credited: the other 2 are unexplained');
+  assert.equal(s.tally('c1')!.unexplainedItems, 7);
+});
+
+test('purchase heuristics: gold fell in the same report, or a merchant purse rose', () => {
+  const s = fresh(); const p = P();
+  s.observe(p, before({ gold_001: 500 }), inv({ gold_001: 300, silver_longsword: 1 }), 1000);
+  assert.equal(got('unobservable-source-likely', 'purchase_gold_fell'), 1);
+  s.credit(p, 'purchase', undefined, 1, 'x', 2000);
+  s.observe(p, before({ gold_001: 300 }), inv({ gold_001: 300, silver_dagger: 1 }), 2500);
+  assert.equal(got('unobservable-source-likely', 'purchase_purse_rose'), 1);
+  assert.equal(s.tally('c1')!.likely, 2);
+});
+
+test('memory is bounded: the ring, the pending list and the character map', () => {
+  const s = fresh(); const p = P();
+  for (let i = 0; i < RING * 3; i++) s.credit(p, 'container', `i${i}`, 1, 'x', 1000);
+  s.observe(p, before(BASE), inv({ ...BASE, i0: 1, [`i${RING * 3 - 1}`]: 1 }), 1001);
+  assert.equal(got('explained', 'container'), 1, 'only the newest RING credits are kept');
+  const many: Record<string, number> = { ...BASE };
+  for (let i = 0; i < MAX_PENDING + 10; i++) many[`z${i}`] = 1;
+  s.observe(p, before(BASE), inv(many), 2000);
+  assert.ok(got('unexplained', 'none') >= 10, 'overflow past MAX_PENDING is settled at once');
+  for (let i = 0; i < MAX_CHARS + 5; i++) s.credit(P(`k${i}`), 'trade', 'a', 1, 'x', 3000);
+  assert.equal(s.tally('c1'), undefined, 'the oldest character is dropped at MAX_CHARS');
+  assert.ok(s.tally(`k${MAX_CHARS + 4}`));
+});
+
+test('off: nothing is counted or kept; the system peer is never tracked', () => {
+  const s = fresh(); s.mode = 'off';
+  s.credit(P(), 'pickup', 'a', 1, 'x', 1);
+  s.observe(P(), before(BASE), inv({ ...BASE, b: 1 }), 2);
+  s.sweep(PENDING_MS + 10);
+  assert.equal(s.tally('c1'), undefined);
+  assert.equal(metrics.itemIncrease.toText().includes('result='), false);
+  const on = fresh();
+  on.observe(P('peer', { system: true }), before(BASE), inv({ ...BASE, b: 1 }), 2);
+  assert.equal(on.tally('peer'), undefined);
+});
+
+test('hot path: a declaration with no increase is cheap', () => {
+  const s = fresh(); const p = P();
+  const items: Record<string, number> = {};
+  for (let i = 0; i < 200; i++) items[`item_${i}`] = 5;
+  const b = before(items); const a = inv(items);
+  s.observe(p, b, a, 0);
+  const N = 20_000;
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i < N; i++) s.observe(p, b, a, i);
+  const perCallUs = Number(process.hrtime.bigint() - t0) / 1000 / N;
+  // A 200-stack inventory is one Map lookup per stack; 2 s diffs make this negligible.
+  assert.ok(perCallUs < 50, `observe took ${perCallUs.toFixed(2)} us per 200-stack report`);
+});
+
+// ------------------------------------------------------------------------- through the server
+
+async function play(mode: 'observe' | 'off') {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { limits: { itemSourceCheck: mode } } });
+  const c = await TestClient.connect(server.port);
+  const { welcome } = await c.joinAsNew('Grantee');
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendEvent('ChargenComplete', {});
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 200));
+  const seen = c.inbox.events.length;
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id: 'daedric_katana', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  await server.flush();
+  const doc = readPlayerDoc(dataDir, charId);
+  const after = c.inbox.events.slice(seen).map((e) => (e as { name?: string }).name);
+  return { server, c, charId, doc, after };
+}
+
+test('observe changes neither the record nor the outgoing messages; the admin API shows the tally', async (t) => {
+  const on = await play('observe');
+  t.after(() => { on.c.close(); return on.server.close(); });
+  assert.deepEqual(on.doc?.['inventory'], [{ id: 'iron_dagger', n: 1 }, { id: 'daedric_katana', n: 1 }], 'not refused');
+  assert.equal(itemSources.tally(on.charId)?.unexplained, 1);
+  assert.ok((metrics.itemIncrease.get({ result: 'unexplained', source: 'none' }) ?? 0) >= 1);
+
+  // The admin Accounts list carries it next to the character.
+  const base = `http://127.0.0.1:${on.server.port}/admin/api`;
+  const owner = await fetch(`${base}/setup/owner`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'owner@example.com', password: 'a-long-enough-passphrase' }) });
+  assert.equal(owner.status, 200);
+  const token = (await owner.json() as { token: string }).token;
+  const auth = { authorization: `Bearer ${token}` };
+  const list = await (await fetch(`${base}/accounts`, { headers: auth })).json() as
+    { accounts: { characterList: { itemSource?: { unexplained: number } | null }[] }[] };
+  const rows = list.accounts.flatMap((a) => a.characterList);
+  assert.ok(rows.some((r) => r.itemSource?.unexplained === 1), JSON.stringify(rows));
+  const worst = await (await fetch(`${base}/itemsources`, { headers: auth })).json() as { mode: string; characters: { charId: string }[] };
+  assert.equal(worst.mode, 'observe');
+  assert.ok(worst.characters.some((w) => w.charId === on.charId));
+
+  const off = await play('off');
+  t.after(() => { off.c.close(); return off.server.close(); });
+  assert.deepEqual(off.doc?.['inventory'], on.doc?.['inventory'], 'same record either way');
+  assert.deepEqual(off.after, on.after, 'same outgoing messages either way');
+  assert.equal(itemSources.tally(off.charId), undefined);
+  itemSources.reset();
+});

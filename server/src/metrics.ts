@@ -348,6 +348,11 @@ export const metrics = {
   // merchant | quest | trade | admin | other). A dupe is a spike, usually on 'other'.
   goldIn: reg(new Counter('omwmp_gold_in_total', 'Gold entering player inventories, by source.', ['source'])),
   goldOut: reg(new Counter('omwmp_gold_out_total', 'Gold leaving player inventories, by source.', ['source'])),
+  // OT3-278 (core/itemsource.ts, observe only): every count increase a declaration shows, by
+  // whether a server-seen event explains it. result: explained | unobservable-source-likely |
+  // unexplained; source: the credit or benign class (pickup, container, trade, staff, reward,
+  // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*), 'none' if unexplained.
+  itemIncrease: reg(new Counter('omwmp_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
   itemMovers: reg(new TopMovers('omwmp_item_top_movers', 'Items gained most across players over the last 1-2 hours (top 10).')),
 
   movesRefused: reg(

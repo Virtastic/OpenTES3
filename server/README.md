@@ -59,6 +59,19 @@ Metrics: `GET /metrics` serves the Prometheus text format, gated on
 `401`) while disabled or tokenless, so the endpoint is invisible until an operator turns it
 on. `/status` is unaffected: still public, still unauthenticated.
 
+Economy and provenance series (observe only, nothing is refused by them):
+- `omwmp_gold_in_total{source}` / `omwmp_gold_out_total{source}` and `omwmp_item_top_movers`
+  (OT3-189): where gold enters and leaves, and which items are gained fastest.
+- `omwmp_item_increase_total{result,source}` (OT3-278, `src/core/itemsource.ts`,
+  `[limits] itemSourceCheck`): every count increase a `PlayerInventory` shows, matched against
+  what the server saw within ~30 s before / 10 s after. `result` is `explained` (source = the
+  credit: `pickup`, `container`, `trade`, `staff`, `reward`, `quest`, `script`, or a benign class:
+  `baseline`, `chargen`, `bound`, `crafted`, `gold_<hint>`), `unobservable-source-likely`
+  (`purchase_gold_fell`, `purchase_purse_rose`) or `unexplained` (`none`). Each unexplained one
+  also logs `item.unexplained_increase` (character id, item, delta, cell, last credits; rate
+  limited) and adds to the character's `itemSource` tally on `GET /admin/api/accounts`;
+  `GET /admin/api/itemsources` lists the worst characters.
+
 Signals: `SIGTERM`/`SIGINT` = graceful shutdown (every session gets
 `SessionDisconnect SHUTDOWN`, accounts are flushed); `SIGUSR1` = flush accounts now.
 

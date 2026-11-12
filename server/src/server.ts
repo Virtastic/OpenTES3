@@ -42,6 +42,7 @@ import { respawnDowned } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
+import { itemSources } from './core/itemsource';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { AdminAudit, LoginLog } from './core/admin-audit';
@@ -483,6 +484,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const p = roster.get(playerId);
       if (!p || p.system || count <= 0) return;
       if (recordId.toLowerCase() === GOLD_ID) hintGold(p, 'quest');
+      itemSources.credit(p, 'reward', recordId, count); // OT3-278
       tradeLedger.write({
         id: 0, ts: Date.now(), reason: `plugin reward: ${source}`,
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
@@ -750,6 +752,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278: assigned once the supervisor exists (below); /status and the dashboard read it.
   let simHealthImpl: SimHealth | undefined;
   let regionOfImpl: (cellKey: string) => string | null = () => null;
+  // OT3-278: observe-only item-source attribution (core/itemsource.ts).
+  itemSources.mode = config.limits.itemSourceCheck;
+  const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
+  (itemSourceTick as { unref?: () => void }).unref?.();
   const stateCtx: StateCtx = {
     onDamaged: (p) => busy.damaged(p),
     worldPeer: () => worldPeerImpl(),
@@ -845,6 +851,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     mentorOk: (p) => socialStore.getMentor(p.accountKey) !== 'revoked',
     give: (p, gold, note) => {
       hintGold(p, 'quest');
+      itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
       p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, note });
     },
     ledger: (e) => tradeLedger.write(e),
@@ -1155,6 +1162,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
     recentLogs: (limit, filter) => logHistory(limit, filter),
     metricsSnapshot: () => summariseMetrics(),
+    itemSourceOf: (charId) => itemSources.tally(charId), // OT3-278
+    itemSourceWorst: () => itemSources.worst(),
     // OT3-192: the Economy page. OT3-189's counters as JSON: gold in/out by source since this
     // process started, and the items gained most over the last 1-2 hours.
     worldMap: () => {
@@ -2794,6 +2803,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       clearInterval(presenceTick);
       schedule.stop();
       clearInterval(pluginTick);
+      clearInterval(itemSourceTick);
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

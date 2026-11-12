@@ -298,6 +298,9 @@ export interface Config {
     loginPerMinPerIp: number;
     // H2: a new account's first N hours: no drops or container puts in the shared world, slower chat. 0 = off.
     probationHours: number;
+    // OT3-278: core/itemsource.ts. observe = count/log/tally where each inventory increase came
+    // from (never refuses); off = do nothing.
+    itemSourceCheck: 'observe' | 'off';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -857,6 +860,7 @@ function validate(t: Tree): Config {
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),
       probationHours: optNum(t, 'limits', 'probationHours', 24),
+      itemSourceCheck: optEnum(t, 'limits', 'itemSourceCheck', ['observe', 'off'] as const, 'observe'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

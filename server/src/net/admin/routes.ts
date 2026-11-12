@@ -42,6 +42,7 @@
 //   GET  /admin/api/metrics            [moderator] the existing registry, as JSON
 //   GET  /admin/api/worldmap           [moderator] the live map's background image (land records)
 //   GET  /admin/api/economy            [moderator] gold sources/sinks, top item movers (OT3-192)
+//   GET  /admin/api/itemsources        [moderator] characters with unexplained item increases (OT3-278)
 //   GET  /admin/api/signups?days=      [moderator] new accounts, probation, limiter, shared IPs, bans (OT3-192)
 //   GET  /admin/api/accounts           [moderator]
 //   POST /admin/api/accounts/role      [owner]
@@ -161,6 +162,10 @@ export interface AdminDeps {
   metricsSnapshot(): unknown;
   /** OT3-192: the Economy page (gold sources and sinks, top item movers). */
   economy?(): unknown;
+  /** OT3-278: one character's item-source tally (core/itemsource.ts); absent = not this process. */
+  itemSourceOf?(charId: string): unknown;
+  /** OT3-278: characters with unexplained item increases, worst first. */
+  itemSourceWorst?(): unknown;
   /** The live map's background: the world drawn from the game's land records, or undefined. */
   worldMap?(): { png: Buffer; x0: number; y0: number; x1: number; y1: number; px: number } | undefined;
   /** OT3-192: the Signups & abuse page (recent accounts, probation, limiter, shared IPs, bans). */
@@ -1115,6 +1120,11 @@ export function adminRoutes(deps: AdminDeps) {
       json(res, 200, deps.economy());
       return true;
     }
+    if (method === 'GET' && path === '/admin/api/itemsources' && deps.itemSourceWorst) {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      json(res, 200, { mode: (deps.config() as { limits?: { itemSourceCheck?: string } }).limits?.itemSourceCheck ?? 'observe', characters: deps.itemSourceWorst() });
+      return true;
+    }
     if (method === 'GET' && path === '/admin/api/signups' && deps.signups) {
       if (!await gate(req, res, auth, 'moderator')) return true;
       json(res, 200, deps.signups(Number(url.searchParams.get('days') ?? 7)));
@@ -1149,7 +1159,9 @@ export function adminRoutes(deps: AdminDeps) {
           characterList: listed[i]!.map((c) => {
             const card = cards.get(c.id);
             return { name: card?.name || c.name, level: card?.level ?? 1, cell: card?.cell ?? null,
-              lastPlayedAt: c.lastPlayedAt ?? null };
+              lastPlayedAt: c.lastPlayedAt ?? null,
+              // OT3-278: "N unexplained item increases, total value ~V" (observe only; null = none seen).
+              ...(deps.itemSourceOf ? { itemSource: deps.itemSourceOf(c.id) ?? null } : {}) };
           }),
           // Email is contact data. A moderator listing does not need it and this response
           // travels to a browser, so it stays out of the payload entirely.

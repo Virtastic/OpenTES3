@@ -868,13 +868,17 @@ different stage of a quest A also takes. D = an alt of A's player with a differe
 log events `phase.fork` / `phase.fork_end` (private fights), `phase.party_shift` (anchor
 follow), `phase.capped`, `phase.cell_over_alert`, `phase.refused`, `phase.effect_unexpected`,
 `phase.capture_unattributed`, `quest.peer_journal_unattributed`, `quest.ondeath_grant`,
+`item.unexplained_increase` (an item no server-seen event explains -- observe only; a steady
+stream from ONE character is the signal, a sprinkle across everyone is coverage we lack),
 `downed.*`, `world.content_remapped` / `players.content_remapped` (must not appear after the
 first boot), `simpeer.crashed`, `authority.silent_peer`, `simpeer.cells_unsimulated`,
 `players.flush_failed`. Metrics (`[metrics] enabled` with a token): `omwmp_phase_active_peer_phases`,
 `omwmp_phase_max_per_cell`, `omwmp_phase_capped_total`, `omwmp_phase_cells_over_alert` (> 0 is a
 problem), `omwmp_phase_ghost_targets_max_per_viewer`, `omwmp_quest_effect_checks_total{result}`,
 `omwmp_peer_frame_interval_ms` (p99 > 50 = the peer is behind), `omwmp_peer_sim_real_ratio`,
-`omwmp_simpeer_crashed_total`, `omwmp_disconnects_total`, `omwmp_persist_flush_failed_total`.
+`omwmp_simpeer_crashed_total`, `omwmp_disconnects_total`, `omwmp_persist_flush_failed_total`,
+`omwmp_item_increase_total{result,source}` (the share of `unexplained` vs `explained` is the
+number this playtest is for; per character: `GET /admin/api/itemsources`).
 
 **Reporting.** There is no in-game bug report (the Social panel's report is for reporting a
 *player*, and refuses yourself). One line per problem in the session channel: time (UTC), both

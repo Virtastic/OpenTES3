@@ -15,6 +15,7 @@ import { log } from '../log';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
+import { itemSources } from './itemsource';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -804,6 +805,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // are keyed by record id, one entry per stack (#234), and are advisory: a bad state costs
   // fidelity, never an item. Bounded by the same entry cap so it cannot grow unchecked.
   countInventory(player, before, out); // OT3-189
+  itemSources.observe(player, before, out); // OT3-278: observe only, reads both maps
   const states = parseItemStatesL(tbl(body.get('itemStates')));
   // OT3-278: the newest SelfItemStates counter this client had applied when it took this
   // snapshot. Absent from an older client: its claims are taken as before.

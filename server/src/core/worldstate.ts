@@ -21,6 +21,7 @@ import { log } from '../log';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { hintGold } from './economy';
+import { itemSources } from './itemsource';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
@@ -2482,6 +2483,7 @@ export class WorldState {
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
       player.questTriggerAt = Date.now();
+      itemSources.credit(player, 'pickup', undefined, 1, cellKey); // OT3-278: a content ref names no record id here
       reply(true); // the client runs the real take; nothing to relay
       return;
     }
@@ -2490,6 +2492,8 @@ export class WorldState {
       return;
     }
     // First to ask wins. Exactly what delete() does, plus an answer.
+    const placedObj = doc.placed[ref.key];
+    if (placedObj) itemSources.credit(player, 'pickup', placedObj.recordId, placedObj.count, cellKey); // OT3-278
     delete doc.placed[ref.key];
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];
@@ -2932,6 +2936,7 @@ export class WorldState {
       if (player.system !== true ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed)
         : this.invEcho.peerEcho(cellKey, ref.key, itemId, signed)) {
         log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
+        if (op === 'take') itemSources.credit(player, 'script', itemId, n, cellKey); // OT3-278
         reply(true, undefined, cont?.stateSeq ?? 0);
         return;
       }
@@ -2949,6 +2954,7 @@ export class WorldState {
       if (plan.ok) {
         this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta));
         player.questTriggerAt = Date.now();
+        itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278
         if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
         reply(true, undefined, 0);
         player.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -n }, stateSeq: 0 });
@@ -2961,6 +2967,8 @@ export class WorldState {
     }
     if (isGold) {
       hintGold(player, 'merchant'); // OT3-189
+      // OT3-278: the purse rose = the player paid. The bought item may not have come as a take.
+      if ((goldDelta ?? 0) > 0) itemSources.credit(player, 'purchase', undefined, 1, cellKey);
       // A DELTA, not an absolute. Two players trading with the same merchant at once would
       // each compute a different absolute from their own stale view and the later write would
       // erase the earlier trade; deltas commute, so both land.
@@ -3030,6 +3038,7 @@ export class WorldState {
         return;
       }
       if (!player.system) player.questTriggerAt = Date.now(); // OnPCAdd (quests.ts guestWriteUnbacked)
+      itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278: every ok take below
       fromBase = plan.fromBase;
       if (plan.fromDelta > 0) {
         // Recovered once: the fact goes down by what was taken from it, the row is not touched.

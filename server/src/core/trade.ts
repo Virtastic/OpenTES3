@@ -21,6 +21,7 @@ import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 import { countTrade } from './economy';
+import { itemSources } from './itemsource';
 
 export type Item = { id: string; n: number };
 
@@ -154,6 +155,7 @@ export class Trades {
     this.d.setInventory(t.a.p.charId, nextA);
     this.d.setInventory(t.b.p.charId, nextB);
     countTrade([t.a.offer, t.b.offer]); // OT3-189
+    for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       for (const i of s.offer) this.d.binding?.handedOver(s.p.charId, o.p.charId, i.id);
     }

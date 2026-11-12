@@ -1,0 +1,232 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278 (re-ticket pending): WHERE DID THAT ITEM COME FROM? An OBSERVE-ONLY attributor.
+//
+// A character's inventory is DECLARED by its client (PlayerInventory, playerstate.ts). The server
+// drops unknown ids and caps counts and gold growth, and otherwise takes any known item
+// appearing. This module never refuses anything and never touches the record: it MEASURES how
+// many count increases have a server-seen source, so a test-hook `give` (or a modified client)
+// stands out on /metrics, in the log and on the admin character list before anything enforces.
+//
+// How: the events the server already handles leave CREDITS in a small per-character ring
+// (`credit()`): a loose item taken (ObjectTakeRequest ok), a container / corpse / merchant-stock
+// take (ContainerOpRequest ok), a server-executed trade, an AdminGive (staff /give, plugin and
+// helper rewards), a JournalEntry (dialogue/quest rewards: the server never sees the
+// player->AddItem itself, so a journal write opens a short wildcard window), a merchant purse
+// going UP (the player paid: a purchase). Each count increase an accepted declaration shows
+// (`observe()`) is matched against credits from the last CREDIT_BACK_MS; what is left waits
+// PENDING_MS for a credit that arrives after the report (the 2 s diff and the event race), and is
+// then `unexplained`.
+//
+// Classes (the metric's `result`):
+//   explained                  a credit (or a known-benign class: chargen, bound_*, an
+//                              engine-minted id, the first declaration of a character) covers it;
+//   unobservable-source-likely no credit, but a SOUND cheap heuristic says a legitimate source the
+//                              server cannot see did it: gold fell in the same declaration, or a
+//                              merchant purse rose within the window (purchase);
+//   unexplained                nothing at all.
+// Wildcard credits (a content-ref pickup names no record id on the wire; a journal reward names
+// none) explain any id, a bounded number of times: they are the main hole a cheat could ride.
+import { metrics } from '../metrics';
+import { log } from '../log';
+import type { Player } from './players';
+
+export type ItemSourceMode = 'observe' | 'off';
+export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase';
+export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
+
+export const CREDIT_BACK_MS = 30_000; // the same window economy.ts gives a gold hint
+export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
+export const RING = 32;               // credits kept per character
+export const MAX_PENDING = 16;        // unmatched increases held per character
+export const MAX_CHARS = 5_000;       // characters with a tally (oldest dropped first)
+const WILDCARD_USES: Partial<Record<CreditKind, number>> = { pickup: 1, quest: 4, purchase: 8 };
+const LOG_EVERY_MS = 10_000;          // per character
+const LOG_PER_MINUTE = 30;            // whole process
+const LAST_CREDITS = 5;
+
+interface Credit { kind: CreditKind; id: string | undefined; n: number; at: number; cellKey: string | undefined }
+interface Pending { id: string; n: number; at: number; cellKey: string | undefined; value: number | undefined }
+interface CharState {
+  ring: (Credit | undefined)[];
+  head: number;
+  pending: Pending[];
+  unexplained: number;
+  unexplainedCount: number;
+  unexplainedValue: number;
+  likely: number;
+  explained: number;
+  lastLogAt: number;
+  suppressed: number;
+  accountKey: string;
+}
+
+export interface ItemSourceTally {
+  unexplained: number; unexplainedItems: number; unexplainedValue: number; likely: number; explained: number;
+}
+
+const isGenerated = (id: string) => id.startsWith('$') || id.startsWith('generated:');
+
+export class ItemSources {
+  mode: ItemSourceMode = 'observe';
+  /** Base value of a record, when the server has record data (it does not today: esm.ts reads headers). */
+  valueOf: ((id: string) => number | undefined) | undefined = undefined;
+  private chars = new Map<string, CharState>();
+  private logWindow = { at: 0, n: 0 };
+
+  reset(): void { this.chars.clear(); this.logWindow = { at: 0, n: 0 }; this.mode = 'observe'; this.valueOf = undefined; }
+
+  private state(charId: string, accountKey: string): CharState {
+    let s = this.chars.get(charId);
+    if (!s) {
+      if (this.chars.size >= MAX_CHARS) this.chars.delete(this.chars.keys().next().value!);
+      s = { ring: new Array(RING), head: 0, pending: [], unexplained: 0, unexplainedCount: 0, unexplainedValue: 0,
+        likely: 0, explained: 0, lastLogAt: 0, suppressed: 0, accountKey };
+      this.chars.set(charId, s);
+    }
+    return s;
+  }
+
+  /** A server-seen event that can raise `p`'s count of `id` (undefined id = any record). */
+  credit(p: Player, kind: CreditKind, id: string | undefined, n: number, cellKey?: string, now = Date.now()): void {
+    if (this.mode === 'off' || p.system === true || !p.charId) return;
+    const s = this.state(p.charId, p.accountKey);
+    const lid = id?.toLowerCase();
+    const uses = lid === undefined ? (WILDCARD_USES[kind] ?? 1) : Math.max(1, Math.floor(n));
+    // A credit that arrives after the declaration settles what is waiting for it first.
+    let left = uses;
+    for (let i = 0; i < s.pending.length && left > 0; i++) {
+      const pd = s.pending[i]!;
+      if (now - pd.at > PENDING_MS) continue;
+      if (lid !== undefined && pd.id !== lid) continue;
+      const take = lid === undefined ? pd.n : Math.min(pd.n, left);
+      pd.n -= take;
+      left -= lid === undefined ? 1 : take;
+      if (pd.n === 0) {
+        s.pending.splice(i--, 1);
+        this.count(s, 'explained', kind);
+      }
+    }
+    if (left <= 0) return;
+    const slot = s.ring[s.head];
+    if (slot) { slot.kind = kind; slot.id = lid; slot.n = left; slot.at = now; slot.cellKey = cellKey; }
+    else s.ring[s.head] = { kind, id: lid, n: left, at: now, cellKey };
+    s.head = (s.head + 1) % RING;
+  }
+
+  /**
+   * One ACCEPTED declaration: `before` the stored counts, `after` the new ones. Read-only on both.
+   * The no-increase path allocates nothing.
+   */
+  observe(p: Player, before: ReadonlyMap<string, number>, after: readonly { id: string; n: number }[], now = Date.now()): void {
+    if (this.mode === 'off' || p.system === true || !p.charId) return;
+    const s0 = this.chars.get(p.charId);
+    if (s0) this.settle(p.charId, s0, now);
+    let goldDelta = -(before.get('gold_001') ?? 0); // gold all spent unless it is still listed
+    let anyGain = false;
+    for (let i = 0; i < after.length; i++) {
+      const e = after[i]!;
+      const d = e.n - (before.get(e.id) ?? 0);
+      if (e.id === 'gold_001') goldDelta = d;
+      if (d > 0) anyGain = true;
+    }
+    if (!anyGain) return;
+    // The first declaration a character makes (chargen kit, or a doc that had none) is the baseline.
+    const baseline = before.size === 0;
+    const s = s0 ?? this.state(p.charId, p.accountKey);
+    for (let i = 0; i < after.length; i++) {
+      const e = after[i]!;
+      const d = e.n - (before.get(e.id) ?? 0);
+      if (d <= 0) continue;
+      const id = e.id.toLowerCase();
+      if (baseline) { this.count(s, 'explained', 'baseline'); continue; }
+      if (p.inChargen === true) { this.count(s, 'explained', 'chargen'); continue; }
+      if (id.startsWith('bound_')) { this.count(s, 'explained', 'bound'); continue; } // conjured, temporary
+      if (isGenerated(id)) { this.count(s, 'explained', 'crafted'); continue; } // brewed / enchanted
+      if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`); continue; }
+      const { left, kind } = this.match(s, id, d, now);
+      if (left === 0) { this.count(s, 'explained', kind!); continue; }
+      // Purchase: the server sees the purse, not the sale. Gold leaving in the same declaration
+      // (or a merchant purse that rose within the window) is the sound tell of a barter buy.
+      if (id !== 'gold_001' && goldDelta < 0) { this.count(s, 'unobservable-source-likely', 'purchase_gold_fell'); continue; }
+      if (id !== 'gold_001' && this.match(s, id, left, now, 'purchase').left === 0) { this.count(s, 'unobservable-source-likely', 'purchase_purse_rose'); continue; }
+      if (s.pending.length >= MAX_PENDING) this.unexplained(p.charId, s, { id, n: left, at: now, cellKey: p.cellKey, value: this.valueOf?.(id) }, now);
+      else s.pending.push({ id, n: left, at: now, cellKey: p.cellKey, value: this.valueOf?.(id) });
+    }
+  }
+
+  /** Expire what waited PENDING_MS: unexplained. Called on each observe and by a periodic sweep. */
+  sweep(now = Date.now()): void {
+    for (const [charId, s] of this.chars) if (s.pending.length > 0) this.settle(charId, s, now);
+  }
+
+  tally(charId: string): ItemSourceTally | undefined {
+    const s = this.chars.get(charId);
+    return s && { unexplained: s.unexplained, unexplainedItems: s.unexplainedCount, unexplainedValue: s.unexplainedValue,
+      likely: s.likely, explained: s.explained };
+  }
+
+  /** Characters with at least one unexplained increase, worst first (the admin overview). */
+  worst(limit = 50): ({ charId: string; account: string } & ItemSourceTally)[] {
+    const out: ({ charId: string; account: string } & ItemSourceTally)[] = [];
+    for (const [charId, s] of this.chars) if (s.unexplained > 0) out.push({ charId, account: s.accountKey, ...this.tally(charId)! });
+    return out.sort((a, b) => b.unexplained - a.unexplained).slice(0, limit);
+  }
+
+  private match(s: CharState, id: string, need: number, now: number, only?: CreditKind): { left: number; kind: CreditKind | undefined } {
+    let kind: CreditKind | undefined;
+    // Exact ids first (newest first), then wildcards: a named credit is spent before a guess.
+    for (let pass = 0; pass < 2 && need > 0; pass++) {
+      for (let k = 1; k <= RING && need > 0; k++) {
+        const c = s.ring[(s.head - k + RING) % RING];
+        if (!c || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
+        if (only ? c.kind !== only : c.kind === 'purchase') continue;
+        if (pass === 0 ? c.id !== id : c.id !== undefined) continue;
+        if (pass === 0) { const t = Math.min(c.n, need); c.n -= t; need -= t; } else { c.n -= 1; need = 0; }
+        kind ??= c.kind;
+      }
+    }
+    return { left: need, kind };
+  }
+
+  private settle(charId: string, s: CharState, now: number): void {
+    for (let i = 0; i < s.pending.length; i++) {
+      const pd = s.pending[i]!;
+      if (now - pd.at <= PENDING_MS) continue;
+      s.pending.splice(i--, 1);
+      this.unexplained(charId, s, pd, now);
+    }
+  }
+
+  private count(s: CharState, result: ItemResult, source: string): void {
+    metrics.itemIncrease.inc({ result, source });
+    if (result === 'explained') s.explained++;
+    else if (result === 'unobservable-source-likely') s.likely++;
+  }
+
+  private unexplained(charId: string, s: CharState, pd: Pending, now: number): void {
+    metrics.itemIncrease.inc({ result: 'unexplained', source: 'none' });
+    s.unexplained++;
+    s.unexplainedCount += pd.n;
+    if (pd.value !== undefined) s.unexplainedValue += pd.value * pd.n;
+    if (now - s.lastLogAt < LOG_EVERY_MS) { s.suppressed++; return; }
+    if (now - this.logWindow.at >= 60_000) this.logWindow = { at: now, n: 0 };
+    if (this.logWindow.n >= LOG_PER_MINUTE) { s.suppressed++; return; }
+    this.logWindow.n++;
+    s.lastLogAt = now;
+    const last: { kind: string; id: string | null; n: number; agoMs: number; cellKey: string | null }[] = [];
+    for (let k = 1; k <= RING && last.length < LAST_CREDITS; k++) {
+      const c = s.ring[(s.head - k + RING) % RING];
+      if (c) last.push({ kind: c.kind, id: c.id ?? null, n: c.n, agoMs: now - c.at, cellKey: c.cellKey ?? null });
+    }
+    log('warn', 'item.unexplained_increase', {
+      char: charId, account: s.accountKey, item: pd.id, delta: pd.n, value: pd.value !== undefined ? pd.value * pd.n : null,
+      cellKey: pd.cellKey ?? null, lastCredits: last, suppressed: s.suppressed,
+      total: s.unexplained, note: 'observe only: nothing was refused',
+    });
+    s.suppressed = 0;
+  }
+}
+
+/** The process's one attributor (like `metrics`): every event site credits it directly. */
+export const itemSources = new ItemSources();

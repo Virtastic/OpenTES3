@@ -301,6 +301,13 @@ loginPerMinPerIp = 5              # auth attempts (Register+Login) per IP per mi
 # H2: a new account's first hours. It cannot hand items to anyone (no drops, no container
 # puts in the shared world) and chats at most one line per 5 s. 0 = no probation.
 probationHours = 24
+# Where did that item come from? (OT3-278, src/core/itemsource.ts.) Every count increase a
+# client's inventory declaration shows is matched against what the server saw shortly before or
+# after it (a pickup, a container/merchant take, a trade, a /give or reward, a journal write) and
+# counted on omwmp_item_increase_total{result,source}; an unmatched one logs
+# item.unexplained_increase and adds to the character's tally on the admin Accounts list.
+# OBSERVE ONLY: nothing is refused and no record changes. "off" = no tracking at all.
+itemSourceCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

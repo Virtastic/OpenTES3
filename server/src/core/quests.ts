@@ -22,6 +22,7 @@ import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { daysPassed } from './worldtime';
 import { log } from '../log';
 import { hintGold } from './economy';
+import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
 import { metrics } from '../metrics';
@@ -542,6 +543,7 @@ export class Quests {
 
   private journal(player: Player, body: LTable): void {
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
+    itemSources.credit(player, 'quest', undefined, 1, player.cellKey); // OT3-278: player->AddItem is never reported
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');

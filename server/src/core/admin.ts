@@ -28,6 +28,7 @@ import type { Moderation } from './moderation';
 import { broadcastChat } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
+import { itemSources } from './itemsource';
 import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
 import { questEffectsSummary, type QuestEffects } from './quest-effects';
 
@@ -670,6 +671,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (refused(t)) return rec.miss(name, t);
       rec.on(t);
       if (recordId.toLowerCase() === GOLD_ID) hintGold(t.online!, 'admin'); // OT3-189
+      itemSources.credit(t.online!, 'staff', recordId, count); // OT3-278
       t.online!.peer.sendEvent('AdminGive', { recordId, count });
       audit(rec, actor, 'give', { recordId, count, reason });
       return `Gave ${count}x ${recordId} to ${t.name}.`;
