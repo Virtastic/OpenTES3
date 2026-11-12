@@ -2070,6 +2070,16 @@ do
   local plain
   for _, raw in ipairs(env.calls.json) do local d = json.decode(raw); if d.t == 'SessionHello' then plain = d end end
   check('no page hashes = the old manifest shape', plain and plain.manifest[1].sha256 == nil)
+  check('no page sizes = size 0', plain and plain.manifest[1].size == 0)
+  -- OT3-278 (editions): sizes the own-files page knew ride the same string.
+  fresh()
+  env = stubs.install({ contentFiles = { 'builtin.omwscripts', 'Morrowind.esm' }, contentHashes = 'size:morrowind.esm=79837557' })
+  net = require('scripts.mp.net')
+  net.onOpen()
+  local sized
+  for _, raw in ipairs(env.calls.json) do local d = json.decode(raw); if d.t == 'SessionHello' then sized = d end end
+  check('a page-known size is on the entry', sized and sized.manifest[2].size == 79837557 and sized.manifest[2].sha256 == nil)
+  check('an unknown size stays 0', sized and sized.manifest[1].size == 0)
 end
 
 -- ============================================================ net.lua: testHooks in the hello (OT3-302)

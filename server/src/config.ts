@@ -135,7 +135,7 @@ export interface Config {
     // by name. Off by default; the harness turns it on for its own servers.
     allowHarnessAuth: boolean;
   };
-  content: { enforce: 'strict' | 'names' | 'off'; allowStockSwap: boolean;
+  content: { enforce: 'strict' | 'sizes' | 'names' | 'off'; allowStockSwap: boolean;
     /** OT3-278 (tables): the engine's encoding= (win1252 | win1250 | win1251): the peer cfg's and the tables'. */
     encoding: 'win1252' | 'win1250' | 'win1251' };
   sharing: {
@@ -691,7 +691,7 @@ function optNum(t: Tree, sec: string, key: string, dflt: number): number {
  * to the union each field is declared with.
  */
 export const ENUM_OPTIONS = {
-  'content.enforce': ['strict', 'names', 'off'],
+  'content.enforce': ['strict', 'hashes', 'sizes', 'names', 'off'],
   'rules.deathPenalty': ['none'],
   'rules.pvpZone': ['all', 'wilderness', 'none'],
   'rules.sayScope': ['world', 'proximity'],
@@ -864,7 +864,8 @@ function validate(t: Tree): Config {
       allowHarnessAuth: reqBool(t, 'login', 'allowHarnessAuth'),
     },
     content: {
-      enforce: reqEnum(t, 'content', 'enforce', ENUM_OPTIONS['content.enforce']),
+      // OT3-278 (editions): "hashes" is "strict" by its plain name.
+      enforce: ((v) => (v === 'hashes' ? 'strict' : v))(reqEnum(t, 'content', 'enforce', ENUM_OPTIONS['content.enforce'])),
       allowStockSwap: reqBool(t, 'content', 'allowStockSwap'),
       encoding: optEnum(t, 'content', 'encoding', ['win1252', 'win1250', 'win1251'] as const, 'win1252'),
     },

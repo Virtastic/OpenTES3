@@ -332,3 +332,23 @@ test('OT3-278: a brand-new world whose peer was disabled before it ever reported
     await server.close();
   }
 });
+
+// OT3-278 (editions): an own-files client reports sizes; the server compares them with its copies.
+test('edition check: names admits and logs, sizes refuses naming the file and edition, size 0 passes', async () => {
+  const { ContentGate: Gate } = await import('../src/core/manifest');
+  const list = [{ name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Morrowind.esm', size: 0, idx: 1 }];
+  const mk = (mode: 'names' | 'sizes' | 'strict') => {
+    const g = new Gate(mode);
+    g.sizes = () => new Map([['morrowind.esm', 79837557]]);
+    g.setAuthoritative(list);
+    return g;
+  };
+  const other = [list[0]!, { name: 'Morrowind.esm', size: 79000000, idx: 1 }];
+  assert.equal(mk('names').check(other).ok, true);
+  const r = mk('sizes').check(other);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.detail : '', /Morrowind\.esm: yours is a 79000000-byte copy.*this world runs the English Game of the Year/);
+  assert.equal(mk('strict').check(other).ok, false);
+  assert.equal(mk('sizes').check(list).ok, true, 'size 0 (streamed boot, old client) is never compared');
+  assert.equal(mk('sizes').check([list[0]!, { name: 'Morrowind.esm', size: 79837557, idx: 1 }]).ok, true);
+});

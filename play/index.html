@@ -3837,6 +3837,15 @@ window.omw = (function(){
              if (/^video\/[^/]+\.bik$/i.test(f.rel)) hasVideo = true;
            }
            append('[local] mounted ' + files.length + ' files (read from your disk on demand)');
+           // OT3-278 (editions): the page knows each content file's size; hand them to net.lua's
+           // manifest (as `size:<lowercase name>=<bytes>` in the same env string as the backlog-299
+           // hashes; mp.getContentHashes reads it, no C++ change), so the server can tell another
+           // edition of Morrowind.esm from the world's ([content] enforce, manifest.ts).
+           try {
+             var sz = files.filter(function(f){ return f.rel.indexOf('/') < 0 && /\.(esm|esp|omwaddon|omwgame)$/i.test(f.rel); })
+               .map(function(f){ return 'size:' + f.rel.toLowerCase() + '=' + Math.floor(f.size); });
+             if (sz.length) ENV.OPENMW_MP_CONTENT_SHA256 = (ENV.OPENMW_MP_CONTENT_SHA256 ? ENV.OPENMW_MP_CONTENT_SHA256 + ';' : '') + sz.join(';');
+           } catch(e){}
            if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
            window.__mwRootFiles = rootFiles;
            window.__noMovies = !hasVideo || /[?&]novid\b/.test(location.search);

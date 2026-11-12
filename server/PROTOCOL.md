@@ -411,6 +411,10 @@ Server → client:
   `maxBufferedBytesHard` (the client stopped reading; transient, reconnect). A tab that reported
   itself hidden (`ClientVisibility`) is held idle instead, up to 4 × that ceiling.
   `IP_CAP` = too many connections from one address, sent at socket accept (close 1008).
+  OT3-278 (editions): a manifest entry's `size` is now the real byte size when the page knew it
+  (the own-files boot passes `size:<lowercase name>=<bytes>` in OPENMW_MP_CONTENT_SHA256), else 0
+  as before; the server compares a non-zero size with its own copy per `[content] enforce`
+  (names: log; sizes/strict: `BAD_CONTENT` naming the file and edition).
   OT3-278 (tables): `SHUTDOWN` (not `recovering`) is also sent to a joiner while the world's
   table set does not fit its content list (`[phases] requireMatchingTables`); the detail says the
   world is closed for maintenance. No new code, so older clients show it as before.

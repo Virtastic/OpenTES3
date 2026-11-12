@@ -241,7 +241,7 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
 
 // -------------------------------------------------------- server -> client
 
-export function helloOk(serverName: string, contentPolicy: 'names' | 'strict' | 'off'): string {
+export function helloOk(serverName: string, contentPolicy: 'names' | 'sizes' | 'strict' | 'off'): string {
   return JSON.stringify({ t: 'SessionHelloOk', serverName, contentPolicy });
 }
 

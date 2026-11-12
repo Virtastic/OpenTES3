@@ -39,9 +39,15 @@ requireProfile = false            # true -> SessionReady is refused until email 
 allowHarnessAuth = false
 
 [content]
-# "names"  - name+size+order must match the world's manifest, pinned from the sim peer's content
-#            list (core/manifest.ts; the first player's manifest only before the peer reports)
-# "strict" - adds per-file sha256 against the server's own files
+# "names"  - name+order must match the world's manifest, pinned from the sim peer's content
+#            list (core/manifest.ts; the first player's manifest only before the peer reports).
+#            OT3-278: a client that reports file sizes (the "use your own files" boot) and whose
+#            copy differs from the server's (another edition of Morrowind.esm) is admitted and
+#            logged (content.edition_mismatch). RECOMMENDED for the playtest: no legitimate
+#            owner is locked out, and the log shows who runs another edition.
+# "sizes"  - as names, but such a client is REFUSED with a message naming the file and the
+#            edition the world runs. Streamed boots (the server's own files) report no size and pass.
+# "hashes" - (alias "strict") adds per-file sha256 against the server's own files
 # "off"    - no manifest check
 enforce = "names"
 # Let an installed mod REPLACE a stock file (Morrowind/Tribunal/Bloodmoon .esm or .bsa) with a

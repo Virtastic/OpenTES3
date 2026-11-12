@@ -30,7 +30,7 @@ interface StatusSnapshot {
   // per world -- it is the number that actually spends the host's RAM, at roughly 487 MB each.
   peerCount: number;
   maxPlayers: number;
-  contentPolicy: 'names' | 'strict' | 'off';
+  contentPolicy: 'names' | 'sizes' | 'strict' | 'off';
   enginePolicy: 'warn' | 'refuse' | 'off';
   requiresPassword: boolean; // a launcher can prompt before connecting
   allowsRegistration: boolean; // false when registration is off OR invite-only

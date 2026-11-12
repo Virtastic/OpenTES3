@@ -8,6 +8,7 @@
 
 import type { ManifestEntry } from '../proto/session';
 import { log } from '../log';
+import { describeEdition } from './editions';
 
 type ContentCheck = { ok: true } | { ok: false; detail: string };
 
@@ -21,7 +22,36 @@ export class ContentGate {
   private authoritative = false;
   private fromPeer = false;
 
-  constructor(private readonly mode: 'strict' | 'names' | 'off') {}
+  constructor(private readonly mode: 'strict' | 'sizes' | 'names' | 'off') {}
+
+  /** OT3-278 (editions): size by LOWERCASED content-file name of the SERVER's own copies (the
+   *  world's edition). A client that reports a size (an own-files boot: the page knows it) is
+   *  compared with it: 'names' logs content.edition_mismatch and admits, 'sizes' and 'strict'
+   *  refuse with a message naming the file and the expected edition. Size 0 = unknown, never
+   *  compared (every streamed boot, and clients older than this). */
+  sizes?: () => ReadonlyMap<string, number>;
+  private editionWarned = new Set<string>();
+
+  private diffEdition(got: ManifestEntry[]): string | null {
+    const sizes = this.sizes?.();
+    if (!sizes || sizes.size === 0) return null;
+    const bad: string[] = [];
+    for (const g of got) {
+      const want = sizes.get(ContentGate.key(g.name));
+      if (!g.size || want === undefined || g.size === want) continue;
+      bad.push(`${g.name}: yours is ${describeEdition(g.name, g.size)}, this world runs ${describeEdition(g.name, want)}`);
+    }
+    if (!bad.length) return null;
+    if (this.mode === 'names') {
+      const k = bad.join('|');
+      if (!this.editionWarned.has(k) && this.editionWarned.size < 100) {
+        this.editionWarned.add(k);
+        log('warn', 'content.edition_mismatch', { files: bad, note: '[content] enforce = "names" admits it; interiors, NPCs and quests may be wrong for this player' });
+      }
+      return null;
+    }
+    return `${bad.join('; ')}. This world needs the same edition of Morrowind as the server; play with the server's game files instead of your own, or ask the operator`;
+  }
 
   /** Backlog 299: sha256 by LOWERCASED content-file name, computed from the SERVER's own
    *  files (gamedata.ts hashContentFiles) when the peer's manifest is pinned. The peer, like
@@ -82,6 +112,8 @@ export class ContentGate {
     }
     const swapMismatch = this.diffSwapped(manifest);
     if (swapMismatch) return { ok: false, detail: swapMismatch };
+    const editionMismatch = this.diffEdition(manifest);
+    if (editionMismatch) return { ok: false, detail: editionMismatch };
     // 'strict' additionally compares per-file sha256. Names-and-order alone catches a player
     // ADDING SuperSword.esp or REMOVING Tribunal.esm, but not one who edits Morrowind.esm in
     // place to buff an item — same name, same index. Hashes close that.

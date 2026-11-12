@@ -21,6 +21,7 @@
 // via presigned URLs — routing 4 GB through the relay would be pointless cost and would
 // make us the distributor in a way the presigned model does not.
 
+import { describeEdition } from '../core/editions';
 import { readFile } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../persist/sqlite';
@@ -246,7 +247,8 @@ export class Locker {
     if (!name) return { ok: false, reason: 'not-recognized' };
     if (file.size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
     if (!this.esmAccepted.get(name.toLowerCase())?.has(String(file.sha256).toLowerCase())) {
-      log('warn', 'locker.refused_esm', { account: accountKey, name: file.name, size: file.size, sha256: file.sha256 });
+      log('warn', 'locker.refused_esm', { account: accountKey, name: file.name, size: file.size, sha256: file.sha256,
+        edition: describeEdition(name, Number(file.size)), fix: 'a genuine release this server does not know: add its hash to [locker] esmHashes (docs/DATA-RELEASE.md)' });
       return { ok: false, reason: 'not-recognized' };
     }
     file = { ...file, name };
@@ -298,7 +300,7 @@ export class Locker {
     const accepted = this.esmAccepted.get(name.toLowerCase());
     if (size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
     if (!sha256 || !accepted?.has(sha256)) {
-      log('warn', 'locker.rejected_esm_content', { account: accountKey, name, size, sha256 });
+      log('warn', 'locker.rejected_esm_content', { account: accountKey, name, size, sha256, edition: describeEdition(name, size) });
       return { ok: false, reason: 'not-recognized' };
     }
     const files = (await this.filesOf(accountKey)).filter((f) => f.name.toLowerCase() !== name.toLowerCase());

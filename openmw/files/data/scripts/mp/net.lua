@@ -155,9 +155,12 @@ local function buildManifest()
     local hashes = {}
     local raw = mp.getContentHashes() or ''
     for name, sha in string.gmatch(raw, '([^=;]+)=([0-9a-f]+)') do hashes[name] = sha end
+    -- OT3-278 (editions): sizes the page knew (own-files boot), as "size:<lowercase name>=<bytes>"
+    -- in the same string; 0 (unknown) otherwise, which the server never compares.
     local manifest = {}
     for i, name in ipairs(core.contentFiles.list) do
-        manifest[i] = { name = name, size = 0, idx = i - 1, sha256 = hashes[string.lower(name)] }
+        local lower = string.lower(name)
+        manifest[i] = { name = name, size = tonumber(hashes['size:' .. lower] or '') or 0, idx = i - 1, sha256 = hashes[string.lower(name)] }
     end
     return manifest
 end

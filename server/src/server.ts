@@ -1773,6 +1773,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refusingPlayers: config.phases.requireMatchingTables && contentTable.stampProblems.length > 0,
   });
   contentTable.worldSizes = () => sizesOf(tablesList());
+  contentGate.sizes = () => sizesOf(tablesList()); // OT3-278 (editions)
   contentTable.worldEncoding = config.content.encoding;
   if (gameData.ok) contentTable.verifyStamp(tablesList().map((e) => e.name), 'boot');
 
