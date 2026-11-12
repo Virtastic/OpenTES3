@@ -797,36 +797,11 @@ handlers.MP_JournalEntry = function(data)
 end
 
 handlers.MP_JournalSync = function(data)
-    -- THE single decision point for whose journal is on screen.
-    --
-    -- Driven off the SYNC, never off a "leaving" event: this message is sent on every join
-    -- (connection.ts handleReady), including a resume and a world switch, so a transition we
-    -- miss repairs itself on the next one instead of leaving a guest holding someone else's
-    -- campaign. Both engine calls are idempotent, so re-syncing the same world is a no-op.
+    -- One world (OT3-31): every sync is this character's own journal. An older server may
+    -- still send `borrowed = false`; it is ignored. (The v1 stash/unstash for visiting another
+    -- player's campaign is gone, OT3-298: v2 starts on a fresh data dir, no v1 character
+    -- can arrive holding a stashed journal.)
     local player = playerObj()
-    if player then
-        if data.borrowed == true then
-            -- Another player's campaign is about to be shown. Set ours aside WHOLE — entries,
-            -- quests and topics — so nothing of ours leaks through, not even quests we are
-            -- further along on than they are.
-            if not types.Player.isJournalStashed(player) then
-                types.Player.stashJournal(player)
-                print('[mp] journal: stashed own campaign for a visit')
-                -- SAY IT. A guest whose journal silently becomes someone else's reads it as
-                -- lost progress, and a guest who does not realise the quests they are
-                -- advancing are the HOST's is being quietly misled about what their evening
-                -- earned them. Both are answered by one line at the moment it happens.
-                notice("You are visiting this world's campaign — quests here advance the host's"
-                    .. ' journal. Your own is set aside and comes back when you go home.')
-            end
-        elseif types.Player.isJournalStashed(player) then
-            -- Home. The borrowed set is discarded and ours moves back as the same objects,
-            -- so the restore is exact rather than a reconstruction.
-            types.Player.unstashJournal(player)
-            print('[mp] journal: restored own campaign')
-            notice('Your own journal is back.')
-        end
-    end
     -- The dated log first, IN ORDER (ipairs: the server sends it oldest first), so the
     -- journal reads as it was earned; the map below then lands whatever the log lacks and
     -- settles every current stage.
@@ -855,7 +830,7 @@ handlers.MP_JournalSync = function(data)
         end
     end
     pendingJournal = {}
-    if data.borrowed ~= true then quests.dropBorrowedCurse(player) end
+    quests.dropBorrowedCurse(player)
     print('[mp] journal sync applied')
 end
 
@@ -1300,11 +1275,6 @@ local function mirror()
     -- Published on the ordinary mirror beat rather than at apply time, so a burst of topics
     -- costs one message rather than one each.
     mp.set('topicsApplied', json.encode(appliedTopics))
-    -- Whose campaign is on screen. Mirrored so a visit can be OBSERVED end to end rather
-    -- than inferred: the stash is engine-side state with no other outward signal.
-    local pl = playerObj()
-    mp.set('journalStashed',
-        tostring(pl ~= nil and types.Player.isJournalStashed(pl) == true))
     mp.set('journalSynced', tostring(journalSynced))
     mp.set('journalSent', string.format('%.0f', journalSent))
     -- The ENGINE's own journal (types.Player.quests pairs over MWBase::Journal), not our

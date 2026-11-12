@@ -446,7 +446,7 @@ test('a full journal log and a large quest map fit one JournalSync frame', async
   const journalLog = Array.from({ length: 5000 }, (_, i) => ({ q: `quest_${i % 700}`, i: (i % 20) * 10, d: i, m: 1 + (i % 12), dm: 1 + (i % 30) }));
   const quests: Record<string, number> = {};
   for (let i = 0; i < 700; i++) quests[`quest_${i}`] = 190;
-  const nodes = lserNodeCount({ quests, borrowed: false, journalLog });
+  const nodes = lserNodeCount({ quests, journalLog });
   assert.ok(nodes < LSER_MAX_NODES, `${nodes} nodes: a full JournalSync would not decode`);
 });
 

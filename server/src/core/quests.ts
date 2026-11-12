@@ -684,16 +684,9 @@ export class Quests {
     const quests = { ...(this.ctx.players.getCached(player.charId)?.journal ?? {}) };
     // The dated log lives on the player's own doc (OT3-31: one world, no owner).
     const journalLog = (this.ctx.players.getCached(player.charId)?.journalLog ?? []).map((e) => ({ ...e }));
-    // BORROWED: this sync carries a campaign that is not this character's own, so the client
-    // must set its own journal aside for the visit and put it back on the way home. The
-    // client cannot work this out for itself — it does not know who owns the instance.
-    // Driving it off the sync (rather than a "leaving" event) makes it self-correcting: this
-    // message is sent on EVERY join, so a missed transition repairs itself on the next one.
-    // One world, no owner (OT3-31): nothing is ever borrowed; the field stays for the client.
-    const borrowed = false;
     const topics = [...(this.ctx.players.getCached(player.charId)?.topics ?? [])];
     player.journalSyncAt = Date.now(); // opens the replay window (journal() backlog 335)
-    player.peer.sendEvent('JournalSync', { quests, borrowed, journalLog, topics });
+    player.peer.sendEvent('JournalSync', { quests, journalLog, topics });
   }
 
   // ---------------------------------------------------------------- globals

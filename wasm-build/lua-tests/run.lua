@@ -2065,7 +2065,7 @@ do
   -- #51: topics persist on the journal's doc and ride JournalSync through applyTopics.
   check('TopicsLearned is persisted (doc.topics) and JournalSync replays it via applyTopics',
     qs:find('doc.topics = [...set].slice(-MAX_TOPICS);', 1, true) ~= nil
-    and qs:find("sendEvent('JournalSync', { quests, borrowed, journalLog, topics })", 1, true) ~= nil
+    and qs:find("sendEvent('JournalSync', { quests, journalLog, topics })", 1, true) ~= nil
     and q:find("if type(data.topics) == 'table' then quests.applyTopics(data.topics) end", 1, true) ~= nil)
   -- #230: TalkedToPc read/written through the binding, persisted, re-applied by object id.
   check('talked-to NPCs are reported, persisted and re-flagged on relog',

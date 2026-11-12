@@ -127,9 +127,9 @@ test('JournalSync shows each player their own log and never a borrowed one', asy
   w.quests.sendJournalSync(alice);
   w.quests.sendJournalSync(bob);
   const shown = w.events('bob', 'JournalSync')[0]?.body;
-  assert.equal(shown?.borrowed, false);
+  assert.equal('borrowed' in (shown ?? {}), false, 'the borrowed flag is gone (OT3-298)');
   assert.equal((shown?.quests as Record<string, number>).MQ, undefined, "bob is not shown alice's campaign");
-  assert.equal(w.events('alice', 'JournalSync')[0]?.body.borrowed, false);
+  assert.equal((w.events('alice', 'JournalSync')[0]?.body.quests as Record<string, number>).MQ, 30);
   await w.close();
 });
 
