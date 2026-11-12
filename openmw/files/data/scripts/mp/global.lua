@@ -1589,7 +1589,9 @@ local eventHandlers = {
         end
         for _, a in ipairs(data.add or {}) do
             local ok, obj = pcall(function() return world.createObject(worldmp.toLocal(a.id), a.n or 1) end)
-            if ok then obj:moveInto(inv) else print('[mp] trade: cannot build ' .. tostring(a.id)) end
+            -- OT3-278: a refused moveInto must not skip TradeApplied (the server would wait on it).
+            local okM = ok and pcall(function() obj:moveInto(inv) end)
+            if not okM then print('[mp] trade: cannot build ' .. tostring(a.id)) end
         end
         -- Economy fix 3: the given stacks' wear, charge and soul (createObject builds FRESH
         -- items). The server sends our whole post-trade bucket for each record we gained; it
@@ -2393,11 +2395,14 @@ local eventHandlers = {
         if not data.id or data.id == net.playerId then return end
         remoteIdentity[data.id] = remoteIdentity[data.id] or {}
         local was = remoteIdentity[data.id].dynamic
+        -- OT3-278: a bar's c may be missing: compared as nil it threw half-way through the apply.
+        local function hpOf(t) return type(t) == 'table' and type(t.hp) == 'table' and tonumber(t.hp.c) or nil end
+        local hpNow, hpWas = hpOf(data), hpOf(was)
         -- A FRIEND'S DEATH IS COUNTED WHEN THE BARS SAY SO, not only while their puppet still shows it:
         -- a respawn far away despawns the puppet a few hundred ms after the fall, and the page mirror
         -- (0.5 s) could sample that window or miss it (s131 #179/#181: 'the host sees the guest drown'
         -- passed one run in two). Event-driven, so nothing is sampled.
-        if data.hp and data.hp.c <= 0 and not (was and was.hp and was.hp.c <= 0) and puppets[data.id] then
+        if hpNow and hpNow <= 0 and not (hpWas and hpWas <= 0) and puppets[data.id] then
             local key = kit.idKey(data.id) -- json.encode wants string keys (#183: a numeric key threw and aborted the whole handler)
             puppetDeaths[key] = (puppetDeaths[key] or 0) + 1
             mp.set('puppetDeaths', json.encode(puppetDeaths))
@@ -2411,7 +2416,7 @@ local eventHandlers = {
         -- every other screen they stayed a body on the floor while their poses steered a
         -- corpse. Same answer as the peer's: stand the body back up (#138). Not on the peer
         -- itself, where AvatarResurrect already did exactly this for the avatar.
-        local revived = was and was.hp and was.hp.c <= 0 and data.hp and data.hp.c > 0
+        local revived = hpWas and hpWas <= 0 and hpNow and hpNow > 0
         if revived and puppets[data.id] and not (mp.isSystem()) then
             revivePuppet(data.id, destCellArg(), lastPose[data.id])
             return
@@ -3215,7 +3220,7 @@ local eventHandlers = {
 
     mpRemoveSelfKill = function(data)
         if data.obj and data.obj:isValid() then
-            data.obj:removeScript('scripts/mp/selfkill.lua')
+            pcall(function() data.obj:removeScript('scripts/mp/selfkill.lua') end) -- OT3-278: already gone is fine
         end
     end,
 

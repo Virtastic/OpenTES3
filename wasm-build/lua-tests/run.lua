@@ -11053,6 +11053,28 @@ do
       and ac:find("if type(a) ~= 'table' or type(a.x) ~= 'number' or type(a.y) ~= 'number' or type(a.z) ~= 'number' then return end", 1, true) ~= nil)
 end
 
+-- Finding 34: TradeApply's moveInto, mpRemoveSelfKill and PlayerStatsDynamic ran unguarded.
+do
+  local sent, built = {}, 0
+  local inv = { getAll = function() return {} end }
+  local names = { playerScript = function() return {} end, types = { Actor = { inventory = function() return inv end } },
+    worldmp = { toLocal = function(x) return x end },
+    world = { createObject = function(id) built = built + 1
+      return { moveInto = function() if id == 'bad' then error('moveInto refused') end end } end },
+    mp = { sendEvent = function(n, b) sent[#sent + 1] = n end } }
+  local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_TradeApply = function(data)\n', '\n    end,\n',
+    'local t = {', 'end }\nreturn t.MP_TradeApply', names)
+  check('MP_TradeApply is where this test expects it', fn ~= nil)
+  if fn then
+    local logged, ok = captureLog(function() fn()({ id = 1, add = { { id = 'bad' }, { id = 'good' } } }) end)
+    check('a refused moveInto in a trade still builds the rest and sends TradeApplied', ok and built == 2 and sent[1] == 'TradeApplied')
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('mpRemoveSelfKill and PlayerStatsDynamic tolerate a gone script and a bar without c',
+    g:find("pcall(function() data.obj:removeScript('scripts/mp/selfkill.lua') end)", 1, true) ~= nil
+      and g:find('local revived = hpWas and hpWas <= 0 and hpNow and hpNow > 0', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
