@@ -5778,6 +5778,15 @@ do
   check('player.lua feeds the party frame to the plates', pls:find('if plates then plates.setParty(m) end', 1, true) ~= nil)
   package.loaded['scripts.mp.nameplates'] = nil
 end
+print('global.lua -- a viewer holds a body until its look is known (OT3-278)')
+do
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local body = gl:match('local function spawnPuppet%(id, pose%)(.-)\nend\n') or ''
+  local wait = body:find('remoteIdentity[id].waitSince < 2.5 then return end', 1, true)
+  local create = body:find('world.createObject(recordId)', 1, true)
+  check('spawnPuppet waits (viewer only, bounded) for PlayerAppearance before creating the body',
+    wait ~= nil and create ~= nil and wait < create and body:find('if not mp.isSystem() and not (remoteIdentity[id] and remoteIdentity[id].appearance) then', 1, true) ~= nil)
+end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')
 do

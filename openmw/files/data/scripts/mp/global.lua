@@ -578,6 +578,17 @@ local function spawnPuppet(id, pose)
     -- -- and its pose stream then hard-snaps the owner into the void. The PlayerCellChange
     -- relay always arrives; waiting for it costs a frame, guessing costs the session.
     if mp.isSystem() and not remoteCell[id] then return end
+    -- OT3-278: NO STRANGER'S BODY FIRST. Without a PlayerAppearance yet the body would be the
+    -- template (another race, another face) and pop into the real look a moment later. A
+    -- viewer waits for the look up to APPEARANCE_WAIT_S from the first pose, then falls back
+    -- to the template as before (a lost relay must not leave a friend invisible). The peer
+    -- never waits: its avatar is the simulation, not a picture.
+    if not mp.isSystem() and not (remoteIdentity[id] and remoteIdentity[id].appearance) then
+        remoteIdentity[id] = remoteIdentity[id] or {}
+        local now = core.getRealTime()
+        remoteIdentity[id].waitSince = remoteIdentity[id].waitSince or now
+        if now - remoteIdentity[id].waitSince < 2.5 then return end -- APPEARANCE_WAIT_S
+    end
     -- On the peer the body goes to the PLAYER'S cell (remoteCell relay); destCellArg is the
     -- LOCAL player's cell, which on a one-peer-many-anchors world is just where the peer
     -- happens to be parked.
