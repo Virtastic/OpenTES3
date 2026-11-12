@@ -399,12 +399,19 @@ export default async function run(ctx) {
   const hostChars = await (await fetch(`${gwBase}/auth/characters`, { headers: { authorization: `Bearer ${hostLocker}` } })).json();
   assert.equal(hostChars.characters.length, 1, `creation finished and the character exists: ${JSON.stringify(hostChars)}`);
   assert.equal(hostChars.characters[0].needsChargen, false, 'the character is finished, not a half-made slot');
-  // The operator's dashboard lists the game, labelled by the handle (s101), with the owner in it.
-  const games = (await api.get('/games')).body.games;
-  const hostWorld = games.find((g) => g.up && g.playerCount > 0);
-  assert.ok(hostWorld, `the host's world is up with a player in it: ${JSON.stringify(games).slice(0, 300)}`);
-  // OT3-28/31: one world, no owner on the row.
-  assert.ok(!hostWorld.ownerName || hostWorld.ownerName === HOST_HANDLE, `the dashboard must not label the game with an account key: ${hostWorld.ownerName}`);
+  // The operator's dashboard shows the one world up with the host in it (OT3-64 removed GET
+  // /games: the platform overview carries the world card and the roster, gateway/admin.ts
+  // overview). The card's player count follows the gateway's 5 s world-status poll (s101).
+  let ov = null;
+  for (const until = Date.now() + 30_000; Date.now() < until; await ctx.sleep(1_000)) {
+    ov = (await api.get('/overview')).body;
+    if (ov?.world?.up && ov.world.playerCount > 0) break;
+  }
+  const hostWorld = ov?.world;
+  assert.ok(hostWorld?.up && hostWorld.playerCount > 0, `the world is up with a player in it: ${JSON.stringify(ov?.world ?? ov).slice(0, 300)}`);
+  // OT3-28/31: one world; a roster row never shows the account key as a name.
+  assert.ok(!(ov.players ?? []).some((p) => String(p.name ?? '').toLowerCase() === OWNER.name.toLowerCase() && OWNER.name !== HOST_HANDLE),
+    `the dashboard must not label a player with an account key: ${JSON.stringify(ov.players).slice(0, 300)}`);
   await host.waitFor('String(window.omw.state.simReady||"") === "1"', 300_000, "the world's own peer is up (spawned by the world, from the uploaded files)");
   ctx.log(`ok: the host is in ${hostWorld.id}, simulated by the world's own peer`);
 
@@ -750,7 +757,8 @@ export default async function run(ctx) {
   const by = Date.now() + STEP;
   let empty = false;
   while (Date.now() < by && !empty) {
-    empty = (await api.get('/games')).body.games.every((g) => !g.up || g.playerCount === 0);
+    const w = (await api.get('/overview')).body?.world; // OT3-64: one world card, no /games
+    empty = !w || !w.up || w.playerCount === 0;
     if (!empty) await ctx.sleep(1_000);
   }
   assert.ok(empty, 'every world is empty after both exits');
