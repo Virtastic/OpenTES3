@@ -224,6 +224,9 @@ export interface Config {
     deploymentMode: string; deliveryModel: string; storage: string; loginMethods: string[];
     httpPort: number;
     domain: string; registration: string;
+    /** OT3-293: offer single player ("Morrowind") beside "Morrowind Online" on the front page.
+     *  Default true; false only hides the card (the game page itself is unchanged). */
+    singlePlayer: boolean;
   };
   /** DEV/TEST ONLY, and OFF unless deliberately switched on. Fake players that accept friend
    *  requests and party invites, for exercising the social flows without a second human. They
@@ -853,6 +856,7 @@ function validate(t: Tree): Config {
       loginMethods: reqStrArray(t, 'setup', 'loginMethods'),
       domain: reqStr(t, 'setup', 'domain'),
       registration: reqStr(t, 'setup', 'registration'),
+      singlePlayer: reqBool(t, 'setup', 'singlePlayer'),
     },
     metrics: {
       enabled: reqBool(t, 'metrics', 'enabled'),

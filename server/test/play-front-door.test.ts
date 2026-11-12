@@ -21,7 +21,8 @@ test('one mode: no single-player branch, no password form', () => {
   if (existsSync(launcherPath)) {
     const launcher = readFileSync(launcherPath, 'utf8');
     assert.doesNotMatch(launcher, /registration_disabled/, 'the error map lives in play.js only');
-    assert.ok(launcher.includes("location.replace('/#mperror=' + err[1])"), '/join forwards its errors to the door');
+    // OT3-293: "/" is the chooser now; the sign-in page (and its error map) is /play.
+    assert.ok(launcher.includes("location.replace('/play#mperror=' + err[1])"), '/join forwards its errors to the sign-in page');
   }
   for (const c of ['email_unverified', 'signup_limited']) assert.ok(play.includes(c + ": '"), c);
 });
@@ -54,9 +55,11 @@ const clientOpts = index === ''
   ? { skip: 'play/index.html is not part of the server image' }
   : {};
 
-test('one data path: the locker gate, then /mwdata (?nomw for tests)', clientOpts, () => {
-  // CL5: no cloud door, no bring-your-own folder, no locker download, no backup toolbar.
-  assert.doesNotMatch(index, /cloud=1|src=local|mountLocalMorrowind|setupFolderSaves|savetools|uploadMediaPack|\/locker\/download|__FORCE_NOMW/);
+test('one online data path: the locker gate, then /mwdata (?nomw for tests)', clientOpts, () => {
+  // CL5: no cloud door, no locker download, no backup toolbar, no folder saves. OT3-293 brings
+  // back ONE single-player source, the player's own folder (?src=local), which never runs in
+  // multiplayer (chooser.test.ts pins that).
+  assert.doesNotMatch(index, /cloud=1|setupFolderSaves|savetools|uploadMediaPack|\/locker\/download|__FORCE_NOMW/);
   assert.doesNotMatch(index, /'launcher\.html/, 'launcher.html is /join now');
   assert.ok(index.includes("hf.push('mplocker=' + encodeURIComponent(TOKEN), 'mwdata=1');"), 'the gate reboots onto /mwdata');
 });

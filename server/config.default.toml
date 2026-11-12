@@ -552,6 +552,10 @@ registration = ""
 # reverse proxy's whole configuration from it, so setting it here is what gets you a
 # certificate. Empty means no domain, i.e. localhost with a self-signed one.
 domain = ""
+# OT3-293: the front page offers single player ("Morrowind": runs entirely in the browser, its
+# own saves, works when this server is down) beside "Morrowind Online". false only hides that
+# card; it does not change who may download the hosted game (that is the ESM check, always).
+singlePlayer = true
 
 [notifications]
 # Outgoing mail and webhooks. ENTIRELY OPTIONAL: with no smtpHost set, nothing is ever sent,

@@ -141,6 +141,41 @@
  .note{margin-top:4px; font-size:13px; min-height:18px; color:var(--muted)}
  .note.err{color:var(--err)} .note.ok{color:var(--ok)} .note.muted{color:var(--muted)}
 
+ /* --- The chooser (OT3-293): "/" asks which game before any sign-in or download. Built from the
+    character tiles' own look (.cs-tile) and the existing buttons, not a new style. --- */
+ .ch-page{width:min(880px,100%); text-align:center}
+ .ch-page[hidden], .ch-step[hidden], [hidden]{display:none !important}
+ .ch-page .m-kicker, .ch-step .m-kicker{font-size:10.5px; letter-spacing:.22em; text-transform:uppercase; font-weight:600; color:var(--faint)}
+ .ch-page h1, .ch-step h2{margin:6px 0 0; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-weight:600;
+   font-size:34px; color:var(--ink); line-height:1.2}
+ .ch-step h2:focus{outline:none}
+ .ch-grid{display:flex; flex-wrap:wrap; justify-content:center; gap:16px; margin:30px 0 8px; padding:0; list-style:none}
+ .ch-grid li{display:flex; width:min(320px,100%)}
+ .ch-card{position:relative; width:100%; border:1px solid var(--line); border-radius:10px; padding:26px 20px 22px;
+   text-align:center; color:var(--ink); font:inherit; cursor:pointer;
+   background:linear-gradient(170deg,rgba(26,20,11,.9),rgba(12,9,5,.92));
+   transition:border-color .15s ease, transform .12s ease, box-shadow .15s ease}
+ .ch-card:hover{border-color:var(--gold); transform:translateY(-3px); box-shadow:0 16px 38px rgba(0,0,0,.5)}
+ .ch-card:focus-visible, .ch-opt:focus-visible, .ch-link:focus-visible{outline:2px solid var(--gold); outline-offset:3px}
+ .ch-card .glyph{display:block; width:42px; height:42px; margin:0 auto 12px; color:var(--bronze-hi)}
+ .ch-card .glyph svg{width:100%; height:100%; display:block}
+ .ch-card .nm{display:block; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-size:23px; font-weight:600}
+ .ch-card .desc{display:block; margin-top:6px; color:var(--muted); font-size:14px; line-height:1.5}
+ .ch-card .st{display:block; margin-top:12px; font:600 10.5px/1.6 "Optima","Gill Sans",sans-serif; letter-spacing:.09em;
+   text-transform:uppercase; color:var(--faint)}
+ .ch-card .st.up{color:var(--ok)} .ch-card .st.bad{color:var(--err)}
+ .ch-step{width:min(520px,100%); text-align:center}
+ .ch-opts{display:flex; flex-direction:column; gap:12px; margin:26px 0 0}
+ .ch-opt{display:block; width:100%; text-align:left; padding:16px 18px; border-radius:8px; cursor:pointer; font:inherit;
+   color:var(--ink); border:1px solid var(--line); background:linear-gradient(170deg,rgba(26,20,11,.9),rgba(12,9,5,.92));
+   transition:border-color .15s ease}
+ .ch-opt:hover{border-color:var(--gold)}
+ .ch-opt b{display:block; font:600 12.5px/1.3 "Optima","Gill Sans",sans-serif; letter-spacing:.12em; text-transform:uppercase; color:var(--gold)}
+ .ch-opt span{display:block; margin-top:5px; color:var(--muted); font-size:13.5px; line-height:1.5}
+ .ch-link{display:inline-block; margin-top:18px; color:var(--muted); font-size:13.5px}
+ .ch-link:hover{color:var(--gold-hi)}
+ @media (max-width:520px){ .ch-page h1, .ch-step h2{font-size:27px} body{padding-left:16px; padding-right:16px} }
+
  /* --- Entrance --- */
  @keyframes rise{from{opacity:0; transform:translateY(16px)} to{opacity:1; transform:none}}
  .reveal{opacity:0; animation:rise .7s cubic-bezier(.2,.7,.2,1) forwards}
@@ -151,13 +186,65 @@
  }
 </style>
 <script>
- // THE DOOR (/join). The front door (/) signs a player in and hands the ticket here: the
- // username, character and world steps, nothing else. Runs in <head>, before anything paints.
- // Nothing to continue without a ticket, an error or a session to return to: back to the door.
- if (!/[#&](mpticket|mperror|characters)\b/.test(location.hash)) location.replace('/');
+ // TWO MODES, ONE FILE (OT3-293).
+ //  - THE CHOOSER, at the bare "/": "Morrowind" or "Morrowind Online", before any sign-in.
+ //    Sign-in comes back to "/" too (auth/routes.ts resolveReturn), so a returning ticket is
+ //    passed on to /join and an error to the sign-in page (/play), which owns the one error map.
+ //    The exception is a sign-in the player started from the Morrowind card: that ticket stays
+ //    here and unlocks the hosted copy (the "omw.chooser.intent" marker says so).
+ //  - THE DOOR (/join): the front door signs a player in and hands the ticket here: the
+ //    username, character and world steps, nothing else. Nothing to continue without a ticket,
+ //    an error or a session to return to: back to the door.
+ // Runs in <head>, before anything paints.
+ window.__omwChooserMode = location.pathname === '/';
+ if (window.__omwChooserMode) {
+   (function(){
+     var h = location.hash || '', sp = false;
+     try { sp = sessionStorage.getItem('omw.chooser.intent') === 'sp'; } catch(e){}
+     if (/[#&]mperror=/.test(h)) { try { sessionStorage.removeItem('omw.chooser.intent'); } catch(e){} location.replace('/play' + h); }
+     else if (/[#&]mpticket=/.test(h) && !sp) {
+       try { localStorage.setItem('omwmp:returning', '1'); } catch(e){}
+       location.replace('/join' + h);
+     }
+   })();
+ } else if (!/[#&](mpticket|mperror|characters)\b/.test(location.hash)) location.replace('/');
 </script>
 </head>
 <body>
+<!-- THE CHOOSER (OT3-293). Hidden in door mode (/join); shown by the chooser script below. -->
+<main class="ch-page" id="chooser" hidden aria-labelledby="ch-title">
+  <div class="m-kicker">Play</div>
+  <h1 id="ch-title">Choose your game</h1>
+  <ul class="ch-grid">
+    <li id="li-sp"><button class="ch-card" id="card-sp" type="button" aria-describedby="sp-desc">
+      <span class="glyph" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="24" cy="15" r="7"/><path d="M10 40c0-7.5 6-13 14-13s14 5.5 14 13"/></svg></span>
+      <span class="nm">Morrowind</span>
+      <span class="desc" id="sp-desc">Single player. Your own saves and mods.</span>
+    </button></li>
+    <li><button class="ch-card" id="card-online" type="button" aria-describedby="online-desc online-st">
+      <span class="glyph" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="32" cy="22" r="5"/><path d="M8 40c0-6 4.5-10 10-10s10 4 10 10"/><path d="M26 40c0-4.5 3.5-8 8-8s8 3.5 8 8"/></svg></span>
+      <span class="nm">Morrowind Online</span>
+      <span class="desc" id="online-desc">One shared world with other players.</span>
+      <span class="st" id="online-st" role="status" aria-live="polite">Checking the server…</span>
+    </button></li>
+  </ul>
+  <p class="note muted" id="ch-separate">Characters are separate: a Morrowind character never appears online, and an online one never appears here.</p>
+</main>
+
+<!-- Morrowind: where the game files come from. Only the hosted copy needs an account. -->
+<section class="ch-step" id="sp-source" hidden aria-labelledby="sp-title">
+  <div class="m-kicker">Morrowind &middot; single player</div>
+  <h2 id="sp-title" tabindex="-1">Where are your game files?</h2>
+  <div class="ch-opts">
+    <button class="ch-opt" id="src-hosted" type="button" hidden><b>Continue with my game</b><span>Your copy of Morrowind on this server, from any device.</span></button>
+    <button class="ch-opt" id="src-verify" type="button" hidden><b>Use my game on this server</b><span>Confirm once that you own Morrowind (the three .esm files are checked, not kept), then play from any device.</span></button>
+    <button class="ch-opt" id="src-local" type="button"><b>Use my Morrowind files</b><span>Your own Data Files folder, read in this browser. Nothing is uploaded.</span></button>
+    <button class="ch-opt" id="src-demo" type="button"><b>Try the free demo</b><span>A small example world. No account and no game files needed.</span></button>
+  </div>
+  <a class="ch-link" id="src-signin" href="/play" hidden>Sign in to play on any device</a>
+  <div class="cs-actions"><button id="sp-back" class="btn btn-ghost" type="button">‹ Back</button></div>
+</section>
+
 <!-- Error modal (launcherError) -->
 <div class="modal-bd" id="modal-bd" role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <div class="modal">
@@ -229,6 +316,16 @@
  const $ = (id) => document.getElementById(id);
  // Every "back out" goes to the server's front door.
  function leaveDoor(){ location.href = '/'; }
+
+ // bootSingle(source): SINGLE PLAYER (OT3-293), beside bootGame(). Never a world, never a
+ // ticket: the URL OmwChooser.singleUrl builds carries no mp, mphome or mpticket key.
+ function bootSingle(source, opts){
+   const url = window.OmwChooser.singleUrl(source, opts || {});
+   if (!url) return false;
+   window.OmwChooser.remember('sp');
+   location.href = url;
+   return true;
+ }
  // Themed error dialog (reuses the .modal styling) instead of a raw browser alert().
  function launcherError(title, msg){
    const body = $('modal-body');
@@ -525,6 +622,7 @@
  // away from the stored session (no re-SSO); bootGame mints the fresh single-use login ticket
  // for the next boot (the original was spent). A dead/restarted gateway session = sign in again.
  (async function charactersReentry(){
+   if (window.__omwChooserMode) return;
    if (location.hash !== '#characters') return;
    history.replaceState(null, '', location.pathname);
    const sess = mpSession();
@@ -540,11 +638,13 @@
  // /locker, and the world directory). Ask the directory for THIS player's world, then launch
  // the game pointed at that world's socket — with the gateway as the locker origin.
  (async function handleSsoReturn(){
+   if (window.__omwChooserMode) return;
    const h = location.hash || '';
    const err = /[#&]mperror=([^&]+)/.exec(h);
    if (err){
-     // The front door owns the one error map (server/web/play.js): say it there.
-     location.replace('/#mperror=' + err[1]);
+     // The front door owns the one error map (server/web/play.js, the sign-in page at /play):
+     // say it there. Not "/": that is the chooser now (OT3-293).
+     location.replace('/play#mperror=' + err[1]);
      return;
    }
    const tk = /[#&]mpticket=([^&]+)/.exec(h);
@@ -594,6 +694,153 @@
    let username = '';
    try { username = (JSON.parse(sessionStorage.getItem('omw-mp-session') || '{}')).username || ''; } catch(e){}
    await bootGame({ gwHttp, gwUrl, account, lockerToken, username }, decodeURIComponent(tk[1]), chosenChar);
+ })();
+</script>
+<script id="chooser-logic">
+ // THE CHOOSER'S DECISIONS, as plain functions (OT3-293), so server/test/chooser.test.ts can run
+ // them without a browser. No DOM in here.
+ window.OmwChooser = (function(){
+   var LAST = 'omw.chooser.last';
+   // Single-player boot URLs. NONE carries mp=, mphome= or mpticket=: index.html is multiplayer
+   // only when the fragment or query names a world. Every one carries a query, which keeps the
+   // game page's "nobody chose anything" gate (bare /index.html -> /) out of the way.
+   //   demo   -> the free example suite baked into the build (no account, no retail bytes)
+   //   local  -> the player's own Data Files folder, read in the browser (no account)
+   //   hosted -> the server's copy; only for a verified owner (the HEAD probe of the manifest,
+   //             which the gateway answers 200 to nobody else), or, signed in but not yet
+   //             verified, through the locker's ESM check (the same one online uses), which
+   //             reboots onto mwdata=1 once ownership is proved.
+   function singleUrl(source, o){
+     o = o || {};
+     if (source === 'demo') return 'index.html?nomw';
+     if (source === 'local') return 'index.html?src=local';
+     if (source === 'hosted') {
+       if (o.verified) return 'index.html?src=hosted#mwdata=1';
+       if (o.lockerToken) return 'index.html?src=hosted#locker=' + encodeURIComponent(o.gwHttp || '')
+         + '&mplocker=' + encodeURIComponent(o.lockerToken);
+     }
+     return null;
+   }
+   // /?play=sp and /?play=online skip the chooser; anything else shows it.
+   function deepLink(search){
+     var m = /[?&]play=(sp|online)(?:&|$)/.exec(String(search || ''));
+     return m ? m[1] : null;
+   }
+   // Which hosted option the Morrowind step offers: a verified owner continues, a signed-in
+   // player who has not proved ownership is offered the check, anyone else a quiet sign-in link.
+   function hostedOption(signedIn, verified){
+     if (verified) return 'continue';
+     return signedIn ? 'verify' : 'signin';
+   }
+   // GET /worlds -> the Online card's status line. `res` is null when the gateway did not answer.
+   function worldStatus(res){
+     if (!res || !res.ok || !res.body || typeof res.body !== 'object')
+       return { state: 'unreachable', text: 'Can’t reach the server right now' };
+     var b = res.body;
+     if (b.maintenance) return { state: 'maintenance', text: 'Down for maintenance' };
+     var w = Array.isArray(b.worlds) ? b.worlds[0] : null;
+     if (w && w.up === false && !w.abandoned) return { state: 'restarting', text: 'Restarting, back in a moment' };
+     if (w && w.maxPlayers > 0 && w.playerCount >= w.maxPlayers) return { state: 'full', text: 'Full right now' };
+     var n = w && w.playerCount > 0 ? w.playerCount : 0;
+     return { state: 'up', text: n ? 'Open · ' + n + ' playing' : 'Open' };
+   }
+   // [setup] singlePlayer, from GET /worlds. Unknown (gateway down, an older server) = on.
+   function singlePlayerOn(res){
+     return !(res && res.ok && res.body && res.body.singlePlayer === false);
+   }
+   function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
+   function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
+   return { singleUrl: singleUrl, deepLink: deepLink, hostedOption: hostedOption, worldStatus: worldStatus,
+            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall };
+ })();
+</script>
+<script>
+ // THE CHOOSER'S PAGE WIRING (OT3-293). Never auto-launches: a remembered choice only takes focus.
+ (function(){
+   if (!window.__omwChooserMode) return;
+   const C = window.OmwChooser, $ = (id) => document.getElementById(id);
+   const chooser = $('chooser'), step = $('sp-source');
+   let worldsRes = null, verified = false;
+   function session(){ let s = null; try { s = JSON.parse(sessionStorage.getItem('omw-mp-session') || 'null'); } catch(e){} return s; }
+
+   // A sign-in started from the Morrowind card came back with a ticket: keep the session (the
+   // same record /join keeps) and stay on the Morrowind step. The ticket itself is not used.
+   const h = location.hash || '';
+   let fromSignIn = false;
+   if (/[#&]mpticket=/.test(h)) {
+     const lk = /[#&]mplocker=([^&]+)/.exec(h), ac = /[#&]mpaccount=([^&]+)/.exec(h);
+     try {
+       if (lk) sessionStorage.setItem('omw-mp-session', JSON.stringify({
+         account: ac ? decodeURIComponent(ac[1]) : '', lockerToken: decodeURIComponent(lk[1]) }));
+       sessionStorage.removeItem('omw.chooser.intent');
+     } catch(e){}
+     history.replaceState(null, '', location.pathname + location.search);
+     fromSignIn = true;
+   }
+
+   function showChooser(){
+     step.hidden = true; chooser.hidden = false;
+     $('li-sp').hidden = !C.singlePlayerOn(worldsRes);
+     const last = C.recall();
+     const target = last === 'online' || $('li-sp').hidden ? $('card-online') : last === 'sp' ? $('card-sp') : null;
+     if (target) target.focus();
+   }
+   function goOnline(){
+     C.remember('online');
+     // Signed in on this tab already: straight to the character screen. Otherwise the sign-in
+     // page, whose round trip comes back here and on to /join (the existing flow, unchanged).
+     const s = session();
+     location.href = s && s.lockerToken ? '/join#characters' : '/play';
+   }
+   function renderSource(){
+     const s = session(), opt = C.hostedOption(!!(s && s.lockerToken), verified);
+     $('src-hosted').hidden = opt !== 'continue';
+     $('src-verify').hidden = opt !== 'verify';
+     $('src-signin').hidden = opt !== 'signin';
+   }
+   function showSource(){
+     chooser.hidden = true; step.hidden = false;
+     renderSource();
+     $('sp-title').focus();
+   }
+
+   $('card-sp').addEventListener('click', showSource);
+   $('card-online').addEventListener('click', goOnline);
+   $('sp-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); showChooser(); });
+   $('src-demo').addEventListener('click', () => bootSingle('demo'));
+   $('src-local').addEventListener('click', () => bootSingle('local'));
+   $('src-hosted').addEventListener('click', () => bootSingle('hosted', { verified: true }));
+   $('src-verify').addEventListener('click', () => {
+     const s = session();
+     bootSingle('hosted', { lockerToken: s && s.lockerToken, gwHttp: location.origin });
+   });
+   $('src-signin').addEventListener('click', () => { try { sessionStorage.setItem('omw.chooser.intent', 'sp'); } catch(e){} });
+
+   // First paint: the deep link, a sign-in for the Morrowind card, or the two cards.
+   const deep = C.deepLink(location.search);
+   if (deep === 'online') { goOnline(); return; }
+   if (deep === 'sp' || fromSignIn) showSource(); else showChooser();
+
+   // Live status and the singlePlayer switch, from the one public listing. Neither blocks the
+   // page: a gateway that is down leaves the Morrowind card working and says so on Online.
+   fetch('/worlds', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+     .then((r) => r.json().then((body) => ({ ok: r.ok, body }), () => ({ ok: false, body: null })))
+     .catch(() => null)
+     .then((res) => {
+       worldsRes = res;
+       const st = C.worldStatus(res), el = $('online-st');
+       el.textContent = st.text;
+       el.className = 'st ' + (st.state === 'up' ? 'up' : 'bad');
+       if (!C.singlePlayerOn(res)) {
+         $('li-sp').hidden = true;
+         if (!step.hidden) showChooser();
+       }
+     });
+   // A verified owner gets the hosted copy offered automatically. HEAD: no bytes, and the
+   // gateway answers 200 only to a session whose ESMs verified (mwdata-routes mayServe).
+   fetch('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(6000) })
+     .then((r) => { verified = r.ok; }, () => { verified = false; })
+     .then(() => { if (!step.hidden) renderSource(); });
  })();
 </script>
 </body></html>

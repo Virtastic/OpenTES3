@@ -44,6 +44,13 @@
 	# character and world steps a signed-in player is handed to (see play/launcher.html <head>).
 	@door path /join
 	rewrite @door /launcher.html
+	# 2026-11 (OT3-293): every deployment serves single player too, so "/" is the CHOOSER again
+	# ("Morrowind" / "Morrowind Online"), launcher.html in chooser mode, served STATICALLY from
+	# here: it must render, and its Morrowind card must work, when the gateway is down. Online
+	# leads to the gateway's sign-in page at /play (unchanged); sign-in still returns to "/",
+	# which hands the ticket on to /join (see play/launcher.html <head>).
+	@root path /
+	rewrite @root /launcher.html
 
 	# Caching: the engine binaries are content-built and effectively immutable; the HTML is the only
 	# thing that should re-fetch.
@@ -99,7 +106,7 @@
 	# /admin: the operator dashboard. Reachable from the internet on purpose (2026-10-12): it enforces its
 	# own sign-in and a dashboard owner role. It is in this matcher so the address-header rules below apply to it
 	# too. /metrics, /healthz and /status stay unreachable.
-	@gateway path /w/* /ws /auth/* /locker/* /worlds /worlds/* /clientlog /mwdata/* /mwdata-manifest.json /mwdata-mods.json /admin /admin/* / /play /robots.txt /sitemap.xml
+	@gateway path /w/* /ws /auth/* /locker/* /worlds /worlds/* /clientlog /mwdata/* /mwdata-manifest.json /mwdata-mods.json /admin /admin/* /play /robots.txt /sitemap.xml
 	reverse_proxy @gateway {$MP_UPSTREAM:openmw-mp:8080} {
 		# STRIP CLIENT-SUPPLIED ADDRESS HEADERS. The gateway trusts these because its peer is
 		# this proxy, on a private network — but "the peer is private" only means the header

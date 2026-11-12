@@ -91,6 +91,9 @@ export const DERIVED_FIELDS = [
   // them; it is the only thing that performs the change as well as recording it.
   'setup.deploymentMode', 'setup.hosting', 'setup.domain', 'setup.httpPort',
   'setup.contentProfile',
+  // OT3-293: [setup] singlePlayer (front-page Morrowind card). Hand-edited in config.toml for
+  // now; [setup] stays wizard-only on this page, and a wizard step can offer it later.
+  'setup.singlePlayer',
   // WHERE THE MULTIPLAYER SERVER IS, IS NOT A QUESTION. This deployment IS the multiplayer
   // server: the gateway supervises the worlds and each world is told the address on its own
   // command line when it is spawned. Offering an operator a box to point their games at

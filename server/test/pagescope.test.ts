@@ -72,6 +72,9 @@ const AMBIENT = new Set([
   'ccall', 'cwrap', 'UTF8ToString', 'stringToUTF8', 'lengthBytesUTF8', '_malloc', '_free',
 ]);
 
+/** AMBIENT as written, before any test widens it with a page's own globals. */
+const BASE_AMBIENT = new Set(AMBIENT);
+
 interface Scope {
   names: Set<string>;
   parent?: Scope;
@@ -234,6 +237,33 @@ test('every identifier in play/index.html resolves in its own scope chain', { sk
     'an identifier does not resolve in its scope chain — that is a ReferenceError the moment '
     + 'the line runs, which is how the world switch, chat and the upload cache each broke '
     + 'silently. Declare it, or hoist the declaration to a scope both sites share.');
+});
+
+// OT3-293: the front page's chooser and the /join door share play/launcher.html, and its blocks
+// share one global scope the same way. Checked against the BASE allowlist, not one widened by
+// index.html's globals above, so a name only the game page declares cannot mask a launcher bug.
+const LAUNCHER = join(import.meta.dirname, '..', '..', 'play', 'launcher.html');
+test('every identifier in play/launcher.html resolves in its own scope chain',
+  { skip: existsSync(LAUNCHER) ? false : 'play/launcher.html is not in this build context' }, () => {
+  const saved = new Set(AMBIENT);
+  try {
+    AMBIENT.clear();
+    for (const n of BASE_AMBIENT) AMBIENT.add(n);
+    const blocks = scriptBlocks(readFileSync(LAUNCHER, 'utf8'));
+    const globals = newScope(undefined, true);
+    for (const src of blocks) {
+      hoist(ts.createSourceFile('b.js', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS), globals);
+    }
+    for (const n of globals.names) AMBIENT.add(n);
+    const offences: string[] = [];
+    blocks.forEach((src, i) => {
+      for (const u of unresolvedIn(src, `launcher${i + 1}.js`)) offences.push(`block ${i + 1}: ${u}`);
+    });
+    assert.deepEqual(offences, []);
+  } finally {
+    AMBIENT.clear();
+    for (const n of saved) AMBIENT.add(n);
+  }
 });
 
 // A checker that cannot fail is not a checker. This proves the walk catches the exact shape

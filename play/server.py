@@ -244,8 +244,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         # bare /index.html, was rewritten back to the launcher, and multiplayer looped between
         # the two forever. Production was never affected, because nginx only ever matched `/`.
         # Asking for /index.html explicitly means asking for the game.
-        if LAUNCHER and self.path == '/':
-            self.path = '/launcher.html'
+        # The PATH decides, not the whole request line: the chooser's deep links (/?play=sp,
+        # OT3-293) carry a query, and Caddy's `path /` matcher ignores it too.
+        if LAUNCHER and self.path.split('?', 1)[0] == '/':
+            self.path = '/launcher.html' + self.path[1:]
         # Self-host path: list whatever is actually in mwdata/ so the game page can load a real
         # "Data Files" folder copied there as-is. That lets a host ship the game data WITH the
         # server — the player just opens the page, nothing to upload and no launcher step — and

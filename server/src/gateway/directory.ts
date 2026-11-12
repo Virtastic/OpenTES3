@@ -49,6 +49,9 @@ interface DirectoryDeps {
   // game: POST /worlds and the /w/* dial both answer 503, and the games already running have
   // been told to close their own doors.
   maintenance?: () => { on: boolean; message: string };
+  /** OT3-293 `[setup] singlePlayer`: whether the front page offers single player. Read per
+   *  request; absent = on. Published on GET /worlds, the listing the chooser already reads. */
+  singlePlayer?: () => boolean;
   /** Bearer for GET /metrics. Absent/empty leaves the route indistinguishable from any other
    *  unknown path, exactly as the world server's does. */
   metricsToken?: string;
@@ -317,7 +320,13 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
     if (req.method === 'GET' && path === '/worlds') {
       // One public world: the listing is public too.
       const list = deps.worlds.list();
-      json(res, 200, { worlds: list.map(pub) });
+      // OT3-293: the front page's chooser reads this one public listing for the Online card's
+      // status and for whether to offer single player at all. Two booleans, nothing more.
+      json(res, 200, {
+        worlds: list.map(pub),
+        maintenance: deps.maintenance?.().on === true,
+        singlePlayer: deps.singlePlayer?.() !== false,
+      });
       return;
     }
 

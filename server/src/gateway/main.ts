@@ -197,6 +197,7 @@ const directory = await startDirectory({
   admin: adminRoute,
   adminAllowFrom: config.admin.allowFrom,
   maintenance: () => maintenance.get(),
+  singlePlayer: () => config.setup.singlePlayer,
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard

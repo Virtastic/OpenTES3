@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web --><meta charset="utf-8"><title>OpenMW-Web</title><script>
+<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web --><meta charset="utf-8"><title>Morrowind</title><script>
 // THE PAGE<->GAME BRIDGE, defined before any other script so nothing has to guard against it
 // being absent: the overlays, the cell-load watch and the error modal all read it.
 // THE PAGE<->GAME BRIDGE. window.omw.state is what Lua mirrors (mp.set); the page
@@ -34,7 +34,7 @@ window.omw = (function(){
   return { state: state, queue: queue, send: send, emit: emit, on: on, pending: pending };
 })();
 </script>
-<script>/* Lock the tab title: the engine calls SDL_SetWindowTitle (document.title=...) on boot; shadow the property so those writes are ignored and the tab always reads OpenMW-Web. The only writer is window.__omwBadge(n): an unread count prefix "(n) " for the alt-tabbed player (backlog 350); 0 clears it. */(function(){var LOCK="OpenMW-Web",badge=0;function paint(){var t=document.getElementsByTagName("title")[0];if(t)t.textContent=(badge>0?"("+badge+") ":"")+LOCK;}try{Object.defineProperty(document,"title",{configurable:true,get:function(){return LOCK},set:function(){}});}catch(e){}try{paint();}catch(e){}window.__omwBadge=function(n){badge=n>0?n:0;try{paint();}catch(e){}};})();</script>
+<script>/* Lock the tab title: the engine calls SDL_SetWindowTitle (document.title=...) on boot; shadow the property so those writes are ignored. OT3-293: the tab names the game that is running, "Morrowind Online" for a multiplayer boot (mp= in the fragment or query, or an F5 whose fragment sessionStorage still holds) and "Morrowind" for single player. The only writer is window.__omwBadge(n): an unread count prefix "(n) " for the alt-tabbed player (backlog 350); 0 clears it. */(function(){var LOCK="Morrowind";try{var q=location.search||"",h=location.hash||"";if(/(^|[#&?])mp=/.test(h)||/[?&]mp=/.test(q)||(!h&&(q===""||q==="?")&&sessionStorage.getItem("omwmp:bootfrag")))LOCK="Morrowind Online";}catch(e){}var badge=0;function paint(){var t=document.getElementsByTagName("title")[0];if(t)t.textContent=(badge>0?"("+badge+") ":"")+LOCK;}try{Object.defineProperty(document,"title",{configurable:true,get:function(){return LOCK},set:function(){}});}catch(e){}try{paint();}catch(e){}window.__omwBadge=function(n){badge=n>0?n:0;try{paint();}catch(e){}};})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <!-- No SEO here (CL10): every v2 server is a self-deployment on its operator's own domain, so
      the v1 canonical/OG tags that named one host are gone. A crawler cannot run the engine. -->
@@ -1473,7 +1473,14 @@ window.omw = (function(){
  // --- Quit hook (engine calls window.__omwOnQuit after syncing saves). A cancelled main loop
  // leaves a dead tab; rather than a dead-end "exited" page, just RESTART the app (reload the
  // page) — same as the user hitting refresh. Saves/settings already synced to IndexedDB above.
+ // SINGLE PLAYER (OT3-293): Exit from the main menu is the player leaving the game, so it goes
+ // back to the front page where they chose it, not round into the same game again.
  window.__omwOnQuit = function(){
+   if (!window.__omwMPEnabled) {
+     append('[quit] engine exited — back to the front page');
+     window.__omwAllowLeave = true;
+     try { location.href = '/'; return; } catch(e){}
+   }
    append('[quit] engine exited — restarting');
    try { location.reload(); }
    catch(e){ fatalOverlay('Morrowind has exited', 'Reload to play again.'); }
@@ -1487,7 +1494,9 @@ window.omw = (function(){
    if (document.visibilityState === 'hidden' && window.__omwSync) window.__omwSync();
    // Tell the server (player.lua 'vis:'): a hidden tab is idle, not gone -- it holds this
    // client's pose streams to the newest frame and does not kick it for a backlog.
-   if (window.omw && window.Module && Module.__omwRunning) window.omw.send('vis:' + (document.hidden ? 'hidden' : 'shown'));
+   // Multiplayer only: single player loads no mp Lua to drain the queue, so the line would
+   // only pile up there (OT3-293).
+   if (window.__omwMPEnabled && window.omw && window.Module && Module.__omwRunning) window.omw.send('vis:' + (document.hidden ? 'hidden' : 'shown'));
  });
  window.addEventListener('pagehide', function(){ if (window.__omwSync) window.__omwSync(); });
  (function(){
@@ -2334,8 +2343,9 @@ window.omw = (function(){
            });
        } catch(e){}
        // --- Saves ---------------------------------------------------
-       // v2 has no client save path (CL6): the server owns the character. __idbfsReady resolves
-       // once IDBFS has loaded.
+       // Multiplayer has no client save path (CL6): the server owns the character. Single player
+       // (no mp=) saves the vanilla way into IDBFS /userdata below. __idbfsReady resolves once
+       // IDBFS has loaded.
        window.__idbfsReady = new Promise(function(r){ window.__idbfsReadyResolve = r; });
 
        // The locker origin: the GATEWAY (?locker=), which serves /auth and /locker — a
@@ -2348,7 +2358,9 @@ window.omw = (function(){
          catch(e){ return ''; }
        }
        window.__lockerHttpBase = lockerHttpBase;
-       window.__omwSavesEnabled = false; // test mirror (s68): no client save path in v2
+       // Test mirror (s68). Multiplayer has no client save path (the server owns the character);
+       // single player keeps vanilla saves in IDBFS /userdata (OT3-293).
+       window.__omwSavesEnabled = !window.__omwMPEnabled;
 
        // Persist saves/config across reloads: mount IndexedDB-backed IDBFS at /userdata
        // and load its contents before the engine starts (via a run dependency so boot waits).
@@ -2434,7 +2446,25 @@ window.omw = (function(){
        var __mpLocker = !!window.__omwLockerToken && !__hostedData;
        window.__omwMpLocker = __mpLocker; // the world-change rebuild keeps the destination on the same data source
 
+       // SINGLE PLAYER KEEPS NO CREDENTIAL IN THE ADDRESS BAR (OT3-293). The multiplayer branch
+       // scrubs its fragment once read; a single-player boot onto the locker gate
+       // (#locker=..&mplocker=.., the launcher's "verify my copy") never reaches that code, so
+       // a 24 h bearer for every /locker/* route would sit in history. Read above; scrubbed here.
+       // __omwBootFrag keeps everything else for the gate's own reboot onto mwdata=1.
+       if (!window.__omwMPEnabled && /[#&]mplocker=/.test(location.hash || '')) {
+         window.__omwBootFrag = String(location.hash || '').replace(/^#/, '')
+           .split('&').filter(function(kv){ return kv && !/^mplocker=/.test(kv); }).join('&');
+         history.replaceState(null, '', location.pathname + location.search);
+       }
+
        if (__mpLocker) mountLockerMorrowind();       // prove ownership, then reboot onto /mwdata
+
+       // ?src=local: SINGLE PLAYER ON THE PLAYER'S OWN COPY (OT3-293, decision 1b). The folder is
+       // picked in this page (a click is needed to open a picker or re-grant access), each file
+       // is StreamFS-mounted and read from disk on demand, and nothing is uploaded anywhere.
+       // Never in multiplayer: an online client always boots the server's verified data.
+       var __srcLocal = !window.__omwMPEnabled && /[?&]src=local\b/.test(location.search);
+       if (__srcLocal) mountLocalMorrowind();
 
        // Build the openmw.cfg load order from the game files that are ACTUALLY present.
        // `rootFiles` maps lowercased top-level filename -> its real on-disk name.
@@ -3239,12 +3269,184 @@ window.omw = (function(){
          })().catch(function(e){ bounce('Unexpected error: '+(e&&e.message||e)); });
        }
 
+       // --- ?src=local: mount the player's OWN Data Files folder (single player, OT3-293) ------
+       // Boot waits on 'mw-local' until the folder is mounted and openmw.cfg rewritten.
+       //
+       // HOW THE BYTES GET IN (the mod manager builds on this): a Chromium FileSystemDirectory-
+       // Handle is walked and each file mounted with StreamFS.mountLocal(path, fileHandle, size);
+       // the worker calls getFile() once and slices it per chunk, so nothing is copied into
+       // memory. The handle is remembered in IndexedDB (omw-launcher / handles / mwdata, the key
+       // v1 used) and needs one click to re-grant next time. Firefox has no directory handles:
+       // <input webkitdirectory> hands over File objects, which are Blobs, so they mount with
+       // StreamFS.mountBlob() and must be picked again on every visit.
+       function mountLocalMorrowind(){
+         try { StreamFS.init(); }
+         catch(e){ append('[local] streamfs unavailable: '+e,'err');
+           fatalOverlay('Streaming unavailable', 'Your browser could not start the file streamer. Try Chrome, Edge or Firefox on a computer.',
+             false, { actionLabel: 'Back', actionHref: '/' }); return; }
+         addRunDependency('mw-local');
+         function idb(mode, fn){
+           return new Promise(function(res, rej){
+             var r = indexedDB.open('omw-launcher', 1);
+             r.onupgradeneeded = function(){ if (!r.result.objectStoreNames.contains('handles')) r.result.createObjectStore('handles'); };
+             r.onsuccess = function(){ try {
+               var q = fn(r.result.transaction('handles', mode).objectStore('handles'));
+               q.onsuccess = function(){ res(q.result); }; q.onerror = function(){ rej(q.error); };
+             } catch(e){ rej(e); } };
+             r.onerror = function(){ rej(r.error); };
+           });
+         }
+         var getHandle = function(){ return idb('readonly', function(st){ return st.get('mwdata'); }); };
+         var putHandle = function(h){ return idb('readwrite', function(st){ return st.put(h, 'mwdata'); }); };
+
+         // The chooser panel, in the page's own dialog style (fatalOverlay's box).
+         var wrap, note;
+         function panel(remembered){
+           wrap = document.createElement('div'); wrap.id = 'omw-local';
+           wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'omw-local-title');
+           wrap.style.cssText = 'position:fixed;inset:0;z-index:9300;display:flex;align-items:center;justify-content:center;'
+             + 'padding:16px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(140% 120% at 50% 0%,#181209,#000 72%)';
+           var btn = 'display:block;margin-top:12px;width:100%;box-sizing:border-box;padding:13px 20px;border-radius:6px;cursor:pointer;'
+             + 'font:600 12.5px/1 Optima,"Gill Sans",sans-serif;letter-spacing:.12em;text-transform:uppercase;';
+           var primary = btn + 'border:1px solid #eecb78;background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207';
+           var ghost = btn + 'border:1px solid #8a6838;background:transparent;color:#d3a84e';
+           wrap.innerHTML = '<div style="width:100%;max-width:460px;background:linear-gradient(160deg,#1e1711,#16110d);'
+             + 'border:1px solid rgba(138,104,56,.5);border-radius:10px;padding:32px 30px;box-shadow:0 30px 90px rgba(0,0,0,.6);text-align:center">'
+             + '<div style="font:600 10.5px/1 Optima,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:#7c705c">Morrowind</div>'
+             + '<h2 id="omw-local-title" style="margin:10px 0;font:600 23px/1.2 \'Hoefler Text\',Baskerville,Georgia,serif;color:#f4ecd9">Use your Morrowind files</h2>'
+             + '<p style="margin:0;color:#b9a888;font-size:14px;line-height:1.6">Pick the <b style="color:#ece0c6">Data Files</b> folder of your Morrowind install. '
+             + 'It is read here in your browser and never uploaded.</p>'
+             + (remembered ? '<button type="button" id="omw-local-again" style="' + primary + '"></button>' : '')
+             + '<button type="button" id="omw-local-pick" style="' + (remembered ? ghost : primary) + '">Choose folder</button>'
+             + '<input type="file" id="omw-local-dir" webkitdirectory multiple style="display:none">'
+             + '<p id="omw-local-note" role="status" aria-live="polite" style="margin:12px 0 0;min-height:1.2em;color:#e0836a;font-size:13px"></p>'
+             + '<a href="/" style="display:inline-block;margin-top:10px;color:#a5987e;font-size:13px">Back</a></div>';
+           document.body.appendChild(wrap);
+           note = wrap.querySelector('#omw-local-note');
+           var again = wrap.querySelector('#omw-local-again');
+           if (again) {
+             again.textContent = 'Use ' + (remembered.name || 'my folder') + ' again';
+             again.onclick = async function(){
+               var ok = 'prompt';
+               try { ok = await remembered.requestPermission({ mode: 'read' }); } catch(e){}
+               if (ok !== 'granted') { say('Access was not granted. Choose the folder instead.'); return; }
+               fromHandle(remembered);
+             };
+           }
+           var dirInput = wrap.querySelector('#omw-local-dir');
+           dirInput.onchange = function(){ if (dirInput.files && dirInput.files.length) fromFiles(dirInput.files); };
+           wrap.querySelector('#omw-local-pick').onclick = async function(){
+             append('[local] folder picker opened (' + (window.showDirectoryPicker ? 'directory' : 'input') + ')');
+             if (!window.showDirectoryPicker) { dirInput.click(); return; }
+             var h;
+             try { h = await window.showDirectoryPicker({ id: 'mwdata', mode: 'read' }); }
+             catch(e){ if (e && e.name === 'AbortError') return; say('The folder could not be opened (' + (e && e.message || e) + ').'); return; }
+             try { await putHandle(h); } catch(e){ /* remembering is a convenience */ }
+             fromHandle(h);
+           };
+           try { (again || wrap.querySelector('#omw-local-pick')).focus(); } catch(e){}
+         }
+         function say(m){ if (note) note.textContent = m; append('[local] ' + m, 'err'); }
+         function busy(on){ if (wrap) wrap.querySelectorAll('button').forEach(function(b){ b.disabled = on; }); }
+
+         // A Morrowind install root (with "Data Files" inside) is accepted as well as Data Files.
+         async function fromHandle(root){
+           busy(true);
+           try {
+             var top = {};
+             for await (const ent of root.entries()) top[ent[0].toLowerCase()] = ent[1];
+             if (!top['morrowind.esm'] && top['data files'] && top['data files'].kind === 'directory') root = top['data files'];
+             var list = [];
+             async function walk(h, prefix){
+               for await (const ent of h.entries()){
+                 var rel = prefix ? prefix + '/' + ent[0] : ent[0];
+                 if (ent[1].kind === 'directory') await walk(ent[1], rel);
+                 else list.push({ rel: rel, handle: ent[1] });
+               }
+             }
+             append('[local] scanning your Data Files folder…');
+             await walk(root, '');
+             var sized = [];
+             for (var i = 0; i < list.length; i += 64) {
+               await Promise.all(list.slice(i, i + 64).map(async function(f){
+                 try { sized.push({ rel: f.rel, handle: f.handle, size: (await f.handle.getFile()).size }); }
+                 catch(e){ append('[local] cannot read ' + f.rel, 'err'); }
+               }));
+             }
+             await mountAll(sized.map(function(f){ return { rel: f.rel, size: f.size,
+               mount: function(p){ StreamFS.mountLocal(p, f.handle, f.size); } }; }));
+           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+         }
+         async function fromFiles(files){
+           busy(true);
+           var arr = Array.prototype.slice.call(files).map(function(f){
+             // webkitRelativePath starts with the picked folder's own name: drop it.
+             var rel = String(f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name;
+             return { rel: rel, file: f };
+           });
+           if (!arr.some(function(f){ return /^morrowind\.esm$/i.test(f.rel); })) {
+             var sub = arr.filter(function(f){ return /^data files\//i.test(f.rel); });
+             if (sub.length) arr = sub.map(function(f){ return { rel: f.rel.slice('data files/'.length), file: f.file }; });
+           }
+           try {
+             await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size,
+               mount: function(p){ StreamFS.mountBlob(p, f.file, f.file.size); } }; }));
+           } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
+         }
+
+         async function mountAll(files){
+           var rootFiles = new Map(), hasVideo = false;
+           files.forEach(function(f){ if (f.rel.indexOf('/') < 0) rootFiles.set(f.rel.toLowerCase(), f.rel); });
+           if (!rootFiles.has('morrowind.esm') || !rootFiles.has('morrowind.bsa')) {
+             busy(false);
+             say('Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.');
+             return;
+           }
+           FS.mkdirTree('/mwdata');
+           var n = 0;
+           for (const f of files) {
+             if (++n % 500 === 0) await new Promise(function(r){ setTimeout(r, 0); }); // keep painting
+             var slash = f.rel.lastIndexOf('/');
+             if (slash > 0) { try { FS.mkdirTree('/mwdata/' + f.rel.slice(0, slash)); } catch(e){} }
+             try { f.mount('/mwdata/' + f.rel); } catch(e){ append('[local] mount failed ' + f.rel + ': ' + e, 'err'); continue; }
+             if (/^video\/[^/]+\.bik$/i.test(f.rel)) hasVideo = true;
+           }
+           append('[local] mounted ' + files.length + ' files (read from your disk on demand)');
+           if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+           window.__mwRootFiles = rootFiles;
+           window.__noMovies = !hasVideo || /[?&]novid\b/.test(location.search);
+           var lo = buildLoadOrder(rootFiles);
+           var pack = await mountAssetPack();
+           (function waitCfg(){
+             if (!FS.analyzePath('/openmw.cfg').exists) { setTimeout(waitCfg, 25); return; }
+             var cfg = FS.readFile('/openmw.cfg', {encoding:'utf8'}).split('\n').filter(function(l){
+               return !/^content=/.test(l) && !/^data=\/gamedata\s*$/.test(l) && !/^fallback-archive=/.test(l)
+                   && !/^fallback=Movies_/.test(l);
+             });
+             cfg.push('data=/mwdata', 'config="/userdata/config/openmw"');
+             lo.fbarch.forEach(function(a){ cfg.push('fallback-archive=' + a); });
+             if (pack) cfg.push('data=/mods', 'fallback-archive=' + pack);
+             lo.content.forEach(function(c){ cfg.push('content=' + c); });
+             if (!window.__noMovies)
+               cfg.push('fallback=Movies_Company_Logo,bethesda logo.bik',
+                        'fallback=Movies_Morrowind_Logo,mw_logo.bik',
+                        'fallback=Movies_New_Game,mw_intro.bik');
+             FS.writeFile('/openmw.cfg', cfg.join('\n'));
+             append('[local] READY -> ' + lo.content.join(' + ') + ' (your files)');
+             removeRunDependency('mw-local');
+           })();
+         }
+
+         getHandle().then(function(h){ panel(h && h.kind === 'directory' ? h : null); },
+                          function(){ panel(null); });
+       }
+
        // --- Load REAL Morrowind data at runtime (esm + bsa + loose audio tar) ---
        // Fetched SEQUENTIALLY (not Promise.all) so peak JS-heap stays low, into MEMFS under
        // /mwdata, then the preloaded openmw.cfg is rewritten to load Morrowind. Boot waits.
        // Skipped while the locker gate runs (__mpLocker): it reboots onto this path once
        // ownership is proved.
-       if (!__mpLocker) try {
+       if (!__mpLocker && !__srcLocal) try {
          // Diagnostic: ?nomw skips the 817MB Morrowind load and boots the tiny preloaded
          // example-suite instead — lets a light load verify the render path (S3TC/SIMD/resize).
          if (/[?&]nomw\b/.test(location.search)){
@@ -3562,7 +3764,9 @@ window.omw = (function(){
              append('[pump] frame threw: ' + window.__omwPumpTrap, 'err');
              try { console.error('EXC: [pump] frame threw: ' + window.__omwPumpTrap); } catch(_){}
              showLogOnce();
-             if (typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', 'Reload to keep playing. Your progress is saved on the server.');
+             if (typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', window.__omwMPEnabled
+               ? 'Reload to keep playing. Your progress is saved on the server.'
+               : 'Reload to keep playing. Your saves are kept in this browser.');
            }
          }
          // End of boot: the first frame the engine actually rendered. Stamped here rather than in
