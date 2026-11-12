@@ -6655,5 +6655,75 @@ do
   check('companion.lua: an ordered health change never goes below 1', h:find("local floor = a.stat == 'health' and 1", 1, true) ~= nil)
 end
 
+
+print('OT3-272 variants.lua -- a variant carries its phase\'s quest inventory delta, the original none')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  local W = package.loaded['openmw.world']
+  local tags, removed, teleports, sentTo = {}, {}, {}, {}
+  env.mp.setRefPhases = function(obj, keys) tags[obj.id] = (#keys > 0) and table.concat(keys, '+') or nil end
+  env.mp.refPhases = function(obj) local t = {}; for k in (tags[obj.id] or ''):gmatch('[^+]+') do t[#t + 1] = k end; return t end
+  local invs = {}
+  local function mkInv(owner)
+    local inv = { items = {} }
+    function inv:getAll() return self.items end
+    invs[owner] = inv
+    return inv
+  end
+  local nextId = 0
+  local function mkObj(id, recordId, extra)
+    local o = { id = id, recordId = recordId, count = 1, position = { x = 10, y = 20, z = 30 }, rotation = 'R' }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return not removed[self.id] end
+    function o:sendEvent(name, data) sentTo[#sentTo + 1] = { id = self.id, name = name, data = data } end
+    function o:teleport(cellArg, pos, opts) teleports[#teleports + 1] = { id = self.id, cellArg = cellArg, pos = pos, opts = opts } end
+    function o:remove() removed[self.id] = true end
+    return o
+  end
+  local cell = { isExterior = true, gridX = 3, gridY = 4 }
+  local orig = mkObj('orig', 'smuggler', { contentFile = 'morrowind.esm', cell = cell })
+  mkInv(orig).items = { { recordId = 'iron_dagger', count = 1 }, { recordId = 'gold_001', count = 25 } }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return index == 42 and orig or nil end
+  W.createObject = function(rid, n)
+    nextId = nextId + 1
+    local o = mkObj('v' .. nextId, rid, { count = n or 1 })
+    if rid == 'smuggler' then
+      mkInv(o).items = { { recordId = 'gold_001', count = 3, remove = function(self, k) self.removedN = k end } }
+    else
+      function o:moveInto(inv) inv.items[#inv.items + 1] = { recordId = rid, count = n } end
+    end
+    return o
+  end
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.inventory = function(obj) return invs[obj] or mkInv(obj) end
+  env.types.Actor.getEquipment = function(obj) return obj == orig and { [16] = { recordId = 'iron_dagger' } } or {} end
+  local deadSet = {}
+  env.types.Actor.isDead = function(obj) return deadSet[obj.id] == true end
+  env.types.NPC.objectIsInstance = function() return false end
+  local variants = require('scripts.mp.variants')
+  local held = true
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
+    playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
+    aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end })
+
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', inv = { gift_key = 1, Gold_001 = -5, iron_dagger = -3 } } })
+  variants.tick(1)
+  local vobj = variants.resolve({ ref = orig, vphase = 'K' })
+  vobj.cell = cell
+  variants.tick(2)
+  local counts = {}
+  for _, it in ipairs(invs[vobj].items) do counts[it.recordId] = (counts[it.recordId] or 0) + it.count end
+  check('the quest gift is on the copy', counts.gift_key == 1, tostring(counts.gift_key))
+  check('a removal comes off the copy (ids case-folded), never below zero',
+    counts.gold_001 == 20 and (counts.iron_dagger or 0) == 0, tostring(counts.gold_001) .. '/' .. tostring(counts.iron_dagger))
+  local oc = {}
+  for _, it in ipairs(invs[orig].items) do oc[it.recordId] = (oc[it.recordId] or 0) + it.count end
+  check('the original keeps exactly its own inventory', oc.gift_key == nil and oc.gold_001 == 25 and oc.iron_dagger == 1)
+  package.loaded['scripts.mp.variants'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

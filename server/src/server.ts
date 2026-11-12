@@ -1781,6 +1781,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-184 restore replaces the whole doc (facts included) behind phaseFacts' back: drop the
   // derived phase entries and recount, so the index, budget and peer follow the restored facts.
   afterRestore = (charKey) => { phases.forget(charKey); syncPhases(); };
+  // OT3-272: the world's own fact writes (a recovered quest gift, a hand unlock of a quest lock).
+  world.writeFact = (charId, cellKey, refKey, fact) => (fact ? phaseFacts.set(charId, cellKey, refKey, fact) : phaseFacts.clear(charId, cellKey, refKey));
   // OT3-265: gameplay's writer. Object events and ScriptEffects on a ref phase-refs.json lists
   // become the causer's facts (phase/capture.ts); with no table nothing is phase-relevant and
   // every event is shared exactly as before.

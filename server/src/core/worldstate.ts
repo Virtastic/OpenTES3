@@ -29,6 +29,8 @@ import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type C
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
+import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, privateSwing, doorOpenRelayed,
+  refHiddenFor, variantInvDelta } from '../phase/inventory';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -606,6 +608,11 @@ export class WorldState {
   /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
    *  Unset (tests, no phase table) = every object event takes the shared path, as before. */
   phaseCapture?: PhaseCapture;
+  /** OT3-272: writes (fact) or clears (undefined) one fact of one character (server.ts
+   *  phaseFacts): a recovered quest gift, a hand unlock of a ref their quest locked. */
+  writeFact?: (charId: string, cellKey: string, refKey: string, fact: Fact | undefined) => boolean;
+  /** OT3-272: the double-report guard for script item ops (phase/inventory.ts). */
+  readonly invEcho = new InvEcho(() => this.phaseCapture?.windowMs ?? 3000);
 
   /** OT3-265: run one object event or ScriptEffect through the capture. 'world' = go on as before. */
   private captured(player: Player, body: LTable, ev: Omit<CaptureEvent, 'fromId' | 'system' | 'causerCharId'>,
@@ -804,9 +811,10 @@ export class WorldState {
 
   // OT3-69: relays go through the interest index -- the 3x3 around the cell plus any sim peer that
   // holds it -- never a scan of the whole roster.
-  private relayCell(cellKey: string, name: string, body: JsLike): void {
+  private relayCell(cellKey: string, name: string, body: JsLike, skip?: (p: Player) => boolean): void {
     const refKey = this.viewerFacts ? factRelayRef(name, body) : undefined;
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      if (skip?.(p)) return; // OT3-272: a door swing a viewer's lock fact rules out
       // OT3-266: a shared change to a ref the viewer holds a fact about must not overwrite the
       // fact on their screen (the doc still records it for everyone else and the base).
       if (refKey !== undefined && factGoverns(this.factsFor(p, cellKey)?.[refKey], name, cellKey)) return;
@@ -900,7 +908,20 @@ export class WorldState {
   private withPeerView(cellKey: string, body: Record<string, JsLike>,
     overlays: Record<string, PhaseOverlay> | undefined = this.phaseOverlays?.(cellKey)): void {
     withPeerPhases(body, overlays);
-    if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}));
+    if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}),
+      (refKey, phase) => this.variantInv(cellKey, refKey, phase));
+  }
+
+  /** OT3-272: the invDelta a variant of `refKey` for `phase` carries: what its members (humans
+   *  who see the cell in that phase, their effective world's facts) agree on (inventory.ts). */
+  private variantInv(cellKey: string, refKey: string, phase: string): Record<string, number> | undefined {
+    if (!this.viewerFacts) return undefined;
+    const deltas: (Record<string, number> | undefined)[] = [];
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !cellsVisible(p.cellKey, cellKey) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== phase) continue;
+      deltas.push(invDeltaOf(this.factsFor(p, cellKey), refKey));
+    }
+    return variantInvDelta(deltas);
   }
 
   /** The variant a human's request about `refKey` is routed to: its phase, or undefined (the
@@ -2236,6 +2257,13 @@ export class WorldState {
       reply(false, 'guest'); // OT3-198: a stronghold guest may look, not take
       return;
     }
+    // OT3-272: a content ref hidden in the taker's world (a note only someone else's quest
+    // placed, one their own quest removed) is not theirs to take. Enabled by their fact: it is.
+    if (ref.kind === 'ref' && !player.system && refHiddenFor(cellKey, doc.enabled?.[ref.key], this.factsFor(player, cellKey)?.[ref.key])) {
+      metrics.phaseRefused.inc({ event: 'ObjectTakeRequest' });
+      reply(false, PHASE_REFUSED);
+      return;
+    }
     if (ref.kind === 'ref' && !player.system) {
       // ponytail: one flat cap per cell; per-ref pruning of long-gone characters if it bites.
       const total = Object.values(doc.taken ?? {}).reduce((n, ids) => n + ids.length, 0);
@@ -2338,6 +2366,9 @@ export class WorldState {
     doc.locks[ref.key] = lockLevel;
     this.cells.markDirty(cellKey);
     if (lockLevel === null && !player.system && !alreadyOpen) this.onUnlock?.(player, cellKey);
+    // OT3-272: a hand unlock stays shared; a lock THEIR quest put there is opened for them too.
+    if (lockLevel === null && !player.system && this.viewerOf(player, cellKey) === player.charId
+      && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
     this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectLock', {
       ...objRefToJs(ref),
@@ -2449,7 +2480,7 @@ export class WorldState {
       from: player.name, kind, cellKey, key: ref.key, script: script ?? null, causer: causerCharId ?? null,
     });
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
-    this.phaseCapture?.capture({
+    const verdict = this.phaseCapture?.capture({
       kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
       args: {
@@ -2461,6 +2492,15 @@ export class WorldState {
         ...(typeof args.deleted === 'boolean' ? { deleted: args.deleted } : {}),
       },
     });
+    // OT3-272: remember it, so the engine's own report of the same item move (OT3-72) does not
+    // land in a container on top of the fact (phase/inventory.ts InvEcho).
+    if ((kind === 'additem' || kind === 'removeitem') && this.phaseCapture?.relevant(cellKey, ref.key) === true
+      && typeof args.item === 'string' && typeof args.count === 'number' && Number.isInteger(args.count) && args.count > 0) {
+      this.invEcho.note(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count, {
+        system: player.system === true, fromId: player.id,
+        ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
+      });
+    }
     this.onScriptEffect?.(effect);
     // OT3-291: the client withheld it from its puppet; the holder must carry it out.
     if (args.order === true) this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
@@ -2475,11 +2515,21 @@ export class WorldState {
       this.invalid(player, 'DoorState');
       return;
     }
-    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) return;
     if (!player.system) player.lastDoorAt = player.questTriggerAt = Date.now(); // #361: a door used is a teleport explained
+    // OT3-272: a swing by someone whose world holds a lock fact on this door is theirs: not
+    // stored; an OPEN swing reaches the sim peer (their avatar must pass, #199) and only the
+    // viewers it can be open for (inventory.ts doorOpenRelayed).
+    const mine = player.system ? undefined : this.factsFor(player, cellKey)?.[ref.key];
+    const skip = !open ? undefined : (p: Player) => p.system !== true && p.id !== player.id
+      && !doorOpenRelayed(doc.locks[ref.key], mine, this.factsFor(p, cellKey)?.[ref.key]);
+    if (privateSwing(mine)) {
+      this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
+      return;
+    }
+    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) return;
     doc.doors[ref.key] = open;
     this.cells.markDirty(cellKey);
-    this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id });
+    this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
   }
 
   // ------------------------------------------------------------- containers
@@ -2489,6 +2539,11 @@ export class WorldState {
     if (!got) return;
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
+    // OT3-272: their quest locked it: no contents for them (a hand unlock clears that fact first).
+    if (!player.system && lockedByFact(this.factsFor(player, cellKey)?.[ref.key])) {
+      log('info', 'world.container_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
+      return;
+    }
     let cont = doc.containers[ref.key];
     // OT3-179: a stash starts empty whatever the opener declares; each character's first put
     // makes their own copy (containerView), so nobody sees anyone else's.
@@ -2521,7 +2576,9 @@ export class WorldState {
       // declaration. The container still becomes canonical and the opener still gets a
       // state (backlog 344) -- minus the gold, which is the only part in question.
       let gold = finite(body.get('gold'));
-      let items = contents;
+      // OT3-272: the peer's copy already took in a quest's AddItem/RemoveItem that is someone's
+      // fact: that amount is not the world's (phase/inventory.ts InvEcho.stripSeed).
+      let items = player.system === true && this.phaseCapture?.relevant(cellKey, ref.key) ? this.invEcho.stripSeed(cellKey, ref.key, contents) : contents;
       if (player.system !== true) {
         const goldIn = contents.filter((i) => i.id === 'gold_001').reduce((n, i) => n + i.n, 0);
         // #365: no levelled list or merchant stocks more than a few dozen of one thing; a
@@ -2593,13 +2650,14 @@ export class WorldState {
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
-      items: view.items.map((i) => ({ ...i })),
+      // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
+      items: player.system ? view.items.map((i) => ({ ...i })) : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key)),
       stateSeq: view.stateSeq,
       ...(cont.gold !== undefined ? { gold: cont.gold } : {}),
     });
   }
 
-  private async containerOp(player: Player, body: LTable): Promise<void> {
+  private async containerOp(player: Player, body: LTable, held = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -2624,6 +2682,41 @@ export class WorldState {
     const cont = doc.containers[ref.key];
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) =>
       player.peer.sendEvent('ContainerOpResult', { opId, ok, ...(reason ? { reason } : {}), stateSeq });
+    // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
+    // move, and a quest gift recovered from a ref that has no row.
+    const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
+    if (!isGold && lockedByFact(viewerFacts?.[ref.key])) {
+      reply(false, 'locked', cont?.stateSeq ?? 0);
+      return;
+    }
+    if (!isGold && itemId && n !== undefined && this.phaseCapture?.relevant(cellKey, ref.key)) {
+      const signed = op === 'put' ? n : -n;
+      if (player.system !== true ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed)
+        : this.invEcho.peerEcho(cellKey, ref.key, itemId, signed)) {
+        log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
+        reply(true, undefined, cont?.stateSeq ?? 0);
+        return;
+      }
+      if (player.system === true && !held) {
+        // Its attributed copy may still be on its way: decide one window from now.
+        const t = setTimeout(() => this.enqueue(() => this.containerOp(player, body, true), cellKey), this.phaseCapture.windowMs);
+        (t as { unref?: () => void }).unref?.();
+        return;
+      }
+    }
+    const delta = player.system ? undefined : invDeltaOf(viewerFacts, ref.key);
+    const owner = this.viewerOf(player, cellKey) === player.charId;
+    if (!cont && op === 'take' && delta && itemId && n !== undefined) {
+      const plan = planTake(0, deltaCount(delta, itemId), n, owner);
+      if (plan.ok) {
+        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta));
+        player.questTriggerAt = Date.now();
+        if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
+        reply(true, undefined, 0);
+        player.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -n }, stateSeq: 0 });
+        return;
+      }
+    }
     if (!cont) {
       reply(false, 'nostate', 0); // container never opened -> no canonical to transact on
       return;
@@ -2680,8 +2773,11 @@ export class WorldState {
     const view = containerView(cont, player.charId, player.system === true, true);
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);
+    let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
     if (op === 'take') {
-      if (!item || item.n < n) {
+      const plan = delta ? planTake(item?.n ?? 0, deltaCount(delta, itemId), n, owner)
+        : item && item.n >= n ? { ok: true as const, fromDelta: 0, fromBase: n } : { ok: false as const };
+      if (!plan.ok) {
         // The client took optimistically and its 0.25 s acquisition diff has already credited
         // pendingAcquired; the undo it does on this refusal never debits it (#235), so a
         // disconnect before the next snapshot folded the credit into the doc -- a dup with
@@ -2696,6 +2792,18 @@ export class WorldState {
         return;
       }
       if (!player.system) player.questTriggerAt = Date.now(); // OnPCAdd (quests.ts guestWriteUnbacked)
+      fromBase = plan.fromBase;
+      if (plan.fromDelta > 0) {
+        // Recovered once: the fact goes down by what was taken from it, the row is not touched.
+        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta!, itemId, plan.fromDelta));
+        if (fromBase === 0) {
+          if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
+          reply(true, undefined, view.stateSeq);
+          player.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -n }, stateSeq: view.stateSeq });
+          log('info', 'world.quest_gift_recovered', { by: player.name, cellKey, key: ref.key, itemId, n });
+          return;
+        }
+      }
       // Phase 4: quest-critical items NEVER deplete. Morrowind puts exactly one Dwemer
       // Puzzle Box in Arkngthand; with per-character journals the second player still
       // needs to find one, and TES3MP's answer (it is simply gone) is the single most
@@ -2708,8 +2816,8 @@ export class WorldState {
       }
       // Loot is first-come and gold goes to the looter: the group rules (rolls, splits)
       // went with the party concept.
-      item.n -= n;
-      if (item.n === 0) view.items.splice(view.items.indexOf(item), 1);
+      item!.n -= fromBase;
+      if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       if (player.charId && !player.system) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
     } else {
       // put: always accepted except hard caps (conservation guard, not gameplay).
@@ -2735,7 +2843,11 @@ export class WorldState {
       delta: { itemId, dn: op === 'take' ? -n : n },
       stateSeq: view.stateSeq,
     };
-    if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
+    if (shared && fromBase !== n) {
+      // OT3-272: the others saw the row lose only its part; the taker's update names the whole take.
+      this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', { ...update, delta: { itemId, dn: -fromBase } });
+      player.peer.sendEvent('ContainerUpdate', update);
+    } else if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
     else player.peer.sendEvent('ContainerUpdate', update);
   }
 

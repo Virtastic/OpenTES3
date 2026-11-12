@@ -1234,6 +1234,7 @@ handlers.MP_ContainerOpResult = function(data)
             bound = 'That item is bound to its owner and cannot be moved.',
             nostate = 'That container is still opening — try again.',
             guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
+            locked = 'It is locked.', -- OT3-272: locked in your world by your quest
         }
         deps.noticeFn(why[tostring(data.reason or '')]
             or (op.op == 'take' and 'You could not take that.' or 'That would not go in.'))

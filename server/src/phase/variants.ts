@@ -32,8 +32,9 @@
 //
 // Not here, by ticket: P7 decides WHEN to fork a story fight (and removes the respawn stopgap);
 // P8 records the per-character death fact from onVariantDeath; P9 moved/escort variants in other
-// cells (a variant that leaves its cell is dropped); P10 per-character inventory (a dead
-// variant's corpse cannot be looted: container requests on the original stay phase-checked);
+// cells (a variant that leaves its cell is dropped); P10 (OT3-272) gives a live variant's row
+// the inventory delta its phase's quests made (`inv`), but a dead variant's corpse still cannot
+// be looted: container requests on the original stay phase-checked;
 // P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
 // subscribe them to the variant's K tag set, see stream.ts).
 import { BASE_PHASE } from './peertags';
@@ -167,7 +168,10 @@ export class VariantRegistry {
 }
 
 /** The peer's WorldCellState row for one live variant. */
-export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats }
+export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
+  /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
+   *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
+  inv?: Record<string, number> }
 
 /**
  * Lays the cell's variants over the PEER's body, after withPeerPhases. `activeKeys` are the cell's
@@ -178,9 +182,11 @@ export interface PeerVariantRow { ref: string; phase: string; combat?: number; s
  *     AI in K ignores it;
  *   - a live variant gets a `variants` row (the peer stands it up tagged [K]); a dead one keeps
  *     the original excluded from K (its corpse is K's) but is not stood up again.
- * Returns the variants in force. None: the body is untouched (byte-identical to today's).
+ * `invOf` (OT3-272) names the inventory delta a live variant's row carries; the original never
+ * carries any. Returns the variants in force. None: the body is untouched (byte-identical to today's).
  */
-export function withPeerVariants(body: Record<string, unknown>, variants: readonly Variant[], activeKeys: readonly string[]): Variant[] {
+export function withPeerVariants(body: Record<string, unknown>, variants: readonly Variant[], activeKeys: readonly string[],
+  invOf?: (refKey: string, phase: string) => Record<string, number> | undefined): Variant[] {
   if (variants.length === 0) return [];
   const active = [...new Set([BASE_PHASE, ...activeKeys])].sort();
   const prior = (body['phaseRefs'] as Record<string, string[]> | undefined) ?? {};
@@ -200,8 +206,9 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     phaseRefs[v.refKey] = rest.length > 0 ? [...rest].sort() : [NO_PHASE];
     inForce.push(v);
     if (v.state === 'live') {
+      const inv = invOf?.(v.refKey, v.phase);
       rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
-        ...(v.stats ? { seed: v.stats } : {}) });
+        ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}) });
     }
   }
   if (inForce.length === 0) return [];

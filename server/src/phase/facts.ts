@@ -40,6 +40,7 @@ import { createHash } from 'node:crypto';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { PhaseOverlay } from './peertags';
 import type { PhaseBudget, Demand } from './budget';
+import { withInvDelta, type Item } from './inventory';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`. */
 export type Fact =
@@ -353,9 +354,11 @@ export class PhaseIndex {
 //               destination side is not expressed: the client resolves a content ref only
 //               while its ORIGIN cell is loaded, so a `moved` row in the destination's body
 //               would not find it (needs a client-side spawn-a-copy path, later ticket).
-//   lock     -> `locks[ref]` = {} (level 0) | {lockLevel}.
-//   invDelta -> not presented yet (P10: per-character container deltas). It stays in the
-//               fact set and the phase key; it is deliberately not dropped from the doc.
+//   lock     -> `locks[ref]` = {} (level 0) | {lockLevel}; a shared open swing of a door it
+//               locks reads closed (OT3-272).
+//   invDelta -> OT3-272: laid over the ref's `containers` row, when the body has one
+//               (inventory.ts withInvDelta). No row: nothing to lay it over (the engine's own
+//               copy is the content file's; see inventory.ts for what that leaves).
 // ---------------------------------------------------------------------------------------
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -383,8 +386,19 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         if (f.cell === cellKey) moved[r] = { x: f.pos[0], y: f.pos[1], z: f.pos[2], rotZ: f.rot[2] };
         else { delete moved[r]; hide(r); }
         break;
-      case 'lock': locks[r] = f.level === 0 ? {} : { lockLevel: f.level }; break;
-      case 'invDelta': break; // P10 (see the header): kept on the doc, not presented yet
+      case 'lock': {
+        locks[r] = f.level === 0 ? {} : { lockLevel: f.level };
+        // OT3-272: a door their quest locked is not standing open in their world.
+        const doors = body['doors'] as Record<string, boolean> | undefined;
+        if (f.level > 0 && doors?.[r] === true) doors[r] = false;
+        break;
+      }
+      case 'invDelta': { // OT3-272 (see the header)
+        const conts = body['containers'] as Record<string, { items: Item[]; stateSeq: number }> | undefined;
+        const row = conts?.[r];
+        if (row) conts![r] = { ...row, items: withInvDelta(row.items, f.items) };
+        break;
+      }
       case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant
     }
   }

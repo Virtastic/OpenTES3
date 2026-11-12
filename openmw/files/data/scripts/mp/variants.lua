@@ -118,11 +118,19 @@ end
 
 -- Inventory by record id: what the original carries, the copy carries (a fresh instance rolled
 -- its own levelled items). Item state (condition, charge, soul) is not copied.
+-- OT3-272: plus the row's `inv` (recordId -> +given / -taken by the phase's quests); the shared
+-- original never carries anyone's.
 local function copyInventory(v)
     pcall(function()
         local want, have = {}, {}
         for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
             want[item.recordId] = (want[item.recordId] or 0) + item.count
+        end
+        for rid, n in pairs(type(v.inv) == 'table' and v.inv or {}) do
+            if type(rid) == 'string' and type(n) == 'number' and n == math.floor(n) then
+                rid = rid:lower()
+                want[rid] = math.max(0, (want[rid] or 0) + n)
+            end
         end
         local inv = types.Actor.inventory(v.obj)
         for _, item in ipairs(inv:getAll()) do
@@ -210,6 +218,7 @@ function variants.applyCellState(cellKey, rows)
         end
         v.combat = tonumber(r.combat)
         v.seed = type(r.seed) == 'table' and r.seed or nil
+        v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
     end
 end
 
