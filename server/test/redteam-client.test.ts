@@ -268,6 +268,7 @@ test('#363 a non-holder\'s position claims are bounded to 5 a minute', async (t)
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
   const { c } = await join(t, server, 'Teleporter');
   peer.inbox.events.length = 0;
+  c.sendEvent('ScriptEffect', { ref: NPC_REF, cellKey: '0,0', kind: 'move', args: { x: 0, y: 0, z: 0 }, script: 'somescript' }); // OT3-278: the cause
   for (let i = 1; i <= 6; i++) c.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC_REF, position: { x: i, y: 0, z: 0 } });
   await fence(c, peer);
   const got = peer.inbox.events.filter((e) => e.name === 'ActorAI').map((e) => (e.value as { position: { x: number } }).position.x);
@@ -511,6 +512,7 @@ test('#363 position claims are bounded to five a minute', async (t) => {
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
   const { c } = await join(t, server, 'Scripter');
   peer.inbox.events.length = 0;
+  c.sendEvent('ScriptEffect', { ref: NPC_REF, cellKey: '0,0', kind: 'move', args: { x: 0, y: 0, z: 0 }, script: 'somescript' }); // OT3-278: the cause
   for (let i = 0; i < 6; i++) c.sendEvent('ActorAI', { ref: NPC_REF, cellKey: '0,0', position: { x: i, y: 0, z: 0 } });
   await fence(c, peer);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI').length, 5, 'the sixth position claim in a minute reached the holder');
@@ -675,6 +677,7 @@ test('#146 crime combat claims are rate-bounded; ActorSay is the peer\'s alone',
   const { c } = await join(t, server, 'Thief');
   const { c: w } = await join(t, server, 'Watcher');
   peer.inbox.events.length = 0;
+  c.sendEvent('ScriptEffect', { ref: NPC_REF, cellKey: '0,0', kind: 'move', args: { x: 0, y: 0, z: 0 }, script: 'somescript' }); // OT3-278: the cause
   for (let i = 0; i < 6; i++) c.sendEvent('ActorAI', { ref: { __refnum: { index: 300 + i, contentFile: 0 } }, cellKey: '0,0', combat: c.playerId, crime: true });
   await fence(c, peer);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI').length, 5, 'the sixth crime claim in a minute reached the holder');

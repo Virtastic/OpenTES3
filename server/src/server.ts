@@ -320,6 +320,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     || (/^mp_[a-z]+_\d+$/i.test(id) && recordStore.get(id.toLowerCase()) !== undefined);
   world.isKnownItem = (id) => knownItem(id); // OT3-314
   world.privateScriptSpawns = config.sharing.privateScriptSpawns; // OT3-278
+  world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
+  world.positionClaimCheck = config.limits.positionClaimCheck;
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
   // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.

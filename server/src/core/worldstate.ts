@@ -1716,6 +1716,16 @@ export class WorldState {
   }
   private positionClaimsBy = new Map<number, number[]>(); // #363: playerId -> recent lock-less claims
   private travelClaimsBy = new Map<number, number[]>(); // scripted travel legs, same shape
+  /** OT3-278 (wire F2): a human's position claim needs a cause the server saw. 'enforce' drops a
+   *  claim without one; 'observe' counts and logs it and lets it through; 'off' = the old rule. */
+  positionClaimCheck: 'enforce' | 'observe' | 'off' = 'enforce';
+  /** Scripts the content's tables say teleport a ref (ContentTable.moveScripts); undefined = no table. */
+  moveScripts?: () => ReadonlySet<string> | undefined;
+  // playerId|refKey -> the last `move` ScriptEffect that player reported on that ref.
+  private moveEffects = new Map<string, { at: number; script?: string }>();
+  // playerId|refKey -> a position claim waiting for its ScriptEffect (the engine notes the
+  // 'position' relay before the 'move' effect of the same op, so the claim usually comes first).
+  private pendingPositions = new Map<string, { timer: NodeJS.Timeout; decide: () => void }>();
 
   /** #363: lock-less ActorAI claims (position, crime) share one MAX_POSITION_CLAIMS_PER_MIN
    *  bucket per player -- a script fires once, a loop does not. */
@@ -1732,6 +1742,59 @@ export class WorldState {
     by.set(player.id, recent);
     return true;
   }
+  /** OT3-278 (wire F2): WHAT AN HONEST POSITION CLAIM LOOKS LIKE. A script (or a dialogue result)
+   *  that PositionCells an NPC on a client moves its AI-off puppet; the engine notes the move
+   *  twice -- the 'position' relay (this claim) and a `move` ScriptEffect naming the script that
+   *  ran (transformationextensions.cpp noteScriptMove / noteMoveEffect). So a claim is admitted
+   *  only with a cause the server saw from the same player for the same NPC: the conversation
+   *  with it open, or that player's `move` effect on it in the last few seconds. A move into
+   *  another cell, or further than two exterior cells, needs more: the effect's script must be one
+   *  the tables list as teleporting a ref (or the dialogue with that very NPC). */
+  private admitPosition(player: Player, cellKey: string, refKey: string, cell: string, x: number, y: number, forward: () => void): void {
+    if (this.positionClaimCheck === 'off') { forward(); return; }
+    const key = `${player.id}|${refKey}`;
+    const decide = (final: boolean): boolean => {
+      const why = this.positionCause(player, cellKey, refKey, cell, x, y);
+      if (why === 'wait' && !final) return false;
+      if (why === 'ok') { forward(); return true; }
+      const result = this.positionClaimCheck === 'observe' ? 'observed' : 'refused';
+      metrics.wireChecks.inc({ check: 'position', result });
+      log('warn', 'actor.position_claim_uncaused', { from: player.name, cellKey, key: refKey, cell, why: why === 'wait' ? 'no cause' : why, result });
+      if (result === 'observed') forward();
+      return true;
+    };
+    if (decide(false)) return;
+    const prev = this.pendingPositions.get(key);
+    if (prev) clearTimeout(prev.timer); // a newer claim on the same NPC supersedes it
+    const timer = setTimeout(() => { this.pendingPositions.delete(key); decide(true); }, WorldState.POSITION_CAUSE_WAIT_MS);
+    timer.unref?.();
+    this.pendingPositions.set(key, { timer, decide: () => { clearTimeout(timer); this.pendingPositions.delete(key); decide(true); } });
+  }
+  static POSITION_CAUSE_WAIT_MS = 2_000;
+  private static readonly MOVE_EFFECT_TTL_MS = 10_000;
+
+  private positionCause(player: Player, cellKey: string, refKey: string, cell: string, x: number, y: number): 'ok' | 'wait' | string {
+    const talking = this.talkingTo?.(refKey, player.id) === true;
+    const eff = this.moveEffects.get(`${player.id}|${refKey}`);
+    const effect = eff && Date.now() - eff.at <= WorldState.MOVE_EFFECT_TTL_MS ? eff : undefined;
+    if (!talking && !effect) return 'wait';
+    const interior = parseExterior(cellKey) === undefined;
+    const crossCell = cell !== '' && cell.toLowerCase() !== cellKey.toLowerCase();
+    const home = parseExterior(cellKey) ?? { x: 0, y: 0 };
+    const far = !interior && cell === ''
+      && (Math.abs(Math.floor(x / 8192) - home.x) > 2 || Math.abs(Math.floor(y / 8192) - home.y) > 2);
+    const leavesInterior = interior && cell === ''; // an interior NPC put out into an exterior
+    if (!crossCell && !far && !leavesInterior) return 'ok';
+    const script = effect?.script?.toLowerCase();
+    if (script?.startsWith('@dialogue:')) return talking ? 'ok' : 'dialogue move of an NPC not in this conversation';
+    if (script) {
+      const listed = this.moveScripts?.();
+      if (listed === undefined || listed.has(script)) return 'ok'; // no table: the script effect is the cause
+      return `script ${script} does not teleport refs`;
+    }
+    return talking ? 'ok' : 'cross-cell move without a script';
+  }
+
   private replayFollows(holderId: number, cellKey: string): void {
     const holder = this.roster.get(holderId);
     if (!holder) return;
@@ -1981,10 +2044,13 @@ export class WorldState {
           log('info', 'actor.dropped', { from: player.name, name, cellKey, why: 'position claim on a phase ref (a fact)', key: ref.key });
           return;
         }
-        const holder = this.authority.holderOf(cellKey);
-        const to = holder === undefined ? undefined : this.roster.get(holder);
-        if (!to) return; // nobody simulates it: the client's own move stands
-        to.peer.sendEvent(name, { ...lToJs(body) as Record<string, JsLike> });
+        const forward = (): void => {
+          const holder = this.authority.holderOf(cellKey);
+          const to = holder === undefined ? undefined : this.roster.get(holder);
+          if (!to) return; // nobody simulates it: the client's own move stands
+          to.peer.sendEvent(name, { ...lToJs(body) as Record<string, JsLike> });
+        };
+        this.admitPosition(player, cellKey, ref.key, typeof cell === 'string' ? cell : '', x, y, forward);
         return;
       }
       if (body.get('travel') !== undefined) {
@@ -3178,6 +3244,13 @@ export class WorldState {
       return;
     }
     metrics.scriptEffects.inc({ kind, result: 'accepted' });
+    if (kind === 'move' && !player.system) { // OT3-278 (wire F2): the cause a position claim needs
+      const mk = `${player.id}|${ref.key}`;
+      this.moveEffects.delete(mk); // re-inserted last: the map is pruned oldest-first
+      this.moveEffects.set(mk, { at: Date.now(), ...(script !== undefined ? { script } : {}) });
+      if (this.moveEffects.size > 4096) this.moveEffects.delete(this.moveEffects.keys().next().value!);
+      this.pendingPositions.get(mk)?.decide();
+    }
     const { causerCharId } = countedCauserOf(player, body, this.roster, 'ScriptEffect');
     const effect: ScriptEffect = {
       kind, cellKey, key: ref.key, args, ...(script !== undefined ? { script } : {}),

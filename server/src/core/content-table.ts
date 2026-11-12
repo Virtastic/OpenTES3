@@ -161,6 +161,8 @@ const DEFAULT_NOTABLE_ITEMS = [
  *  analysis.onActivate); present only when there is at least one. */
 export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[] }
 
+const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -172,6 +174,9 @@ export class ContentTable {
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
+  /** OT3-278 (wire F2): scripts whose analysis.refWrites include a teleporting op (PositionCell,
+   *  Position, SetPos, SetAtStart, MoveWorld), lowercased; undefined = no table. */
+  moveScripts: ReadonlySet<string> | undefined = undefined;
   /** OT3-284: the GLOBs a client-class (quest) script reads or writes (script-classes.json
    *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
    *  These are character story state: the peer is never seeded with them (quests.ts). */
@@ -208,8 +213,11 @@ export class ContentTable {
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
+    const moves = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
+      const rw = row?.analysis?.refWrites;
+      if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
       if (run === 'client') {
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
@@ -241,6 +249,7 @@ export class ContentTable {
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
+    this.moveScripts = this.scriptClasses ? moves : undefined;
     for (const g of worldWritten) story.delete(g);
     this.storyGlobals = this.scriptClasses ? story : undefined;
   }

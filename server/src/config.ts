@@ -412,6 +412,8 @@ export interface Config {
     // core/castcheck.ts: observe = count/log casts with no magicka spent and implausible cast
     // rates (never refuses); off = do nothing.
     castCheck: 'observe' | 'off';
+    /** OT3-278 (wire F2): ActorAI position claims need a server-seen cause. */
+    positionClaimCheck: 'enforce' | 'observe' | 'off';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -1048,6 +1050,7 @@ function validate(t: Tree): Config {
       cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
       factionCheck: optEnum(t, 'limits', 'factionCheck', ['observe', 'enforce'] as const, 'observe'),
       castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
+      positionClaimCheck: optEnum(t, 'limits', 'positionClaimCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

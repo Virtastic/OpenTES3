@@ -685,6 +685,8 @@ test('ActorAI kind position from a non-holder reaches the holder', async (t) => 
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
   const dagoth = { __refnum: { index: 777, contentFile: 0 } };
   bob.sendEvent('ActorAI', { ref: dagoth, cellKey: '0,0', epoch: 0, position: { cell: 'akulakhan\'s chamber', x: 1, y: 2, z: 3 } });
+  // OT3-278 (wire F2): the same op's `move` effect, naming the script, is the claim's cause.
+  bob.sendEvent('ScriptEffect', { ref: dagoth, cellKey: '0,0', kind: 'move', args: { x: 1, y: 2, z: 3, cellName: 'akulakhan\'s chamber' }, script: 'lorkhanheart' });
   const got = (await peer.waitEvent('ActorAI', (v) => (v as { position?: unknown }).position !== undefined)).value as { position: Record<string, unknown> };
   assert.deepEqual(got.position, { cell: 'akulakhan\'s chamber', x: 1, y: 2, z: 3 });
   // ...but not from afar.
