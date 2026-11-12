@@ -34,6 +34,7 @@ const LEGS = [
 ];
 const ARRIVED = 200; // AiTravel stops within ~64 u; a puppet trails its holder a little
 const LEG_TIMEOUT = 120_000;
+const STEP = 30_000;
 
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const d2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
@@ -66,8 +67,19 @@ export default async function run(ctx) {
   // tower's foot, then tpz straight up (no ground trace) and let A drop onto the top; try a few
   // spots, the gallery is narrower than a guess.
   let pa = null, fromLookout = Infinity;
-  await a.cmd('sethpbase:5000'); await a.cmd('sethp:5000'); // a missed gallery is a 1000 u fall
+  // A MISSED GALLERY IS A ~1000 u FALL (about 50 health on a fresh character), and the peer's
+  // avatar is the body that falls: client health does not protect it. sethpbase:5000 was
+  // refused (the server's base cap is 2000, one step of at most +60 per 10 s:
+  // playerstate.ts newBase), so a miss could kill A. One legal +60 step, as s118/s149 do,
+  // then a heal back to full (a raise up to base is accepted) before every try.
+  await a.waitFor('String(window.omw.state.selfStats||"").indexOf("/") > 0', STEP, 'the peer reports the bars of A');
+  const hb = String(await a.eval('window.omw.state.selfStats') || '0/0').split('/').map(Number);
+  const maxHp = hb[1] + 60;
+  await a.cmd(`sethpbase:${maxHp}`);
+  await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${maxHp - 2}`, STEP, "A's max rose by one legal step");
   for (const [ox, oy] of [[0, 0], [96, 0], [-96, 0], [0, 96], [0, -96], [160, 0], [0, 160]]) {
+    await a.cmd(`sethp:${maxHp}`);
+    await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${maxHp - 10}`, STEP, 'A at full health before the drop');
     await a.cmd(`snapto:${LOOKOUT.x + ox},${LOOKOUT.y + oy},${LOOKOUT.z}`);
     await ctx.sleep(2_500);
     const g = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
