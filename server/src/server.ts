@@ -37,7 +37,7 @@ import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
-import { Downed } from './core/downed';
+import { Downed, discardDownedFile } from './core/downed';
 import { respawnDowned } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
@@ -595,6 +595,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
     bodyDead: (p) => (playerStore.getCached(p.charId)?.stats?.dynamic?.hp?.c ?? 1) <= 0, // OT3-294 resume: the engine restores this body dead
   }) : undefined;
+  // OT3-294 follow-up: downs survive a GRACEFUL restart (saved in close() next to the resume
+  // tickets). No file = a crash or a first boot: the arrived-dead fallback (one plain respawn).
+  const downedFile = join(opts.dataDir, 'downed.json');
+  if (downed) { const n = downed.load(downedFile); if (n > 0) log('info', 'downed.restored_boot', { downs: n }); }
+  else discardDownedFile(downedFile);
   if (downed) {
     api.downed = {
       onDeath: (id) => { const p = roster.get(id); return p ? downed.onDeath(p) : 'resend'; },
@@ -2963,6 +2968,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       try { const n = resume.save(resumeFile); if (n > 0) log('info', 'resume.saved', { tickets: n }); }
       catch (err) { log('warn', 'resume.save_failed', { error: String(err) }); }
       resume.clear();
+      // OT3-294 follow-up: the same disconnects parked every down; the next process takes them up.
+      try { downed?.save(downedFile); } catch (err) { log('warn', 'downed.save_failed', { error: String(err) }); }
       oidc.close();
       tickets.clear();
       log('info', 'server.stop', {});

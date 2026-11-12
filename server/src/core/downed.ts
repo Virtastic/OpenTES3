@@ -16,10 +16,16 @@
 //      from another character) takes it up again with whatever is left -- or, if it ran out while
 //      they were away, respawns them once, with the penalty. The server clock decides; when they
 //      come back does not (OT3-294 resume).
-// Everything is in memory: a restart forgets downs. A character whose body arrives in a session
-// already dead (doc hp 0) with no down to take up respawns on its first death report: one plain
+// In memory, except across a GRACEFUL restart (OT3-294 follow-up, save/load below): the shutdown's
+// own disconnects park every down, and the parked downs, the respawns owed and the recent-downs
+// history go to a file next to the resume tickets; the next boot reads it once and parks them
+// again. A restart is not the player's fault, so the time the server was down does not count
+// against the bleed (the clock restarts with what was left at shutdown, never more than the
+// longest bleed). A CRASH writes nothing: a character whose body arrives in a session already
+// dead (doc hp 0) with no down to take up respawns on its first death report: one plain
 // respawn, one penalty, never a second down from scratch.
 
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Player } from './players';
 import { cellsVisible } from './movement';
 import { log } from '../log';
@@ -60,6 +66,16 @@ const HELP_BURST = 2;
 /** Closer than this (horizontal units) the facing check passes: crouched over the body. */
 export const FACING_NEAR = 40;
 const HELP_EVERY_MS = 5_000;
+/** The graceful-restart file's format (Downed.save / Downed.load). */
+export const DOWNED_FILE_VERSION = 1;
+
+interface SavedDown { charId: string; name: string; total: number; cellKey: string; x: number; y: number; z: number; downs: number; left: number }
+interface SavedFile { v: number; downs: SavedDown[]; owed: string[]; history: [string, number[]][] }
+
+/** [rules] downed = false: a file a downed = true run left behind is not restored later. */
+export function discardDownedFile(path: string): void {
+  try { if (existsSync(path)) unlinkSync(path); } catch { /* already gone */ }
+}
 
 type Timer = unknown;
 
@@ -425,6 +441,12 @@ export class Downed {
     this.clearDown(s);
     for (const t of audience) if (t.id !== s.id) this.d.send(t, 'PlayerDownedEnd', { id: s.id, reason: 'disconnect' });
     this.toPeers('PlayerDownedEnd', { id: s.id, reason: 'disconnect' });
+    this.parkTimer(s);
+    log('info', 'downed.away', { id: s.id, charId: s.charId, bleedMs: s.left });
+  }
+
+  /** The parked bleed clock: from now, with s.left to go. */
+  private parkTimer(s: Down): void {
     s.since = this.d.now();
     s.bleedTimer = this.d.setTimer(() => {
       if (this.away.get(s.charId) !== s) return;
@@ -436,7 +458,74 @@ export class Downed {
       else this.owed.set(s.charId, this.d.now());
     }, s.left);
     this.away.set(s.charId, s);
-    log('info', 'downed.away', { id: s.id, charId: s.charId, bleedMs: s.left });
+  }
+
+  // ---------------------------------------------------------------- graceful restart
+
+  /** At graceful shutdown, AFTER the disconnects (which park every live down; a live one still
+   *  here is saved as parked, its hold dropped). Writes nothing when there is nothing to keep.
+   *  Returns how many downs were saved. Clears the timers: this instance is done. */
+  save(path: string): number {
+    const now = this.d.now();
+    const downs = new Map<string, SavedDown>();
+    const owed = new Set(this.owed.keys());
+    const keep = (s: Down, left: number) => {
+      if (left <= 0) { owed.add(s.charId); return; } // bled out at the bell: the respawn is owed
+      downs.set(s.charId, { charId: s.charId, name: s.name, total: s.total, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z, downs: s.downs, left });
+    };
+    for (const s of this.away.values()) keep(s, this.leftParked(s));
+    for (const s of this.downed.values()) if (!downs.has(s.charId)) keep(s, this.left(s));
+    for (const c of downs.keys()) owed.delete(c);
+    const history: [string, number[]][] = [];
+    for (const [c, ts] of this.history) {
+      const ages = ts.map((t) => now - t).filter((a) => a >= 0 && a < this.rules.windowMs);
+      if (ages.length) history.push([c, ages]);
+    }
+    for (const s of [...this.downed.values(), ...this.away.values()]) this.clearDown(s);
+    this.away.clear();
+    if (downs.size === 0 && owed.size === 0 && history.length === 0) return 0;
+    const file: SavedFile = { v: DOWNED_FILE_VERSION, downs: [...downs.values()], owed: [...owed], history };
+    writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
+    log('info', 'downed.saved', { downs: downs.size, owed: owed.size });
+    return downs.size;
+  }
+
+  /** At boot: read once and delete (a file left behind must not be replayed by a later boot).
+   *  Each down is parked again with the bleed it had at shutdown -- the downtime does not count,
+   *  and never more than the longest bleed -- and its owner's next join takes it up as after any
+   *  disconnect. No file (a crash) = today's fallback. Returns how many downs were restored. */
+  load(path: string): number {
+    if (!existsSync(path)) return 0;
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { raw = null; }
+    discardDownedFile(path);
+    const f = raw as Partial<SavedFile> | null;
+    if (!f || typeof f !== 'object' || f.v !== DOWNED_FILE_VERSION) return 0;
+    const now = this.d.now();
+    const maxBleed = Math.max(0, ...this.rules.bleedMs);
+    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+    let n = 0;
+    for (const e of Array.isArray(f.downs) ? f.downs : []) {
+      if (!e || typeof e.charId !== 'string' || typeof e.cellKey !== 'string' || !num(e.left)
+        || !num(e.x) || !num(e.y) || !num(e.z) || this.away.has(e.charId)) continue;
+      const left = Math.min(maxBleed, e.left);
+      if (left <= 0) { this.owed.set(e.charId, now); continue; }
+      const s: Down = {
+        id: -1, charId: e.charId, name: typeof e.name === 'string' ? e.name : '', cellKey: e.cellKey,
+        total: num(e.total) ? Math.min(maxBleed, Math.max(left, e.total)) : left,
+        x: e.x, y: e.y, z: e.z, downs: num(e.downs) ? Math.max(1, Math.floor(e.downs)) : 1, left, since: now,
+      };
+      this.parkTimer(s);
+      n++;
+    }
+    for (const c of Array.isArray(f.owed) ? f.owed : []) if (typeof c === 'string' && !this.away.has(c)) this.owed.set(c, now);
+    for (const h of Array.isArray(f.history) ? f.history : []) {
+      if (!Array.isArray(h) || typeof h[0] !== 'string' || !Array.isArray(h[1])) continue;
+      const ts = h[1].filter((a) => num(a) && a >= 0 && a < this.rules.windowMs).map((a) => now - a);
+      if (ts.length) this.history.set(h[0], ts);
+    }
+    log('info', 'downed.restored', { downs: n, owed: this.owed.size });
+    return n;
   }
 
   private leftParked(s: Down): number { return Math.max(0, s.left - (this.d.now() - s.since)); }
