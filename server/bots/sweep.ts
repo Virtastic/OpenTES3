@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // End-to-end sweep of the social features against a RUNNING server with companion-bots present.
 // One client does what a player does and asserts the server answered: chat (global + whisper),
-// friend request, world chat, world mode flip, presence, and a shared journal
+// friend request, world chat, presence, and a journal
 // entry. Exits nonzero on the first failure.
 //
 //   npx tsx bots/sweep.ts --port 9000 --ticket <t> --bot Ashka
