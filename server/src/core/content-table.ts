@@ -50,7 +50,11 @@ export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; che
 const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v).length > 0;
 /** Sections only the generator writes: in a set's own content-table.json they win over an
  *  operator's <shared>/content-table.json (a hand-kept copy of them goes stale silently). */
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions']);
+// integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
+// questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
+// are joined (loadDoc), never one shadowing the other.
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions',
+  'questCarriers', 'questContainers']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -611,6 +615,9 @@ export class ContentTable {
       if (shadowed.length) log('warn', 'content_table.operator_sections_ignored', { file: join(dataDir, 'content-table.json'), sections: shadowed,
         note: 'the table set\'s own generated sections are used; remove them from the operator file' });
       for (const [k, v] of Object.entries(generated)) if (GENERATED_KEYS.has(k) || !(k in doc)) doc[k] = v;
+      if (Array.isArray(generated.questItems) && Array.isArray(operator?.questItems)) {
+        doc.questItems = [...new Set([...generated.questItems, ...operator.questItems].filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()))];
+      }
     }
     const table = new ContentTable(doc as ContentTableDoc);
     table.missingSections = CONTENT_TABLE_SECTIONS.filter((s) => !s.check(doc)).map((s) => s.key);

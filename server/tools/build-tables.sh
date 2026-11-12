@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     *) echo "build-tables: unknown option $1" >&2; exit 2 ;;
   esac
 done
-T="$(dirname "$0")"
+T="$(cd "$(dirname "$0")" && pwd)" # absolute: the node -e import() below reads a relative path as a package name
 mkdir -p "$OUT"
 if [ -z "$LIST" ] && { [ ! -d "$DATA" ] || ! find "$DATA" -maxdepth 1 -type f -iname '*.esm' | grep -q .; }; then
   echo "tables: no .esm in $DATA, skipping (provide one with --build-context mwdata=<Data Files>)"

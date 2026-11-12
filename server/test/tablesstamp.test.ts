@@ -185,3 +185,56 @@ test('script-classes.json carries a textHash per script; an override for another
   const rep = JSON.parse(readFileSync(join(out, 'phase-scan-report.json'), 'utf8')) as { scriptRun: { overrideTextChanged?: string[] } };
   assert.deepEqual(rep.scriptRun.overrideTextChanged, ['myscript']);
 });
+
+// integration (OT3-278): one generator for every branch's sections. Against a REAL table set
+// (OMW_TEST_TABLES=<dir built by tools/build-tables.sh from retail data>); skipped when absent,
+// so the image build and a checkout without game data pass.
+import { CONTENT_TABLE_SECTIONS } from '../src/core/content-table';
+import { TABLES_SCHEMA_GENERATOR } from '../src/core/tables';
+import { startServer } from '../src/server';
+import { tmpDataDir } from './helpers';
+
+test('operator questItems add to the generated list; carriers/containers come from the set', async () => {
+  const shared = mkdtempSync(join(tmpdir(), 'tstamp-q-shared-'));
+  const set = mkdtempSync(join(tmpdir(), 'tstamp-q-set-'));
+  writeFileSync(join(set, 'tables-stamp.json'), JSON.stringify(stamp(VANILLA)));
+  writeFileSync(join(set, 'content-table.json'), JSON.stringify({ items: ['a'], questItems: ['gen_item'], questCarriers: { npc: ['gen_item'] } }));
+  writeFileSync(join(shared, 'content-table.json'), JSON.stringify({ questItems: ['Hand_Item'], questCarriers: { npc: ['stale'] } }));
+  const t = await ContentTable.load(shared, set);
+  assert.ok(t.isQuestItem('gen_item') && t.isQuestItem('hand_item'), 'neither list shadows the other');
+  assert.deepEqual(t.questItemsCarriedBy('npc'), ['gen_item']);
+});
+
+test('the schema was bumped once for the combined shape and the server reads exactly it', () => {
+  assert.equal(TABLES_SCHEMA_GENERATOR, 3);
+  assert.ok(TABLES_SCHEMA_MIN <= TABLES_SCHEMA_GENERATOR && TABLES_SCHEMA_GENERATOR <= TABLES_SCHEMA_MAX);
+});
+
+const REAL = process.env.OMW_TEST_TABLES;
+test('a real merged table set: every expected section, the current schema, a clean boot', { skip: !REAL || !existsSync(join(REAL, 'content-table.json')) }, async (t) => {
+  const table = await ContentTable.load(mkdtempSync(join(tmpdir(), 'tstamp-real-')), REAL!);
+  assert.deepEqual(table.missingSections, [], 'every CONTENT_TABLE_SECTIONS key is present and non-empty');
+  assert.equal(CONTENT_TABLE_SECTIONS.length >= 9, true);
+  assert.equal(table.stamp?.schema, TABLES_SCHEMA_GENERATOR);
+  assert.ok(table.isQuestItem('bk_a1_1_caiuspackage') || table.questItems.size > 100, 'containers\' depletion rule reads the generated questItems');
+  const fg = table.factionRanks('fighters guild');
+  assert.ok(typeof fg === 'number' && fg >= 10, 'progression: faction ranks');
+  // A server booted on the set logs neither sections_missing nor stamp_mismatch.
+  const lines: string[] = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  (process.stdout as { write: unknown }).write = (chunk: unknown, ...rest: unknown[]) => { lines.push(String(chunk)); return (orig as (...a: unknown[]) => boolean)(chunk, ...rest); };
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = REAL!;
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  try {
+    server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  } finally {
+    (process.stdout as { write: unknown }).write = orig;
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+  t.after(() => server?.close());
+  const out = lines.join('');
+  assert.match(out, /content_table\.stamp"/);
+  for (const bad of ['content_table.sections_missing', 'content_table.stamp_mismatch', 'content_table.missing"', 'content_table.unstamped', 'content_table.bad_'])
+    assert.equal(out.includes(bad), false, bad);
+});
