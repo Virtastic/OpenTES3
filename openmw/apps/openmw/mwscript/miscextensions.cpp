@@ -1360,6 +1360,21 @@ namespace MWScript
             }
         };
 
+        // OT3-291: true when the cast is an ORDER for the holder (MWMP::ordersPuppet); `target`
+        // empty = the caster itself (ExplodeSpell).
+        static bool noteCastOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, const ESM::RefId& target)
+        {
+            if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+                return false;
+            MWMP::ScriptNote note = MWMP::effectNote("cast", ptr);
+            note.mOrder = true;
+            note.mRecordId = spell.getRefIdString();
+            if (!target.empty())
+                note.mTarget = target.getRefIdString();
+            MWMP::recordScriptNote(std::move(note));
+            return true;
+        }
+
         template <class R>
         class OpCast : public Interpreter::Opcode0
         {
@@ -1390,6 +1405,10 @@ namespace MWScript
 
                 if (ptr.getClass().isActor())
                 {
+                    // OT3-291: a client-class script's Cast by a puppet is cast by the holder's
+                    // actor ("player" = the reporting player's avatar there), not here.
+                    if (noteCastOrder(ptr, spell->mId, targetId))
+                        return;
                     if (!MWBase::Environment::get().getMechanicsManager()->isCastingSpell(ptr))
                     {
                         MWMechanics::AiCast castPackage(targetId, spell->mId, true);
@@ -1437,6 +1456,8 @@ namespace MWScript
 
                 if (ptr.getClass().isActor())
                 {
+                    if (noteCastOrder(ptr, spell->mId, ESM::RefId())) // OT3-291: on itself
+                        return;
                     if (!MWBase::Environment::get().getMechanicsManager()->isCastingSpell(ptr))
                     {
                         MWMechanics::AiCast castPackage(ptr.getCellRef().getRefId(), spell->mId, true);

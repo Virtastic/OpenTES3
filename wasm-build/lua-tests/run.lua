@@ -5903,7 +5903,7 @@ do
     ae:find('noteAiEffect(ptr, "travel"', 1, true) ~= nil and select(2, ae:gsub('noteAiEffect%(ptr, "follow"', '')) == 2
     and select(2, ae:gsub('noteAiEffect%(ptr, "escort"', '')) == 2 and ae:find('noteAiEffect(ptr, "wander"', 1, true) ~= nil)
   check('StartCombat and StopCombat note the fight with its target, beside the scriptcombat claim',
-    select(2, ae:gsub('MWMP::effectNote%("combat", actor%)', '')) == 2 and ae:find('note.mTarget = targetID.getRefIdString();', 1, true) ~= nil
+    select(2, ae:gsub('MWMP::effectNote%("combat", actor%)', '')) >= 2 and ae:find('note.mTarget = targetID.getRefIdString();', 1, true) ~= nil
     and ae:find('MWMP::recordScriptNote({ "scriptcombat"', 1, true) ~= nil)
   check('effects skip the player, avatars and player puppets, and need multiplayer',
     (pp:match('bool notesEffectOn%(const MWWorld::Ptr& target%)(.-)\n    }') or ''):find('return !isAvatar(ref) && !isPlayerPuppet(ref);', 1, true) ~= nil)
@@ -6417,6 +6417,178 @@ do
     and cpp:find('#include "../mwmp/phases.hpp"', 1, true) ~= nil)
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('variants.lua ships to the peer', cm:find('scripts/mp/variants.lua', 1, true) ~= nil)
+end
+
+-- OT3-291: a client-class script's order on a peer-owned actor is reported, not applied to the
+-- puppet, sent once, and carried out by the holder with "player" = the reporter's avatar.
+print('OT3-291 client-class script orders reach the holder')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local hp, pp, lb = src('mwmp/puppets.hpp'), src('mwmp/puppets.cpp'), src('mwmp/luabindings.cpp')
+  local ae, me, se = src('mwscript/aiextensions.cpp'), src('mwscript/miscextensions.cpp'), src('mwscript/statsextensions.cpp')
+  local op = pp:match('bool ordersPuppet%(const MWWorld::Ptr& target%)(.-)\n    }') or ''
+  check('an order needs a client, an NPC puppet and a running CLIENT-class script (not a dialogue result)',
+    op:find('if (!isClient()', 1, true) ~= nil and op:find('if (!isPuppet(ref) || isPlayerPuppet(ref))', 1, true) ~= nil
+    and op:find("script[0] == '@'", 1, true) ~= nil and op:find('return scriptClassOf(script) == ScriptClass::Client;', 1, true) ~= nil)
+  check('the note carries the order flag and a value', hp:find('bool mOrder = false;', 1, true) ~= nil and hp:find('float mValue = 0.f;', 1, true) ~= nil)
+  check('order kinds share the effect queue cap and coalescing (relative ones summed)',
+    pp:find('|| kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect"', 1, true) ~= nil
+    and pp:find('const float value = relative ? pending.mValue + note.mValue : note.mValue;', 1, true) ~= nil)
+  check('AI packages: an order returns BEFORE the package is stacked on the puppet',
+    select(2, ae:gsub('if %(noteAiEffect%(ptr, "[a-z]+",[^\n]*%)%)\n%s+return; // OT3%-291[^\n]*\n%s+MWMechanics::Ai', '')) == 5
+    and ae:find('static_cast<float>(duration), range))\n                        return; // OT3-291\n                }\n                MWMechanics::AiWander', 1, true) ~= nil
+    and ae:find('noteAiEffect(ptr, "travel", ESM::RefId(), {}, x, y, z);', 1, true) == nil)
+  local sc = ae:match('class OpStartCombat(.-)\n        };') or ''
+  local i1, i2 = sc:find('note.mOrder = true;', 1, true), sc:find('"scriptcombat"', 1, true)
+  check('StartCombat: an order neither starts the local fight nor sends the scriptcombat claim',
+    i1 ~= nil and i2 ~= nil and i1 < i2 and sc:find('MWMP::recordScriptNote(std::move(note));\n                        return;', 1, true) ~= nil)
+  local st = ae:match('class OpStopCombat(.-)\n        };') or ''
+  check('StopCombat: an order does not stop the local fight', st:find('if (!order)\n                    MWBase::Environment::get().getMechanicsManager()->stopCombat(actor);', 1, true) ~= nil)
+  check('SetFight / ModHello ...: ordered and still applied locally',
+    select(2, ae:gsub('noteAiSettingOrder%(ptr, mIndex, "[a-z]+:", value%); // OT3%-291 %(still applied here%)', '')) == 2)
+  check('Cast / ExplodeSpell by a puppet: ordered, not stacked', select(2, me:gsub('if %(noteCastOrder%(ptr, spell%->mId, ', '')) == 2)
+  check('dynamic stats: ordered unless lethal (a lethal one stays the kill path)',
+    se:find('if (lethal || index < 0 || index > 2', 1, true) ~= nil
+    and se:find('orderDynamic(ptr, mIndex, "set", value, mIndex == 0 && value <= 0.f)', 1, true) ~= nil
+    and se:find('orderDynamic(ptr, mIndex, "mod", diff, mIndex == 0 && current + diff <= 0.f)', 1, true) ~= nil
+    and se:find('orderDynamic(ptr, mIndex, "modcurrent", diff, mIndex == 0 && current + diff <= 0.f)', 1, true) ~= nil)
+  check('AddSpell / RemoveSpell ordered; Resurrect ordered and not applied',
+    se:find('noteSpellOrder(ptr, id, true);', 1, true) ~= nil and se:find('noteSpellOrder(ptr, id, false);', 1, true) ~= nil
+    and se:find('MWMP::effectNote("resurrect", ptr)', 1, true) ~= nil)
+  check('Lua gets the order flag, the value and a wander range; mp.castSpell exists',
+    lb:find('e["order"] = true;', 1, true) ~= nil and lb:find('e["value"] = n.mValue;', 1, true) ~= nil
+    and lb:find('n.mKind == "ai") // ai: a wander', 1, true) ~= nil and lb:find('api["castSpell"]', 1, true) ~= nil)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua merges the scriptorders handlers', gl:find("require('scripts.mp.scriptorders') })", 1, true) ~= nil)
+  check('scriptorders.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptorders.lua', 1, true) ~= nil)
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('the note poller sums a relative order while it waits', av:find("local relative = (n.kind == 'aisetting' or n.kind == 'stat')", 1, true) ~= nil)
+
+  -- Client: reported with order=true, and a per-frame order goes out once.
+  fresh()
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local npc = { id = 'ambusher', contentFile = 'morrowind.esm', recordId = 'ambusher' }
+  local function effects()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ScriptEffect' then out[#out + 1] = e.body end end
+    return out
+  end
+  for _ = 1, 60 do
+    objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = true, target = 'player', order = true, script = 'ambushscript' })
+    env.advance(1 / 60)
+  end
+  local e = effects()
+  check('sixty frames of StartCombat player = one ScriptEffect, flagged as an order',
+    #e == 1 and e[1].kind == 'combat' and e[1].args.order == true and e[1].args.target == 'player' and e[1].script == 'ambushscript', tostring(#e))
+  env.advance(11)
+  objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = true, target = 'player', order = true })
+  check('after ORDER_REPEAT_S the same order goes out again', #effects() == 2)
+  objects.onScriptEffect({ kind = 'ai', ref = npc, cellKey = '0,0', recordId = 'wander', x = 1, y = 2, z = 3, level = 512, value = 5, order = true })
+  e = effects()
+  check('an AiWander order carries its range and duration', e[3] and e[3].args.package == 'wander' and e[3].args.range == 512 and e[3].args.duration == 5)
+  objects.onScriptEffect({ kind = 'stat', ref = npc, cellKey = '0,0', recordId = 'mod:health', value = -5, order = true })
+  objects.onScriptEffect({ kind = 'stat', ref = npc, cellKey = '0,0', recordId = 'mod:health', value = -5, order = true })
+  e = effects()
+  check('relative orders are never dropped as repeats; args parsed', #e == 5 and e[5].args.op == 'mod' and e[5].args.stat == 'health' and e[5].args.value == -5)
+  objects.onScriptEffect({ kind = 'aisetting', ref = npc, cellKey = '0,0', recordId = 'set:fight', count = 90, order = true })
+  objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
+  e = effects()
+  check('SetFight and Cast orders', e[6].args.setting == 'fight' and e[6].args.value == 90 and e[7].args.spell == 'fireball' and e[7].args.target == 'player')
+  local n0 = #effects()
+  objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = false })
+  check('an effect that is not an order carries no flag (today\'s behaviour)', #effects() == n0 + 1 and effects()[n0 + 1].args.order == nil)
+  env = stubs.install({ system = true })
+  ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  package.loaded['scripts.mp.objects'] = nil
+  objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
+  check('the peer never issues an order', #effects() == 0)
+
+  -- Peer: applied with player = the reporter's avatar, through the claims' receiving half.
+  fresh()
+  env = stubs.install({ system = true })
+  local applied, selfEv, cast, revived = {}, {}, {}, {}
+  local actorObj = { id = 'a1', recordId = 'ambusher', position = { x = 0, y = 0, z = 0 },
+    sendEvent = function(_, name, data) selfEv[#selfEv + 1] = { name = name, data = data } end }
+  local avatars = { [7] = { id = 'av7', recordId = 'generated:0x7' }, [8] = { id = 'av8', recordId = 'generated:0x8' } }
+  package.loaded['scripts.mp.actors'] = {
+    actorOf = function(d) return d.ref == 'R' and actorObj or nil end,
+    playerObjOf = function(id) return avatars[id] end,
+    handlers = { MP_ActorAI = function(d) applied[#applied + 1] = d end },
+  }
+  local story = { guard = true }
+  package.loaded['scripts.mp.combat'] = { storyMayHurt = function(v, by) return not story[v.recordId] or by == 99 end }
+  env.mp.castSpell = function(o, spell, t) cast[#cast + 1] = { o, spell, t } end
+  env.mp.resurrect = function(o) revived[#revived + 1] = o end
+  package.loaded['scripts.mp.scriptorders'] = nil
+  local so = require('scripts.mp.scriptorders')
+  local H = so.handlers.MP_ScriptOrder
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 7 })
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 8 })
+  check('StartCombat player from two players: the actor fights each reporter (combat = their id)',
+    #applied == 2 and applied[1].combat == 7 and applied[2].combat == 8 and applied[1].ref == 'R' and applied[1].cellKey == '0,0')
+  H({ ref = 'R', cellKey = '0,0', kind = 'ai', args = { package = 'escort', target = 'player', x = 1, y = 2, z = 3, duration = 0 }, by = 7 })
+  check('AiEscort player: the recruit path follows the reporter\'s avatar to the destination',
+    applied[3].follow == 7 and applied[3].escort and applied[3].escort.x == 1 and applied[3].escort.z == 3)
+  H({ ref = 'R', cellKey = '0,0', kind = 'ai', args = { package = 'travel', x = 10, y = 20, z = 30 }, by = 7 })
+  check('AiTravel: the travel claim\'s receiving half walks it there', applied[4].travel and applied[4].travel.x == 10 and applied[4].travel.z == 30)
+  H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = 'fireball', target = 'Player' }, by = 8 })
+  H({ ref = 'R', cellKey = '0,0', kind = 'cast', args = { spell = 'shield' }, by = 8 })
+  check('Cast player hits the reporter\'s avatar; ExplodeSpell the caster',
+    #cast == 2 and cast[1][1] == actorObj and cast[1][2] == 'fireball' and cast[1][3] == avatars[8] and cast[2][3] == actorObj)
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false }, by = 7 })
+  local last = selfEv[#selfEv]
+  check('StopCombat ends the fight with THAT player only (companion.lua filters by target)',
+    last.name == 'MP_ScriptOrderSelf' and last.data.kind == 'stopcombat' and last.data.target == avatars[7])
+  H({ ref = 'R', cellKey = '0,0', kind = 'aisetting', args = { op = 'set', setting = 'fight', value = 90 }, by = 7 })
+  H({ ref = 'R', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = -10 }, by = 7 })
+  H({ ref = 'R', cellKey = '0,0', kind = 'ai', args = { package = 'wander', range = 256, duration = 5, x = 0, y = 0, z = 0 }, by = 7 })
+  check('settings, stats and wander go to the actor\'s own script',
+    selfEv[#selfEv - 2].data.kind == 'aisetting' and selfEv[#selfEv - 1].data.kind == 'stat' and selfEv[#selfEv].data.kind == 'wander'
+    and selfEv[#selfEv].data.range == 256)
+  H({ ref = 'R', cellKey = '0,0', kind = 'resurrect', args = {}, by = 7 })
+  check('Resurrect stands the holder\'s actor up', #revived == 1 and revived[1] == actorObj)
+  local vmt = { __sub = function(p, q) local d = { x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }
+    return { length = function() return math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) end } end }
+  setmetatable(actorObj.position, vmt)
+  local guard = { id = 'g1', recordId = 'guard', position = setmetatable({ x = 5, y = 0, z = 0 }, vmt) }
+  env.world.activeActors = { guard }
+  local nApplied, nSelf = #applied, #selfEv
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard' }, by = 7 })
+  check('StartCombat on a story actor the reporter may not hurt: refused on the peer', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:story')
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard' }, by = 99 })
+  check('...and allowed with the licence', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 42 })
+  check('no avatar for the reporter: nothing applied', #applied == nApplied and env.calls.testSet.scriptOrder == 'combat:no-avatar')
+  env = stubs.install({ system = false })
+  package.loaded['scripts.mp.scriptorders'] = nil
+  applied = {}
+  so = require('scripts.mp.scriptorders')
+  so.handlers.MP_ScriptOrder({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 7 })
+  check('a client never carries out an order', #applied == 0)
+  so.handlers.MP_ScriptOrderRefused({ kind = 'ai', why = 'follower_owned' })
+  check('a refusal is said on the client', env.calls.testSet.scriptOrderRefused == 'ai:follower_owned')
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.combat'] = nil
+  package.loaded['scripts.mp.scriptorders'] = nil
+
+  -- companion.lua applies the self-gated parts.
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  local h = cp:match('MP_ScriptOrderSelf = function%(data%)(.-)\n        end,') or ''
+  check('companion.lua: stopcombat removes only the Combat packages aimed at that avatar',
+    h:find("return not (p.type == 'Combat' and p.target == t)", 1, true) ~= nil)
+  check('companion.lua: an ordered health change never goes below 1', h:find("local floor = a.stat == 'health' and 1", 1, true) ~= nil)
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

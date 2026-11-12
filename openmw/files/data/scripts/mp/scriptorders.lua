@@ -1,0 +1,140 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+--
+-- OT3-291: A CLIENT-CLASS SCRIPT'S ORDERS, CARRIED OUT BY THE HOLDER. With [sharing]
+-- scriptClasses on, a quest script that reads the player runs on that player's client only,
+-- where the NPCs are AI-off puppets of the sim peer's actors. Its AiFollow, StartCombat, Cast,
+-- SetFight, SetHealth ... is withheld from the puppet there (mwmp/puppets.hpp ordersPuppet),
+-- checked by the server (core/scriptorders.ts) and arrives here, on the holder, as
+--
+--   ScriptOrder {ref|net, cellKey, kind, args, by = the reporting player, script?}
+--
+-- applied to the authoritative actor with "player" = THAT player's avatar (never another's: the
+-- server sends only the reporter's id). The AI kinds go through the receiving half the dialogue
+-- claims already use (actors.handlers.MP_ActorAI: travel, follow / escort of a player, combat
+-- with a player), so a scripted escort is the same thing on the peer as a recruited one. What
+-- only the actor's own script can write (AI settings, dynamic stats, spells, stopping one fight)
+-- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
+-- mp.resurrect.
+local world = require('openmw.world')
+local mp = require('openmw.mp')
+
+local actors = require('scripts.mp.actors')
+local combat = require('scripts.mp.combat')
+
+local scriptorders = { handlers = {} }
+
+-- The actor a script names by record id ("AiFollow gidar", "StartCombat skaal_guard_a1"), on
+-- this engine: the active actor with that record nearest the ordered one. Bounded by the
+-- active-actor list (the cells around the players), never a world scan.
+local function nearestByRecord(recordId, near)
+    local want = string.lower(tostring(recordId or ''))
+    if want == '' then return nil end
+    local best, bestD = nil, math.huge
+    for _, a in ipairs(world.activeActors) do
+        local ok, rid = pcall(function() return a.recordId end)
+        if ok and rid and string.lower(rid) == want and a ~= near then
+            local okd, d = pcall(function() return (a.position - near.position):length() end)
+            if okd and d < bestD then best, bestD = a, d end
+        end
+    end
+    return best
+end
+scriptorders.nearestByRecord = nearestByRecord
+
+local function isPlayer(target) return string.lower(tostring(target or '')) == 'player' end
+
+local function toSelf(obj, data)
+    pcall(function() obj:sendEvent('MP_ScriptOrderSelf', data) end)
+end
+
+-- What was done with the last order, for the scenarios (s-numbered harness checks read it).
+local function mirror(s) pcall(function() mp.set('scriptOrder', s) end) end
+
+scriptorders.handlers.MP_ScriptOrder = function(data)
+    if not mp.isSystem() then return end -- only a holder (the peer) carries orders out
+    local obj = actors.actorOf(data)
+    local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
+    if not obj then mirror(tostring(kind) .. ':no-actor'); return end
+    local avatar = by ~= nil and actors.playerObjOf(by) or nil
+    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey }
+    local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
+    local rid = tostring(obj.recordId)
+    print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))
+
+    if kind == 'ai' then
+        local pkg = a.package
+        if pkg == 'travel' and type(a.x) == 'number' then
+            actors.handlers.MP_ActorAI(with({ travel = { x = a.x, y = a.y or 0, z = a.z or 0 } }))
+        elseif pkg == 'wander' then
+            toSelf(obj, { kind = 'wander', range = tonumber(a.range) or 0, duration = tonumber(a.duration) or 0 })
+        elseif pkg == 'follow' or pkg == 'escort' then
+            local escort = pkg == 'escort' and type(a.x) == 'number'
+                and { x = a.x, y = a.y or 0, z = a.z or 0, duration = tonumber(a.duration) or 0 } or nil
+            if isPlayer(a.target) then
+                -- The server already made this actor this player's follower (claimFollowByOrder):
+                -- the recruit's receiving half follows that player's avatar and carries it
+                -- through doors (actors.followersOf).
+                if not avatar then mirror('follow:no-avatar'); return end
+                actors.handlers.MP_ActorAI(with({ follow = by, escort = escort }))
+            else
+                local t = nearestByRecord(a.target, obj)
+                if not t then mirror('follow:no-target'); return end
+                pcall(function()
+                    obj:sendEvent('StartAIPackage', escort and { type = 'Escort', target = t,
+                        destPosition = require('openmw.util').vector3(escort.x, escort.y, escort.z), duration = escort.duration }
+                        or { type = 'Follow', target = t })
+                end)
+            end
+        end
+    elseif kind == 'combat' then
+        if a.on == true then
+            if isPlayer(a.target) or a.target == nil then
+                if not avatar then mirror('combat:no-avatar'); return end
+                actors.handlers.MP_ActorAI(with({ combat = by }))
+            else
+                local t = nearestByRecord(a.target, obj)
+                if not t then mirror('combat:no-target'); return end
+                -- An order never makes a story actor a victim the reporter may not hurt (OT3-164):
+                -- the licence that stops their blows stops their script's fight too.
+                if not combat.storyMayHurt(t, by) then mirror('combat:story'); return end
+                pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = t }) end)
+            end
+        else
+            -- StopCombat from ONE character's script ends the fight with THAT character only;
+            -- a fight another player is in goes on.
+            if avatar then toSelf(obj, { kind = 'stopcombat', target = avatar }) end
+        end
+    elseif kind == 'aisetting' or kind == 'spell' then
+        toSelf(obj, { kind = kind, args = a })
+    elseif kind == 'stat' then
+        -- A harmful stat order on a story actor needs the reporter's licence, as a blow does.
+        if (tonumber(a.value) or 0) < 0 and a.stat == 'health' and not combat.storyMayHurt(obj, by) then
+            mirror('stat:story'); return
+        end
+        toSelf(obj, { kind = 'stat', args = a })
+    elseif kind == 'cast' then
+        local target = obj
+        if isPlayer(a.target) then target = avatar end
+        if not target then mirror('cast:no-avatar'); return end
+        if type(a.spell) ~= 'string' or not mp.castSpell then return end
+        pcall(mp.castSpell, obj, a.spell, target)
+    elseif kind == 'resurrect' then
+        pcall(mp.resurrect, obj)
+    else
+        mirror(tostring(kind) .. ':unknown')
+        return
+    end
+    mirror(tostring(kind) .. ':' .. rid .. ':' .. tostring(by))
+end
+
+-- The server refused an order (a follower another character already has). The script on this
+-- client believes it ran; nothing to undo locally (the order was never applied here). Said, so a
+-- quest that stalls on it can be traced.
+scriptorders.handlers.MP_ScriptOrderRefused = function(data)
+    if mp.isSystem() then return end
+    print(string.format('[mp] script order refused: %s (%s)', tostring(data.kind), tostring(data.why)))
+    pcall(function() mp.set('scriptOrderRefused', tostring(data.kind) .. ':' .. tostring(data.why)) end)
+end
+
+return scriptorders

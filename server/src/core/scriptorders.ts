@@ -1,0 +1,240 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-291: WHAT A CLIENT-CLASS SCRIPT ORDERS A PEER-OWNED ACTOR TO DO.
+//
+// With [sharing] scriptClasses on, a client-class script (it reads the player, the journal or a
+// story global) runs only on its character's client, where every NPC the sim peer simulates is
+// an AI-off puppet. An AiFollow, StartCombat, Cast, SetFight or SetHealth it issues there landed
+// on the puppet, was overwritten by the holder's stream and never reached the actor that matters.
+// The engine now withholds such an effect from the puppet (mwmp/puppets.hpp ordersPuppet) and
+// reports it as a ScriptEffect with `args.order = true`; worldstate.ts hands those here, and an
+// admitted one goes to the HOLDER of the cell as
+//
+//   ScriptOrder {ref|net, cellKey, kind, args, by = the reporting player's id, script?}
+//
+// which the peer applies to its authoritative actor with "player" = the reporter's avatar
+// (scripts/mp/scriptorders.lua).
+//
+// Orders are per character by construction -- each character's client runs its own copy of the
+// script -- so the rules here are about what one character may make a shared actor do:
+//   - "player" is always the reporter: `by` is the sender's own id and a target naming another
+//     player's body (a generated record) is refused. No order can turn an NPC on someone else.
+//   - reach (the reporter sees the cell), a holder that is not the reporter, the ref present in
+//     the reporter's phase (OT3-267), and per-kind argument bounds (a SetHealth order is never
+//     lethal: a lethal health change is the kill path's, not an order).
+//   - a follower / escort wanted by two characters: the first claim wins, through the same
+//     follower-claim arbitration a recruit uses (worldstate.ts followedBy, OT3-118/119); the
+//     second is refused and told (ScriptOrderRefused).
+//   - repeats: the same order from the same character within ORDER_REPEAT_MS is dropped; an
+//     order that does not depend on who issued it (AiTravel to a spot, SetFight 90) and that
+//     another character already sent within that window is dropped too (one walk, not two).
+//   - rate: per character per ref per kind, and per character overall.
+
+import { str, type JsLike } from '../proto/lser';
+import { objRefToJs, type ObjRef } from '../proto/ref';
+import { cellsVisible, MAX_ABS_COORD } from './movement';
+import { metrics } from '../metrics';
+import { log } from '../log';
+import type { Player } from './players';
+
+const MAX_RECORD_ID = 64;
+
+/** Every ScriptEffect kind that can arrive as an order. */
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect']);
+/** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect'] as const;
+
+const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
+const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
+const MAX_STAT = 10_000;
+
+/** Argument shape of the order-only kinds (objects.lua effectArgs); ai / combat are checked by
+ *  worldstate.ts scriptEffectArgsOk. Strict on types and bounds. */
+export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
+  const id = (v: JsLike | undefined) => typeof v === 'string' && v.length > 0 && v.length <= MAX_RECORD_ID;
+  const fin = (v: JsLike | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
+  switch (kind) {
+    case 'aisetting':
+      return (a.op === 'set' || a.op === 'mod') && typeof a.setting === 'string' && AI_SETTINGS.has(a.setting)
+        && fin(a.value) && Number.isInteger(a.value)
+        && (a.op === 'set' ? a.value >= 0 && a.value <= 100 : Math.abs(a.value) <= 100);
+    case 'cast':
+      return id(a.spell) && (a.target === undefined || id(a.target));
+    case 'spell':
+      return id(a.spell) && (a.added === undefined || typeof a.added === 'boolean');
+    case 'stat':
+      // SetHealth 0 is a kill (the engine never orders it); an order keeps the actor standing.
+      return (a.op === 'set' || a.op === 'mod' || a.op === 'modcurrent') && typeof a.stat === 'string'
+        && DYNAMIC_STATS.has(a.stat) && fin(a.value) && Math.abs(a.value) <= MAX_STAT
+        && !(a.op === 'set' && a.stat === 'health' && a.value < 1)
+        && !(a.op === 'set' && a.value < 0);
+    case 'resurrect':
+      return true;
+  }
+  return false;
+}
+
+/** A target string that names a player's body (a generated record: the peer's avatars and a
+ *  client's player puppets) -- never something a game-data script can name. */
+function namesPlayerBody(target: string): boolean {
+  return /^generated:/i.test(target) || target.includes('$dynamic');
+}
+
+export type OrderResult =
+  | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
+  | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap';
+
+export interface OrderInput {
+  kind: string;
+  cellKey: string;
+  ref: ObjRef;
+  args: Record<string, JsLike>;
+  script?: string;
+}
+
+export interface ScriptOrderDeps {
+  holderOf(cellKey: string): number | undefined;
+  player(id: number): Player | undefined;
+  /** True = refused (worldstate.ts phaseRefused logs and counts it). */
+  phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean;
+  /** The follower-claim arbitration (worldstate.ts followedBy): may `p` take this actor as its
+   *  follower / escort? Stores the claim when it may. */
+  claimFollow(p: Player, ref: ObjRef, cellKey: string, escort?: Record<string, number>): Promise<'ok' | 'owned' | 'cap'>;
+  now?(): number;
+}
+
+export class ScriptOrders {
+  static ORDER_REPEAT_MS = 10_000;
+  static MAX_PER_REF_KIND_PER_MIN = 6;
+  static MAX_PER_CHAR_PER_MIN = 60;
+  private static readonly MAX_REMEMBERED = 4096;
+
+  private readonly recent = new Map<string, number>(); // dedupe key -> at
+  private readonly rates = new Map<string, number[]>(); // rate key -> times
+
+  constructor(private readonly deps: ScriptOrderDeps) {}
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private count(kind: string, result: OrderResult): OrderResult {
+    metrics.scriptOrders.inc({ kind: ORDER_KINDS.has(kind) ? kind : 'unknown', result });
+    return result;
+  }
+
+  private withinRate(key: string, max: number, at: number): boolean {
+    const times = (this.rates.get(key) ?? []).filter((t) => at - t < 60_000);
+    if (times.length >= max) { this.rates.set(key, times); return false; }
+    times.push(at);
+    this.rates.set(key, times);
+    return true;
+  }
+
+  private seen(key: string, at: number): boolean {
+    const prev = this.recent.get(key);
+    if (prev !== undefined && at - prev < ScriptOrders.ORDER_REPEAT_MS) return true;
+    if (this.recent.size >= ScriptOrders.MAX_REMEMBERED) {
+      for (const [k, t] of this.recent) if (at - t >= ScriptOrders.ORDER_REPEAT_MS) this.recent.delete(k);
+      if (this.recent.size >= ScriptOrders.MAX_REMEMBERED) this.recent.clear();
+    }
+    this.recent.set(key, at);
+    return false;
+  }
+
+  /** One order from `player`. Returns what became of it (counted in omwmp_script_orders_total). */
+  async handle(player: Player, o: OrderInput): Promise<OrderResult> {
+    const { kind, cellKey, ref } = o;
+    const args: Record<string, JsLike> = { ...o.args };
+    delete args.order;
+    if (player.system === true) return this.count(kind, 'peer'); // the peer applies, never orders
+    if (!ORDER_KINDS.has(kind)) {
+      log('warn', 'world.script_order_unknown', { from: player.name, kind });
+      return this.count(kind, 'unknown');
+    }
+    const drop = (result: OrderResult, extra: Record<string, JsLike> = {}) => {
+      log(result === 'duplicate' || result === 'idempotent' ? 'debug' : 'warn', 'world.script_order_dropped',
+        { from: player.name, kind, cellKey, key: ref.key, why: result, script: o.script ?? null, ...extra });
+      return this.count(kind, result);
+    };
+    if (!cellsVisible(player.cellKey, cellKey)) return drop('out_of_reach');
+    const holderId = this.deps.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.deps.player(holderId);
+    // No holder: nobody puppets the actor, so the client applied it itself (ordersPuppet is false
+    // for a non-puppet) -- an order here raced a release. The reporter holding it: same.
+    if (!holder) return drop('no_holder');
+    if (holder.id === player.id) return drop('own_holder');
+    if (this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
+
+    // Targets: "player" is the reporter, always; a player's body is never nameable.
+    const target = typeof args.target === 'string' ? args.target.toLowerCase() : undefined;
+    if (target !== undefined && namesPlayerBody(target)) return drop('target', { target });
+    const toPlayer = target === 'player';
+    if (kind === 'cast' && target !== undefined && !toPlayer) {
+      // A scripted cast hits the player or the caster (retail: 111 of 113 client-class Cast lines
+      // target the player). Aimed at another NPC it would be a remote kill of anything nearby.
+      return drop('target', { target });
+    }
+    if (kind === 'ai') {
+      const pkg = args.package;
+      if (pkg === 'travel') {
+        // AiTravel walks: within two cells of the actor's own, as the travel claim (backlog 84).
+        const x = args.x as number, y = args.y as number;
+        const home = /^(-?\d+),(-?\d+)$/.exec(cellKey);
+        const hx = home ? Number(home[1]) : 0, hy = home ? Number(home[2]) : 0;
+        if (typeof x !== 'number' || typeof y !== 'number'
+          || Math.abs(Math.floor(x / 8192) - hx) > 2 || Math.abs(Math.floor(y / 8192) - hy) > 2) return drop('bounds');
+      }
+      if (pkg === 'wander') {
+        const range = args.range ?? 0, duration = args.duration ?? 0;
+        if (typeof range !== 'number' || range < 0 || range > 10_000 || typeof duration !== 'number' || duration < 0) return drop('bounds');
+      }
+      if ((pkg === 'follow' || pkg === 'escort') && target === undefined) return drop('target');
+      for (const k of ['x', 'y', 'z'] as const) {
+        const v = args[k];
+        if (v !== undefined && (typeof v !== 'number' || Math.abs(v) > MAX_ABS_COORD)) return drop('bounds');
+      }
+    }
+
+    // Repeats and rate. A player-relative order (it names or means the reporter) is per
+    // character; any other is the same order whoever sends it.
+    const at = this.now();
+    const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
+    const sig = argSig(args);
+    if (this.seen(`c|${player.charId}|${ref.key}|${kind}|${sig}`, at)) return drop('duplicate');
+    if (!playerRelative && this.seen(`w|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
+    if (!this.withinRate(`k|${player.charId}|${ref.key}|${kind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
+      || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
+
+    // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).
+    if (kind === 'ai' && toPlayer && (args.package === 'follow' || args.package === 'escort')) {
+      const escort = args.package === 'escort'
+        ? { x: Number(args.x ?? 0), y: Number(args.y ?? 0), z: Number(args.z ?? 0), duration: Number(args.duration ?? 0) }
+        : undefined;
+      const claim = await this.deps.claimFollow(player, ref, cellKey, escort);
+      if (claim !== 'ok') {
+        player.peer.sendEvent('ScriptOrderRefused', {
+          ...objRefToJs(ref), cellKey, kind, why: claim === 'owned' ? 'follower_owned' : 'follower_cap',
+        });
+        return drop(claim === 'owned' ? 'follower_owned' : 'follower_cap');
+      }
+    }
+
+    const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
+    holder.peer.sendEvent('ScriptOrder', {
+      ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
+    });
+    log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
+      from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,
+    });
+    return this.count(kind, 'forwarded');
+  }
+}
+
+/** Order args as a stable string (numbers to the unit: a re-issued AiTravel recomputes floats). */
+export function argSig(args: Record<string, JsLike>): string {
+  return Object.keys(args).sort().map((k) => {
+    const v = args[k];
+    return `${k}=${typeof v === 'number' ? Math.round(v) : typeof v === 'string' ? v.toLowerCase() : JSON.stringify(v)}`;
+  }).join(',');
+}

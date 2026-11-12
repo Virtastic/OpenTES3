@@ -1395,6 +1395,13 @@ function actors.snapActor(actorKey, pos)
     end
 end
 
+-- OT3-291 (scriptorders.lua): the actor a relayed body names, and a player's body here (the
+-- avatar on the peer, the puppet or our own player on a client).
+actors.actorOf = function(data) return actorOf(data) end
+function actors.playerObjOf(id)
+    return deps and deps.playerObjOf and deps.playerObjOf(id) or nil
+end
+
 function actors.isPuppetedActor(obj)
     return puppetActors[refKeyOf(obj)] ~= nil
 end

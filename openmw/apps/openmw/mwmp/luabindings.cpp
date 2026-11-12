@@ -46,6 +46,10 @@
 #include "../mwinput/actions.hpp"
 
 #include "../mwmechanics/activespells.hpp"
+#include "../mwmechanics/aicast.hpp"
+#include "../mwmechanics/aisequence.hpp"
+#include "../mwmechanics/spellcasting.hpp"
+#include <components/esm3/loadspel.hpp>
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/magiceffects.hpp"
@@ -609,8 +613,12 @@ namespace MWMP
                     e["destCellKey"] = n.mDestCellKey;
                 if (!n.mTarget.empty())
                     e["target"] = n.mTarget;
-                if (n.mKind == "lock" || n.mKind == "unlock")
+                if (n.mKind == "lock" || n.mKind == "unlock" || n.mKind == "ai") // ai: a wander's range (OT3-291)
                     e["level"] = n.mLevel;
+                if (n.mOrder) // OT3-291: not applied here; the peer must (ordersPuppet)
+                    e["order"] = true;
+                if (n.mKind == "stat" || n.mKind == "ai") // ai: a follow / escort / wander's duration
+                    e["value"] = n.mValue;
                 if (!n.mScript.empty())
                     e["script"] = n.mScript;
                 if (n.mBy > 0) // OT3-283: the causing player (sim peer)
@@ -1012,6 +1020,45 @@ namespace MWMP
                         wm->removeGuiMode(MWGui::GM_MainMenu);
                 },
                 "MPResurrect");
+        };
+        // OT3-291: the holder carries out a client-class script's Cast / ExplodeSpell order: the
+        // caster casts `spellId` at `target` (an object: the reporting player's avatar, or the
+        // caster itself) -- there is no Lua API to make an actor cast. As MWScript Cast does:
+        // an AiCast on the actor's stack (the cast animation plays and the peer's cast relay
+        // shows it), unless it is already casting. AiCast finds its target by RECORD id, so when
+        // that id does not find this very object (an avatar shares a generated record), the
+        // spell is cast straight at the object instead, always succeeding, as Cast on a
+        // non-actor does.
+        api["castSpell"] = [luaManager = context.mLuaManager](
+                               const sol::object& caster, std::string_view spellId, const sol::object& target) {
+            if (!caster.is<MWLua::Object>() || !target.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = caster.as<MWLua::Object>().ptrOrEmpty();
+            const MWWorld::Ptr tgt = target.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || tgt.isEmpty() || !ptr.getClass().isActor())
+                return;
+            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(
+                ESM::RefId::stringRefId(spellId));
+            if (!spell)
+                return;
+            luaManager->addAction(
+                [ptr, tgt, spell] {
+                    if (MWBase::Environment::get().getMechanicsManager()->isCastingSpell(ptr))
+                        return;
+                    const ESM::RefId targetId = tgt.getCellRef().getRefId();
+                    if (tgt == ptr || MWBase::Environment::get().getWorld()->searchPtr(targetId, false) == tgt)
+                    {
+                        MWMechanics::AiCast castPackage(targetId, spell->mId, true);
+                        ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(castPackage, ptr);
+                        return;
+                    }
+                    MWMechanics::CastSpell cast(ptr, tgt, false, true);
+                    cast.playSpellCastingEffects(spell);
+                    cast.mHitPosition = tgt.getRefData().getPosition().asVec3();
+                    cast.mAlwaysSucceed = true;
+                    cast.cast(spell);
+                },
+                "MPCastSpell");
         };
         // Purge every active effect on the player. The rejoin restore REBUILDS a character in
         // place: applyChargen runs buildPlayer(), which grants this character its race and

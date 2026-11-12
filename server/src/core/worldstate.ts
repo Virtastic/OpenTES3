@@ -27,6 +27,7 @@ import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, with
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
+import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -160,7 +161,8 @@ const WORLD_EVENTS = new Set([
 // arrives through the events that carried it before (ObjectLock poll, actor streams).
 // OT3-265: on a phase-relevant ref an attributed effect is stored as the causer's fact
 // (phase/capture.ts), never in the shared doc.
-export const SCRIPT_EFFECT_KINDS = new Set(['additem', 'removeitem', 'setdelete', 'lock', 'unlock', 'kill', 'move', 'ai', 'combat']);
+export const SCRIPT_EFFECT_KINDS = new Set(['additem', 'removeitem', 'setdelete', 'lock', 'unlock', 'kill', 'move', 'ai', 'combat',
+  ...ORDER_ONLY_KINDS]); // OT3-291: order-only kinds (core/scriptorders.ts)
 const AI_PACKAGES = new Set(['travel', 'follow', 'escort', 'wander']);
 /** One accepted ScriptEffect, as the server keeps it for whoever stores effects next. */
 export interface ScriptEffect {
@@ -242,7 +244,7 @@ function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
         && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z);
     case 'combat': return (a.on === undefined || typeof a.on === 'boolean') && s(a.target, MAX_RECORD_ID);
   }
-  return false;
+  return orderArgsOk(kind, a); // OT3-291
 }
 
 function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): boolean {
@@ -784,6 +786,14 @@ export class WorldState {
 
   /** What the peer was last sent as each cell's phaseRefs, and the tag-set ids of its batches. */
   readonly phaseStream = new PhaseStreamState();
+
+  // OT3-291: client-class script orders on peer-owned actors (core/scriptorders.ts).
+  readonly scriptOrders = new ScriptOrders({
+    holderOf: (cellKey) => this.authority.holderOf(cellKey),
+    player: (id) => this.roster.get(id),
+    phaseRefused: (p, name, cellKey, refKey) => this.phaseRefused(p, name, cellKey, refKey),
+    claimFollow: (p, ref, cellKey, escort) => this.claimFollowByOrder(p, ref, cellKey, escort),
+  });
 
   /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
    *  undefined = base. A system peer has none (it holds every phase). */
@@ -1336,6 +1346,25 @@ export class WorldState {
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
     this.relayCellExcept(cellKey, player.id, 'ActorAI', { ...lToJs(body) as Record<string, JsLike> });
+  }
+
+  /** OT3-291: a client-class script's AiFollow / AiEscort on `player` -- the followClaim rules
+   *  without the conversation (the script is the licence; core/scriptorders.ts rate-bounds it):
+   *  one owner per actor, MAX_FOLLOWERS per player, stored and replayed like a recruit. */
+  async claimFollowByOrder(player: Player, ref: ObjRef, cellKey: string, escort?: Record<string, number>): Promise<'ok' | 'owned' | 'cap'> {
+    await this.expireFollows();
+    const owner = this.followedBy.get(ref.key);
+    if (owner && owner.charId !== player.charId) {
+      log('warn', 'actor.dropped', { from: player.name, name: 'ScriptOrder', cellKey, why: 'follower owned', key: ref.key });
+      return 'owned';
+    }
+    let mine = 0;
+    for (const f of this.followedBy.values()) if (f.follow === player.id) mine++;
+    if (mine >= WorldState.MAX_FOLLOWERS && owner?.follow !== player.id) return 'cap';
+    this.followedBy.set(ref.key, { ref, cellKey, follow: player.id, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
+    await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
+    log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: player.id, escort: escort !== undefined, by: 'script' });
+    return 'ok';
   }
 
   private async actorEvent(player: Player, name: string, body: LTable): Promise<void> {
@@ -2358,6 +2387,8 @@ export class WorldState {
       },
     });
     this.onScriptEffect?.(effect);
+    // OT3-291: the client withheld it from its puppet; the holder must carry it out.
+    if (args.order === true) this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
   }
 
   private async door(player: Player, body: LTable): Promise<void> {

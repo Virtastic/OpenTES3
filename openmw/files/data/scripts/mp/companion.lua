@@ -323,6 +323,50 @@ return {
                 pcall(function() types.Actor.stats.ai[k](self).base = v end)
             end
         end,
+        -- OT3-291: the parts of a client-class script's order (scriptorders.lua) that only the
+        -- actor's own script may write: AI settings, dynamic stats and spells are Self-gated,
+        -- and stopping ONE fight needs this actor's package stack. Holder only.
+        MP_ScriptOrderSelf = function(data)
+            if type(data) ~= 'table' then return end
+            local a = type(data.args) == 'table' and data.args or {}
+            if data.kind == 'wander' then
+                pcall(function() I.AI.startPackage({ type = 'Wander', distance = data.range or 0, duration = data.duration or 0 }) end)
+            elseif data.kind == 'stopcombat' then
+                local t = data.target
+                pcall(function()
+                    I.AI.filterPackages(function(p) return not (p.type == 'Combat' and p.target == t) end)
+                end)
+            elseif data.kind == 'aisetting' then
+                pcall(function()
+                    local stat = types.Actor.stats.ai[a.setting](self)
+                    local v = a.op == 'mod' and stat.base + (a.value or 0) or (a.value or 0)
+                    stat.base = math.max(0, math.min(100, v))
+                end)
+            elseif data.kind == 'stat' then
+                -- SetHealth / ModMagicka / ModCurrentFatigue as the opcodes do, except that an
+                -- order never takes health below 1: a lethal change is the kill path's, not this.
+                pcall(function()
+                    local stat = types.Actor.stats.dynamic[a.stat](self)
+                    local v = tonumber(a.value) or 0
+                    local floor = a.stat == 'health' and 1 or (a.stat == 'fatigue' and -math.huge or 0)
+                    if a.op == 'set' then
+                        stat.base = math.max(floor, v)
+                        stat.current = math.max(floor, v)
+                    elseif a.op == 'mod' then
+                        local base = stat.base + v
+                        stat.base = a.stat == 'fatigue' and base or math.max(1, base)
+                        stat.current = math.max(floor, stat.current + v)
+                    elseif a.op == 'modcurrent' then
+                        stat.current = math.max(floor, stat.current + v)
+                    end
+                end)
+            elseif data.kind == 'spell' and type(a.spell) == 'string' then
+                pcall(function()
+                    local spells = types.Actor.spells(self)
+                    if a.added == false then spells:remove(a.spell) else spells:add(a.spell) end
+                end)
+            end
+        end,
         -- A merchant's equipment after its stock was rewritten (objects.lua equipPending).
         -- setEquipment is Self-gated, so the global script hands the slots over.
         mpSetEquipment = function(slots)

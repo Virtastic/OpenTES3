@@ -678,10 +678,13 @@ local function queueNote(n)
         local key = effectKey(n)
         local prev = key and pendingEffects[key]
         if prev then
-            local count = (n.kind == 'additem' or n.kind == 'removeitem')
+            -- OT3-291: a relative order (ModFight, ModHealth) accumulates like an item count.
+            local relative = (n.kind == 'aisetting' or n.kind == 'stat') and tostring(n.recordId or ''):sub(1, 3) == 'mod'
+            local count = (n.kind == 'additem' or n.kind == 'removeitem' or relative)
                 and (tonumber(prev.count) or 0) + (tonumber(n.count) or 0) or n.count
+            local value = relative and (tonumber(prev.value) or 0) + (tonumber(n.value) or 0) or n.value
             for k, v in pairs(n) do prev[k] = v end
-            prev.count = count
+            prev.count, prev.value = count, value
             return
         end
         if key then pendingEffects[key] = n; n._effectKey = key end

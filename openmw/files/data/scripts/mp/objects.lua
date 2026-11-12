@@ -1482,6 +1482,8 @@ end
 local EFFECT_KINDS = {
     additem = true, removeitem = true, setdelete = true, lock = true, unlock = true,
     kill = true, move = true, ai = true, combat = true,
+    -- OT3-291: order-only kinds (a client-class script on a puppet; never applied here).
+    aisetting = true, cast = true, spell = true, stat = true, resurrect = true,
 }
 objects.EFFECT_KINDS = EFFECT_KINDS
 
@@ -1496,13 +1498,59 @@ local function effectArgs(n)
     elseif k == 'move' then
         return { x = n.x, y = n.y, z = n.z, rotZ = n.rotZ, destCellKey = n.destCellKey, cellName = n.cellName }
     elseif k == 'ai' then
-        return { package = n.recordId, target = n.target, destCellKey = n.destCellKey, x = n.x, y = n.y, z = n.z }
+        return { package = n.recordId, target = n.target, destCellKey = n.destCellKey, x = n.x, y = n.y, z = n.z,
+            -- OT3-291: what the holder needs to rebuild the package (wander range, follow time)
+            range = (tonumber(n.level) or 0) ~= 0 and math.floor(n.level) or nil,
+            duration = (tonumber(n.value) or 0) ~= 0 and n.value or nil }
     elseif k == 'combat' then
         return { on = n.on == true, target = n.target }
+    elseif k == 'aisetting' then -- OT3-291: recordId "set:fight" | "mod:hello" ...
+        local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
+        return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0) }
+    elseif k == 'cast' then
+        return { spell = n.recordId, target = n.target }
+    elseif k == 'spell' then
+        return { spell = n.recordId, added = n.on == true }
+    elseif k == 'stat' then -- recordId "set:health" | "mod:magicka" | "modcurrent:fatigue"
+        local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
+        return { op = op, stat = name, value = tonumber(n.value) or 0 }
     end
     return {}
 end
 objects.effectArgs = effectArgs
+
+-- OT3-291: AN ORDER IS SENT ONCE, NOT PER FRAME. A client-class script that orders a puppet
+-- every frame (`if ( GetDistance player < 300 ) StartCombat player` is the usual shape) leaves
+-- one pending note per frame drain; the meter would still let ~20 a second through. An order
+-- identical to one sent less than ORDER_REPEAT_S ago is dropped here (the server drops repeats
+-- too). Relative orders (ModFight, ModHealth) are never identical by intent and pass.
+local ORDER_REPEAT_S = 10
+local ORDER_MEMORY = 256
+local sentOrders, sentOrderCount = {}, 0 -- key -> { sig, at }
+local function orderSig(args)
+    local keys = {}
+    for k in pairs(args) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local out = {}
+    for _, k in ipairs(keys) do
+        local v = args[k]
+        out[#out + 1] = k .. '=' .. (type(v) == 'number' and string.format('%.0f', v) or tostring(v))
+    end
+    return table.concat(out, ',')
+end
+function objects.orderRepeated(kind, obj, args, now)
+    if (kind == 'aisetting' or kind == 'stat') and tostring(args.op or ''):sub(1, 3) == 'mod' then return false end
+    local key = kind .. '|' .. tostring(obj and obj.id) .. '|' .. tostring(args.package or args.setting or args.stat or args.spell or '')
+    local sig = orderSig(args)
+    local prev = sentOrders[key]
+    if prev and prev.sig == sig and now - prev.at < ORDER_REPEAT_S then return true end
+    if not prev then
+        if sentOrderCount >= ORDER_MEMORY then sentOrders, sentOrderCount = {}, 0 end
+        sentOrderCount = sentOrderCount + 1
+    end
+    sentOrders[key] = { sig = sig, at = now }
+    return false
+end
 
 function objects.onScriptEffect(n)
     if not EFFECT_KINDS[n.kind] then return false end
@@ -1511,8 +1559,17 @@ function objects.onScriptEffect(n)
     local by = causerArg(n.by)
     -- OT3-283: the lock poll reports the state a scripted Lock leaves; it carries the same causer.
     if (n.kind == 'lock' or n.kind == 'unlock') and obj.id then lockCauser[obj.id] = by end
+    local args = effectArgs(n)
+    if n.order == true then
+        -- OT3-291: the engine did not apply this to the puppet (ordersPuppet); the server
+        -- forwards it to the holder as ScriptOrder. Only a client issues orders, and an order
+        -- repeated every frame goes out once (orderRepeated).
+        if mp.isSystem() then return false end
+        if objects.orderRepeated(n.kind, obj, args, core.getRealTime()) then return false end
+        args.order = true
+    end
     return sendAddressed('ScriptEffect', obj, {
-        kind = n.kind, cellKey = n.cellKey, args = effectArgs(n), script = n.script, by = by,
+        kind = n.kind, cellKey = n.cellKey, args = args, script = n.script, by = by,
     })
 end
 

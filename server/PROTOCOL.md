@@ -499,6 +499,37 @@ generated RefNums NEVER travel.
 | `WorldCellState` | S→C (on PlayerCellChange for the cell and its 8 exterior neighbours, + ResyncRequest) | `{cellKey=, placed={…ObjectPlace-shaped…}, deleted={refKeys}, moved={…}, locks={…}, doors={…}, containers={refKey={items,stateSeq}}, disabled={refKeys}, enabled={refKeys}, deaths={refKeys}, memberVars={refKey={name=value}}}` — `deaths` are the actors still dead (corpses expire); trimmed to the LSER node budget, actors' placed entries kept first |
 | `ResyncRequest` | C→S | `{cellKey=string}` — reach-gated like an edit (#370) |
 | `ScriptEffect` | C→S (client and sim peer) | `{ref|net, cellKey=, kind=, args={…}, script=string?}` — OT3-286: what a quest script did to a ref. `kind` additem\|removeitem (`args={item=, count=}`), setdelete (`{deleted=bool}`), lock\|unlock (`{level=}`), kill (`{}`), move (`{x=,y=,z=, rotZ=, destCellKey=?, cellName=?}`; `cellKey` is the cell it LEFT), ai (`{package=travel\|follow\|escort\|wander, target=?, destCellKey=?, x=,y=,z=}`), combat (`{on=bool, target=?}`). `script` = the executing script id, `@dialogue:<speaker>` for a dialogue result. Shape-checked, reach-gated (visible cell or a cell with a doc; the peer anywhere), counted (`omwmp_script_effects_total{kind,result}`) and logged; NOT applied to world state and not relayed. OT3-265: on a ref `phase-refs.json` lists, an attributed effect becomes the causer's fact (setdelete -> disabled, kill -> dead, move -> moved, lock/unlock -> lock, additem/removeitem -> invDelta; ai/combat none), counted in `omwmp_phase_captures_total{kind,result}` |
+| `ScriptEffect` (order) | C→S (client only) | OT3-291: the same event with `args.order=true` — a client-class script on a client acted on a peer-owned puppet and the engine did NOT apply it (mwmp `ordersPuppet`: a client, an NPC/creature puppet, a running script of class `client`; never a dialogue result, never with an empty class table). Extra kinds, orders only: aisetting (`{op=set\|mod, setting=fight\|flee\|alarm\|hello, value=}`), cast (`{spell=, target=?}`, no target = the caster), spell (`{spell=, added=bool}`), stat (`{op=set\|mod\|modcurrent, stat=health\|magicka\|fatigue, value=}`, never lethal: SetHealth ≤ 0 stays a `kill`), resurrect (`{}`); ai adds `range=?` (wander) and `duration=?`. Handled by `core/scriptorders.ts` (below) |
+| `ScriptOrder` | S→holder | `{ref|net, cellKey=, kind=, args={…}, by=playerId, script=?}` — OT3-291: an admitted order, sent to the cell's holder only; `by` is always the reporting player (the sender's own id) and "player" in `args.target` means that player's avatar. The peer (`scripts/mp/scriptorders.lua`) applies it to its actor: ai travel / follow·escort of the player / combat with the player through the `MP_ActorAI` receiving half the dialogue claims use; NPC targets by record id (nearest active actor); wander, stopcombat (that player only), aisetting, stat (health floored at 1), spell via the actor's companion.lua (`MP_ScriptOrderSelf`); cast via `mp.castSpell`; resurrect via `mp.resurrect` |
+| `ScriptOrderRefused` | S→C (the reporter) | `{ref|net, cellKey=, kind=, why=follower_owned\|follower_cap}` — OT3-291: a scripted AiFollow/AiEscort on an actor another character already has (the recruit's one-owner rule, OT3-119) |
+
+**Script orders (OT3-291).** Admission (`core/scriptorders.ts`, counted in
+`omwmp_script_orders_total{kind,result}`): a human only (`peer`), a known kind (`unknown`), the
+reporter sees the cell (`out_of_reach`), the cell has a holder other than the reporter
+(`no_holder`/`own_holder`), the ref is in the reporter's phase (`absent_in_phase`, OT3-267), the
+target is not a player body (`target`: a `Generated:` record; a cast only at the player or
+itself), arguments in bounds (`bounds`: AiTravel within two cells of the actor's cell, wander
+range ≤ 10000), the same order from the same character within 10 s (`duplicate`) or an order
+that does not name the player and that anyone sent within 10 s (`idempotent`: two copies send an
+NPC to one spot → one walk), 6 a minute per character per ref per kind and 60 a minute per
+character (`rate`). AiFollow/AiEscort `player` goes through the follower-claim arbitration
+(`followedBy`, stored and replayed like a recruit): the first character wins, the next is
+refused (`follower_owned`) and told. The client sends one order per 10 s per (kind, ref, args)
+however often the script re-issues it (objects.lua `orderRepeated`; relative Mod* orders always
+pass and are summed while queued). Without the class table nothing is flagged, so behaviour is
+unchanged.
+
+Which script effects on a ref other than the player are what (retail Morrowind + Tribunal +
+Bloodmoon, the 886 client-class scripts; lines / scripts, from `build-phase-tables.sh` and a
+line scan of the script text; local scripts' implicit target counted as the attached ref):
+
+| class | commands (client-class lines / scripts) | handling |
+|---|---|---|
+| FACT (OT3-266/capture, not orders) | Disable 595/329, Enable 426/267, Activate 128/103, AddItem 54/17, RemoveItem 9/5, PlaceItem 32/21, PlaceAtPC 11/8, PlaceAtMe 6/2, Lock 17/17, Unlock 17/17, PositionCell 16/10, Position 4/4, SetPos 7/5, MoveWorld 6/4, Move 2/2, SetAtStart 3/3, SetAngle 2/1, Rotate 9/6, SetDelete 3/3, Drop 6/3, SetScale 12/6, SetHealth 0 (kill) | per-character world facts, phase capture; `kill` = lethal SetHealth/ModHealth |
+| ORDER, applied by the holder, NOT on the puppet | StartCombat 145/75, StopCombat 74/33, AiWander 95/61, AiTravel 67/18, AiFollow 19/15, AiEscort 5/4, (AiFollowCell/AiEscortCell 0), Cast 112/45, ExplodeSpell 1/1, SetHealth 27/18 + ModHealth 24/13 (non-lethal), SetFatigue 6/5, ModFatigue 7/4, ModCurrentFatigue 1/1, SetMagicka 3/2, ModMagicka 3/2, Resurrect 14/8 | `ScriptOrder`; StartCombat targets: player 95, NPCs ~40 (story-licence checked on the peer); Cast targets: player 111, other 2 (refused) |
+| ORDER, applied on the puppet AND by the holder | SetFight 177/63, SetHello 72/29, SetFlee 10/5, SetAlarm 7/4, ModFight 1/1, AddSpell 102/15, RemoveSpell 53/7 | `ScriptOrder`; kept locally so the same script reads its own write back |
+| ORDER, not reported yet (gap) | ModResist* / Mod/Set attributes and skills on an NPC (~70 lines in 6 scripts: ModResistParalysis 12, ModResistPoison 12, ModResistMagicka/Fire/Frost 6 each, ModStrength 5, ModSpeed 5, Set*/Mod* skills 1 each), AiActivate 0, Face 0, ForceSneak/ClearForceSneak 31/4 on an NPC, BecomeWerewolf 14/11 (on the player in practice), Fall 3/1 | applied to the puppet only, as before the class table (the holder's copy keeps its record values) |
+| LOCAL: the caller's character or screen | MessageBox 320, Journal 448, AddTopic 57, ForceGreeting 128/93 (opens THIS player's dialogue), Say 141/56 (a line to this player; heard locally, the peer is headless), PlaySound/StopSound 86, PlaySound3D(VP)/PlayLoopSound3D(VP) 25/18, PlayGroup 19/11, LoopGroup 2/2, PlayBink, Fade*, ShowMap, ShowRestMenu, Enable/Disable*Menu, Enable/DisablePlayerControls/Fighting/Magic/Jumping, Wakeuppc, ModDisposition 8/7, SetDisposition 26/13 (per character, OT3-155), PCRaiseRank/PCJoinFaction/ModPCFacRep/RaiseRank/PCClearExpelled, ModRegion 11 / ChangeWeather 10 (OT3-83), StopScript/StartScript | unchanged; ForceGreeting still takes the dialogue lock when the window opens |
 
 `ObjectMove` (`{ref|net, cellKey=, x=,y=,z=, rotZ=}`, relayed with `byId`) is still accepted
 and relayed by the server, but **no client sends it** (#203: scripted movers are per-engine);

@@ -541,11 +541,16 @@ namespace MWMP
                 if (pending.mKind == note.mKind && pending.mRef == note.mRef && pending.mRecordId == note.mRecordId
                     && pending.mBy == note.mBy)
                 {
-                    const int count = (note.mKind == "additem" || note.mKind == "removeitem")
+                    // OT3-291: a relative order (ModFight, ModHealth) accumulates like an item count.
+                    const bool relative = note.mRecordId.rfind("mod", 0) == 0
+                        && (note.mKind == "aisetting" || note.mKind == "stat");
+                    const int count = (note.mKind == "additem" || note.mKind == "removeitem" || relative)
                         ? pending.mCount + note.mCount
                         : note.mCount;
+                    const float value = relative ? pending.mValue + note.mValue : note.mValue;
                     pending = std::move(note);
                     pending.mCount = count;
+                    pending.mValue = value;
                     return;
                 }
             }
@@ -558,7 +563,22 @@ namespace MWMP
     bool isEffectKind(std::string_view kind)
     {
         return kind == "additem" || kind == "removeitem" || kind == "setdelete" || kind == "lock" || kind == "unlock"
-            || kind == "kill" || kind == "move" || kind == "ai" || kind == "combat";
+            || kind == "kill" || kind == "move" || kind == "ai" || kind == "combat"
+            // OT3-291: order-only kinds (ordersPuppet)
+            || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect";
+    }
+
+    bool ordersPuppet(const MWWorld::Ptr& target)
+    {
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+            return false;
+        return scriptClassOf(script) == ScriptClass::Client;
     }
 
     bool notesEffectOn(const MWWorld::Ptr& target)

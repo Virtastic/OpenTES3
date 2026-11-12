@@ -45,7 +45,12 @@ function globalHandlers(): Set<string> {
   for (const m of g.matchAll(/local (\w+) = require\('scripts\.mp\.(\w+)'\)/g)) requires.set(m[1]!, m[2]!);
   // The merge is ONE loop over a module list now, `end)({ objects, actors, ... })` (global.lua sits
   // at Lua's 200-local limit, so it runs inside a function); the per-module loop form is kept too.
-  const listed = /end\)\(\{\s*([\w\s,]+?)\s*\}\)/.exec(g)?.[1]?.split(/\s*,\s*/) ?? [];
+  // OT3-291: an entry may be an inline `require('scripts.mp.x')` (no new top-level local).
+  const listed = (/end\)\(\{\s*([\w\s,.'()]+?)\s*\}\)/.exec(g)?.[1]?.split(/\s*,\s*/) ?? []).map((v) => {
+    const inline = /^require\('scripts\.mp\.(\w+)'\)$/.exec(v);
+    if (inline) { requires.set(inline[1]!, inline[1]!); return inline[1]!; }
+    return v;
+  });
   const looped = [...g.matchAll(/for name, fn in pairs\((\w+)\.handlers\) do/g)].map((m) => m[1]!);
   const merged = [...listed, ...looped].map((v) => requires.get(v));
   assert.ok(merged.length >= 6, `found only ${merged.length} merged handler modules in global.lua -- the parser no longer matches it`);

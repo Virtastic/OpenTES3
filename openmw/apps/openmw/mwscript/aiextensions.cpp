@@ -41,12 +41,21 @@ namespace MWScript
         // OT3-286: a script set an AI package that relocates or redirects an actor. `package`
         // is travel | follow | escort | wander; `target` the actor followed / escorted;
         // `cellId` the AiFollowCell / AiEscortCell destination (as the script named it).
-        static void noteAiEffect(const MWWorld::Ptr& ptr, const char* package, const ESM::RefId& target,
-            std::string_view cellId, float x, float y, float z)
+        // OT3-291: returns true when it was an ORDER (MWMP::ordersPuppet: a client-class script
+        // on a client, the actor a puppet): the caller must then NOT stack the package -- on an
+        // AI-off puppet it would never run, and the holder's stream would overwrite it -- and the
+        // server forwards the note to the holder. `duration` (follow / escort) and `range`
+        // (wander) ride along for the peer to rebuild the package.
+        static bool noteAiEffect(const MWWorld::Ptr& ptr, const char* package, const ESM::RefId& target,
+            std::string_view cellId, float x, float y, float z, float duration = 0.f, int range = 0)
         {
             if (!MWMP::notesEffectOn(ptr))
-                return;
+                return false;
+            const bool order = MWMP::ordersPuppet(ptr);
             MWMP::ScriptNote note = MWMP::effectNote("ai", ptr);
+            note.mOrder = order;
+            note.mValue = duration;
+            note.mLevel = range;
             note.mRecordId = package;
             if (!target.empty())
                 note.mTarget = target.getRefIdString();
@@ -54,6 +63,39 @@ namespace MWScript
             note.mPos[0] = x;
             note.mPos[1] = y;
             note.mPos[2] = z;
+            MWMP::recordScriptNote(std::move(note));
+            return order;
+        }
+
+        // OT3-291: SetFight / ModHello ... from a client-class script on a puppet. Still applied
+        // to the puppet (a later GetFight in the same script reads it back, and the puppet's AI
+        // is off), and ordered to the holder, whose actor is the one that decides to attack.
+        static void noteAiSettingOrder(const MWWorld::Ptr& ptr, MWMechanics::AiSetting index, const char* op, int value)
+        {
+            if (!MWMP::ordersPuppet(ptr))
+                return;
+            const char* name = nullptr;
+            switch (index)
+            {
+                case MWMechanics::AiSetting::Hello:
+                    name = "hello";
+                    break;
+                case MWMechanics::AiSetting::Fight:
+                    name = "fight";
+                    break;
+                case MWMechanics::AiSetting::Flee:
+                    name = "flee";
+                    break;
+                case MWMechanics::AiSetting::Alarm:
+                    name = "alarm";
+                    break;
+            }
+            if (name == nullptr)
+                return;
+            MWMP::ScriptNote note = MWMP::effectNote("aisetting", ptr);
+            note.mOrder = true;
+            note.mRecordId = std::string(op) + name;
+            note.mCount = value;
             MWMP::recordScriptNote(std::move(note));
         }
 
@@ -121,9 +163,10 @@ namespace MWScript
                 if (!ptr.getClass().isActor() || ptr == MWMechanics::getPlayer())
                     return;
 
+                if (noteAiEffect(ptr, "travel", ESM::RefId(), {}, x, y, z))
+                    return; // OT3-291: ordered to the holder, not stacked on the puppet
                 MWMechanics::AiTravel travelPackage(x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(travelPackage, ptr);
-                noteAiEffect(ptr, "travel", ESM::RefId(), {}, x, y, z);
 
                 Log(Debug::Info) << "AiTravel: " << x << ", " << y << ", " << z;
             }
@@ -160,9 +203,10 @@ namespace MWScript
                 if (!ptr.getClass().isActor() || ptr == MWMechanics::getPlayer())
                     return;
 
+                if (noteAiEffect(ptr, "escort", actorID, {}, x, y, z, duration))
+                    return; // OT3-291
                 MWMechanics::AiEscort escortPackage(actorID, {}, static_cast<int>(duration), x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
-                noteAiEffect(ptr, "escort", actorID, {}, x, y, z);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -208,9 +252,10 @@ namespace MWScript
                 if (!MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(cellID))
                     return;
 
+                if (noteAiEffect(ptr, "escort", actorID, cellID, x, y, z, duration))
+                    return; // OT3-291
                 MWMechanics::AiEscort escortPackage(actorID, cellID, static_cast<int>(duration), x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
-                noteAiEffect(ptr, "escort", actorID, cellID, x, y, z);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -284,13 +329,15 @@ namespace MWScript
                 if (!ptr.getClass().isActor() || ptr == MWMechanics::getPlayer())
                     return;
 
-                MWMechanics::AiWander wanderPackage(range, duration, time, idleList, repeat);
-                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(wanderPackage, ptr);
                 {
                     // OT3-286: where it wanders from (its position now) and how far.
                     const ESM::Position& at = ptr.getRefData().getPosition();
-                    noteAiEffect(ptr, "wander", ESM::RefId(), {}, at.pos[0], at.pos[1], at.pos[2]);
+                    if (noteAiEffect(ptr, "wander", ESM::RefId(), {}, at.pos[0], at.pos[1], at.pos[2],
+                            static_cast<float>(duration), range))
+                        return; // OT3-291
                 }
+                MWMechanics::AiWander wanderPackage(range, duration, time, idleList, repeat);
+                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(wanderPackage, ptr);
             }
         };
 
@@ -335,6 +382,7 @@ namespace MWScript
                 if (!ptr.getClass().isActor())
                     return;
 
+                noteAiSettingOrder(ptr, mIndex, "mod:", value); // OT3-291 (still applied here)
                 int modified = ptr.getClass().getCreatureStats(ptr).getAiSetting(mIndex).getBase() + value;
 
                 ptr.getClass().getCreatureStats(ptr).setAiSetting(mIndex, modified);
@@ -359,6 +407,7 @@ namespace MWScript
                 runtime.pop();
                 if (ptr.getClass().isActor())
                 {
+                    noteAiSettingOrder(ptr, mIndex, "set:", value); // OT3-291 (still applied here)
                     ptr.getClass().getCreatureStats(ptr).setAiSetting(mIndex, value);
                     ptr.getClass().setBaseAISetting(ptr.getCellRef().getRefId(), mIndex, value);
                 }
@@ -396,9 +445,10 @@ namespace MWScript
                 if (!ptr.getClass().isActor() || ptr == MWMechanics::getPlayer())
                     return;
 
+                if (noteAiEffect(ptr, "follow", actorID, {}, x, y, z, duration))
+                    return; // OT3-291
                 MWMechanics::AiFollow followPackage(actorID, {}, duration, x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
-                noteAiEffect(ptr, "follow", actorID, {}, x, y, z);
 
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -438,9 +488,10 @@ namespace MWScript
                 if (!ptr.getClass().isActor() || ptr == MWMechanics::getPlayer())
                     return;
 
+                if (noteAiEffect(ptr, "follow", actorID, cellID, x, y, z, duration))
+                    return; // OT3-291
                 MWMechanics::AiFollow followPackage(actorID, cellID, duration, x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
-                noteAiEffect(ptr, "follow", actorID, cellID, x, y, z);
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
         };
@@ -555,6 +606,18 @@ namespace MWScript
                 if (!target.isEmpty() && !target.getBase()->isDeleted()
                     && !target.getClass().getCreatureStats(target).isDead())
                 {
+                    // OT3-291: a client-class script on a client fights through the holder: the
+                    // order (player = the reporting player's avatar there) replaces both the
+                    // local fight on the AI-off puppet and the 'scriptcombat' claim below.
+                    if (MWMP::notesEffectOn(actor) && MWMP::ordersPuppet(actor))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
+                        note.mOn = true;
+                        note.mOrder = true;
+                        note.mTarget = targetID.getRefIdString();
+                        MWMP::recordScriptNote(std::move(note));
+                        return;
+                    }
                     // Multiplayer client: "StartCombat Player" from a world script (not a
                     // dialogue result) lands on an AI-off puppet, so the fight never ran on
                     // the holder. Noted like a witness's crime fight; scripts/mp claims it.
@@ -585,11 +648,15 @@ namespace MWScript
                 MWWorld::Ptr actor = R()(runtime);
                 if (!actor.getClass().isActor())
                     return;
-                MWBase::Environment::get().getMechanicsManager()->stopCombat(actor);
+                // OT3-291: ordered (stop fighting THIS player, on the holder), not applied here.
+                const bool order = MWMP::notesEffectOn(actor) && MWMP::ordersPuppet(actor);
+                if (!order)
+                    MWBase::Environment::get().getMechanicsManager()->stopCombat(actor);
                 if (MWMP::notesEffectOn(actor)) // OT3-286
                 {
                     MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
                     note.mOn = false;
+                    note.mOrder = order;
                     MWMP::recordScriptNote(std::move(note));
                 }
             }

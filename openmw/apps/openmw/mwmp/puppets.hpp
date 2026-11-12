@@ -271,6 +271,15 @@ namespace MWMP
         // peer's causer, 0 = nobody known). See ScriptRunScope below.
         std::string mScript;
         int mBy = 0;
+        // OT3-291: AN ORDER, NOT AN EFFECT. A client-class script on a CLIENT acted on a puppet
+        // (an actor the peer simulates): the engine did NOT apply it here (ordersPuppet) and the
+        // server forwards it to the holder as ScriptOrder. Order kinds besides ai / combat:
+        // aisetting (mRecordId = "set:fight" | "mod:hello" ..., mCount = value), cast (mRecordId =
+        // spell, mTarget = target record, "" = the caster itself), spell (mRecordId = spell, mOn =
+        // added), stat (mRecordId = "set:health" | "mod:magicka" | "modcurrent:fatigue" ...,
+        // mValue), resurrect.
+        bool mOrder = false;
+        float mValue = 0.f; // stat
     };
     void recordScriptNote(ScriptNote note);
     /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey
@@ -279,6 +288,13 @@ namespace MWMP
     /** OT3-286: whether `target` is a world ref whose script effects are reported: in a cell,
      *  not the local player, not a player's avatar or puppet, and multiplayer is on. */
     bool notesEffectOn(const MWWorld::Ptr& target);
+    /** OT3-291: whether a script effect on `target` is an ORDER for the peer instead of a local
+     *  change: this is a multiplayer client, `target` is an NPC/creature puppet (not a player's),
+     *  and the running script is a CLIENT-class script (not a dialogue result, never with an
+     *  empty class table -- so with [sharing] scriptClasses off nothing changes). The caller then
+     *  records its note with mOrder set and skips applying it to the puppet where the holder's
+     *  stream would fight it (AI packages, combat, casts, dynamic stats, resurrect). */
+    bool ordersPuppet(const MWWorld::Ptr& target);
 
     /** OT3-286 / OT3-283: WHICH SCRIPT IS RUNNING, AND FOR WHOM. A scope around one script run
      *  (ScriptManager::run, a dialogue result, a local or global script's frame, a forwarded

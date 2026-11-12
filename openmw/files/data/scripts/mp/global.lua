@@ -3143,7 +3143,7 @@ local eventHandlers = {
     for _, mod in ipairs(mods) do
         for name, fn in pairs(mod.handlers) do eventHandlers[name] = fn end
     end
-end)({ objects, actors, worldmp, admin, quests, combat })
+end)({ objects, actors, worldmp, admin, quests, combat, require('scripts.mp.scriptorders') }) -- OT3-291: last, required here (no new top-level local)
 -- puppet.lua -> here: a hit landed on a puppet; forward it to the victim's owner.
 eventHandlers.mpCombatHit = combat.onPuppetHit
 

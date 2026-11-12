@@ -373,6 +373,12 @@ export const metrics = {
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(
     new Counter('omwmp_script_effects_total', 'Quest-script effects on world refs reported to the server (not applied yet).', ['kind', 'result'])),
+  // OT3-291: client-class script orders on peer-owned actors (core/scriptorders.ts). kind: ai |
+  // combat | aisetting | cast | spell | stat | resurrect | unknown; result: forwarded | peer |
+  // unknown | out_of_reach | no_holder | own_holder | absent_in_phase | target | bounds |
+  // duplicate | idempotent | rate | follower_owned | follower_cap.
+  scriptOrders: reg(
+    new Counter('omwmp_script_orders_total', 'Client-class script orders on peer-owned actors, by what became of them.', ['kind', 'result'])),
   // OT3-267: requests refused because their target is not in the requester's phase of the cell.
   phaseRefused: reg(
     new Counter('omwmp_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),

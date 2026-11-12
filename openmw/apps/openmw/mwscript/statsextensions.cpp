@@ -76,6 +76,37 @@ namespace
             MWMP::recordScriptNote(MWMP::effectNote("kill", ptr));
     }
 
+    // OT3-291: a client-class script changing a puppet's health / magicka / fatigue (SetHealth,
+    // ModMagicka, ModCurrentFatigue ...) is ORDERED to the holder (MWMP::ordersPuppet) and not
+    // applied here: the holder's stats stream would overwrite it a frame later. `op` is set |
+    // mod | modcurrent. A LETHAL health change is not an order: it stays the script kill it was
+    // (applied, noteScriptKill), and the kill path's rules decide it.
+    bool orderDynamic(const MWWorld::Ptr& ptr, int index, const char* op, float value, bool lethal)
+    {
+        if (lethal || index < 0 || index > 2 || !MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            return false;
+        static const char* const names[] = { "health", "magicka", "fatigue" };
+        MWMP::ScriptNote note = MWMP::effectNote("stat", ptr);
+        note.mOrder = true;
+        note.mRecordId = std::string(op) + ":" + names[index];
+        note.mValue = value;
+        MWMP::recordScriptNote(std::move(note));
+        return true;
+    }
+
+    // OT3-291: AddSpell / RemoveSpell on a puppet: still applied here (a GetSpell later in the
+    // script reads it), and ordered to the holder, whose actor casts with it.
+    void noteSpellOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, bool added)
+    {
+        if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("spell", ptr);
+        note.mOrder = true;
+        note.mOn = added;
+        note.mRecordId = spell.getRefIdString();
+        MWMP::recordScriptNote(std::move(note));
+    }
+
     template <class T>
     void updateBaseRecord(MWWorld::Ptr& ptr)
     {
@@ -253,6 +284,8 @@ namespace MWScript
 
                 MWMechanics::DynamicStat<float> stat(ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex));
                 const bool wasAlive = stat.getCurrent() > 0.f;
+                if (orderDynamic(ptr, mIndex, "set", value, mIndex == 0 && value <= 0.f)) // OT3-291
+                    return;
 
                 stat.setBase(value);
                 stat.setCurrent(stat.getModified(false), true, true);
@@ -304,6 +337,8 @@ namespace MWScript
                 MWMechanics::DynamicStat<float> stat = stats.getDynamic(mIndex);
 
                 float current = stat.getCurrent();
+                if (orderDynamic(ptr, mIndex, "mod", diff, mIndex == 0 && current + diff <= 0.f)) // OT3-291
+                    return;
                 float base = diff + stat.getBase();
                 if (mIndex != 2)
                     base = std::max(base, 0.f);
@@ -339,6 +374,8 @@ namespace MWScript
                 MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
 
                 Interpreter::Type_Float current = stats.getDynamic(mIndex).getCurrent();
+                if (orderDynamic(ptr, mIndex, "modcurrent", diff, mIndex == 0 && current + diff <= 0.f)) // OT3-291
+                    return;
 
                 MWMechanics::DynamicStat<float> stat(ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex));
 
@@ -525,6 +562,7 @@ namespace MWScript
 
                 const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(id);
 
+                noteSpellOrder(ptr, id, true); // OT3-291
                 MWMechanics::CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
                 creatureStats.getSpells().add(spell);
                 ESM::Spell::SpellType type = static_cast<ESM::Spell::SpellType>(spell->mData.mType);
@@ -554,6 +592,7 @@ namespace MWScript
 
                 MWMechanics::CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
                 const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(id);
+                noteSpellOrder(ptr, id, false); // OT3-291
                 creatureStats.getSpells().remove(spell);
                 if (spell->mData.mType == ESM::Spell::ST_Ability || spell->mData.mType == ESM::Spell::ST_Blight
                     || spell->mData.mType == ESM::Spell::ST_Curse || spell->mData.mType == ESM::Spell::ST_Disease)
@@ -1257,6 +1296,15 @@ namespace MWScript
                 }
                 else if (ptr.getClass().getCreatureStats(ptr).isDead())
                 {
+                    // OT3-291: the holder resurrects its actor (its revive reaches every client
+                    // as ActorRevive); a client-class script does not revive the puppet itself.
+                    if (MWMP::notesEffectOn(ptr) && MWMP::ordersPuppet(ptr))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("resurrect", ptr);
+                        note.mOrder = true;
+                        MWMP::recordScriptNote(std::move(note));
+                        return;
+                    }
                     bool wasEnabled = ptr.getRefData().isEnabled();
                     MWBase::Environment::get().getWorld()->undeleteObject(ptr);
                     auto windowManager = MWBase::Environment::get().getWindowManager();
