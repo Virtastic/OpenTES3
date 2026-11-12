@@ -4467,6 +4467,40 @@ window.omw = (function(){
   #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *{ animation:none !important; transition:none !important; }
 }
 /* ==== OT3-294 DOWNED CSS: END ==== */
+/* ==== OT3-296 TOUCH CSS: BEGIN -- on-screen touch controls (off unless chosen; see the JS block) ==== */
+#omw-touch{ position:fixed; inset:0; z-index:35; display:none; pointer-events:none; touch-action:none;
+  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; font:600 13px/1.1 system-ui,sans-serif; color:#f3ead7; }
+#omw-touch[data-mode="game"], #omw-touch[data-mode="menu"]{ display:block; }
+/* Game: the two zones cover the whole canvas, so no touch reaches SDL (its touch->mouse
+   emulation would read a tap as an attack and a drag as mouse-look on top of ours). */
+#omw-touch .zone{ position:absolute; top:0; bottom:0; pointer-events:auto; touch-action:none; }
+#omw-touch .zone.l{ left:0; width:40%; }
+#omw-touch .zone.r{ right:0; width:60%; }
+#omw-touch[data-mode="menu"] .zone, #omw-touch[data-mode="menu"] .btns{ display:none; }
+#omw-touch .knob{ position:absolute; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%;
+  border:2px solid rgba(243,234,215,.45); background:rgba(0,0,0,.18); display:none; pointer-events:none; }
+#omw-touch .knob i{ position:absolute; left:50%; top:50%; width:48px; height:48px; margin:-24px 0 0 -24px; border-radius:50%;
+  background:rgba(243,234,215,.55); }
+#omw-touch .knob.on{ display:block; }
+#omw-touch .knob.run{ border-color:rgba(243,234,215,.85); }
+#omw-touch .btns{ position:absolute; right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom));
+  display:grid; grid-template-columns:repeat(3, 64px); gap:10px; pointer-events:none; }
+#omw-touch .top{ position:absolute; top:max(10px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right));
+  display:flex; gap:10px; pointer-events:none; }
+#omw-touch button{ pointer-events:auto; touch-action:none; min-width:44px; min-height:44px; width:64px; height:64px; border-radius:50%;
+  border:2px solid rgba(243,234,215,.5); background:rgba(20,16,10,.45); color:inherit; font:inherit; padding:0; }
+#omw-touch .top button{ width:auto; height:44px; border-radius:22px; padding:0 14px; }
+#omw-touch button.down, #omw-touch button[aria-pressed="true"]{ background:rgba(243,234,215,.85); color:#1a140c; }
+#omw-touch[data-mode="menu"] .top button:not([data-tc="back"]){ display:none; }
+#omw-touch-offer{ position:fixed; left:50%; top:max(12px, env(safe-area-inset-top)); transform:translateX(-50%); z-index:46; display:none;
+  width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:10px 12px; border-radius:10px; background:rgba(20,16,10,.92);
+  border:1px solid rgba(243,234,215,.35); color:#f3ead7; font:14px/1.3 system-ui,sans-serif; text-align:center; }
+#omw-touch-offer.on{ display:block; }
+#omw-touch-offer button{ min-height:44px; margin:8px 4px 0; padding:0 16px; border-radius:6px; border:1px solid rgba(243,234,215,.5);
+  background:transparent; color:inherit; font:inherit; }
+@media (orientation:portrait){ #omw-touch .btns{ grid-template-columns:repeat(3, 56px); gap:8px; } #omw-touch .btns button{ width:56px; height:56px; } }
+@media (prefers-reduced-motion: reduce){ #omw-touch *{ transition:none !important; } }
+/* ==== OT3-296 TOUCH CSS: END ==== */
 </style>
 <div id="omw-party" role="region" aria-label="Party members"></div>
 <div id="omw-compass" role="img" aria-label="Party compass"></div>
@@ -4508,6 +4542,29 @@ window.omw = (function(){
   <div class="msg" id="omw-rv-msg"></div>
 </div>
 <!-- ==== OT3-294 DOWNED MARKUP: END ==== -->
+<!-- ==== OT3-296 TOUCH MARKUP: BEGIN -- one contiguous block ==== -->
+<div id="omw-touch" data-mode="none" aria-label="Touch controls">
+  <div class="zone l" id="omw-tc-move" aria-hidden="true"><div class="knob" id="omw-tc-knob"><i></i></div></div>
+  <div class="zone r" id="omw-tc-look" aria-hidden="true"></div>
+  <div class="top">
+    <button type="button" data-tc="chat" aria-label="Chat">Chat</button>
+    <button type="button" data-tc="journal" aria-label="Journal">Journal</button>
+    <button type="button" data-tc="inv" aria-label="Inventory">Inventory</button>
+    <button type="button" data-tc="menu" aria-label="Game menu">Menu</button>
+    <button type="button" data-tc="back" aria-label="Back (close the window)">Back</button>
+  </div>
+  <div class="btns">
+    <button type="button" data-tc="weapon" aria-label="Ready weapon">Weapon</button>
+    <button type="button" data-tc="spell" aria-label="Ready magic">Magic</button>
+    <button type="button" data-tc="sneak" aria-label="Sneak" aria-pressed="false">Sneak</button>
+    <button type="button" data-tc="jump" aria-label="Jump">Jump</button>
+    <button type="button" data-tc="activate" aria-label="Activate (hold to keep holding)">Use</button>
+    <button type="button" data-tc="use" aria-label="Attack or cast (hold)">Attack</button>
+  </div>
+</div>
+<div id="omw-touch-offer" role="dialog" aria-label="Touch controls"><div>Play with on-screen touch controls?</div>
+  <button type="button" id="omw-tc-yes">Turn on</button><button type="button" id="omw-tc-no">No thanks</button></div>
+<!-- ==== OT3-296 TOUCH MARKUP: END ==== -->
 <div id="omw-chat"><div class="feed" id="omw-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
   <div class="bar">
     <div class="chans" id="omw-chans" role="tablist" aria-label="Chat channel"></div>
@@ -5629,6 +5686,7 @@ window.omw = (function(){
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
+      tcSettingsRow(sec); // OT3-296: touch controls
 
       // PRIVACY: who can see where you are. The server enforces it on every path that could
       // disclose a location or deliver an invite; this is just the switch. It used to live
@@ -6424,6 +6482,179 @@ window.omw = (function(){
     window.addEventListener('blur', function(){ lost('blur'); });
   })();
   // ==== OT3-294 DOWNED JS: END ====
+  // ==== OT3-296 TOUCH JS: BEGIN -- one contiguous block ====
+  // On-screen touch controls. OFF unless the player turns them on (Settings, or the one-time
+  // offer a coarse-pointer device gets); a desktop never sees them. Two routes into the engine,
+  // both no more than the keyboard gives:
+  //   * touch:<op> through the page->Lua bridge (scripts/mp/touch.lua): stick, look, attack,
+  //     jump, sneak, ready weapon/magic, inventory, journal -- written into self.controls or
+  //     the builtin triggers exactly where the keys land.
+  //   * Activate and the game menu/back are the BOUND KEYS pressed on the page (Space, Escape:
+  //     bindingsmanager.cpp defaults). The Activate trigger is Lua-only -- the engine's own
+  //     activation runs from its key action -- and Emscripten's SDL reads synthetic DOM key
+  //     events like real ones (registerKeyEventCallback has no isTrusted check). A player who
+  //     rebinds Activate or the menu away from those keys loses these two buttons.
+  // Every pointer is tracked by id: the stick finger, the look finger and each held button are
+  // independent. Shown only in play (uiMode none, no HTML overlay, no pointer lock); while a
+  // MyGUI window is open only Back stays, and taps fall through to the canvas, where SDL's own
+  // touch->mouse emulation clicks the window (to be confirmed on a device).
+  /*TOUCHMATH*/
+  var TC_DEAD = 0.15, TC_RUN = 0.7;
+  // A stick offset (px, screen y down) to forward/side in [-1, 1], quantised so a trembling
+  // thumb does not flood the bridge; run past TC_RUN of the radius.
+  function tcStick(dx, dy, radius){
+    var mx = dx / radius, my = dy / radius, m = Math.sqrt(mx * mx + my * my);
+    if (m > 1){ mx /= m; my /= m; m = 1; }
+    if (m < TC_DEAD) return { f: 0, s: 0, run: false };
+    function q(v){ var r = Math.round(v * 20) / 20; return r === 0 ? 0 : r; }
+    return { f: q(-my), s: q(mx), run: m >= TC_RUN };
+  }
+  function tcStickCmd(st){ return 'touch:m:' + st.f + ':' + st.s + ':' + (st.run ? 1 : 0); }
+  // The setting: 'on' | 'off' stored; nothing stored = offer it on a coarse pointer, else off.
+  function tcPref(stored, coarse){ return stored === 'on' || stored === 'off' ? stored : (coarse ? 'offer' : 'off'); }
+  // What to show: 'game' (everything), 'menu' (Back only, taps reach the engine UI) or 'none'.
+  function tcMode(o){
+    // A mouse in use (a touchscreen laptop) gets the plain canvas back until the next touch.
+    if (!o.on || !o.ready || o.uiHold || o.locked || o.mouse) return 'none';
+    return o.uiMode && o.uiMode !== 'none' ? 'menu' : 'game';
+  }
+  // A look drag in px to whole-px commands; the remainder carries to the next frame.
+  function tcLookFlush(acc){
+    var x = Math.trunc(acc.x), y = Math.trunc(acc.y);
+    acc.x -= x; acc.y -= y;
+    return x || y ? 'touch:l:' + x + ':' + y : '';
+  }
+  var TC_KEYS = { activate: { key: ' ', code: 'Space', keyCode: 32 }, menu: { key: 'Escape', code: 'Escape', keyCode: 27 } };
+  /*END TOUCHMATH*/
+  function tcKey(type, k){
+    var ev;
+    try { ev = new KeyboardEvent(type, { key: k.key, code: k.code, bubbles: true, cancelable: true }); } catch (x) { return; }
+    // keyCode/which are not settable through the init dict in Chrome; SDL falls back to them.
+    try { Object.defineProperty(ev, 'keyCode', { get: function(){ return k.keyCode; } }); Object.defineProperty(ev, 'which', { get: function(){ return k.keyCode; } }); } catch (x) {}
+    window.dispatchEvent(ev);
+  }
+  var tc = { root: document.getElementById('omw-touch'), mode: 'none', stick: null, look: null, held: {}, acc: { x: 0, y: 0 }, last: '' };
+  function tcStored(){ try { return localStorage.getItem('omw.touch'); } catch (x) { return null; } }
+  function tcSetStored(v){ try { localStorage.setItem('omw.touch', v); } catch (x) {} }
+  function tcCoarse(){ try { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); } catch (x) { return false; } }
+  function tcOn(){ return tcPref(tcStored(), tcCoarse()) === 'on'; }
+  // Let go of everything held (a mode change, the tab hidden, the setting turned off).
+  function tcReleaseAll(){
+    if (tc.stick){ tc.stick = null; var kn = document.getElementById('omw-tc-knob'); if (kn) kn.className = 'knob'; }
+    if (tc.last && tc.last !== 'touch:m:0:0:0'){ cmd('touch:m:0:0:0'); }
+    tc.last = ''; tc.look = null; tc.acc.x = tc.acc.y = 0;
+    Object.keys(tc.held).forEach(function(op){ tcUp(op); });
+  }
+  function tcDown(op){
+    if (op === 'activate'){ tcKey('keydown', TC_KEYS.activate); }
+    else if (op === 'use'){ cmd('touch:use:1'); }
+  }
+  function tcUp(op){
+    var b = tc.root && tc.root.querySelector('[data-tc="' + op + '"]');
+    delete tc.held[op];
+    if (b) b.classList.remove('down');
+    if (op === 'activate') tcKey('keyup', TC_KEYS.activate);
+    else if (op === 'use') cmd('touch:use:0');
+  }
+  function tcTap(op, b){
+    if (op === 'menu' || op === 'back'){ tcKey('keydown', TC_KEYS.menu); tcKey('keyup', TC_KEYS.menu); }
+    else if (op === 'chat'){ if (typeof openChat === 'function') openChat(); }
+    else if (op === 'sneak'){ cmd('touch:sneak'); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); }
+    else cmd('touch:' + op); // jump, weapon, spell, inv, journal
+  }
+  (function(){
+    var root = tc.root;
+    if (!root) return;
+    window.addEventListener('pointerdown', function(e){ tc.lastType = e.pointerType; }, true);
+    var mv = document.getElementById('omw-tc-move'), lk = document.getElementById('omw-tc-look'), kn = document.getElementById('omw-tc-knob');
+    function own(z, e){ e.preventDefault(); try { z.setPointerCapture(e.pointerId); } catch (x) {} }
+    // Left: the stick appears where the thumb lands.
+    mv.addEventListener('pointerdown', function(e){
+      if (tc.stick || tc.mode !== 'game') return;
+      own(mv, e);
+      tc.stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      kn.style.left = e.clientX + 'px'; kn.style.top = e.clientY + 'px'; kn.className = 'knob on';
+    });
+    mv.addEventListener('pointermove', function(e){
+      if (!tc.stick || e.pointerId !== tc.stick.id) return;
+      var dx = e.clientX - tc.stick.x, dy = e.clientY - tc.stick.y, st = tcStick(dx, dy, 60), c = tcStickCmd(st);
+      var m = Math.min(1, Math.sqrt(dx * dx + dy * dy) / 60), a = Math.atan2(dy, dx);
+      kn.firstChild.style.transform = 'translate(' + (Math.cos(a) * m * 36) + 'px,' + (Math.sin(a) * m * 36) + 'px)';
+      kn.className = 'knob on' + (st.run ? ' run' : '');
+      if (c !== tc.last){ tc.last = c; cmd(c); }
+    });
+    function stickUp(e){ if (!tc.stick || e.pointerId !== tc.stick.id) return; tc.stick = null; kn.className = 'knob'; kn.firstChild.style.transform = ''; tc.last = 'touch:m:0:0:0'; cmd(tc.last); }
+    mv.addEventListener('pointerup', stickUp); mv.addEventListener('pointercancel', stickUp);
+    // Right: drag to look (one finger; a second is ignored).
+    lk.addEventListener('pointerdown', function(e){
+      if (tc.look || tc.mode !== 'game') return;
+      own(lk, e);
+      tc.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    lk.addEventListener('pointermove', function(e){
+      if (!tc.look || e.pointerId !== tc.look.id) return;
+      tc.acc.x += e.clientX - tc.look.x; tc.acc.y += e.clientY - tc.look.y;
+      tc.look.x = e.clientX; tc.look.y = e.clientY;
+    });
+    function lookUp(e){ if (tc.look && e.pointerId === tc.look.id) tc.look = null; }
+    lk.addEventListener('pointerup', lookUp); lk.addEventListener('pointercancel', lookUp);
+    // Buttons: Activate and Attack are holds (the key held; revive holds Activate), the rest taps.
+    Array.prototype.forEach.call(root.querySelectorAll('button[data-tc]'), function(b){
+      var op = b.getAttribute('data-tc'), hold = op === 'activate' || op === 'use';
+      b.addEventListener('pointerdown', function(e){
+        if (document.pointerLockElement || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        e.preventDefault();
+        if (!hold){ tcTap(op, b); return; }
+        if (tc.held[op] !== undefined) return; // a second finger on the same button
+        tc.held[op] = e.pointerId; b.classList.add('down');
+        try { b.setPointerCapture(e.pointerId); } catch (x) {}
+        tcDown(op);
+      });
+      if (hold){
+        var up = function(e){ if (tc.held[op] === e.pointerId) tcUp(op); };
+        b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+      }
+      b.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+      b.addEventListener('click', function(e){ e.preventDefault(); });
+    });
+    root.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+    document.addEventListener('visibilitychange', function(){ if (document.hidden) tcReleaseAll(); });
+    window.addEventListener('blur', tcReleaseAll);
+    // The offer (once, on a coarse pointer with nothing chosen).
+    var offer = document.getElementById('omw-touch-offer');
+    function answer(v){ tcSetStored(v); offer.classList.remove('on'); }
+    document.getElementById('omw-tc-yes').onclick = function(){ answer('on'); };
+    document.getElementById('omw-tc-no').onclick = function(){ answer('off'); };
+    // Look at frame rate; the stick re-sent 4/s while held (touch.lua lets an unrefreshed one go).
+    function frame(){
+      if (tc.mode === 'game'){ var l = tcLookFlush(tc.acc); if (l) cmd(l); }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    setInterval(function(){
+      var m = mpState() || {};
+      var mode = tcMode({ on: tcOn(), ready: ready, uiMode: m.uiMode, uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, mouse: tc.lastType === 'mouse' });
+      if (mode !== tc.mode){ if (tc.mode === 'game') tcReleaseAll(); tc.mode = mode; root.setAttribute('data-mode', mode); }
+      offer.classList.toggle('on', !!ready && tcPref(tcStored(), tcCoarse()) === 'offer' && !window.__omwUiHold);
+      if (tc.stick && tc.last) cmd(tc.last);
+    }, 250);
+  })();
+  // The settings row (Social > Settings).
+  function tcSettingsRow(sec){
+    var row = el('div', 'setrow'), b = el('button', 'btn', tcOn() ? 'Turn off' : 'Turn on');
+    b.setAttribute('data-t', 'touch-toggle');
+    b.setAttribute('aria-pressed', tcOn() ? 'true' : 'false');
+    b.onclick = function(){
+      tcSetStored(tcOn() ? 'off' : 'on');
+      b.textContent = tcOn() ? 'Turn off' : 'Turn on';
+      b.setAttribute('aria-pressed', tcOn() ? 'true' : 'false');
+    };
+    row.appendChild(el('div', 'setlbl', 'Touch controls'));
+    row.appendChild(b);
+    sec.appendChild(row);
+    sec.appendChild(el('div', 'note', 'On-screen stick and buttons for a phone or tablet. Use and Menu press your Activate and Escape keys, so keep those bound to Space and Escape.'));
+  }
+  // ==== OT3-296 TOUCH JS: END ====
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal
   // (the engine's A_Social action also fires on O). The Lua one lands a frame later, so

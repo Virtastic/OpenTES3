@@ -57,7 +57,7 @@ const AMBIENT = new Set([
   'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame',
   'cancelAnimationFrame', 'queueMicrotask', 'requestIdleCallback', 'alert', 'confirm', 'prompt',
   'atob', 'btoa', 'structuredClone', 'getComputedStyle', 'matchMedia', 'open', 'close', 'postMessage',
-  'addEventListener', 'removeEventListener', 'dispatchEvent', 'Event', 'CustomEvent', 'ErrorEvent',
+  'addEventListener', 'removeEventListener', 'dispatchEvent', 'Event', 'CustomEvent', 'KeyboardEvent', 'ErrorEvent',
   'Element', 'HTMLElement', 'HTMLCanvasElement', 'HTMLInputElement', 'HTMLImageElement',
   'Node', 'NodeList', 'DOMParser', 'XMLSerializer', 'MutationObserver',
   'RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'MediaStream', 'AudioContext',

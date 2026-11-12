@@ -7269,7 +7269,7 @@ do
   check('the stand-up sets fatigue to fatigueFraction x base, then clears the overlay',
     pl:find('f.current = math.max(0, math.floor(f.base * tonumber(data.fatigueFraction)))', 1, true) ~= nil
     and pl:find('downedState.onResurrect(data)', 1, true) ~= nil)
-  check('the page commands are allowed in a release build', pl:find('downed = true, revive = true } -- OT3-294', 1, true) ~= nil
+  check('the page commands are allowed in a release build', pl:find('downed = true, revive = true, -- OT3-294', 1, true) ~= nil
     and pl:find("if cmd == 'downed:giveup' then downedState.giveUp(); return end", 1, true) ~= nil
     and pl:find("if cmd == 'downed:help' then downedState.callHelp(); return end", 1, true) ~= nil)
   check('the PlayerDeath resend is untouched', io.open(MP .. 'identity.lua'):read('*a'):find("if dead and wasDead and now - (deathSentAt or 0) >= 5 then", 1, true) ~= nil)
@@ -8789,6 +8789,78 @@ do
   end
   check('global.lua onUpdate runs every sub-tick through tickStep (xpcall + traceback, rate-limited log)',
     g:find('local ok, err = xpcall(fn, debug.traceback)', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
+end
+
+print('OT3-296 touch controls -- touch.lua (the page bridge into self.controls)')
+do
+  local TM = dofile('./openmw/files/data/scripts/mp/touch.lua')
+  local now, fired = 100, {}
+  local T = TM.new({ now = function() return now end, activateTrigger = function(k) fired[#fired + 1] = k end })
+  local function ctx(o) o = o or {}; return { allowed = o.allowed ~= false, stance = o.stance or 'none', ATTACK_ANY = 1, ATTACK_NONE = 0 } end
+  local c = { movement = 0, sideMovement = 0, run = false, sneak = false, use = 0, yawChange = 0, pitchChange = 0 }
+  check('stick: m:<fwd>:<side>:<run> parsed', T.command('m:0.5:-0.25:1') == true)
+  T.tick(ctx(), c)
+  check('...written to the controls the keys write', c.movement == 0.5 and c.sideMovement == -0.25 and c.run == true)
+  check('stick values are clamped to the key range', T.command('m:7:-9:0') and T.fwd == 1 and T.side == -1)
+  c.movement, c.sideMovement = 0.3, 0 -- what playercontrols wrote from the keys this frame
+  check('a centred stick leaves the keys alone', T.command('m:0:0:0') and (function() T.tick(ctx(), c); return c.movement == 0.3 end)())
+  T.command('m:1:0:0'); now = now + TM.STICK_TTL + 0.1; c.movement = 0
+  T.tick(ctx(), c)
+  check('a stick that stops being refreshed lets go', c.movement == 0 and T.fwd == 0)
+  check('junk is refused', not T.command('m:nan:0:0') and not T.command('m:1:0') and not T.command('l:x:1') and not T.command('bogus') and not T.command('use:2') and not T.command(nil))
+  check('inf is refused', not T.command('m:inf:0:0'))
+  T.command('l:100:-20'); T.command('l:20:0')
+  T.tick(ctx(), c)
+  check('look: drags accumulate into one rotation change', math.abs(c.yawChange - 120 * TM.LOOK_RAD_PER_PX) < 1e-9 and math.abs(c.pitchChange + 20 * TM.LOOK_RAD_PER_PX) < 1e-9)
+  T.tick(ctx(), c)
+  check('...and are zeroed the next frame (the engine keeps a stale delta)', c.yawChange == 0 and c.pitchChange == 0)
+  T.command('l:99999:0'); T.tick(ctx(), c)
+  check('a huge drag is one bounded step', c.yawChange == TM.LOOK_MAX_STEP)
+  T.tick(ctx(), c)
+  c.yawChange = 0.2; T.tick(ctx(), c)
+  check('no drag: another writer\'s rotation (faceTick, move360) is left alone', c.yawChange == 0.2)
+  fired = {}
+  for _, op in ipairs({ 'jump', 'weapon', 'spell', 'inv', 'journal' }) do T.command(op) end
+  check('triggers wait for the tick', #fired == 0)
+  T.tick(ctx(), c)
+  check('...then run the builtin handlers the keys run', table.concat(fired, ',') == 'Jump,ToggleWeapon,ToggleSpell,Inventory,Journal', table.concat(fired, ','))
+  T.command('use:1'); c.use = 0
+  T.tick(ctx({ stance = 'weapon' }), c)
+  check('use held with a weapon out: swing', c.use == 1)
+  T.tick(ctx({ stance = 'weapon' }), c)
+  check('...held is held', c.use == 1)
+  T.command('use:0'); T.tick(ctx({ stance = 'weapon' }), c)
+  check('...release: no attack', c.use == 0)
+  T.command('use:1'); T.tick(ctx({ stance = 'spell' }), c)
+  local first = c.use
+  T.tick(ctx({ stance = 'spell' }), c)
+  check('use with a spell ready: one frame per press (playercontrols\' rule)', first == 1 and c.use == 0)
+  T.command('use:1'); T.tick(ctx({ stance = 'spell' }), c)
+  check('...holding is not a second press', c.use == 0)
+  T.command('use:0')
+  T.command('use:1'); T.tick(ctx({ stance = 'weapon' }), c)
+  T.tick(ctx({ stance = 'weapon', allowed = false }), c)
+  check('a menu opening mid-swing lets go (playercontrols leaves use set in menus)', c.use == 0 and T.useHeld == false)
+  T.command('m:1:0:0'); T.command('l:50:0'); T.command('jump'); fired = {}; c.movement, c.yawChange = 0, 0
+  T.tick(ctx({ allowed = false }), c)
+  check('not allowed (menu, controls off, downed): nothing written, nothing fired', c.movement == 0 and c.yawChange == 0 and #fired == 0)
+  T.tick(ctx(), c)
+  check('...and a trigger pressed in the menu does not fire after it', #fired == 0)
+  T.command('sneak'); c.sneak = false; T.tick(ctx(), c)
+  check('sneak is a toggle', c.sneak == true)
+  T.command('sneak'); T.tick(ctx(), c)
+  check('...toggled off writes false once', c.sneak == false)
+  c.sneak = true; T.tick(ctx(), c)
+  check('...then leaves the keys\' sneak alone', c.sneak == true)
+  T.command('m:1:1:1'); T.command('sneak'); T.command('use:1')
+  check('off releases everything', T.command('off') and T.fwd == 0 and T.side == 0 and not T.useHeld and not T.sneak)
+  -- the release allow-list and the dispatcher route touch:, and the tick sits before the send
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua: touch is a page command', pl:find('touch = true }', 1, true) ~= nil)
+  check('player.lua: touch:<arg> goes to touch.lua', pl:find("cmd:match('^touch:(.*)$')", 1, true) ~= nil)
+  local iT, iM = pl:find('touchTick() -- OT3-296', 1, true), pl:find('            movementTick()', 1, true)
+  check('player.lua: the touch tick runs before movementTick sends the input', iT and iM and iT < iM)
+  check('player.lua: no touch while downed or in a menu', pl:find('and not downedState.isDowned()', 1, true) ~= nil and pl:find('mode == nil and not core.isWorldPaused()', 1, true) ~= nil)
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

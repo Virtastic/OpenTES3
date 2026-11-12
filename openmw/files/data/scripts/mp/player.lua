@@ -814,6 +814,26 @@ local function downedCamera(dead)
         pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
     end
 end
+-- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
+-- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
+-- movementTick, so the input sent to the server carries it like a key press.
+local touchState = require('scripts.mp.touch').new({
+    now = function() return core.getRealTime() end,
+    activateTrigger = function(key) input.activateTrigger(key) end,
+})
+local function touchTick()
+    local okM, mode = pcall(function() return I.UI.getMode() end)
+    local okC, ctl = pcall(types.Player.getControlSwitch, self, types.Player.CONTROL_SWITCH.Controls)
+    local allowed = okM and mode == nil and not core.isWorldPaused() and okC and ctl == true
+        and not downedState.isDowned()
+    local okS, st = pcall(types.Actor.getStance, self)
+    local S = types.Actor.STANCE
+    touchState.tick({
+        allowed = allowed,
+        stance = okS and (st == S.Weapon and 'weapon' or st == S.Spell and 'spell') or 'none',
+        ATTACK_ANY = self.ATTACK_TYPE.Any, ATTACK_NONE = self.ATTACK_TYPE.NoAttack,
+    }, self.controls)
+end
 local function downedTick()
     local joined = mp.status().state == 'Joined'
     -- A new session forgets the old one's downs; the server re-sends what is true on join.
@@ -882,12 +902,15 @@ local TEST_HOOKS = (function()
 end)()
 local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
-    downed = true, revive = true } -- OT3-294
+    downed = true, revive = true, -- OT3-294
+    touch = true } -- OT3-296: on-screen controls; only what the keys do (touch.lua)
 
 local function dispatch(cmd)
     if type(cmd) ~= 'string' then return end
     if not TEST_HOOKS and not PAGE_COMMANDS[cmd:match('^[^:]*')] then return end
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
+    local touchArg = cmd:match('^touch:(.*)$') -- OT3-296
+    if touchArg then touchState.command(touchArg); return end
     if cmd == 'downed:giveup' then downedState.giveUp(); return end
     if cmd == 'downed:help' then downedState.callHelp(); return end
     -- OT3-294: Settings > Revive: hold (default) or toggle, persisted by the page.
@@ -1698,6 +1721,7 @@ local script = {
             walkTick()
             testEquipTick()
             barterMirrorTick()
+            touchTick() -- OT3-296: after the commands, before the input is sent
             movementTick()
             downedTick() -- OT3-294
         end,

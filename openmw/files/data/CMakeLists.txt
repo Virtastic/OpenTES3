@@ -133,6 +133,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/combat.lua
     scripts/mp/companion.lua
     scripts/mp/downed.lua
+    scripts/mp/touch.lua
     scripts/mp/global.lua
     scripts/mp/identity.lua
     scripts/mp/interp.lua
