@@ -132,6 +132,28 @@ namespace MWMP
         return !busyAvatars().empty() && busyAvatars().find(ref) != busyAvatars().end();
     }
 
+    namespace
+    {
+        std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& unharmedAvatars()
+        {
+            static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void setAvatarUnharmed(ESM::RefNum ref, bool on)
+    {
+        if (on && avatars().find(ref) != avatars().end())
+            unharmedAvatars().insert(ref);
+        else
+            unharmedAvatars().erase(ref);
+    }
+
+    bool isAvatarUnharmed(ESM::RefNum ref)
+    {
+        return !unharmedAvatars().empty() && unharmedAvatars().find(ref) != unharmedAvatars().end();
+    }
+
     void setAvatar(ESM::RefNum ref, bool on)
     {
         if (on)
@@ -140,6 +162,7 @@ namespace MWMP
         {
             avatars().erase(ref);
             busyAvatars().erase(ref);
+            unharmedAvatars().erase(ref);
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")
                          << " (now " << avatars().size() << ")";
@@ -250,6 +273,7 @@ namespace MWMP
     void clearAvatars()
     {
         avatars().clear();
+        unharmedAvatars().clear();
         crimeOffenders().clear();
         crimeMarks().clear();
     }

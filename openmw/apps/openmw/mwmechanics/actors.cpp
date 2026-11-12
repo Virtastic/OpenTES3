@@ -1269,6 +1269,9 @@ namespace MWMechanics
                     const ESM::RefNum ref = body.getCellRef().getRefNum();
                     if (!MWMP::isAvatar(ref) || body.getClass().getCreatureStats(body).isDead())
                         continue;
+                    // OT3-294: just revived (protection window): no arrest, no attack until it ends.
+                    if (MWMP::isAvatarUnharmed(ref))
+                        continue;
                     // OT3-208: a guard in another phase does not see this player.
                     if (!MWMP::phasesMeet(ptr.getCellRef().getRefNum(), ref))
                         continue;

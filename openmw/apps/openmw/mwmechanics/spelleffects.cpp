@@ -447,7 +447,9 @@ namespace MWMechanics
             bool& affectedHealth, bool& recalculateMagicka)
         {
             const auto world = MWBase::Environment::get().getWorld();
-            const bool godmode = target == getPlayer() && world->getGodModeState();
+            // OT3-294: a downed or revive-protected avatar on the sim peer takes no harm either.
+            const bool godmode = (target == getPlayer() && world->getGodModeState())
+                || MWMP::isAvatarUnharmed(target.getCellRef().getRefNum());
             if (effect.mEffectId == ESM::MagicEffect::CureCommonDisease)
                 purgePermanent(target, &Spells::purgeCommonDisease, ESM::Spell::ST_Disease);
             else if (effect.mEffectId == ESM::MagicEffect::CureBlightDisease)

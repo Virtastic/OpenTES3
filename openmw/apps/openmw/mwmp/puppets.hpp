@@ -78,6 +78,13 @@ namespace MWMP
     void setAvatarBusy(ESM::RefNum ref, bool busy);
     bool isAvatarBusy(ESM::RefNum ref);
 
+    /** OT3-294: the avatar is downed or inside a revive's protection window. Harmful magic does
+     *  not touch it (spelleffects.cpp treats it as the player's god mode does), so one spell
+     *  cannot take a just-revived player from 25% to 0 in a frame. Hits are vetoed in Lua
+     *  (avatar.lua). Set from `mp.setAvatarUnharmed`; cleared with the avatar (setAvatar false). */
+    void setAvatarUnharmed(ESM::RefNum ref, bool on);
+    bool isAvatarUnharmed(ESM::RefNum ref);
+
     /** Under the WoW model ([limits] clientAuthority) the peer PLACES each avatar on its owner's
      * poses instead of walking it, and the owner's own engine measures every real fall and claims
      * it (hp.fall). Set from `mp.setAvatarsPlaced` (global.lua sendAvatarPolicy). While set, an
