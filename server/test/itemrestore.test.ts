@@ -3,7 +3,7 @@
 // OT3-322 (M1): a condition/charge rise needs a repair/recharge cause in the same report (observed).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { observeItemRestore } from '../src/core/playerstate';
+import { observeItemRestore, noteRepairService } from '../src/core/playerstate';
 import { metrics } from '../src/metrics';
 import type { Player } from '../src/core/players';
 
@@ -31,9 +31,54 @@ test('honest repairs and recharges are explained: a hammer wears, a soul gem is 
   // Soul gem recharge: a filled gem left the inventory.
   assert.deepEqual(observeItemRestore(p, stored, { ...stored, ring_x: [{ charge: 300 }] },
     new Map([['misc_soulgem_grand', 1]]), [], 2_000), []);
-  // Smith / enchanter service: gold fell.
+  // Smith's repair service: gold fell with the repair window opened (ServiceOpen).
+  noteRepairService(p, 2_500);
   assert.deepEqual(observeItemRestore(p, stored, { ...stored, iron_sword: [{ condition: 300 }] },
     new Map([['gold_001', 500]]), inv({ gold_001: 300 }), 3_000), []);
   // Natural recharge over a minute.
   assert.deepEqual(observeItemRestore(p, stored, { ...stored, ring_x: [{ charge: 40 }] }, new Map(), [], 63_000), []);
+});
+
+test('gold paid without the repair window explains no condition rise, and no charge rise at all', () => {
+  const p = P();
+  const stored = { iron_sword: [{ condition: 100 }], ring_x: [{ charge: 10 }] };
+  observeItemRestore(p, stored, stored, new Map(), [], 0);
+  assert.deepEqual(observeItemRestore(p, stored, { iron_sword: [{ condition: 300 }], ring_x: [{ charge: 10 }] },
+    new Map([['gold_001', 500]]), inv({ gold_001: 300 }), 1_000), ['condition:iron_sword'], 'gold fell, no repair window');
+  noteRepairService(p, 1_500);
+  assert.deepEqual(observeItemRestore(p, stored, { iron_sword: [{ condition: 100 }], ring_x: [{ charge: 300 }] },
+    new Map([['gold_001', 500]]), inv({ gold_001: 300 }), 2_000), ['charge:ring_x'], 'a smith does not recharge');
+});
+
+// ---------------------------------------------------------------- true maxima
+test('condition and charge above the record maximum are clamped to it (always); unknown records keep the sanity bound', async () => {
+  const { parseItemStatesL } = await import('../src/core/playerstate');
+  const before = metrics.itemRestoreUnexplained.get({ kind: 'condition_over_max' }) ?? 0;
+  const L = (o: Record<string, Record<string, number>[]>) => new Map(Object.entries(o).map(([k, list]) =>
+    [k, new Map(list.map((e, i) => [i + 1, new Map(Object.entries(e))]))])) as never;
+  const maxOf = (id: string) => (id === 'iron dagger' ? { h: 400 } : id === 'ring_x' ? { ch: 50 } : undefined);
+  const got = parseItemStatesL(L({ 'iron dagger': [{ condition: 9999 }, { condition: 120 }], ring_x: [{ charge: 49 }, { charge: 51 }], mod_blade: [{ condition: 9999 }] }), maxOf);
+  assert.deepEqual(got['iron dagger'], [{ condition: 400 }, { condition: 120 }]);
+  assert.deepEqual(got.ring_x, [{ charge: 49 }, { charge: 50 }]);
+  assert.deepEqual(got.mod_blade, [{ condition: 9999 }], 'no maximum known: sanity bound only');
+  assert.equal(metrics.itemRestoreUnexplained.get({ kind: 'condition_over_max' }), before + 1);
+});
+
+test('ServiceOpen is accepted and classifies only: nothing is granted', async (t) => {
+  const { startServer } = await import('../src/server');
+  const { TestClient, tmpDataDir } = await import('./helpers');
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: { limits: { maxConnsPerIp: 16 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Smith');
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  a.inbox.events.length = 0;
+  for (let i = 0; i < 12; i++) a.sendEvent('ServiceOpen', { mode: 'MerchantRepair', rid: 'smith_npc' });
+  a.sendEvent('ServiceOpen', { mode: 7 });
+  await new Promise((r) => setTimeout(r, 300));
+  const refused = a.inbox.events.filter((e) => e.name === 'StateRefused').map((e) => (e.value as { kind?: string }).kind);
+  assert.deepEqual(refused, ['ServiceOpen'], 'only the malformed one');
+  assert.ok(!a.inbox.events.some((e) => ['ItemGrant', 'SelfItemStates', 'SelfInventory'].includes(e.name)), 'nothing granted');
 });

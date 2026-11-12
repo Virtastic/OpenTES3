@@ -96,6 +96,9 @@ export interface StateCtx {
   isKnownSpell?(id: string): boolean;
   // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
   spellType?(id: string): number | undefined;
+  // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
+  // content table (ContentTable.itemMax). Absent/undefined = the sanity bound only.
+  itemMax?(id: string): { h?: number; ch?: number } | undefined;
   // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
   respawnOwed?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
@@ -979,7 +982,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (body.get('isrc') === 1) player.itemSourceReports = true; // OT3-314: before observe, which may read it
   countInventory(player, before, out); // OT3-189
   itemSources.observe(player, before, out); // OT3-278: observe only, reads both maps
-  const states = parseItemStatesL(tbl(body.get('itemStates')));
+  const states = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax);
   // OT3-278: the newest SelfItemStates counter this client had applied when it took this
   // snapshot. Absent from an older client: its claims are taken as before.
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out); // OT3-322 M1
@@ -1221,6 +1224,32 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
 // (its stack size, #234) and a stateless stack is a bare {n} -- kept, so the positions of the
 // stateful ones stay aligned with the inventory walk. `own` (#233) survives the parse.
 const MAX_ITEM_STATE = 65_535;
+function clampState(v: number, max: number | undefined, kind: string): number {
+  const cap = max !== undefined && max > 0 ? Math.min(max, MAX_ITEM_STATE) : MAX_ITEM_STATE;
+  if (v > cap + 0.5) metrics.itemRestoreUnexplained.inc({ kind });
+  return Math.min(v, cap);
+}
+// OT3-322 (M1): the player opened an NPC's repair window (ServiceOpen mode=MerchantRepair): with
+// gold falling, the cause of a condition rise. Capped like the cure-cause reports.
+const SERVICE_MS = 120_000;
+const SERVICE_REPORT_CAP = 6;
+const SERVICE_REPORT_WINDOW_MS = 10_000;
+const repairServiceSeen = new WeakMap<Player, { at: number; reports: number; windowAt: number }>();
+function handleServiceOpen(_ctx: StateCtx, player: Player, body: LTable): boolean {
+  const mode = body.get('mode');
+  if (typeof mode !== 'string' || mode.length > 32) return false;
+  if (mode !== 'MerchantRepair') return true; // only the repair service explains anything (today)
+  const now = Date.now();
+  const r = repairServiceSeen.get(player) ?? { at: 0, reports: 0, windowAt: now };
+  if (now - r.windowAt > SERVICE_REPORT_WINDOW_MS) { r.windowAt = now; r.reports = 0; }
+  if (++r.reports > SERVICE_REPORT_CAP) { metrics.cureRefused.inc({ kind: 'cause_capped' }); repairServiceSeen.set(player, r); return true; }
+  r.at = now;
+  repairServiceSeen.set(player, r);
+  return true;
+}
+export function noteRepairService(player: Player, at = Date.now()): void {
+  repairServiceSeen.set(player, { at, reports: 0, windowAt: at });
+}
 
 // OT3-322 (M1): A REPAIR OR RECHARGE NEEDS A CAUSE IN THE SAME REPORT -- OBSERVED, never refused.
 // Condition and charge are the client's to RAISE (repair hammers, soul-gem recharge, a smith or
@@ -1241,7 +1270,9 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   if (!stored) return [];
   const after = new Map(out.map((i) => [i.id, i.n]));
   const fell = (id: string) => (after.get(id) ?? 0) < (before.get(id) ?? 0);
-  const service = fell(GOLD);
+  // A smith's repair: gold fell with the repair window open recently (ServiceOpen). There is no
+  // recharge service in the game: charge rises need a soul gem or time.
+  const service = fell(GOLD) && now - (repairServiceSeen.get(player)?.at ?? -Infinity) <= SERVICE_MS;
   let repair = false, recharge = false;
   for (const id of before.keys()) if (/soul ?gem/i.test(id) && fell(id)) recharge = true;
   for (const [recId, had] of Object.entries(stored)) {
@@ -1269,7 +1300,7 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
       const h = had[i];
       if (!h) return;
       if (!m.own && m.condition !== undefined && h.condition !== undefined && m.condition > h.condition + 0.5 && !repair && !service) unexplained.push(`condition:${recId}`);
-      if (m.charge !== undefined && h.charge !== undefined && m.charge - h.charge > elapsedS * NATURAL_RECHARGE_PER_S + 0.5 && !recharge && !service) unexplained.push(`charge:${recId}`);
+      if (m.charge !== undefined && h.charge !== undefined && m.charge - h.charge > elapsedS * NATURAL_RECHARGE_PER_S + 0.5 && !recharge) unexplained.push(`charge:${recId}`);
     });
   }
   for (const u of unexplained) metrics.itemRestoreUnexplained.inc({ kind: u.slice(0, u.indexOf(':')) });
@@ -1283,7 +1314,7 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   return unexplained;
 }
 
-function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[]> {
+export function parseItemStatesL(raw: LTable | undefined, maxOf?: StateCtx['itemMax']): Record<string, ItemStateDoc[]> {
   const states: Record<string, ItemStateDoc[]> = {};
   if (!raw) return states;
   for (const [k, v] of raw) {
@@ -1300,10 +1331,12 @@ function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[
       const soul = recordId(t.get('soul'));
       const one: ItemStateDoc = {};
       if (n !== undefined && Number.isInteger(n) && n >= 1 && n <= (id === GOLD ? MAX_GOLD : MAX_COUNT)) one.n = n;
-      // OT3-322 (M1): the server has item ids only (no record maxima), so the bound is sanity:
-      // no vanilla or mod item comes near it. Clamped, not refused (a bad state costs fidelity).
-      if (cond !== undefined && cond >= 0) one.condition = Math.min(cond, MAX_ITEM_STATE);
-      if (charge !== undefined && charge >= 0) one.charge = Math.min(charge, MAX_ITEM_STATE);
+      // OT3-322 (M1): clamped to the record's true maximum when the content table has it (a value
+      // above it is never honest: ALWAYS enforced, counted as *_over_max), else to a sanity bound
+      // no vanilla or mod item comes near. Clamped, not refused (a bad state costs fidelity).
+      const max = maxOf?.(id);
+      if (cond !== undefined && cond >= 0) one.condition = clampState(cond, max?.h, 'condition_over_max');
+      if (charge !== undefined && charge >= 0) one.charge = clampState(charge, max?.ch, 'charge_over_max');
       if (soul) one.soul = soul;
       const kind = t.get('t');
       if (t.get('own') === true && typeof kind === 'string' && OWN_WEAR_TYPES.has(kind)) one.own = true;
@@ -1411,7 +1444,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     const p = ctx.roster.get(id);
     if (!p || p.system === true || !p.inWorld || !avatarOwner(ctx, sender, p)) continue;
     if (p.lastInputAt === undefined || now - p.lastInputAt > drivingWindowMs(ctx)) continue; // not driving
-    const states = parseItemStatesL(tbl(e.get('itemStates')));
+    const states = parseItemStatesL(tbl(e.get('itemStates')), ctx.itemMax);
     if (Object.keys(states).length > MAX_INVENTORY) continue;
     p.peerItemStatesAt = now;
     // OT3-323: what the avatar held, as the peer counted it (before the layout check drops any).
@@ -1763,6 +1796,7 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerInventory: handleInventory,
   PlayerItemAcquired: handleItemAcquired,
   ItemGain: handleItemGain, // OT3-314
+  ServiceOpen: handleServiceOpen, // OT3-322 (M1)
 };
 
 export function handleStateEvent(ctx: StateCtx, player: Player, name: string, value: LValue | undefined): boolean {

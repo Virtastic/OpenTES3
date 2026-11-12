@@ -877,6 +877,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKnownItem: (id) => contentTable.isKnownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
+    itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     respawnOwed: (p) => downed?.respawnOwed(p) === true, // OT3-322 (M2): no heal off 0 before an owed respawn
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
     // Chargen named the character: put that name on the slot, replacing the placeholder the

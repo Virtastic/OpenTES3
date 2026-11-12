@@ -3185,6 +3185,12 @@ local eventHandlers = {
     -- container machinery lives there and a local script cannot read another actor's inventory.
     mpBarterOpen = function(data)
         if data and data.merchant then objects.onBarterOpen(data.merchant, data.mode) end
+        -- OT3-322 (M1): an NPC's repair window opened: with gold falling, the server's cause for a
+        -- condition rise (playerstate.ts observeItemRestore). Classifies only.
+        if data and data.merchant and data.mode == 'MerchantRepair' then
+            local ok, rid = pcall(function() return data.merchant.recordId end)
+            mp.sendEvent('ServiceOpen', { mode = 'MerchantRepair', rid = ok and rid or nil })
+        end
     end,
     mpBarterClose = function() objects.onBarterClose() end,
     -- OT3-314: the player's window, so a pack gain can say where it came from (ItemGain).

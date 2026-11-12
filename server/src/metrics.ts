@@ -441,7 +441,8 @@ export const metrics = {
   // with no server-seen cause. kind: attr_combat | attr_budget | attr_nocause | spell_nocause |
   // spell_protected (refused), *_observed (cureCheck=observe: applied anyway, counted).
   // OT3-322 (M1): an item's condition or charge rose with no repair/recharge cause in the same
-  // report (core/playerstate.ts observeItemRestore). kind: condition | charge. Observe only.
+  // report (core/playerstate.ts observeItemRestore). kind: condition | charge (observe only);
+  // condition_over_max | charge_over_max: a declared value above the record maximum, clamped.
   itemRestoreUnexplained: reg(
     new Counter('omwmp_item_restore_unexplained_total', 'Client-declared item condition/charge rises with no cause in the same report.', ['kind'])),
   cureRefused: reg(
