@@ -81,6 +81,15 @@ local lastWeatherSent = nil -- fingerprint of the last WorldWeather we broadcast
 local lastWeatherAt = 0
 local weatherApplied = nil -- last inbound {region, current} we applied
 local modRegionApplied = 0 -- OT3-83: relayed ModRegion bodies applied (scenario evidence)
+-- OT3-278: a quest script's ModRegion / ChangeWeather is this CHARACTER's sky, kept over the
+-- shared one. personalMode = the server said so (a WeatherOverrides arrived); until then the
+-- OT3-83 world-wide rule holds. Keys are lowercased region names.
+local personalMode = false
+local personalChances = {} -- region -> chances (ModRegion: the region rolls on this engine alone)
+local personalWeather = {} -- region -> { current, shared } (ChangeWeather until the shared sky moves on)
+local lastShared = {} -- region -> the shared target last heard (WorldWeather)
+local lastSaidTarget = {} -- region -> the target we last said as holder (the peer reverts to it)
+local weatherOverrideCount = 0
 
 local netToLocal = {} -- recordNetId -> local record id
 local localToNet = {} -- local record id -> recordNetId
@@ -325,10 +334,18 @@ end
 
 local lastWeatherSaidAt = nil
 local WEATHER_RESAY = 60 -- seconds
+local function isOverridden(region)
+    local low = region and string.lower(region)
+    return low ~= nil and (personalChances[low] ~= nil or personalWeather[low] ~= nil)
+end
+
 local function tickWeather(now)
     if now - lastWeatherAt < WEATHER_POLL then return end
     lastWeatherAt = now
     if not ownRegion or not isHolderOf(ownRegion) then return end
+    -- OT3-278: our sky here is our character's own; saying it would make it everyone's. The
+    -- server hands a silent holder's region to another occupant (#53).
+    if isOverridden(ownRegion) then return end
     -- THE CELL IS REQUIRED. core.weather.getCurrent/getNext/getTransition exist only as
     -- (cell) overloads (mwlua/weatherbindings.cpp overloadForActiveCell); called bare they threw
     -- inside this pcall, so no holder -- player or peer -- ever sent the weather, every region's
@@ -355,6 +372,7 @@ local function tickWeather(now)
     if fp == lastWeatherSent and now - (lastWeatherSaidAt or 0) < WEATHER_RESAY then return end
     lastWeatherSent = fp
     lastWeatherSaidAt = now
+    lastSaidTarget[string.lower(body.region)] = body.next or body.current
     mp.sendEvent('WorldWeather', body)
     print('[mp] weather said: ' .. fp) -- s175: which half of a missed sky stalled
 end
@@ -629,6 +647,17 @@ handlers.MP_WorldWeather = function(data)
     -- the holder's whole transition (s175: 90 s on a slow client and still not there). Start the
     -- same transition here the moment it begins.
     local target = (type(data.next) == 'number' and data.next ~= data.current) and data.next or data.current
+    -- OT3-278: a region our character's quest changed keeps our sky. A ModRegion makes the region
+    -- ours for good; a ChangeWeather holds until the shared sky moves on from what it was.
+    local low = string.lower(data.region)
+    lastShared[low] = target
+    if personalChances[low] then return end
+    local pw = personalWeather[low]
+    if pw then
+        if pw.shared == nil then pw.shared = target end
+        if target == pw.shared then return end
+        personalWeather[low] = nil
+    end
     local rec = weatherRecordAt(target)
     if not rec then
         print('[mp] weather index ' .. tostring(data.current) .. ' unknown here')
@@ -662,6 +691,48 @@ handlers.MP_WorldModRegion = function(data)
     local ok, err = pcall(mp.modRegion, data.region, data.chances)
     if not ok then print('[mp] modRegion(' .. data.region .. ') failed: ' .. tostring(err)) end
     modRegionApplied = modRegionApplied + 1
+end
+
+-- OT3-278: S->C WeatherOverrides {modRegions, weather}: the full set of sky overrides of the
+-- world we see (our character's, or the party anchor's while following). Applied over the
+-- shared sky. A region dropped from the set goes back to the shared sky; ModRegion chances
+-- cannot be read back, so a dropped one keeps its chances on this engine until the next
+-- region roll (the shared WorldWeather still wins over it from here on).
+handlers.MP_WeatherOverrides = function(data)
+    personalMode = true
+    if mp.isSystem and mp.isSystem() == true then return end -- the peer keeps the shared sky only
+    local mods = type(data.modRegions) == 'table' and data.modRegions or {}
+    local weather = type(data.weather) == 'table' and data.weather or {}
+    local nextChances, nextWeather = {}, {}
+    for region, chances in pairs(mods) do
+        if type(region) == 'string' and type(chances) == 'table' then
+            local low = string.lower(region)
+            nextChances[low] = chances
+            if mp.modRegion then
+                local ok, err = pcall(mp.modRegion, region, chances)
+                if not ok then print('[mp] personal modRegion(' .. region .. ') failed: ' .. tostring(err)) end
+            end
+        end
+    end
+    for region, current in pairs(weather) do
+        if type(region) == 'string' and type(current) == 'number' then
+            local low = string.lower(region)
+            local prev = personalWeather[low]
+            nextWeather[low] = (prev and prev.current == current) and prev or { current = current, shared = lastShared[low] }
+            local rec = weatherRecordAt(current)
+            if rec then pcall(function() core.weather.changeWeather(region, rec) end) end
+        end
+    end
+    for low in pairs(personalWeather) do
+        if not nextWeather[low] and not nextChances[low] and lastShared[low] ~= nil then
+            local rec = weatherRecordAt(lastShared[low])
+            if rec and ownRegion and string.lower(ownRegion) == low then
+                pcall(function() core.weather.changeWeather(ownRegion, rec) end)
+            end
+        end
+    end
+    personalChances, personalWeather = nextChances, nextWeather
+    weatherOverrideCount = weatherOverrideCount + 1
 end
 
 handlers.MP_RecordCreateAck = function(data)
@@ -811,6 +882,12 @@ local function mirror()
     mp.set('isWeatherHolder', tostring(isHolderOf(ownRegion)))
     mp.set('weatherApplied', weatherApplied and json.encode(weatherApplied) or '')
     mp.set('modRegionApplied', tostring(modRegionApplied))
+    local po = {}
+    for k in pairs(personalChances) do po[#po + 1] = 'm:' .. k end
+    for k, w in pairs(personalWeather) do po[#po + 1] = 'w:' .. k .. '=' .. tostring(w.current) end
+    table.sort(po)
+    mp.set('weatherOverrides', table.concat(po, ','))
+    mp.set('weatherOverridesApplied', tostring(weatherOverrideCount))
     local recs = {}
     local described = {}
     for netId, localId in pairs(netToLocal) do
@@ -869,6 +946,11 @@ function worldmp.reset()
     regionHolder = {}
     lastWeatherSent = nil
     weatherApplied = nil
+    personalMode = false
+    personalChances = {}
+    personalWeather = {}
+    lastShared = {}
+    lastSaidTarget = {}
     netToLocal = {}
     localToNet = {}
     pendingRecords = {}
@@ -1058,6 +1140,20 @@ end
 function worldmp.noteChangeWeather(n)
     if type(n.region) ~= 'string' or type(n.weather) ~= 'number' then return end
     local region = canonRegion(n.region)
+    if personalMode then
+        -- OT3-278: our character's sky. The peer's copy of a client quest script is nobody's: as
+        -- the holder it goes back to the shared weather it last said; the server counts the note.
+        local low = string.lower(region)
+        if mp.isSystem and mp.isSystem() == true then
+            local back = lastSaidTarget[low] or lastShared[low]
+            local rec = back and weatherRecordAt(back)
+            if rec then pcall(function() core.weather.changeWeather(region, rec) end) end
+        else
+            personalWeather[low] = { current = n.weather, shared = lastShared[low] }
+        end
+        mp.sendEvent('WorldWeatherScript', { region = region, current = n.weather })
+        return
+    end
     if isHolderOf(region) then
         lastWeatherSent = nil -- say it now, not at the next resay
         return
@@ -1069,6 +1165,13 @@ end
 -- saves the chances and replays them to everyone, now and at every join.
 function worldmp.noteModRegion(n)
     if type(n.region) ~= 'string' or type(n.chances) ~= 'table' then return end
+    -- OT3-278: in personal mode the region now rolls on this engine alone (the server keeps it
+    -- on the character). On the peer the engine has already applied it: the chances cannot be
+    -- read back here, so the peer's own roll of that region follows them until a restart (the
+    -- server never shares it); only the report is made, for the count.
+    if personalMode and not (mp.isSystem and mp.isSystem() == true) then
+        personalChances[string.lower(n.region)] = n.chances
+    end
     mp.sendEvent('WorldModRegion', { region = canonRegion(n.region), chances = n.chances })
 end
 

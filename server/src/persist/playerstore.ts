@@ -155,6 +155,12 @@ export interface PlayerDoc {
   timeOffsetHours?: number;
   // Economy fix 9 (binding.ts): open notable-item loot windows (record id -> until, party).
   lootWindows?: Record<string, { until: number; party: string[] }>;
+  /** OT3-278: this character's own sky. A quest script's ModRegion (endgame blight, Mournhold
+   *  ash) is `modRegions` (region -> chances, kept); its ChangeWeather is `weather` (region ->
+   *  weather index, with the wall time it was set: it lapses after WEATHER_OVERRIDE_MS, as a
+   *  vanilla ChangeWeather lasts until the region's next roll). Applied only on this
+   *  character's engine (and its party followers'); the shared sky never hears it. */
+  weatherOverrides?: { modRegions?: Record<string, number[]>; weather?: Record<string, { current: number; at: number }> };
   // Phase 4: character-shadowed mwscript globals — quest progress variables that must NOT
   // travel between players (see quests.ts WORLD_GLOBALS). Restored on join/world-hop.
   globals?: Record<string, number>;

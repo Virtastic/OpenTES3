@@ -21,6 +21,8 @@ import { Authority } from './authority';
 import type { Player, Roster } from './players';
 import type { WeatherState } from '../persist/cellstore';
 import { log } from '../log';
+import { metrics } from '../metrics';
+import type { PlayerDoc } from '../persist/playerstore';
 
 const MAX_REGION = 64;
 const MAX_WEATHER_ID = 255;
@@ -45,7 +47,21 @@ interface WeatherCtx {
   modRegions?: Record<string, number[]>; // OT3-83: ModRegion chances, same doc
   save(): void;
   now?: () => number; // tests drive the clock
+  // OT3-278: [sharing] weatherOverrides. 'character' (the server default): a quest script's
+  // ModRegion / ChangeWeather is the running character's own sky (its doc, its engine, its party
+  // followers'), the shared sky is the region holders' roll plus staff force(). 'shared' (absent
+  // = the old OT3-83 rule): saved world-wide, relayed and replayed to everyone.
+  mode?: () => 'character' | 'shared';
+  docs?: { getCached(charId: string): PlayerDoc | undefined; update(charId: string, fn: (doc: PlayerDoc) => void): void };
+  // OT3-273: whose world this player sees (the party anchor's character while following).
+  viewCharOf?: (p: Player) => string | undefined;
 }
+
+// OT3-278: a character's own sky overrides. Bounded per character (the shared MAX_REGIONS bound
+// is world-wide; this one only costs that character's doc).
+export const MAX_PERSONAL_REGIONS = 32;
+// A personal ChangeWeather lasts about as long as a vanilla one before the region rolls again.
+export const WEATHER_OVERRIDE_MS = 60 * 60_000;
 
 function region(v: LValue | undefined): string | undefined {
   return typeof v === 'string' && v.length > 0 && v.length <= MAX_REGION ? v : undefined;
@@ -273,6 +289,13 @@ export class WeatherRegions {
       log('warn', 'weather.script_dropped', { from: player.name, why: 'invalid shape' });
       return;
     }
+    if (this.personal()) {
+      this.personalOverride(player, 'weather', name, (o) => {
+        (o.weather ??= {})[name] = { current, at: this.now() };
+        return true;
+      });
+      return;
+    }
     this.enqueue(() => {
       const holder = this.authority.holderOf(name);
       if (holder === player.id) return;
@@ -291,14 +314,24 @@ export class WeatherRegions {
     });
   }
 
-  // OT3-83: C->S WorldModRegion {region, chances} -- endgame blight. Any engine's script may run
-  // it (a dialogue result on the speaker's client, a global script on the peer), and it is a
-  // world fact, not a holder's sim: saved, relayed to everyone else, replayed at every join.
+  // OT3-83: C->S WorldModRegion {region, chances} -- endgame blight, Mournhold ash. Since OT3-278
+  // (mode 'character') it is the running character's fact: kept on their doc, sent to their
+  // party followers, replayed to them at join; the sim peer's copy of the quest script is
+  // dropped and counted. Mode 'shared': a world fact, saved, relayed and replayed to everyone.
   handleModRegion(player: Player, body: LTable): void {
     const name = region(body.get('region'));
     const list = chances(body.get('chances'));
     if (!name || !list) {
       log('warn', 'weather.modregion_dropped', { from: player.name, why: 'invalid shape' });
+      return;
+    }
+    if (this.personal()) {
+      this.personalOverride(player, 'modregion', name, (o) => {
+        const prev = o.modRegions?.[name];
+        if (prev && prev.length === list.length && prev.every((c, i) => c === list[i])) return false;
+        (o.modRegions ??= {})[name] = list;
+        return true;
+      });
       return;
     }
     const store = (this.ctx.modRegions ??= {});
@@ -311,6 +344,70 @@ export class WeatherRegions {
     for (const p of this.ctx.roster.inWorld()) {
       if (p.id !== player.id) p.peer.sendEvent('WorldModRegion', { region: name, chances: list });
     }
+  }
+
+  private personal(): boolean {
+    return this.ctx.mode?.() === 'character';
+  }
+
+  // OT3-278: file one script weather change on the character. Any region and weather is accepted
+  // (bounded): it reaches only this character's engine and those viewing its world.
+  private personalOverride(player: Player, kind: 'modregion' | 'weather', name: string,
+    write: (o: NonNullable<PlayerDoc['weatherOverrides']>) => boolean): void {
+    if (player.system === true || player.bot === true || !player.charId) {
+      // The peer runs client-class quest scripts too (scriptClasses off) against its dummy: its
+      // copy is nobody's sky. The holder's own sim is the shared weather.
+      metrics.weatherOverride.inc({ kind, result: 'peer_dropped' });
+      log('debug', 'weather.script_peer_dropped', { kind, region: name });
+      return;
+    }
+    const docs = this.ctx.docs;
+    if (!docs) return;
+    const cur = this.ownOverrides(player.charId);
+    const held = new Set([...Object.keys(cur.modRegions ?? {}), ...Object.keys(cur.weather ?? {})]);
+    if (!held.has(name) && held.size >= MAX_PERSONAL_REGIONS) {
+      metrics.weatherOverride.inc({ kind, result: 'capped' });
+      log('warn', 'weather.override_capped', { from: player.name, region: name });
+      return;
+    }
+    let changed = false;
+    docs.update(player.charId, (doc) => {
+      const o = (doc.weatherOverrides ??= {});
+      changed = write(o);
+    });
+    if (!changed) return;
+    metrics.weatherOverride.inc({ kind, result: 'stored' });
+    log('info', 'weather.override', { from: player.name, kind, region: name });
+    // The writer's engine already applied it (the opcode ran there). Followers see its world.
+    for (const p of this.ctx.roster.inWorld()) {
+      if (p.id !== player.id && p.system !== true && this.ctx.viewCharOf?.(p) === player.charId) this.sendOverridesTo(p);
+    }
+  }
+
+  private ownOverrides(charId: string): { modRegions?: Record<string, number[]>; weather?: Record<string, { current: number; at: number }> } {
+    const o = this.ctx.docs?.getCached(charId)?.weatherOverrides ?? {};
+    const now = this.now();
+    const weather: Record<string, { current: number; at: number }> = {};
+    for (const [k, w] of Object.entries(o.weather ?? {})) if (now - w.at < WEATHER_OVERRIDE_MS) weather[k] = w;
+    return { ...(o.modRegions ? { modRegions: o.modRegions } : {}), weather };
+  }
+
+  /** OT3-278: S->C WeatherOverrides {modRegions, weather}: the FULL set of sky overrides of the
+   *  world this player sees (its own character's, or the party anchor's while following). The
+   *  client applies them over the shared sky and drops any it held that the set lacks. */
+  sendOverridesTo(player: Player): void {
+    if (!this.personal()) return;
+    if (player.system === true || !player.charId) {
+      // The peer holds no character's sky; the empty set tells it the rule (it reverts its own
+      // copy of a client script's ChangeWeather instead of saying it as the shared weather).
+      player.peer.sendEvent('WeatherOverrides', { modRegions: {}, weather: {} });
+      return;
+    }
+    const charId = this.ctx.viewCharOf?.(player) ?? player.charId;
+    const o = this.ownOverrides(charId);
+    const weather: Record<string, number> = {};
+    for (const [k, w] of Object.entries(o.weather ?? {})) weather[k] = w.current;
+    player.peer.sendEvent('WeatherOverrides', { modRegions: { ...(o.modRegions ?? {}) }, weather } as unknown as JsLike);
   }
 
   modRegionOf(regionName: string): number[] | undefined {
@@ -338,8 +435,14 @@ export class WeatherRegions {
   // holder's next transition (which can be many minutes out). ModRegion chances first: they
   // decide what the region rolls next, so a joiner who inherits a region rolls the blight.
   sendSyncTo(player: Player): void {
-    for (const [name, list] of Object.entries(this.ctx.modRegions ?? {})) {
-      player.peer.sendEvent('WorldModRegion', { region: name, chances: list });
+    if (this.personal()) {
+      // OT3-278: a world-wide ModRegion saved before the rule was one character's quest; it is
+      // no longer replayed to everyone (kept on disk for mode 'shared').
+      this.sendOverridesTo(player);
+    } else {
+      for (const [name, list] of Object.entries(this.ctx.modRegions ?? {})) {
+        player.peer.sendEvent('WorldModRegion', { region: name, chances: list });
+      }
     }
     for (const [name, state] of Object.entries(this.ctx.weather)) {
       player.peer.sendEvent('WorldWeather', { region: name, ...stateBody(state) });

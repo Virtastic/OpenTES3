@@ -6021,6 +6021,64 @@ do
   local hm = w:match('handlers%.MP_WorldModRegion = function%(data%)(.-)\nend') or ''
   check('MP_WorldModRegion applies through mp.modRegion', hm:find('pcall(mp.modRegion, data.region, data.chances)', 1, true) ~= nil)
 end
+-- OT3-278: a quest script's weather is the character's own sky, kept over the shared one.
+print('world.lua -- personal sky overrides (ModRegion / ChangeWeather) over the shared weather (OT3-278)')
+do
+  local function load(system)
+    package.loaded['scripts.mp.world'] = nil
+    local env = stubs.install({ system = system })
+    local core = package.loaded['openmw.core']
+    local changed = {}
+    local recs = { { recordId = 'clear' }, { recordId = 'cloudy' }, { recordId = 'foggy' }, { recordId = 'overcast' },
+      { recordId = 'rain' }, { recordId = 'thunder' }, { recordId = 'ash' }, { recordId = 'blight' } }
+    core.weather = { records = recs, changeWeather = function(region, rec) changed[#changed + 1] = region .. '=' .. rec.recordId end }
+    local mp = package.loaded['openmw.mp']
+    local mods = {}
+    mp.modRegion = function(region, chances) mods[#mods + 1] = region end
+    local ok, w = pcall(require, 'scripts.mp.world')
+    return ok, w, env, changed, mods
+  end
+  local ok, w, env, changed, mods = load(false)
+  check('world.lua loads (OT3-278)', ok, tostring(w))
+  if ok then
+    local function sent(name)
+      local out = {}
+      for _, c in ipairs(env.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    -- Before the server says the rule: the OT3-83 path (forward to the holder).
+    w.noteChangeWeather({ region = 'Mournhold Region', weather = 6 })
+    check('without the rule a script ChangeWeather is forwarded as before', #sent('WorldWeatherScript') == 1)
+    w.handlers.MP_WeatherOverrides({ modRegions = { ['Red Mountain Region'] = { 100, 0 } }, weather = {} })
+    check('the character\'s ModRegion is applied at join', mods[1] == 'Red Mountain Region')
+    local n0 = #changed
+    w.handlers.MP_WorldWeather({ region = 'Red Mountain Region', current = 7 })
+    check('the shared blight roll does not overwrite our cleared Red Mountain', #changed == n0)
+    -- A ChangeWeather holds until the shared sky moves on.
+    w.handlers.MP_WorldWeather({ region = 'Mournhold Region', current = 0 })
+    w.noteChangeWeather({ region = 'Mournhold Region', weather = 6 })
+    check('the change is reported for the character', #sent('WorldWeatherScript') == 2)
+    local n1 = #changed
+    w.handlers.MP_WorldWeather({ region = 'Mournhold Region', current = 0 })
+    check('the same shared sky does not undo our weather', #changed == n1)
+    w.handlers.MP_WorldWeather({ region = 'Mournhold Region', current = 1 })
+    check('a new shared roll ends a ChangeWeather override', changed[#changed] == 'Mournhold Region=cloudy')
+    w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = { ['Mournhold Region'] = 6 } })
+    check('an override set from the server is applied', changed[#changed] == 'Mournhold Region=ash')
+  end
+  -- The peer: its copy of a client script's ChangeWeather goes back to the shared weather.
+  local okp, wp, envp, changedp = load(true)
+  if okp then
+    wp.handlers.MP_WeatherOverrides({ modRegions = {}, weather = {} })
+    wp.handlers.MP_WorldWeather({ region = 'Red Mountain Region', current = 7 })
+    wp.noteChangeWeather({ region = 'Red Mountain Region', weather = 0 })
+    check('the peer reverts a script ChangeWeather to the shared sky', changedp[#changedp] == 'Red Mountain Region=blight')
+    local reported = 0
+    for _, c in ipairs(envp.calls.events) do if c.name == 'WorldWeatherScript' then reported = reported + 1 end end
+    check('the peer still reports it (the server counts and drops it)', reported == 1)
+  end
+  package.loaded['scripts.mp.world'] = nil
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

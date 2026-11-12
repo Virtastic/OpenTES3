@@ -125,3 +125,103 @@ test('ModRegion chances survive a server restart', async () => {
   assert.deepEqual(named(b, 'WorldModRegion'), [{ region: 'red mountain region', chances: BLIGHT }]);
   await cs.close();
 });
+
+// OT3-278: [sharing] weatherOverrides = "character". A quest's weather is the character's sky.
+function personalHarness() {
+  const players = new Map<number, Player>();
+  const docs = new Map<string, Record<string, unknown>>();
+  const views = new Map<number, string>();
+  let t = 1_000_000;
+  const roster = { get: (id: number) => players.get(id), inWorld: () => [...players.values()] } as unknown as Roster;
+  const store = { weather: {} as Record<string, never>, modRegions: {} as Record<string, number[]> };
+  const weather = new WeatherRegions({
+    roster, weather: store.weather, modRegions: store.modRegions, save: () => {}, now: () => t,
+    mode: () => 'character',
+    docs: {
+      getCached: (c: string) => docs.get(c) as never,
+      update: (c: string, fn: (d: never) => void) => { const d = docs.get(c) ?? {}; docs.set(c, d); fn(d as never); },
+    },
+    viewCharOf: (p) => views.get(p.id),
+  });
+  const add = (id: number, extra: Record<string, unknown> = {}) => {
+    const p = fakePlayer(id);
+    Object.assign(p, { charId: `c${id}` }, extra);
+    players.set(id, p);
+    return p;
+  };
+  return { weather, add, store, docs, views, tick: (ms: number) => { t += ms; } };
+}
+
+test('OT3-278: a ModRegion is the writer\'s own sky: on its doc, relayed to nobody, replayed only to it', () => {
+  const h = personalHarness();
+  const [a, b] = [h.add(1), h.add(2)];
+  h.weather.handleModRegion(a, body([['region', 'red mountain region'], ['chances', luaArray(BLIGHT)]]));
+  assert.deepEqual(h.store.modRegions, {}, 'the shared sky never hears it');
+  assert.deepEqual((h.docs.get('c1') as { weatherOverrides: unknown }).weatherOverrides, { modRegions: { 'red mountain region': BLIGHT } });
+  assert.deepEqual(named(b, 'WorldModRegion'), []);
+  assert.deepEqual(named(b, 'WeatherOverrides'), []);
+  // Join: A gets its own set back, B (still at Seyda Neen) gets none of A's.
+  h.weather.sendSyncTo(a);
+  h.weather.sendSyncTo(b);
+  assert.deepEqual(named(a, 'WeatherOverrides'), [{ modRegions: { 'red mountain region': BLIGHT }, weather: {} }]);
+  assert.deepEqual(named(b, 'WeatherOverrides'), [{ modRegions: {}, weather: {} }]);
+  assert.deepEqual(named(b, 'WorldModRegion'), []);
+});
+
+test('OT3-278: a world-wide ModRegion saved before the rule is not replayed to everyone', () => {
+  const h = personalHarness();
+  h.store.modRegions['red mountain region'] = BLIGHT;
+  const b = h.add(2);
+  h.weather.sendSyncTo(b);
+  assert.deepEqual(named(b, 'WorldModRegion'), []);
+});
+
+test('OT3-278: a script ChangeWeather is stored on the character, never forwarded to the holder, and lapses', async () => {
+  const h = personalHarness();
+  const [a, b] = [h.add(1), h.add(2)];
+  h.weather.changeRegion(a, body([['region', 'mournhold region']]));
+  h.weather.changeRegion(b, body([['region', 'mournhold region']]));
+  await h.weather.drain();
+  h.weather.handleScriptWeather(b, body([['region', 'mournhold region'], ['current', 7]]));
+  await h.weather.drain();
+  assert.deepEqual(named(a, 'WorldWeatherScript'), [], 'the holder (shared sky) never hears it');
+  assert.equal(h.weather.currentWeather('mournhold region'), undefined);
+  h.weather.sendOverridesTo(b);
+  assert.deepEqual(named(b, 'WeatherOverrides').at(-1), { modRegions: {}, weather: { 'mournhold region': 7 } });
+  h.tick(61 * 60_000);
+  h.weather.sendOverridesTo(b);
+  assert.deepEqual(named(b, 'WeatherOverrides').at(-1), { modRegions: {}, weather: {} });
+});
+
+test('OT3-278: the sim peer\'s copy of a client quest script changes no sky and is told the rule', async () => {
+  const h = personalHarness();
+  const peer = h.add(9, { system: true, charId: '' });
+  const b = h.add(2);
+  h.weather.handleModRegion(peer, body([['region', 'red mountain region'], ['chances', luaArray(BLIGHT)]]));
+  h.weather.handleScriptWeather(peer, body([['region', 'red mountain region'], ['current', 0]]));
+  await h.weather.drain();
+  assert.deepEqual(h.store.modRegions, {});
+  assert.equal(h.weather.currentWeather('red mountain region'), undefined);
+  assert.deepEqual(named(b, 'WorldModRegion'), []);
+  assert.deepEqual(named(b, 'WorldWeather'), []);
+  h.weather.sendSyncTo(peer);
+  assert.deepEqual(named(peer, 'WeatherOverrides'), [{ modRegions: {}, weather: {} }]);
+});
+
+test('OT3-278: a party follower sees the anchor\'s overrides, and is updated when the anchor\'s change', () => {
+  const h = personalHarness();
+  const [a, f, o] = [h.add(1), h.add(2), h.add(3)];
+  h.views.set(f.id, 'c1'); // f follows a
+  h.weather.handleModRegion(a, body([['region', 'red mountain region'], ['chances', luaArray(BLIGHT)]]));
+  assert.deepEqual(named(f, 'WeatherOverrides'), [{ modRegions: { 'red mountain region': BLIGHT }, weather: {} }]);
+  assert.deepEqual(named(o, 'WeatherOverrides'), []);
+  assert.deepEqual(named(a, 'WeatherOverrides'), [], 'the writer already applied it');
+});
+
+test('OT3-278: a character holds at most MAX_PERSONAL_REGIONS overrides', () => {
+  const h = personalHarness();
+  const a = h.add(1);
+  for (let i = 0; i < 40; i++) h.weather.handleModRegion(a, body([['region', `r${i}`], ['chances', luaArray([1])]]));
+  const o = (h.docs.get('c1') as { weatherOverrides: { modRegions: Record<string, unknown> } }).weatherOverrides;
+  assert.equal(Object.keys(o.modRegions).length, 32);
+});

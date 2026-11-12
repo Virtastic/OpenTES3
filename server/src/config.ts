@@ -170,6 +170,9 @@ export interface Config {
     /** OT3-319: a human who hit an actor, or whom it targeted, this long before its death shares
      *  the kill for killEffectCheck (default 30). */
     killAssistSeconds: number;
+    /** OT3-278: a quest script's ModRegion/ChangeWeather is the character's own sky
+     *  ('character', default) or the shared world's ('shared', the OT3-83 rule). */
+    weatherOverrides: 'character' | 'shared';
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -825,6 +828,7 @@ function validate(t: Tree): Config {
       killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
+      weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
       talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),

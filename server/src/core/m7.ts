@@ -172,6 +172,10 @@ interface M7Ctx {
   maySkipTime?(player: Player): { may: boolean; why: string };
   /** OT3-108: rest/wait move a personal clock offset instead of asking for the world's. */
   restsPersonal?(): boolean;
+  /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
+  weatherMode?(): 'character' | 'shared';
+  /** OT3-273: whose world a player sees (the party anchor's character while following). */
+  viewCharOf?(p: Player): string | undefined;
 }
 
 export class WorldM7 {
@@ -198,6 +202,9 @@ export class WorldM7 {
       weather: m7.weather,
       modRegions: (m7.modRegions ??= {}),
       save: () => ctx.cells.saveShared(),
+      mode: () => ctx.weatherMode?.() ?? 'shared',
+      ...(ctx.players ? { docs: ctx.players } : {}),
+      viewCharOf: (p) => ctx.viewCharOf?.(p),
     });
   }
 

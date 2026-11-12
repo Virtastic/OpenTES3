@@ -238,6 +238,12 @@ peerStoryIsolation = true
 # the peer runs the quest scripts that read those globals, and NPCs it simulates would act on a
 # fresh game's values. It also drops a peer journal entry that names no character.
 peerWorldSeedOnly = false
+# OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
+# the Mournhold weather machine). "character" (default): the running character's own, kept on
+# their doc, applied on their engine and their party followers' over the shared weather; the
+# sim peer's copy of the script changes nothing. "shared": the OT3-83 rule, one player's quest
+# sets the region's weather for everyone, saved and replayed at every join.
+weatherOverrides = "character"
 # OT3-319: a sim-peer journal entry that names no causer and that no recent death reaches. With
 # scriptClasses off every client runs the same local scripts in its active cells (the peer runs
 # only those within some player's range) and its own character's global scripts (a global the

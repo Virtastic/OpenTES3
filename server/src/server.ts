@@ -472,6 +472,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return { may: true, why: '' };
     },
     restsPersonal: () => config.rules.timeSkip !== 'off', // OT3-108
+    weatherMode: () => config.sharing.weatherOverrides, // OT3-278
+    viewCharOf: (p) => (p.cellKey ? partyPhaseRef?.partyWorldOf(p, p.cellKey) : undefined), // OT3-278
     // Phase 3.7: a reset hands the restored cell truth straight to whoever is standing
     // there, so it never needs the TES3MP kick-everyone workaround.
     world,
@@ -2054,6 +2056,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       roster.interest.rephase(cellKey);
     }
     if (p.cellKey) peerOfRegion(regionMap.regionOf(p.cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
+    m7.weather.sendOverridesTo(p); // OT3-278: the sky overrides of the world they now see
     log('info', 'phase.party_shift', { id: p.id, name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own', anchorName: hint?.anchorName ?? null });
   };
   refreshParty = (): void => {

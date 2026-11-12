@@ -406,6 +406,12 @@ export const metrics = {
   // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it).
   peerStoryDropped: reg(
     new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
+  // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky
+  // ([sharing] weatherOverrides = "character"). kind: modregion | weather; result: stored (a
+  // character's override) | peer_dropped (the sim peer's copy of a client script: never the
+  // shared sky) | capped (the character holds MAX_PERSONAL_REGIONS already).
+  weatherOverride: reg(
+    new Counter('omwmp_weather_override_total', 'Script weather changes kept per character instead of shared.', ['kind', 'result'])),
   // OT3-319: NPC locals with script classes off ([sharing] memberVarIsolation). result:
   // peer_attributed (a peer write after one character's touch went to that character only) |
   // own_not_overwritten (an unattributed peer value not pushed over a character's own) |
