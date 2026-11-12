@@ -52,6 +52,7 @@
 import { log } from '../log';
 import { metrics } from '../metrics';
 import type { Player } from './players';
+import { refusals } from './refusals';
 
 export type CureCheckMode = 'observe' | 'enforce';
 export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest';
@@ -327,7 +328,10 @@ export const cureCheck = {
   /** H2: a spell no bare declaration may remove. Always refused. */
   protectedSpell(p: Player, id: string): void { this.refuse(p, 'spell_protected', { spell: id }); },
 
-  refuse(p: Player, kind: string, detail: Record<string, unknown>): void { this.count(p, kind, detail); },
+  refuse(p: Player, kind: string, detail: Record<string, unknown>): void {
+    this.count(p, kind, detail);
+    refusals.refuse(p, `cure_${kind}`, 'no_cause_seen', { client: false, detail }); // OT3-278: the client is corrected by SelfAttrDamage/SelfSpells
+  },
   count(p: Player, kind: string, detail: Record<string, unknown>): void {
     metrics.cureRefused.inc({ kind });
     const s = stateOf(p);

@@ -1129,8 +1129,13 @@ const IMPLAUSIBLE_DISTINCT = 250;
 // Morrowind levels one at a time (#369: exactly one -- a jump of two is a declaration).
 const LEVEL_JUMP_LIMIT = 2;
 
+// Kinds where the client already marked the claim as sent and stays diverged unless told.
+const TELL_CLIENT = new Set(['active_spell_flood', 'active_spell_unknown', 'base_step']);
 function noteGain(ctx: StateCtx, player: Player, kind: string, detail: Record<string, unknown>): void {
   metrics.implausibleGains.inc({ kind });
+  // OT3-278 (false-positives F13): every check lands on the one refusal surface (counter, the
+  // account's last-20 list on the roster / `/flags`, and a Refused to the client where it diverges).
+  refusals.refuse(player, kind, 'implausible', { client: TELL_CLIENT.has(kind), detail });
   ctx.noteAnomaly?.(player.accountKey, kind);
   log('warn', 'state.implausible_gain', { kind, player: player.name, account: player.accountKey, ...detail });
 }
@@ -2298,6 +2303,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
     // inventory the next one was judged against the same stale doc. The client forgets the
     // kind and says it again on its next tick.
     player.peer.sendEvent('StateRefused', { kind: name });
+    refusals.refuse(player, `state_${name}`, 'invalid_body', { client: false }); // OT3-278: counted + listed
   }
   // PROGRESSION HAS TO REACH THE PEER, or the peer fights with a character who never improved.
   //

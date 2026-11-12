@@ -1427,6 +1427,7 @@ export class Connection implements Peer {
       Math.abs(pose.x) > MAX_ABS_COORD || Math.abs(pose.y) > MAX_ABS_COORD || Math.abs(pose.z) > MAX_ABS_COORD
     ) {
       log('warn', 'conn.move_out_of_bounds', { ip: this.ip, player: player.name, x: pose.x, y: pose.y, z: pose.z });
+      refusals.refuse(player, 'move_bounds', 'out_of_world', { client: false }); // OT3-278
       return;
     }
     // Phase 3.6 plausibility envelope. The client authors its own position (the engine
@@ -1612,6 +1613,7 @@ export class Connection implements Peer {
       if (this.cellsSeen.size >= MAX_CELLS_PER_SESSION) {
         if (!this.cellFloodLogged) {
           this.cellFloodLogged = true;
+          refusals.refuse(player, 'cell_flood', 'too_many_cells_this_session', { detail: { cells: this.cellsSeen.size } }); // OT3-278
           log('warn', 'conn.cell_flood', {
             ip: this.ip, player: player.name, cells: this.cellsSeen.size,
             note: 'refusing new cells for this session; reconnecting clears it',

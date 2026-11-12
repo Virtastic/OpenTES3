@@ -77,6 +77,11 @@ test('#359 an active effect needs a source the player has, and adds are budgeted
   c.sendEvent('PlayerActiveSpells', { add: [{ key: '1', id: 'npc_only_spell', effects: [0] }], remove: [] });
   await fence(c, peer);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'an unknown source reached the avatar');
+  // OT3-278 (false-positives F13): not silent: the client is told, and staff see it on the roster.
+  assert.ok(c.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'active_spell_unknown'), 'the client was not told');
+  const ov = await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as
+    { players: { account: string; refusals: { check: string }[] }[] };
+  assert.ok(ov.players.find((p) => p.account === 'mage')?.refusals.some((r) => r.check === 'active_spell_unknown'), 'not on the staff roster');
   // A custom record minted by this account: its real magnitude prices the add.
   c.sendEvent('RecordCreate', { tempId: 1, kind: 'spell', data: { name: 'big fortify', cost: 500,
     effects: Array.from({ length: 8 }, () => ({ id: 'fortifyhealth', magnitudeMin: 100, magnitudeMax: 100, duration: 60 })) } });
