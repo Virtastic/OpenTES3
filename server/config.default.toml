@@ -186,6 +186,16 @@ questEffectCheck = "observe"
 # Record ids (NPCs, containers, doors) whose effects are always accepted: content a mod adds
 # after the image build, or a false positive you have confirmed.
 questEffectAllow = []
+# OT3-292: with scriptClasses off every client runs a dead NPC's OnDeath, so a bystander's own
+# engine reports the journal stage (story-kills.json) or global (an OnDeath script attached to the
+# actor) that death reaches. Within 15 s of such a death in a cell the reporter sees, the report
+# is the reporter's when the death names no killer, they are the killer, or a party member the
+# party-credit rule credits; anyone else is a bystander. "observe" counts it in
+# omwmp_kill_effect_bystander_total and logs quest.kill_effect_bystander, then applies it;
+# "enforce" does not apply it (the client keeps its local entry until relog); "off" checks nothing.
+# Observe by default: the killer is the finishing blow, so a co-fighter outside the killer's
+# party reads as a bystander.
+killEffectCheck = "observe"
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

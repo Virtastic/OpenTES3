@@ -260,6 +260,16 @@ effect anyway. The reason is that the scan has known false positives (non-journa
 StartScript inner gates, about 193 unresolved targets). `questEffectAllow` lists record ids that
 are always accepted.
 
+With `[sharing] scriptClasses` off, every client runs a dead NPC's local script, so a bystander's
+engine reads `OnDeath` too and reports the stage or global the death reaches (OT3-292). A human's
+journal stage that `story-kills.json` links to an actor, or a global that an OnDeath script
+attached to it writes, reported within 15 s of that actor's death in a cell the reporter sees,
+belongs to the killer, or to a party member that party credit would credit, or to every witness
+when the death names no killer. Anyone else is a bystander. `[sharing] killEffectCheck` defaults
+to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report. The killer is
+whoever landed the last hit, so a co-fighter outside the killer's party counts as a bystander.
+A sim-peer journal entry with no causer at such a stage credits the killer only.
+
 ## The migration tool (`server/tools/migrate-quest-facts.ts`)
 
 This tool is for worlds that ran before facts existed. It is offline only. It moves quest-caused

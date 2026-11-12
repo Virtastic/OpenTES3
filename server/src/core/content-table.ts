@@ -125,6 +125,9 @@ export class ContentTable {
    *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
    *  These are character story state: the peer is never seeded with them (quests.ts). */
   storyGlobals: ReadonlySet<string> | undefined = undefined;
+  /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
+   *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
+  onDeathGlobals = new Map<string, Set<string>>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -143,8 +146,9 @@ export class ContentTable {
   }
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown; analysis?: { onActivate?: unknown; globalsRead?: unknown; globalsWritten?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
+    this.onDeathGlobals = new Map();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -161,6 +165,14 @@ export class ContentTable {
         for (const g of row.analysis.globalsWritten) if (typeof g === 'string') worldWritten.add(g.toLowerCase());
       }
       if (run === 'world' && row?.analysis?.onActivate === true) onActivate.push(id.toLowerCase());
+      if (row?.analysis?.onDeath === true && Array.isArray(row.attachedTo) && Array.isArray(row.analysis.globalsWritten)) {
+        for (const a of row.attachedTo) {
+          if (typeof a !== 'string') continue;
+          const set = this.onDeathGlobals.get(a.toLowerCase()) ?? new Set<string>();
+          for (const g of row.analysis.globalsWritten) if (typeof g === 'string') set.add(g.toLowerCase());
+          if (set.size > 0) this.onDeathGlobals.set(a.toLowerCase(), set);
+        }
+      }
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
@@ -305,6 +317,16 @@ export class ContentTable {
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.filter((k) => typeof k?.quest === 'string' && Number.isFinite(k.index))
         .map((k) => ({ quest: k.quest.toLowerCase(), index: k.index }))]));
+  }
+
+  /** OT3-292: is stage `quest:index` one the game data reaches through `actor`'s death? */
+  isKillStage(actor: string, quest: string, index: number): boolean {
+    const q = quest.toLowerCase();
+    return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => k.quest === q && k.index === index);
+  }
+  /** OT3-292: does an OnDeath script on `actor` write global `name`? */
+  isKillGlobal(actor: string, name: string): boolean {
+    return this.onDeathGlobals.get(actor.toLowerCase())?.has(name.toLowerCase()) === true;
   }
 
   /**

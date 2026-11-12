@@ -389,6 +389,10 @@ export const metrics = {
   // fallback. kind: global | journal.
   peerStoryDropped: reg(
     new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
+  // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander
+  // (core/killeffects.ts; kind: journal | global, mode: observe | enforce).
+  killEffectBystander: reg(
+    new Counter('omwmp_kill_effect_bystander_total', 'Kill-reached quest effects reported by a client that neither made nor shares the kill.', ['kind', 'mode'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(

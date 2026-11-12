@@ -32,6 +32,7 @@ import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
 import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
+import { KillEffects } from './core/killeffects';
 import { Social } from './core/social';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
@@ -610,7 +611,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }
   api.respawned = (player, reason) => hooks.playerRespawn(player, reason);
   // OT3-199: kills and unlocks are facts every plugin hears; the tick drives scheduled ones.
-  world.onKill = (kill) => hooks.actorKilled(kill);
+  // OT3-292: kill-reached quest effects belong to the killer (and the party sharing it).
+  // Closures: quests and social are built below and only called once the world runs.
+  const killEffects: KillEffects = new KillEffects({
+    mode: () => config.sharing.killEffectCheck,
+    isKillStage: (a, q, i) => contentTable.isKillStage(a, q, i),
+    isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
+    sharesKill: (killerId, m): boolean => {
+      const killer = roster.get(killerId);
+      if (!killer || killer.system || m.system) return false;
+      if (!social.partyMembers(killer.accountKey).includes(m.accountKey)) return false;
+      return quests.creditEligible(killer, m);
+    },
+  });
+  world.onKill = (kill) => { killEffects.noteKill(kill); hooks.actorKilled(kill); }; // OT3-292
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {
     if (p.system || p.bot) return undefined;
@@ -888,6 +902,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     storyGlobals: () => (config.sharing.scriptClasses ? contentTable.storyGlobals : undefined), // OT3-284
+    killEffects,
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292

@@ -25,6 +25,7 @@ import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
+import type { KillEffects } from './killeffects';
 import { metrics } from '../metrics';
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
@@ -154,6 +155,8 @@ export interface QuestCtx {
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
+  // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
+  killEffects?: KillEffects;
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -542,11 +545,14 @@ export class Quests {
   // ---------------------------------------------------------------- journal
 
   private journal(player: Player, body: LTable): void {
-    hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
-    itemSources.credit(player, 'quest', undefined, 1, player.cellKey); // OT3-278: player->AddItem is never reported
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');
+    // OT3-292: a bystander's kill-reached stage (its engine ran the dead NPC's OnDeath too) is
+    // not theirs: observed, or refused before any reward hint under enforce.
+    if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) return;
+    hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
+    itemSources.credit(player, 'quest', undefined, 1, player.cellKey); // OT3-278: player->AddItem is never reported
     if (!questId || idx === undefined || (actorRefId !== undefined && !str(actorRefId))) {
       this.drop(player, 'JournalEntry', 'invalid shape');
       return;
@@ -570,8 +576,17 @@ export class Quests {
         log('info', 'quest.peer_journal_unattributed', { questId, index: idx, credited: 0 });
         return;
       }
-      const credited = this.peerCredit(body,
-        (h) => this.ctx.players.getCached(h.charId)?.journal?.[questId] !== undefined);
+      // OT3-292: with no causer, a stage a recent death reaches is the killer's alone (each
+      // human's own engine also ran that OnDeath; party members get it through their own
+      // report or creditParty), and with no killer named, the witnesses' on the quest. Never
+      // every holder of the quest across the map.
+      const kill = body.get('charId') === undefined ? this.ctx.killEffects?.killerOfStage(questId, idx) : undefined;
+      const hasQuest = (h: Player) => this.ctx.players.getCached(h.charId)?.journal?.[questId] !== undefined;
+      const credited = kill?.found === true
+        ? this.peerCredit(body, kill.killerId !== undefined
+          ? (h) => h.id === kill.killerId
+          : (h) => hasQuest(h) && cellsVisible(h.cellKey, kill.cellKey!))
+        : this.peerCredit(body, hasQuest);
       // Max: the one peer runs every character's scripts, so its lower stage is another
       // character's state, not this one's restart.
       for (const h of credited) {
@@ -759,6 +774,13 @@ export class Quests {
         }
         return;
       }
+    }
+    if (!this.isWorldGlobal(lower) && player.system !== true && this.ctx.killEffects && !this.ctx.killEffects.allowGlobal(player, lower)) {
+      // OT3-292 enforce: a bystander's OnDeath write is not theirs. Their engine goes back to
+      // their character's value (the same answer the peer-owned refusal above gives).
+      const mine = this.ctx.players.getCached(player.charId)?.globals?.[name];
+      if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
+      return;
     }
     if (!this.isWorldGlobal(lower)) {
       // STORY GLOBALS ARE THE CHARACTER'S (OT3-51). Morrowind gates most quests on globals,

@@ -148,6 +148,9 @@ export interface Config {
     questEffectCheck: 'off' | 'observe' | 'enforce';
     /** OT3-287: record ids whose effects are always accepted (mods the scan never saw). */
     questEffectAllow: string[];
+    /** OT3-292: a bystander's kill-reached journal stage / OnDeath global (core/killeffects.ts;
+     *  default observe: counted and logged, applied anyway). */
+    killEffectCheck: 'off' | 'observe' | 'enforce';
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -749,6 +752,7 @@ function validate(t: Tree): Config {
       scriptClasses: optBool(t, 'sharing', 'scriptClasses', false),
       questEffectCheck: optEnum(t, 'sharing', 'questEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       questEffectAllow: optStrArray(t, 'sharing', 'questEffectAllow', []),
+      killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
