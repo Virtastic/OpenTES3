@@ -112,6 +112,50 @@ function placedFatigue.jump(sneak)
     placedFatigue.spend(core.getGMST('fFatigueJumpBase') + enc * core.getGMST('fFatigueJumpMult'))
 end
 local avatarObjIds = {}
+-- OT3-294 part 4: DOWNED / PROTECTED, pushed by avatars.lua (mpAvatarDowned). Downed: this body
+-- is a corpse (made one if it is not), takes no input, its bars are not written. Protected (a
+-- revive's protectMs): every hit vetoed, health held, harmful effects dropped, no swing. Both
+-- end on their own clock too, so no lost event leaves a body untouchable for good.
+local dn = { on = false, deadline = 0, protectUntil = 0, floorHp = nil, killSaid = false }
+dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 10, 70
+function dn.protectedNow() return core.getRealTime() < dn.protectUntil end
+-- A down this engine did not cause (the owner's client died where this peer does not hold the
+-- cell; a body rebuilt alive at 10% after a restart or handoff): make it the corpse it is.
+function dn.holdDowned()
+    pcall(function()
+        if types.Actor.isDead(self) then return end
+        local hp = types.Actor.stats.dynamic.health(self)
+        if hp.current > 0 then
+            hp.current = 0
+            if not dn.killSaid then
+                dn.killSaid = true
+                print('[mp] downed: avatar body was alive, laid down (health 0)')
+            end
+        end
+    end)
+end
+-- Inside the window: health never drops below the revive's (a damage-over-time, an area effect
+-- or a projectile already in flight), and a harmful temporary effect is taken off.
+function dn.holdProtected()
+    pcall(function()
+        local hp = types.Actor.stats.dynamic.health(self)
+        -- never raised: the resurrect's full bar can still read here the frame the revive's hp lands
+        if dn.floorHp and hp.current < dn.floorHp then hp.current = dn.floorHp end
+    end)
+    pcall(function()
+        local actives = types.Actor.activeSpells(self)
+        local drop = {}
+        for _, sp in pairs(actives) do
+            if sp.temporary then
+                for _, e in pairs(sp.effects or {}) do
+                    local rec = core.magic.effects.records[e.id]
+                    if rec and rec.harmful then drop[#drop + 1] = sp.activeSpellId; break end
+                end
+            end
+        end
+        for _, aid in ipairs(drop) do pcall(function() actives:remove(aid) end) end
+    end)
+end
 
 local input = nil -- latest {seq, move, side, yaw, pitch, flags}
 local inputAt = 0
@@ -211,6 +255,8 @@ local function registerHitVeto()
     if hitHandlerRegistered or not I.Combat then return end
     hitHandlerRegistered = true
     I.Combat.addOnHitHandler(function(attack)
+        -- OT3-294: downed or inside a revive's protection: nothing lands, from anyone.
+        if dn.on or dn.protectedNow() then return false end
         if pvpEnabled then return end
         local a = attack.attacker
         local ok, aid = pcall(function() return a and a.id end)
@@ -335,13 +381,15 @@ return {
         -- is only re-pushed on a cadence -- until then a reloaded avatar walked by its own
         -- physics (placed false) and let every player's blow through (an empty veto set).
         onSave = function()
-            return { placed = placed, pvpEnabled = pvpEnabled, avatarObjIds = avatarObjIds }
+            return { placed = placed, pvpEnabled = pvpEnabled, avatarObjIds = avatarObjIds,
+                downed = dn.on and dn.deadline or nil } -- OT3-294: real time, so the safety net still ends it
         end,
         onLoad = function(data)
             if type(data) ~= 'table' then return end
             placed = data.placed == true
             pvpEnabled = data.pvpEnabled == true
             if type(data.avatarObjIds) == 'table' then avatarObjIds = data.avatarObjIds end
+            if type(data.downed) == 'number' then dn.on, dn.deadline = true, data.downed end
         end,
         onUpdate = function(dt)
             frameNo = frameNo + 1
@@ -368,6 +416,18 @@ return {
             -- learned the same lesson).
             if not hitHandlerRegistered then registerHitVeto() end
             local now = core.getRealTime()
+            if dn.on then
+                if now >= dn.deadline then
+                    dn.on = false
+                    print('[mp] downed: SAFETY NET fired on the avatar body (no end arrived)')
+                else
+                    dn.holdDowned()
+                    segs, owed, jumpDue = {}, 0, nil
+                    stop()
+                    return
+                end
+            end
+            if dn.protectedNow() then dn.holdProtected() end
             if not input or now - inputAt > INPUT_HOLD_S then
                 -- THE DRAW SURVIVES A SLOW STREAM. Motion coasts to a stop when frames lapse,
                 -- but the use bit used to drop with it -- and a client at a few fps (a big
@@ -379,7 +439,7 @@ return {
                 local keepUse = input and bit(input.flags, 3) and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
                 stop()
-                if keepUse then self.controls.use = 1 end
+                if keepUse and not dn.protectedNow() then self.controls.use = 1 end
                 return
             end
             -- MOVE FOR AS LONG AS THE OWNER DID, WITH WHAT THE OWNER DID THEN. A timed input
@@ -523,6 +583,7 @@ return {
             -- the cell -- so a blow lands exactly once, here.
             local body = mp.upperBody(self.object)
             self.controls.use = strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()) and 1 or 0
+            if dn.protectedNow() then self.controls.use = 0 end -- OT3-294: a protected body deals no blow
             -- WHAT THE BODY WAS DOING WHEN THE PRESS CAME, and a moment later (#159 s157: every
             -- press reached the controls, 1 of 113 swings reached the hit test). On each rising
             -- edge of use, and once ~0.3 s after it: attacking, staggered, stance, fatigue, weapon.
@@ -574,6 +635,8 @@ return {
                     end
                 end
                 local map = { hp = 'health', mp = 'magicka', ft = 'fatigue' }
+                -- OT3-294: a downed body's bars do not move (a heal on a corpse is a corpse with bars).
+                if dn and dn.on then map = {} end -- (dn: nil where a test lifts this handler alone)
                 for k, statName in pairs(map) do
                     local d = stats.dynamic and stats.dynamic[k]
                     if d then
@@ -606,6 +669,37 @@ return {
                 if type(slots[s]) == 'string' then ownerSlots[s] = slots[s] end
             end
             equipRetryUntil = core.getRealTime() + 3
+        end,
+        -- OT3-294 part 4 (avatars.lua): 'on' = downed, 'off' = no longer, 'revive' = stood up by
+        -- the resurrect a frame ago: the server's health and fatigue, then protectMs of no harm.
+        mpAvatarDowned = function(ev)
+            if type(ev) ~= 'table' then return end
+            local now = core.getRealTime()
+            if ev.kind == 'on' then
+                dn.on, dn.killSaid, dn.protectUntil = true, false, 0
+                dn.deadline = now + (tonumber(ev.safetyS) or dn.SAFETY_DEFAULT_S)
+                dn.holdDowned()
+            elseif ev.kind == 'off' then
+                dn.on = false
+            elseif ev.kind == 'revive' then
+                dn.on = false
+                local okd, dead = pcall(types.Actor.isDead, self)
+                if okd and dead then
+                    print('[mp] downed: revive reached a body still dead; bars left to the resurrect')
+                else
+                    pcall(function()
+                        local d = types.Actor.stats.dynamic
+                        local hp, ft = d.health(self), d.fatigue(self)
+                        if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + (hp.modifier or 0))) end
+                        if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end
+                    end)
+                end
+                local ms = tonumber(ev.protectMs) or 0
+                if ms > 0 then
+                    dn.protectUntil = now + math.min(ms / 1000, dn.PROTECT_MAX_S)
+                    dn.floorHp = ev.hp and tonumber(ev.hp) or nil
+                end
+            end
         end,
         mpAvatarPolicy = function(data)
             if data.pvp ~= nil then pvpEnabled = data.pvp == true end

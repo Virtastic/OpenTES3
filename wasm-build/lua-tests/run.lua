@@ -6725,5 +6725,196 @@ do
   package.loaded['scripts.mp.variants'] = nil
 end
 
+-- ====================================== OT3-294 part 4: downed / revive protection on the peer
+print('avatar.lua / avatars.lua -- OT3-294 part 4: a downed avatar is an untouchable corpse; a revived one is protected')
+do
+  -- avatar.lua, run with a hand-made body.
+  local now = 100
+  local hp = { current = 50, base = 80, modifier = 0 }
+  local ft = { current = 90, base = 100, modifier = 0 }
+  local mpp = { current = 30, base = 30, modifier = 0 }
+  local dead = false
+  local onHit, removed, prints = nil, {}, {}
+  local actives = { { temporary = true, activeSpellId = 'fire1', effects = { { id = 'firedamage' } } },
+    { temporary = true, activeSpellId = 'fort1', effects = { { id = 'fortifyhealth' } } },
+    { temporary = false, activeSpellId = 'curse', effects = { { id = 'poison' } } } }
+  local me = { controls = {}, position = { x = 0, y = 0, z = 0 }, object = { id = 'av1' }, enableAI = function() end,
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  local vmt = {}
+  local function V(x, y, z) return setmetatable({ x = x, y = y, z = z }, vmt) end
+  vmt.__sub = function(a, b) return V(a.x - b.x, a.y - b.y, a.z - b.z) end
+  vmt.__add = function(a, b) return V(a.x + b.x, a.y + b.y, a.z + b.z) end
+  vmt.__mul = function(a, k) return V(a.x * k, a.y * k, a.z * k) end
+  vmt.__index = { length = function(p) return math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) end }
+  setmetatable(me.position, vmt)
+  local savedPrint = print
+  print = function(...) local t = {}; for i = 1, select('#', ...) do t[#t + 1] = tostring((select(i, ...))) end; prints[#prints + 1] = table.concat(t, ' '); savedPrint(...) end
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sendGlobalEvent = function() end,
+    getGMST = function() return 0 end,
+    magic = { effects = { records = { firedamage = { harmful = true }, fortifyhealth = { harmful = false }, poison = { harmful = true } } } } }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return 0 end,
+    setStance = function() end, isDead = function() return dead end, isOnGround = function() return true end,
+    isSwimming = function() return false end, getEquipment = function() return {} end,
+    inventory = function() return { getAll = function() return {} end } end,
+    activeSpells = function() return setmetatable({}, { __index = { remove = function(_, id) removed[#removed + 1] = id end },
+      __pairs = function() return next, actives, nil end }) end,
+    stats = { dynamic = { health = function() return hp end, fatigue = function() return ft end, magicka = function() return mpp end },
+      attributes = {}, level = function() return {} end } }, NPC = { objectIsInstance = function() return false end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) onHit = h end } }
+  package.loaded['openmw.mp'] = mpStub({ upperBody = function() return 'ready' end, isKnockedDown = function() return false end,
+    isAttacking = function() return false end })
+  package.loaded['openmw.util'] = { vector3 = V }
+  package.loaded['scripts.mp.shared'] = nil
+  local okL, av = pcall(dofile, './openmw/files/data/scripts/mp/avatar.lua')
+  check('avatar.lua loads', okL, tostring(av))
+  if okL then
+    -- pairs over activeSpells: Lua 5.1 has no __pairs, so the test hands a plain table instead
+    package.loaded['openmw.types'].Actor.activeSpells = function()
+      local t = {}
+      for i, v in ipairs(actives) do t[i] = v end
+      return setmetatable(t, { __index = { remove = function(_, id) removed[#removed + 1] = id end } })
+    end
+    av.engineHandlers.onActive()
+    local npcHit = { attacker = { id = 'npc' }, damage = { health = 10 }, successful = true }
+    check('control: an NPC blow on a living avatar goes through', onHit(npcHit) == nil)
+    av.eventHandlers.mpAvatarDowned({ kind = 'on', safetyS = 60 })
+    check('downed: a body that was alive is laid down (health 0)', hp.current == 0)
+    dead = true
+    check('downed: every hit is vetoed', onHit(npcHit) == false)
+    av.eventHandlers.mpAvatarInput({ seq = 1, id = 1, move = 1, side = 0, yaw = 0, pitch = 0, flags = 8 + 16 })
+    av.engineHandlers.onUpdate(0.05)
+    check('downed: no input reaches the body (no swing, no move)', me.controls.use == 0 and me.controls.movement == 0)
+    av.eventHandlers.mpAvatarStats({ dynamic = { hp = { c = 40 }, ft = { c = 10 } } })
+    check('downed: its bars are not written (a heal on a corpse)', hp.current == 0 and ft.current == 90)
+    now = now + 61
+    av.engineHandlers.onUpdate(0.05)
+    local said = false
+    for _, l in ipairs(prints) do if l:find('SAFETY NET fired on the avatar body', 1, true) then said = true end end
+    check('the body\'s own safety net ends a down no end reached, and says so', said and onHit(npcHit) == nil)
+    -- Revive: stood up by the resurrect a frame earlier.
+    av.eventHandlers.mpAvatarDowned({ kind = 'on', safetyS = 60 })
+    dead = false; hp.current = 80
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, fatigueFraction = 0.25, protectMs = 3000 })
+    check('revive: the server\'s health and fatigue', hp.current == 20 and ft.current == 25, hp.current .. '/' .. ft.current)
+    check('protected: every hit is vetoed', onHit(npcHit) == false)
+    hp.current = 5
+    av.eventHandlers.mpAvatarInput({ seq = 2, id = 1, move = 0, side = 0, yaw = 0, pitch = 0, flags = 8 + 16 })
+    av.engineHandlers.onUpdate(0.05)
+    check('protected: health held at the revive\'s (a DoT / area effect that got through)', hp.current == 20)
+    check('protected: harmful temporary effects are taken off, the rest kept',
+      #removed == 1 and removed[1] == 'fire1', table.concat(removed, ','))
+    check('protected: the body does not swing', me.controls.use == 0)
+    now = now + 3.1
+    av.eventHandlers.mpAvatarInput({ seq = 3, id = 1, move = 0, side = 0, yaw = 0, pitch = 0, flags = 8 + 16 })
+    av.engineHandlers.onUpdate(0.05)
+    check('after the window: hits land and the swing flows again', onHit(npcHit) == nil and me.controls.use == 1)
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 600000 })
+    now = now + 10.5
+    check('a protectMs beyond 10 s is capped (no permanent invulnerability)', onHit(npcHit) == nil)
+    dead = true; hp.current = 0
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
+    check('a revive that reaches a body still dead does not write bars onto the corpse', hp.current == 0)
+  end
+  print = savedPrint
+
+  -- avatars.lua: the peer's bookkeeping.
+  fresh()
+  local env = stubs.install({ system = true })
+  local bodyEv, busy, followerEv, npcEv = {}, {}, {}, {}
+  local function mkBody(id) return { id = id, isValid = function() return true end,
+    sendEvent = function(_, name, d) bodyEv[#bodyEv + 1] = { body = id, name = name, d = d } end } end
+  local body = mkBody('av1')
+  local follower = { obj = { id = 'f1', isValid = function() return true end,
+    sendEvent = function(_, name, d) followerEv[#followerEv + 1] = { name = name, d = d } end } }
+  local npc = { id = 'n1', sendEvent = function(_, name, d) npcEv[#npcEv + 1] = { name = name, d = d } end }
+  env.world.activeActors = { body, npc }
+  env.types.Player = env.types.Player or {}
+  env.types.Player.objectIsInstance = function() return false end
+  env.mp.setAvatarBusy = function(o, b) busy[#busy + 1] = { o = o, b = b } end
+  for _, m in ipairs({ 'scripts.mp.avatars', 'scripts.mp.objects', 'scripts.mp.actors', 'scripts.mp.world', 'scripts.mp.quests', 'scripts.mp.reconcile' }) do package.loaded[m] = nil end
+  package.loaded['scripts.mp.net'] = { flags = { downed = { holdMs = 5000, bleedMaxMs = 45000, protectMs = 3000 } } }
+  package.loaded['scripts.mp.objects'] = {}
+  package.loaded['scripts.mp.actors'] = { followersOf = function(id) return id == 1 and { follower } or {} end }
+  package.loaded['scripts.mp.world'] = {}
+  package.loaded['scripts.mp.quests'] = {}
+  package.loaded['scripts.mp.reconcile'] = {}
+  local okA, avs = pcall(require, 'scripts.mp.avatars')
+  check('avatars.lua loads', okA, tostring(avs))
+  if okA then
+    local puppets = { [1] = { obj = body } }
+    avs.init({ puppets = puppets, remoteIdentity = {}, kit = {} })
+    local function last(name) for i = #bodyEv, 1, -1 do if bodyEv[i].name == name then return bodyEv[i] end end end
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 30000 })
+    local on = last('mpAvatarDowned')
+    check('PlayerDowned: the body is told, with a safety net of bleedMaxMs + holdMs + 10 s',
+      on and on.d.kind == 'on' and math.abs(on.d.safetyS - 60) < 0.01, on and tostring(on.d.safetyS))
+    check('...and the owner\'s followers stand down', followerEv[1] and followerEv[1].name == 'RemoveAIPackages' and followerEv[1].d == 'Combat')
+    check('isDowned', avs.isDowned(1))
+    -- A new body for the same downed player (restart, handoff, rebuild) is told too.
+    local body2 = mkBody('av2')
+    puppets[1] = { obj = body2 }
+    env.advance(1)
+    avs.downedTick(env.now())
+    check('a body spawned after the down is laid down as well', last('mpAvatarDowned').body == 'av2' and last('mpAvatarDowned').d.kind == 'on')
+    avs.handlers.MP_PlayerDownedEnd({ id = 1, reason = 'giveup' })
+    check('PlayerDownedEnd clears it', not avs.isDowned(1) and last('mpAvatarDowned').d.kind == 'off')
+    -- The safety net.
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    env.advance(61)
+    avs.downedTick(env.now())
+    local fired = false
+    for _, l in ipairs(env.calls.prints) do if l:find('SAFETY NET fired for #1', 1, true) then fired = true end end
+    check('the safety net fires past bleed + hold + slack, logs, and clears', fired and not avs.isDowned(1))
+    -- Revive with protection.
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    avs.downedRevive(1, { hp = 20, fatigueFraction = 0.25, protectMs = 3000 })
+    local rv = last('mpAvatarDowned')
+    check('AvatarResurrect: the body gets the server\'s bars and the window',
+      rv.d.kind == 'revive' and rv.d.hp == 20 and rv.d.fatigueFraction == 0.25 and rv.d.protectMs == 3000 and not avs.isDowned(1))
+    check('protected: no new fight picks it (busy) and running fights on it are stopped',
+      busy[#busy].b == true and busy[#busy].o == body2 and npcEv[1] and npcEv[1].name == 'MP_ScriptOrderSelf'
+      and npcEv[1].d.kind == 'stopcombat' and npcEv[1].d.target == body2 and avs.isProtected(1))
+    check('the stat report skips the frames between the resurrect and the revive\'s hp', (avs.statsHoldUntil[1] or 0) > env.now())
+    env.advance(3.2)
+    avs.downedTick(env.now())
+    check('the window ends on its own clock; the OT3-105 busy flag is restored', not avs.isProtected(1) and busy[#busy].b == false)
+    avs.busyOf = function() return true end
+    avs.downedRevive(1, { hp = 20, protectMs = 3000 })
+    env.advance(3.2)
+    avs.downedTick(env.now())
+    check('...restored to busy when the player is in a menu', busy[#busy].b == true)
+    avs.busyOf = function() return false end
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    avs.downedRevive(1, { protectMs = 3000 })
+    avs.downedForget(1)
+    check('the body\'s removal clears downed and protected', not avs.isDowned(1) and not avs.isProtected(1))
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    avs.handlers.MP_PlayerRevived({ id = 1, byId = 2, method = 'hold', protectMs = 3000 })
+    check('PlayerRevived lets go of the down on a peer that gets no resurrect', not avs.isDowned(1))
+    -- A respawn's resurrect (no protectMs) clears without protecting.
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true })
+    check('a respawn resurrect clears the down and protects nothing', not avs.isDowned(1) and not avs.isProtected(1))
+    -- A client ignores all of it.
+    env.mp.isSystem = function() return false end
+    avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    check('a client (not the peer) ignores PlayerDowned here', not avs.isDowned(1))
+  end
+  for _, m in ipairs({ 'scripts.mp.avatars', 'scripts.mp.net', 'scripts.mp.objects', 'scripts.mp.actors', 'scripts.mp.world', 'scripts.mp.quests', 'scripts.mp.reconcile' }) do package.loaded[m] = nil end
+
+  -- The wiring in global.lua (no new top-level local: the chunk is at the limit).
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua chains the peer\'s downed handlers onto any client ones', gl:find('end)(av.handlers)', 1, true) ~= nil
+    and gl:find('eventHandlers[name] = base and function(data) base(data); fn(data) end or fn', 1, true) ~= nil)
+  check('global.lua: AvatarResurrect hands the bars and the window on', gl:find('av.downedRevive(data.id, data)', 1, true) ~= nil)
+  check('global.lua: a removed body forgets its flags', gl:find('av.downedForget(id)', 1, true) ~= nil)
+  check('global.lua: the tick runs and the busy flag is readable', gl:find('av.downedTick(now)', 1, true) ~= nil
+    and gl:find('av.busyOf = function(id) return busyPlayers[id] == true end', 1, true) ~= nil)
+  local avsrc = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  check('avatar.lua: the hit veto checks downed/protected before the pvp policy',
+    avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if pvpEnabled then return end', 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -63,6 +63,10 @@ export interface DownedDeps {
   helperCredit?(rescuer: Player, rescued: Player): void;
   /** Just went down (end their trade, etc.). */
   onDown?(p: Player): void;
+  /** Part 4: every sim peer (all regions). The peer resolves most damage itself, so it hears
+   *  PlayerDowned / PlayerRevived / PlayerDownedEnd too; each keeps the set for whatever
+   *  avatar body it holds or later spawns (region handoff, restart). */
+  peers?(): Player[];
 }
 
 interface Hold { byId: number; timer: Timer }
@@ -140,6 +144,7 @@ export class Downed {
     this.runBleed(s);
     this.d.onDown?.(p);
     this.tell(s, 'PlayerDowned', this.downedBody(s));
+    this.toPeers('PlayerDowned', this.downedBody(s));
     const secs = Math.round(s.left / 1000);
     for (const t of this.audience(s)) {
       if (t.id === p.id) continue;
@@ -252,6 +257,7 @@ export class Downed {
       fatigueFraction: REVIVE_FATIGUE_FRACTION, protectMs: this.rules.protectMs,
     });
     this.tell(s, 'PlayerRevived', { id: p.id, byId: by.id, method, protectMs: this.rules.protectMs }, by);
+    this.toPeers('PlayerRevived', { id: p.id, byId: by.id, method, protectMs: this.rules.protectMs });
     for (const t of this.audience(s)) {
       if (t.id !== p.id) this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', `${by.name} revived ${p.name}.`);
     }
@@ -318,6 +324,12 @@ export class Downed {
 
   /** Late joiner / cell entry: the downed states this player can now see. */
   syncTo(viewer: Player): void {
+    // A sim peer (join, restart, a region flip) gets every down: it may hold, or come to hold,
+    // any of those avatars. No hold state: the peer only needs who is down.
+    if (viewer.system === true) {
+      for (const s of this.downed.values()) this.d.send(viewer, 'PlayerDowned', this.downedBody(s));
+      return;
+    }
     for (const s of this.downed.values()) {
       if (s.id === viewer.id) continue;
       if (!cellsVisible(viewer.cellKey, s.cellKey) && !this.isParty(s.id, viewer.id)) continue;
@@ -334,6 +346,7 @@ export class Downed {
     const audience = this.audience(s);
     this.clearDown(s);
     for (const t of audience) this.d.send(t, 'PlayerDownedEnd', { id: s.id, reason });
+    this.toPeers('PlayerDownedEnd', { id: s.id, reason });
     log('info', 'downed.end', { id: s.id, reason });
     if (!p) return;
     this.ended.set(p.id, this.d.now());
@@ -425,6 +438,10 @@ export class Downed {
     for (const h of this.d.humans()) if (cellsVisible(h.cellKey, s.cellKey)) out.set(h.id, h);
     for (const id of this.d.partyOf(s.id)) { const m = this.d.byId(id); if (m) out.set(id, m); }
     return [...out.values()];
+  }
+
+  private toPeers(name: string, body: Record<string, unknown>): void {
+    for (const peer of this.d.peers?.() ?? []) this.d.send(peer, name, body);
   }
 
   private tell(s: Down, name: string, body: Record<string, unknown>, also?: Player): void {

@@ -565,6 +565,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     maxHealth: (id) => api.maxHealthOf!(id),
     helperCredit: (rescuer, rescued) => void helperRewards.reviveReward(rescued, rescuer),
     onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
+    peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
   }) : undefined;
   if (downed) {
     api.downed = {
@@ -1603,6 +1604,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // loser's cells only frees them; without this the new peer takes them holding an
       // avatar for nobody, and every player in them freezes (see pushAvatarsToPeer).
       pushAvatarsToPeer(stateCtx, chosen);
+      downed?.syncTo(chosen); // OT3-294: and who of them is lying downed
     }
     if (chosen) lastPeerOfRegion.set(region, chosen.id);
     return chosen;

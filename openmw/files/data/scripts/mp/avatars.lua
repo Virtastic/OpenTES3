@@ -310,6 +310,7 @@ local deadMismatchAt = {} -- id -> last time the isDead/hp mismatch was said
 local avatarStatsLast = {} -- id -> serialized last report (diff suppression)
 local avatarStatsSentAt = {} -- id -> last SEND time: dropped is not the same as unchanged
 local avatarStatsAnnounced = false
+M.statsHoldUntil = {} -- OT3-294: id -> realtime; downedRevive sets it
 local AVATAR_STATS_REFRESH_S = 3.0
 
 local function avatarStatsTick(now)
@@ -318,7 +319,8 @@ local function avatarStatsTick(now)
     avatarStatsAt = now
     local entries = {}
     for id, p in pairs(puppets) do
-        if p.obj and p.obj:isValid() then
+        -- OT3-294: not the frame or two between a revive's resurrect (full bar) and its hp landing
+        if p.obj and p.obj:isValid() and not ((M.statsHoldUntil[id] or 0) > now) then
             local ok, entry = pcall(function()
                 local d = types.Actor.stats.dynamic
                 local hp, m, ft = d.health(p.obj), d.magicka(p.obj), d.fatigue(p.obj)
@@ -799,6 +801,157 @@ local function pushAvatarPolicy()
         end
     end
 end
+
+-- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
+-- NPC's swing or spell, a fall, water), so the server's refusals cannot keep a downed or
+-- just-revived player safe on their own. Downed = the avatar is a CORPSE here, exactly what a
+-- death on the peer already leaves: the engine then drops it as a combat/pursuit target
+-- (aicombat.cpp, aipursue.cpp), never engages it (actors.cpp engageCombat skips the dead), stops
+-- its restoration (calculateRestoration) and, at the end of the death animation, clears its
+-- active spells -- summons with them. A down the peer did not cause (the owner's client died in
+-- a cell this peer does not hold, a body rebuilt at 10% after a restart or a handoff) is made a
+-- corpse by avatar.lua on 'on'. After a revive the body is alive and PROTECTED for protectMs:
+-- no new fight picks it (mp.setAvatarBusy), running fights on it are stopped, avatar.lua vetoes
+-- every hit, holds its health and drops harmful effects, and it does not swing.
+-- Every flag ends: PlayerDownedEnd, PlayerRevived / AvatarResurrect, the body's removal, and a
+-- safety net (bleedMaxMs + holdMs from the session flags, plus slack) that logs when it fires.
+local downedSet = {} -- id -> { deadline = realtime, body = id of the body last told 'on' }
+local protectSet = {} -- id -> { untilT = realtime, sweptAt = realtime }
+local DOWNED_SLACK_S = 10
+local PROTECT_MAX_S = 10 -- a protectMs beyond this is a bad message, not a rule
+local downedTickAt = 0
+M.busyOf = function() return false end -- global.lua: the OT3-105 busy flag (restored after the window)
+local function downedSafetyS(bleedMs)
+    local f = (net.flags and net.flags.downed) or {}
+    local bleed = math.max(tonumber(f.bleedMaxMs) or 45000, tonumber(bleedMs) or 0)
+    return (bleed + (tonumber(f.holdMs) or 5000)) / 1000 + DOWNED_SLACK_S
+end
+local function bodyOf(id)
+    local p = puppets[id]
+    if p and p.obj and p.obj:isValid() then return p.obj end
+    return nil
+end
+local function toBody(id, ev)
+    local o = bodyOf(id)
+    if o then pcall(function() o:sendEvent('mpAvatarDowned', ev) end) end
+    return o
+end
+-- Running fights on this body end (companion.lua MP_ScriptOrderSelf stopcombat, on every NPC
+-- and creature); the busy flag keeps a new one from starting.
+local function sweepFoes(obj)
+    for _, a in ipairs(world.activeActors) do
+        if a ~= obj and not types.Player.objectIsInstance(a) then
+            pcall(function() a:sendEvent('MP_ScriptOrderSelf', { kind = 'stopcombat', target = obj }) end)
+        end
+    end
+end
+-- A downed owner's followers stand down (summons are already gone with the corpse's spells).
+local function followersPassive(id)
+    for _, f in pairs(actors.followersOf(id)) do
+        if f.obj and f.obj:isValid() then pcall(function() f.obj:sendEvent('RemoveAIPackages', 'Combat') end) end
+    end
+end
+local function endProtect(id, why)
+    if not protectSet[id] then return end
+    protectSet[id] = nil
+    local o = bodyOf(id)
+    if o then pcall(mp.setAvatarBusy, o, M.busyOf(id) == true) end
+    print(string.format('[mp] downed: #%s protection over (%s)', tostring(id), why))
+end
+function M.downedClear(id, why)
+    if downedSet[id] then
+        downedSet[id] = nil
+        toBody(id, { kind = 'off' })
+        print(string.format('[mp] downed: #%s cleared (%s)', tostring(id), why))
+    end
+end
+-- AvatarResurrect (global.lua MP_AvatarResurrect, after the body is stood up): the server's
+-- bars, and the protection window when the revive carries one.
+function M.downedRevive(id, data)
+    M.downedClear(id, 'resurrect')
+    local ms = tonumber(data.protectMs) or 0
+    if data.hp then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
+    if data.hp or data.fatigueFraction or ms > 0 then
+        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction),
+            protectMs = math.min(ms, PROTECT_MAX_S * 1000) })
+    end
+    if ms <= 0 then return end
+    local now = core.getRealTime()
+    protectSet[id] = { untilT = now + math.min(ms / 1000, PROTECT_MAX_S), sweptAt = now }
+    local o = bodyOf(id)
+    if o then
+        pcall(mp.setAvatarBusy, o, true)
+        sweepFoes(o)
+    end
+    print(string.format('[mp] downed: #%s revived, protected %.1f s', tostring(id), ms / 1000))
+end
+-- The body is gone (left, rebuilt): nothing of it may outlive it.
+function M.downedForget(id)
+    M.statsHoldUntil[id] = nil
+    downedSet[id] = nil
+    protectSet[id] = nil
+end
+function M.isDowned(id) return downedSet[id] ~= nil end
+function M.isProtected(id) return protectSet[id] ~= nil end
+local function downedTick(now)
+    if not mp.isSystem() or now - downedTickAt < 0.5 then return end
+    downedTickAt = now
+    for id, d in pairs(downedSet) do
+        if now >= d.deadline then
+            -- THE SAFETY NET. The server always ends a down (revive, bleed-out, give-up, wipe,
+            -- disconnect); reaching this means an end never arrived here.
+            print(string.format('[mp] downed: SAFETY NET fired for #%s (no end from the server)', tostring(id)))
+            M.downedClear(id, 'safety net')
+        else
+            local o = bodyOf(id)
+            -- A new body (spawned after the down: restart, handoff, rebuild) is told too.
+            if o and o.id ~= d.body then
+                d.body = o.id
+                toBody(id, { kind = 'on', safetyS = d.deadline - now })
+            end
+            followersPassive(id)
+        end
+    end
+    for id, pr in pairs(protectSet) do
+        local o = bodyOf(id)
+        if now >= pr.untilT or not o then
+            endProtect(id, o and 'window' or 'no body')
+        elseif now - pr.sweptAt >= 1 then
+            pr.sweptAt = now
+            pcall(mp.setAvatarBusy, o, true)
+            sweepFoes(o)
+        end
+    end
+end
+M.downedTick = downedTick
+M.handlers = {
+    MP_PlayerDowned = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        local id = data.id
+        endProtect(id, 'down')
+        local now = core.getRealTime()
+        local d = downedSet[id] or {}
+        d.deadline = now + downedSafetyS(data.bleedMs) -- a replay refreshes it
+        downedSet[id] = d
+        local o = bodyOf(id)
+        d.body = o and o.id or nil
+        if o then toBody(id, { kind = 'on', safetyS = d.deadline - now }) end
+        followersPassive(id)
+        print(string.format('[mp] downed: #%s down (bleed %.0f s, safety %.0f s, body=%s)', tostring(id),
+            (tonumber(data.bleedMs) or 0) / 1000, d.deadline - now, tostring(o ~= nil)))
+    end,
+    -- The stand-up itself is AvatarResurrect (to the peer holding the cell); this only lets go of
+    -- the down on every peer, so a peer that does not get the resurrect forgets it as well.
+    MP_PlayerRevived = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        M.downedClear(data.id, 'revived')
+    end,
+    MP_PlayerDownedEnd = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        M.downedClear(data.id, 'end:' .. tostring(data.reason))
+        endProtect(data.id, 'end')
+    end,
+}
 
 M.lastInputSeq = lastInputSeq
 M.appliedSeq = appliedSeq

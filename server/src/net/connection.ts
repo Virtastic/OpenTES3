@@ -2280,6 +2280,8 @@ export class Connection implements Peer {
         ...(this.ctx.config.rules.downed === true ? { downed: { // OT3-294
           holdMs: Math.round((this.ctx.config.rules.reviveHoldSec ?? 5) * 1000), range: this.ctx.config.rules.reviveRange ?? 150,
           protectMs: Math.round((this.ctx.config.rules.reviveProtectSec ?? 3) * 1000), reviveBy: this.ctx.config.rules.reviveBy ?? 'anyone',
+          // part 4: the longest bleed-out, for the peer's safety net (holdMs + this + slack)
+          bleedMaxMs: Math.round(Math.max(0, ...(this.ctx.config.rules.bleedOutSec ?? [45, 30, 15])) * 1000),
         } } : {}),
         simulated: this.ctx.config.simPeer.enabled || this.ctx.worldPeer() !== undefined,
         respawn: {

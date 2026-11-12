@@ -266,6 +266,12 @@ export class Combat {
       this.drop(attacker, name, 'attacker is downed');
       return null;
     }
+    // Part 4: nor does a just-revived player deal harm inside their protection window (a cast
+    // their client forwards; their avatar's swings are stopped on the peer).
+    if (!beneficial && !attacker.system && this.ctx.untouchable?.(attacker.id)) {
+      this.drop(attacker, name, 'attacker is protected');
+      return null;
+    }
     if (target.kind === 'player') {
       const victim = this.ctx.roster.get(target.playerId);
       if (!victim || !victim.inWorld) {

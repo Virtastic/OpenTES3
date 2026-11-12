@@ -268,7 +268,7 @@ interface SessionFlags {
   // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = on.
   hitPrediction?: boolean;
   // OT3-294: present only when [rules] downed = true: what a client needs to draw hold-to-revive.
-  downed?: { holdMs: number; range: number; protectMs: number; reviveBy: 'anyone' | 'party' };
+  downed?: { holdMs: number; range: number; protectMs: number; reviveBy: 'anyone' | 'party'; bleedMaxMs?: number };
 }
 
 // Character slots: what the client's select UI needs — never the whole doc.

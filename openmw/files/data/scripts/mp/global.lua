@@ -530,6 +530,7 @@ end
 local av = require('scripts.mp.avatars') -- the peer driving the avatars (OT3-238)
 av.init({ puppets = puppets, remoteIdentity = remoteIdentity, applyItemStates = applyItemStates,
     pushEquipmentToPuppet = pushEquipmentToPuppet, kit = kit, ownCellKey = function() return ownCellKeyCache end })
+av.busyOf = function(id) return busyPlayers[id] == true end -- OT3-294: restored after a revive's protection
 
 -- remove() refused (teleport in flight): retry.remove. NO DEADLINE: giving up after 30 s left
 -- a live, solid, AI-off body standing -- on the peer, usually right where the reconnected
@@ -657,6 +658,7 @@ local function despawnPuppet(id)
     av.avatarDocAppliedGen[id] = nil
     av.avatarEffectsReported[id] = nil
     av.avatarOwnerEffectsSeen[id] = nil
+    av.downedForget(id) -- OT3-294: no downed/protected flag outlives its body
     -- Guarded, and deliberately AFTER the bookkeeping above: remove() throws when the
     -- object is already gone or otherwise not removable ("Can't remove 0 of 0 items"), and
     -- an engine handler that throws ABORTS — which took the rest of MP_PlayerLeaveWorld
@@ -1463,6 +1465,7 @@ local eventHandlers = {
         if not pose then return end
         lastPose[data.id] = pose
         revivePuppet(data.id, remoteCell[data.id] and inviteCellArg(remoteCell[data.id]), pose)
+        av.downedRevive(data.id, data) -- OT3-294: the server's bars; protectMs of no damage either way
     end,
 
     -- Who this character has talked to (backlog 230), refs decoded here; identity.lua keeps
@@ -3151,6 +3154,14 @@ local eventHandlers = {
         for name, fn in pairs(mod.handlers) do eventHandlers[name] = fn end
     end
 end)({ objects, actors, worldmp, admin, quests, combat, require('scripts.mp.scriptorders') }) -- OT3-291: last, required here (no new top-level local)
+-- OT3-294 part 4: the peer's downed handlers CHAIN onto whatever a client module put under the
+-- same name (PlayerDowned & co. reach humans too); each half guards on mp.isSystem() itself.
+;(function(hs)
+    for name, fn in pairs(hs) do
+        local base = eventHandlers[name]
+        eventHandlers[name] = base and function(data) base(data); fn(data) end or fn
+    end
+end)(av.handlers)
 -- puppet.lua -> here: a hit landed on a puppet; forward it to the victim's owner.
 eventHandlers.mpCombatHit = combat.onPuppetHit
 
@@ -3310,6 +3321,7 @@ return {
                 av.avatarStatsTick(now) -- Phase 4A: peer reports avatar bars to the server
                 av.avatarItemStatesTick(now) -- Phase 4D: peer reports avatar wear/charge/soul
                 av.avatarArrestTick() -- a guard reached a wanted avatar: tell its owner
+                av.downedTick(now) -- OT3-294: downed corpses, revive protection, the safety net
                 av.avatarEffectsTick(now) -- disease, paralysis: what the world did to the avatar
                 av.avatarDocTick() -- one doc apply per avatar per frame (backlog 507)
             end
