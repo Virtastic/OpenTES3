@@ -13,7 +13,9 @@
 // take (ContainerOpRequest ok), a server-executed trade, an AdminGive (staff /give, plugin and
 // helper rewards), a JournalEntry (dialogue/quest rewards: the server never sees the
 // player->AddItem itself, so a journal write opens a short wildcard window), a merchant purse
-// going UP (the player paid: a purchase). Each count increase an accepted declaration shows
+// going UP (the player paid: a purchase). OT3-314: and what the client reports itself
+// (reportCredits): the record id of a content pickup, a BarterDone's bought items, an ItemGain's
+// script grants (dialogue results, quest scripts), harvests and brews. Each count increase an accepted declaration shows
 // (`observe()`) is matched against credits from the last CREDIT_BACK_MS; what is left waits
 // PENDING_MS for a credit that arrives after the report (the 2 s diff and the event race), and is
 // then `unexplained`.

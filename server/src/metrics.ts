@@ -354,7 +354,8 @@ export const metrics = {
   // OT3-278 (core/itemsource.ts, observe only): every count increase a declaration shows, by
   // whether a server-seen event explains it. result: explained | unobservable-source-likely |
   // unexplained; source: the credit or benign class (pickup, container, trade, staff, reward,
-  // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*), 'none' if unexplained.
+  // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*; OT3-314: barter,
+  // grant, harvest, alchemy), 'none' if unexplained.
   itemIncrease: reg(new Counter('omwmp_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
   // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
   // credit that names none (a content pickup from an older client, a journal entry); class = a

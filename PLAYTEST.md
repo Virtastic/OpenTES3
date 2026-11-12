@@ -910,7 +910,17 @@ problem), `omwmp_phase_ghost_targets_max_per_viewer`, `omwmp_quest_effect_checks
 `omwmp_peer_frame_interval_ms` (p99 > 50 = the peer is behind), `omwmp_peer_sim_real_ratio`,
 `omwmp_simpeer_crashed_total`, `omwmp_disconnects_total`, `omwmp_persist_flush_failed_total`,
 `omwmp_item_increase_total{result,source}` (the share of `unexplained` vs `explained` is the
-number this playtest is for; per character: `GET /admin/api/itemsources`).
+number this playtest is for; per character: `GET /admin/api/itemsources`, now with
+`explainedExact` / `explainedWildcard`), `omwmp_item_explained_total{basis}` (OT3-314: `exact` vs
+`wildcard` -- how much of `explained` rests on a credit that names no item; with clients baked
+after OT3-314 `wildcard` should be near zero, a steady `wildcard` share means older clients or a
+path still unnamed), `omwmp_item_credit_reports_total{kind,result}` (client-reported credits:
+pickup ids, `BarterDone`, `ItemGain` script/harvest/alchemy; `implausible` = a claim the server
+disproved, `over_budget` = a client flooding credits -- either from one account is the signal),
+log `item.pickup_claim_mismatch` / `item.barter_claim_refused`. Sources by result: `pickup`,
+`container` (chests, corpses, pickpocketing, merchant stock), `barter`, `grant` (a script's
+AddItem on the player, dialogue rewards), `harvest`, `alchemy`, `trade`, `staff`, `reward`; still
+heuristic: `purchase_*`; still wildcard for old clients: `quest`.
 
 **Reporting.** There is no in-game bug report (the Social panel's report is for reporting a
 *player*, and refuses yourself). One line per problem in the session channel: time (UTC), both
