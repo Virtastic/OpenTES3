@@ -329,9 +329,18 @@ export class Roster {
     const before = player.name;
     this.rename(player, name);
     if (!player.inWorld || player.system || player.name === before) return false;
+    // OT3-322 (L4): a server-muted player's new name is not announced to the world (a rename was
+    // a way to put words in front of everyone while muted). The renamer still hears it; others
+    // see the new name when they next meet them (the join/cell-entry snapshot).
+    if (this.isServerMuted?.(player.accountKey) === true) {
+      player.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
+      return false;
+    }
     for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
     return true;
   }
+  /** OT3-322 (L4): a moderator mute (Social.isMuted(SERVER_MUTER, acct)), set in server.ts. */
+  isServerMuted?: (accountKey: string) => boolean;
 
   // Drop player's entry; if it held the key, hand it to the next session with the same key.
   // The rescan runs only on a collision (two sessions of one name/char), which is rare.

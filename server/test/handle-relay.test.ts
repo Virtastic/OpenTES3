@@ -77,3 +77,54 @@ test('front-door handle change: live session renamed once, offline is a no-op', 
   assert.equal(forged.status, 401);
   a.close(); b.close();
 });
+
+test('OT3-322 L4: a server-muted player\'s rename is not announced to others', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { gateway: { serverToken: 'platform-token' } },
+  });
+  t.after(() => server.close());
+  const gatewayAccounts = new AccountStore(dataDir);
+  t.after(() => gatewayAccounts.close());
+  const relay = relayHandleChange({ worlds: { list: () => [{ up: true, port: server.port, id: 'w' }] } as never, token: () => 'platform-token' });
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  const { playerId: aId } = await a.joinAsNew('Mallory');
+  await a.waitEvent('PlayerList');
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Bystander');
+  await b.waitEvent('PlayerList');
+  server.roster.isServerMuted = (acct) => acct === 'mallory';
+  const acct = await gatewayAccounts.get('mallory');
+  assert.ok(acct);
+  assert.equal(await gatewayAccounts.setUsername(acct, 'BuyGoldHere'), 'ok');
+  await gatewayAccounts.flush();
+  b.inbox.events.length = 0;
+  await relay('mallory');
+  await a.waitEvent('PlayerJoinWorld', (v) => (v as { name: string }).name === 'BuyGoldHere');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!b.inbox.events.some((e) => e.name === 'PlayerJoinWorld' && (e.value as { id: number }).id === aId), 'not announced');
+});
+
+test('OT3-322 L4: POST /auth/profile is rate-limited per account', async (t) => {
+  const http = await import('node:http');
+  const { profileRoutes, resetProfileRateLimit } = await import('../src/gateway/frontdoor');
+  resetProfileRateLimit();
+  const account = { name: 'acct', username: 'Old', email: 'a@b.c' };
+  const route = profileRoutes(
+    { get: async () => account, setUsername: async () => 'cooldown', setEmail: () => {}, flush: async () => {} } as never,
+    { resolve: () => 'acct' } as never,
+  );
+  const srv = http.createServer((req, res) => { void route(req, res, new URL(req.url ?? '/', 'http://x')); });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  const port = (srv.address() as { port: number }).port;
+  const codes: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const r = await fetch(`http://127.0.0.1:${port}/auth/profile`, { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: '{"username":"New"}' });
+    codes.push(r.status);
+  }
+  assert.deepEqual(codes, [200, 200, 200, 200, 200, 200, 429, 429]);
+});

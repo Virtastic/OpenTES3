@@ -33,14 +33,16 @@ import { ensureVanillaManifest } from '../data/vanilla-manifest';
 import { lockerPublicBase, lockerStorageFrom, blobRoutes, FsStorage, requestBase } from '../data/fsstorage';
 import { eraseSaves } from '../data/save-routes';
 import { lockerRoutes, esmOwnerGate } from '../data/locker-routes';
-import { corsOrigin, json as sendJson, readJsonBody, type HttpRoute } from '../net/http';
+import { corsOrigin, clientIp, json as sendJson, readJsonBody, type HttpRoute } from '../net/http';
 import { log } from '../log';
 
 
 // The onboarding profile: contact email (kept private, never on the wire) + the unique public
 // handle shown to everyone. Done in the launcher (HTML) right after sign-in, so a fresh player
 // picks a username instead of being shown their real name. Authed by the locker Bearer token.
-function profileRoutes(
+let profilePosts = new IpRateLimiter(6, 6); // OT3-322 (L4): per account and per address
+export function resetProfileRateLimit(): void { profilePosts = new IpRateLimiter(6, 6); }
+export function profileRoutes(
   accounts: AccountStore, lockerSessions: LockerSessionStore,
   // OT3-297: tell the worlds, so a session already in-world shows the new handle now.
   // Resolves whether one did. Absent (standalone front door): never live.
@@ -68,6 +70,11 @@ function profileRoutes(
       return true;
     }
     if (req.method === 'POST') {
+      // OT3-322 (L4): each POST runs the username checks and may relay a rename to every world:
+      // a few per minute per account (and per address) is all onboarding or a fix-up needs.
+      if (!profilePosts.allow(`a:${accountKey}`) || !profilePosts.allow(`i:${clientIp(req)}`)) {
+        sendJson(res, 429, { ok: false, error: 'Too many changes; wait a minute and try again.' }); return true;
+      }
       let body: Record<string, unknown>;
       try { body = (await readJsonBody(req, 8192)) as Record<string, unknown>; } catch { sendJson(res, 400, { error: 'bad_body' }); return true; }
       const email = typeof body.email === 'string' ? body.email.trim() : '';

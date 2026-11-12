@@ -1027,6 +1027,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (maintenance.on) log('warn', 'server.maintenance_restored', { message: maintenance.message });
   } catch { /* no marker: not in maintenance, the common case */ }
   let socialRef: Social | undefined; // read by mute checks and presence (built above)
+  roster.isServerMuted = (acct) => socialRef?.isMuted(SocialStore.SERVER_MUTER, acct) ?? false; // OT3-322 L4
   // OT3-273: built with the phase index below; social calls back into it on party changes.
   let partyPhaseRef: PartyPhase | undefined;
   let refreshParty = (): void => {};
