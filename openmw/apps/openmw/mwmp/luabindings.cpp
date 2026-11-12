@@ -1327,6 +1327,20 @@ namespace MWMP
                 "MPAddJournalEntryAt");
         };
 
+        // OT3-505: a journal TOPIC entry (the Topics tab) from stored references: topic id,
+        // INFO id and the speaker's name, as journal(player).topics[*].entries gives them.
+        // Journal::addTopic wants the speaking actor; a session rebuilding its journal at
+        // join has none loaded (Journal::addTopicEntry). Unknown ids do nothing.
+        api["addTopicEntry"] = [luaManager = context.mLuaManager](
+                                   std::string_view topicId, std::string_view infoId, std::string_view actorName) {
+            ESM::RefId topic = ESM::RefId::deserializeText(topicId);
+            ESM::RefId info = ESM::RefId::deserializeText(infoId);
+            std::string name(actorName);
+            luaManager->addAction(
+                [topic, info, name] { MWBase::Environment::get().getJournal()->addTopicEntry(topic, info, name); },
+                "MPAddTopicEntry");
+        };
+
         // M7 WorldMapExplored (PROTOCOL.md §M7): mark an exterior cell as discovered on the
         // world map. There is no Lua binding for map state in 0.52, and the only reachable
         // surface is GUI-side: WindowManager::addVisitedLocation (mwbase/windowmanager.hpp:243)

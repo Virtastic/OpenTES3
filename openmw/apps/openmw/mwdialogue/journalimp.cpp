@@ -174,6 +174,33 @@ namespace MWDialogue
         topic.addEntry(entry);
     }
 
+    void Journal::addTopicEntry(const ESM::RefId& topicId, const ESM::RefId& infoId, std::string_view actorName)
+    {
+        // Same guard a save game load applies (readRecord): content that no longer has the
+        // topic or the response is skipped, not thrown on.
+        if (infoId.empty() || !isThere(topicId, infoId))
+            return;
+
+        Topic& topic = getTopic(topicId);
+
+        // No actor: the response text is built as a quest entry's is (JournalEntry::makeFromQuest).
+        JournalEntry entry(topicId, infoId, MWWorld::Ptr());
+        entry.mActorName = std::string(actorName);
+        // The speaker is not here to answer %Name; the stored name is what it would have said.
+        const std::string_view token = "%name";
+        for (std::size_t pos = 0; pos + token.size() <= entry.mText.size();)
+        {
+            if (Misc::StringUtils::ciEqual(std::string_view(entry.mText).substr(pos, token.size()), token))
+            {
+                entry.mText.replace(pos, token.size(), entry.mActorName);
+                pos += entry.mActorName.size();
+            }
+            else
+                ++pos;
+        }
+        topic.addEntry(entry);
+    }
+
     void Journal::removeLastAddedTopicResponse(const ESM::RefId& topicId, std::string_view actorName)
     {
         Topic& topic = getTopic(topicId);

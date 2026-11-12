@@ -63,6 +63,9 @@ namespace MWDialogue
         void addTopic(const ESM::RefId& topicId, const ESM::RefId& infoId, const MWWorld::Ptr& actor) override;
         /// \note topicId must be lowercase
 
+        void addTopicEntry(
+            const ESM::RefId& topicId, const ESM::RefId& infoId, std::string_view actorName) override;
+
         void removeLastAddedTopicResponse(const ESM::RefId& topicId, std::string_view actorName) override;
         ///< Removes the last topic response added for the given topicId and actor name.
         /// \note topicId must be lowercase

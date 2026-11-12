@@ -82,6 +82,11 @@ namespace MWBase
         virtual void addTopic(const ESM::RefId& topicId, const ESM::RefId& infoId, const MWWorld::Ptr& actor) = 0;
         /// \note topicId must be lowercase
 
+        virtual void addTopicEntry(const ESM::RefId& topicId, const ESM::RefId& infoId, std::string_view actorName) = 0;
+        ///< Multiplayer (OT3-505): addTopic from stored references, with the speaker's NAME and
+        /// no actor (the speaker need not be loaded): a session rebuilds the Topics tab from
+        /// the server's log at join. Unknown topic or info: nothing. Redundant entries are ignored.
+
         virtual void removeLastAddedTopicResponse(const ESM::RefId& topicId, std::string_view actorName) = 0;
         ///< Removes the last topic response added for the given topicId and actor name.
         /// \note topicId must be lowercase
