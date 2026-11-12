@@ -1732,7 +1732,13 @@ function objects.tick(now)
                         enableWatch[obj.id] = on -- first sighting: baseline, never reported
                     elseif was ~= on then
                         enableWatch[obj.id] = on
-                        sendAddressed('ObjectEnabled', obj, { enabled = on })
+                        -- A client-local body (a puppet being retired: retry.remove disables it
+                        -- when the remove is refused mid-teleport) has no wire address and is
+                        -- nobody's scripted change. This poll is not a player action, so it is
+                        -- skipped rather than logged as OUTBOUND DROPPED on every join.
+                        if addrOf(obj) then
+                            sendAddressed('ObjectEnabled', obj, { enabled = on })
+                        end
                     end
                 end
             end
