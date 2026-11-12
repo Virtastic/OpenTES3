@@ -270,3 +270,73 @@ test('OT3-314 INVARIANT through the server: a reported credit does not let a ref
   assert.deepEqual(readPlayerDoc(dataDir, charId)?.['inventory'], [{ id: 'iron_dagger', n: 1 }], 'refused exactly as without the credit');
   itemSources.reset();
 });
+
+// ------------------------------------------------------------------- OT3-314 source 1: pickups
+
+async function pickupWorld(t: { after: (fn: () => unknown) => void }) {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const c = await TestClient.connect(server.port);
+  t.after(() => { c.close(); itemSources.reset(); return server.close(); });
+  const { welcome } = await c.joinAsNew(`Picker${Math.floor(Math.random() * 1e6)}`);
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendEvent('ChargenComplete', {});
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('WorldCellState');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  metrics.itemIncrease.reset(); metrics.itemExplained.reset(); metrics.itemCreditReports.reset();
+  let op = 100;
+  const take = async (index: number, extra: Record<string, unknown>) => {
+    const opId = ++op;
+    c.sendEvent('ObjectTakeRequest', { opId, ref: { __refnum: { index, contentFile: 0 } }, cellKey: '0,0', ...extra });
+    const r = (await c.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean };
+    assert.equal(r.ok, true);
+  };
+  const declare = async (items: Record<string, number>) => {
+    c.sendEvent('PlayerInventory', { items: inv({ iron_dagger: 1, ...items }) });
+    await new Promise((r) => setTimeout(r, 200));
+    itemSources.sweep(Date.now() + PENDING_MS + 1);
+  };
+  return { server, c, charId, take, declare };
+}
+
+test('OT3-314 pickup: a named content pickup credits exactly that record', async (t) => {
+  const w = await pickupWorld(t);
+  await w.take(501, { itemId: 'ring_keening', n: 1 });
+  await w.declare({ ring_keening: 1, daedric_katana: 1 });
+  const tl = itemSources.tally(w.charId)!;
+  assert.equal(tl.explainedExact, 1, JSON.stringify(tl));
+  assert.equal(tl.unexplained, 1, 'the named credit does not cover a different id');
+  assert.equal(metrics.itemCreditReports.get({ kind: 'pickup', result: 'accepted' }), 1);
+});
+
+test('OT3-314 pickup: a claim the server can disprove credits nothing', async (t) => {
+  const w = await pickupWorld(t);
+  w.server.world.contentRefId = (_cell, key) => (key.startsWith('c:502:') ? 'bk_note' : undefined);
+  await w.take(502, { itemId: 'daedric_katana', n: 1 }); // the ref is a note
+  w.server.world.isKnownItem = (id) => id !== 'invented_item';
+  await w.take(503, { itemId: 'invented_item', n: 1 });
+  await w.declare({ daedric_katana: 1 });
+  assert.equal(itemSources.tally(w.charId)!.unexplained, 1);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'pickup', result: 'implausible' }), 2);
+});
+
+test('OT3-314 pickup: an older client (no itemId) still gets the one-use wildcard', async (t) => {
+  const w = await pickupWorld(t);
+  await w.take(504, {});
+  await w.declare({ glass_dagger: 1, ebony_shield: 1 });
+  const tl = itemSources.tally(w.charId)!;
+  assert.equal(tl.explainedWildcard, 1);
+  assert.equal(tl.unexplained, 1);
+});
+
+test('OT3-314 pickup: claims go through the report budget', async (t) => {
+  // (The connection's own msgsPerSec ends a take flood first; the budget is what is left.)
+  const w = await pickupWorld(t);
+  const p = { charId: w.charId, accountKey: 'x' } as Player;
+  itemSources.reportCredits(p, 'grant', Array.from({ length: REPORT_ENTRIES_PER_MIN }, (_, i) => ({ id: `g${i}`, n: 1 })));
+  await w.take(601, { itemId: 'ring_keening', n: 1 });
+  assert.equal(metrics.itemCreditReports.get({ kind: 'pickup', result: 'over_budget' }), 1);
+});

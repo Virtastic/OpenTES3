@@ -598,6 +598,11 @@ export class WorldState {
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
    *  Unset/undefined = unknown: only a lock FACT is enforced on it, as before. */
   contentLock?: (cellKey: string, refKey: string) => ContentLock | undefined;
+  /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
+   *  quest touches). Unset/undefined = unknown. */
+  contentRefId?: (cellKey: string, refKey: string) => string | undefined;
+  /** OT3-314: is this a record id the deployment's content defines? (content table `items`) */
+  isKnownItem?: (recordId: string) => boolean;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -2483,7 +2488,7 @@ export class WorldState {
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
       player.questTriggerAt = Date.now();
-      itemSources.credit(player, 'pickup', undefined, 1, cellKey); // OT3-278: a content ref names no record id here
+      this.creditContentPickup(player, body, cellKey, ref.key);
       reply(true); // the client runs the real take; nothing to relay
       return;
     }
@@ -2503,6 +2508,35 @@ export class WorldState {
     if (!player.system) player.questTriggerAt = Date.now(); // a pickup runs OnPCAdd (quests.ts guestWriteUnbacked)
     reply(true);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
+  }
+
+  // OT3-314: WHAT A CONTENT PICKUP CREDITS. The server does not have the content's refs (only
+  // the cell docs and, for the refs a quest touches, phase-refs.json's record id), so a content
+  // ref's take names no record on the server's side. A client since OT3-314 says what it picked
+  // up ({itemId, n}: it holds the object); that is checked where the server can check it -- the
+  // id must be a known record (content table `items`), and must BE the ref's record where
+  // phase-refs.json has one -- and credited exactly. A claim that fails a check credits nothing
+  // (the increase then reads unexplained, which is the point). No itemId (an older client): one
+  // wildcard use, as before. Classification only: the take itself was decided above.
+  private creditContentPickup(player: Player, body: LTable, cellKey: string, refKey: string): void {
+    const rawId = body.get('itemId');
+    if (rawId === undefined) {
+      itemSources.credit(player, 'pickup', undefined, 1, cellKey); // OT3-278: an older client names no record id
+      return;
+    }
+    const itemId = str(rawId, MAX_RECORD_ID)?.toLowerCase();
+    const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), itemId);
+    if (!itemId || n === undefined) {
+      metrics.itemCreditReports.inc({ kind: 'pickup', result: 'invalid' });
+      return;
+    }
+    const known = this.contentRefId?.(cellKey, refKey);
+    if ((known !== undefined && known !== itemId) || this.isKnownItem?.(itemId) === false) {
+      metrics.itemCreditReports.inc({ kind: 'pickup', result: 'implausible' });
+      log('info', 'item.pickup_claim_mismatch', { from: player.name, cellKey, key: refKey, claimed: itemId, known: known ?? null });
+      return;
+    }
+    itemSources.reportCredits(player, 'pickup', [{ id: itemId, n }], cellKey);
   }
 
   // H3: A HUMAN DELETES OR LOCKS ONLY WHAT IT DROPPED. Both used to accept any object in

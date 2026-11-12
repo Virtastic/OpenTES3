@@ -8863,5 +8863,31 @@ do
   check('player.lua: no touch while downed or in a menu', pl:find('and not downedState.isDowned()', 1, true) ~= nil and pl:find('mode == nil and not core.isWorldPaused()', 1, true) ~= nil)
 end
 
+-- OT3-314: a pickup names what it picks up, so the server credits exactly that.
+print('objects.lua -- ObjectTakeRequest carries the record id and count (OT3-314)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local ring = { id = 'o1', recordId = 'ring_keening', count = 1, contentFile = 'morrowind.esm' }
+  local b = objects.takeBody(ring, 7, 'balmora', { ref = ring })
+  check('the body keeps the address and opId', b.ref == ring and b.opId == 7 and b.cellKey == 'balmora')
+  check('...and names the record and the count', b.itemId == 'ring_keening' and b.n == 1, tostring(b.itemId) .. ' ' .. tostring(b.n))
+  local arrows = { id = 'o2', recordId = 'iron arrow', count = 12, contentFile = 'morrowind.esm' }
+  check('a stack is named with its count', objects.takeBody(arrows, 8, 'x', { ref = arrows }).n == 12)
+  local odd = { id = 'o3', recordId = '' }
+  local ob = objects.takeBody(odd, 9, 'x', { net = 'n1' })
+  check('no record id: the old body (the server falls back to a wildcard)', ob.itemId == nil and ob.n == nil and ob.net == 'n1')
+  local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('onItemActivate sends the takeBody', (src:match('local function onItemActivate%(object, actor%)(.-)\nend') or '')
+    :find("objects.takeBody(object, opCounter, ck, addr)", 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

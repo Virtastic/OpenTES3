@@ -287,6 +287,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setQuestItems(contentTable.questItems);
   world.setStashes(contentTable.stashes); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
+  world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
+  world.isKnownItem = (id) => contentTable.isKnownItem(id); // OT3-314
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
   { const last = cellStore.contentList(); if (last?.length) { contentTable.adoptContentList(last); playerStore.adoptContentList(last, last); playerStore.warnMiskeyedFacts(last); } }

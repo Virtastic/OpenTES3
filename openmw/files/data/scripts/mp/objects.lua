@@ -571,6 +571,20 @@ end
 -- for NPC dialogue locks. On the server's ok the REAL ActionTake runs via
 -- world._runStandardActivationAction, so theft detection (itemTaken) and everything else on that
 -- path still happens; on 'gone' nothing does, and the relayed ObjectDelete removes the item.
+-- OT3-314: the take names WHAT is picked up (record id, net form, and the stack's count) so the
+-- server's item-source attributor can credit exactly that, instead of a wildcard that explains
+-- one increase of any id. Advisory: the server arbitrates the take by the ref alone, as before.
+function objects.takeBody(object, opId, ck, addr)
+    local body = { opId = opId, cellKey = ck }
+    for k, v in pairs(addr) do body[k] = v end
+    if type(object.recordId) == 'string' and object.recordId ~= '' then
+        body.itemId = worldmp.toNet(object.recordId)
+        local okc, c = pcall(function() return object.count end)
+        if okc and type(c) == 'number' and c >= 1 then body.n = math.floor(c) end
+    end
+    return body
+end
+
 local function onItemActivate(object, actor)
     if not deps.ownIdFn() then return nil end -- not Joined: native, as in singleplayer
     local player = deps.playerFn()
@@ -586,8 +600,7 @@ local function onItemActivate(object, actor)
     end
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = object, at = core.getRealTime() }
-    local body = { opId = opCounter, cellKey = ck }
-    for k, v in pairs(addr) do body[k] = v end
+    local body = objects.takeBody(object, opCounter, ck, addr)
     mp.sendEvent('ObjectTakeRequest', body)
     return false -- hold the native take until the server answers
 end
