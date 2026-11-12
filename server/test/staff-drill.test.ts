@@ -136,3 +136,71 @@ test('downed off: /downed says so, /respawn still respawns through the plain pat
   assert.equal((await x.run('respawn Ann')).outcome, 'ok');
   assert.deepEqual(respawns, ['Ann']);
 });
+
+// ----------------------------------------------------------------------------- 4. forks
+
+import { PhaseForks, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
+import { peerKeyOf, type CellFacts } from '../src/phase/facts';
+
+function forkRig() {
+  const CELL = 'Seyda Neen';
+  const facts = new Map<string, Record<string, CellFacts>>();
+  const fplayers = new Map<number, ForkPlayer>([[1, { id: 1, charId: 'ann#1', cellKey: CELL }], [2, { id: 2, charId: 'bob#1', cellKey: CELL }]]);
+  const variants = new Map<string, 'live' | 'dead'>();
+  const keyOf = (c: string) => peerKeyOf(facts.get(c)?.[CELL]);
+  const deps: ForkDeps = {
+    player: (id) => fplayers.get(id), online: () => fplayers.values(),
+    facts: (c, cell) => facts.get(c)?.[cell], allFacts: (c) => facts.get(c),
+    writeFacts: (cs, cell, ref, fact) => {
+      for (const c of cs) {
+        const all = facts.get(c) ?? {};
+        const cf = { ...(all[cell] ?? {}) };
+        if (fact) cf[ref] = fact; else delete cf[ref];
+        all[cell] = cf; facts.set(c, all);
+      }
+      return true;
+    },
+    keyOf, wantedKeyOf: keyOf, hasRoom: () => true,
+    requestVariant: (cell, ref, phase) => { variants.set(`${cell}|${ref}|${phase}`, 'live'); return { ok: true }; },
+    retireVariant: (cell, ref, phase) => variants.delete(`${cell}|${ref}|${phase}`),
+    variantState: (cell, ref, phase) => variants.get(`${cell}|${ref}|${phase}`),
+    isStory: (r) => r === 'fargoth', licensed: () => true,
+  };
+  const forks = new PhaseForks(deps);
+  return { forks, facts, variants, CELL };
+}
+
+test('forks: /forks lists a running private fight by player or cell; /forks end retires the copy and clears the fork facts', async () => {
+  const f = forkRig();
+  assert.equal(f.forks.request({ cellKey: f.CELL, refKey: 'c:50:1', recordId: 'Fargoth', playerId: 1 }), 'forked');
+  const x = staffRig({ forks: f.forks });
+  const list = await x.run('forks Ann');
+  assert.match(list.message, /^[0-9a-f]{12} @Seyda Neen \d+ s, members Ann; fargoth live$/);
+  assert.equal((await x.run('forks Bob')).message, 'No running fork for "Bob".');
+  const id = list.message.slice(0, 12);
+  assert.equal((await x.run(`forks end ${id}`)).outcome, 'error', 'a reason is required');
+  const end = await x.run(`forks end ${id} -- copy stuck in a wall`);
+  assert.equal(end.outcome, 'ok', end.message);
+  assert.match(end.message, /1 fighting copy back to the world, 0 dead for its 1 member/);
+  assert.equal(f.variants.size, 0, 'the copy is retired on the peer');
+  assert.deepEqual(f.facts.get('ann#1')?.[f.CELL], {}, 'the forked fact is gone: Ann sees (and the others see Ann) in the base world again');
+  assert.equal(f.forks.size, 0);
+  const row = x.rows().find((r) => r.cmd === 'forks');
+  assert.equal(row?.targetKey, `fork#${id}`);
+  assert.equal(row?.reason, 'copy stuck in a wall');
+  assert.equal((await x.run(`forks end ${id} -- again`)).outcome, 'error');
+  assert.equal((await x.run('forks')).message, 'No private fights running.');
+});
+
+test('forks: ending a fork whose copy already died leaves it dead for the members', async () => {
+  const f = forkRig();
+  f.forks.request({ cellKey: f.CELL, refKey: 'c:50:1', recordId: 'Fargoth', playerId: 1 });
+  f.forks.request({ cellKey: f.CELL, refKey: 'c:51:1', recordId: 'fargoth', playerId: 1 });
+  const fork = f.forks.all()[0]!;
+  assert.equal(fork.actors.size, 2);
+  f.forks.onDeath({ cellKey: f.CELL, refKey: 'c:50:1', phase: fork.phase } as never);
+  const x = staffRig({ forks: f.forks });
+  const end = await x.run(`forks end ${fork.id} -- second copy never fought`);
+  assert.match(end.message, /1 fighting copy back to the world, 1 dead/);
+  assert.deepEqual(f.facts.get('ann#1')?.[f.CELL], { 'c:50:1': { t: 'dead' } });
+});

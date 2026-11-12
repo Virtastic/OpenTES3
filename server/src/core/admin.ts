@@ -127,6 +127,12 @@ interface AdminCtx {
     staffUnprotect(id: number): boolean;
   };
   respawn?(p: Player): void;
+  // OT3-159: private fights (phase/fork.ts PhaseForks).
+  forks?: {
+    all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
+      actors: Map<string, { refKey: string; recordId?: string; state: string }> }[];
+    staffEnd(id: string, by: string): { cellKey: string; members: number; released: number; dead: number } | undefined;
+  };
 }
 
 // OT3-191: staff act only on people BELOW them; equal rank is refused too (a moderator
@@ -633,6 +639,37 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.respawn(t.online);
       audit(rec, actor, 'respawn', { ended: 'respawn' });
       return `Respawning ${t.name}.`;
+    },
+  },
+  // OT3-159: a private fight that never ends (the copy is stuck, the members stay ghosts to
+  // everyone else, or the original looks dead to them). Live: the fact deltas reach screens now.
+  forks: {
+    minRank: 1,
+    usage: '/forks [player|cellKey] | /forks end <id> -- <reason>',
+    help: 'list running private fights (id, cell, age, members, actors); end one: live copies go back to the world, dead ones stay dead for the members',
+    async run(ctx, actor, args, rec) {
+      const fk = ctx.forks;
+      if (!fk) return rec.no('unavailable', 'Private fights are not available on this world.');
+      if (args[0] === 'end') {
+        const id = arg(args, 1);
+        const sep = args.indexOf('--');
+        const reason = sep >= 0 ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
+        if (!id || !reason) return usage(rec, '/forks end <id> -- <reason>');
+        rec.reason = reason;
+        rec.targetKey = `fork#${id}`;
+        const r = fk.staffEnd(id, actor.name);
+        if (!r) return rec.no('notfound', `No running fork ${id} (it may have ended by itself; /forks lists them).`);
+        audit(rec, actor, 'forks', { end: id, cellKey: r.cellKey, members: r.members, released: r.released, dead: r.dead, reason });
+        return `Ended fork ${id} in ${r.cellKey}: ${r.released} fighting cop${r.released === 1 ? 'y' : 'ies'} back to the world, ${r.dead} dead for its ${r.members} member(s).`;
+      }
+      const filter = args.join(' ').trim();
+      const who = filter ? ctx.roster.findByName(filter) : undefined;
+      const now = Date.now();
+      const rows = fk.all().filter((f) => !filter || (who ? f.members.includes(who.charId) : f.cellKey.toLowerCase() === filter.toLowerCase()));
+      if (rows.length === 0) return filter ? `No running fork for "${filter}".` : 'No private fights running.';
+      const nameOf = (c: string) => ctx.roster.activeForChar?.(c)?.name ?? ctx.chars?.nameOf?.(c) ?? c;
+      return rows.slice(0, 40).map((f) => `${f.id} @${f.cellKey} ${Math.round((now - f.since) / 1000)} s, members ${f.members.map(nameOf).join(', ')}; `
+        + [...f.actors.values()].map((a) => `${a.recordId ?? a.refKey} ${a.state}`).join(', ')).join('\n');
     },
   },
   // OT3-194: force a new name on a character (an offensive one). Online targets are

@@ -108,7 +108,7 @@ const CASES: Case[] = [
 // Exempt on purpose (and why): tpto moves only the actor; setrank is owner-only and an owner must
 // be able to take back a rank 3; unban takes nothing from the target; chatlog, logins and the
 // quest READ are reads; the rest name nobody.
-const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule'];
+const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule', 'forks'];
 
 test('the case list covers every command in ADMIN_COMMANDS', () => {
   const covered = new Set([...CASES.map((c) => c.cmd), ...EXEMPT]);

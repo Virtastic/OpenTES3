@@ -344,6 +344,25 @@ export class PhaseForks {
     return chars;
   }
 
+  /** OT3-159: staff end a stuck fork. Every copy still fighting is retired and goes back to the
+   *  world (its `forked` fact cleared, the original whole for the members); a copy that already
+   *  died stays `dead` for them, as at a normal end. Undefined = no such fork. */
+  staffEnd(id: string, by: string): { cellKey: string; members: number; released: number; dead: number } | undefined {
+    const f = this.forks.get(id);
+    if (!f) return undefined;
+    let released = 0;
+    for (const a of f.actors.values()) {
+      if (a.state !== 'live') continue;
+      this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'staff');
+      a.state = 'gone';
+      released++;
+    }
+    metrics.phaseForks.inc({ result: 'staff_end' });
+    log('warn', 'phase.fork_staff_end', { id, cellKey: f.cellKey, by, released });
+    this.finish(f, 'staff');
+    return { cellKey: f.cellKey, members: f.members.length, released, dead: [...f.actors.values()].filter((a) => a.state === 'dead').length };
+  }
+
   /** Server shutdown / tests. The variants go with the peer's state; facts are swept on return. */
   clear(): void { this.forks.clear(); }
 }

@@ -350,6 +350,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get facts() { return factAdmin; },
     get questEffects() { return questEffects; },
     get downed() { return downed; }, // OT3-159
+    get forks() { return forks; },
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
     questRepair,
     roster,
