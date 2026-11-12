@@ -1501,6 +1501,17 @@ export class WorldState {
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
   private static readonly MAX_FOLLOWERS = 16; // per player
+  // OT3-278 (F5): who asked for a follower another character had (refKey -> playerIds), told
+  // when it is free again; the order is theirs to repeat (talk to it again).
+  private readonly followWaiters = new Map<string, Set<number>>();
+  static readonly FOLLOWER_OWNED_TEXT = 'They are already travelling with someone else. You will be told when they are free; then ask again.';
+  static readonly FOLLOWER_FREE_TEXT = 'Someone you asked to travel with you is free again.';
+  private tellFollowWaiters(refKey: string): void {
+    const waiting = this.followWaiters.get(refKey);
+    if (!waiting) return;
+    this.followWaiters.delete(refKey);
+    for (const id of waiting) this.roster.get(id)?.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.FOLLOWER_FREE_TEXT });
+  }
   // OT3-118: a claim whose character has been gone (offline, not seen to claim or change
   // cell) this long lets the companion go -- no escort NPC held forever by one player.
   static FOLLOW_IDLE_MS = 15 * 60_000;
@@ -1513,6 +1524,7 @@ export class WorldState {
       this.followedBy.delete(key);
       await this.storeFollow(f.cellKey, key);
       if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', key); // OT3-274
+      this.tellFollowWaiters(key);
       log('info', 'actor.follow_expired', { cellKey: f.cellKey, key });
     }
   }
@@ -1643,12 +1655,32 @@ export class WorldState {
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);
       this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
+      this.tellFollowWaiters(ref.key);
     } else {
       // OT3-119: ONE OWNER. The server arbitrates: a companion already following someone else
       // (a claim not yet expired, OT3-118) refuses the second recruiter.
       const owner = this.followedBy.get(ref.key);
       if (owner && owner.charId !== player.charId) {
-        log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follower owned', key: ref.key });
+        // OT3-278 (F5): A SECOND CHARACTER ON THE SAME ESCORT. Their dialogue already advanced
+        // their journal; refusing in silence left "she agreed to come but just stands there".
+        // A phase-relevant NPC forks for them (escort.ts, the ScriptOrder path's mechanism): their
+        // own copy follows them while the original keeps following its owner. Otherwise (no copy
+        // can be made: not phase-relevant, or no phase slot) they are told, the claim is
+        // refused (their client drops its local package), and they hear when the NPC is free.
+        const forked = this.onEscortOrder?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key,
+          escort ? { x: escort['x']!, y: escort['y']!, z: escort['z']!, duration: escort['duration']! } : undefined) ?? 'not_relevant';
+        if (forked === 'forked' || forked === 'already') {
+          log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'fork', owner: owner.charId });
+          return;
+        }
+        log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follower owned', key: ref.key, fork: forked });
+        player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: forked === 'capped' ? 'escort_capped' : 'follower_owned' });
+        if (forked !== 'capped') { // escort.ts tells a capped player itself
+          player.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.FOLLOWER_OWNED_TEXT });
+        }
+        let waiting = this.followWaiters.get(ref.key);
+        if (!waiting) this.followWaiters.set(ref.key, (waiting = new Set()));
+        waiting.add(player.id);
         return;
       }
       // A recruit needs a conversation; a claim needs a message. Vanilla has no cap because
@@ -2015,6 +2047,7 @@ export class WorldState {
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
+    this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];

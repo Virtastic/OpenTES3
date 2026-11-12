@@ -854,6 +854,50 @@ test('a talk to an NPC fighting another player is refused as busy (OT3-278)', as
   assert.equal(((await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
 });
 
+// OT3-278 (dialogue F5): A SECOND PLAYER ON THE SAME ESCORT is never refused in silence. A
+// phase-relevant NPC forks for them (escort.ts); otherwise they are told, their client drops its
+// package (ScriptOrderRefused), and they hear when the NPC is free.
+test('a second follow claim on an owned NPC forks a private copy, or is refused out loud and queued (OT3-278)', async (t) => {
+  const { server, peer, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const { c: bob, playerId: bobId } = await human('Bram');
+  const talk = async (c: TestClient) => {
+    c.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+    await c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+  };
+  const forks: number[] = [];
+  let outcome: 'forked' | 'not_relevant' = 'forked';
+  server.world.onEscortOrder = (p) => { forks.push(p.id); return outcome; };
+
+  await talk(bob);
+  bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
+  await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === bobId);
+
+  // Alice starts the same escort: her own copy.
+  await talk(alice);
+  peer.inbox.events.length = 0;
+  alice.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
+  alice.sendEvent('ChatSend', { text: 'forkfence' });
+  await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'forkfence');
+  assert.deepEqual(forks, [aliceId], 'the second escort forked a private copy');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { follow?: number }).follow === aliceId).length, 0,
+    "the shared original was not taken from bob");
+  assert.equal(alice.inbox.events.filter((e) => e.name === 'ScriptOrderRefused').length, 0, 'nothing refused');
+
+  // No copy can be made: refused OUT LOUD, and told when the NPC is free.
+  outcome = 'not_relevant';
+  alice.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  const refused = (await alice.waitEvent('ScriptOrderRefused')).value as { why?: string; kind?: string };
+  assert.equal(refused.why, 'follower_owned');
+  assert.equal(refused.kind, 'ai');
+  await alice.waitEvent('ChatMessage', (v) => (v as { channel?: string; text?: string }).channel === 'server'
+    && /someone else/.test((v as { text?: string }).text ?? ''));
+  bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC }); // bob dismisses
+  await alice.waitEvent('ChatMessage', (v) => /free again/.test((v as { text?: string }).text ?? ''));
+});
+
 // #293: ActorRevive is ActorDeath's inverse. The doc forgets the death (worldstate.ts
 // `delete doc.actorDeaths[ref.key]`) and the room hears it; a later entrant is not told
 // the resurrected NPC is dead.

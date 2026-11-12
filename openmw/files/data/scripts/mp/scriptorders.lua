@@ -134,6 +134,11 @@ end
 scriptorders.handlers.MP_ScriptOrderRefused = function(data)
     if mp.isSystem() then return end
     print(string.format('[mp] script order refused: %s (%s)', tostring(data.kind), tostring(data.why)))
+    -- OT3-278 (F5): a dialogue's AIFollow did stack a package on our puppet; take it back off
+    -- (the server says why in the chat log and tells us when the NPC is free).
+    if data.kind == 'ai' and (data.why == 'follower_owned' or data.why == 'escort_capped') then
+        pcall(actors.dropFollowClaim, data)
+    end
     pcall(function() mp.set('scriptOrderRefused', tostring(data.kind) .. ':' .. tostring(data.why)) end)
 end
 

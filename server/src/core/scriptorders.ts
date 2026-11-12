@@ -242,6 +242,8 @@ export class ScriptOrders {
         player.peer.sendEvent('ScriptOrderRefused', {
           ...objRefToJs(ref), cellKey, kind, why: claim === 'owned' ? 'follower_owned' : 'follower_cap',
         });
+        // OT3-278 (F5): said to the player too, not only to the log and the scenario mirror.
+        if (claim === 'owned') player.peer.sendEvent('ChatMessage', { channel: 'server', text: 'They are already travelling with someone else. Ask again later.' });
         return drop(claim === 'owned' ? 'follower_owned' : 'follower_cap');
       }
     }

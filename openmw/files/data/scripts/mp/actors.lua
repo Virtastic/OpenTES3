@@ -968,6 +968,18 @@ function actors.noteFollow(obj, target, escort)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
+-- OT3-278 (F5): the server refused our follow claim (another character has this NPC and no
+-- private copy could be made). Drop the package our dialogue stacked on the puppet, which
+-- the holder never runs, and forget the claim so no "stopped following" goes out for it.
+function actors.dropFollowClaim(data)
+    local obj = actorOf(data)
+    if not obj then return false end
+    claimedFollow[refKeyOf(obj)] = nil
+    pcall(function() obj:sendEvent('RemoveAIPackages', 'Follow') end)
+    pcall(function() obj:sendEvent('RemoveAIPackages', 'Escort') end)
+    return true
+end
+
 -- PERSUASION, the sending half. Called by quests.lua when a conversation ends and the NPC's
 -- disposition is not what it was when it began. The server admits it from the player who
 -- held that NPC's dialogue lock (worldstate.ts), so this is sent BEFORE the lock is released.

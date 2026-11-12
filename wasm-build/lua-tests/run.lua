@@ -9382,6 +9382,14 @@ do
   check('the holder keeps one modifier per avatar and does not write them into the NPC',
     actors.dispositionToward(npc, 3) == 85 and actors.dispositionToward(npc, 4) == 35
     and actors.dispositionToward(npc, 5) == 45 and engine[npc.id] == 60)
+  -- F5: a refused follow claim takes the dialogue's package back off our puppet.
+  local got = {}
+  npc.sendEvent = function(_, name, arg) got[#got + 1] = name .. ':' .. tostring(arg) end
+  check('a refused follow claim drops the local Follow/Escort package',
+    actors.dropFollowClaim({ ref = npc }) == true and table.concat(got, ',') == 'RemoveAIPackages:Follow,RemoveAIPackages:Escort', table.concat(got, ','))
+  local so = io.open('./openmw/files/data/scripts/mp/scriptorders.lua'):read('*a')
+  check('ScriptOrderRefused follower_owned/escort_capped calls dropFollowClaim',
+    so:find("pcall(actors.dropFollowClaim, data)", 1, true) ~= nil)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end
