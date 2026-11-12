@@ -743,6 +743,11 @@ export class WorldState {
     this.cells.setContentList(names);
     this.onContentList?.(names); // OT3-278: the phase tables are re-keyed into the same list
   }
+  /** OT3-278: the phase-table half of adoptContentList alone, for a loopback peer's list in a
+   *  world that does not pin one (no game data on disk): the tables follow, the cell docs do not. */
+  adoptPhaseContentList(manifest: { name: string; idx: number }[]): void {
+    this.onContentList?.([...manifest].sort((a, b) => a.idx - b.idx).map((e) => e.name));
+  }
   /** OT3-278: the world's content list was adopted (server.ts: ContentTable.adoptContentList). */
   onContentList?: (names: string[]) => void;
 

@@ -1736,6 +1736,12 @@ export class Connection implements Peer {
     if (this.isSystem && isLoopback(this.ip) && this.ctx.gameDataOk && !this.ctx.content.peerPinned) {
       this.ctx.content.setAuthoritative(msg.manifest);
       this.ctx.world.adoptContentList(msg.manifest); // backlog 298: remap cell docs on a list change
+    } else if (this.isSystem && isLoopback(this.ip) && !this.ctx.content.peerPinned) {
+      // OT3-278: a world without validated game data on disk (the harness's testhost) never pins,
+      // so the phase tables were never re-keyed and no wire refKey (Morrowind.esm = 1) ever matched
+      // a table key (= 0): every quest effect took the shared path. The peer's list still names the
+      // engine's content indexes: re-key the tables by it (the cell docs are left alone).
+      this.ctx.world.adoptPhaseContentList(msg.manifest);
     }
     // OT3-30: a BRAND-NEW world (no list persisted by an earlier peer) is unpinned until its
     // own peer says hello, and an unpinned gate is adopt-first -- the first player to arrive,

@@ -37,6 +37,13 @@ export async function waitSrv(ctx, event, pred, timeoutMs, what) {
   }
 }
 
+/** OT3-278 diagnostic for a missing capture: did the server load the tables and re-key them into
+ *  the world's content list? (Both are boot/hello lines, far above the FAIL's 40-line tail.) */
+export function tablesNote(ctx) {
+  const pick = (ev) => JSON.stringify(srvEvents(ctx, ev).at(-1) ?? null);
+  return ` [tables: phase_refs=${pick('content_table.phase_refs')} phase_rekeyed=${pick('content_table.phase_rekeyed')}]`;
+}
+
 /** The sim peer's "[mp]" narration: a hand-started peer's stdout (ctx.peerLogTail) plus a
  *  server-managed peer's lines, which the server logs as simpeer.output (deduplicated: a line
  *  repeated verbatim is logged once). */

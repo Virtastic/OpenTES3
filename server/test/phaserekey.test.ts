@@ -56,3 +56,28 @@ test('scanIndexMap', () => {
   assert.deepEqual([...scanIndexMap(undefined, WORLD)], [[0, 1], [1, 2], [2, 3]]);
   assert.deepEqual([...scanIndexMap(['tribunal.esm', 'Morrowind.esm'], WORLD)], [[0, 2], [1, 1]]);
 });
+
+test('e2e: a world without game data on disk (the harness testhost) re-keys its tables from the peer\'s hello', async () => {
+  const { startServer } = await import('../src/server');
+  const { TestClient, tmpDataDir } = await import('./helpers');
+  const { recentLogs } = await import('../src/log');
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables();
+  const since = new Date().toISOString();
+  const server = await startServer({ requireGameData: false, configOverride: { server: { password: 'peer-secret-1' } }, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  try {
+    const peer = await TestClient.connect(server.port);
+    peer.system = true;
+    peer.serverPassword = 'peer-secret-1';
+    await peer.joinAsNew('simpeer_world', undefined, [
+      { name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Morrowind.esm', size: 79837557, idx: 1 }, { name: 'mp.omwscripts', size: 1234, idx: 2 },
+    ]);
+    const rekey = recentLogs(2000, 'content_table.phase_rekeyed').filter((e) => e.ts >= since).at(-1);
+    assert.ok(rekey, 'the tables were never re-keyed into the peer\'s list');
+    assert.deepEqual(rekey['map'], { 0: 1 });
+    peer.ws.close();
+  } finally {
+    await server.close();
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+});

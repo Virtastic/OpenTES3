@@ -40,7 +40,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RETAIL, SEYDA, STEP, FARGOTH, factsOf, hasFact, ownerToken, realTables, seydaPair, srvEvents, waitSrv } from './_phase.mjs';
+import { RETAIL, SEYDA, STEP, FARGOTH, factsOf, hasFact, ownerToken, realTables, seydaPair, srvEvents, tablesNote, waitSrv } from './_phase.mjs';
 
 export const serverRules = '\n[sharing]\nquestEffectCheck = "observe"\n';
 export const serverEnv = () => { const d = lockTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
@@ -89,7 +89,7 @@ export default async function run(ctx) {
   await a.cmd(`mwscript:${FARGOTH.id}:AddItem "${ITEM}" 1`);
   assert.ok(!a.logMatches(/mpTestRunScript: engine built without OMW_TEST_HOOKS/).length, 'the engine has no mp.testRunResult: bake it with TEST_HOOKS=1');
   const cap = await waitSrv(ctx, 'phase.capture', (es) => es.find((e) => e.kind === 'additem' && e.refKey === FARGOTH.key), STEP,
-    "A's AddItem on Fargoth was captured as a fact");
+    `A's AddItem on Fargoth was captured as a fact${tablesNote(ctx)}`);
   ctx.log(`captured: ${JSON.stringify(cap)}`);
   assert.equal(String(cap.script ?? '').toLowerCase(), `@dialogue:${FARGOTH.id}`, `the effect did not come from the dialogue-result path: ${JSON.stringify(cap)}`);
   assert.equal(cap.from, 'human', `the gift was reported by the peer, not A's engine: ${JSON.stringify(cap)}`);

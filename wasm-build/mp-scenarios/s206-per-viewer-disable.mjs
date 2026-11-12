@@ -19,7 +19,7 @@
 // data; a laptop sweep has none), so this scenario hands its server a one-ref phase-refs.json
 // (OMW_PHASE_TABLES). RETAIL DATA + a simulating sim peer required.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, SEYDA, STEP, VODUNIUS, disabledExpr, factsOf, goneExpr, hasFact, ownerToken, relog, seydaPair, standingExpr, tinyTables } from './_phase.mjs';
+import { BOOT, RETAIL, SEYDA, STEP, VODUNIUS, disabledExpr, factsOf, goneExpr, hasFact, ownerToken, relog, seydaPair, standingExpr, tablesNote, tinyTables } from './_phase.mjs';
 
 export const serverEnv = () => ({ OMW_PHASE_TABLES: tinyTables({
   'phase-refs.json': { [SEYDA]: { [VODUNIUS.ref]: { id: VODUNIUS.id, ops: ['disable', 'removeitem'], stages: [`${VODUNIUS.quest}:${VODUNIUS.stage}`] } } },
@@ -61,7 +61,7 @@ export default async function run(ctx) {
     fa = await factsOf(ctx, token, `pv-a-${ctx.runId}`);
     if (hasFact(fa, SEYDA, VODUNIUS.key, 'disabled')) break;
   }
-  assert.ok(hasFact(fa, SEYDA, VODUNIUS.key, 'disabled'), `the server holds no 'disabled' fact for A on ${VODUNIUS.key}: ${JSON.stringify(fa).slice(0, 600)}`);
+  assert.ok(hasFact(fa, SEYDA, VODUNIUS.key, 'disabled'), `the server holds no 'disabled' fact for A on ${VODUNIUS.key}: ${JSON.stringify(fa).slice(0, 600)}${tablesNote(ctx)}`);
   const fb = await factsOf(ctx, token, `pv-b-${ctx.runId}`);
   assert.ok(!hasFact(fb, SEYDA, VODUNIUS.key), `B holds a fact on ${VODUNIUS.key} that only A's quest caused: ${JSON.stringify(fb).slice(0, 600)}`);
 
