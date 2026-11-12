@@ -1923,10 +1923,6 @@ local script = {
                 uiBusy = busyNow
                 core.sendGlobalEvent('mpUiBusy', { busy = busyNow })
             end
-            -- Esc (or any other window) closed our Interface mode -> drop the chat window.
-            if chatElement and data.newMode == nil then
-                destroyChat()
-            end
             -- M6: leaving the dialogue window releases the NPC's conversation lock
             -- (PROTOCOL.md §M6: "released on close, cell change, or disconnect").
             -- A service window opened FROM the dialogue (Dialogue -> Barter -> Dialogue) is still
