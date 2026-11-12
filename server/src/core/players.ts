@@ -283,6 +283,9 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** OT3-278 outbox: the highest one-shot seq applied (mirror of the doc's `oseq`); set only for
+   *  a client that speaks the outbox, so a sync names it only to clients that can read it. */
+  oseqApplied?: number;
   // P4: gold accepted from inventory declarations in the current minute (playerstate.ts).
   goldWindow?: { at: number; gained: number };
   // OT3-278 (false-positives F3): per-key refilling budgets for inventory gains the server saw no

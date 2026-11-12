@@ -290,6 +290,7 @@ export const metrics = {
   pongTimeouts: reg(new Counter('omwmp_pong_timeout_drops_total', 'Sockets reaped by the ping keepalive.', [])),
   // budget: msgs | bytes | login (these disconnect) | move_shed | actor_shed (these drop the
   // frame and keep the session — see Connection.onMessage).
+  outboxEvents: reg(new Counter('omwmp_outbox_events_total', 'OT3-278: stamped one-shot events, by verdict (apply, dup = replay of an applied one, gap = seqs skipped).', ['verdict'])),
   rateLimited: reg(new Counter('omwmp_rate_limited_total', 'Rate-limit trips, by which budget ran out.', ['budget'])),
   avatarItemLayoutSkipped: reg(new Counter('omwmp_avatar_item_layout_skipped_total', 'Peer item-state buckets left out because the avatar held a different count than the doc (backlog 507).', [])),
 

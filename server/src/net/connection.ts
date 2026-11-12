@@ -141,6 +141,7 @@ import {
   helloOk,
   welcome,
   pong,
+  outboxAck,
   disconnectMsg,
   profileResult,
   characterResult,
@@ -157,6 +158,9 @@ import {
   type DisconnectCode,
 } from '../proto/session';
 import { log } from '../log';
+import { OSEQ_KEY, admitOseq, validOseq } from './outbox';
+/** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
+const ACK_DELAY_MS = 200;
 import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { metrics } from '../metrics';
@@ -390,6 +394,9 @@ export class Connection implements Peer {
   // The page reported its tab hidden (ClientVisibility): lossy streams wait in `held` until it
   // is shown again, the avatar stands still, and a backlog does not end the session.
   private hidden = false;
+  // OT3-278 outbox (net/outbox.ts): this client stamps one-shot events; acks are batched.
+  private outbox = false;
+  private ackTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly ws: WebSocket,
@@ -609,6 +616,7 @@ export class Connection implements Peer {
     }
     clearTimeout(this.helloTimer);
     clearTimeout(this.systemAuthTimer);
+    clearTimeout(this.ackTimer);
     this.ctx.sessions.remove(this.sessionToken); // Phase B: no linking after the socket dies
     if (this.contentHeld) this.ctx.content.release();
     if (this.engineHeld) this.ctx.engine.release();
@@ -954,6 +962,36 @@ export class Connection implements Peer {
     this.disconnect(result, detail);
   }
 
+  // OT3-278 outbox. The seq is recorded BEFORE the handler runs, in the same doc: a handler that
+  // writes 'now' takes it to disk with its own change, and one that writes later takes it with
+  // its change too (the whole doc is one row). Refused events count as applied: replaying a
+  // refusal would only be refused again.
+  private admitOneShot(name: string, seq: number): boolean {
+    const p = this.player!;
+    const applied = p.oseqApplied ?? 0;
+    const verdict = admitOseq(applied, seq);
+    this.scheduleAck();
+    if (verdict === 'dup') {
+      metrics.outboxEvents.inc({ verdict });
+      return false;
+    }
+    metrics.outboxEvents.inc({ verdict });
+    if (verdict === 'gap') log('warn', 'outbox.gap', { player: p.name, name, applied, seq });
+    p.oseqApplied = seq;
+    this.ctx.players.update(p.charId, (doc) => { doc.oseq = seq; });
+    return true;
+  }
+
+  // One cumulative Ack per ACK_DELAY_MS at most, carrying the newest applied seq.
+  private scheduleAck(): void {
+    if (this.ackTimer) return;
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = undefined;
+      if (this.player?.oseqApplied !== undefined && this.state === 'IN_WORLD') this.sendText(outboxAck(this.player.oseqApplied));
+    }, ACK_DELAY_MS);
+    this.ackTimer.unref();
+  }
+
   private requireState(want: SessionState, what: string): void {
     if (this.state !== want) throw new SessionParseError(`${what} not valid in state ${this.state}`);
   }
@@ -998,6 +1036,13 @@ export class Connection implements Peer {
       log('warn', 'conn.bad_lser', { ip: this.ip, name, error: err instanceof LserError ? err.code : String(err) });
       metrics.protocolErrors.inc({ kind: 'bad_lser' });
       return;
+    }
+    // OT3-278 outbox: a stamped one-shot is applied once, in order. A replay of one already
+    // applied (its ack was lost with the connection) is acknowledged again and dropped.
+    if (this.outbox && value instanceof Map && value.has(OSEQ_KEY)) {
+      const stamp = value.get(OSEQ_KEY);
+      value.delete(OSEQ_KEY);
+      if (validOseq(stamp) && !this.admitOneShot(name, stamp)) return;
     }
     if (name === 'PlayerCellChange') {
       this.handleCellChange(value);
@@ -1863,6 +1908,7 @@ export class Connection implements Peer {
       }, Connection.SYSTEM_AUTH_DEADLINE_MS);
       this.systemAuthTimer.unref?.();
     }
+    this.outbox = msg.outbox === 1 && !this.isSystem; // OT3-278
     // proto 3 = the 2026-09-15 wire (proto 2 was the mp912026 overhaul: the input tier replaced
     // client movement authority, the party/voice event family is gone, and Solo/Party is
     // the whole world model. A proto-1 client would half-work and then desync confusingly;
@@ -2515,8 +2561,13 @@ export class Connection implements Peer {
     // guest who was clean at home walked past guards the peer had hunting them.
     this.ctx.quests.seedBounty(this.player);
     const explored = this.ctx.m7.exploredFor(this.player); // backlog 260: own map, or the campaign's when shared
+    // OT3-278 outbox: the applied seq from the doc this session plays (what a restart kept).
+    if (this.outbox) this.player.oseqApplied = this.ctx.players.getCached(this.player.charId)?.oseq ?? doc?.oseq ?? 0;
     const record = doc && (doc.appearance || forceRecord)
-      ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}) }
+      ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
+          // OT3-278: what the server changed since the last declaration, [] = nothing; only
+          // an outbox client reads it (warm-resume inventory reconcile, global.lua restoreTick).
+          ...(this.outbox ? { invSrv: this.ctx.players.getCached(this.player.charId)?.invSrv ?? doc.invSrv ?? [] } : {}) }
       : null;
     // serverSeq = binary seq already consumed for this connection (0: none yet).
     this.player.downedFlags = this.ctx.config.rules.downed === true; // OT3-323: /live rules.downed on checks this
@@ -2540,6 +2591,7 @@ export class Connection implements Peer {
           bleedMaxMs: Math.round(Math.max(0, ...(this.ctx.config.rules.bleedOutSec ?? [45, 30, 15])) * 1000),
         } } : {}),
         simulated: this.ctx.config.simPeer.enabled || this.ctx.worldPeer() !== undefined,
+        ...(this.player.oseqApplied !== undefined ? { oseq: this.player.oseqApplied } : {}), // OT3-278
         respawn: {
           cellKey: this.ctx.config.rules.respawnCellKey, x: this.ctx.config.rules.respawnX,
           y: this.ctx.config.rules.respawnY, z: this.ctx.config.rules.respawnZ,

@@ -857,8 +857,11 @@ export class Quests {
       const [a, b] = k.split('|');
       return { a, b, v };
     });
+    // OT3-278 outbox: the one-shot seq this state already includes. A client still holding an
+    // un-acknowledged stage above it keeps its own for that quest instead of regressing to this.
     player.peer.sendEvent('JournalSync', { quests, journalLog, topics, ...(topicLog.length > 0 ? { topicLog } : {}),
-      ...(factionReactions.length > 0 ? { factionReactions } : {}) });
+      ...(factionReactions.length > 0 ? { factionReactions } : {}),
+      ...(player.oseqApplied !== undefined ? { oseq: player.oseqApplied } : {}) });
   }
 
   // ---------------------------------------------------------------- globals
@@ -1116,7 +1119,8 @@ export class Quests {
       seqs[k] = g.seq;
     }
     if (Object.keys(globals).length === 0) return;
-    player.peer.sendEvent('GlobalVarSync', { globals, ...(Object.keys(seqs).length > 0 ? { seqs } : {}) });
+    player.peer.sendEvent('GlobalVarSync', { globals, ...(Object.keys(seqs).length > 0 ? { seqs } : {}),
+      ...(player.oseqApplied !== undefined ? { oseq: player.oseqApplied } : {}) }); // OT3-278: what it covers
   }
 
   // Per-object MWScript locals, filed under the OBJECT's cell.

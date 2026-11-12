@@ -20,6 +20,7 @@ import { writeCaddyfile } from './net/admin/caddy-config';
 import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
+import { markServerInv } from './net/outbox'; // OT3-278
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -847,6 +848,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const inv = doc.inventory;
       const at = inv?.findIndex((i) => i.id === recordId) ?? -1;
       if (!inv || at < 0) return;
+      markServerInv(doc, [recordId]); // OT3-278: a resume takes this count from the server
       const left = inv[at]!.n - fromDoc;
       if (left > 0) inv[at]!.n = left;
       else inv.splice(at, 1);
@@ -890,6 +892,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const lc = credit.id.toLowerCase();
         const at = inv.find((i) => i.id.toLowerCase() === lc);
         if (at) at.n += credit.n; else inv.push({ id: credit.id, n: credit.n });
+        markServerInv(doc, [credit.id]); // OT3-278
       }, 'sweep');
       // The client's own report of this take may already be in the ledger (it takes
       // optimistically) or still on its way: either way it must not count a second time.
@@ -1275,7 +1278,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const trades = new Trades({
     findByName: (name) => roster.findByName(name),
     inventoryOf: (charId) => playerStore.getCached(charId)?.inventory ?? [],
-    setInventory: (charId, inv) => playerStore.update(charId, (doc) => { doc.inventory = inv; }, 'now'),
+    // OT3-278: every id whose count the trade moved is the server's on a resume (a TradeApply
+    // lost with the connection never reached the client's pack).
+    setInventory: (charId, inv) => playerStore.update(charId, (doc) => {
+      const before = new Map((doc.inventory ?? []).map((i) => [i.id, i.n]));
+      const changed = new Set<string>();
+      for (const i of inv) if (before.get(i.id) !== i.n) changed.add(i.id);
+      for (const id of before.keys()) if (!inv.some((i) => i.id === id)) changed.add(id);
+      doc.inventory = inv;
+      if (changed.size > 0) markServerInv(doc, changed);
+    }, 'now'),
     atomically: (fn) => playerStore.batch(fn), // OT3-278
     send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
     ledger: (e) => tradeLedger.write(e),

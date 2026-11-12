@@ -1336,6 +1336,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
+    delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
     // client's own states are ignored; COUNTS above still land, those stay client/M3-owned.

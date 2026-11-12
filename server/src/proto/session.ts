@@ -39,6 +39,10 @@ export interface SessionHello {
   // modified client can omit it. A world that is not a harness world refuses it ([engine]
   // refuseTestBuilds). Absent = false, so every older client is unaffected.
   testHooks?: boolean;
+  // OT3-278 outbox: this client stamps its one-shot progress events with `oseq` and replays the
+  // un-acknowledged ones after a reconnect (PROTOCOL.md "One-shot outbox"). Absent = an older
+  // client: no stamps, no Ack, nothing else changes.
+  outbox?: 1;
 }
 export interface SessionRegister {
   t: 'SessionRegister';
@@ -187,6 +191,7 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
         ...(o['simulatesActors'] === true ? { simulatesActors: true } : {}),
         ...(o['system'] === true ? { system: true } : {}),
         ...(o['testHooks'] === true ? { testHooks: true } : {}),
+        ...(o['outbox'] === 1 ? { outbox: 1 as const } : {}),
       };
     case 'SessionRegister':
       return {
@@ -279,6 +284,9 @@ interface SessionFlags {
   playerCollision?: boolean;
   // OT3-294: present only when [rules] downed = true: what a client needs to draw hold-to-revive.
   downed?: { holdMs: number; range: number; protectMs: number; reviveBy: 'anyone' | 'party'; bleedMaxMs?: number };
+  // OT3-278 outbox: the highest one-shot seq this character has had applied. Sent only to a
+  // client that said `outbox: 1` in its hello; its next stamp is above this.
+  oseq?: number;
 }
 
 // Character slots: what the client's select UI needs — never the whole doc.
@@ -335,6 +343,12 @@ export function characterResult(ok: boolean, characters: WelcomeCharacter[], err
 
 export function profileResult(ok: boolean, error?: string): string {
   return JSON.stringify({ t: 'ProfileResult', ok, ...(error !== undefined ? { error } : {}) });
+}
+
+// OT3-278 outbox: cumulative acknowledgement, every one-shot up to and including `seq` is
+// applied (or was a duplicate). Batched (connection.ts ACK_DELAY_MS) and repeated as a heartbeat.
+export function outboxAck(seq: number): string {
+  return JSON.stringify({ t: 'Ack', seq });
 }
 
 export function pong(clientTime: number, serverTime: number): string {

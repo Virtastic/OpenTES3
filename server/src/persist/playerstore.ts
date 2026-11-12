@@ -332,6 +332,14 @@ export interface PlayerDoc {
   // flush once the world's list is known; a doc stamped under another list is remapped by
   // file name (PlayerStore.adoptContentList, and lazily on load). Absent = predates the stamp.
   keyspace?: string[];
+  // OT3-278 outbox: the highest one-shot event seq applied for this character (net/outbox.ts).
+  // Written in the same doc as the state those events changed, so a restart neither replays an
+  // applied event nor forgets one: the client replays everything above it.
+  oseq?: number;
+  // OT3-278 resume reconcile: record ids whose count the SERVER changed (a trade, a container
+  // take/put, a drop) since this character's last accepted inventory declaration. On a warm
+  // resume the server's count wins for these, both ways; every other id is the client's.
+  invSrv?: string[];
 }
 
 /** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN
