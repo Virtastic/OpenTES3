@@ -507,3 +507,22 @@ test('live rules.downed: off stands every downed player up and drops parked down
   const none = staffRig({ liveConfig: { ...cfg, rules: { downed: false } } });
   assert.match((await none.admin.execRec(owner, 'live', ['rules.downed', 'on'])).message, /needs the Settings page and a restart/);
 });
+
+test('forks: /forks lists private escorts beside fights and /forks end ends one (home, or `here`), audited', async () => {
+  const ended: string[] = [];
+  const escorts = {
+    all: () => [{ id: 'e5c0', home: '-3,-2', refKey: 'c:777:0', cellKey: '-3,-1', members: ['ann#1'], since: Date.now() - 5000, awaySince: Date.now() - 2000 }],
+    staffEnd: (id: string, _by: string, here: boolean) => { if (id !== 'e5c0') return undefined; ended.push(`${id}:${here}`); return { cellKey: '-3,-1', home: '-3,-2', members: 1, at: here ? '-3,-1' : '-3,-2' }; },
+  };
+  const x = staffRig({ escorts });
+  assert.match((await x.run('forks Ann')).message, /^e5c0 ESCORT c:777:0 \(home -3,-2\) @-3,-1 5 s, members Ann; nobody near for 2 s$/);
+  assert.match((await x.run('forks -3,-2')).message, /ESCORT/, 'by its home cell too');
+  assert.match((await x.run('list')).message, /fork e5c0/);
+  assert.equal((await x.run('forks end e5c0 -- x')).outcome, 'ok');
+  const h = await x.run('forks end e5c0 here -- stuck on a rock');
+  assert.match(h.message, /NPC is standing in -3,-1/);
+  assert.deepEqual(ended, ['e5c0:false', 'e5c0:true']);
+  assert.equal(x.rows().find((e) => e.cmd === 'forks' && e.outcome === 'ok')?.fields?.escort, true);
+  assert.equal((await x.run('forks end f00d -- x')).outcome, 'error', 'no such id');
+  assert.equal((await x.run('forks end e5c0 there -- x')).outcome, 'error');
+});

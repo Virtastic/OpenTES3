@@ -284,3 +284,22 @@ test('ScriptOrders: a phase-relevant follow forks (never claimed, never forwarde
   assert.deepEqual(claims, [`char-a|${MERC}`]);
   assert.equal(peer.sent.at(-1)!.body['vphase'], undefined);
 });
+
+// OT3-323: staff end a stuck escort (/forks end <id> [here]).
+test('staffEnd: the copy is retired; the NPC goes home for the members, or stays where it stands with `here`', () => {
+  for (const here of [false, true]) {
+    const r = rig();
+    const a = r.add(1, 'a');
+    r.escorts.start(1, HOME, HOME, NPC);
+    const k = r.index.keyOf('a', HOME)!;
+    a.cellKey = NEXT;
+    r.escorts.onCellChange(9, HOME, NPC, k, NEXT, { x: 5, y: 6, z: 7, rotZ: 0 });
+    const id = r.escorts.of('a', NPC)!.id;
+    assert.equal(r.escorts.staffEnd('nope', 'Adm', here), undefined);
+    const out = r.escorts.staffEnd(id, 'Adm', here)!;
+    assert.deepEqual(out, { cellKey: NEXT, home: HOME, members: 1, at: here ? NEXT : HOME });
+    assert.equal(r.escorts.size, 0);
+    assert.equal(r.variants.size, 0, 'the peer copy is retired');
+    assert.deepEqual(r.fact('a'), here ? { t: 'moved', cell: NEXT, pos: [5, 6, 7], rot: [0, 0, 0] } : undefined);
+  }
+});

@@ -156,6 +156,11 @@ interface AdminCtx {
   };
   // OT3-323: the warned restart (core/restart.ts).
   restart?: Pick<RestartCountdown, 'start' | 'cancel' | 'pending'>;
+  // OT3-323: private escorts (phase/escort.ts EscortForks), listed and ended with /forks.
+  escorts?: {
+    all(): { id: string; home: string; refKey: string; cellKey: string; members: string[]; since: number; awaySince?: number }[];
+    staffEnd(id: string, by: string, here: boolean): { cellKey: string; home: string; members: number; at: string } | undefined;
+  };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -338,7 +343,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const forks = ctx.forks?.all() ?? [];
       return players.map((p) => {
         const party = ctx.partyOf?.(p.id).map((id) => ctx.roster.get?.(id)?.name ?? `#${id}`) ?? [];
-        const fork = forks.find((f) => f.members.includes(p.charId));
+        const fork = forks.find((f) => f.members.includes(p.charId)) ?? ctx.escorts?.all().find((e) => e.members.includes(p.charId));
         return `#${p.id} ${p.name} (${p.accountKey} ${p.charId}) [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`
           + (p.system === true ? ' SIM PEER' : '') + (party.length ? ` party: ${party.join(', ')}` : '')
           + (down.has(p.id) ? ' DOWNED' : '') + (fork ? ` fork ${fork.id}` : '');
@@ -770,31 +775,46 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // everyone else, or the original looks dead to them). Live: the fact deltas reach screens now.
   forks: {
     minRank: 1,
-    usage: '/forks [player|cellKey] | /forks end <id> -- <reason>',
-    help: 'list running private fights (id, cell, age, members, actors); end one: live copies go back to the world, dead ones stay dead for the members',
+    usage: '/forks [player|cellKey] | /forks end <id> [here] -- <reason>',
+    help: 'list running private fights and escorts (id, cell, age, members, actors); end one: fight copies go back to the world (dead ones stay dead for the members); an escort\'s NPC goes home, or stays where it stands with `here`',
     async run(ctx, actor, args, rec) {
       const fk = ctx.forks;
-      if (!fk) return rec.no('unavailable', 'Private fights are not available on this world.');
+      const es = ctx.escorts;
+      if (!fk && !es) return rec.no('unavailable', 'Private fights are not available on this world.');
       if (args[0] === 'end') {
         const id = arg(args, 1);
         const sep = args.indexOf('--');
         const reason = sep >= 0 ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
-        if (!id || !reason) return usage(rec, '/forks end <id> -- <reason>');
+        const here = args[2] === 'here';
+        if (!id || !reason || (sep !== 2 && !(here && sep === 3))) return usage(rec, '/forks end <id> [here] -- <reason>');
         rec.reason = reason;
         rec.targetKey = `fork#${id}`;
-        const r = fk.staffEnd(id, actor.name);
-        if (!r) return rec.no('notfound', `No running fork ${id} (it may have ended by itself; /forks lists them).`);
+        // OT3-323: an escort id first (the two id spaces never collide: both are random hex).
+        const er = es?.staffEnd(id, actor.name, here);
+        if (er) {
+          audit(rec, actor, 'forks', { end: id, escort: true, cellKey: er.cellKey, home: er.home, members: er.members, here, reason });
+          return `Ended escort ${id} (in ${er.cellKey}): the copy is retired; for its ${er.members} member(s) the NPC is ${er.at === er.home ? `back at its place in ${er.home}` : `standing in ${er.at}`}.`;
+        }
+        if (here) return usage(rec, '`here` is for an escort; /forks end <id> -- <reason>');
+        const r = fk?.staffEnd(id, actor.name);
+        if (!r) return rec.no('notfound', `No running fork or escort ${id} (it may have ended by itself; /forks lists them).`);
         audit(rec, actor, 'forks', { end: id, cellKey: r.cellKey, members: r.members, released: r.released, dead: r.dead, reason });
         return `Ended fork ${id} in ${r.cellKey}: ${r.released} fighting cop${r.released === 1 ? 'y' : 'ies'} back to the world, ${r.dead} dead for its ${r.members} member(s).`;
       }
       const filter = args.join(' ').trim();
       const who = filter ? ctx.roster.findByName(filter) : undefined;
       const now = Date.now();
-      const rows = fk.all().filter((f) => !filter || (who ? f.members.includes(who.charId) : f.cellKey.toLowerCase() === filter.toLowerCase()));
-      if (rows.length === 0) return filter ? `No running fork for "${filter}".` : 'No private fights running.';
+      const match = (members: string[], cells: string[]) => !filter || (who ? members.includes(who.charId) : cells.some((c) => c.toLowerCase() === filter.toLowerCase()));
+      const rows = (fk?.all() ?? []).filter((f) => match(f.members, [f.cellKey]));
+      const escorts = (es?.all() ?? []).filter((e) => match(e.members, [e.cellKey, e.home]));
+      if (rows.length === 0 && escorts.length === 0) return filter ? `No running fork for "${filter}".` : 'No private fights running.';
       const nameOf = (c: string) => ctx.roster.activeForChar?.(c)?.name ?? ctx.chars?.nameOf?.(c) ?? c;
-      return rows.slice(0, 40).map((f) => `${f.id} @${f.cellKey} ${Math.round((now - f.since) / 1000)} s, members ${f.members.map(nameOf).join(', ')}; `
-        + [...f.actors.values()].map((a) => `${a.recordId ?? a.refKey} ${a.state}`).join(', ')).join('\n');
+      return [
+        ...rows.map((f) => `${f.id} @${f.cellKey} ${Math.round((now - f.since) / 1000)} s, members ${f.members.map(nameOf).join(', ')}; `
+          + [...f.actors.values()].map((a) => `${a.recordId ?? a.refKey} ${a.state}`).join(', ')),
+        ...escorts.map((e) => `${e.id} ESCORT ${e.refKey} (home ${e.home}) @${e.cellKey} ${Math.round((now - e.since) / 1000)} s, members ${e.members.map(nameOf).join(', ')}`
+          + (e.awaySince !== undefined ? `; nobody near for ${Math.round((now - e.awaySince) / 1000)} s` : '')),
+      ].slice(0, 40).join('\n');
     },
   },
   // OT3-194: force a new name on a character (an offensive one). Online targets are

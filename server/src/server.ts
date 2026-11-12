@@ -374,6 +374,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get questEffects() { return questEffects; },
     get downed() { return downed; }, // OT3-159
     get forks() { return forks; },
+    get escorts() { return escorts; }, // OT3-323
     refs: world,
     liveConfig: config,
     partyOf: (id) => api.partyOnline?.(id) ?? [],

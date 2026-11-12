@@ -306,5 +306,18 @@ export class EscortForks {
     return n;
   }
 
+  /** OT3-323 staff (/forks end): end a stuck escort. Its copy is retired on the peer; `here` keeps
+   *  the NPC where the server last placed it (an at-rest `moved` fact, as an abandoned escort),
+   *  else it is back at its own place for the members. */
+  staffEnd(id: string, by: string, here: boolean): { cellKey: string; home: string; members: number; at: string } | undefined {
+    const e = this.escorts.get(id);
+    if (!e) return undefined;
+    this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'staff');
+    const members = e.members.length;
+    this.end(e, 'staff', here);
+    log('warn', 'phase.escort_staff_end', { id, refKey: e.refKey, cellKey: e.cellKey, by, here });
+    return { cellKey: e.cellKey, home: e.home, members, at: here && e.cellKey !== e.home && e.pose ? e.cellKey : e.home };
+  }
+
   clear(): void { this.escorts.clear(); }
 }
