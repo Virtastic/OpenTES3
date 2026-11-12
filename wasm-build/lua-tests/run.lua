@@ -11095,6 +11095,15 @@ do
       and not fn:find('    hitHandlerRegistered = true\n    I.Combat', 1, true))
 end
 
+-- Finding 37: the story licence was looked up by tostring(attackerId) ("5.0" under 5.4).
+do
+  local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
+  local key = excerpt('./openmw/files/data/scripts/mp/combat.lua', 'local function pidKey(x)\n', '\ncombat.handlers.MP_StoryLicense', nil, 'return pidKey', {})
+  check('combat.lua keys the story licence by pidKey (%.0f), never tostring of a wire id',
+    key ~= nil and key()(5) == '5' and key()(5.0) == '5' and key()('5') == '5'
+      and not cb:find('byPlayer[tostring(', 1, true) and select(2, cb:gsub('story%.byPlayer%[pidKey%(attackerId%)%]', '')) == 2)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

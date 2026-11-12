@@ -468,6 +468,13 @@ end
 combat.handlers.MP_CombatProjectile = function() end
 
 -- OT3-164. Server truth every 2 s; the avatar map rides it to companion.lua's melee veto.
+-- OT3-278: ONE KEY FOR A PLAYER ID ON BOTH INTERPRETERS. tostring(5.0) is "5.0" under Lua 5.4
+-- and "5" under LuaJIT, and the licence's own keys are the JSON object's ("5"): '%.0f' is "5"
+-- on both, whatever the id arrived as.
+local function pidKey(x)
+    local n = tonumber(x)
+    return n and string.format('%.0f', n) or tostring(x)
+end
 combat.handlers.MP_StoryLicense = function(data)
     local function set(ids)
         local s = {}
@@ -476,9 +483,9 @@ combat.handlers.MP_StoryLicense = function(data)
     end
     local byPlayer, byAvatar = {}, {}
     for pid, ids in pairs(data.players or {}) do
-        byPlayer[tostring(pid)] = set(ids)
+        byPlayer[pidKey(pid)] = set(ids)
         local obj = deps and deps.puppetObjOf(tonumber(pid))
-        if obj then byAvatar[obj.id] = byPlayer[tostring(pid)] end
+        if obj then byAvatar[obj.id] = byPlayer[pidKey(pid)] end
     end
     story = { actors = set(data.actors), byPlayer = byPlayer }
     local section = require('openmw.storage').globalSection('mpStory')
@@ -509,7 +516,7 @@ function combat.storyMayHurt(victim, attackerId)
     local rid = victim.recordId and string.lower(victim.recordId)
     if not (rid and story.actors[rid]) then return true end
     if attackerId == nil then return true end
-    local lic = story.byPlayer[tostring(attackerId)]
+    local lic = story.byPlayer[pidKey(attackerId)]
     return lic ~= nil and lic[rid] == true
 end
 
@@ -556,7 +563,7 @@ function combat.forkGate(victim, attackerId)
     if attackerId == nil or variants.isVariant(victim) then return false end
     local okr, rid = pcall(function() return string.lower(victim.recordId) end)
     if not okr then return false end
-    local lic = story.byPlayer[tostring(attackerId)]
+    local lic = story.byPlayer[pidKey(attackerId)]
     local info = forkrule.actorInfo(victim, types) -- OT3-270: content, Respawn flag, Fight
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
