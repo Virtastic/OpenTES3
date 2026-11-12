@@ -15,6 +15,24 @@ const STEP = 60_000;
 const SAVES = '/omwsp/demo/saves'; // single player's own store (OT3-293 saves isolation)
 const F5 = { key: 'F5', code: 'F5', keyCode: 116, text: '' };
 const F9 = { key: 'F9', code: 'F9', keyCode: 120, text: '' };
+const SPACE = { key: ' ', code: 'Space', keyCode: 32, text: ' ' };
+// THE DEMO OPENS ON THE TITLE MENU. index.html?nomw passes no --skip-menu (only ?start= and mp=
+// do: "normal boots keep the full menu -> intro -> chargen"), so the engine sits in the main
+// menu and Module.__omwRunning stays 0 until a game runs (engine.cpp: State_Running). The
+// 2026-11-12 run timed out on 'engine running' with the log ending at "Title music not found",
+// i.e. at the menu. The menu gives key focus to New Game when there is no save (mainmenu.cpp),
+// and Space presses a focused button -- what a player's Enter/A does. Re-pressed until the game
+// runs: the menu fades in, and a press before it is drawn lands on nothing.
+const running = "!!(window.Module && Module.__omwRunning)";
+async function pressUntilRunning(c, ctx, key, what) {
+  await c.eval("document.getElementById('canvas').focus(); 1");
+  for (const by = Date.now() + STEP; Date.now() < by;) {
+    if (await c.eval(running)) return;
+    await c.key(key);
+    await ctx.sleep(3_000);
+  }
+  if (!(await c.eval(running))) throw new Error(`timeout (${STEP}ms) waiting for: engine running (${what})`);
+}
 
 export default async function run(ctx) {
   const c = await ctx.launchClient('sp-demo', '', { rawPath: '/', noAuto: true, noJoin: true });
@@ -32,8 +50,9 @@ export default async function run(ctx) {
   assert.equal(await c.eval("/mp\\.omwscripts/.test(FS.readFile('/openmw.cfg',{encoding:'utf8'}))"), false, 'no mp Lua');
   assert.equal(await c.eval('window.__omwSavesEnabled'), true);
 
-  // 3. Into the game (the demo's chargen auto-confirms), then a vanilla quicksave (F5).
-  await c.waitFor("!!(window.Module && Module.__omwRunning)", STEP, 'engine running');
+  // 3. New Game from the title menu (the demo's chargen auto-confirms), then a vanilla
+  //    quicksave (F5).
+  await pressUntilRunning(c, ctx, SPACE, 'New Game from the title menu');
   await ctx.sleep(8_000);
   const before = await c.eval(`(function(){ try { return FS.readdir('${SAVES}').length; } catch(e){ return 0; } })()`);
   await c.key(F5);
@@ -43,12 +62,14 @@ export default async function run(ctx) {
   await c.eval("new Promise(function(r){ window.__omwSync(); setTimeout(function(){ r('synced'); }, 2000); })");
   ctx.log(`  saves before=${before} after=${await c.eval(countSaves)}`);
 
-  // 4. Reload: the save is still there (IDBFS), and F9 loads it without a refusal box.
+  // 4. Reload: the save is still there (IDBFS), and F9 at the title menu loads it without a
+  //    refusal box. At the menu there is no current character, and the browser build's F9 loads
+  //    the newest save across characters (statemanagerimp.cpp quickLoad, __EMSCRIPTEN__ branch).
+  //    The game running again IS the load landing.
   await c.reload();
   await c.waitFor('window.__omwBoot && window.__omwBoot.firstFrame !== undefined', bootTimeoutMs, 'first frame after reload');
   await c.waitFor(`${countSaves} > 0`, STEP, 'the save survived the reload');
-  await c.waitFor("!!(window.Module && Module.__omwRunning)", STEP, 'engine running again');
-  await c.key(F9);
+  await pressUntilRunning(c, ctx, F9, 'F9 quickload from the title menu');
   await ctx.sleep(10_000);
   const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''"));
   assert.doesNotMatch(log, /Loading is disabled in multiplayer|Saving is disabled in multiplayer/);
