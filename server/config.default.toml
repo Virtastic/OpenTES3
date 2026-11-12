@@ -396,6 +396,17 @@ cdnRanges = []
 # omwmp_far_travel_refused_total, notes a moderation anomaly and logs conn.far_travel_flood;
 # the move itself is not refused. Six a minute leaves a real player out of the log.
 farTravelPerMin = 6
+# CELL LOADS. Every cell change through a load (an interior on either side, or an exterior jump
+# beyond the visible grid) makes the shared sim peer load that cell for this player's avatar,
+# and the server has no door data to check interior-to-interior moves against. So they are
+# rate-limited: past cellLoadsPer10s in any 10 s the change is REFUSED (the server and the peer
+# keep the old cell; omwmp_cell_load_refused_total, a moderation anomaly, conn.cell_load_flood).
+# A door has a load screen, so honest play stays at two or three per 10 s. More than
+# cellLoadKickAfter refusals in 60 s disconnects the session (RATE). Walking between adjacent
+# exteriors is not a load and is never counted. Harness configs and the sim peer are exempt.
+# 0 = off.
+cellLoadsPer10s = 8
+cellLoadKickAfter = 30
 maxMsgBytes = 262144              # ws maxPayload; larger frames drop the socket
 # SessionHello deadline. Generous on purpose: the browser client opens its socket from Lua,
 # but Hello can only be sent on the next Lua tick — and while the engine streams game data

@@ -344,6 +344,10 @@ export const metrics = {
   farTravelRefused: reg(
     new Counter('omwmp_far_travel_refused_total', 'Cell changes refused: teleporting across the grid too often.', [])),
   // #361: same-cell jumps beyond a room with no cast/door/conversation/respawn to explain them.
+  // OT3-278: cell changes through a load (either side an interior, or a far exterior jump) over
+  // [limits] cellLoadsPer10s. Each one makes the shared peer load a cell; honest doors never get near.
+  cellLoadRefused: reg(
+    new Counter('omwmp_cell_load_refused_total', 'Cell changes refused: loading cells faster than doors allow.', [])),
   cellChangeRefused: reg(
     new Counter('omwmp_cell_change_refused_total', 'Same-cell teleports refused: nothing seen that explains the jump.', [])),
 

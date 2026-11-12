@@ -296,6 +296,12 @@ character is in it (OT3-31, OT3-58). Parties are a social layer on top of the on
   doors any number of times are both unaffected, by construction. It is still **not** a teleport
   check — a single unearned jump inside the budget goes through. Closing that needs the sim peer
   to validate arrivals against the real cell graph, which is not built.
+  OT3-278: every LOAD-type change (an interior on either side, or an exterior jump beyond the
+  visible grid) makes the shared peer load a cell, so they are capped at `[limits]
+  cellLoadsPer10s` (default 8) per 10 s per session: past it the `PlayerCellChange` is refused
+  (no relay, the server and the peer keep the old cell; `omwmp_cell_load_refused_total`), and
+  more than `cellLoadKickAfter` (30) refusals in 60 s disconnects with `RATE`. A door has a load
+  screen, so honest play stays far below; adjacent-exterior walking is never counted.
 - **Rule floor.** `timeSkip` is `off` and PvP is on with `pvpZone = "wilderness"` unless the
   operator has stated otherwise.
 

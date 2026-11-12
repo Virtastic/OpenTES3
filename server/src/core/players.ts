@@ -252,6 +252,9 @@ export interface Player {
    *  adjacent cell, and a door goes through an interior, so this list only ever holds real
    *  jumps. Bounded by the rate check that reads it. */
   farJumps?: number[];
+  /** OT3-278: accepted load-type cell changes (last 10 s) and refusals (last 60 s), connection.ts. */
+  cellLoads?: number[];
+  cellLoadRefusals?: number[];
   /** Items this character has acquired SINCE its last full PlayerInventory snapshot.
    *
    *  Closes the race that made drop conservation unenforceable: the snapshot is a 2 s diff, so

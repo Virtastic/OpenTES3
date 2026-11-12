@@ -1457,6 +1457,29 @@ export class Connection implements Peer {
   private readonly cellsSeen = new Set<string>();
   private cellFloodLogged = false;
 
+  /** OT3-278: true = refuse this load-type cell change (over the per-10 s cap); kicks a session
+   *  that keeps at it. Walking into an adjacent (visible) exterior is never a load. */
+  private cellLoadRefused(player: Player, from: string, to: string): boolean {
+    const cap = this.ctx.config.limits.cellLoadsPer10s;
+    if (!(cap > 0)) return false;
+    if (parseExterior(from) !== null && parseExterior(to) !== null && cellsVisible(from, to)) return false;
+    const now = Date.now();
+    const loads = (player.cellLoads ?? []).filter((t) => now - t < 10_000);
+    player.cellLoads = loads;
+    if (loads.length < cap) { loads.push(now); return false; }
+    const refusals = (player.cellLoadRefusals ?? []).filter((t) => now - t < 60_000);
+    refusals.push(now);
+    player.cellLoadRefusals = refusals;
+    metrics.cellLoadRefused.inc();
+    this.ctx.moderation.noteAnomaly(player.accountKey, 'cell_load_flood');
+    if (refusals.length === 1 || refusals.length % 10 === 0) {
+      log('warn', 'conn.cell_load_flood', { player: player.name, account: player.accountKey, from, to, inLast10s: loads.length, cap, refusedLastMin: refusals.length });
+    }
+    const kick = this.ctx.config.limits.cellLoadKickAfter;
+    if (kick > 0 && refusals.length > kick) this.disconnect('RATE', 'cell change rate limit exceeded');
+    return true;
+  }
+
   private handleCellChange(body: LValue | undefined): void {
     const player = this.player!;
     const cellKey = body instanceof Map ? body.get('cellKey') : undefined;
@@ -1548,6 +1571,10 @@ export class Connection implements Peer {
         }
       }
     }
+    // OT3-278: CELL LOADS ARE RATE-LIMITED (config.default.toml cellLoadsPer10s). Interior moves
+    // cannot be checked against doors (the server ships no door data), so this is the bound.
+    if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
+        && this.cellLoadRefused(player, oldCell, cellKey)) return;
     if (oldCell !== undefined && oldCell !== cellKey) player.prevCellKey = oldCell;
     // OT3-205: SimReady is per REGION. Crossing into a region whose peer is not up (or back
     // into one that is) changes the answer, and the join-time answer was for the default region.

@@ -48,7 +48,7 @@ async function hop(server: { port: number; api: { cellOfPlayer?: (id: number) =>
 test('a private world follows every hop, and only counts them', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { limits: { farTravelPerMin: 3 }, admin: { dashboardToken: 'hop-dash' } },
+    configOverride: { limits: { farTravelPerMin: 3, cellLoadsPer10s: 0 /* OT3-278's load cap has its own test (cellloads) */ }, admin: { dashboardToken: 'hop-dash' } },
   });
   t.after(() => server.close());
   const c = await TestClient.connect(server.port);
@@ -71,7 +71,7 @@ test('walking across many adjacent cells is never limited', async (t) => {
   await makeCharacter(dataDir, 'Walker');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1', 
-    configOverride: { limits: { farTravelPerMin: 3 } },
+    configOverride: { limits: { farTravelPerMin: 3, cellLoadsPer10s: 0 /* OT3-278's load cap has its own test (cellloads) */ } },
   });
   t.after(() => server.close());
   const c = await TestClient.connect(server.port);
@@ -100,7 +100,7 @@ test('going in and out of doors is never limited', async (t) => {
   await makeCharacter(dataDir, 'Doorman');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1', 
-    configOverride: { limits: { farTravelPerMin: 3 } },
+    configOverride: { limits: { farTravelPerMin: 3, cellLoadsPer10s: 0 /* OT3-278's load cap has its own test (cellloads) */ } },
   });
   t.after(() => server.close());
   const c = await TestClient.connect(server.port);

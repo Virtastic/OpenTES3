@@ -351,6 +351,9 @@ export interface Config {
     /** Non-adjacent exterior cell changes allowed per minute (Recall, Intervention, travel).
      *  0 disables the check. See connection.ts handleCellChange. */
     farTravelPerMin: number;
+    /** OT3-278: load-type cell changes per 10 s per session (0 = off); refusals in 60 s before a kick (0 = never). */
+    cellLoadsPer10s: number;
+    cellLoadKickAfter: number;
     /** HARNESS ONLY (testhost.ts sets it; never a dashboard field): relaxes the anti-cheat
      *  refusals the browser scenarios drive on purpose -- a human CombatHit under a holder, a
      *  same-cell snap over 1024 u, a +100 skill or a level step of 4. Caps stay. */
@@ -960,6 +963,8 @@ function validate(t: Tree): Config {
       cdnRanges: optStrArray(t, 'limits', 'cdnRanges', []),
       // Optional: configs written before teleport-hopping was bounded must keep working.
       farTravelPerMin: optNum(t, 'limits', 'farTravelPerMin', 6),
+      cellLoadsPer10s: optNonNeg(t, 'limits', 'cellLoadsPer10s', 8),
+      cellLoadKickAfter: optNonNeg(t, 'limits', 'cellLoadKickAfter', 30),
       harness: optBool(t, 'limits', 'harness', false),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
