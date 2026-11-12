@@ -93,6 +93,8 @@ export interface Config {
     // progress (added to the built-in conservative set); and whether co-present party
     // members earn credit for objectives they were present and eligible for.
     worldGlobals: string[];
+    /** OT3-282: ship the phase tables' script-class table to every engine at join (default off). */
+    scriptClasses: boolean;
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -587,6 +589,7 @@ function validate(t: Tree): Config {
       map: reqBool(t, 'sharing', 'map'),
       regressAllowlist: reqStrArray(t, 'sharing', 'regressAllowlist'),
       worldGlobals: reqStrArray(t, 'sharing', 'worldGlobals'),
+      scriptClasses: optBool(t, 'sharing', 'scriptClasses', false),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),

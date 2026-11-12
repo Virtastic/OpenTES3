@@ -132,6 +132,13 @@ regressAllowlist = []
 # advertising the feature. A setting that does nothing is worse than a missing one — it reads
 # as a promise. Setting it now is simply ignored, as any unknown key is.
 worldGlobals = []
+# OT3-282: send the script-class table (phase-tables/script-classes.json, written from the game
+# data at image build) to every engine at join, so a world-class MWScript runs only on the sim
+# peer and a client-class one only on the player's client. OFF for now: switching it on moves
+# ~886 scripts off the peer and ~199 off the clients, and the follow-up tickets that make that
+# safe are not done. With it off, or with no table in the image, every engine runs every script
+# as before.
+scriptClasses = false
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

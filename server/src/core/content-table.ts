@@ -101,6 +101,9 @@ const DEFAULT_NOTABLE_ITEMS = [
   'shield_auriel_unique', 'bow_auriel_unique', 'staff_magnus_unique',
 ];
 
+/** OT3-282: the script-class table as the engine takes it (mp.setScriptClasses). */
+export interface ScriptClassLists { world: string[]; client: string[]; both: string[] }
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -110,6 +113,8 @@ export class ContentTable {
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
   private storyKills = new Map<string, { quest: string; index: number }[]>();
   readonly stashes: ReadonlySet<string>;
+  /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
+  scriptClasses: ScriptClassLists | undefined = undefined;
   private readonly doc: ContentTableDoc;
 
   private constructor(doc: ContentTableDoc) {
@@ -122,6 +127,16 @@ export class ContentTable {
     this.stashes = lower(doc.stashes ?? []);
     this.storyActors = new Map(Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
       .map(([id, qs]) => [id.toLowerCase(), qs.map((q) => q.toLowerCase())]));
+  }
+
+  /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
+  setScriptClasses(table: Record<string, { run?: unknown }>): void {
+    const out: ScriptClassLists = { world: [], client: [], both: [] };
+    for (const [id, row] of Object.entries(table)) {
+      const run = row?.run;
+      if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+    }
+    this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
@@ -215,6 +230,14 @@ export class ContentTable {
         log('info', 'content_table.story_kills', { actors: Object.keys(kills).length, storyActorsWithKillStages: story });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_kills', { error: String(err) });
+      }
+      // OT3-282: the script-class table, shipped to every engine at join ([sharing] scriptClasses).
+      try {
+        table.setScriptClasses(JSON.parse(await readFile(join(phaseDir, 'script-classes.json'), 'utf8')) as Record<string, { run?: unknown }>);
+        const c = table.scriptClasses;
+        log('info', 'content_table.script_classes', c ? { world: c.world.length, client: c.client.length, both: c.both.length } : { empty: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_script_classes', { error: String(err) });
       }
     }
     return table;

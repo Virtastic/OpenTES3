@@ -21,6 +21,7 @@ import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { daysPassed } from './worldtime';
 import { log } from '../log';
 import { hintGold } from './economy';
+import type { ScriptClassLists } from './content-table';
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
 // The bound is the JournalSync frame: an entry is 12 LSER nodes ({q,i,d,m,dm}), so 5000 is
@@ -132,7 +133,14 @@ export interface QuestCtx {
   helperReward?(writer: Player, helper: Player, questId: string, idx: number): void;
   // OT3-102: run a cell-doc mutation in the world's serial queue (worldstate.inQueue).
   inQueue?(fn: () => Promise<void> | void): Promise<void>;
+  // OT3-282: the script-class table to ship at join; undefined = none (switch off or no table).
+  scriptClasses?(): ScriptClassLists | undefined;
 }
+
+// OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
+// ceiling; retail is ~1200 ids (one frame). The cap bounds a runaway table, not a real one.
+export const SCRIPT_CLASSES_PER_FRAME = 8000;
+export const MAX_SCRIPT_CLASS_IDS = 64_000;
 
 /** OT3-90: a party member who has shown no sign of being at the keyboard for this long earns
  *  no party credit (nor helper gold, OT3-91). */
@@ -329,6 +337,26 @@ export class Quests {
       return;
     }
     this.ctx.players.update(player.charId, (doc) => { doc.scripts = apply(doc.scripts); });
+  }
+
+  // OT3-282: WHERE EACH SCRIPT RUNS. Sent first at join to every engine, humans and peers alike
+  // (the table is game data and is never baked into the browser build). Chunked: the client
+  // collects parts 1..parts and applies the whole table once, on the last.
+  sendScriptClasses(player: Player): void {
+    const table = this.ctx.scriptClasses?.();
+    if (!table) return;
+    const all: [keyof ScriptClassLists, string][] = [];
+    for (const k of ['world', 'client', 'both'] as const) for (const id of table[k]) all.push([k, id]);
+    if (all.length > MAX_SCRIPT_CLASS_IDS) {
+      log('error', 'quest.script_classes_capped', { ids: all.length, cap: MAX_SCRIPT_CLASS_IDS });
+      all.length = MAX_SCRIPT_CLASS_IDS;
+    }
+    const parts = Math.max(1, Math.ceil(all.length / SCRIPT_CLASSES_PER_FRAME));
+    for (let part = 1; part <= parts; part++) {
+      const body: Record<keyof ScriptClassLists, string[]> & { [k: string]: JsLike } = { world: [], client: [], both: [], part, parts };
+      for (const [k, id] of all.slice((part - 1) * SCRIPT_CLASSES_PER_FRAME, part * SCRIPT_CLASSES_PER_FRAME)) body[k].push(id);
+      player.peer.sendEvent('ScriptClasses', body);
+    }
   }
 
   sendScriptsSync(player: Player): void {

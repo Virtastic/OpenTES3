@@ -2296,6 +2296,9 @@ export class Connection implements Peer {
   private handleReady(): void {
     if (!this.player) return;
     this.state = 'IN_WORLD';
+    // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
+    // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
+    this.ctx.quests.sendScriptClasses(this.player);
     metrics.joinLatency.observe({}, (Date.now() - this.openedAt) / 1000);
     this.ctx.roster.joinWorld(this.player);
     this.ctx.onPlayerJoined?.(this.player);

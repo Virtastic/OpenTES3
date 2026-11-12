@@ -29,10 +29,15 @@ local quests = {}
 
 -- OT3-95: hand the engine the script-class table (mwmp/puppets.hpp ScriptClass) before any
 -- script runs. Nil-guarded: an engine baked before the binding runs everything, as before.
-if mp.setScriptClasses then
-    local ok, err = pcall(mp.setScriptClasses, scriptClasses)
-    if not ok then print('[mp] setScriptClasses failed: ' .. tostring(err)) end
+-- OT3-282: the checked-in table (empty) is only the fallback; the server replaces it at join
+-- with the one built from the game data (MP_ScriptClasses below).
+local function applyScriptClasses(classes)
+    if mp.setScriptClasses then
+        local ok, err = pcall(mp.setScriptClasses, classes)
+        if not ok then print('[mp] setScriptClasses failed: ' .. tostring(err)) end
+    end
 end
+applyScriptClasses(scriptClasses)
 
 -- injected by global.lua at init: {playerFn, ownCellKeyFn, ownIdFn, noticeFn,
 --                                  rosterNameFn, isMpPuppetFn}
@@ -902,6 +907,26 @@ local function diffGlobalScripts()
     reportedScripts = now
     if #started == 0 and #stopped == 0 then return end
     mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped })
+end
+
+-- OT3-282: the server's script-class table, sent first at join in parts 1..parts. Collected and
+-- applied once, whole, on the last part (mp.setScriptClasses replaces the table).
+local pendingClasses = nil
+handlers.MP_ScriptClasses = function(data)
+    local part, parts = tonumber(data.part) or 1, tonumber(data.parts) or 1
+    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {} } end
+    for _, k in ipairs({ 'world', 'client', 'both' }) do
+        local dst = pendingClasses[k]
+        for _, id in ipairs(type(data[k]) == 'table' and data[k] or {}) do
+            if type(id) == 'string' and id ~= '' then dst[#dst + 1] = id end
+        end
+    end
+    if part < parts then return end
+    local t = pendingClasses
+    pendingClasses = nil
+    applyScriptClasses(t)
+    print(string.format('[mp] script classes: %d world, %d client, %d both',
+        #t.world, #t.client, #t.both))
 end
 
 handlers.MP_GlobalScriptsSync = function(data)

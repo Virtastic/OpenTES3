@@ -1169,6 +1169,29 @@ check('no change, no event', #scriptUpdates(env.calls) == 3)
 quests.handlers.MP_GlobalScriptsSync({ running = { 'MoveMehra', 'chargenstate' } })
 check('the join sync starts the campaign scripts and skips chargen ones', #startedIds == 1 and startedIds[1] == 'MoveMehra')
 
+-- ============================================================ quests.lua: the server's script-class table (OT3-282)
+print('quests.lua -- the checked-in table loads first; MP_ScriptClasses replaces it once, whole, on its last part')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+local classCalls = {}
+env.mp.setScriptClasses = function(t) classCalls[#classCalls + 1] = t end
+quests = require('scripts.mp.quests')
+quests.init({ playerFn = function() return nil end })
+check('the checked-in (empty) table is applied at load', #classCalls == 1 and #classCalls[1].world == 0 and #classCalls[1].client == 0)
+quests.handlers.MP_ScriptClasses({ world = { 'doorlock' }, client = { 'chargen_a' }, both = {}, part = 1, parts = 2 })
+check('a first part of two applies nothing yet', #classCalls == 1, 'a half table would mark the second half Unclassified')
+quests.handlers.MP_ScriptClasses({ world = { 'lookout' }, client = {}, both = { 'main' }, part = 2, parts = 2 })
+local applied = classCalls[2]
+check('the last part applies the merged table once', #classCalls == 2 and applied ~= nil
+  and #applied.world == 2 and applied.world[1] == 'doorlock' and applied.world[2] == 'lookout'
+  and #applied.client == 1 and applied.client[1] == 'chargen_a' and #applied.both == 1 and applied.both[1] == 'main')
+quests.handlers.MP_ScriptClasses({ world = { 'x' } })
+check('a single unnumbered frame is a whole table', #classCalls == 3 and #classCalls[3].world == 1 and #classCalls[3].client == 0)
+env.mp.setScriptClasses = function() error('boom') end
+local okThrow = pcall(quests.handlers.MP_ScriptClasses, { world = { 'y' }, part = 1, parts = 1 })
+check('a failing engine binding is guarded, not raised', okThrow)
+
 -- ============================================================ every mp script: declaration order
 -- A `handlers.X = function ... end` placed ABOVE `local handlers = {}` does not assign into that
 -- table. It indexes a GLOBAL called `handlers`, which is nil, and the whole module fails at LOAD
@@ -5454,7 +5477,8 @@ do
   check('a client StartScript of a world script is noted', me:find('note.mKind = "startscript"', 1, true) ~= nil)
   check('the bindings exist', lb:find('api["setScriptClasses"]', 1, true) ~= nil and lb:find('api["takeUnclassifiedScripts"]', 1, true) ~= nil
     and lb:find('api["activateForScript"]', 1, true) ~= nil)
-  check('quests.lua hands the table to the engine at load', q:find("pcall(mp.setScriptClasses, scriptClasses)", 1, true) ~= nil
+  check('quests.lua hands the table to the engine at load', q:find("applyScriptClasses(scriptClasses)", 1, true) ~= nil
+    and q:find("pcall(mp.setScriptClasses, classes)", 1, true) ~= nil
     and q:find("require('scripts.mp.scriptclasses')", 1, true) ~= nil)
   check('the note poller routes scriptactivate / startscript and reports unclassified scripts',
     av:find('quests.noteScriptActivate(n)', 1, true) ~= nil and av:find('quests.noteStartScript(n)', 1, true) ~= nil
