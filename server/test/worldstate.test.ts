@@ -837,6 +837,23 @@ test('personal disposition: a modifier over the shared base, never overwritten b
   assert.equal(relog['personal'], 40, 'the bribe survives a relog');
 });
 
+// OT3-278 (dialogue F6): the server's own view of "fighting another player" refuses a talk.
+test('a talk to an NPC fighting another player is refused as busy (OT3-278)', async (t) => {
+  const { peer, epoch, human } = await heldCell(t);
+  const { c: alice } = await human('Alice');
+  const { playerId: carolId } = await human('Carol');
+  peer.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch, combat: carolId });
+  await alice.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat === carolId);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  const res = (await alice.waitEvent('DialogueLockResult')).value as { granted: boolean; reason?: string };
+  assert.equal(res.granted, false);
+  assert.equal(res.reason, 'busy_combat', "the guard fighting carol does not stop to chat with alice");
+  peer.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch, combat: false });
+  await alice.waitEvent('ActorAI', (v) => (v as { combat?: unknown }).combat === false);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
+});
+
 // #293: ActorRevive is ActorDeath's inverse. The doc forgets the death (worldstate.ts
 // `delete doc.actorDeaths[ref.key]`) and the room hears it; a later entrant is not told
 // the resurrected NPC is dead.

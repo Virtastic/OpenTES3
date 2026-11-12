@@ -9386,5 +9386,15 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-278 dialogue: an idle release closes the window and commits; a busy NPC says why')
+do
+  local q = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  local idle = q:find("if data.reason == 'idle' and not data.granted and lockHeld", 1, true)
+  check('an unasked idle release is handled before the pending-request filter, and releases (sending the disposition)',
+    idle ~= nil and idle < q:find('if not lockPending or lockPending.id ~= obj.id then', 1, true)
+    and q:find("quests.releaseLock('idle')", 1, true) ~= nil)
+  check('a busy_combat refusal tells the player why', q:find("if data.reason == 'busy_combat' then", 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

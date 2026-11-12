@@ -236,6 +236,12 @@ memberVarIsolation = true
 # the NPC does not turn on other players. A lowered Fight/Alarm and any Flee still relay.
 # "shared": the pre-OT3-278 behaviour (the raised value lands on the NPC for everyone).
 talkerAiRaise = "private"
+# OT3-278: a player talking to an NPC parks it (it stops and faces them) for everyone, for at
+# most this many seconds from their first word; neither quest traffic nor asking again renews
+# it until they have stayed away from that NPC as long. The conversation itself goes on (the
+# NPC walks again). An NPC fighting another player refuses the talk ("busy"); one following or
+# escorting another player is talked to without being parked. 0 = no cap (pre-OT3-278).
+dialogueParkSeconds = 120
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

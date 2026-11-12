@@ -485,3 +485,58 @@ test('an idle dialogue lock is released; activity keeps it', async () => {
   q.expireIdleDialogue(2 * DIALOGUE_IDLE_MS);
   assert.equal(locks.size, 0, 'the NPC is let go with the last talker');
 });
+
+// OT3-278 (dialogue F6/F8): who a talk may park, for how long, and an idle release that says so.
+test('dialogue park: never over another player\'s fight or escort, capped, and an idle release tells the talker', async () => {
+  const { Quests, DIALOGUE_IDLE_MS } = await import('../src/core/quests');
+  const sent: { to: number; name: string; body: Record<string, unknown> }[] = [];
+  const mk = (id: number, charId: string) => ({ id, charId, name: `p${id}`, cellKey: '0,0', inWorld: true, system: false,
+    peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ to: id, name, body }) } });
+  const alice = mk(1, 'ca'), holder = mk(9, 'peer');
+  const players = new Map<number, unknown>([[1, alice], [9, holder]]);
+  let busy: 'combat' | 'follow' | undefined;
+  const CAP = 120_000;
+  const q = new Quests({
+    roster: { get: (id: number) => players.get(id), inWorld: () => [...players.values()] },
+    holderOf: () => 9,
+    npcBusyFor: () => busy,
+    dialogueParkMs: () => CAP,
+  } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const lock = (want: boolean, index = 1) => q.handleEvent(alice as never, 'DialogueLock',
+    new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['want', want]]) as never);
+  const holds = () => sent.filter((e) => e.to === 9 && e.name === 'ActorAI').map((e) => e.body['hold']);
+  const result = () => sent.filter((e) => e.to === 1 && e.name === 'DialogueLockResult').at(-1)?.body;
+
+  busy = 'combat';
+  lock(true);
+  assert.equal(result()?.['granted'], false);
+  assert.equal(result()?.['reason'], 'busy_combat', 'an NPC fighting another player refuses the talk, with a reason');
+  assert.deepEqual(holds(), [], 'and is not stopped');
+
+  busy = 'follow';
+  lock(true);
+  assert.equal(result()?.['granted'], true, "another player's escort can be talked to");
+  assert.deepEqual(holds(), [], '...walking: it is never parked');
+  lock(false);
+
+  busy = undefined;
+  lock(true, 2);
+  assert.deepEqual(holds(), [true], 'a free NPC is parked for the talk');
+  const realNow = Date.now, t0 = realNow();
+  Date.now = () => t0 + CAP + 1; // the park's clock is the grant's, not the sweep's argument
+  try {
+  q.expireIdleDialogue(t0 + CAP + 1);
+  assert.deepEqual(holds(), [true, false], 'the park ends at the cap');
+  assert.equal(q.holdsDialogue(1), true, '...but the conversation goes on');
+  lock(false, 2);
+  lock(true, 2);
+  assert.deepEqual(holds(), [true, false], 'asking again does not renew the park');
+
+  sent.length = 0;
+  q.expireIdleDialogue(t0 + CAP + DIALOGUE_IDLE_MS + 2);
+  assert.equal(result()?.['reason'], 'idle', 'an idle release is told to the talker');
+  assert.equal(q.holdsDialogue(1), false);
+  Date.now = () => t0 + CAP + DIALOGUE_IDLE_MS + 2;
+  assert.equal(q.isDialogueHolder('c:2:0', 1), true, 'what the talk agreed is still admitted for a while after it');
+  } finally { Date.now = realNow; }
+});

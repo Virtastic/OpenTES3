@@ -132,6 +132,12 @@ export interface QuestCtx {
   allPeers?(): Player[];
   // Who simulates a cell (worldstate.ts): the holder hears its cells wherever it stands.
   holderOf?(cellKey: string): number | undefined;
+  /** OT3-278 (dialogue F6): is this NPC busy with ANOTHER player -- fighting them ('combat')
+   *  or following/escorting them ('follow')? worldstate.ts npcBusyFor. */
+  npcBusyFor?(refKey: string, player: Player): 'combat' | 'follow' | undefined;
+  /** OT3-278: how long one talker may park an NPC for everyone ([sharing] dialogueParkSeconds,
+   *  in ms; 0 = no cap). Not renewed by quest traffic or by asking again. */
+  dialogueParkMs?(): number;
   // OT3-267: is this ref in the player's phase of the cell (worldstate.ts phaseRefused, which
   // logs and counts a refusal)? true = refused.
   phaseRefused?(player: Player, name: string, cellKey: string, refKey: string): boolean;
@@ -226,7 +232,11 @@ export class Quests {
   // `at`: the talker's last quest activity (OT3-168: a stalled talker stops parking the NPC).
   // OT3-269: `vphase` = the talker spoke to the variant of that phase (a fork), not the original:
   // the hold parks the copy they see, and the original is let go when ITS last talker leaves.
-  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string }>>();
+  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string; parked?: boolean }>>();
+  // OT3-278: recentKey(ref, player) -> when this player's park of that NPC began, and when
+  // their last conversation with it ended (undefined while talking). A park is not renewed by
+  // asking again until the player has been away from the NPC for the cap's length.
+  private readonly parkBudget = new Map<string, { since: number; lastEnd?: number }>();
 
   constructor(private readonly ctx: QuestCtx) {}
 
@@ -1316,13 +1326,25 @@ export class Quests {
       player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false });
       return;
     }
+    const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
+    // OT3-278 (dialogue F6): an NPC fighting ANOTHER player is not talked to (vanilla refuses
+    // the one it fights; here nobody else stops it either). One following or escorting another
+    // player is talked to WALKING: never parked, so their quest does not stall.
+    const busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
+    if (busy === 'combat') {
+      this.drop(player, 'DialogueLock', 'busy_combat');
+      player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, reason: 'busy_combat' });
+      return;
+    }
     if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); }
     let map = this.dialogueLocks.get(ref.key);
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
-    const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
-    map.set(player.id, { cellKey, ref, at: Date.now(), ...(vphase !== undefined ? { vphase } : {}) });
-    // Parked while anyone talks; it turns to face the latest talker.
-    this.holdForDialogue(ref, cellKey, true, player.id, vphase);
+    const now = Date.now();
+    const park = busy === undefined && this.parkAllowed(ref.key, player.id, now);
+    map.set(player.id, { cellKey, ref, at: now, ...(vphase !== undefined ? { vphase } : {}), parked: park });
+    // Parked while anyone talks (within the cap); it turns to face the latest talker.
+    if (park) this.holdForDialogue(ref, cellKey, true, player.id, vphase);
+    else log('info', 'quests.dialogue_not_parked', { ref: ref.key, by: player.name, why: busy ?? 'park_cap' });
     if (!player.system) this.ctx.ghostEngage?.(player, 'talk', cellKey, ref.key, vphase); // OT3-274
     // OT3-322: the speaker's dialogue results may cure (a healer, a Temple/Cult blessing).
     if (!player.system) cureCheck.noteTalk(player, str(body.get('rid'), MAX_RID) ?? '');
@@ -1382,14 +1404,45 @@ export class Quests {
     }
   }
 
+  // OT3-278: may this player park this NPC now? The budget runs from their first grant and is
+  // reset only after they have stayed away from it for as long as the cap.
+  private parkAllowed(refKey: string, playerId: number, now: number): boolean {
+    const cap = this.ctx.dialogueParkMs?.() ?? 0;
+    if (cap <= 0) return true;
+    const k = recentKey(refKey, playerId);
+    let b = this.parkBudget.get(k);
+    if (!b || (b.lastEnd !== undefined && now - b.lastEnd >= cap)) this.parkBudget.set(k, (b = { since: now }));
+    b.lastEnd = undefined;
+    return now - b.since < cap;
+  }
+
   expireIdleDialogue(now = Date.now()): void {
+    const cap = this.ctx.dialogueParkMs?.() ?? 0;
     for (const [key, talkers] of [...this.dialogueLocks]) {
       for (const [playerId, t] of [...talkers]) {
         if (now - t.at < DIALOGUE_IDLE_MS) continue;
         log('info', 'quests.dialogue_idle_released', { ref: key, playerId, idleMs: now - t.at });
+        // OT3-278 (dialogue F8): not silent. The client closes the window and sends what the
+        // conversation agreed (disposition, follow, travel); the grace below admits it.
+        const p = this.ctx.roster.get(playerId);
         this.endTalk(key, playerId);
+        this.recentlyHeld.set(recentKey(key, playerId), { at: now, ttl: Quests.IDLE_COMMIT_MS });
+        p?.peer.sendEvent('DialogueLockResult', { ref: refBody(t.ref), granted: false, reason: 'idle' });
+      }
+      // OT3-278 (dialogue F6): the park ends at the cap, or once the NPC is busy with another
+      // player (it started following or fighting someone); the conversation itself goes on.
+      for (const [playerId, t] of talkers) {
+        if (!t.parked) continue;
+        const b = this.parkBudget.get(recentKey(key, playerId));
+        const p = this.ctx.roster.get(playerId);
+        const busy = p && t.vphase === undefined ? this.ctx.npcBusyFor?.(key, p) : undefined;
+        if (!(busy !== undefined || (cap > 0 && b !== undefined && now - b.since >= cap))) continue;
+        t.parked = false;
+        log('info', 'quests.dialogue_park_ended', { ref: key, playerId, why: busy ?? 'park_cap' });
+        if (![...talkers.values()].some((o) => o.parked && o.vphase === t.vphase)) this.holdForDialogue(t.ref, t.cellKey, false, undefined, t.vphase);
       }
     }
+    for (const [k, b] of this.parkBudget) if (b.lastEnd !== undefined && now - b.lastEnd >= Math.max(cap, 1)) this.parkBudget.delete(k);
   }
 
   // One talker leaves; the NPC is let go when the last one does.
@@ -1400,8 +1453,12 @@ export class Quests {
     talkers.delete(playerId);
     if (talkers.size === 0) this.dialogueLocks.delete(refKey);
     this.ctx.ghostRelease?.(playerId, refKey); // OT3-274: the talk ghost lingers, then fades
-    // Let go of the copy this talker held once nobody else talks to that same copy.
-    for (const t of talkers.values()) if (t.vphase === mine.vphase) return;
+    const b = this.parkBudget.get(recentKey(refKey, playerId));
+    if (b) b.lastEnd = Date.now();
+    // Let go of the copy this talker held once nobody else parks that same copy (OT3-278: a
+    // talker who never parked it, or whose park ran out, has nothing to let go of).
+    if (!mine.parked) return;
+    for (const t of talkers.values()) if (t.vphase === mine.vphase && t.parked) return;
     this.holdForDialogue(mine.ref, mine.cellKey, false, undefined, mine.vphase);
   }
 
@@ -1409,6 +1466,8 @@ export class Quests {
   private readonly recentlyHeld = new Map<string, { at: number; ttl?: number }>();
   private static readonly RECENT_LOCK_MS = 5_000;
   private static readonly FORCED_DIALOGUE_MS = 120_000;
+  // OT3-278: after an idle release, the window the client has to send what was agreed.
+  private static readonly IDLE_COMMIT_MS = 30_000;
   // #44: an arrest dialogue is forced onto the wanted player's screen by the peer (no lock is
   // requested, backlog 343), yet "the guard now fights me" needs the holder gate to pass.
   // The peer names the guard and the player; the player counts as its holder for a while.

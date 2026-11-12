@@ -988,6 +988,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peerFor: (ck) => peerForImpl(ck),
     allPeers: () => allPeersImpl(),
     holderOf: (cellKey) => world.holderOf(cellKey),
+    npcBusyFor: (refKey, p) => world.npcBusyFor(refKey, p), // OT3-278
+    dialogueParkMs: () => config.sharing.dialogueParkSeconds * 1000, // OT3-278
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later

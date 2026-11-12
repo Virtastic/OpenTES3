@@ -618,6 +618,15 @@ export class WorldState {
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
   private readonly sharedDisp = new Map<string, number>();
   sharedDispositionOf(refKey: string): number | undefined { return this.sharedDisp.get(refKey); }
+  /** OT3-278 (dialogue F6): is this actor fighting, following or escorting a player OTHER than
+   *  `player` (another character)? Read by quests.ts before it parks the actor for a talk. */
+  npcBusyFor(refKey: string, player: Player): 'combat' | 'follow' | undefined {
+    const foe = this.combatOf.get(refKey);
+    if (foe !== undefined && foe !== player.id && this.roster.get(foe)?.inWorld) return 'combat';
+    const f = this.followedBy.get(refKey);
+    if (f && f.charId !== player.charId) return 'follow';
+    return undefined;
+  }
   /** OT3-278 (dialogue F7): refKey -> the Fight/Flee/Alarm the holder last broadcast. */
   private readonly sharedAi = new Map<string, Record<string, number>>();
   /** [sharing] talkerAiRaise: 'private' (default) keeps a talker's RAISE of Fight or Alarm off

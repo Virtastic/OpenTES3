@@ -1122,6 +1122,16 @@ handlers.MP_DialogueLockResult = function(data)
     if type(obj) == 'number' and deps.objOfNet then obj = deps.objOfNet(obj) end
     local okValid, valid = pcall(function() return obj:isValid() end)
     if not (okValid and valid) then return end
+    -- OT3-278 (dialogue F8): the server ended a conversation that sent nothing for a long
+    -- time. Say so, close the window and release as Goodbye does: the release sends what the
+    -- conversation agreed (disposition, Fight/Flee), which the server still admits for a while.
+    if data.reason == 'idle' and not data.granted and lockHeld and lockHeld:isValid() and lockHeld.id == obj.id then
+        notice('You have been silent too long; ' .. refName(obj) .. ' turns back to their business.')
+        local player = playerObj()
+        if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
+        quests.releaseLock('idle')
+        return
+    end
     if not lockPending or lockPending.id ~= obj.id then
         return -- a want=false acknowledgement, or a result we no longer care about
     end
@@ -1149,6 +1159,12 @@ handlers.MP_DialogueLockResult = function(data)
         if forced then
             local player = playerObj()
             if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
+        end
+        -- OT3-278 (dialogue F6): fighting another player; nobody talks to it until that ends.
+        if data.reason == 'busy_combat' then
+            mirrorLock({ ref = obj.recordId, granted = false, reason = 'busy_combat' })
+            notice(refName(obj) .. ' is fighting and will not talk now.')
+            return
         end
         -- OT3-273: not "talking to someone else": absent in the story this player is in.
         if data.reason == 'absent_in_phase' then
