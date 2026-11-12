@@ -11085,6 +11085,16 @@ do
   package.loaded['scripts.mp.retry'] = nil
 end
 
+-- Finding 36: avatar.lua set hitHandlerRegistered before addOnHitHandler.
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local fn = av:match('local function registerHitVeto%(%)(.-)\nend\n') or ''
+  check('avatar.lua marks the PvP veto registered only after addOnHitHandler succeeded',
+    fn:find('local okAdd = pcall(I.Combat.addOnHitHandler', 1, true) ~= nil
+      and fn:find('if okAdd then hitHandlerRegistered = true end', 1, true) ~= nil
+      and not fn:find('    hitHandlerRegistered = true\n    I.Combat', 1, true))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

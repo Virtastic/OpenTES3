@@ -289,12 +289,14 @@ function pvp.sweep()
 end
 local function registerHitVeto()
     if hitHandlerRegistered or not I.Combat then return end
-    hitHandlerRegistered = true
-    I.Combat.addOnHitHandler(function(attack)
+    -- OT3-278: marked registered only once the add went through (as puppet.lua does): a failed
+    -- add left the flag set and the PvP veto lost for good. Tried again on the next call.
+    local okAdd = pcall(I.Combat.addOnHitHandler, function(attack)
         -- OT3-294: downed or inside a revive's protection: nothing lands, from anyone.
         if dn.on or dn.protectedNow() then return false end
         if not pvp.allows(attack.attacker) then return false end
     end)
+    if okAdd then hitHandlerRegistered = true end
 end
 
 local bit, shortestArc = shared.bit, shared.shortestArc
