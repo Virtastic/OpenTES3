@@ -29,6 +29,12 @@ export default async function run(ctx) {
   const ref = srvEvents(ctx, 'phase.fork').find((e) => e.id === fork.id)?.refKey;
   assert.ok(ref, 'no phase.fork line names the ref B killed');
   await b.waitFor(deadOrGoneExpr(X), STEP, `"${X}" is dead or gone on B's screen`);
+  // Let B's last blows drain first. hitUntil checks B's screen, which lags the kill, so it can send
+  // one more hitn: after the variant died; that blow reaches the server ~1 s later (dropped
+  // absent_in_phase while B is dead-phased). Cleared before it lands, it meets the restored
+  // original and FORKS again (run target-2: a CombatHit at 22.32 s, 0.7 s after the clear, wrote a
+  // fresh `forked` fact, so "B still holds a fact" failed). The race is the hook's, not the clear's.
+  await ctx.sleep(6_000);
   const fb = await factsOf(ctx, token, nameB);
   assert.ok(hasFact(fb, SEYDA, ref, 'dead'), `B holds no dead fact on ${ref}: ${JSON.stringify(fb).slice(0, 500)}`);
 
@@ -46,7 +52,8 @@ export default async function run(ctx) {
   await b.waitFor(standingExpr(X), 10_000, `"${X}" stands on B's screen again after the staff clear (no relog)`);
   assert.equal(await b.eval('window.omw.state.state'), 'Joined', 'B left Joined during the clear');
   assert.equal(String(await b.eval('window.omw.state.reconnectTotal||"0"')), reconnects0, 'B reconnected during the clear');
-  assert.ok(!hasFact(await factsOf(ctx, token, nameB), SEYDA, ref), `B still holds a fact on ${ref} after the clear`);
+  const after = await factsOf(ctx, token, nameB);
+  assert.ok(!hasFact(after, SEYDA, ref), `B still holds a fact on ${ref} after the clear (a later phase.fork on it: ${JSON.stringify(srvEvents(ctx, 'phase.fork').filter((e) => e.refKey === ref && e.id !== fork.id))}): ${JSON.stringify(after).slice(0, 500)}`);
   assert.equal(await a.eval(standingExpr(X)), true, `"${X}" is not standing on A's screen`);
   // OT3-278 probe: the restored NPC is the content one, enabled and as peaceful as A's copy (not a
   // hostile fork left behind).
