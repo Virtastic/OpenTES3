@@ -28,7 +28,7 @@ const STORY = 'ms_quest_state';
 const AMBIENT = 'random100'; // a GLOB no quest script touches
 const WORLD = 'mp_world_flag';
 
-function harness(story: ReadonlySet<string> | undefined) {
+function harness(story: ReadonlySet<string> | undefined, isolate?: ReadonlySet<string>) {
   const players = new Map<number, Player>();
   const docs = new Map<string, { globals?: Record<string, number>; journal?: Record<string, number> }>();
   const shared: { globals: Record<string, { value: number; seq: number }>; campaignGlobals?: Record<string, number> } = { globals: {} };
@@ -51,6 +51,7 @@ function harness(story: ReadonlySet<string> | undefined) {
     worldPeer: () => peer,
     allPeers: () => [peer],
     storyGlobals: () => story,
+    peerStoryWrites: () => isolate,
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   const add = (id: number) => { const p = fake(id); players.set(id, p); return p; };
   return { quests, peer, add, docs, shared };
@@ -135,4 +136,45 @@ test('script classes off (no story set): today\'s behaviour, campaign seed and f
   h.docs.set('c1', { journal: { ms_q: 10 } });
   h.quests.handleEvent(h.peer, 'JournalEntry', ev({ questId: 'ms_q', index: 20 }));
   assert.equal(h.docs.get('c1')?.journal?.['ms_q'], 20, 'the journal fallback still credits holders');
+});
+
+// OT3-284 with script classes OFF (the playtest's configuration): the peer still runs every quest
+// script and keeps its union seed, but its write to a story global is never another character's.
+test('script classes off, peerStoryIsolation: a peer story write never overrides a character\'s own', async () => {
+  const { metrics } = await import('../src/metrics');
+  const dropped0 = metrics.peerStoryDropped.get({ kind: 'global' }) ?? 0;
+  const h = harness(undefined, table());
+  const a = h.add(1);
+  const b = h.add(2);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: STORY, value: 10 }));
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [{ name: STORY, value: 10 }], 'the peer still hears it (it runs the script)');
+  assert.equal(h.shared.campaignGlobals?.[STORY], 10, 'and is still seeded with it');
+
+  // The peer's copy of a quest script writes the global for nobody in particular: dropped, counted.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 50 }));
+  const dropped1 = metrics.peerStoryDropped.get({ kind: 'global' }) ?? 0;
+  assert.equal(dropped1 - dropped0, 1, 'omwmp_peer_story_dropped_total{kind="global"}');
+  // ...and does NOT own the name: B's own write inside INPUT_DRIVING_MS lands on B and is not reverted.
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: STORY, value: 20 }));
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 20);
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [], 'B is not told the peer\'s value');
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 10, 'A untouched');
+
+  // Attributed to A: A alone.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 30, by: 1 }));
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 30);
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 20);
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), []);
+  // ...and still does not own it against B.
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: STORY, value: 21 }));
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 21);
+});
+
+test('script classes off, isolation: a non-story global keeps the peer-wins rule', () => {
+  const h = harness(undefined, table());
+  const b = h.add(2);
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: AMBIENT, value: 5 }));
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: AMBIENT, value: 6 }));
+  assert.equal(h.docs.get('c2')?.globals?.[AMBIENT], undefined, 'the peer owns it for INPUT_DRIVING_MS');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: AMBIENT, value: 5 }]);
 });

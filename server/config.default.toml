@@ -196,6 +196,17 @@ questEffectAllow = []
 # Observe by default: the killer is the finishing blow, so a co-fighter outside the killer's
 # party reads as a bystander.
 killEffectCheck = "observe"
+# OT3-284 with scriptClasses off: the sim peer still runs every quest script, so a write it makes
+# to a story global (one a client-class script reads or writes, script-classes.json) can be any
+# character's. On (default): such a write never outranks the character's own write, is credited
+# only to the causer the peer names, and one naming nobody is dropped and counted in
+# omwmp_peer_story_dropped_total{kind="global"}. Needs the phase tables; with none it does nothing.
+peerStoryIsolation = true
+# OT3-284 with scriptClasses off: also seed the peer with world globals only and relay no human
+# story write to it (what scriptClasses = true does). Off by default: with the class table off
+# the peer runs the quest scripts that read those globals, and NPCs it simulates would act on a
+# fresh game's values. It also drops a peer journal entry that names no character.
+peerWorldSeedOnly = false
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

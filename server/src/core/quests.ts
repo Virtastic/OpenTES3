@@ -155,6 +155,11 @@ export interface QuestCtx {
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
+  // OT3-284 (OFF mode too): the same story set, for the WRITE-BACK rule only. A peer write to one
+  // never wins over the character's own (no INPUT_DRIVING_MS ownership) and credits only a named
+  // causer; the peer's seed and its hearing of human writes stay as storyGlobals decides.
+  // undefined = no table or [sharing] peerStoryIsolation off.
+  peerStoryWrites?(): ReadonlySet<string> | undefined;
   // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
   killEffects?: KillEffects;
 }
@@ -762,7 +767,11 @@ export class Quests {
     // relay to nobody: relaying is what makes two party members at different stages
     // overwrite each other forever.
     const nowMs = Date.now();
-    if (player.system === true) {
+    const isolated = this.isIsolatedStory(lower);
+    if (isolated) {
+      // OT3-284: a story global is the character's. The peer's copy of a quest script ran for
+      // whichever character it serves (or for nobody), so its write never outranks a client's.
+    } else if (player.system === true) {
       this.peerGlobalAt.set(lower, { at: nowMs, value });
     } else {
       const owned = this.peerGlobalAt.get(lower);
@@ -794,7 +803,7 @@ export class Quests {
       // peer write naming no character is counted and dropped.
       const story = this.isStoryGlobal(lower);
       if (player.system === true) {
-        if (story && body.get('charId') === undefined) {
+        if ((story || isolated) && body.get('charId') === undefined) {
           metrics.peerStoryDropped.inc({ kind: 'global' });
           log('debug', 'quest.peer_story_global_unattributed', { name });
           return;
@@ -846,6 +855,13 @@ export class Quests {
   private isStoryGlobal(lowerName: string): boolean {
     const story = this.ctx.storyGlobals?.();
     return story !== undefined && story.has(lowerName) && !this.isWorldGlobal(lowerName);
+  }
+
+  // OT3-284: the write-back rule's set (peerStoryWrites), or the full split's when that is on.
+  private isIsolatedStory(lowerName: string): boolean {
+    if (this.isStoryGlobal(lowerName)) return true;
+    const set = this.ctx.peerStoryWrites?.();
+    return set !== undefined && set.has(lowerName) && !this.isWorldGlobal(lowerName);
   }
 
   private isWorldGlobal(lowerName: string): boolean {

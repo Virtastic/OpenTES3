@@ -270,6 +270,14 @@ to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report
 whoever landed the last hit, so a co-fighter outside the killer's party counts as a bystander.
 A sim-peer journal entry with no causer at such a stage credits the killer only.
 
+With script classes off the peer still runs every quest script, and its seed is still the union of
+every character's story globals. `[sharing] peerStoryIsolation` (default on) keeps that from
+reaching a character (OT3-284). A peer write to a story global no longer takes ownership of the
+name for `INPUT_DRIVING_MS`, so a client's own write stands. It is credited only to the causer
+the peer names. If it names nobody, it is dropped and counted. `peerWorldSeedOnly` also applies
+the full split (world-only seed, no story relay to the peer). It is off by default because the
+peer would then run quest scripts against a fresh game's values.
+
 ## The migration tool (`server/tools/migrate-quest-facts.ts`)
 
 This tool is for worlds that ran before facts existed. It is offline only. It moves quest-caused

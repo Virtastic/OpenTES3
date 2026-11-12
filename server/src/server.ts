@@ -901,7 +901,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
     busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
-    storyGlobals: () => (config.sharing.scriptClasses ? contentTable.storyGlobals : undefined), // OT3-284
+    // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
+    storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
+    peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
     killEffects,
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);

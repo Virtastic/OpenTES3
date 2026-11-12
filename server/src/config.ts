@@ -151,6 +151,12 @@ export interface Config {
     /** OT3-292: a bystander's kill-reached journal stage / OnDeath global (core/killeffects.ts;
      *  default observe: counted and logged, applied anyway). */
     killEffectCheck: 'off' | 'observe' | 'enforce';
+    /** OT3-284: with scriptClasses off too, a sim-peer write to a story global never wins over
+     *  the character's own and credits only a named causer (default on; needs the tables). */
+    peerStoryIsolation: boolean;
+    /** OT3-284: with scriptClasses off too, seed the peer with world globals only and relay no
+     *  human story write to it (default off: with the table off the peer still runs quest scripts). */
+    peerWorldSeedOnly: boolean;
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -753,6 +759,8 @@ function validate(t: Tree): Config {
       questEffectCheck: optEnum(t, 'sharing', 'questEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       questEffectAllow: optStrArray(t, 'sharing', 'questEffectAllow', []),
       killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
+      peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
+      peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
