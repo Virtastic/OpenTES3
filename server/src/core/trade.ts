@@ -21,6 +21,7 @@ import { openDb } from '../persist/sqlite';
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
+import { metrics } from '../metrics';
 import { countTrade } from './economy';
 import { itemSources } from './itemsource';
 
@@ -247,6 +248,7 @@ export class Trades {
     p.tradeHoldUntil = Math.min(p.tradeHoldUntil, this.d.now() + ACK_GRACE_MS);
     if (short instanceof Map && short.size > 0) {
       this.d.noteAnomaly?.(p.accountKey, 'trade_short');
+      metrics.tradeShort.inc(); // OT3-379
       log('warn', 'trade.short', { player: p.name, short: [...short.values()].length });
     }
   }

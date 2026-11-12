@@ -589,6 +589,19 @@ export const metrics = {
     new Counter('omwmp_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),
   ),
+  // OT3-379 (core/econstats.ts): the stock side of the economy, from a sliced pass over the saved
+  // characters and cells. Values are those of the last complete pass (age: econScanAge, -1 =
+  // none yet). scope: shared (a merchant's one purse) | character (each character's own view).
+  econGoldSupply: reg(new Gauge('omwmp_econ_gold_supply', 'Gold held in saved characters\' inventories, summed (last complete pass).')),
+  econCharacters: reg(new Gauge('omwmp_econ_characters', 'Saved characters the last economy pass read.')),
+  econGoldPerCharacter: reg(new LabeledGauge('omwmp_econ_gold_per_character', 'Gold per saved character at a quantile (1 = the richest).', ['quantile'])),
+  econPurseGold: reg(new LabeledGauge('omwmp_econ_merchant_purse_gold', 'Merchant purse gold, summed: what = now | origin (untouched).', ['scope', 'what'])),
+  econPurses: reg(new LabeledGauge('omwmp_econ_merchant_purses', 'Merchant purses seen: state = all | empty (0 gold, origin above 0).', ['scope', 'state'])),
+  econSinkSource: reg(new Gauge('omwmp_econ_sink_source_ratio', 'Gold out / gold in of player inventories over the last hour, player trades left out (-1 = no gold came in).')),
+  econScanAge: reg(new Gauge('omwmp_econ_scan_age_seconds', 'Seconds since the last complete economy pass (-1 = none since the process started).')),
+  // A TradeApply the client could not honour: it was told to remove items it did not hold, while
+  // the other side already received them server-side (core/trade.ts `trade.short`).
+  tradeShort: reg(new Counter('omwmp_trade_short_total', 'Player trades where one client did not hold what it traded away.', [])),
   tradeLocked: reg(
     new Counter('omwmp_trade_locked_total',
       'Puts/drops refused because the stack is offered in an open trade.', ['action']),

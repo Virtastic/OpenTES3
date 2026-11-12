@@ -16,6 +16,13 @@ export type GoldSource = 'loot' | 'merchant' | 'quest' | 'trade' | 'admin' | 'ot
 export const GOLD_ID = 'gold_001';
 export const GOLD_HINT_MS = 30_000;
 
+// OT3-379: lifetime gold into / out of player inventories, every source but player trades
+// (those move gold between players). core/econstats.ts turns it into the sink/source ratio.
+const flow = { in: 0, out: 0 };
+export function goldFlowTotals(): { in: number; out: number } {
+  return { in: flow.in, out: flow.out };
+}
+
 export function hintGold(p: Player, source: GoldSource, now = Date.now()): void {
   p.goldHint = { source, at: now };
 }
@@ -30,8 +37,8 @@ export function countInventory(p: Player, before: Map<string, number>, after: { 
   if (delta === 0) return;
   const h = p.goldHint;
   const source: GoldSource = h && now - h.at <= GOLD_HINT_MS ? h.source : 'other';
-  if (delta > 0) metrics.goldIn.inc({ source }, delta);
-  else metrics.goldOut.inc({ source }, -delta);
+  if (delta > 0) { metrics.goldIn.inc({ source }, delta); flow.in += delta; }
+  else { metrics.goldOut.inc({ source }, -delta); flow.out -= delta; }
 }
 
 /** A server-executed trade: each side's gold leaves one inventory and enters the other. */
