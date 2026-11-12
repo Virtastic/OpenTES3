@@ -93,6 +93,8 @@ interface SimPeerDeps {
   wsUrl: () => string;
   password: string; // server password, if one is set
   spawner?: Spawner; // tests
+  /** OT3-278: an unexpected exit (core/peerquarantine.ts). */
+  onCrash?(key: string): void;
   now?: () => number;
 }
 
@@ -499,6 +501,7 @@ export class SimPeerSupervisor {
     const backoff = Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
     this.blockedUntil.set(key, this.now() + backoff);
     log('error', 'simpeer.crashed', { key, streak, backoffMs: backoff, ...why });
+    try { this.deps.onCrash?.(key); } catch (err) { log('error', 'simpeer.on_crash_failed', { key, error: String(err) }); }
     if (this.disabled !== undefined) {
       this.disablePermanently(this.disabled.reason); // a failed recovery probe: back off further
     } else if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {

@@ -37,6 +37,7 @@ import { Quests, presentForCredit } from './core/quests';
 import { KillEffects } from './core/killeffects';
 import { Social, socialTuning } from './core/social';
 import { CombatLinger } from './core/combatlinger';
+import { PeerQuarantine } from './core/peerquarantine';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
@@ -905,6 +906,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     release: (charId) => void playerStore.releaseCached(charId),
     online: (charId) => roster.inWorld().some((p) => p.charId === charId),
   });
+  const peerQuarantine = new PeerQuarantine({
+    enabled: config.limits.peerCrashQuarantine, ringSize: 64, inflightMs: 10_000,
+    windowMs: config.limits.peerCrashWindowMin * 60_000, strikes: 2,
+  });
   const stateCtx: StateCtx = {
     combatLinger,
     onDamaged: (p) => busy.damaged(p),
@@ -1255,6 +1260,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busy,
     downed, // OT3-294
     combatLinger, // OT3-278
+    peerQuarantine, // OT3-278
     m7,
     admin,
     bans,
@@ -1806,6 +1812,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     wsUrl: () => `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,
     ...(opts.simPeerSpawner ? { spawner: opts.simPeerSpawner } : {}),
+    onCrash: (key) => {
+      for (const q of peerQuarantine.onCrash(key).quarantine) {
+        moderation.noteAnomaly(q.account, 'peer_crash');
+        roster.activeForAccount(q.account)?.peer.disconnect('KICKED', 'disconnected after repeated world simulator crashes; staff have been notified');
+      }
+    },
   });
   ctx.simPeers = simPeers;
   ctx.gameDataOk = gameData.ok;

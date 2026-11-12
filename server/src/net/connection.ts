@@ -4,6 +4,7 @@
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
+import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { CombatLinger } from '../core/combatlinger';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
@@ -207,6 +208,7 @@ export interface ServerCtx {
   busy?: BusyFlags; // OT3-105
   downed?: Downed; // OT3-294
   combatLinger?: CombatLinger; // OT3-278
+  peerQuarantine?: PeerQuarantine; // OT3-278
   m7: WorldM7;
   // M8 ops.
   admin: Admin;
@@ -725,6 +727,11 @@ export class Connection implements Peer {
       this.disconnect('RATE', 'message rate limit exceeded');
       return;
     }
+    // OT3-278: what this frame makes the server send the peer is recorded under this session.
+    const prevInbound = inbound.current;
+    inbound.current = this.player && this.player.system !== true && this.player.inWorld
+      ? { id: this.player.id, account: this.player.accountKey, name: this.player.name, label: this.frameLabel(data, isBinary, binType) }
+      : undefined;
     try {
       if (isBinary) this.onBinary(data);
       else this.onText(data.toString('utf8'));
@@ -744,6 +751,8 @@ export class Connection implements Peer {
         this.internalErrors = (this.internalErrors ?? 0) + 1;
         if (!authedPeer || this.internalErrors > 20) this.disconnect('BAD_PROTO', 'internal error');
       }
+    } finally {
+      inbound.current = prevInbound;
     }
   }
 
@@ -2522,6 +2531,7 @@ export class Connection implements Peer {
     if (this.isSystem) {
       const peerRegion = this.ctx.simPeers?.keyOfAccount(this.player.name);
       this.ctx.simPeers?.noteHello?.(peerRegion ?? 'world');
+      this.ctx.peerQuarantine?.wrap(peerRegion ?? 'world', this.player.peer); // OT3-278
       // Put it to work NOW rather than on the next 5s tick: until it has been given anchors
       // it holds nothing, and every player already here is watching a loading screen until
       // it does. That pass is also what announces readiness — server.ts owns the signal,

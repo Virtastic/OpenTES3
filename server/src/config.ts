@@ -413,6 +413,9 @@ export interface Config {
     /** OT3-278 combat logging (core/combatlinger.ts): hurt by the peer within the window = the body lingers. 0 = off. */
     combatLogLingerSec: number;
     combatLogWindowSec: number;
+    /** OT3-278 (core/peerquarantine.ts): disconnect + flag a session in flight at two peer crashes in the window. */
+    peerCrashQuarantine: boolean;
+    peerCrashWindowMin: number;
   };
   // Cell actor authority (see core/authority.ts). The sim peer is the only eligible holder,
   // so what remains is the RTT probe cadence and a liveness check on the peer itself.
@@ -995,6 +998,8 @@ function validate(t: Tree): Config {
       partyLeadGraceSec: optNonNeg(t, 'limits', 'partyLeadGraceSec', 120),
       combatLogLingerSec: optNonNeg(t, 'limits', 'combatLogLingerSec', 15),
       combatLogWindowSec: optNonNeg(t, 'limits', 'combatLogWindowSec', 10),
+      peerCrashQuarantine: optBool(t, 'limits', 'peerCrashQuarantine', true),
+      peerCrashWindowMin: optNonNeg(t, 'limits', 'peerCrashWindowMin', 30),
     },
     authority: {
       rttProbeSec: reqNum(t, 'authority', 'rttProbeSec'),

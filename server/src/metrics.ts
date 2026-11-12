@@ -306,6 +306,10 @@ export const metrics = {
   simPeerSpawned: reg(new Counter('omwmp_simpeer_spawned_total', 'Headless simulation peers started.', [])),
   simPeerReaped: reg(new Counter('omwmp_simpeer_reaped_total', 'Sim peers stopped after going idle.', [])),
   simPeerCrashed: reg(new Counter('omwmp_simpeer_crashed_total', 'Sim peers that exited unexpectedly.', [])),
+  // OT3-278 (core/peerquarantine.ts): sessions whose forwarded messages were in flight at a peer
+  // crash, and those disconnected for being in flight at two crashes inside the window.
+  peerCrashImplicated: reg(new Counter('omwmp_peer_crash_implicated_total', 'Sessions with messages in flight to the sim peer when it crashed.', [])),
+  peerQuarantined: reg(new Counter('omwmp_peer_quarantined_total', 'Sessions disconnected for being in flight at repeated sim peer crashes.', [])),
   simPeerRefused: reg(
     new Counter('omwmp_simpeer_refused_total', 'Sim peer starts declined.', ['reason'])),
   // OT3-278: is anything simulating this world, and for how long has nothing been. Alert on

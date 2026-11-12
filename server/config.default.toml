@@ -557,6 +557,15 @@ partyLeadGraceSec = 120
 # a reconnect during the linger ends it (the damage taken carries over). 0 = off.
 combatLogLingerSec = 15
 combatLogWindowSec = 10
+# PEER CRASH QUARANTINE. The server remembers, per sim peer, the last 64 messages it forwarded
+# on behalf of a player (who, which message). When that peer crashes, every session with a
+# message forwarded in the 10 s before is logged as implicated (peer.crash_implicated,
+# omwmp_peer_crash_implicated_total). Implicated in two crashes within peerCrashWindowMin
+# minutes = disconnected (KICKED) and flagged for staff (a peer_crash moderation anomaly and
+# peer.quarantine with the evidence). One crash alone never acts: bystanders are in flight too.
+# false = log and count only.
+peerCrashQuarantine = true
+peerCrashWindowMin = 30
 
 [time]
 # M7: the server owns the clock. Morrowind scale = 30 (30 game seconds per real second);
