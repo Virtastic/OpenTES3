@@ -132,3 +132,26 @@ test('a signed-in account that has not verified ownership gets no retail data ei
     assert.equal(await owner.text(), 'RETAIL-BYTES');
   } finally { await s.close(); }
 });
+
+// --- a player's own mods never leave the browser --------------------------------------------
+//
+// The client side is pinned in spmods.test.ts (no fetch/XHR/beacon/socket in the mod flow).
+// Here the server half: the routes single player talks to accept no write that could carry a
+// mod, signed in or not, so even a modified page has nowhere to put one.
+test('the single-player routes accept no upload: no PUT or POST on the game-data and mod paths', async () => {
+  const s = await mwdataServer();
+  try {
+    const body = new Uint8Array([0x54, 0x45, 0x53, 0x33]); // 'TES3', a plugin's first bytes
+    for (const headers of [{}, { cookie: `${MWDATA_COOKIE}=tok-owner` }, { cookie: `${MWDATA_COOKIE}=tok-unverified` }]) {
+      for (const path of ['/mwdata/MyMod.esp', '/mwdata/Morrowind.esm', '/mwdata-mods.json', '/mwdata-manifest.json', '/mwdata/mods/player/MyMod.esp']) {
+        for (const method of ['PUT', 'POST']) {
+          const r = await fetch(`${s.base}${path}`, { method, headers, body });
+          assert.ok(r.status >= 400, `${method} ${path} must be refused (got ${r.status})`);
+        }
+      }
+    }
+    // The owner's retail copy is untouched by those attempts.
+    const f = await fetch(`${s.base}/mwdata/Morrowind.esm`, { headers: { cookie: `${MWDATA_COOKIE}=tok-owner` } });
+    assert.equal(await f.text(), 'RETAIL-BYTES');
+  } finally { await s.close(); }
+});
