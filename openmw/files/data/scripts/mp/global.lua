@@ -2125,6 +2125,10 @@ local eventHandlers = {
         -- seq under the stale one -- no reconciliation and no teleport gate for that player.
         av.appliedSeq[data.id] = nil
         av.lastInputSeq[data.id] = nil
+        -- OT3-278: and the rest keyed by player id (a reused id inherited a stale busy flag).
+        busyPlayers[data.id] = nil
+        avatarPhase[data.id] = nil
+        av.forgetPlayer(data.id)
         mirrorRoster()
     end,
 

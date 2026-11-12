@@ -1192,6 +1192,16 @@ function M.downedRevive(id, data)
     setUnharmed(id, true)
     print(string.format('[mp] downed: #%s revived, protected %.1f s', tostring(id), ms / 1000))
 end
+-- OT3-278: a player who LEFT the world (global.lua MP_PlayerLeaveWorld): every per-player row
+-- here that nothing else clears. Ids are reused, and a stale row (a dirty doc, a retry count)
+-- would land on the next player to get the id.
+function M.forgetPlayer(id)
+    avatarDocDirty[id] = nil
+    avatarDocFails[id] = nil
+    spellAddPending[id] = nil
+    shedProbeAt[id] = nil
+    deadMismatchAt[id] = nil
+end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
     M.statsHoldUntil[id] = nil

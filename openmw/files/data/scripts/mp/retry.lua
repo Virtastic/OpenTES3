@@ -53,6 +53,7 @@ function retry.teleport(obj, cellArg, pos, onLanded, opts)
     local ok, err = doTeleport(obj, cellArg, pos, opts)
     if ok then
         teleports[id] = nil
+        warned[id] = nil -- OT3-278: said again if it is ever refused again; the set stays bounded
         -- OT3-278: guarded as the tick's path is: the caller's callback must not undo a move
         -- that happened by throwing out of it.
         if onLanded then pcall(onLanded) end
@@ -78,6 +79,7 @@ function retry.remove(obj)
     local ok, err = pcall(function() obj:remove() end)
     if ok then
         removes[id] = nil
+        warned[id] = nil -- OT3-278: the object is gone: its row too
         return true
     end
     warn(id, obj, 'remove', err)
@@ -100,6 +102,10 @@ function retry.tick(now)
     -- After the walk: a callback may queue another teleport (followers), and adding keys to a
     -- table mid-pairs is undefined.
     for _, f in ipairs(landed) do pcall(f) end
+    -- OT3-278: a row of `warned` lives only while its object has a move or a remove pending.
+    for id in pairs(warned) do
+        if teleports[id] == nil and removes[id] == nil then warned[id] = nil end
+    end
     for id, r in pairs(removes) do
         if not valid(r.obj) then
             removes[id] = nil

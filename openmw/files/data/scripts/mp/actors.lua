@@ -1970,6 +1970,12 @@ function actors.tick(now)
 
     if now - lastMirror >= 0.5 then
         lastMirror = now
+        -- OT3-278: a puppet row whose body is gone (cell unloaded, removed) is dropped; nothing
+        -- else removed it, and the table grew for the life of the world.
+        for key, row in pairs(puppetActors) do
+            local okV, v = pcall(function() return row.obj:isValid() end)
+            if not (okV and v) then puppetActors[key] = nil end
+        end
         -- Re-assert server truth over any local engine death increments (see authKills).
         for refId, count in pairs(authKills) do
             if mp.getDeadCount(refId) ~= count then mp.setDeadCount(refId, count) end

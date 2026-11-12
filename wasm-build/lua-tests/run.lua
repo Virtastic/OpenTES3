@@ -11104,6 +11104,39 @@ do
       and not cb:find('byPlayer[tostring(', 1, true) and select(2, cb:gsub('story%.byPlayer%[pidKey%(attackerId%)%]', '')) == 2)
 end
 
+-- Finding 38: per-player and per-object tables that nothing cleared.
+do
+  local ok, av = loadAvatarsForDocTests()
+  if ok then
+    av.avatarDocDirty[7] = true
+    av.spellAddPending[7] = { obj = 'b', spells = {} }
+    av.forgetPlayer(7)
+    check('avatars.forgetPlayer clears the per-player rows a leave left behind', av.avatarDocDirty[7] == nil and av.spellAddPending[7] == nil)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local retry = require('scripts.mp.retry')
+  local refuse = true
+  local o = { id = 'w1', isValid = function() return true end, recordId = 'r',
+    teleport = function() if refuse then error('already teleporting') end end }
+  local logged = captureLog(function()
+    retry.teleport(o, '', 1)        -- refused: said
+    refuse = false; retry.tick(1)   -- lands
+    refuse = true; retry.teleport(o, '', 2) -- refused again, a new move: said again
+  end)
+  local n = 0
+  for _, l in ipairs(logged) do if l:find('teleport refused for w1', 1, true) then n = n + 1 end end
+  check('retry.lua forgets a warned object once its move resolved (the set no longer grows for the life of the world)', n == 2, 'said ' .. n)
+  package.loaded['scripts.mp.retry'] = nil
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local lw = g:match('MP_PlayerLeaveWorld = function%(data%)(.-)\n    end,') or ''
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('PlayerLeaveWorld clears busyPlayers, avatarPhase and the avatars rows; actors.lua prunes dead puppet rows',
+    lw:find('busyPlayers[data.id] = nil', 1, true) ~= nil and lw:find('avatarPhase[data.id] = nil', 1, true) ~= nil
+      and lw:find('av.forgetPlayer(data.id)', 1, true) ~= nil
+      and ac:find('if not (okV and v) then puppetActors[key] = nil end', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
