@@ -766,10 +766,41 @@ end
 -- The deferred read matters here for the same reason it does for a chest: a merchant restocks
 -- on open, so reading the instant the window appears can catch the stock before it is refilled
 -- and make an empty shop canonical forever.
-function objects.onBarterOpen(merchant)
+-- OT3-314: WHAT A BARTER MOVED, said once at the close. The stock watch above reports the
+-- merchant's side as takes and puts, but only what it can match against the pack; the server's
+-- item-source attributor wants the player's side whole: what came in, what went out, and the
+-- player's gold delta, against the merchant ref. One session per conversation: a Training or
+-- Travel window opened from the same dialogue keeps the pack the BARTER started from.
+local barterSession = nil -- { obj=, barter=bool, pack={recordId->n} }
+local BARTER_REPORT_MAX = 32 -- entries per side; a bigger trade is reported truncated
+function objects.onBarterOpen(merchant, mode)
     if not (merchant and merchant:isValid()) then return end
     local now = core.getRealTime()
-    containerOpenPending[merchant.id] = { obj = merchant, at = now + CONTAINER_OPEN_DELAY, live = true, pack = packSnapshot() }
+    local pack = packSnapshot()
+    containerOpenPending[merchant.id] = { obj = merchant, at = now + CONTAINER_OPEN_DELAY, live = true, pack = pack }
+    if barterSession and barterSession.obj == merchant then
+        barterSession.barter = barterSession.barter or mode == 'Barter'
+    else
+        barterSession = { obj = merchant, barter = mode == 'Barter', pack = pack }
+    end
+end
+
+-- The BarterDone body for a pack before/after (pure; objects.onBarterClose sends it).
+function objects.barterBody(before, after)
+    local got, gave, gold = {}, {}, (after.gold_001 or 0) - (before.gold_001 or 0)
+    local ids = {}
+    for id in pairs(before) do ids[#ids + 1] = id end
+    for id in pairs(after) do if before[id] == nil then ids[#ids + 1] = id end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        if id ~= 'gold_001' then
+            local d = (after[id] or 0) - (before[id] or 0)
+            if d > 0 and #got < BARTER_REPORT_MAX then got[#got + 1] = { id = worldmp.toNet(id), n = d }
+            elseif d < 0 and #gave < BARTER_REPORT_MAX then gave[#gave + 1] = { id = worldmp.toNet(id), n = -d } end
+        end
+    end
+    if #got == 0 and #gave == 0 and gold == 0 then return nil end
+    return { got = got, gave = gave, gold = math.floor(gold) }
 end
 
 -- THE HOLDER'S CORPSE IS THE LOOT (#297). Corpse contents used to become canonical from
@@ -846,6 +877,12 @@ end
 -- ways, so one final diff reports the whole trade rather than a stream of intermediate states.
 function objects.onBarterClose()
     local now = core.getRealTime()
+    local session = barterSession
+    barterSession = nil
+    if session and session.barter and session.obj and session.obj:isValid() then
+        local body = objects.barterBody(session.pack or {}, packSnapshot())
+        if body then sendAddressed('BarterDone', session.obj, body) end
+    end
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then
             diffContainer(watch.obj, watch)
@@ -2066,6 +2103,7 @@ function objects.reset()
     doorPending = {}
     containerOpenPending = {}
     scriptItemOps = {}
+    barterSession = nil -- OT3-314
     -- Retry counters go with the pending opens they belong to, or a world switch would
     -- carry a stale attempt count into the next world and give up early there.
     openRetries = {}

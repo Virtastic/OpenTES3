@@ -1969,7 +1969,7 @@ local script = {
                 or (data.oldMode == 'Container' and data.newMode ~= 'Container' and liveContainerOpen)
             if openedLive then
                 liveContainerOpen = liveActorArg(data.newMode, data.arg)
-                core.sendGlobalEvent('mpBarterOpen', { merchant = data.arg })
+                core.sendGlobalEvent('mpBarterOpen', { merchant = data.arg, mode = data.newMode }) -- OT3-314: BarterDone only for Barter
             elseif closedLive then
                 liveContainerOpen = false
                 core.sendGlobalEvent('mpBarterClose', {})

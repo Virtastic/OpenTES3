@@ -8889,5 +8889,54 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-314: a completed barter is reported once, at the close, with the player's side whole.
+print('objects.lua -- BarterDone at the close of a Barter window (OT3-314)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local b = objects.barterBody({ gold_001 = 500, iron_dagger = 1 }, { gold_001 = 300, silver_longsword = 1 })
+  check('barterBody: bought and sold items, the player gold delta',
+    b and #b.got == 1 and b.got[1].id == 'silver_longsword' and b.got[1].n == 1 and #b.gave == 1
+    and b.gave[1].id == 'iron_dagger' and b.gold == -200)
+  check('barterBody: nothing moved -> no report', objects.barterBody({ gold_001 = 5 }, { gold_001 = 5 }) == nil)
+  local big = {}
+  for i = 1, 40 do big['i' .. i] = 1 end
+  check('barterBody: each side is capped', #objects.barterBody({}, big).got == 32)
+  local merchant = { id = 'm1', recordId = 'arrille', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local function sent(name)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
+    return out
+  end
+  env.setInventory({ { recordId = 'gold_001', count = 100 } })
+  objects.onBarterOpen(merchant, 'Barter')
+  objects.onBarterOpen(merchant, 'Training') -- a service window from the same dialogue
+  env.setInventory({ { recordId = 'gold_001', count = 40 }, { recordId = 'p_restore_health_b', count = 2 } })
+  objects.onBarterClose()
+  local done = sent('BarterDone')
+  check('one BarterDone, addressed to the merchant, from the pack the barter opened with',
+    #done == 1 and done[1].ref == merchant and done[1].gold == -60 and done[1].got[1].id == 'p_restore_health_b'
+    and done[1].got[1].n == 2 and done[1].cellKey == '0,0')
+  objects.onBarterClose()
+  check('...and only once', #sent('BarterDone') == 1)
+  objects.onBarterOpen(merchant, 'Container') -- pickpocketing: the container path reports it
+  env.setInventory({ { recordId = 'gold_001', count = 40 }, { recordId = 'ring', count = 1 } })
+  objects.onBarterClose()
+  check('a non-Barter window sends no BarterDone', #sent('BarterDone') == 1)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('player.lua tells the global which window opened; global passes it on',
+    pls:find("core.sendGlobalEvent('mpBarterOpen', { merchant = data.arg, mode = data.newMode })", 1, true) ~= nil
+    and gl:find('objects.onBarterOpen(data.merchant, data.mode)', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

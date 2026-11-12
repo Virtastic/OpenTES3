@@ -115,6 +115,7 @@ function memberVarEntries(doc: CellDoc): number {
 // times over. This does not stop a player selling honestly; it bounds GRIEFING -- a negative
 // delta drains a merchant's purse for everyone in the world, and nothing else caps it.
 const MAX_GOLD_DELTA = 1000000;
+const MAX_BARTER_ENTRIES = 32; // OT3-314: per side of a BarterDone (the client truncates to this)
 // fBarterGoldResetDelay. The engine restocks a merchant's purse every 24 GAME hours
 // (dialogue.cpp), and only the purse -- not their stock -- so this matches that exactly
 // rather than inventing a richer rule.
@@ -169,6 +170,7 @@ const WORLD_EVENTS = new Set([
   'ObjectTakeRequest',
   'ResyncRequest',
   'ScriptEffect',
+  'BarterDone', // OT3-314
 ]);
 
 // OT3-286: WHAT A QUEST SCRIPT DID TO A REF (mwmp/puppets.hpp ScriptNote effect kinds, sent by
@@ -1262,6 +1264,7 @@ export class WorldState {
       case 'ObjectEnabled': this.enqueue(() => this.enabled(player, body), this.laneOf(body)); break;
       case 'DoorState': this.enqueue(() => this.door(player, body), this.laneOf(body)); break;
       case 'ScriptEffect': this.scriptEffect(player, body); break;
+      case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
       case 'ContainerOpRequest': this.enqueue(() => this.containerOp(player, body), this.laneOf(body)); break;
       case 'ResyncRequest': {
@@ -2537,6 +2540,49 @@ export class WorldState {
       return;
     }
     itemSources.reportCredits(player, 'pickup', [{ id: itemId, n }], cellKey);
+  }
+
+  // OT3-314: A COMPLETED BARTER, reported once at the window's close: what came into the pack
+  // (`got`), what left it (`gave`), and the player's gold delta, against the merchant ref.
+  // CLASSIFICATION ONLY (core/itemsource.ts THE INVARIANT): nothing here moves an item or gold.
+  // Checked where the server can check it: the ref is a merchant the server holds a purse for
+  // (a ContainerOpen with gold, reach-checked by docAndRef), the lists are bounded, and items
+  // bought with nothing sold must have cost gold. A report failing a check credits nothing.
+  private async barterDone(player: Player, body: LTable): Promise<void> {
+    if (player.system) return;
+    const got = await this.docAndRef(player, body, 'BarterDone');
+    if (!got) return;
+    const { doc, ref, cellKey } = got;
+    const side = (v: LValue | undefined): { id: string; n: number }[] | undefined => {
+      const t = v === undefined ? new Map() : v instanceof Map ? v : undefined;
+      if (!t || t.size > MAX_BARTER_ENTRIES) return undefined;
+      const out: { id: string; n: number }[] = [];
+      for (const [, e] of t) {
+        const row = e instanceof Map ? e : undefined;
+        const id = row ? str(row.get('id'), MAX_RECORD_ID)?.toLowerCase() : undefined;
+        const n = row ? itemCount(row.get('n'), id) : undefined;
+        if (!id || n === undefined || id === GOLD) return undefined;
+        out.push({ id, n });
+      }
+      return out;
+    };
+    const bought = side(body.get('got'));
+    const sold = side(body.get('gave'));
+    const gold = finite(body.get('gold'));
+    if (!bought || !sold || gold === undefined || !Number.isInteger(gold) || Math.abs(gold) > MAX_GOLD_DELTA) {
+      metrics.itemCreditReports.inc({ kind: 'barter', result: 'invalid' });
+      return;
+    }
+    const merchant = doc.containers[ref.key];
+    const why = merchant?.gold === undefined ? 'not_a_merchant'
+      : (bought.length > 0 && sold.length === 0 && gold >= 0) ? 'free_goods' : undefined;
+    if (why) {
+      metrics.itemCreditReports.inc({ kind: 'barter', result: 'implausible' });
+      log('info', 'item.barter_claim_refused', { from: player.name, cellKey, key: ref.key, why, got: bought.length, gold });
+      return;
+    }
+    if (gold > 0) hintGold(player, 'merchant'); // a sale's gold, as the purse op hints it
+    itemSources.reportCredits(player, 'barter', bought, cellKey);
   }
 
   // H3: A HUMAN DELETES OR LOCKS ONLY WHAT IT DROPPED. Both used to accept any object in

@@ -340,3 +340,50 @@ test('OT3-314 pickup: claims go through the report budget', async (t) => {
   await w.take(601, { itemId: 'ring_keening', n: 1 });
   assert.equal(metrics.itemCreditReports.get({ kind: 'pickup', result: 'over_budget' }), 1);
 });
+
+// -------------------------------------------------------------------- OT3-314 source 2: barter
+
+test('OT3-314 barter: a BarterDone at a known merchant credits exactly what was bought', async (t) => {
+  const w = await pickupWorld(t);
+  const M = { __refnum: { index: 700, contentFile: 0 } };
+  w.c.sendEvent('ContainerOpen', { ref: M, cellKey: '0,0', contents: [{ id: 'silver_longsword', n: 1 }], gold: 500 });
+  await w.c.waitEvent('ContainerState');
+  // Gold neither fell nor rose in the declaration below (sold a dagger for its price): only
+  // the report can explain the sword.
+  w.c.sendEvent('BarterDone', { ref: M, cellKey: '0,0', got: [{ id: 'silver_longsword', n: 1 }], gave: [{ id: 'iron_dagger', n: 1 }], gold: 0 });
+  await new Promise((r) => setTimeout(r, 100));
+  w.c.sendEvent('PlayerInventory', { items: inv({ silver_longsword: 1, ebony_shield: 1 }) });
+  await new Promise((r) => setTimeout(r, 200));
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  const tl = itemSources.tally(w.charId)!;
+  assert.equal(tl.explainedExact, 1, JSON.stringify(tl));
+  assert.equal(tl.unexplained, 1, 'the shield was not in the report');
+  assert.equal(metrics.itemIncrease.get({ result: 'explained', source: 'barter' }), 1);
+});
+
+test('OT3-314 barter: a report against a non-merchant, or goods for free, credits nothing', async (t) => {
+  const w = await pickupWorld(t);
+  const CHEST = { __refnum: { index: 701, contentFile: 0 } };
+  w.c.sendEvent('ContainerOpen', { ref: CHEST, cellKey: '0,0', contents: [] }); // no purse
+  await w.c.waitEvent('ContainerState');
+  w.c.sendEvent('BarterDone', { ref: CHEST, cellKey: '0,0', got: [{ id: 'daedric_katana', n: 1 }], gave: [], gold: -10 });
+  const M = { __refnum: { index: 702, contentFile: 0 } };
+  w.c.sendEvent('ContainerOpen', { ref: M, cellKey: '0,0', contents: [], gold: 500 });
+  await w.c.waitEvent('ContainerState', (v) => (v as { ref?: { __refnum?: { index: number } } }).ref?.__refnum?.index === 702);
+  w.c.sendEvent('BarterDone', { ref: M, cellKey: '0,0', got: [{ id: 'daedric_katana', n: 1 }], gave: [], gold: 0 });
+  w.c.sendEvent('BarterDone', { ref: M, cellKey: '0,0', got: Array.from({ length: 40 }, (_, i) => ({ id: `x${i}`, n: 1 })), gave: [], gold: -1 });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(metrics.itemCreditReports.get({ kind: 'barter', result: 'implausible' }), 2);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'barter', result: 'invalid' }), 1, 'over the size cap');
+  await w.declare({ daedric_katana: 1 });
+  assert.equal(itemSources.tally(w.charId)!.unexplained, 1);
+});
+
+test('OT3-314 barter: an older client (no BarterDone) keeps the purchase heuristics', async (t) => {
+  const w = await pickupWorld(t);
+  w.c.sendEvent('PlayerInventory', { items: inv({ gold_001: 500 }) });
+  await new Promise((r) => setTimeout(r, 150));
+  w.c.sendEvent('PlayerInventory', { items: inv({ gold_001: 300, silver_longsword: 1 }) });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(metrics.itemIncrease.get({ result: 'unobservable-source-likely', source: 'purchase_gold_fell' }), 1);
+});

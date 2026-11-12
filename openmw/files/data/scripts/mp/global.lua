@@ -3165,7 +3165,7 @@ local eventHandlers = {
     -- Barter opened/closed on a merchant. Routed through the global script because the
     -- container machinery lives there and a local script cannot read another actor's inventory.
     mpBarterOpen = function(data)
-        if data and data.merchant then objects.onBarterOpen(data.merchant) end
+        if data and data.merchant then objects.onBarterOpen(data.merchant, data.mode) end
     end,
     mpBarterClose = function() objects.onBarterClose() end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
