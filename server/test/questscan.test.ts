@@ -47,12 +47,14 @@ function cell(name: string, refs: string[], interior = true, x = 0, y = 0): Buff
   return record('CELL', subs);
 }
 
-function run(files: Buffer[][]) {
+function run(files: Buffer[][], overrides?: object) {
   const dir = mkdtempSync(join(tmpdir(), 'questscan-'));
   try {
     const paths = files.map((recs, i) => { const p = join(dir, `f${i}.esm`); writeFileSync(p, Buffer.concat([header(), ...recs])); return p; });
     const out = join(dir, 'out');
-    const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, ...paths], { encoding: 'utf8' });
+    const ov = join(dir, 'overrides.json');
+    writeFileSync(ov, JSON.stringify(overrides ?? { overrides: {} }));
+    const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
     return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), report: j('phase-scan-report.json') };
@@ -184,4 +186,87 @@ test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that
   assert.deepEqual(k['caius cosades']?.map((x) => [x.quest, x.index]), [['q_kill', 30]], 'GetDeadCount > 0 encloses the Journal');
   assert.equal(k['fargoth'], undefined, 'GetDeadCount == 0 means ALIVE');
   assert.deepEqual(k['nibani maesa']?.map((x) => [x.quest, x.index]), [['q_fail', 1]], "OnDeath in the actor's own script");
+});
+
+// OT3-279: every script gets one engine run class (world / client / both) with a reason.
+const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
+const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);
+const runRecs = () => [
+  glob('q_stage'), glob('gamehour'), glob('weather'), glob('shadowed'),
+  scpt('playerread', 'Begin PlayerRead\nif ( player->GetItemCount "gold_001" > 5 )\n  "door"->Unlock\nendif\nEnd'), npc('a', 'PlayerRead'),
+  scpt('quotedplayer', 'Begin QuotedPlayer\nif ( GetDistance "player" < 100 )\n  AiFollow "Player" 0 0 0 0\nendif\nEnd'), npc('a2', 'QuotedPlayer'),
+  scpt('pcfunc', 'Begin PCFunc\nif ( GetPCRank "fighters guild" > 3 )\n  Disable\nendif\nEnd'), npc('b', 'PCFunc'),
+  scpt('onpc', 'Begin OnPC\nif ( OnPCEquip == 1 )\n  Disable\nendif\nEnd'), npc('b2', 'OnPC'),
+  scpt('menuscript', 'Begin MenuScript\nMessageBox "Pull the lever?" "Yes" "No"\nEnd'), npc('b3', 'MenuScript'),
+  scpt('storyread', 'Begin StoryRead\nif ( q_stage >= 2 )\n  "gate"->Enable\nendif\nEnd'), npc('c', 'StoryRead'),
+  scpt('storywrite', 'Begin StoryWrite\nset q_stage to 3 ; set by the world\nEnd'), npc('d', 'StoryWrite'),
+  scpt('timeread', 'Begin TimeRead\nif ( GameHour > 20 )\n  if ( Weather == 4 )\n    "lamp"->Enable\n  endif\nendif\nEnd'), npc('e', 'TimeRead'),
+  scpt('shadow', 'Begin Shadow\nshort shadowed\nset shadowed to shadowed + 1\n; q_stage player-> in a comment\nMessageBox "q_stage player"\nEnd'), npc('f', 'Shadow'),
+  scpt('activator', 'Begin Activator\nif ( OnActivate == 1 )\n  "chest"->Lock 50\n  StartCombat "guard"\nendif\nif ( OnDeath )\n  "door"->Unlock\nendif\nEnd'), npc('g', 'Activator'),
+  scpt('fromdialogue', 'Begin FromDialogue\n"crate"->Disable\nStartScript ChainTail\nStopScript FromDialogue\nEnd'),
+  scpt('chaintail', 'Begin ChainTail\n"crate2"->Disable\nEnd'),
+  dial('greeting', 0), info({ id: 'g1', result: 'StartScript FromDialogue' }),
+  scpt('loner', 'Begin Loner\nif ( player->GetLevel > 2 )\n  Disable\nendif\nEnd'),
+];
+
+test('run classes: player reads, story globals and dialogue starts are client', () => {
+  const c = run([runRecs()]).classes;
+  for (const id of ['playerread', 'quotedplayer', 'pcfunc', 'onpc', 'menuscript']) {
+    assert.equal(c[id].run, 'client', id);
+    assert.deepEqual(c[id].why, ['reads-player'], id);
+  }
+  assert.deepEqual(c.pcfunc.analysis.readsPlayer, ['pc-func:getpcrank']);
+  assert.deepEqual(c.onpc.analysis.readsPlayer, ['onpc']);
+  assert.deepEqual(c.menuscript.analysis.readsPlayer, ['menu']);
+  assert.deepEqual([c.storyread.run, c.storyread.why, c.storyread.analysis.globalsRead], ['client', ['story-global'], ['q_stage']]);
+  assert.deepEqual([c.storywrite.run, c.storywrite.why, c.storywrite.analysis.globalsWritten, c.storywrite.analysis.globalsRead], ['client', ['story-global'], ['q_stage'], []]);
+  assert.deepEqual([c.fromdialogue.run, c.fromdialogue.why], ['client', ['dialogue-started']]);
+  assert.deepEqual([c.chaintail.run, c.chaintail.why], ['client', ['dialogue-started']], 'through the StartScript closure');
+  assert.ok(c.playerread.analysis.refWrites.includes('unlock'));
+});
+
+test('run classes: world-only scripts, time/world globals and OnActivate stay on the peer', () => {
+  const c = run([runRecs()]).classes;
+  assert.deepEqual([c.timeread.run, c.timeread.why, c.timeread.analysis.globalsRead], ['world', ['world-only'], ['gamehour', 'weather']]);
+  assert.deepEqual([c.activator.run, c.activator.why], ['world', ['world-only', 'on-activate', 'on-death']]);
+  assert.deepEqual(c.activator.analysis.refWrites, ['lock', 'startcombat', 'unlock']);
+});
+
+test('run classes: a declared local shadows the GLOB of the same name; comments and strings do not count', () => {
+  const c = run([runRecs()]).classes;
+  assert.deepEqual([c.shadow.run, c.shadow.why], ['world', ['world-only']]);
+  assert.deepEqual(c.shadow.analysis.globalsRead, []);
+  assert.deepEqual(c.shadow.analysis.globalsWritten, []);
+  assert.deepEqual(c.shadow.analysis.readsPlayer, []);
+});
+
+test('run classes: a script nothing attaches or starts runs on both', () => {
+  const c = run([runRecs()]).classes;
+  assert.deepEqual([c.loner.run, c.loner.why], ['both', ['unreferenced']]);
+  assert.deepEqual(c.loner.analysis.readsPlayer, ['player-ref']);
+});
+
+test('run classes: the overrides file is applied last', () => {
+  const c = run([runRecs()], { _comment: 'x', overrides: { PlayerRead: { run: 'world', reason: 'test' } } }).classes;
+  assert.deepEqual([c.playerread.run, c.playerread.why], ['world', ['override', 'reads-player']]);
+});
+
+test('run classes: every script has exactly one of world/client/both, and the report counts them', () => {
+  const t = run([[...base(), ...runRecs()]]);
+  const ids = Object.keys(t.classes);
+  const counts: Record<string, number> = { world: 0, client: 0, both: 0 };
+  for (const id of ids) {
+    assert.ok(['world', 'client', 'both'].includes(t.classes[id].run), id);
+    assert.ok(t.classes[id].why.length > 0, id);
+    assert.ok(Array.isArray(t.classes[id].classes), id); // the old fields are kept
+    counts[t.classes[id].run] = (counts[t.classes[id].run] ?? 0) + 1;
+  }
+  assert.deepEqual(t.report.scriptRun.counts, counts);
+  assert.equal(t.report.scriptRun.reasons.unreferenced, counts.both);
+  assert.match(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
+});
+
+test('the checked-in overrides file parses', async () => {
+  const { loadOverrides, DEFAULT_OVERRIDES } = await import(TOOL);
+  assert.equal(typeof loadOverrides(DEFAULT_OVERRIDES), 'object');
 });

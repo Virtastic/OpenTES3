@@ -1,17 +1,20 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-11 / OT3-14: the quest/phase scanner. Reads a load order's CELL/REFR, DIAL/INFO, SCPT,
-// SSCR, GLOB and scripted-object records and writes four tables:
+// SSCR, GLOB and scripted-object records and writes five tables and a report:
 //
 //   phase-cells.json     per cell: the quest stages whose effects touch it (its phase keys)
 //   phase-quests.json    per quest: kind, eligibility (what the first stage's setter requires),
 //                        stages and branches (the finishing stages)
 //   phase-stages.json    per stage "<quest>:<index>": journal text, finished flag, and every
 //                        world effect that stage triggers, with the script chain it came through
-//   script-classes.json  per script: startup / global / local / targeted, who starts and stops it
+//   script-classes.json  per script: startup / global / local / targeted, who starts and stops it,
+//                        and (OT3-279) where the engine runs it: run world|client|both, with why[]
+//                        and the analysis it came from (see classifyScripts)
 //   story-kills.json     OT3-164: per actor, the quest stages that are reached through its death
 //                        (actor -> [{quest, index, source}]); the server licenses a character to
 //                        hurt a protected story actor only while on such a quest and below the stage
+//   phase-scan-report.json  StartScript accounting, cycles, unresolved targets, run-class counts
 //
 // Attribution. A script body (an INFO result or an SCPT text) is split into blocks: the top
 // level and each if/elseif/else body. An effect belongs to
@@ -30,10 +33,12 @@
 //   node tools/scan-quests.mjs --out-dir <dir> --data-dir "<Data Files>"
 //     (--data-dir: Morrowind.esm, Tribunal.esm, Bloodmoon.esm first, then the other .esm, then
 //      .esp, each group by name; a stand-in for openmw.cfg's content= order)
+//   --overrides <file>: the hand-kept run-class overrides (default: script-class-overrides.json
+//     next to this tool)
 
-import { readdirSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readdirSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 
 // Commands whose effect changes the world a player sees. Lowercase.
@@ -46,6 +51,108 @@ const EFFECTS = new Set([
   'aiescort', 'aitravel', 'aiwander', 'aiactivate', 'additemmerchant', 'createmaps', 'setlevel',
 ]);
 const DATA_ORDER = ['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm'];
+export const DEFAULT_OVERRIDES = join(dirname(fileURLToPath(import.meta.url)), 'script-class-overrides.json');
+
+// OT3-279: globals that are NOT story state. Mirrors server/src/core/quests.ts (TIME_GLOBALS,
+// WORLD_GLOBALS); keep them in step. Every other GLOB -- the CHARACTER_GLOBALS (pcvampire ...),
+// chargenstate and every quest global -- is per-character story state.
+const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed']);
+const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'currentweather', 'blightdisease', 'ghostfence', 'gamehourlast']);
+
+// Functions that read or act on the player without naming it. Lowercase. Anything starting
+// pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
+// OnPCEquip ...), once declared locals and GLOB names are ruled out.
+const PLAYER_FUNCS = new Set([
+  'placeatpc', 'forcegreeting', 'getbuttonpressed', 'showrestmenu', 'enablerestmenu', 'showmap', 'fillmap',
+  'enablebirthmenu', 'enableclassmenu', 'enablenamemenu', 'enableracemenu', 'enablestatreviewmenu',
+  'enableinventorymenu', 'enablemagicmenu', 'enablemapmenu', 'enablestatsmenu', 'enablelevelupmenu',
+  'getwerewolfkills', 'payfine', 'payfinethief', 'gotojail',
+  'getplayercontrolsdisabled', 'disableplayercontrols',
+  'enableplayercontrols', 'disableplayerfighting', 'enableplayerfighting', 'disableplayermagic',
+  'enableplayermagic', 'disableplayerjumping', 'enableplayerjumping', 'disableplayerlooking',
+  'enableplayerlooking', 'disableplayerviewswitch', 'enableplayerviewswitch', 'getplayercontrolsdisabled',
+  'fadein', 'fadeout', 'fadeto', 'playbink', 'streammusic', 'wakeuppc', 'getpcinjail', 'getpctraveling',
+]);
+const JOURNAL_FUNCS = new Set(['journal', 'setjournalindex', 'getjournalindex', 'addtopic']);
+// Commands that change a reference (the world a player sees): EFFECTS plus combat and AI.
+const REF_WRITES = new Set([...EFFECTS, 'sethealth', 'modhealth', 'startcombat', 'stopcombat', 'aifollowcell', 'aiescortcell', 'setatstart', 'rotate', 'rotateworld', 'setangle', 'setscale', 'equip', 'drop', 'cast', 'explodespell']);
+REF_WRITES.delete('set'); REF_WRITES.delete('journal'); REF_WRITES.delete('setjournalindex'); REF_WRITES.delete('addtopic');
+const isPlayerFunc = (w) => PLAYER_FUNCS.has(w) || /^(get|set|mod|on)?pc[a-z]/.test(w);
+
+/**
+ * OT3-279: a full-text pass over one script body. Every statement and condition, comments
+ * stripped, string literals kept apart from bare words (a quoted id is never a global read,
+ * but "player" quoted is still the player). A declared short/long/float shadows a GLOB of the
+ * same name. Returns sorted lists:
+ *   { readsPlayer: [why...], globalsRead, globalsWritten, refWrites, onActivate, onDeath, starts }
+ */
+export function analyzeScript(text, globalNames) {
+  const locals = new Set();
+  const player = new Set(), gRead = new Set(), gWrite = new Set(), writes = new Set(), starts = new Set();
+  let onActivate = false, onDeath = false;
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
+  for (const line of lines) {
+    const m = line.match(/^(short|long|float)\s+([^\s,;]+)/i);
+    if (m) locals.add(m[2].toLowerCase());
+  }
+  const isGlobal = (w) => globalNames.has(w) && !locals.has(w);
+  for (const line of lines) {
+    if (/^(short|long|float|begin|end)\b/i.test(line)) continue;
+    if (/(^|[^\w"])"?player"?\s*->/i.test(line)) player.add('player-ref');
+    // Strip a leading `ref->` so the command is first.
+    const body = line.replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, '');
+    const toks = [];
+    const re = /"([^"]*)"|([^\s,"()<>=!+\-*/]+)/g;
+    let t;
+    while ((t = re.exec(body))) toks.push(t[1] !== undefined ? { s: t[1].toLowerCase() } : { w: t[2].toLowerCase() });
+    let head = 0;
+    if (toks[0]?.w === 'if' || toks[0]?.w === 'elseif' || toks[0]?.w === 'while') head = 1;
+    const cmd = toks[head]?.w;
+    let setTarget = -1;
+    if (cmd === 'set' && toks[head + 1]?.w) {
+      setTarget = head + 1; // written, not read
+      const tgt = toks[setTarget].w;
+      if (!tgt.includes('.') && isGlobal(tgt)) gWrite.add(tgt);
+    }
+    if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
+    const arg1 = toks[head + 1];
+    if (cmd === 'startscript' && arg1) starts.add(arg1.w ?? arg1.s);
+    if (cmd === 'messagebox' && toks.slice(head + 2).some((x) => x.s !== undefined)) player.add('menu');
+    toks.forEach((x, i) => {
+      if (x.s !== undefined) { if (x.s === 'player') player.add('player-ref'); return; }
+      if (i === setTarget) return;
+      const w = x.w;
+      if (w === 'player') { player.add('player-ref'); return; }
+      if (w.includes('.')) return; // ref.localvar
+      if (locals.has(w)) return;
+      if (globalNames.has(w)) { gRead.add(w); return; }
+      if ((cmd === 'startscript' || cmd === 'stopscript') && i === head + 1) return; // a script id, not a function
+      if (w === 'onactivate') onActivate = true;
+      else if (w === 'ondeath') onDeath = true;
+      else if (JOURNAL_FUNCS.has(w)) player.add('journal');
+      else if (/^onpc/.test(w)) player.add('onpc');
+      else if (w === 'getbuttonpressed') player.add('menu');
+      else if (isPlayerFunc(w)) player.add(`pc-func:${w}`);
+    });
+  }
+  const sorted = (s) => [...s].sort();
+  return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, starts: sorted(starts) };
+}
+
+export const isStoryGlobal = (g) => !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g);
+
+/** Read the overrides file: { "<script id>": { "run": "world"|"client"|"both", "reason": "..." } }; keys starting _ are comments. */
+export function loadOverrides(file) {
+  if (!file || !existsSync(file)) return {};
+  const j = JSON.parse(readFileSync(file, 'utf8'));
+  const out = {};
+  for (const [k, v] of Object.entries(j.overrides ?? j)) {
+    if (k.startsWith('_')) continue;
+    if (!['world', 'client', 'both'].includes(v?.run)) throw new Error(`override ${k}: run must be world|client|both`);
+    out[k.toLowerCase()] = v;
+  }
+  return out;
+}
 
 /** Split a script line into words, keeping quoted strings whole (quotes stripped). */
 function words(line) {
@@ -289,8 +396,76 @@ function load(files) {
   return { scripts, startup, globals, attached, dials, cells, refCells };
 }
 
-/** Scan a load order; returns the four tables and a report. */
-export function scan(files) {
+/*
+ * OT3-279: where the engine runs each script (mwmp/puppets.hpp ScriptClass). Exactly one of:
+ *
+ *   both    the script is never attached to an object, never a startup script and never the
+ *           target of a StartScript we can see (why: unreferenced). Only the console, Lua or a
+ *           StartScript we failed to resolve can run it, so we cannot tell whose it is: run it
+ *           everywhere, as today. Checked first: a client read in a script nobody runs is moot.
+ *   client  it reads the player (why: reads-player -- `player->`, a bare or quoted `player`
+ *           argument, the PC.. / GetPC.. / OnPC.. functions, the journal and topics, message boxes with
+ *           buttons and GetButtonPressed, ForceGreeting, PlaceAtPC ...), or reads/writes a story
+ *           global (why: story-global -- any GLOB that is not a time or world global, see
+ *           TIME_GLOBALS / WORLD_GLOBALS; a declared local of the same name shadows it), or it is
+ *           started by a dialogue result, directly or through a StartScript chain from one (why:
+ *           dialogue-started). These evaluate against one character's quest state, which only that
+ *           character's client has; the peer has a dummy player and no story globals.
+ *   world   everything else that runs (why: world-only, plus on-activate / on-death when used).
+ *           OnActivate alone is NOT a player read: activation is forwarded to the peer, which
+ *           runs the object's script for whoever activated. Writes to references (Enable,
+ *           Disable, Lock, Ai*, StartCombat ...) are world effects and stay on the peer.
+ *
+ * The hand-kept overrides file (script-class-overrides.json) is applied last (why: override).
+ * Each class entry gets `run`, `why` and `analysis` (analyzeScript's lists). Returns the counts
+ * per class and per reason for the report.
+ */
+function classifyScripts(db, classes, overrides) {
+  const names = new Set(db.globals.keys());
+  const analysis = new Map();
+  for (const [id, text] of db.scripts) analysis.set(id, analyzeScript(text, names));
+  // Dialogue closure: scripts an INFO result starts, and what those start, transitively.
+  const fromDialogue = new Set();
+  const queue = [];
+  for (const dial of db.dials.values()) {
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      for (const s of analyzeScript(info.result, names).starts) if (db.scripts.has(s) && !fromDialogue.has(s)) { fromDialogue.add(s); queue.push(s); }
+    }
+  }
+  while (queue.length) {
+    for (const s of analysis.get(queue.shift())?.starts ?? []) if (db.scripts.has(s) && !fromDialogue.has(s)) { fromDialogue.add(s); queue.push(s); }
+  }
+  const counts = { world: 0, client: 0, both: 0 }, reasons = {};
+  for (const [id, e] of Object.entries(classes)) {
+    const a = analysis.get(id) ?? analyzeScript('', names);
+    const story = [...a.globalsRead, ...a.globalsWritten].filter(isStoryGlobal);
+    let run, why;
+    if (!e.attachedTo.length && !e.startedBy.length && !e.classes.includes('startup')) { run = 'both'; why = ['unreferenced']; }
+    else {
+      why = [];
+      if (a.readsPlayer.length) why.push('reads-player');
+      if (story.length) why.push('story-global');
+      if (fromDialogue.has(id)) why.push('dialogue-started');
+      if (why.length) run = 'client';
+      else {
+        run = 'world'; why = ['world-only'];
+        if (a.onActivate) why.push('on-activate');
+        if (a.onDeath) why.push('on-death');
+      }
+    }
+    const o = overrides[id];
+    if (o) { run = o.run; why = ['override', ...why]; }
+    const { starts, ...rest } = a;
+    Object.assign(e, { run, why, analysis: rest });
+    counts[run]++;
+    for (const w of why) reasons[w] = (reasons[w] ?? 0) + 1;
+  }
+  return { counts, reasons };
+}
+
+/** Scan a load order; returns the five tables and a report. */
+export function scan(files, opts = {}) {
   const db = load(files);
   const report = { files, startScriptCalls: 0, startScriptTargets: 0, resolved: 0, unresolved: [], cycles: [] };
   const parsed = new Map();
@@ -302,6 +477,8 @@ export function scan(files) {
   const addClass = (id, c) => { const e = cls(id); if (!e.classes.includes(c)) e.classes.push(c); };
   for (const id of db.scripts.keys()) cls(id);
   for (const id of db.startup) addClass(id, 'startup');
+  // The engine starts Main itself, with no SSCR record (mwscript/globalscripts.cpp addStartup).
+  if (db.scripts.has('main')) addClass('main', 'startup');
   for (const [sid, objs] of db.attached) { addClass(sid, 'local'); cls(sid).attachedTo.push(...objs); }
 
   const sources = []; // { from, effects }
@@ -331,6 +508,7 @@ export function scan(files) {
   }
   report.startScriptTargets = targets.size;
   report.resolved = [...targets].filter((t) => db.scripts.has(t)).length;
+  report.scriptRun = classifyScripts(db, classes, loadOverrides(opts.overrides === undefined ? DEFAULT_OVERRIDES : opts.overrides));
 
   // Transitive effects of a started script: [{ op, ref, args, via: [...] }].
   const closure = new Map();
@@ -498,14 +676,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const opt = (k) => { const i = args.indexOf(k); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
   const outDir = opt('--out-dir');
   const dataDir = opt('--data-dir');
-  if (!outDir) { console.error('usage: scan-quests.mjs --out-dir <dir> (--data-dir <Data Files> | <content files...>)'); process.exit(2); }
+  const overrides = opt('--overrides');
+  if (!outDir) { console.error('usage: scan-quests.mjs --out-dir <dir> [--overrides <file>] (--data-dir <Data Files> | <content files...>)'); process.exit(2); }
   const files = dataDir ? loadOrderFrom(dataDir) : args;
   if (!files.length) { console.error('no content files given'); process.exit(2); }
-  const t = scan(files);
+  const t = scan(files, { overrides });
   writeTables(outDir, t);
   const r = t.report;
   console.log(`${files.length} files: ${Object.keys(t.quests).length} quests, ${Object.keys(t.stages).length} stages, ${Object.keys(t.cells).length} phased cells, ${Object.keys(t.scriptClasses).length} scripts`);
   console.log(`StartScript: ${r.startScriptCalls} calls, ${r.startScriptTargets} targets, ${r.resolved} resolved, ${r.unresolved.length} unresolved, ${r.cycles.length} cycles`);
+  const sr = r.scriptRun;
+  console.log(`Run classes: ${Object.entries(sr.counts).map(([k, v]) => `${k} ${v}`).join(', ')}; reasons: ${Object.entries(sr.reasons).sort().map(([k, v]) => `${k} ${v}`).join(', ')}`);
   for (const u of r.unresolved) console.log(`  unresolved: ${u.target} (from ${u.from} line ${u.line})`);
   for (const c of r.cycles) console.log(`  cycle: ${c.join(' -> ')}`);
 }

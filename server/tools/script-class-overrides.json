@@ -1,0 +1,4 @@
+{
+ "_comment": "OT3-279: hand-kept run-class overrides for scan-quests.mjs, applied after the scanner's own rule. Key: script id (any case). Value: { \"run\": \"world\" | \"client\" | \"both\", \"reason\": \"why the rule gets this one wrong\" }.",
+ "overrides": {}
+}
