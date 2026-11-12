@@ -170,9 +170,9 @@ test('phase tables missing or empty: ERROR; not visible: INFO', () => {
 });
 
 test('unknown keys and loader-ignored keys surface as WARN, once each', () => {
-  const r = run({ limits: { cureCheck: '"observe"' }, login: { inviteCode: '"x"' } });
+  const r = run({ limits: { noSuchKeyForTheChecker: '"observe"' }, login: { inviteCode: '"x"' } });
   const unknown = r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key);
-  assert.deepEqual(unknown, ['[limits] cureCheck']);
+  assert.deepEqual(unknown, ['[limits] noSuchKeyForTheChecker']);
   assert.ok(r.findings.some((f) => f.rule === 'config.ignored' && f.severity === 'WARN' && /invite/.test(f.reason + (f.fix ?? ''))));
 });
 
