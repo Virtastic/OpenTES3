@@ -703,6 +703,16 @@ local function rebuildPuppet(id)
     if carry and np and np.obj and np.obj:isValid() then
         pcall(function() np.obj:sendEvent('mpAvatarStats', carry) end)
     end
+    -- One line per look change (rare): what the new body was handed (OT3-300, s221 reads it).
+    if carry then
+        local dmg = {}
+        for k, v in pairs(carry.attributes or {}) do if v ~= 0 then dmg[#dmg + 1] = k .. '=' .. tostring(v) end end
+        table.sort(dmg)
+        local d = carry.dynamic or {}
+        print(string.format('[mp] avatar #%s rebuilt: carried hp=%.0f mp=%.0f ft=%.0f damage=%s at %.0f,%.0f,%.0f', tostring(id),
+            (d.hp and d.hp.c) or -1, (d.mp and d.mp.c) or -1, (d.ft and d.ft.c) or -1,
+            #dmg > 0 and table.concat(dmg, ',') or 'none', pos.x, pos.y, pos.z))
+    end
 end
 
 -- A dead puppet/avatar stands back up where its owner respawned (backlog 138). Per-actor
