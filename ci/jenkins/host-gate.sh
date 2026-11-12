@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Post-deploy gate for the PUBLIC hostnames (OT3-111). deploy-test.sh runs it after the swap;
-# a failure there rolls the deploy back (OT3-121).
+# Post-deploy gate for the PUBLIC hostnames (OT3-111). deploy/deploy-compose.sh runs it after
+# the swap and rolls the images back on a failure (ci/jenkins/deploy-test.sh did, OT3-121).
 #
 # Usage: host-gate.sh <public-host> [<apex-host>]
-#        e.g. host-gate.sh play.opentes3.com opentes3.com
+#        e.g. host-gate.sh <PUBLIC_HOST> <APEX_HOST>
 #
-# v2 has no CDN: the shared edge Caddy terminates TLS with its own automatic certificates
-# (deploy/edge/opentes3.caddy), so there is no cache to purge, only the two hosts to prove:
+# OT3-278: v2 sits behind a CDN (proxied DNS) with an origin certificate on the edge Caddy
+# (deploy/edge/README.md, deploy/edge/opentes3.caddy). These checks go through the CDN, so they
+# prove what a player gets, including the CDN's own certificate and that the CDN passes the
+# isolation headers and Cache-Control through untouched. They cannot see the origin directly
+# (the firewall admits only the CDN). Nothing is purged here: the engine is content-hashed
+# (/e/<hash>/) and the pages are no-cache, so a deploy needs no CDN purge.
 #   - <public-host> serves the game over valid https with the isolation headers intact, the
 #     front page (the chooser, OT3-293), the sign-in page at /play, and the gateway on the same
 #     origin;
@@ -40,7 +44,7 @@ grep -q 'id="options"' <<<"$S" && pass "/play is the sign-in page (gateway, same
 P=$($CURL -s --max-time 20 "https://$HOST/auth/providers")
 grep -q '"providers"' <<<"$P" && pass "/auth/providers reaches the gateway" || fail "/auth/providers" "got: ${P:0:120}"
 
-# Sign-in must come back to THIS host over https (X-Forwarded-Proto survives both hops).
+# Sign-in must come back to THIS host over https (X-Forwarded-Proto survives every hop).
 R=$($CURL -s -o /dev/null -w '%{redirect_url}' --max-time 20 "https://$HOST/auth/nosuchprovider/start")
 case "$R" in
   "https://$HOST/"*|"") pass "sign-in returns to https://$HOST${R:+ ($R)}" ;;
