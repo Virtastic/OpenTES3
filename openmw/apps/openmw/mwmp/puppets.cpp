@@ -848,6 +848,15 @@ namespace MWMP
         if (v.size() >= sMaxDeathGrants)
             v.erase(v.begin());
         v.push_back(DeathGrant{ ref, now });
+        Log(Debug::Info) << "[mp] OnDeath grant stored: " << ref.toString(); // s214
+    }
+
+    bool hasOnDeathGrant(ESM::RefNum ref)
+    {
+        for (const DeathGrant& g : deathGrants())
+            if (g.mRef == ref)
+                return true;
+        return false;
     }
 
     bool takeOnDeathGrant(ESM::RefNum ref)

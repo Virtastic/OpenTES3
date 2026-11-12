@@ -398,6 +398,8 @@ namespace MWMP
      *  a client without a grant reads OnDeath as 0. */
     void grantOnDeath(ESM::RefNum ref);
     bool takeOnDeathGrant(ESM::RefNum ref);
+    /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
+    bool hasOnDeathGrant(ESM::RefNum ref);
 
     /** The wire's cell key (scripts/mp cellKeyOfObj): "x,y" for an exterior, the lower-cased
      *  name otherwise. */

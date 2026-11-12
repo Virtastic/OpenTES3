@@ -1180,6 +1180,13 @@ namespace MWScript
                             && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
                         {
                             const bool dead = value || stats.isDead();
+                            // s214: once per death (hasDied is set at the end of the death
+                            // animation and cleared below): the script read OnDeath on a dead
+                            // body; was a grant waiting on THIS refnum?
+                            if (value)
+                                Log(Debug::Info) << "[mp] OnDeath read: " << ptr.getCellRef().getRefId() << " "
+                                                 << ptr.getCellRef().getRefNum().toString() << " grant="
+                                                 << MWMP::hasOnDeathGrant(ptr.getCellRef().getRefNum());
                             value = dead && MWMP::takeOnDeathGrant(ptr.getCellRef().getRefNum());
                             if (dead)
                                 stats.clearHasDied();

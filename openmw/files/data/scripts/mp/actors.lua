@@ -1270,7 +1270,7 @@ actors.handlers.MP_ActorOnDeath = function(data)
     local obj = actorOf(data)
     if obj then pcall(mp.grantOnDeath, obj) end
     -- One line per grant (s214): whether it named a body here at all.
-    print(string.format('[mp] OnDeath granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
+    print(string.format('[mp] OnDeath granted: %s id=%s', obj and tostring(obj.recordId) or 'no such actor here', obj and tostring(obj.id) or '-'))
     -- s214 (OT3-292): the grant landed but the journal never moved. Its script only reads it
     -- while the body is ENABLED (a disabled ref's local script does not run) and DEAD here
     -- (OpOnDeath takes the grant once the actor is dead). Say both now and over the next
