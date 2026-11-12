@@ -183,6 +183,8 @@ export interface ServerCtx {
   simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
   /** OT3-323: a staff /restart is under 30 s away: the SHUTDOWN detail to refuse a joiner with. */
   restartRefusal?(): string | undefined;
+  /** OT3-278 (tables): the table set does not fit the world: the SHUTDOWN detail for a joiner. */
+  tablesRefusal?(): string | undefined;
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -1873,6 +1875,11 @@ export class Connection implements Peer {
     const restarting = this.isSystem ? undefined : this.ctx.restartRefusal?.();
     if (restarting !== undefined) {
       this.disconnect('SHUTDOWN', restarting, { recovering: true });
+      return;
+    }
+    const tables = this.isSystem ? undefined : this.ctx.tablesRefusal?.();
+    if (tables !== undefined) {
+      this.disconnect('SHUTDOWN', tables);
       return;
     }
     const outage = this.isSystem ? undefined : this.ctx.simHealth?.refusal();

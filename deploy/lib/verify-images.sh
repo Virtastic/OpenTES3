@@ -11,10 +11,13 @@
 #                             still carrying player.lua's require of it (proves the grep looked at
 #                             the baked Lua at all).
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
-#                             tools/build-phase-tables.sh requires, non-empty. MODE host: skipped
-#                             (the tables are mounted on the host).
+#                             tools/build-tables.sh writes, non-empty: the phase tables,
+#                             content-table.json with every section the server reads, and
+#                             tables-stamp.json whose schema this image's server accepts
+#                             (tools/tables-schema.json) and whose content list names the masters.
+#                             MODE host: skipped (the tables are mounted on the host).
 
-OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json"
+OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json tables-stamp.json"
 
 verify_engine_image() {
   local tag="$1"
@@ -46,5 +49,20 @@ verify_peer_image() {
     for f in phase-quests.json phase-cells.json; do
       [ \$(wc -c < /app/phase-tables/\$f) -gt 64 ] || { echo \"FAIL /app/phase-tables/\$f is effectively empty\"; exit 1; }
     done
+    # OT3-278 (tables): content-table.json sections and the stamp, judged by the image's own node.
+    node -e '
+      const fs = require(\"fs\"), d = \"/app/phase-tables/\";
+      const ct = JSON.parse(fs.readFileSync(d + \"content-table.json\", \"utf8\"));
+      for (const k of [\"items\", \"spells\", \"races\", \"classes\"]) {
+        const v = ct[k], n = Array.isArray(v) ? v.length : v ? Object.keys(v).length : 0;
+        if (!n) { console.log(\"FAIL content-table.json has no \" + k); process.exit(1); }
+      }
+      const st = JSON.parse(fs.readFileSync(d + \"tables-stamp.json\", \"utf8\"));
+      const sc = JSON.parse(fs.readFileSync(\"/app/tools/tables-schema.json\", \"utf8\"));
+      if (!(st.schema >= sc.serverMin && st.schema <= sc.serverMax)) { console.log(\"FAIL tables-stamp.json schema \" + st.schema + \" outside \" + sc.serverMin + \"..\" + sc.serverMax); process.exit(1); }
+      const names = (st.content || []).map((c) => c.name);
+      if (!names.some((n) => /^morrowind\\.esm$/i.test(n))) { console.log(\"FAIL tables-stamp.json content list has no Morrowind.esm\"); process.exit(1); }
+      console.log(\"ok   tables stamp: schema \" + st.schema + \", \" + names.join(\", \") + \" (\" + st.encoding + \"), tool \" + st.tool + \", built \" + st.builtAt);
+    '
     echo 'ok   phase tables: $OMW_PHASE_TABLE_FILES'"
 }

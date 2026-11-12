@@ -12,7 +12,10 @@ FROM scratch AS mwdata
 FROM node:22-alpine AS phase-tables
 WORKDIR /app
 COPY tools ./tools
-RUN --mount=type=bind,from=mwdata,target=/mwdata sh tools/build-phase-tables.sh /mwdata /app/phase-tables
+# OT3-278 (tables): tools/build-tables.sh builds EVERY table (phase tables, content-table.json,
+# tables-stamp.json) from one content list; TABLES_BUILD_ID names this build in the stamp.
+ARG TABLES_BUILD_ID=unknown
+RUN --mount=type=bind,from=mwdata,target=/mwdata sh tools/build-tables.sh /mwdata /app/phase-tables --build-id "$TABLES_BUILD_ID"
 
 FROM node:22-alpine AS deps
 WORKDIR /app

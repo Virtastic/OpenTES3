@@ -30,16 +30,20 @@
 //
 // Usage:
 //   node tools/scan-quests.mjs --out-dir <dir> <content files in load order...>
+//   node tools/scan-quests.mjs --out-dir <dir> --content-list <file> [--data-dir <dir>]
+//     (the world's load order, one file per line: see content-args.mjs)
 //   node tools/scan-quests.mjs --out-dir <dir> --data-dir "<Data Files>"
-//     (--data-dir: Morrowind.esm, Tribunal.esm, Bloodmoon.esm first, then the other .esm, then
-//      .esp, each group by name; a stand-in for openmw.cfg's content= order)
+//     (no list: Morrowind.esm, Tribunal.esm, Bloodmoon.esm found there, in that order; any other
+//      plugin in the directory is ignored)
+//   --encoding win1252|win1250|win1251: the engine's encoding= setting (default win1252)
 //   --overrides <file>: the hand-kept run-class overrides (default: script-class-overrides.json
 //     next to this tool)
 
-import { readdirSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
+import { defaultContentList, takeContentArgs } from './content-args.mjs';
 
 // Commands whose effect changes the world a player sees. Lowercase.
 const EFFECTS = new Set([
@@ -62,7 +66,6 @@ const REF_OPS = {
 };
 const refOp = (cmd, args) => (cmd === 'sethealth' ? (Number(args[0]) === 0 ? 'kill' : null) : REF_OPS[cmd] ?? null);
 const CELL_SIZE = 8192;
-const DATA_ORDER = ['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm'];
 export const DEFAULT_OVERRIDES = join(dirname(fileURLToPath(import.meta.url)), 'script-class-overrides.json');
 
 // OT3-279: globals that are NOT story state. Mirrors server/src/core/quests.ts (TIME_GLOBALS,
@@ -336,16 +339,12 @@ export function killStages(text, ownActor) {
   return out;
 }
 
-/** Pick a load order from a Data Files directory. */
+/** Pick a load order from a Data Files directory: the three retail masters found there, in the
+ *  engine's order. OT3-278 (tables): it used to take EVERY top-level plugin, sorted by name, so a
+ *  stray or disabled .esp fed the tables while dashboard mods (mods/<slug>/) were never seen.
+ *  A modded world passes its real load order with --content-list (content-args.mjs). */
 export function loadOrderFrom(dir) {
-  const files = readdirSync(dir).filter((f) => /\.(esm|esp|omwaddon)$/i.test(f));
-  const rank = (f) => {
-    const i = DATA_ORDER.indexOf(f.toLowerCase());
-    if (i >= 0) return [0, i];
-    return [/\.esm$/i.test(f) ? 1 : 2, 0];
-  };
-  files.sort((a, b) => { const ra = rank(a), rb = rank(b); return ra[0] - rb[0] || ra[1] - rb[1] || a.localeCompare(b); });
-  return files.map((f) => join(dir, f));
+  return defaultContentList(dir);
 }
 
 /** Read a load order. Later records replace earlier ones with the same id. */
@@ -1007,10 +1006,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
   const outDir = opt('--out-dir');
-  const dataDir = opt('--data-dir');
   const overrides = opt('--overrides');
-  if (!outDir) { console.error('usage: scan-quests.mjs --out-dir <dir> [--overrides <file>] (--data-dir <Data Files> | <content files...>)'); process.exit(2); }
-  const files = dataDir ? loadOrderFrom(dataDir) : args;
+  if (!outDir) { console.error('usage: scan-quests.mjs --out-dir <dir> [--overrides <file>] [--encoding win1252|win1250|win1251] (--content-list <file> [--data-dir <dir>] | --data-dir <Data Files> | <content files...>)'); process.exit(2); }
+  const files = takeContentArgs(args) ?? args;
   if (!files.length) { console.error('no content files given'); process.exit(2); }
   const t = scan(files, { overrides });
   t.loadOrder = files.map((f) => f.replace(/^.*[\\/]/, ''));

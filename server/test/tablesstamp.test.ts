@@ -1,0 +1,134 @@
+// OT3-278 (tables): one table set from one content list, stamped; the server refuses a set that
+// does not fit the world. Synthetic TES3 files only (no game data).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { checkStamp, describeProblem, readStamp, resolveTablesDir, TABLES_SCHEMA_MAX, TABLES_SCHEMA_MIN, type TablesStamp } from '../src/core/tables';
+import { ContentTable } from '../src/core/content-table';
+
+const TOOLS = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools');
+
+type Sub = [string, Buffer];
+const z = (b: Buffer | string) => Buffer.concat([typeof b === 'string' ? Buffer.from(b, 'latin1') : b, Buffer.from([0])]);
+function record(type: string, subs: Sub[]): Buffer {
+  const body = Buffer.concat(subs.map(([n, d]) => { const h = Buffer.alloc(8); h.write(n, 0, 'latin1'); h.writeUInt32LE(d.length, 4); return Buffer.concat([h, d]); }));
+  const h = Buffer.alloc(16); h.write(type, 0, 'latin1'); h.writeUInt32LE(body.length, 4);
+  return Buffer.concat([h, body]);
+}
+const header = () => record('TES3', [['HEDR', Buffer.alloc(300)]]);
+const spel = (id: Buffer | string) => { const spdt = Buffer.alloc(12); return record('SPEL', [['NAME', z(id)], ['SPDT', spdt]]); };
+const misc = (id: string) => record('MISC', [['NAME', z(id)]]);
+
+const stamp = (names: string[], extra: Partial<TablesStamp> = {}): TablesStamp => ({
+  schema: TABLES_SCHEMA_MAX, tool: 't', builtAt: '', encoding: 'win1252',
+  content: names.map((name) => ({ name, size: 100, sha256: '' })), ...extra,
+});
+const VANILLA = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
+const WORLD = ['builtin.omwscripts', ...VANILLA, 'mp.omwscripts'];
+
+test('a stamp that fits the world has no problems (omwscripts and case ignored)', () => {
+  assert.deepEqual(checkStamp(stamp(VANILLA), WORLD.map((n) => n.toLowerCase())), []);
+});
+test('schema too old / too new', () => {
+  assert.equal(checkStamp(stamp(VANILLA, { schema: TABLES_SCHEMA_MIN - 1 }), WORLD)[0]?.kind, 'schema_old');
+  assert.equal(checkStamp(stamp(VANILLA, { schema: TABLES_SCHEMA_MAX + 1 }), WORLD)[0]?.kind, 'schema_new');
+  assert.match(describeProblem(checkStamp(stamp(VANILLA, { schema: 0 }), WORLD)[0]!), /regenerate ALL tables/);
+});
+test('a plugin on only one side', () => {
+  const p = checkStamp(stamp(VANILLA), [...WORLD, 'QuestMod.esp']);
+  assert.deepEqual(p, [{ kind: 'only_in_world', files: ['questmod.esp'] }]);
+  const q = checkStamp(stamp([...VANILLA, 'Stray.esp']), WORLD);
+  assert.deepEqual(q, [{ kind: 'only_in_tables', files: ['stray.esp'] }]);
+});
+test('same plugins, different order', () => {
+  assert.equal(checkStamp(stamp(['Morrowind.esm', 'Bloodmoon.esm', 'Tribunal.esm']), WORLD)[0]?.kind, 'order');
+});
+test('different file size (another edition) when the size is known', () => {
+  const p = checkStamp(stamp(VANILLA), WORLD, { sizes: new Map([['morrowind.esm', 99]]) });
+  assert.deepEqual(p, [{ kind: 'size', file: 'Morrowind.esm', tables: 100, world: 99 }]);
+  assert.deepEqual(checkStamp(stamp(VANILLA), WORLD, { sizes: new Map([['morrowind.esm', 100]]) }), []);
+});
+
+test('ContentTable: stamp read with the set, mismatch on adopt, sections and missing file reported', async () => {
+  const shared = mkdtempSync(join(tmpdir(), 'tstamp-shared-'));
+  const set = mkdtempSync(join(tmpdir(), 'tstamp-set-'));
+  writeFileSync(join(set, 'tables-stamp.json'), JSON.stringify(stamp(VANILLA)));
+  writeFileSync(join(set, 'content-table.json'), JSON.stringify({ items: ['a'], spells: { s: { mag: 1, dur: 1, t: 0 } }, races: { r: {} }, classes: { c: {} } }));
+  writeFileSync(join(shared, 'content-table.json'), JSON.stringify({ items: ['stale'], stashes: ['x|c:1:1'] }));
+  const t = await ContentTable.load(shared, set);
+  assert.equal(t.stamp?.content.length, 3);
+  assert.ok(t.isKnownItem('a') && !t.isKnownItem('stale'), 'the set\'s generated section wins over the operator copy');
+  assert.ok(t.stashes.has('x|c:1:1'), 'operator-only sections are kept');
+  assert.ok(!t.missingSections.includes('items') && t.missingSections.includes('effects'));
+  t.adoptContentList(WORLD);
+  assert.deepEqual(t.stampProblems, []);
+  t.adoptContentList([...WORLD, 'QuestMod.esp']);
+  assert.equal(t.stampProblems[0]?.kind, 'only_in_world');
+  const none = await ContentTable.load(mkdtempSync(join(tmpdir(), 'tstamp-none-')), mkdtempSync(join(tmpdir(), 'tstamp-none2-')));
+  assert.equal(none.stamp, undefined);
+  assert.ok(none.missingSections.includes('items'));
+});
+
+test('resolveTablesDir: env, then a regenerated set, then the image', () => {
+  const shared = mkdtempSync(join(tmpdir(), 'tstamp-res-'));
+  assert.equal(resolveTablesDir(shared, {}, '/app'), '/app/phase-tables');
+  mkdirSync(join(shared, 'tables', 'current'), { recursive: true });
+  writeFileSync(join(shared, 'tables', 'current', 'tables-stamp.json'), '{}');
+  assert.equal(resolveTablesDir(shared, {}, '/app'), join(shared, 'tables', 'current'));
+  assert.equal(resolveTablesDir(shared, { OMW_PHASE_TABLES: '/x' }, '/app'), '/x');
+});
+
+function dataDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'tstamp-data-'));
+  // 0x92 is a right single quote in cp1252 (U+2019); latin1 read it as U+0092.
+  writeFileSync(join(d, 'Morrowind.esm'), Buffer.concat([header(), spel(Buffer.from([0x61, 0x92, 0x62])), misc('vanilla_item')]));
+  writeFileSync(join(d, 'Stray.esp'), Buffer.concat([header(), misc('stray_item')]));
+  mkdirSync(join(d, 'mods', 'm'), { recursive: true });
+  writeFileSync(join(d, 'mods', 'm', 'Mod.esp'), Buffer.concat([header(), misc('mod_item')]));
+  return d;
+}
+const build = (data: string, out: string, ...args: string[]) => {
+  const r = spawnSync('sh', [join(TOOLS, 'build-tables.sh'), data, out, ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+};
+
+test('build-tables.sh: default list = the masters only (a stray plugin is ignored), stamped, cp1252', () => {
+  const d = dataDir();
+  const out = join(mkdtempSync(join(tmpdir(), 'tstamp-out-')), 'set');
+  build(d, out, '--build-id', 'abc');
+  const ct = JSON.parse(readFileSync(join(out, 'content-table.json'), 'utf8')) as { items: string[]; spells: Record<string, unknown> };
+  assert.deepEqual(ct.items, ['vanilla_item']);
+  assert.ok('a’b' in ct.spells, 'decoded as cp1252');
+  const { stamp: s } = readStamp(out);
+  assert.equal(s?.tool, 'abc');
+  assert.deepEqual(s?.content.map((c) => c.name), ['Morrowind.esm']);
+  assert.equal(s?.content[0]?.size, readFileSync(join(d, 'Morrowind.esm')).length);
+  assert.ok(s?.tables?.['content-table.json'] && s.tables['phase-refs.json']);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'phase-load-order.json'), 'utf8')), ['Morrowind.esm']);
+});
+
+test('build-tables.sh --content-list: the world\'s order, mod folders included; --encoding win1251', () => {
+  const d = dataDir();
+  const list = join(d, 'list.txt');
+  writeFileSync(list, '# world\nMorrowind.esm\nbuiltin.omwscripts\nmods/m/Mod.esp\n');
+  const out = join(mkdtempSync(join(tmpdir(), 'tstamp-out-')), 'set');
+  build(d, out, '--content-list', list, '--encoding', 'win1251');
+  const ct = JSON.parse(readFileSync(join(out, 'content-table.json'), 'utf8')) as { items: string[]; spells: Record<string, unknown> };
+  assert.deepEqual(ct.items, ['mod_item', 'vanilla_item']);
+  const { stamp: s } = readStamp(out);
+  assert.deepEqual(s?.content.map((c) => c.name), ['Morrowind.esm', 'Mod.esp']);
+  assert.equal(s?.encoding, 'win1251');
+  assert.ok(existsSync(join(out, 'content-list.txt')));
+});
+
+test('[phases] requireMatchingTables: on by default, off under harness auth, explicit wins', async () => {
+  const { loadConfig } = await import('../src/config');
+  const dir = (toml: string) => { const d = mkdtempSync(join(tmpdir(), 'tstamp-cfg-')); writeFileSync(join(d, 'config.toml'), toml); return d; };
+  assert.equal(loadConfig(dir('')).phases.requireMatchingTables, true);
+  assert.equal(loadConfig(dir('[login]\nallowHarnessAuth = true\n')).phases.requireMatchingTables, false);
+  assert.equal(loadConfig(dir('[login]\nallowHarnessAuth = true\n[phases]\nrequireMatchingTables = true\n')).phases.requireMatchingTables, true);
+});

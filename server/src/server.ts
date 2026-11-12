@@ -21,6 +21,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { orderedContent } from './net/admin/api-mods';
+import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
 import { notifyFromLog, type MailConfig } from './net/admin/notify';
 import { SetupToken } from './net/admin/setup-token';
 import { passwordReset } from './net/admin/reset';
@@ -298,7 +299,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // from the SHARED dir so every world in a deployment classifies identically; missing =
   // vanilla defaults, never a boot failure.
   // OT3-164: the image build writes the scanner's tables to ./phase-tables (Dockerfile).
-  const phaseTablesDir = process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables');
+  // OT3-278 (tables): OMW_PHASE_TABLES, else a set regenerated for the load order, else the image's.
+  const phaseTablesDir = resolveTablesDir(sharedDir);
+  let tablesStatus: () => Record<string, unknown> = () => ({ dir: phaseTablesDir });
   const contentTable = await ContentTable.load(sharedDir, phaseTablesDir);
   // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
   logProfileCheck(config, log, phaseTablesDir);
@@ -1522,6 +1525,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
     overview: async () => ({
       world: { id: worldId, mode: 'public' },
+      // OT3-278 (tables): which table set runs and whether it fits this world.
+      tables: tablesStatus(),
       maxPlayers: config.server.maxPlayers,
       uptime: Math.round((Date.now() - startedAt) / 1000),
       system: await sysInfo(),
@@ -1746,6 +1751,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   contentGate.hashes = () =>
     hashContentFiles(gameData, presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)).mods, modStack());
   contentGate.swapped = () => new Map(modStack().swaps.map((s) => [s.file.toLowerCase(), s.name]));
+  // OT3-278 (tables): the load order the tables must have been built from, read per call (a
+  // dashboard mod change lands without a restart), and the sizes of the server's own copies.
+  const tablesList = () => tableContentList(gameData, modStack());
+  tablesStatus = () => ({
+    dir: phaseTablesDir,
+    stamp: contentTable.stamp ?? null,
+    problems: contentTable.stampProblems.map(describeProblem),
+    // What the tables should be built from now (the dashboard's mod list), vs. the stamp.
+    current: tablesList().map((e) => e.name),
+    matchesCurrent: contentTable.stamp ? checkStamp(contentTable.stamp, tablesList().map((e) => e.name), { sizes: sizesOf(tablesList()) }).length === 0 : null,
+    missingSections: contentTable.missingSections,
+    refusingPlayers: config.phases.requireMatchingTables && contentTable.stampProblems.length > 0,
+  });
+  contentTable.worldSizes = () => sizesOf(tablesList());
+  if (gameData.ok) contentTable.verifyStamp(tablesList().map((e) => e.name), 'boot');
 
   // THE SIM PEER IS NOT OPTIONAL. There is exactly one mode: the server runs its own headless
   // engine, and that engine is the only thing allowed to simulate NPCs. What used to be "tier
@@ -2805,6 +2825,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.simOutage = (cellKey) => simHealth.inOutage || regionInOutage(regionMap.regionOf(cellKey));
   ctx.restartRefusal = () => restartCountdown.refusal();
+  // OT3-278 (tables): never silently run a shared world on tables built for another world.
+  ctx.tablesRefusal = () => {
+    if (!config.phases.requireMatchingTables || contentTable.stampProblems.length === 0) return undefined;
+    return 'This world is closed for maintenance: its quest tables do not match its game files. '
+      + 'The operator has been told (log content_table.stamp_mismatch); please try again later.';
+  };
   ctx.simHealth = {
     refusal: (cellKey) => {
       feedSimHealth();

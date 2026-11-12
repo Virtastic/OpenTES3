@@ -24,6 +24,8 @@ import { newState, collect, finish } from './quest-items.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them).
 const questState = newState();
+// OT3-278 (tables): --content-list <file> / --data-dir <dir> / --encoding <e> become the files.
+import { expandContentArgs } from './content-args.mjs'; expandContentArgs(process.argv);
 
 const ITEM_TYPES = new Set(['WEAP', 'ARMO', 'CLOT', 'MISC', 'BOOK', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
 // OpenMW Lua's ids, in ESM index order.

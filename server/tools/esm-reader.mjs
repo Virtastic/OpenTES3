@@ -6,6 +6,28 @@
 
 import { readFileSync } from 'node:fs';
 
+// OT3-278 (tables): text is decoded with the code page the ENGINE uses (its `encoding=` setting,
+// components/to_utf8: win1252 by default, win1250 Central European, win1251 Cyrillic). latin1
+// differs from win1252 in 0x80-0x9F: one vanilla SPEL id carries 0x92 (cp1252 U+2019, latin1
+// U+0092), so its key never matched the id the engine sends. Record types and subrecord names
+// stay latin1 (pure ASCII by format).
+// Lower-casing: the engine's Misc::StringUtils::lowerCase is ASCII-only, but the server lowers
+// every id and cell key it looks up with JS toLowerCase(), so the generators keep toLowerCase()
+// too: keys and lookups then agree on both sides of the server for any code page.
+export const ENCODINGS = { win1252: 'windows-1252', win1250: 'windows-1250', win1251: 'windows-1251' };
+let decoder = new TextDecoder('windows-1252');
+let encodingName = 'win1252';
+/** Select the code page (win1252 | win1250 | win1251). Throws on anything else. */
+export function setEncoding(name) {
+  const label = ENCODINGS[String(name).toLowerCase()];
+  if (!label) throw new Error(`unknown encoding ${name}: use ${Object.keys(ENCODINGS).join(', ')}`);
+  decoder = new TextDecoder(label);
+  encodingName = String(name).toLowerCase();
+}
+export const currentEncoding = () => encodingName;
+/** Decode a byte buffer with the selected code page. */
+export const decode = (buf) => decoder.decode(buf);
+
 /** Yields { type, flags, subs: [[name, Buffer]] } for every record of a TES3 file. */
 export function* readRecords(path) {
   const b = readFileSync(path);
@@ -26,8 +48,8 @@ export function* readRecords(path) {
   }
 }
 
-/** A NUL-terminated (or not) latin1 string subrecord. */
-export const zstr = (buf) => (buf ? buf.toString('latin1').replace(/\0.*$/s, '') : '');
+/** A NUL-terminated (or not) string subrecord, in the selected code page. */
+export const zstr = (buf) => (buf ? decode(buf).replace(/\0.*$/s, '') : '');
 
 /** The first subrecord of that name, or undefined. */
 export const sub = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];

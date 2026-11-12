@@ -16,8 +16,10 @@
 // file an operator can regenerate (tools/gen-content-table) and the built-in defaults
 // cover vanilla's well-known cases so a fresh install behaves correctly out of the box.
 //
-// A missing table is not an error: every lookup answers "no", which is precisely vanilla
-// behaviour. Rules degrade to permissive, never to broken.
+// A missing table does not stop the world: every lookup answers "no", which is precisely vanilla
+// behaviour. Rules degrade to permissive, never to broken. OT3-278 (tables): but it is LOUD
+// (content_table.missing / sections_missing), and the table set's stamp is checked against the
+// world's content list (src/core/tables.ts).
 
 import type { ContentLock } from '../phase/inventory';
 import { existsSync } from 'node:fs';
@@ -26,6 +28,29 @@ import { join } from 'node:path';
 import { log } from '../log';
 import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
 import { remapRefKey } from '../proto/ref';
+import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
+
+/** OT3-278 (tables): the content-table.json sections this server reads, and what silently
+ *  degrades without each one. tools/build-tables.sh generates them; a missing one is logged at
+ *  boot (content_table.sections_missing). `check` says whether the doc has it. */
+export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; check: (d: Record<string, unknown>) => boolean }[] = [
+  { key: 'items', impact: 'the item id check (inventory ids no content defines are kept, not dropped)', check: (d) => Array.isArray(d.items) && d.items.length > 0 },
+  { key: 'spells', impact: 'the spell id check and spell magnitude/duration bounds', check: (d) => nonEmpty(d.spells) },
+  { key: 'spells.t', impact: 'spell types (which spells a client may drop from its own book: abilities, diseases, curses)',
+    check: (d) => nonEmpty(d.spells) && Object.values(d.spells as Record<string, { t?: unknown }>).some((s) => typeof s?.t === 'number') },
+  { key: 'races', impact: 'the chargen ceiling (race base attributes and skill bonuses)', check: (d) => nonEmpty(d.races) },
+  { key: 'classes', impact: 'the chargen ceiling (class attributes and skills)', check: (d) => nonEmpty(d.classes) },
+  // OT3-322 (ot3-cures) and the faction-rank work (ot3-fix-progression) add these generator fields.
+  { key: 'effects', impact: 'cure matching (a cure is checked against causes only)', check: (d) => nonEmpty(d.effects) },
+  { key: 'itemMax', impact: 'item maxima (condition and charge are checked against a sanity bound only)', check: (d) => nonEmpty(d.itemMax) },
+  // ot3-fix-worldevents: the generator's quest item list (lowercase record ids).
+  { key: 'questItems', impact: 'generated quest items (only the built-in vanilla list / the operator file never deplete)', check: (d) => Array.isArray(d.questItems) && d.questItems.length > 0 },
+  { key: 'factions', impact: 'faction rank counts (ranks are not bounded by the faction record)', check: (d) => nonEmpty(d.factions) },
+];
+const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v).length > 0;
+/** Sections only the generator writes: in a set's own content-table.json they win over an
+ *  operator's <shared>/content-table.json (a hand-kept copy of them goes stale silently). */
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -320,6 +345,7 @@ export class ContentTable {
 
   /** The world's content list (names in contentFile order): re-key the phase tables into it. */
   adoptContentList(names: readonly string[]): void {
+    this.verifyStamp(names, 'content_list');
     const map = scanIndexMap(this.scanOrder, names);
     const same = this.scanIdxMap !== undefined && map.size === this.scanIdxMap.size
       && [...map].every(([k, v]) => this.scanIdxMap!.get(k) === v);
@@ -484,8 +510,20 @@ export class ContentTable {
   // falls back rather than taking the world down: the rules it feeds are gameplay, not
   // safety, and a world that refuses to boot over a mod list is worse than a permissive one.
   static async load(dataDir: string, phaseDir?: string): Promise<ContentTable> {
-    const table = await ContentTable.loadDoc(dataDir);
+    const table = await ContentTable.loadDoc(dataDir, phaseDir);
     if (phaseDir) {
+      // OT3-278 (tables): the set's stamp. Unstamped = built before stamps existed: loud, but run.
+      const { stamp, error } = readStamp(phaseDir);
+      table.stamp = stamp;
+      if (error) log('error', 'content_table.bad_stamp', { dir: phaseDir, error, fix: 'regenerate the tables (tools/build-tables.sh)' });
+      else if (!stamp && existsSync(join(phaseDir, 'phase-refs.json'))) {
+        log('error', 'content_table.unstamped', { dir: phaseDir,
+          impact: 'nothing can tell whether these tables fit this world\'s content list, edition or server version',
+          fix: 'regenerate them with tools/build-tables.sh (or rebuild the peer image with --build-context mwdata)' });
+      } else if (stamp) {
+        log('info', 'content_table.stamp', { schema: stamp.schema, tool: stamp.tool, builtAt: stamp.builtAt, encoding: stamp.encoding, content: stamp.content.map((c) => c.name) });
+        table.setStampProblems(checkSchema(stamp), 'boot');
+      }
       // OT3-278: the tables are generated from the game data (tools/build-phase-tables.sh) and are
       // absent from an image built without `--build-context mwdata=...`. Every file below is
       // optional on its own, so their absence used to be SILENT, while the per-character world
@@ -552,26 +590,79 @@ export class ContentTable {
     return table;
   }
 
-  private static async loadDoc(dataDir: string): Promise<ContentTable> {
-    try {
-      const raw = await readFile(join(dataDir, 'content-table.json'), 'utf8');
-      const doc = JSON.parse(raw) as ContentTableDoc;
-      const table = new ContentTable(doc);
-      log('info', 'content_table.loaded', {
-        questItems: table.questItems.size,
-        uniqueActors: table.uniqueActors.size,
-        notableItems: table.notableItems.size,
-        items: table.items?.size ?? 'unchecked',
-        spells: doc.spells ? Object.keys(doc.spells).length : 'unchecked',
-        races: doc.races ? Object.keys(doc.races).length : 'unchecked',
-      });
-      return table;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        log('error', 'content_table.bad_file', { error: String(err) });
+  // OT3-278 (tables): the generated content-table.json lives WITH the phase tables (one set, one
+  // stamp); <dataDir>/content-table.json is the operator's file (questItems, storyActors, stashes
+  // ...). A generated section in the set wins over the operator's copy of it (logged). Absence
+  // used to be silent while every check below quietly answered "unchecked".
+  private static async loadDoc(dataDir: string, phaseDir?: string): Promise<ContentTable> {
+    const read = async (dir: string): Promise<Record<string, unknown> | undefined> => {
+      try {
+        return JSON.parse(await readFile(join(dir, 'content-table.json'), 'utf8')) as Record<string, unknown>;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_file', { file: join(dir, 'content-table.json'), error: String(err) });
+        return undefined;
       }
-      return new ContentTable({});
+    };
+    const generated = phaseDir ? await read(phaseDir) : undefined;
+    const operator = await read(dataDir);
+    const doc: Record<string, unknown> = { ...(operator ?? {}) };
+    if (generated) {
+      const shadowed = Object.keys(operator ?? {}).filter((k) => GENERATED_KEYS.has(k) && k in generated);
+      if (shadowed.length) log('warn', 'content_table.operator_sections_ignored', { file: join(dataDir, 'content-table.json'), sections: shadowed,
+        note: 'the table set\'s own generated sections are used; remove them from the operator file' });
+      for (const [k, v] of Object.entries(generated)) if (GENERATED_KEYS.has(k) || !(k in doc)) doc[k] = v;
     }
+    const table = new ContentTable(doc as ContentTableDoc);
+    table.missingSections = CONTENT_TABLE_SECTIONS.filter((s) => !s.check(doc)).map((s) => s.key);
+    if (!generated && !operator) {
+      log('error', 'content_table.missing', { looked: [...(phaseDir ? [join(phaseDir, 'content-table.json')] : []), join(dataDir, 'content-table.json')],
+        degraded: CONTENT_TABLE_SECTIONS.map((s) => s.impact),
+        fix: 'build the peer with --build-context mwdata=<Data Files> (tools/build-tables.sh writes it with the phase tables), or regenerate from the dashboard' });
+    } else if (table.missingSections.length) {
+      log('warn', 'content_table.sections_missing', { sections: table.missingSections,
+        degraded: CONTENT_TABLE_SECTIONS.filter((s) => table.missingSections.includes(s.key)).map((s) => `${s.key}: ${s.impact}`),
+        source: generated ? 'generated' : 'operator file only (not generated with the tables)',
+        fix: 'regenerate the tables with this server\'s tools/build-tables.sh' });
+    }
+    log('info', 'content_table.loaded', {
+      questItems: table.questItems.size,
+      uniqueActors: table.uniqueActors.size,
+      notableItems: table.notableItems.size,
+      items: table.items?.size ?? 'unchecked',
+      spells: doc.spells ? Object.keys(doc.spells).length : 'unchecked',
+      races: doc.races ? Object.keys(doc.races).length : 'unchecked',
+      source: generated ? (operator ? 'generated+operator' : 'generated') : operator ? 'operator' : 'none',
+    });
+    return table;
+  }
+
+  /** OT3-278 (tables): the CONTENT_TABLE_SECTIONS keys the loaded doc lacks. */
+  missingSections: string[] = [];
+  /** OT3-278 (tables): the set's tables-stamp.json (undefined = unstamped or no set). */
+  stamp: TablesStamp | undefined = undefined;
+  /** What is wrong with the set for this world right now (empty = fits, or nothing to compare). */
+  stampProblems: StampProblem[] = [];
+  /** Lowercased name -> size of the server's own copy of each content file (server.ts). */
+  worldSizes: (() => ReadonlyMap<string, number>) | undefined = undefined;
+  private stampLogged = '';
+  private setStampProblems(problems: StampProblem[], when: string): void {
+    this.stampProblems = problems;
+    const key = JSON.stringify(problems);
+    if (key === this.stampLogged) return;
+    this.stampLogged = key;
+    if (problems.length) {
+      log('error', 'content_table.stamp_mismatch', { when, problems: problems.map(describeProblem), stamp: this.stamp && { schema: this.stamp.schema, tool: this.stamp.tool, builtAt: this.stamp.builtAt, content: this.stamp.content.map((c) => c.name) },
+        impact: 'the per-character world is off or mis-keyed for the files named',
+        fix: 'regenerate the tables for the current load order (dashboard: Mods > Regenerate tables, or tools/build-tables.sh --content-list)' });
+    } else if (when !== 'boot') {
+      log('info', 'content_table.stamp_ok', { when, content: this.stamp?.content.map((c) => c.name) });
+    }
+  }
+  /** OT3-278 (tables): judge the set against the world's content list (names in contentFile order). */
+  verifyStamp(world: readonly string[], when: string): StampProblem[] {
+    if (!this.stamp) return [];
+    this.setStampProblems(checkStamp(this.stamp, world, { sizes: this.worldSizes?.() }), when);
+    return this.stampProblems;
   }
 
   static defaults(): ContentTable {

@@ -411,6 +411,9 @@ Server → client:
   `maxBufferedBytesHard` (the client stopped reading; transient, reconnect). A tab that reported
   itself hidden (`ClientVisibility`) is held idle instead, up to 4 × that ceiling.
   `IP_CAP` = too many connections from one address, sent at socket accept (close 1008).
+  OT3-278 (tables): `SHUTDOWN` (not `recovering`) is also sent to a joiner while the world's
+  table set does not fit its content list (`[phases] requireMatchingTables`); the detail says the
+  world is closed for maintenance. No new code, so older clients show it as before.
 
 Rules: one active session per account (later login supersedes, old socket gets
 `SUPERSEDED`); Hello timeout 45 s by default (config.default.toml; disconnect code `BAD_PROTO`); auth attempts limited

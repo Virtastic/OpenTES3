@@ -1,0 +1,6 @@
+{
+ "_comment": "OT3-278 (tables): the table set's schema. `generator` is what build-tables.sh stamps into tables-stamp.json; bump it whenever ANY generator (scan-quests.mjs, gen-content-table.mjs) changes the shape or meaning of its output. `serverMin`/`serverMax` are the stamps this server's loader (src/core/tables.ts) accepts: raise serverMin when the server relies on a new field, so old tables are refused by name instead of silently degrading.",
+ "generator": 1,
+ "serverMin": 1,
+ "serverMax": 1
+}

@@ -2,20 +2,8 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 # SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 #
-# OT3-14: the image-build step that runs the quest/phase scanner (scan-quests.mjs).
-#   build-phase-tables.sh <Data Files dir> <out dir>
-# No content file in the data dir (the usual case: Bethesda data cannot be in the repo or a
-# public build context) -> writes nothing and succeeds, so a build without data still works.
-# Content present -> the scan must succeed, or this exits non-zero and fails the build.
-set -eu
-DATA="$1"
-OUT="$2"
-mkdir -p "$OUT"
-if [ ! -d "$DATA" ] || ! find "$DATA" -maxdepth 1 -type f -iname '*.esm' | grep -q .; then
-  echo "phase tables: no .esm in $DATA, skipping (provide one with --build-context mwdata=<Data Files>)"
-  exit 0
-fi
-node "$(dirname "$0")/scan-quests.mjs" --out-dir "$OUT" --data-dir "$DATA"
-for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json; do
-  [ -s "$OUT/$f" ] || { echo "phase tables: $f missing after the scan" >&2; exit 1; }
-done
+# OT3-14: the old name of tools/build-tables.sh (OT3-278 tables), which now builds EVERY table
+# (phase tables, content-table.json, the stamp) from one content list. Kept as a thin alias for
+# scripts and docs that still call it.
+#   build-phase-tables.sh <Data Files dir> <out dir> [build-tables.sh options]
+exec sh "$(dirname "$0")/build-tables.sh" "$@"

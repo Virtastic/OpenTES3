@@ -112,6 +112,9 @@ export interface Config {
     maxActivePerRegion: number;
     /** A cell whose demanded phases pass this logs phase.cell_over_alert and counts on the alert gauge. */
     alertActivePerCell: number;
+    /** OT3-278 (tables): refuse players while the table set's stamp does not fit the world
+     *  (content_table.stamp_mismatch). Default: true, false under [login] allowHarnessAuth. */
+    requireMatchingTables: boolean;
     /** An admitted key whose holders are online but not near keeps its slot this long. */
     releaseGraceSec: number;
     /** OT3-274: ghost targets (another phase's actor someone is engaged with) shown per viewer,
@@ -632,7 +635,9 @@ function parsePhases(t: Tree): Config['phases'] {
   if (soakVariantsPerCell > 0 && (t['login'] as Tree | undefined)?.['allowHarnessAuth'] !== true) {
     fail('[phases].soakVariantsPerCell', '0 unless [login] allowHarnessAuth = true (synthetic facts are a soak-test affordance)');
   }
-  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell };
+  const harnessAuth = (t['login'] as Tree | undefined)?.['allowHarnessAuth'] === true;
+  const requireMatchingTables = optBool(t, 'phases', 'requireMatchingTables', !harnessAuth);
+  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell, requireMatchingTables };
 }
 
 /**

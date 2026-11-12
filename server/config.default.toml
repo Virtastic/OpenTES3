@@ -1080,6 +1080,12 @@ maxActivePerCell = 8              # admitted peer phases per cell (base not coun
 maxActivePerRegion = 60           # distinct keys per region peer; at most 64 (the engine's mask)
 alertActivePerCell = 6            # warn (phase.cell_over_alert) when a cell DEMANDS more than this
 releaseGraceSec = 30              # a phase whose players walked off (still online) keeps its slot this long
+# OT3-278 (tables): refuse players (SHUTDOWN, with a message) while the table set's
+# tables-stamp.json does not fit the world: another load order, another edition (file sizes), or
+# a schema this server does not read (content_table.stamp_mismatch). Running anyway means the
+# per-character world is off or mis-keyed for the files named. Unset: true, false under
+# [login] allowHarnessAuth. An unstamped (old) set is logged loudly but not refused.
+# requireMatchingTables = true
 maxGhostTargetsPerViewer = 6      # OT3-274: ghost NPCs (another phase's fight/talk/escort) one viewer sees at once, nearest first
 # TEST ONLY (OT3-209 soak): give every online character one synthetic peer-visible fact in the
 # cell they stand in (variant = hash(character) mod N), so a bot soak produces phased cells.
