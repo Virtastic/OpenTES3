@@ -265,3 +265,15 @@ test('send: a dashboard operator (no body) moves one player to another or to the
   const row = x.rows().find((e) => e.cmd === 'send' && e.outcome === 'ok' && e.targetName === 'Ann');
   assert.equal(row?.reason, 'fell through the floor');
 });
+
+// ----------------------------------------------------------------------------- 2. one character's quest
+
+test('quest: the read filters by quest id and shows the character\'s story globals', async () => {
+  const journal: Record<string, number> = { ms_fargothring: 100, a1_1_findspymaster: 10 };
+  for (let i = 0; i < 45; i++) journal[`zz_q${String(i).padStart(2, '0')}`] = i;
+  const x = staffRig({ questRepair: { inspect: () => ({ journal, globals: { ms_fargoth_ring: 1 } }), setStage: () => true, clearSpawnCooldowns: () => {} } });
+  assert.equal((await x.run('quest Ann fargoth')).message, 'ms_fargothring = 100');
+  assert.equal((await x.run('quest Ann globals')).message, 'ms_fargoth_ring = 1');
+  assert.match((await x.run('quest Ann')).message, /\(\+7 more; add a quest id filter/);
+  assert.match((await x.run('quest Ann nope')).message, /no journal entry matching "nope"/);
+});

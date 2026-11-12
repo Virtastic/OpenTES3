@@ -373,7 +373,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // and is the fastest way for them to tell a moderator what is wrong.
   quest: {
     minRank: 0,
-    usage: `/quest [player] | /quest set <player|charKey> <questId> <index> [effects] | /quest clear <player|charKey> <questId>`,
+    usage: `/quest [player] [questId text|globals] | /quest set <player|charKey> <questId> <index> [effects] | /quest clear <player|charKey> <questId>`,
     help: 'inspect quest state, or (moderator) force or clear a stage when a quest is stuck; `effects` also applies the world changes of the stages up to it',
     async run(ctx, actor, args, rec) {
       if (!ctx.questRepair) return rec.no('unavailable', 'Quest repair is not available on this world.');
@@ -431,9 +431,17 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!target) return rec.no('notfound', `${who} is not online.`);
       rec.targetKey = target.charId; rec.targetName = target.name;
       const state = ctx.questRepair.inspect(target.charId);
-      const entries = Object.entries(state.journal).sort(([a], [b]) => a.localeCompare(b));
-      if (entries.length === 0) return `${target.name} has no journal entries.`;
-      return entries.slice(0, 40).map(([q, i]) => `${q} = ${i}`).join('\n');
+      // OT3-159: `/quest <player> globals` = the character's story globals (per-character world);
+      // `/quest <player> <text>` = only the quests whose id contains it (a journal is 100+ rows).
+      const filter = args[1]?.toLowerCase();
+      const globals = filter === 'globals';
+      const all = Object.entries(globals ? state.globals : state.journal).sort(([a], [b]) => a.localeCompare(b));
+      const entries = globals || !filter ? all : all.filter(([q]) => q.toLowerCase().includes(filter));
+      if (entries.length === 0) {
+        return globals ? `${target.name} has no story globals.` : filter ? `${target.name} has no journal entry matching "${filter}".` : `${target.name} has no journal entries.`;
+      }
+      const more = entries.length > 40 ? [`(+${entries.length - 40} more; add a quest id filter: /quest ${target.name} <text>)`] : [];
+      return [...entries.slice(0, 40).map(([q, i]) => `${q} = ${i}`), ...more].join('\n');
     },
   },
   // OT3-277: a character's world facts (quest-caused changes to NPCs and objects that only
