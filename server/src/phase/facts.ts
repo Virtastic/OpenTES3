@@ -48,7 +48,12 @@ export type Fact =
   | { t: 'enabled' }
   | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number] }
   | { t: 'invDelta'; items: Record<string, number> } // recordId -> count added (+) / removed (-)
-  | { t: 'lock'; level: number }; // 0 = unlocked
+  | { t: 'lock'; level: number } // 0 = unlocked
+  // OT3-269: this character fights its own copy (a phase-only variant, variants.ts) of the actor.
+  // `id` names the fork (phase/fork.ts): everyone forked together holds the same id and so the
+  // same peer key; two forks of one actor never share a phase. Becomes `dead` when the copy
+  // dies, and is cleared when the fight is abandoned (the variant retired) or on a restart.
+  | { t: 'forked'; id: string };
 
 export type CellFacts = Record<string, Fact>;
 
@@ -76,6 +81,7 @@ export function validFact(f: unknown): f is Fact {
       return e.length <= MAX_INV_DELTA_ITEMS && e.every(([k, v]) => k.length <= MAX_KEY_LEN && Number.isInteger(v));
     }
     case 'lock': return Number.isInteger(o['level']) && (o['level'] as number) >= 0;
+    case 'forked': return typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64;
     default: return false;
   }
 }
@@ -101,19 +107,25 @@ export function phaseKeyOf(facts: CellFacts | undefined): string | undefined {
 export const viewerKeyOf = phaseKeyOf;
 
 /** What the peer's PhaseOverlay can express of a fact set (see the header for the rest).
- *  With `cellKey`, a ref moved out of that cell projects to disabled (hidden there). */
+ *  With `cellKey`, a ref moved out of that cell projects to disabled (hidden there).
+ *  OT3-269: `forked` projects to `forked[ref] = id`: it changes nothing in the peer's tags by
+ *  itself (the original stays present in the phase), but it makes the PEER key unique to the
+ *  fork, and the variant in that phase (withPeerVariants) then takes the original's place. */
 export function overlayOf(facts: CellFacts | undefined, cellKey?: string): PhaseOverlay {
   const enabled: string[] = [];
   const disabled: string[] = [];
+  let forked: Record<string, string> | undefined;
   for (const r of Object.keys(facts ?? {}).sort()) {
     const f = facts![r]!;
     if (f.t === 'dead' || f.t === 'disabled') disabled.push(r);
     else if (f.t === 'enabled') enabled.push(r);
     else if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) disabled.push(r);
+    else if (f.t === 'forked') (forked ??= {})[r] = f.id;
   }
   const o: PhaseOverlay = {};
   if (enabled.length) o.enabled = enabled;
   if (disabled.length) o.disabled = disabled;
+  if (forked) o.forked = forked;
   return o;
 }
 
@@ -123,7 +135,7 @@ export function peerKeyOf(facts: CellFacts | undefined, cellKey?: string): strin
   return peerKeyOfOverlay(overlayOf(facts, cellKey));
 }
 export function peerKeyOfOverlay(o: PhaseOverlay): string | undefined {
-  if (!o.enabled && !o.disabled) return undefined;
+  if (!o.enabled && !o.disabled && !o.forked) return undefined;
   return 'f' + createHash('sha256').update(canonical(o)).digest('hex').slice(0, 16);
 }
 
@@ -371,6 +383,7 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         break;
       case 'lock': locks[r] = f.level === 0 ? {} : { lockLevel: f.level }; break;
       case 'invDelta': break; // P10 (see the header): kept on the doc, not presented yet
+      case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant
     }
   }
   body['enabled'] = [...enabled];
@@ -393,7 +406,7 @@ function viewOf(cellKey: string, base: RefBase, f: Fact | undefined): RefView {
       else v.on = false;
       break;
     case 'lock': v.lock = f.level === 0 ? null : f.level; break;
-    default: break; // invDelta (P10) / no fact
+    default: break; // invDelta (P10) / forked (their copy stands) / no fact
   }
   return v;
 }
@@ -411,6 +424,9 @@ export type FactDeltaEvent =
  *  said (a fact is written because it differs from the world). */
 export function factDelta(cellKey: string, base: RefBase, before: Fact | undefined, after: Fact | undefined):
   { events: FactDeltaEvent[]; unrestorable: string[] } {
+  // OT3-269: the fork's copy just died on this viewer's screen (ActorDeath reached them). Its
+  // corpse stays where it fell until their next load of the cell, which hides it (dead).
+  if (before?.t === 'forked' && after?.t === 'dead') return { events: [], unrestorable: [] };
   const a = viewOf(cellKey, base, before);
   const b = viewOf(cellKey, base, after);
   const events: FactDeltaEvent[] = [];

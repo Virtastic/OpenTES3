@@ -608,7 +608,7 @@ local function spawnPuppet(id, pose)
     -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
     -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
     if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
-    combat.noteAvatarBody(obj, true) -- OT3-164: a player's body, mapped or not
+    combat.noteAvatarBody(obj, true, id) -- OT3-164: a player's body, mapped or not (OT3-269: and whose)
     applyAvatarPhase(id) -- a new body (respawn, rebuild) keeps its player's phase
     -- THE WOLF. The appearance relay carries isWerewolf and a change rebuilds the body -- and
     -- the body was always built a man: nothing set the form on it. A transformed player looked
@@ -2741,6 +2741,10 @@ local eventHandlers = {
     end,
     mpActorCasting = function(data)
         actors.noteCasting(data and data.actor, data and data.on)
+    end,
+    -- OT3-269: companion.lua withheld a player's blow on an original; ask for the fork.
+    mpForkHit = function(data)
+        combat.onForkHit(data)
     end,
     mpActorCombat = function(data)
         actors.noteCombat(data and data.actor, data and data.target)

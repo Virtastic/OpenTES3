@@ -1,0 +1,366 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-269 (P7): a licensed fight with a story actor forks into the killer's phase. The fork fact
+// and its keys, the fork registry (trigger, members, cap fallback, death, disengage, stale
+// facts), and the wired path: the peer's withheld first blow -> a variant seeded with it; a
+// bystander sees and talks to the untouched original throughout; the death is the members'
+// fact only and survives a re-entry and a restart; a second killer shares the dead phase.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
+import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
+import { PhaseBudget } from '../src/phase/budget';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const CELL = '0,0';
+const X = 'c:50:0';
+
+// ------------------------------------------------------------------ pure: the fact
+
+test('pure: `forked` makes a peer key of its own per fork id, changes nothing on screen, and dies quietly', () => {
+  assert.ok(validFact({ t: 'forked', id: 'abc' }));
+  assert.equal(validFact({ t: 'forked', id: '' }), false);
+  assert.equal(validFact({ t: 'forked' }), false);
+  const f1: CellFacts = { [X]: { t: 'forked', id: 'one' } };
+  const f2: CellFacts = { [X]: { t: 'forked', id: 'two' } };
+  assert.deepEqual(overlayOf(f1), { forked: { [X]: 'one' } }, 'the original stays present in the phase (no disabled)');
+  assert.ok(peerKeyOf(f1), 'a fork alone gives a peer phase');
+  assert.notEqual(peerKeyOf(f1), peerKeyOf(f2), 'two forks of one actor never share a phase');
+  assert.equal(peerKeyOf({ [X]: { t: 'forked', id: 'one' } }), peerKeyOf(f1), 'everyone forked together shares one key');
+  const body = { enabled: [], disabled: [], deaths: [], moved: {}, locks: {} } as Record<string, unknown>;
+  applyViewerFacts(CELL, body, f1);
+  assert.deepEqual(body['disabled'], [], 'the forker still sees their copy of the actor');
+  assert.deepEqual(factDelta(CELL, { dead: false }, undefined, { t: 'forked', id: 'one' }).events, [], 'forking changes nothing on screen');
+  assert.deepEqual(factDelta(CELL, { dead: false }, { t: 'forked', id: 'one' }, { t: 'dead' }).events, [],
+    'the copy\'s corpse stays where it fell until the next load (no ObjectEnabled false)');
+  assert.deepEqual(factDelta(CELL, { dead: false }, { t: 'forked', id: 'one' }, undefined).events, [], 'a dropped fork: still standing');
+  const deadB: CellFacts = { [X]: { t: 'dead' } };
+  const deadA: CellFacts = { [X]: { t: 'dead' } };
+  assert.equal(peerKeyOf(deadA), peerKeyOf(deadB), 'two characters who each killed their own X share the dead:X phase');
+  assert.equal(phaseKeyOf(deadA), phaseKeyOf(deadB));
+});
+
+test('pure: budget.hasRoom counts idle slots it could give up', () => {
+  let now = 0;
+  const b = new PhaseBudget({ perCell: 1, perRegion: 60, alertPerCell: 6, releaseGraceMs: 1000 }, { regionOf: () => 'r', now: () => now });
+  assert.equal(b.hasRoom(CELL), true);
+  b.reconcile(new Map([[CELL, new Map([['K', { near: 1, online: 1 }]])]]));
+  assert.equal(b.hasRoom(CELL), false, 'the one slot is taken by players near it');
+  now = 10;
+  b.reconcile(new Map([[CELL, new Map([['K', { near: 0, online: 1 }]])]]));
+  assert.equal(b.hasRoom(CELL), true, 'an idle slot inside its grace would be given up');
+  const r = new PhaseBudget({ perCell: 8, perRegion: 1, alertPerCell: 6, releaseGraceMs: 1000 }, { regionOf: () => 'r' });
+  r.reconcile(new Map([['1,1', new Map([['K', { near: 1, online: 1 }]])]]));
+  assert.equal(r.hasRoom(CELL), false, 'the region cap counts too');
+});
+
+// ------------------------------------------------------------------ pure: the registry
+
+type Facts = Map<string, Record<string, CellFacts>>;
+function harness(opts: { room?: boolean; licensed?: Set<string>; story?: Set<string>; sharers?: string[]; variantOk?: boolean } = {}) {
+  const facts: Facts = new Map();
+  const players = new Map<number, ForkPlayer>([[1, { id: 1, charId: 'B', cellKey: CELL }], [2, { id: 2, charId: 'A', cellKey: CELL }],
+    [3, { id: 3, charId: 'C', cellKey: CELL }]]);
+  const variants = new Map<string, { state: 'live' | 'dead'; combat?: number; seed?: unknown }>();
+  const told: [number, string][] = [];
+  const keyOf = (c: string) => peerKeyOf(facts.get(c)?.[CELL]);
+  const deps: ForkDeps = {
+    player: (id) => players.get(id),
+    online: () => players.values(),
+    facts: (c, cell) => facts.get(c)?.[cell],
+    allFacts: (c) => facts.get(c),
+    writeFacts: (cs, cell, ref, fact) => {
+      for (const c of cs) {
+        const all = facts.get(c) ?? {};
+        const cf = { ...(all[cell] ?? {}) };
+        if (fact) cf[ref] = fact; else delete cf[ref];
+        all[cell] = cf;
+        facts.set(c, all);
+      }
+      return true;
+    },
+    keyOf, wantedKeyOf: keyOf,
+    hasRoom: () => opts.room ?? true,
+    requestVariant: (cell, ref, phase, o) => {
+      if (opts.variantOk === false) return { ok: false, reason: 'cell_full' };
+      variants.set(`${cell}|${ref}|${phase}`, { state: 'live', ...o }); return { ok: true };
+    },
+    retireVariant: (cell, ref, phase) => variants.delete(`${cell}|${ref}|${phase}`),
+    variantState: (cell, ref, phase) => variants.get(`${cell}|${ref}|${phase}`)?.state,
+    isStory: (r) => (opts.story ?? new Set(['fargoth'])).has(r),
+    licensed: (p, r) => (opts.licensed ?? new Set(['B'])).has(p.charId) && r === 'fargoth',
+    ...(opts.sharers ? { sharers: () => opts.sharers! } : {}),
+    tell: (id, text) => told.push([id, text]),
+  };
+  return { forks: new PhaseForks(deps), facts, variants, told, keyOf };
+}
+const req = (playerId: number, extra = {}) => ({ cellKey: CELL, refKey: X, recordId: 'Fargoth', playerId, hp: { c: 70, b: 100 }, ...extra });
+
+test('pure: a licensed first blow forks: fact for the attacker, a variant in their new phase seeded with the blow', () => {
+  const h = harness();
+  assert.equal(h.forks.request(req(1)), 'forked');
+  const f = h.facts.get('B')![CELL]![X] as Extract<Fact, { t: 'forked' }>;
+  assert.equal(f.t, 'forked');
+  const K = h.keyOf('B')!;
+  assert.ok(K);
+  assert.deepEqual(h.variants.get(`${CELL}|${X}|${K}`), { state: 'live', combat: 1, seed: { hp: { c: 70, b: 100 } } },
+    'the variant fights the attacker and starts with the withheld blow taken');
+  assert.equal(h.facts.get('A'), undefined, 'the bystander is untouched');
+  assert.equal(h.forks.request(req(1)), 'already', 'a second blow before the retag keeps the same fork');
+  assert.equal(h.forks.size, 1);
+  assert.equal(h.forks.request(req(2)), 'unlicensed', 'an unlicensed player never forks (the peer spares the blow)');
+  assert.equal(h.forks.request(req(1, { recordId: 'rat' })), 'not_forkable', 'P7: story actors only');
+  assert.equal(h.forks.request(req(1, { refKey: 'n:5' })), 'not_forkable', 'content actors only');
+  assert.equal(h.forks.request(req(99)), 'no_player');
+});
+
+test('pure: no peer phase slot -> refused, nothing written, the attacker told once per 10 s', () => {
+  const h = harness({ room: false });
+  assert.equal(h.forks.request(req(1)), 'capped');
+  assert.equal(h.forks.request(req(1)), 'capped');
+  assert.equal(h.facts.get('B'), undefined, 'no fact: B stays in the base, the shared actor untouched');
+  assert.equal(h.variants.size, 0);
+  assert.deepEqual(h.told, [[1, FORK_REFUSED_TEXT]]);
+  const full = harness({ variantOk: false });
+  assert.equal(full.forks.request(req(1)), 'capped', 'a cell full of variants is as full');
+  assert.equal(full.facts.get('B')?.[CELL]?.[X], undefined, 'the fact is rolled back');
+});
+
+test('pure: death -> `dead` for the fork members only; a second killer shares the dead phase', () => {
+  const h = harness({ licensed: new Set(['B', 'A']) });
+  h.forks.request(req(1));
+  const K = h.keyOf('B')!;
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: 'other', witnesses: [], deathNo: 1 }), false, 'not ours');
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(h.facts.get('B')![CELL]![X], { t: 'dead' });
+  assert.equal(h.facts.get('A'), undefined);
+  assert.equal(h.forks.size, 0);
+  // A later gets licensed and kills their own X.
+  assert.equal(h.forks.request(req(2)), 'forked');
+  const KA = h.keyOf('A')!;
+  assert.notEqual(KA, h.keyOf('B'), 'their fight is their own');
+  h.forks.onDeath({ cellKey: CELL, refKey: X, phase: KA, witnesses: [2], deathNo: 1 });
+  assert.equal(h.keyOf('A'), h.keyOf('B'), 'both now share the dead:X phase');
+  assert.equal(h.forks.request(req(1)), 'refused', 'a dead X is not forked again');
+});
+
+test('pure: disengage (variant retired) drops the fork; stale `forked` facts are cleared; a dead fork waits for onDeath', () => {
+  const h = harness();
+  h.forks.request(req(1));
+  const K = h.keyOf('B')!;
+  assert.equal(h.forks.sweep(), 0, 'variant live: nothing to do');
+  h.variants.get(`${CELL}|${X}|${K}`)!.state = 'dead';
+  assert.equal(h.forks.sweep(), 0, 'dead: onDeath writes the fact');
+  h.variants.delete(`${CELL}|${X}|${K}`);
+  assert.equal(h.forks.sweep(), 1);
+  assert.equal(h.facts.get('B')![CELL]![X], undefined, 'back to the base: X stands at full health');
+  assert.equal(h.keyOf('B'), undefined);
+  // A restart: a fact without a live fork.
+  h.facts.set('A', { [CELL]: { [X]: { t: 'forked', id: 'lost' } } });
+  assert.equal(h.forks.sweep(), 1);
+  assert.equal(h.facts.get('A')![CELL]![X], undefined);
+});
+
+test('pure: who forks with the attacker: party members near, licensed or present, and only those in the attacker\'s phase', () => {
+  const B: ForkPlayer = { id: 1, charId: 'B', cellKey: CELL };
+  const party: ForkPlayer[] = [B, { id: 3, charId: 'C', cellKey: CELL }, { id: 4, charId: 'D', cellKey: '9,9' },
+    { id: 5, charId: 'E', cellKey: CELL }, { id: 6, charId: 'F', cellKey: CELL }];
+  const out = defaultForkSharers(B, { cellKey: CELL, recordId: 'fargoth' }, {
+    party: () => party,
+    near: (m, c) => m.cellKey === c,
+    licensed: (m) => m.charId === 'C',
+    present: (m) => m.charId === 'E',
+  });
+  assert.deepEqual(out, ['B', 'C', 'E'], 'D is far away, F is AFK and unlicensed');
+  const h = harness({ sharers: ['B', 'C', 'A'] });
+  h.facts.set('A', { [CELL]: { 'c:77:0': { t: 'disabled' } } }); // A's world differs here: another phase
+  h.forks.request(req(1));
+  assert.equal(h.keyOf('C'), h.keyOf('B'), 'C shares the fork\'s phase');
+  assert.equal(h.facts.get('A')![CELL]![X], undefined, 'A is in another phase of the cell: not forked with B');
+  const K = h.keyOf('B')!;
+  h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1, 3], deathNo: 1 });
+  assert.deepEqual(h.facts.get('C')![CELL]![X], { t: 'dead' }, 'the death is every member\'s');
+});
+
+// ---------------------------------------------------------------------------- wired
+
+const PEER_PASS = 'peer-secret-1';
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+type Body = Record<string, unknown>;
+const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+
+async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world') {
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true } },
+  });
+  let closed = false;
+  const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
+  t.after(close);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, peerName);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 4096, 4096, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  const epoch = (grant.value as { epoch: number }).epoch;
+  const enter = async (c: TestClient, name: string) => {
+    c.sendCellChange(CELL, 4096, 4096, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    const me = server.roster.inWorld().find((p) => p.name === name)!;
+    return { c, charId: me.charId, id: me.id, name };
+  };
+  const join = async (name: string, existing = false) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    return enter(c, name);
+  };
+  const license = async (who: { c: TestClient; charId: string }) => {
+    who.c.sendEvent('JournalEntry', { questId: 'fq', index: 10 });
+    await settle(300);
+  };
+  const lastPeerState = async (act: () => void): Promise<Body> => {
+    peer.inbox.events.length = 0;
+    act();
+    const ev = await peer.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+    await settle(100);
+    const all = peer.inbox.events.filter((e) => e.name === 'WorldCellState' && (e.value as Body)['cellKey'] === CELL);
+    return (all[all.length - 1] ?? ev).value as Body;
+  };
+  const forkHit = (playerId: number) => peer.sendEvent('ActorForkRequest',
+    { cellKey: CELL, epoch, ref: R(50), recordId: 'Fargoth', playerId, hp: { c: 70, b: 100 } });
+  return { server, peer, epoch, join, license, lastPeerState, forkHit, close };
+}
+
+test('wired: the first licensed blow forks; the bystander keeps, sees and talks to the original; death is B\'s fact only', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');     // the bystander, beside B
+  const b = await join('Brannoc');  // licensed
+  await license(b);
+
+  // An unlicensed request is refused outright (the peer vetoed the blow; nothing happens).
+  forkHit(a.id);
+  await settle();
+  assert.equal(server.forks.size, 0);
+
+  // B's first blow: withheld on the peer, which asks for the fork.
+  const state = await lastPeerState(() => forkHit(b.id));
+  assert.equal(server.forks.size, 1);
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  assert.ok(K, 'B is in a phase of their own');
+  assert.equal(server.phases.keyOf(a.charId, CELL), undefined, 'A stays in the base');
+  assert.deepEqual(state['variants'], [{ ref: X, phase: K, combat: b.id, seed: { hp: { c: 70, b: 100 } } }],
+    'the first blow lands on the variant: it stands up wounded and fighting B');
+  assert.deepEqual((state['phaseRefs'] as Record<string, string[]>)[X], ['base'], 'the original: in the base only (A\'s world)');
+
+  // A talks to the original during the fight: granted, and the hold parks the ORIGINAL.
+  peer.inbox.events.length = 0;
+  a.c.sendEvent('DialogueLock', { ref: R(50), cellKey: CELL, want: true });
+  assert.equal(((await a.c.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  await peer.waitUntil(() => evs(peer, 'ActorAI').some((e) => e['hold'] === true), 'hold reaches the holder');
+  assert.equal(evs(peer, 'ActorAI').find((e) => e['hold'] === true)!['vphase'], undefined, 'A parks the original, not B\'s copy');
+  // B talking to their copy parks the copy; A letting go does not release B's.
+  peer.inbox.events.length = 0;
+  b.c.sendEvent('DialogueLock', { ref: R(50), cellKey: CELL, want: true });
+  await b.c.waitEvent('DialogueLockResult');
+  await peer.waitUntil(() => evs(peer, 'ActorAI').some((e) => e['hold'] === true), 'B\'s hold');
+  assert.equal(evs(peer, 'ActorAI').find((e) => e['hold'] === true)!['vphase'], K, 'the lock is per (ref, phase)');
+  peer.inbox.events.length = 0;
+  a.c.sendEvent('DialogueLock', { ref: R(50), cellKey: CELL, want: false });
+  await peer.waitUntil(() => evs(peer, 'ActorAI').some((e) => e['hold'] === false), 'A\'s release');
+  const rel = evs(peer, 'ActorAI').filter((e) => e['hold'] === false);
+  assert.deepEqual(rel.map((e) => e['vphase']), [undefined], 'only the original is let go');
+  b.c.sendEvent('DialogueLock', { ref: R(50), cellKey: CELL, want: false });
+
+  // The fight: the variant's bars and death reach B only.
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorStatsDynamic', { ref: R(50), cellKey: CELL, epoch, vphase: K, hp: { c: 20, b: 100 }, mp: { c: 0, b: 0 }, ft: { c: 1, b: 1 } });
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth' });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length > 0, 'B sees the death');
+  await settle(300);
+  assert.equal(evs(a.c, 'ActorStatsDynamic').length + evs(a.c, 'ActorDeath').length + evs(a.c, 'WorldKillCount').length, 0,
+    'A never sees the fight, the death or the tally');
+  assert.deepEqual(evs(b.c, 'WorldKillCount').map((e) => e['refId']), ['Fargoth'], 'B is credited (GetDeadCount per character)');
+  assert.equal(evs(b.c, 'ObjectEnabled').length, 0, 'the corpse stays on B\'s screen until their next load');
+  assert.equal(server.forks.size, 0);
+  const KB = server.phases.keyOf(b.charId, CELL);
+  assert.ok(KB && KB !== K, 'B moved from the fork\'s phase to the dead:X phase');
+
+  // The shared world never recorded the death; A re-enters and sees X; B re-enters and does not.
+  const view = async (who: typeof a) => {
+    who.c.sendCellChange('5,5', 5 * 8192, 5 * 8192, 0);
+    await who.c.waitEvent('PlayerCellChange');
+    who.c.inbox.events.length = 0;
+    who.c.sendCellChange(CELL, 4096, 4096, 0);
+    return (await who.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { deaths: string[]; disabled: string[] };
+  };
+  const va = await view(a);
+  assert.equal(va.deaths.includes(X) || va.disabled.includes(X), false, 'A: X alive');
+  const vb = await view(b);
+  assert.equal(vb.disabled.includes(X), true, 'B: X gone');
+  assert.equal(vb.deaths.includes(X), false, 'not a shared death');
+  const after = await lastPeerState(() => peer.sendEvent('ResyncRequest', { cellKey: CELL }));
+  assert.equal('variants' in after, false, 'no variant is stood up for a dead fact');
+  assert.equal(((after['deaths'] as string[]) ?? []).includes(X), false);
+  assert.deepEqual((after['phaseRefs'] as Record<string, string[]>)[X], ['base'], 'the original is tagged without B\'s phase: X is simply absent for B');
+});
+
+test('wired: B never sees X again after a restart; A later kills their own X and both share one phase key', async (t) => {
+  const dataDir = tmpDataDir();
+  {
+    const w = await world(t, dataDir);
+    const b = await w.join('Brannoc');
+    await w.license(b);
+    await w.lastPeerState(() => w.forkHit(b.id));
+    const K = w.server.phases.keyOf(b.charId, CELL)!;
+    w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth' });
+    await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length > 0, 'death');
+    await settle(300);
+    b.c.close();
+    w.peer.close();
+    await w.close();
+  }
+  const w = await world(t, dataDir, 'simpeer-two');
+  const b = await w.join('Brannoc', true);
+  const a = await w.join('Avis');
+  await settle(300);
+  b.c.inbox.events.length = 0;
+  b.c.sendCellChange('5,5', 5 * 8192, 5 * 8192, 0);
+  await b.c.waitEvent('PlayerCellChange');
+  b.c.sendCellChange(CELL, 4096, 4096, 0);
+  const vb = (await b.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { disabled: string[] };
+  assert.equal(vb.disabled.includes(X), true, 'after a restart B still never sees X');
+  assert.equal(w.server.forks.sweep(), 0, 'a dead fact is not a stale fork');
+  // A gets licensed, forks and kills their own X.
+  await w.license(a);
+  await w.lastPeerState(() => w.forkHit(a.id));
+  const KA = w.server.phases.keyOf(a.charId, CELL)!;
+  assert.notEqual(KA, w.server.phases.keyOf(b.charId, CELL));
+  w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, vphase: KA, deathNo: 1, killedRecordId: 'Fargoth' });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > 0, 'A\'s death');
+  await settle(300);
+  assert.equal(w.server.phases.keyOf(a.charId, CELL), w.server.phases.keyOf(b.charId, CELL), 'both share the dead:X phase');
+});
+
+test('wired: walking away abandons the fork (B back in the base, X whole); a non-holder cannot ask', async (t) => {
+  const { server, join, license, lastPeerState, forkHit, peer } = await world(t);
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  assert.ok(server.phases.keyOf(b.charId, CELL));
+  b.c.sendCellChange('20,20', 20 * 8192 + 100, 20 * 8192 + 100, 0);
+  await b.c.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Brannoc' && p.cellKey === '20,20'), 'left');
+  assert.equal(server.world.sweepVariants(), 1);
+  assert.equal(server.forks.sweep(), 1);
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the fork fact is gone');
+  assert.equal(server.forks.size, 0);
+  // A player connection cannot forge the request.
+  b.c.sendEvent('ActorForkRequest', { cellKey: CELL, epoch: 0, ref: R(50), recordId: 'Fargoth', playerId: b.id });
+  await settle();
+  assert.equal(server.forks.size, 0);
+  void peer;
+});

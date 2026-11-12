@@ -5764,9 +5764,60 @@ do
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the melee veto refuses an avatar body the licence does not map yet',
-    cp:find("(not lic and avatars[attack.attacker.id])", 1, true) ~= nil)
-  check('every avatar body is noted on spawn and dropped on despawn',
-    gl:find('combat.noteAvatarBody(obj, true)', 1, true) ~= nil and gl:find('pcall(combat.noteAvatarBody, p.obj, false)', 1, true) ~= nil)
+    cp:find("if aid and (lic or avatars[aid]) then", 1, true) ~= nil and cp:find("licensed = lic ~= nil and lic[rid] == true", 1, true) ~= nil)
+  check('every avatar body is noted on spawn (with its player) and dropped on despawn',
+    gl:find('combat.noteAvatarBody(obj, true, id)', 1, true) ~= nil and gl:find('pcall(combat.noteAvatarBody, p.obj, false)', 1, true) ~= nil)
+end
+
+print('OT3-269 a licensed blow on a story original is withheld and forks; a variant takes it')
+do
+  package.loaded['scripts.mp.forkrule'] = nil
+  local fr = require('scripts.mp.forkrule')
+  check('unlicensed story actor: spared (OT3-164)', fr.decide({ story = true, licensed = false, content = true }) == 'spare')
+  check('...a variant too (an unlicensed party member in the fork)', fr.decide({ story = true, licensed = false, content = false }) == 'spare')
+  check('licensed blow on the original: fork', fr.decide({ story = true, licensed = true, content = true }) == 'fork')
+  check('licensed blow on the variant (no content file): an ordinary hit', fr.decide({ story = true, licensed = true, content = false }) == nil)
+  check('a corpse never forks', fr.decide({ story = true, licensed = true, content = true, dead = true }) == nil)
+  check('an ordinary actor: an ordinary hit (P7)', fr.decide({ story = false, content = true }) == nil)
+  check('garbage in: nil', fr.decide(nil) == nil)
+
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.variants'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  local holder = true
+  combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return nil end,
+    cellKeyOfObj = function() return '0,0' end, isHolderOf = function() return holder end, epochOf = function() return 7 end })
+  combat.handlers.MP_StoryLicense({ actors = { 'crassius curio' }, players = { ['3'] = { 'crassius curio' }, ['4'] = {} } })
+  local avatar = { id = 'av3', recordId = 'player' }
+  combat.noteAvatarBody(avatar, true, 3)
+  local crassius = { id = 'cc', recordId = 'Crassius Curio', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local function forks() local n = {} for _, e in ipairs(env.calls.events) do if e.name == 'ActorForkRequest' then n[#n + 1] = e.body end end return n end
+  combat.onForkHit({ actor = crassius, attacker = avatar, damage = 30, successful = true })
+  local f = forks()
+  check('the withheld blow asks for the fork, with the hit replayed into the variant\'s health',
+    #f == 1 and f[1].playerId == 3 and f[1].cellKey == '0,0' and f[1].epoch == 7 and f[1].ref == crassius
+    and f[1].recordId == 'Crassius Curio' and f[1].hp.c == 70 and f[1].hp.b == 100, f[1] and tostring(f[1].hp and f[1].hp.c))
+  combat.onForkHit({ actor = crassius, attacker = avatar, damage = 30, successful = true })
+  check('a second swing within the resend window does not ask again', #forks() == 1)
+  combat.onForkHit({ actor = crassius, attacker = { id = 'stranger' }, damage = 5, successful = true })
+  check('a body that is not a player\'s avatar never asks', #forks() == 1)
+  check('a licensed spell on the original is withheld and asks (no hp: the cast is re-rolled on the variant)',
+    combat.forkGate(crassius, 3) == true)
+  check('...an NPC source never forks', combat.forkGate(crassius, nil) == false)
+  check('...an unlicensed player is the veto\'s, not a fork', combat.forkGate(crassius, 4) == false)
+  local copy = { id = 'cc2', recordId = 'Crassius Curio', isValid = function() return true end }
+  check('...and a runtime copy (the variant itself) takes the spell', combat.forkGate(copy, 3) == false)
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('companion.lua: a fork verdict withholds the blow and tells the global script',
+    cp:find("elseif verdict == 'fork' then", 1, true) ~= nil and cp:find("core.sendGlobalEvent('mpForkHit'", 1, true) ~= nil
+    and cp:find('content = self.object.contentFile ~= nil', 1, true) ~= nil)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua routes mpForkHit to combat.onForkHit', gl:find('combat.onForkHit(data)', 1, true) ~= nil)
+  local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
+  check('MP_CombatSpellHit asks forkGate after the licence check', cb:find('if combat.forkGate(victim, data.attackerId) then', 1, true) ~= nil)
+  holder = false
+  check('a peer that does not hold the cell never asks', combat.requestFork({ id = 'z', recordId = 'x', isValid = function() return true end }, 3) == false)
 end
 
 print('OT3-289 the attacker\'s own landed hit on an NPC puppet plays its feel at swing time, once')

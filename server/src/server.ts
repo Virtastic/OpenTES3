@@ -30,7 +30,7 @@ import { pushAvatarsToPeer } from './core/playerstate';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
 import { Combat } from './core/combat';
-import { Quests } from './core/quests';
+import { Quests, presentForCredit } from './core/quests';
 import { Social } from './core/social';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
@@ -94,6 +94,7 @@ import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
+import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { soakFactsSource } from './phase/soakfacts';
 
 export interface PhaseFacts {
@@ -186,6 +187,8 @@ export interface RunningServer {
   social: Social;
   /** OT3-273: whose world each player sees (party anchor / stronghold host / own). */
   partyPhase: PartyPhase;
+  /** OT3-269: fights forked into the attacker's phase. */
+  forks: PhaseForks;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -814,6 +817,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
+    variantRoute: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-269: the lock is per (ref, phase)
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
     roster,
     cells: cellStore,
@@ -832,7 +836,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292
-  world.storyActors = new Set(contentTable.storyActors.keys()); // OT3-164: a story actor's death respawns
   world.personalDisposition = (player, ref, cellKey, d) => quests.notePersonalDisposition(player, ref, cellKey, d);
 
   // Phase C. The store is opened here so its lifetime matches the server's; social.stop()
@@ -1835,6 +1838,41 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   world.phaseCapture = phaseCapture;
+  // OT3-269: a player's blow on a per-character actor forks the fight into their own phase
+  // (phase/fork.ts). The peer withholds the blow and asks (ActorForkRequest).
+  const storyLicensed = (p: ForkPlayer, recordId: string): boolean => {
+    const h = roster.get(p.id);
+    if (!h) return false;
+    const lic = contentTable.storyLicence([{ id: h.id, journal: playerStore.getCached(h.charId)?.journal ?? {} }]);
+    return (lic.players[h.id] ?? []).includes(recordId.toLowerCase());
+  };
+  const forks = new PhaseForks({
+    player: (id) => roster.get(id),
+    online: () => roster.inWorld(),
+    facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
+    allFacts: (charId) => playerStore.getCached(charId)?.facts,
+    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
+    keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
+    wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
+    hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
+    requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
+    retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
+    variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    isStory: (recordId) => contentTable.storyActors.has(recordId.toLowerCase()),
+    licensed: storyLicensed,
+    // P11 (party phase) replaces this through the same hook.
+    sharers: (attacker, c) => defaultForkSharers(attacker, c, {
+      party: (a) => (a.accountKey ? social.partyMembers(a.accountKey) : []).map((acct) => roster.activeForAccount(acct))
+        .filter((m): m is NonNullable<typeof m> => m !== undefined && m.inWorld),
+      near: (m, cellKey) => cellsVisible(m.cellKey, cellKey),
+      licensed: storyLicensed,
+      present: (m) => { const h = roster.get(m.id); return h !== undefined && presentForCredit(h, Date.now(), { busy: busy.isBusy(h.id), talking: quests.holdsDialogue(h.id) }); },
+    }),
+    tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
+  });
+  world.onForkRequest = (req) => { forks.request(req); };
+  world.onVariantDeath = (d) => { forks.onDeath(d); };
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)
@@ -2203,7 +2241,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
@@ -2546,6 +2584,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     phaseCapture,
     social,
     partyPhase: partyPhaseRef!,
+    forks,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.

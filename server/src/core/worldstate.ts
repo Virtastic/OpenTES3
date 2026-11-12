@@ -23,7 +23,8 @@ import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
-import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath } from '../phase/variants';
+import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
+import type { ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
@@ -119,11 +120,6 @@ const GOLD_RESTOCK_HOURS = 24;
 // each boot is a fresh game, so a forgotten Fargoth would stand back up for good. No GMST
 // table is read server-side; the value is the unmodded default, like GOLD_RESTOCK_HOURS.
 const CORPSE_RESPAWN_HOURS = 72;
-// OT3-164: a story actor one licensed character killed stands again much sooner than a levelled
-// spawn. Until the kill forks into the killer's own phase (OT3-269) the body is shared, and the
-// next character whose quest needs that actor is waiting on this timer: 2 game hours is about
-// four minutes of real time at the default timescale, long enough for the killer to loot.
-const STORY_RESPAWN_HOURS = 2;
 
 // Morrowind's calendar collapsed to one number so two readings can be compared; only
 // DIFFERENCES matter, so the epoch is arbitrary.
@@ -440,13 +436,6 @@ export class WorldState {
   // Phase 3 public economy: named/unique actors whose corpses drop nothing in a world
   // that respawns everything, and whether this world enforces that rule at all.
   private uniqueActors: ReadonlySet<string> = new Set();
-  // OT3-164: protected story actors (content-table storyActors). One licensed character's kill
-  // must not end everyone else's story, and an NPC body is one actor in the shared world -- it
-  // cannot be dead for one character and alive for another. So a story actor's death is
-  // recorded as RESPAWNING: it stands again after STORY_RESPAWN_HOURS.
-  // The kill tally (GetDeadCount) is per character already (charKills), so only the killer
-  // and witnesses' quests see the death.
-  storyActors: ReadonlySet<string> = new Set();
   private noDrop = false;
 
   // OT3-178: bound items may not reach the ground or a container; `lootParty` names who
@@ -967,6 +956,7 @@ export class WorldState {
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });
     }
     if (recordId) this.onKill?.({ recordId: recordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
+    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses); // OT3-269: OnDeath for the phase's credited only
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
     log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
@@ -990,9 +980,10 @@ export class WorldState {
 
   /** OT3-268 API: stand up a variant of content actor `refKey` in phase `phase` of `cellKey`
    *  (P7's story-fight fork calls this; `combat` = the player it starts fighting). */
-  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number } = {}): { ok: boolean; reason?: string } {
-    const r = this.variants.request(cellKey, refKey, phase, opts);
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } = {}): { ok: boolean; reason?: string } {
+    const r = this.variants.request(cellKey, refKey, phase, opts.combat !== undefined ? { combat: opts.combat } : {});
     if (!r.ok) { log('warn', 'phase.variant_refused', { cellKey, key: refKey, phase, reason: r.reason }); return { ok: false, reason: r.reason }; }
+    if (opts.seed && r.created) this.variants.noteStats(cellKey, refKey, phase, opts.seed); // OT3-269: the withheld first blow
     log('info', 'phase.variant_request', { cellKey, key: refKey, phase, created: r.created });
     this.resendPeerCell(cellKey);
     return { ok: true };
@@ -1020,12 +1011,34 @@ export class WorldState {
     return n;
   }
 
+  /** OT3-269: the peer withheld a player's blow on an original and asks for the fork
+   *  (phase/fork.ts). Only the cell's holding peer may ask; everything else is dropped. */
+  onForkRequest?: (req: ForkRequest) => void;
+  private forkRequest(player: Player, value: LValue | undefined): void {
+    const body = value instanceof Map ? value : undefined;
+    const cellKey = body ? str(body.get('cellKey'), MAX_CELL_KEY) : undefined;
+    const ref = body ? parseObjRef(body) : undefined;
+    const playerId = body ? finite(body.get('playerId')) : undefined;
+    if (player.system !== true || !body || !cellKey || !ref || playerId === undefined) { this.invalid(player, 'ActorForkRequest'); return; }
+    if (this.authority.holderOf(cellKey) !== player.id) {
+      log('info', 'phase.fork_not_holder', { from: player.name, cellKey });
+      return;
+    }
+    const hpT = body.get('hp');
+    const c = hpT instanceof Map ? finite(hpT.get('c')) : undefined;
+    const b = hpT instanceof Map ? finite(hpT.get('b')) : undefined;
+    const recordId = str(body.get('recordId'), MAX_RECORD_ID);
+    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(recordId ? { recordId } : {}),
+      ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
+  }
+
   private invalid(player: Player, name: string): void {
     log('warn', 'world.invalid_body', { from: player.name, name });
   }
 
   // Sync router called from the connection; returns true when `name` is ours.
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {
+    if (name === 'ActorForkRequest') { this.forkRequest(player, value); return true; } // OT3-269
     if (ACTOR_EVENTS.has(name)) {
       const body = value instanceof Map ? value : undefined;
       if (!body) this.invalid(player, name);
@@ -1666,10 +1679,11 @@ export class WorldState {
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
-    const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
-    const story = deadRecord !== undefined && this.storyActors.has(deadRecord); // OT3-164
-    const respawns = body.get('respawns') === true || story;
-    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(story ? { story: true } : {}) };
+    // OT3-269: a licensed fight with a story actor forks into the killer's phase (phase/fork.ts)
+    // and an unlicensed blow is vetoed on the peer, so a story actor no longer dies here at the
+    // hands of a player; any other death of it is an ordinary content death.
+    const respawns = body.get('respawns') === true;
+    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
@@ -2771,8 +2785,12 @@ export class WorldState {
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
     for (const [key, d] of Object.entries(deaths)) {
-      if (!key.startsWith('n:') && d.respawns !== true) continue; // content NPCs stay dead (OT3-10)
-      if (nowH - d.atH < (d.story === true ? STORY_RESPAWN_HOURS : CORPSE_RESPAWN_HOURS)) continue;
+      // OT3-269: a death the OT3-164 stopgap recorded as a story death (`story: true`) is cleared
+      // once: the actor stands again for everyone; its killer's world keeps it dead only through
+      // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
+      const legacyStory = d.story === true;
+      if (!legacyStory && !key.startsWith('n:') && d.respawns !== true) continue; // content NPCs stay dead (OT3-10)
+      if (!legacyStory && nowH - d.atH < CORPSE_RESPAWN_HOURS) continue;
       delete deaths[key];
       delete doc.placed[key];
       this.cells.markDirty(cellKey);

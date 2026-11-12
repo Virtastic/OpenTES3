@@ -176,6 +176,15 @@ export class PhaseBudget {
     return true;
   }
 
+  /** OT3-269: could a NEW key (one no cell of the region holds yet) be admitted in `cellKey`
+   *  right now, counting idle slots that would be given up for it? Read-only. */
+  hasRoom(cellKey: string): boolean {
+    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !this.idleVictim({ cellKey })) return false;
+    const region = this.deps.regionOf(cellKey);
+    if ((this.regionKeys.get(region)?.size ?? 0) >= this.caps.perRegion && !this.idleVictim({ region })) return false;
+    return true;
+  }
+
   /** Brings admission in line with `demand` (cell -> key -> Demand). Returns the cells whose
    *  admitted set changed: the peer holding them needs the cell state again and its avatars
    *  their tags. Same demand twice = no change the second time. */

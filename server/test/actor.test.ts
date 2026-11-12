@@ -686,10 +686,11 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
   await peer.closed;
 });
 
-// OT3-164: a licensed character's kill of a story actor must not end everyone else's story. The
-// body is one actor in the shared world, so its death is recorded as respawning: past 2 h
-// (STORY_RESPAWN_HOURS) it stands again, where a plain content NPC stays dead.
-test('a story actor killed by a licensed player stands again after the story respawn delay', async (t) => {
+// OT3-269: the OT3-164 stopgap (a story actor's shared death respawning after 2 h) is gone: a
+// licensed fight forks into the killer's phase (phasefork.test.ts). A story actor's death that
+// still reaches the shared world is an ordinary content death, and a death the stopgap wrote
+// (`story: true`) is cleared once, on the first read: the actor stands again for everyone.
+test('a story death the OT3-164 stopgap recorded is cleared once; a new one is an ordinary content death', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, time: { scale: 0 } },
@@ -702,6 +703,11 @@ test('a story actor killed by a licensed player stands again after the story res
   peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: ACTOR_REF, deathNo: 1, killedRecordId: 'smuggler' });
   peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: { __refnum: { index: 44, contentFile: 0 } }, deathNo: 1, killedRecordId: 'Fargoth' });
   await peer.waitEvent('WorldKillCount', (v) => (v as { refId?: string }).refId === 'Fargoth');
+  // A doc written by the stopgap: Gilvas Barelo's death flagged `story`.
+  const cells = (server.world as unknown as { cells: { get(k: string): Promise<{ actorDeaths?: Record<string, unknown> }> } }).cells;
+  const doc = await cells.get('0,0');
+  const at = (doc.actorDeaths!['c:42:0'] as { atH: number }).atH;
+  doc.actorDeaths!['c:45:0'] = { deathNo: 1, atH: at, respawns: true, story: true };
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
   await b.joinAsNew('Walker');
@@ -714,8 +720,9 @@ test('a story actor killed by a licensed player stands again after the story res
     b.sendCellChange('0,0', 0, 0, 0);
     return ((await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { deaths: string[] }).deaths.sort();
   };
-  assert.deepEqual(await deathsAfter(1), ['c:42:0', 'c:44:0'], 'one hour on, both dead');
-  assert.deepEqual(await deathsAfter(1.5), ['c:42:0'], 'past 2 h the story actor stands again; the plain NPC stays dead');
+  assert.deepEqual(await deathsAfter(0.1), ['c:42:0', 'c:44:0'], 'the stopgap\'s story death is gone at once; a new story death is not flagged');
+  assert.deepEqual(await deathsAfter(3), ['c:42:0', 'c:44:0'], 'past the old 2 h nothing respawns: no story timer any more');
+  assert.equal('c:45:0' in (doc.actorDeaths ?? {}), false, 'cleared from the doc, once');
   peer.close();
   await peer.closed;
 });

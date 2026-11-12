@@ -135,6 +135,7 @@ export interface CellDoc {
   // game hour it happened at, so the record expires on fCorpseRespawnDelay (WorldState
   // .liveDeaths). Older docs hold a bare deathNo; WorldState.deathsOf upgrades them in place.
   actorOverrides?: unknown;
+  // `story`: written by the OT3-164 stopgap only; OT3-269 clears such a death on first read.
   actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true }>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;

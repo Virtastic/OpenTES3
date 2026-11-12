@@ -18,6 +18,7 @@ local util = require('openmw.util')
 local mp = require('openmw.mp')
 local worldmp = require('scripts.mp.world')
 local variants = require('scripts.mp.variants') -- OT3-268: routed hits land on the variant
+local forkrule = require('scripts.mp.forkrule') -- OT3-269: a licensed blow on an original forks
 
 local combat = {}
 
@@ -302,6 +303,12 @@ combat.handlers.MP_CombatSpellHit = function(data)
         print(string.format('[mp] story actor %s spared a spell from player %s', tostring(victim.recordId), tostring(data.attackerId)))
         return
     end
+    -- OT3-269: a player's spell on an original that forks is withheld; the fight forks and the
+    -- next cast from the attacker is routed to the variant by the server.
+    if combat.forkGate(victim, data.attackerId) then
+        print(string.format('[mp] %s: spell from player %s withheld, fight forks', tostring(victim.recordId), tostring(data.attackerId)))
+        return
+    end
     -- activeSpells:add wants INDEXES into the spell record's own effect list, while the wire
     -- carries rolled {id, magnitude, duration} triples. We therefore apply the record by the
     -- indexes the caster's engine says hit (all of them when it named none) and let the
@@ -397,10 +404,11 @@ end
 -- OT3-164: every player avatar body on this peer, licensed or not yet mapped, so the melee veto
 -- (companion.lua) can tell a player's avatar from an NPC attacker. Kept by global.lua's puppet
 -- spawn/despawn; a body spawned since the last StoryLicense is in here before it is in byAvatar.
+-- OT3-269: the value is the body's player id (true when the caller did not say).
 local avatarBodies = {}
-function combat.noteAvatarBody(obj, on)
+function combat.noteAvatarBody(obj, on, playerId)
     if not mp.isSystem() then return end
-    avatarBodies[obj.id] = on and true or nil
+    avatarBodies[obj.id] = on and (tonumber(playerId) or true) or nil
     pcall(function() require('openmw.storage').globalSection('mpStory'):set('avatars', avatarBodies) end)
 end
 
@@ -413,6 +421,59 @@ function combat.storyMayHurt(victim, attackerId)
     if attackerId == nil then return true end
     local lic = story.byPlayer[tostring(attackerId)]
     return lic ~= nil and lic[rid] == true
+end
+
+-- OT3-269: ASK FOR THE FORK. One request per (actor, player) per FORK_RESEND_S: the server
+-- answers by retagging (the avatar meets only the variant from then on) or, with no phase slot
+-- free, by telling the player; a swing in between is withheld like the first.
+local FORK_RESEND_S = 1.5
+local forkSent, forkSentN = {}, 0
+function combat.requestFork(actor, playerId, hp)
+    if not mp.isSystem() or not (actor and playerId) then return false end
+    local okv, valid = pcall(function() return actor:isValid() end)
+    if not (okv and valid) then return false end
+    local now = core.getRealTime()
+    local k = tostring(actor.id) .. '|' .. tostring(playerId)
+    if forkSent[k] and now - forkSent[k] < FORK_RESEND_S then return false end
+    if forkSentN > 256 then forkSent, forkSentN = {}, 0 end
+    if not forkSent[k] then forkSentN = forkSentN + 1 end
+    forkSent[k] = now
+    local cellKey = deps and deps.cellKeyOfObj(actor)
+    if not cellKey or not deps.isHolderOf(cellKey) then return false end
+    mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
+        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp })
+    return true
+end
+
+-- A melee blow companion.lua withheld (mpForkHit). hp = the original's health minus the blow,
+-- never below 1: the variant starts wounded, not dead.
+function combat.onForkHit(data)
+    if not mp.isSystem() or type(data) ~= 'table' or not data.actor or not data.attacker then return end
+    local okp, pid = pcall(function() return avatarBodies[data.attacker.id] end)
+    if not (okp and type(pid) == 'number') then return end
+    local hp = nil
+    pcall(function()
+        local h = types.Actor.stats.dynamic.health(data.actor)
+        local c = h.current
+        if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
+        hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
+    end)
+    combat.requestFork(data.actor, pid, hp)
+end
+
+-- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).
+function combat.forkGate(victim, attackerId)
+    if attackerId == nil or variants.isVariant(victim) then return false end
+    local okr, rid = pcall(function() return string.lower(victim.recordId) end)
+    if not okr then return false end
+    local lic = story.byPlayer[tostring(attackerId)]
+    local okd, dead = pcall(function() return types.Actor.isDead(victim) end)
+    local okc, cf = pcall(function() return victim.contentFile end)
+    local verdict = forkrule.decide({ story = story.actors[rid] == true, licensed = lic ~= nil and lic[rid] == true,
+        content = okc and cf ~= nil, dead = okd and dead == true })
+    if verdict ~= 'fork' then return false end
+    combat.requestFork(victim, tonumber(attackerId), nil)
+    return true
 end
 
 function combat.init(d)

@@ -130,6 +130,9 @@ export interface QuestCtx {
   // OT3-267: is this ref in the player's phase of the cell (worldstate.ts phaseRefused, which
   // logs and counts a refusal)? true = refused.
   phaseRefused?(player: Player, name: string, cellKey: string, refKey: string): boolean;
+  // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
+  // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
+  variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
   // #366: anomaly sink (moderation), same contract as movement/playerstate.
   noteAnomaly?(accountKey: string, kind: string): void;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
@@ -186,7 +189,9 @@ export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
   // twenty new players all talk to Fargoth at once), each with the cell it started in.
   // `at`: the talker's last quest activity (OT3-168: a stalled talker stops parking the NPC).
-  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number }>>();
+  // OT3-269: `vphase` = the talker spoke to the variant of that phase (a fork), not the original:
+  // the hold parks the copy they see, and the original is let go when ITS last talker leaves.
+  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string }>>();
 
   constructor(private readonly ctx: QuestCtx) {}
 
@@ -1075,9 +1080,10 @@ export class Quests {
     if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); }
     let map = this.dialogueLocks.get(ref.key);
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
-    map.set(player.id, { cellKey, ref, at: Date.now() });
+    const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
+    map.set(player.id, { cellKey, ref, at: Date.now(), ...(vphase !== undefined ? { vphase } : {}) });
     // Parked while anyone talks; it turns to face the latest talker.
-    this.holdForDialogue(ref, cellKey, true, player.id);
+    this.holdForDialogue(ref, cellKey, true, player.id, vphase);
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
   }
 
@@ -1102,14 +1108,15 @@ export class Quests {
   // Wander on top of its stack, companion.lua) for as long as the lock is held.
   // `by`: who is talking, so the holder can turn the NPC to face them -- the engine's own
   // greeting turn (actors.cpp updateGreetingState) faces the PEER's dummy player, not them.
-  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number): void {
+  private holdForDialogue(ref: ObjRef, cellKey: string, hold: boolean, by?: number, vphase?: string): void {
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     // Logged both ways: "they walked away while I talked" is either a hold nobody could take
     // (no holder for that cell) or one the peer did not apply (its [mp] dialogue hold line).
-    log('info', 'quests.dialogue_hold', { ref: ref.key, cellKey, hold, holder: holder?.inWorld ? holder.name : null });
+    log('info', 'quests.dialogue_hold', { ref: ref.key, cellKey, hold, holder: holder?.inWorld ? holder.name : null, vphase: vphase ?? null });
     if (!holder?.inWorld) return;
-    holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, hold, ...(hold && by !== undefined ? { by } : {}) });
+    holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, hold, ...(hold && by !== undefined ? { by } : {}),
+      ...(vphase !== undefined ? { vphase } : {}) });
   }
 
   // Release every lock held by a player (disconnect), or only those bound to a cell they
@@ -1149,9 +1156,10 @@ export class Quests {
     const mine = talkers?.get(playerId);
     if (!talkers || !mine) return;
     talkers.delete(playerId);
-    if (talkers.size) return;
-    this.dialogueLocks.delete(refKey);
-    this.holdForDialogue(mine.ref, mine.cellKey, false);
+    if (talkers.size === 0) this.dialogueLocks.delete(refKey);
+    // Let go of the copy this talker held once nobody else talks to that same copy.
+    for (const t of talkers.values()) if (t.vphase === mine.vphase) return;
+    this.holdForDialogue(mine.ref, mine.cellKey, false, undefined, mine.vphase);
   }
 
   // recentKey(refKey, playerId) -> when that player stopped talking to it (or was forced to).

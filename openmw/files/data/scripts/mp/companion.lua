@@ -172,17 +172,33 @@ return {
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning
                     -- false stops the remaining handlers, the engine's damage among them.
+                    -- OT3-269: a licensed blow on the ORIGINAL is withheld too, and the fight
+                    -- forks into the attacker's phase (forkrule.lua, combat.lua onForkHit): the
+                    -- shared actor never takes it; the variant starts with it taken.
                     local section = require('openmw.storage').globalSection('mpStory')
-                    local actors = section:get('actors')
-                    local rid = string.lower(self.object.recordId)
-                    if actors and actors[rid] and attack.attacker then
-                        local byAvatar = section:get('byAvatar') or {}
-                        local avatars = section:get('avatars') or {}
-                        local lic = byAvatar[attack.attacker.id]
-                        -- An avatar the licence does not map yet (spawned since the last push)
-                        -- is a player all the same: refused until a licence says otherwise.
-                        if (lic and not lic[rid]) or (not lic and avatars[attack.attacker.id]) then
+                    local aid = attack.attacker and attack.attacker.id
+                    local byAvatar = aid and section:get('byAvatar') or {}
+                    local avatars = aid and section:get('avatars') or {}
+                    local lic = aid and byAvatar[aid]
+                    -- An avatar the licence does not map yet (spawned since the last push) is a
+                    -- player all the same: refused until a licence says otherwise.
+                    if aid and (lic or avatars[aid]) then
+                        local actors = section:get('actors') or {}
+                        local rid = string.lower(self.object.recordId)
+                        local okd, dead = pcall(function() return types.Actor.isDead(self) end)
+                        local verdict = require('scripts.mp.forkrule').decide({
+                            story = actors[rid] == true,
+                            licensed = lic ~= nil and lic[rid] == true,
+                            content = self.object.contentFile ~= nil,
+                            dead = okd and dead == true,
+                        })
+                        if verdict == 'spare' then
                             print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
+                            return false
+                        elseif verdict == 'fork' then
+                            print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
+                            core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
+                                damage = d.health, successful = attack.successful == true })
                             return false
                         end
                     end

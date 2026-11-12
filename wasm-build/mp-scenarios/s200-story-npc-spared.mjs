@@ -14,13 +14,15 @@
 //   2. NOBODY LOCKS HIM (OT3-155): while A holds a conversation with Fargoth, B (behind, at
 //      stage 10) is granted one too.
 //   3. B's journal is untouched by A's being done (OT3-51).
-//   4. A LICENSED KILL LANDS (OT3-164, per character). The licence comes from the game data's
-//      kill stages (scan-quests.mjs story-kills.json). Retail has no stage that needs Fargoth
-//      dead, so this scenario hands the server a one-line table (OMW_PHASE_TABLES) saying the
-//      death reaches ms_fargothring 100: B, on the quest at 10, is licensed; A, at 100, is not
-//      (step 1 still holds). B's blows are not spared and Fargoth dies. The body is one actor in
-//      the shared world, so A sees the corpse too; the server records the death as RESPAWNING
-//      (worldstate.ts storyActors, unit-tested in actor.test.ts) so other characters get him back.
+//   4. A LICENSED FIGHT FORKS INTO THE KILLER'S PHASE (OT3-269, replacing OT3-164's respawning
+//      shared death). The licence comes from the game data's kill stages (scan-quests.mjs
+//      story-kills.json). Retail has no stage that needs Fargoth dead, so this scenario hands the
+//      server a one-line table (OMW_PHASE_TABLES) saying the death reaches ms_fargothring 100: B,
+//      on the quest at 10, is licensed; A, at 100, is not (step 1 still holds). B's FIRST blow is
+//      withheld on the peer ("fargoth: blow from ... withheld, fight forks") and the server forks
+//      (phase/fork.ts): B gets a phase of their own with a variant of Fargoth (variants.lua
+//      "variant ... standing up"), and B's next blows land on it. Fargoth dies on B's screen;
+//      on A's -- standing beside B -- he never loses health, never dies, and still talks to A.
 //
 // The hit is the hitn: test hook: real melee on the peer is the avatar's own swing (Phase 4C),
 // and the hook's blow rides the relay to the same onHit handler chain the veto sits in, with the
@@ -95,16 +97,29 @@ export default async function run(ctx) {
   assert.equal(await b.eval(stageExpr(10)), true, "A's finished quest moved B's journal");
   await a.cmd('dlg:release'); await b.cmd('dlg:release');
 
-  // --- 4. B's quest calls for the kill (the table above): B's blows land and Fargoth dies.
+  // --- 4. B's quest calls for the kill (the table above): the fight forks into B's phase.
   await ctx.sleep(3_000);
+  const hpA4 = (await probeOf(a)).hp;
   const peerBefore4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).length;
-  for (let i = 0; i < HITS * 2 && !(await probeOf(a))?.dead; i++) { await b.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_000); }
-  await a.waitFor(`!!(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).dead`, STEP,
-    'Fargoth died to the licensed player (B, on the quest below the kill stage)');
+  for (let i = 0; i < HITS * 3 && !(await probeOf(b))?.dead; i++) { await b.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_500); }
+  await b.waitFor(`!!(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).dead`, STEP,
+    'Fargoth died on B\'s screen (B, on the quest below the kill stage, fought their own copy)');
   const peer4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).slice(peerBefore4);
   assert.equal(peer4.filter((l) => /story actor fargoth spared a hit/i.test(l)).length, 0, "the licensed player's hits were spared");
-  ctx.log('ok: the licensed player killed Fargoth');
+  assert.ok(peer4.some((l) => /fargoth: blow from .* withheld, fight forks/i.test(l)), "B's first blow was not withheld for the fork");
+  assert.ok(peer4.some((l) => /variant c:\d+:\d+\|f[0-9a-f]+ of fargoth standing up/i.test(l)), 'no variant of Fargoth stood up in B\'s phase');
+  ctx.log('ok: the licensed player\'s fight forked and they killed their own Fargoth');
+  // A, beside B the whole time: Fargoth never took a blow, never died, and still talks to A.
+  await ctx.sleep(3_000);
+  const a4 = await probeOf(a);
+  ctx.log(`Fargoth on A after B's fight: hp=${a4 && a4.hp} dead=${a4 && a4.dead}`);
+  assert.ok(a4 && a4.dead === false, 'Fargoth died on the bystander\'s screen: the fight was not private (OT3-269)');
+  assert.ok(a4.hp >= hpA4, `Fargoth lost health on A's screen (${hpA4} -> ${a4.hp})`);
+  await a.cmd(`dlg:${NPC}`);
+  await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'A still talks to Fargoth after B killed theirs');
+  await a.cmd('dlg:release');
+  ctx.log('ok: the bystander keeps an untouched Fargoth');
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log('PASS: the player ahead can neither kill nor monopolise the story NPC; the player whose quest needs the kill can');
+  ctx.log('PASS: the player ahead can neither kill nor monopolise the story NPC; the player whose quest needs the kill kills their own');
 }

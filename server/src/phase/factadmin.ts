@@ -82,6 +82,7 @@ export type Selector =
 const FACT_OPS: Record<Fact['t'], string[]> = {
   dead: ['kill'], disabled: ['disable', 'delete'], enabled: ['enable'], moved: ['move'],
   lock: ['lock', 'unlock'], invDelta: ['additem', 'removeitem'],
+  forked: [], // OT3-269: a fight in progress; no quest effect produces it
 };
 const ALL_OPS = [...new Set(Object.values(FACT_OPS).flat())];
 
