@@ -1201,6 +1201,31 @@ window.omw = (function(){
      'This game needs a newer Chrome or Edge (version 133 or later). Update it, then open '
      + 'this page again.', false, { actionLabel: 'Back', actionHref: '/' });
  }
+ // OT3-159 TOUCH-ONLY GATE: BEGIN
+ // KEYBOARD AND MOUSE ARE REQUIRED. The game has no on-screen controls: no movement stick, no
+ // touch look, no touch Activate (the one touch target is the downed overlay's Hold-to-revive /
+ // Give up). The front door refuses a PHONE-sized touch screen, but a tablet (and anyone who
+ // arrives by a pasted link) passed every gate above -- Chrome on Android has memory64 -- and
+ // then downloaded the whole game to a canvas nothing could steer. Judged by the pointers the
+ // device HAS, not its size or user agent: no fine pointer (mouse, trackpad) at all, and a touch
+ // one = touch only. A tablet with a mouse attached reports a fine pointer and goes through.
+ // ?touchok skips it (a tester with a keyboard and mouse the browser has not reported yet).
+ /*TOUCHONLY*/
+ function omwTouchOnly(mq, touchPoints){
+   if (typeof mq !== 'function') return false; // no media queries: never refuse on a guess
+   var fine = mq('(any-pointer: fine)'), coarse = mq('(any-pointer: coarse)');
+   return !fine && (coarse || touchPoints > 0);
+ }
+ /*END TOUCHONLY*/
+ if (!/[?&]touchok\b/.test(location.search) && omwTouchOnly(
+     typeof matchMedia === 'function' ? function(q){ try { return matchMedia(q).matches; } catch (e) { return false; } } : null,
+     navigator.maxTouchPoints || 0)){
+   fatalOverlay('This needs a keyboard and mouse',
+     'This game has no touch controls yet. Open this page on a desktop or laptop in Chrome, Edge '
+     + 'or Firefox, with a keyboard and mouse.',
+     false, { actionLabel: 'Back', actionHref: '/' });
+ }
+ // OT3-159 TOUCH-ONLY GATE: END
  // WebGL context loss: OSG/OpenMW has no GPU-resource restore path, so the correct handling
  // tier is: sync saves, tell the user, reload cleanly (state comes back from IndexedDB).
  (function(){
