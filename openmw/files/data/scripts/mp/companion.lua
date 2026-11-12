@@ -149,6 +149,17 @@ end
 
 return {
     engineHandlers = {
+        -- OT3-278: THE HOLD OUTLIVES A RELOAD. The parking Wander is in the saved AI stack, but
+        -- heldSince was not: after a reload nothing released it and the NPC stayed parked on
+        -- the peer, for everyone. Saved only while held (nothing for every other actor); on
+        -- load the HOLD_MAX_S cap starts again, so a lost release still lets go.
+        onSave = function()
+            if heldSince then return { held = true } end
+            return nil
+        end,
+        onLoad = function(data)
+            if type(data) == 'table' and data.held == true then heldSince = core.getRealTime() end
+        end,
         onUpdate = function()
             -- A CAST IS SEEN (s172). The holder's pose stream marks an attacking actor with the
             -- use bit, but a spell cast is only visible in the animation, and openmw.animation

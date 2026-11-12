@@ -10891,6 +10891,21 @@ do
   fresh()
 end
 
+-- Finding 23: companion.lua kept no hold across a reload (heldSince lost, the NPC parked).
+do
+  stubs.install({ system = true })
+  local okL, cs = pcall(dofile, './openmw/files/data/scripts/mp/companion.lua')
+  check('companion.lua loads under the stubs', okL and type(cs) == 'table', tostring(cs))
+  if okL then
+    local e = cs.engineHandlers
+    local before = e.onSave and e.onSave()
+    if e.onLoad then e.onLoad({ held = true }) end
+    local after = e.onSave and e.onSave()
+    check('a held NPC saves its hold and a reload restores it (the 300 s cap then lets go); an unheld one saves nothing',
+      before == nil and type(after) == 'table' and after.held == true)
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
