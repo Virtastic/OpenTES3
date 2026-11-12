@@ -624,44 +624,29 @@ binary = ""                       # absolute path to the headless-capable openmw
 configDir = ""                    # its own --config dir (isolated openmw.cfg + settings.cfg)
 userDataDir = ""                  # its own --user-data dir
 startCell = "Seyda Neen"
-# Hard ceiling on peers IN THIS WORLD PROCESS. In practice that is one: server.ts calls
-# ensure() with a single key ('world'), because one peer covers every occupied cell in the
-# world through its ANCHOR LIST (mwmp setSimAnchors) rather than by standing in them.
+# Hard ceiling on sim peer PROCESSES in this world. What the code runs (server.ts simPeerPass,
+# peers/regions.ts): ONE PEER PER REGION. With no [[simPeer.regions]] there is one region,
+# 'world', so one peer covers every occupied cell through its ANCHOR LIST (mwmp
+# setSimAnchors): each player anchors the 3x3 ring around them and the peer loads and ticks
+# those cells wherever its own dummy stands. Players do not add peers; occupied cells do not
+# add peers; only configured regions do (plus the warm spare below, which is a peer too and
+# counts against this cap). So the useful values are 0 or at least regions + 1.
 #
-# The older "one peer per 3x3 block, so this is the number of separated player groups" note
-# was from the pre-anchor design and is wrong twice over: movement.ts loadedCells() returns
-# ONE PEER SIMULATES ONE CELL. OpenMW clamps actor processing to 7168 units and an exterior
-# cell is 8192 wide, so an engine only ticks actors near where it STANDS -- anchoring makes it
-# load a cell, not simulate it. The server therefore runs one peer per OCCUPIED CELL, and this
-# cap is what bounds that.
+# What the anchors cost instead is the ONE peer's frame time: every occupied 3x3 grid is
+# loaded and ticked on a single mostly-single-threaded engine with a fixed 1/20 s step, so a
+# spread-out population (many grids) or a dense hub (many actors and players in one grid)
+# shows up as omwmp_peer_frame_interval_ms p99 > 50 ms and sim/real < 1, not as more peers.
+# Splitting the map into regions is the lever; measure with bots/soak.ts --attach.
 #
-# READ THIS AS THE PLAYER CEILING IT IS: the number of cells that can be simulated at once, not
-# the number of players. Players sharing a cell share its peer and cost nothing extra, so a
-# hundred people in Balmora need one peer; ten people in ten corners of Vvardenfell need ten.
-# Cells past the cap are held but NOT ticked, and the server says so once per change with
-# simpeer.cells_unsimulated -- frozen NPCs and melee that does not land, for whoever is there.
+# 0 = UNLIMITED, and that is the right default. A region without a peer is not shed load: its
+# players get frozen NPCs and melee that never lands while health checks stay green. A finite
+# cap that bites logs simpeer.at_cap as an ERROR. Run out of capacity at world CREATION
+# instead (platform_full, and the player is told).
 #
-# THIS IS NOT THE PLATFORM'S MEMORY GOVERNOR — it cannot be, because it is per world process
-# and cannot see its siblings. N worlds does NOT mean N peers: each world runs one peer per
-# OCCUPIED CELL, so N worlds means N x (however many cells their players are spread across).
-# That is why the gateway budgets on the peer count worlds actually report rather than on a
-# fixed price per world. This stays as a per-world backstop.
-# MEASURED 487 MB RSS with full retail Morrowind + Tribunal + Bloodmoon, headless on Linux,
-# anchoring one exterior cell (2026-08-24, host load 1.4). Startup to SessionHello was 11.4 s
-# with that data set, which is why [simPeer] startTimeoutMs is generous. A peer anchoring
-# several busy cells will cost more.
-# 0 = UNLIMITED, and that is the right default. A peer is not a luxury to ration: it is what
-# makes the cell a player is standing in simulate at all. Capping peers does not shed load, it
-# hands whoever is in the uncovered cell frozen NPCs and melee that never lands, while every
-# health check and log line still reads green. There is no graceful degradation available here.
-#
-# Run out of capacity at world CREATION instead -- that path refuses with platform_full and the
-# player is told. A world that exists must simulate all of itself.
-#
-# Each peer measured 487 MB RSS with full retail data and about 20% of a core while busy, so
-# size the HOST for the cells you expect to be occupied at once.
-# Setting a finite number here is a deliberate risk, and the server logs simpeer.at_cap as an
-# ERROR when it bites, because somebody is playing an unsimulated cell at that moment.
+# Each peer measured 487 MB RSS with full retail Morrowind + Tribunal + Bloodmoon, headless on
+# Linux, anchoring one exterior cell (2026-08-24), about 20% of a core while busy; startup to
+# SessionHello was 11.4 s, which is why startTimeoutMs is generous. A peer anchoring many busy
+# cells costs more. Size the host for (regions + spare) peers.
 maxPeers = 0
 # Hold an EXTERIOR cell's anchor this many seconds after the last player leaves it, so walking
 # a cell border does not flap the peer's grid. Dropping an anchor is cheap; this is pure
@@ -677,6 +662,27 @@ idleReapMs = 120000               # reap a peer whose world has had no humans th
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.
 startTimeoutMs = 300000
 restartBackoffMs = 15000          # after a crash, wait before respawning (no hot crash loop)
+# MEASUREMENT ONLY: a path the peer writes per-frame engine timings to (Script, Mechanics,
+# Physics, World ...; passed as OPENMW_OSG_STATS_FILE). Empty = off. The file is appended every
+# frame and GROWS FOR THE PEER'S WHOLE LIFETIME (20 frames/s, never rotated): set it for a
+# measurement run, read it, then clear it and restart the peer.
+# osgStatsFile = "/data/peer-osgstats.txt"
+#
+# REGIONS (OT3-77): hand-cut slices of the map, each with its own peer. Absent = one region,
+# 'world', which owns everything. An exterior cell belongs to the FIRST region whose rect holds
+# it (rects are [x0, y0, x1, y1] in cell coordinates, inclusive); cells no rect holds, and
+# interiors whose door is unknown, go to the default region; an interior follows its door.
+# With 2+ regions, warmSpare (default true) keeps one started-and-idle peer to promote into
+# the first region that needs one (skips the ~11 s cold start); it counts against maxPeers.
+# Each region multiplies [server] measuredCapacityPerRegion.
+# warmSpare = true
+#
+# [[simPeer.regions]]
+# id = "vvardenfell-west"
+# rects = [[-30, -30, 0, 30]]
+# [[simPeer.regions]]
+# id = "vvardenfell-east"
+# rects = [[1, -30, 30, 30]]
 
 # F3 — the world directory this world's players can browse from the in-game Social menu.
 # Empty means no gateway: the Worlds tab says so and everything else works normally, which

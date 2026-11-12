@@ -20,6 +20,27 @@
 //   --steps 8,16,32      override the ramp ladder.
 //   --step-minutes 3     hold time per ramp step.
 //
+// OT3-281 shapes and modes (see bots/README.md "Soak"):
+//   --mixed 0.5          ONE process, two populations: that fraction of the fleet in the
+//                        Balmora hub (the `balmora` keys), the rest on `spread20`. The step
+//                        report splits the client-side numbers by group. Excludes --onecell,
+//                        --ramp, --cellkeys and --cells.
+//   --quests             (off by default, so capacity rows stay comparable) each bot owns a
+//                        distinct stage of one of three soak quest ids, takes a DialogueLock
+//                        on an NPC in its cell, writes ONLY its own progression (JournalEntry
+//                        advancing plus one stale write, a story GlobalVarUpdate, a
+//                        MemberVarUpdate on that NPC), releases the lock, and at the end of the
+//                        run rejoins and reads back JournalSync / GlobalVarSync / its cell's
+//                        WorldCellState.memberVars. A value from another bot's character is a
+//                        cross-character LEAK and fails the run (bots/soak-plan.ts).
+//   --quest-npc 300:0    the NPC refnum (index:contentFile) the quest bots talk to. Against a
+//                        real peer use a real NPC of the cell; the default is synthetic.
+//   --join-batch 8       bots registered concurrently per batch (argon2 is the join cost);
+//                        bot numbering and placement do not depend on it. 1 = the old serial join.
+//   --layout with --cellkeys/--mixed: cluster = every bot within 1800 of its cell centre,
+//                        spread = within 3800 (still inside the cell); unset = the legacy 2500.
+//                        --layout on synthetic multi-cell keys is refused (it would do nothing).
+//
 // Exits nonzero if any assertion fails: unexpected disconnects, RSS growth past the
 // threshold (leak), latency regression, lost broadcasts, or actor-state divergence.
 
@@ -31,6 +52,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
+import { detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, questPlan, SOAK_MEMBER_VAR, type QuestPlan } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
 
@@ -82,6 +104,7 @@ const LAYOUT = (() => {
   if (v !== 'cluster' && v !== 'spread') throw new Error(`--layout must be cluster|spread, got ${String(v)}`);
   return v;
 })();
+const LAYOUT_EXPLICIT = process.argv.includes('--layout');
 const CLUSTER_RADIUS = 1800; // max pairwise 3600 < lodNearRadius 4096
 const SPREAD_PITCH = 6000; // neighbours mid-tier, diagonals far-tier, corners culled
 
@@ -188,15 +211,65 @@ const JSON_OUT = strArg('json');
 const CONTENT_MANIFEST = strArg('content')
   ? strArg('content').split(',').map((name, idx) => ({ name: name.trim(), size: 0, idx }))
   : undefined;
+// --mixed <hubFraction>: hub on the balmora keys, the rest on spread20, in one process.
+const MIXED = process.argv.includes('--mixed') ? parseFraction(process.argv[process.argv.indexOf('--mixed') + 1]) : 0;
+if (MIXED && (ONECELL || CELL_KEYS.length || process.argv.includes('--cells'))) {
+  throw new Error('--mixed picks its own cells (balmora hub + spread20); it cannot be combined with --onecell, --ramp, --cellkeys or --cells');
+}
+// --layout used to be silently ignored outside --onecell. It now shapes the in-cell offset
+// on real cell keys, and is refused where nothing would honour it.
+if (LAYOUT_EXPLICIT && !ONECELL && !CELL_KEYS.length && !MIXED) {
+  throw new Error('--layout needs --onecell, --cellkeys or --mixed: on the synthetic multi-cell keys every bot stands at its cell origin and a layout would do nothing');
+}
+const QUESTS = flag('quests');
+const QUEST_NPC = (() => {
+  const v = strArg('quest-npc') || '300:0';
+  const m = /^(\d+):(\d+)$/.exec(v);
+  if (!m) throw new Error(`--quest-npc needs index:contentFile, got ${v}`);
+  return { index: Number(m[1]), contentFile: Number(m[2]) };
+})();
+const QUEST_NPC_REF = { __refnum: QUEST_NPC };
+const QUEST_NPC_KEY = `c:${QUEST_NPC.index}:${QUEST_NPC.contentFile}`;
+const JOIN_BATCH = Math.max(1, Math.floor(arg('join-batch', 8)));
 const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
-const cellKeyOf = (cell: number): string => (CELL_KEYS.length ? CELL_KEYS[cell % CELL_KEYS.length]! : `${cell},0`);
+// Where bot i starts, and the cell keys its hops cycle through. `keys` null = the synthetic
+// "k,0" keys (no world grid to anchor to).
+interface BotHome { group: string; keys: string[] | null; cell: number }
+function botHome(i: number): BotHome {
+  if (ONECELL) return { group: 'all', keys: [ONE_CELL_KEY], cell: 0 };
+  if (MIXED) {
+    const s = mixedShape(i, MIXED, CELL_PRESETS['balmora']!, CELL_PRESETS['spread20']!);
+    const keys = CELL_PRESETS[s.group === 'hub' ? 'balmora' : 'spread20']!;
+    return { group: s.group, keys, cell: keys.indexOf(s.cellKey) };
+  }
+  if (CELL_KEYS.length) return { group: 'all', keys: CELL_KEYS, cell: i % CELL_KEYS.length };
+  return { group: 'all', keys: null, cell: i % CELLS };
+}
+const keyAt = (keys: string[] | null, cell: number): string => (keys ? keys[cell % keys.length]! : `${cell},0`);
+const cellCount = (keys: string[] | null): number => (keys ? keys.length : CELLS);
 // A bot in a real cell stands inside it: centre plus a small deterministic offset (well inside
 // the 8192-unit cell), so the cell it claims is the cell it is in.
-function spreadPos(cell: number, i: number): { x: number; y: number } {
-  const [cx, cy] = cellKeyOf(cell).split(',').map(Number) as [number, number];
+const IN_CELL_RADIUS = !LAYOUT_EXPLICIT ? 2500 : LAYOUT === 'cluster' ? CLUSTER_RADIUS : 3800;
+function spreadPos(cellKey: string, i: number): { x: number; y: number } {
+  const [cx, cy] = cellKey.split(',').map(Number) as [number, number];
   const th = i * 2.399963229728653;
-  const r = 2500 * Math.sqrt((i % 16) / 16);
+  const r = IN_CELL_RADIUS * Math.sqrt((i % 16) / 16);
   return { x: (cx + 0.5) * CELL_SIZE + r * Math.cos(th), y: (cy + 0.5) * CELL_SIZE + r * Math.sin(th) };
+}
+function homePos(h: BotHome, i: number): { x: number; y: number } {
+  if (ONECELL) {
+    const l = layoutPos(i, MAX_BOTS);
+    return { x: CELL_ORIGIN.x + l.x, y: CELL_ORIGIN.y + l.y };
+  }
+  return h.keys ? spreadPos(keyAt(h.keys, h.cell), i) : { x: h.cell * CELL_SIZE, y: 0 };
+}
+// A position inside `cellKey`: its centre plus the bot's offset for an exterior key, the
+// soak's own origin otherwise (interior keys and the synthetic "k,0" ones).
+function spreadPosOrOrigin(cellKey: string, i: number): { x: number; y: number } {
+  if (cellKey === ONE_CELL_KEY) return CELL_ORIGIN;
+  const synth = /^(\d+),0$/.exec(cellKey);
+  if (synth && !CELL_KEYS.length && !MIXED) return { x: Number(synth[1]) * CELL_SIZE, y: 0 };
+  return /^-?\d+,-?\d+$/.test(cellKey) ? spreadPos(cellKey, i) : { x: 0, y: 0 };
 }
 const MOVE_HZ = 15; // matches the real client's sampler
 const SAMPLE_MS = 10_000; // metrics cadence
@@ -249,6 +322,8 @@ interface StepRow {
   peerCpuPct: number;
   nodeRssMb: number;
   nodeCpuPct: number;
+  // --mixed: the client-side numbers per group (hub / spread). Absent otherwise.
+  groups?: Record<string, { n: number; rxKbMean: number; rxKbMax: number; playerEntryHz: number; visPeersMean: number }>;
 }
 
 // Synthetic actor load for the correctness invariant. 16 actors at the client's own move
@@ -384,8 +459,17 @@ interface Bot {
   name: string;
   client: TestClient;
   playerId: number;
+  index: number;
+  group: string;
+  keys: string[] | null;
   cell: number;
   cellKey: string;
+  // --quests: this bot's plan, the cell its NPC local was written in, and whether the whole
+  // lock -> writes -> release cycle completed at least once.
+  quest?: QuestPlan;
+  questCell?: string;
+  questDone: boolean;
+  questBusy: boolean;
   x: number;
   y: number;
   chatsSeen: number;
@@ -513,7 +597,7 @@ async function main(): Promise<void> {
     await waitHealth(port, 15_000);
     console.log(
       `[soak] server pid=${serverPid ?? 'attached'} port=${port} steps=${STEPS.join('->')} stepMinutes=${STEP_MINUTES} ` +
-      `cells=${ONECELL ? `1 (${ONE_CELL_KEY})` : CELLS}${RAMP ? ' [ramp]' : ''}`,
+      `cells=${ONECELL ? `1 (${ONE_CELL_KEY})` : MIXED ? `mixed (hub ${MIXED} on balmora, rest on spread20)` : CELLS}${RAMP ? ' [ramp]' : ''}${QUESTS ? ' [quests]' : ''} joinBatch=${JOIN_BATCH}`,
     );
     // --server-password <pw>: stand up a FAKE system peer holding the soak cell, so the
     // bots' object/container traffic also crosses the peer relay (backlog 87). Only with a
@@ -546,6 +630,7 @@ async function main(): Promise<void> {
 
     // --- fleet ---------------------------------------------------------------------------
     const joinBot = async (i: number): Promise<number> => {
+      if (bots[i]) throw new Error(`bot ${i} joined twice`);
       const name = `${NAME_PREFIX}${i}`;
       const t = Date.now();
       const client = await TestClient.connect(port);
@@ -558,24 +643,24 @@ async function main(): Promise<void> {
       client.simulatesActors = !ATTACH;
       const { playerId } = await client.joinAsNew(name, undefined, CONTENT_MANIFEST);
       const welcomeMs = Date.now() - t;
-      const cell = ONECELL ? 0 : i % CELLS;
-      const cellKey = ONECELL ? ONE_CELL_KEY : cellKeyOf(cell);
       // Laid out against the FINAL fleet size so positions never shift as the ramp grows —
       // a moving layout would change every pairwise distance mid-run and make the LOD tier
       // mix incomparable between steps.
-      const layout = layoutPos(i, MAX_BOTS);
-      const base = ONECELL
-        ? { x: CELL_ORIGIN.x + layout.x, y: CELL_ORIGIN.y + layout.y }
-        : CELL_KEYS.length ? spreadPos(cell, i) : { x: cell * CELL_SIZE, y: 0 };
+      const home = botHome(i);
+      const cell = home.cell;
+      const cellKey = keyAt(home.keys, cell);
+      const base = homePos(home, i);
       client.sendCellChange(cellKey, base.x, base.y, 0);
       const bot: Bot = {
-        name, client, playerId, cell, cellKey, x: base.x, y: base.y, baseX: base.x, baseY: base.y,
+        name, client, playerId, index: i, group: home.group, keys: home.keys, cell, cellKey,
+        quest: QUESTS ? questPlan(i) : undefined, questDone: false, questBusy: false,
+        x: base.x, y: base.y, baseX: base.x, baseY: base.y,
         chatsSeen: 0, disconnected: false,
         rxBytes: 0, rxFrames: 0, rxPlayerBatches: 0, rxPlayerEntries: 0, rxActorBatches: 0,
         sendersSeen: new Set(), actors: new Map(), seqsSeen: new Set(), badEpoch: 0,
       };
       instrument(bot);
-      bots.push(bot);
+      bots[i] = bot; // by index, not push: joins run in parallel batches
       client.closed.then(() => { bot.disconnected = true; });
       return welcomeMs;
     };
@@ -592,8 +677,9 @@ async function main(): Promise<void> {
       // Anchored like the fleet: a probe posed at the world origin inside a retail cell is
       // culled by distance, so it would wait out the full timeout for a first batch that
       // was never going to arrive and report the join as slow rather than as mislocated.
-      const probeAt = ONECELL ? CELL_ORIGIN : CELL_KEYS.length ? spreadPos(0, 0) : { x: 0, y: 0 };
-      client.sendCellChange(ONECELL ? ONE_CELL_KEY : cellKeyOf(0), probeAt.x, probeAt.y, 0);
+      const h0 = botHome(0);
+      const probeAt = ONECELL ? CELL_ORIGIN : h0.keys ? spreadPos(keyAt(h0.keys, h0.cell), 0) : { x: 0, y: 0 };
+      client.sendCellChange(keyAt(h0.keys, h0.cell), probeAt.x, probeAt.y, 0);
       let firstBatchMs = NaN;
       try {
         await client.waitBatch(() => true, 15_000);
@@ -603,6 +689,34 @@ async function main(): Promise<void> {
       }
       client.ws.close();
       return { welcomeMs, firstBatchMs };
+    };
+
+    // --- quest turn (--quests) ------------------------------------------------------------
+    // Talk to the cell's NPC the way a client does: lock, write only this character's own
+    // progression while holding it, release. A refused lock (another bot is talking to the
+    // same NPC) is the normal contended case: the bot tries again on its next turn.
+    let questCursor = 0;
+    const questStats = { granted: 0, refused: 0, timeouts: 0, cycles: 0 };
+    const questTurn = async (b: Bot): Promise<void> => {
+      const q = b.quest!;
+      const cellKey = b.cellKey;
+      b.client.sendEvent('DialogueLock', { ref: QUEST_NPC_REF, cellKey, want: true });
+      const res = await b.client.waitEvent('DialogueLockResult', (v) => (v as { granted?: boolean }).granted !== undefined, 5_000)
+        .catch(() => undefined);
+      if (!res) { questStats.timeouts++; return; }
+      if ((res.value as { granted: boolean }).granted !== true) { questStats.refused++; return; }
+      questStats.granted++;
+      for (const s of q.stages) b.client.sendEvent('JournalEntry', { questId: q.questId, index: s });
+      // Stale: the character's own log is monotonic, so this must change nothing.
+      b.client.sendEvent('JournalEntry', { questId: q.questId, index: q.stages[0]! });
+      b.client.sendEvent('GlobalVarUpdate', { name: q.globalName, value: q.globalValue });
+      b.client.sendEvent('MemberVarUpdate', { ref: QUEST_NPC_REF, name: SOAK_MEMBER_VAR, value: q.memberValue, cellKey });
+      b.client.sendEvent('DialogueLock', { ref: QUEST_NPC_REF, cellKey, want: false });
+      await b.client.waitEvent('DialogueLockResult', (v) => (v as { granted?: boolean }).granted === false, 5_000).catch(() => undefined);
+      // One quest cell per bot: the read-back re-enters the cell it last wrote in.
+      b.questCell = cellKey;
+      b.questDone = true;
+      questStats.cycles++;
     };
 
     // --- traffic driver ------------------------------------------------------------------
@@ -651,9 +765,9 @@ async function main(): Promise<void> {
           // Authority thrash: a bot ping-pongs between cells, forcing claim/handoff churn.
           const b = bots[(tick / (MOVE_HZ * 11)) % bots.length];
           if (b && !b.disconnected) {
-            b.cell = (b.cell + 1) % CELLS;
-            b.cellKey = cellKeyOf(b.cell);
-            if (CELL_KEYS.length) { const p = spreadPos(b.cell, b.playerId); b.x = p.x; b.y = p.y; } else b.x = b.cell * 8192;
+            b.cell = (b.cell + 1) % cellCount(b.keys);
+            b.cellKey = keyAt(b.keys, b.cell);
+            if (b.keys) { const p = spreadPos(b.cellKey, b.playerId); b.x = p.x; b.y = p.y; } else b.x = b.cell * 8192;
             b.client.sendCellChange(b.cellKey, b.x, b.y, 512);
           }
         }
@@ -724,6 +838,16 @@ async function main(): Promise<void> {
           if (b && !b.disconnected) b.client.sendEvent('WorldTimeRequest', { advanceHours: 1, reason: 'rest' });
         }
 
+        // --quests: one bot every 3 ticks (5/s) runs its own conversation. Not awaited: the
+        // lock round trip must not stall the 15 Hz movement of everyone else.
+        if (QUESTS && tick % 3 === 0 && bots.length) {
+          const b = bots[questCursor++ % bots.length];
+          if (b && !b.disconnected && !b.questBusy) {
+            b.questBusy = true;
+            void questTurn(b).finally(() => { b.questBusy = false; });
+          }
+        }
+
         // --- metrics -------------------------------------------------------------------
         if (now - lastSample >= SAMPLE_MS) {
           lastSample = now;
@@ -757,7 +881,8 @@ async function main(): Promise<void> {
     // --- ramp ----------------------------------------------------------------------------
     for (const target of STEPS) {
       const growJoins: number[] = [];
-      while (bots.length < target) growJoins.push(await joinBot(bots.length));
+      // Batched (--join-batch): bot i is still bot i, wherever its join lands in time.
+      growJoins.push(...await inBatches(target, JOIN_BATCH, joinBot, bots.length));
       if (Number.isNaN(rssStart)) rssStart = rssMb(serverPid);
 
       // Authority: bots[0] entered the cell first, so it holds it. READ the epoch off the
@@ -857,6 +982,20 @@ async function main(): Promise<void> {
       // Visible peers per client: the direct read-out of culling. In cluster layout this
       // must stay at N-1 (the radius never bites); in spread it should fall well below.
       const visiblePeers = bots.map((b) => b.sendersSeen.size);
+      const groups: StepRow['groups'] = MIXED ? {} : undefined;
+      if (groups) {
+        for (const g of [...new Set(bots.map((b) => b.group))].sort()) {
+          const idx = bots.map((b, i) => (b.group === g ? i : -1)).filter((i) => i >= 0);
+          const m = (xs: number[]) => (xs.length ? xs.reduce((a, c) => a + c, 0) / xs.length : NaN);
+          groups[g] = {
+            n: idx.length,
+            rxKbMean: m(idx.map((i) => perBotBps[i]!)) / 1024,
+            rxKbMax: Math.max(...idx.map((i) => perBotBps[i]!)) / 1024,
+            playerEntryHz: m(idx.map((i) => playerEntryHz[i]!)),
+            visPeersMean: m(idx.map((i) => visiblePeers[i]!)),
+          };
+        }
+      }
       const leaveViews = bots.reduce((acc, b, i) => acc + (b.client.inbox.events.filter((e) => e.name === 'PlayerLeaveView').length - leaveView0[i]!), 0);
 
       // --- quiesce, then CORRECTNESS ---
@@ -966,7 +1105,16 @@ async function main(): Promise<void> {
         peerCpuPct: c1 && c0 ? ((c1.peerCpuSec - c0.peerCpuSec) / dt) * 100 : NaN,
         nodeRssMb: c1 ? c1.nodeRssMb : NaN,
         nodeCpuPct: c1 && c0 ? ((c1.nodeCpuSec - c0.nodeCpuSec) / dt) * 100 : NaN,
+        ...(groups ? { groups } : {}),
       };
+      for (const [g, v] of Object.entries(groups ?? {})) {
+        console.log(`[group] N=${row.n} ${g}: bots=${v.n} rx/client=${v.rxKbMean.toFixed(1)}KB/s (max ${v.rxKbMax.toFixed(1)}) `
+          + `poses=${v.playerEntryHz.toFixed(1)}/s vis=${v.visPeersMean.toFixed(1)}`);
+      }
+      if (QUESTS) {
+        console.log(`[quests] N=${row.n} locks granted=${questStats.granted} refused=${questStats.refused} timeouts=${questStats.timeouts} `
+          + `cycles=${questStats.cycles} bots done=${bots.filter((b) => b.questDone).length}/${bots.length}`);
+      }
       if (m1 || c1) {
         console.log(
           `[peer] N=${row.n} frameP99=${row.peerFrameP99.toFixed(1)}ms simReal=${row.peerSimReal.toFixed(3)} held=${row.peerHeldCells} ` +
@@ -977,7 +1125,7 @@ async function main(): Promise<void> {
       }
       if (JSON_OUT) {
         const { appendFileSync } = await import('node:fs');
-        appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), cellKeys: CELL_KEYS.length, onecell: ONECELL, ...row }) + '\n');
+        appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), cellKeys: CELL_KEYS.length, onecell: ONECELL, mixed: MIXED || undefined, quests: QUESTS || undefined, ...row }) + '\n');
       }
       rows.push(row);
       console.log(
@@ -1113,6 +1261,63 @@ async function main(): Promise<void> {
       const leakedHits = bots.filter((b) => b.client.inbox.events.some((e) => e.name === 'CombatHit'));
       if (leakedHits.length) failures.push(`pvp is off but ${leakedHits.length} bot(s) received a CombatHit`);
       console.log(`[soak] records: ${new Set(ids).size} unique ids; pvp-off leak check clean`);
+    }
+
+    // --- QUEST ISOLATION (--quests) -----------------------------------------------------
+    // Read back, through the protocol, what the server holds for each bot's OWN character:
+    // a fresh login gets JournalSync + GlobalVarSync, and re-entering the quest cell gets
+    // WorldCellState.memberVars with this character's NPC locals merged in. Done once at the
+    // end of the run (a mid-run relogin would supersede the live session and read as a drop).
+    if (QUESTS) {
+      const plans = bots.map((b) => b.quest!);
+      let leakCount = 0;
+      let mismatchCount = 0;
+      // Live relays first: soak quest state that reached a bot from another character.
+      for (const b of bots) {
+        for (const e of b.client.inbox.events) {
+          const l = liveLeak(e.name, (e.value ?? {}) as Record<string, unknown>, b.quest!);
+          if (l) { leakCount++; failures.push(`QUEST LEAK ${b.name}: ${l}`); }
+        }
+      }
+      const done = bots.filter((b) => b.questDone && !b.disconnected);
+      for (const b of done) { b.client.ws.close(); }
+      await Promise.all(done.map((b) => b.client.closed.catch(() => {})));
+      await sleep(500);
+      const readers: TestClient[] = [];
+      await inBatches(done.length, JOIN_BATCH, async (k) => {
+        const b = done[k]!;
+        try {
+          const c = await TestClient.connect(port);
+          readers.push(c);
+          c.simulatesActors = false;
+          c.hello(CONTENT_MANIFEST);
+          await c.waitJson('SessionHelloOk');
+          c.login(b.name, 'hunter22');
+          await c.waitJson('SessionWelcome', 15_000);
+          c.sendJson({ t: 'SessionReady' });
+          const js = await c.waitEvent('JournalSync', () => true, 10_000);
+          const gs = await c.waitEvent('GlobalVarSync', () => true, 3_000).catch(() => undefined);
+          const cellKey = b.questCell!;
+          const at = spreadPosOrOrigin(cellKey, b.index);
+          c.sendCellChange(cellKey, at.x, at.y, 0);
+          const ws = await c.waitEvent('WorldCellState', (v) => (v as { cellKey?: string }).cellKey === cellKey, 10_000);
+          const mv = ((ws.value as { memberVars?: Record<string, Record<string, number>> }).memberVars ?? {})[QUEST_NPC_KEY];
+          const rep = detectLeaks(b.index, plans, {
+            journal: (js.value as { quests?: Record<string, number> }).quests ?? {},
+            globals: ((gs?.value as { globals?: Record<string, number> } | undefined)?.globals) ?? {},
+            member: mv?.[SOAK_MEMBER_VAR],
+          });
+          for (const l of rep.leaks) { leakCount++; failures.push(`QUEST LEAK ${b.name} (${b.quest!.questId} stage ${b.quest!.target}): ${l}`); }
+          for (const m of rep.mismatches) { mismatchCount++; failures.push(`quest read-back ${b.name}: ${m}`); }
+        } catch (e) {
+          mismatchCount++;
+          failures.push(`quest read-back ${b.name} failed: ${String(e)}`);
+        }
+      });
+      for (const c of readers) { try { c.ws.close(); } catch {} }
+      console.log(`[quests] isolation: ${done.length}/${bots.length} bots completed a conversation and were read back; `
+        + `leaks=${leakCount} mismatches=${mismatchCount} (locks granted=${questStats.granted} refused=${questStats.refused})`);
+      if (done.length === 0) failures.push('--quests: no bot completed a lock -> write -> release cycle, so nothing was checked');
     }
   } finally {
     for (const b of bots) { try { b.client.ws.close(); } catch {} }

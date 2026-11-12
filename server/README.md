@@ -303,6 +303,8 @@ with 50 in Balmora. `maxPlayers` stays 256 until that run publishes the peer's n
 
 Run a real world (tier2 image: node server + sim peer) and attach the bots to it. The bots
 read the peer series from /metrics and the peer's RSS/CPU from the container:
+(copy-pasteable commands for every shape, including `--mixed` and `--quests`, are in
+[bots/README.md](bots/README.md#soak-soakts-load-and-quest-isolation))
 
 ```sh
 # config.toml in <datadir>: [server] password, maxPlayers = 256; [limits] maxConnsPerIp = 1000,

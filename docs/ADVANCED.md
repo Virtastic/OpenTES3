@@ -139,7 +139,7 @@ OOM kill.
 
 **Every occupied world costs a sim peer** - worlds multiply the cost. Measured (Linux
 x86-64, full retail data, one player): peer 487 MB + world 136 MB ≈ **640 MB per occupied
-world**. Re-measure on your hardware with `server/scripts/measure-capacity.ts`.
+world**. Re-measure on your hardware with `server/bots/soak.ts --attach` (see server/bots/README.md).
 
 One world runs; there is no per-world memory governor. Size the host for the peers the
 occupied cells need. A leftover `[worlds]` table in an old config.toml is ignored with a
