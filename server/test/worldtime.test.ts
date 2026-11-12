@@ -528,6 +528,9 @@ test('absurd record bodies are refused, sane ones minted', async (t) => {
   a.sendEvent('RecordCreate', { tempId: 13, kind: 'weapon', data: { name: 'fine blade', chopMinDamage: 10, chopMaxDamage: 60 } });
   a.sendEvent('RecordCreate', { tempId: 14, kind: 'spell', data: { name: 'big heal',
     effects: [{ id: 'restorehealth', magnitudeMin: 100, magnitudeMax: 100, duration: 60 }] } });
+  // integration: a mint waits for the record store's write (fsynced since the durability work), so
+  // the chat fence can overtake it; the acks themselves are awaited (left in the inbox).
+  await settles(() => a.inbox.events.filter((e) => e.name === 'RecordCreateAck').length, 2, 'both acks');
   await fence(a, b);
   const acks = a.inbox.events.filter((e) => e.name === 'RecordCreateAck').map((e) => (e.value as { tempId: number }).tempId);
   assert.deepEqual(acks, [13, 14], 'only the two within-cap records are acked');

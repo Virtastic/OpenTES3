@@ -82,8 +82,12 @@ test('social and party messages, over the wire', async (t) => {
   await sleep(150);
   assert.equal(b.c.inbox.events.filter((e) => e.name === 'PartyFollowPrompt').length, 0);
   b.c.sendEvent('PartyTravel', { state: '0,0', value: 10 });
-  const prompt = (await a.c.waitEvent('PartyFollowPrompt')).value as { leaderAcct: string; fare: number };
-  assert.deepEqual([prompt.leaderAcct, prompt.fare], [b.acct, 10]);
+  const prompt = (await a.c.waitEvent('PartyFollowPrompt')).value as { leaderAcct: string; leaderName: string; fare: number };
+  // integration (social): another player's account key never rides the wire; the prompt names the
+  // leader by the opaque per-process id (social.ts wireId), which inbound `acct` fields accept.
+  assert.deepEqual([prompt.leaderName, prompt.fare], ['Brem', 10]);
+  assert.match(prompt.leaderAcct, /^p[0-9a-f]{20}$/);
+  assert.notEqual(prompt.leaderAcct, b.acct);
 
   // PartyFollow: a follow nobody offered is refused; the offered one is answered with the destination.
   s.c.sendEvent('PartyFollow', { acct: b.acct });
