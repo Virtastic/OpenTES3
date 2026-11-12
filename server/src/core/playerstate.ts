@@ -97,6 +97,9 @@ export interface StateCtx {
   isKnownItem?(id: string): boolean;
   // OT3-9: the content's spell records (ContentTable.isKnownSpell). Absent = every id passes.
   isKnownSpell?(id: string): boolean;
+  /** OT3-278 (wire F5): race / class ids the content defines; undefined answer = no table. */
+  knownRace?(id: string): boolean | undefined;
+  knownClass?(id: string): boolean | undefined;
   // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
   spellType?(id: string): number | undefined;
   // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
@@ -159,6 +162,53 @@ function classSpecOf(v: LValue | undefined): PlayerAppearanceDoc['classSpec'] | 
   return { name, description: typeof desc === 'string' ? desc.slice(0, 1024) : '', specialization: spec, attributes, majorSkills, minorSkills };
 }
 
+// OT3-278 (wire F5): WHO YOU ARE IS DECIDED ONCE. While the character is in creation the look is
+// the player's to choose (from the content's races and classes). After ChargenComplete, race,
+// sex, birthsign, class (and a custom class's spec), head and hair are the stored ones: vanilla
+// has no path that changes them later (the vampire face is the engine's own swap, not a new head
+// id), so a different value is a modified client and is replaced by the stored one (counted). The
+// two states the game does change later ride their own causes: `vampireSpell` must be a spell
+// in the character's stored spellbook (the disease's progression adds it there), and a change of
+// `isWerewolf` (Bloodmoon's nightly transformation is a client script with no server-side
+// trace) is counted and logged, not refused.
+const FROZEN_KEYS = ['race', 'isMale', 'birthsign', 'class', 'classSpec', 'head', 'hair'] as const;
+function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc): boolean {
+  const doc = ctx.store.getCached(player.charId);
+  const stored = doc?.appearance;
+  if (player.inChargen === true || !stored) {
+    if (ctx.knownRace?.(a.race) === false || (ctx.knownClass?.(a.class) === false && !a.classSpec)) {
+      metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
+      log('warn', 'state.appearance_unknown_content', { from: player.name, race: a.race, class: a.class });
+      return false;
+    }
+  } else {
+    const changed: string[] = [];
+    for (const k of FROZEN_KEYS) {
+      if (JSON.stringify(a[k] ?? null) !== JSON.stringify(stored[k] ?? null)) {
+        changed.push(k);
+        if (stored[k] === undefined) delete (a as unknown as Record<string, unknown>)[k];
+        else (a as unknown as Record<string, unknown>)[k] = stored[k];
+      }
+    }
+    if (changed.length > 0) {
+      metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
+      log('warn', 'state.appearance_frozen', { from: player.name, fields: changed.join(','), note: 'race/sex/birthsign/class/head/hair are fixed after character creation' });
+    }
+    if ((a.isWerewolf === true) !== (stored.isWerewolf === true)) {
+      metrics.wireChecks.inc({ check: 'appearance', result: 'observed' });
+      log('info', 'state.werewolf_form', { from: player.name, isWerewolf: a.isWerewolf === true });
+    }
+  }
+  if (a.vampireSpell !== undefined && !(doc?.spells ?? []).includes(a.vampireSpell)) {
+    // Kept on the player: the spellbook that holds it may land a moment later (handleSpellbook).
+    player.vampireClaim = a.vampireSpell;
+    delete a.vampireSpell;
+    metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
+    log('info', 'state.vampire_spell_not_known', { from: player.name });
+  } else player.vampireClaim = undefined;
+  return true;
+}
+
 function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean {
   const appearance: PlayerAppearanceDoc = {
     race: recordId(body.get('race')) ?? '',
@@ -186,6 +236,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     log('warn', 'state.appearance_incomplete', { from: player.name, missing: missing.join(',') });
     return false;
   }
+  if (!player.system && !player.bot && !freezeAppearance(ctx, player, appearance)) return false;
   // OT3-32: chargen cannot be stalled from here, so a refused name is swapped for the session
   // name (a placeholder or the vetted handle) and the player is told why. Bots and the peer skip it.
   const refused = player.system || player.bot ? null : ctx.characterNameRefusal?.(player, appearance.name) ?? null;
@@ -968,6 +1019,14 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     for (const id of Object.keys(src)) if (!kept.has(id)) delete src[id];
     doc.spellSrc = { ...src };
   });
+  // OT3-278 (wire F5): the vampire spell an appearance named before the book held it.
+  const vamp = player.vampireClaim;
+  if (vamp && (ctx.store.getCached(player.charId)?.spells ?? []).includes(vamp)) {
+    player.vampireClaim = undefined;
+    let app: PlayerAppearanceDoc | undefined;
+    ctx.store.update(player.charId, (doc) => { if (doc.appearance) { doc.appearance.vampireSpell = vamp; app = doc.appearance; } });
+    if (app) relayToViewers(ctx.roster, player, 'PlayerAppearance', { id: player.id, ...app });
+  }
   if (keep.length > 0) player.peer.sendEvent('SelfSpells', { add: keep, quiet: true });
   if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;

@@ -987,6 +987,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
     isKnownItem: (id) => knownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused
+    knownRace: (id) => contentTable.knownRace(id), // OT3-278 (wire F5)
+    knownClass: (id) => contentTable.knownClass(id),
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     respawnOwed: (p) => downed?.respawnOwed(p) === true, // OT3-322 (M2): no heal off 0 before an owed respawn

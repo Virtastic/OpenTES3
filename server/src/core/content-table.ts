@@ -494,6 +494,10 @@ export class ContentTable {
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.
+  /** OT3-278 (wire F5): undefined = no table (unchecked). */
+  knownRace(id: string): boolean | undefined { return this.doc.races ? this.doc.races[id.toLowerCase()] !== undefined : undefined; }
+  knownClass(id: string): boolean | undefined { return this.doc.classes ? this.doc.classes[id.toLowerCase()] !== undefined : undefined; }
+
   isKnownSpell(id: string): boolean {
     if (!this.doc.spells || id.startsWith('$') || id.startsWith('Generated:')) return true;
     return id.toLowerCase() in this.doc.spells;

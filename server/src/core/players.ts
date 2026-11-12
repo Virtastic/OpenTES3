@@ -198,6 +198,8 @@ export interface Player {
   recentlyUsed?: Map<string, number>; // record id -> when it left the inventory (#359)
   /** OT3-278 (wire F4): the last equipment this client reported, and a pending re-check of the
    *  slots whose items the server did not yet see it hold. */
+  /** OT3-278 (wire F5): a vampireSpell an appearance named before the spellbook held it. */
+  vampireClaim?: string;
   equipClaim?: { slots: Record<number, string>; stripped: number; timer?: NodeJS.Timeout; logged?: boolean };
   // #361: the last moments this player did something that legitimately teleports them --
   // a spell cast (Recall/Intervention), an animated door, a conversation (guild guide, a

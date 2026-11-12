@@ -1,0 +1,35 @@
+// OT3-278 (wire F5): after creation, race / sex / birthsign / class / head / hair are the stored
+// ones; a vampire spell must be in the character's own spellbook.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const LOOK = { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_01', isMale: true, class: 'warrior', name: 'Vel', birthsign: 'the warrior' };
+
+test('a look changed after creation is put back; a vampire spell needs the spellbook', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  const { playerId } = await a.joinAsNew('Vel');
+  await sleep(100);
+  const me = server.roster.get(playerId)!;
+  assert.notEqual(me.inChargen, true, 'a joined test character is past creation');
+  a.sendEvent('PlayerAppearance', LOOK); // the first look a character has is stored as sent
+  await sleep(100);
+  const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
+  a.sendEvent('PlayerAppearance', { ...LOOK, race: 'breton', birthsign: 'the lady', class: 'battlemage', isWerewolf: true, vampireSpell: 'vampire aundae specials' });
+  await sleep(100);
+  const got = looks().at(-1)!;
+  assert.equal(got['race'], 'dark elf');
+  assert.equal(got['birthsign'], 'the warrior');
+  assert.equal(got['class'], 'warrior');
+  assert.equal(got['isWerewolf'], true, 'werewolf form is the game\'s nightly change: observed, not refused');
+  assert.equal(got['vampireSpell'], undefined, 'a vampire spell the book does not hold');
+  // The disease's progression puts the spell in the book: then the face follows.
+  a.sendEvent('PlayerSpellbook', { add: ['vampire aundae specials'], remove: [] });
+  await sleep(150);
+  assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');
+});
