@@ -2,9 +2,9 @@
 
 #include <cstdlib>
 
-#ifdef __EMSCRIPTEN__
+// Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
+// uses below stay inside their __EMSCRIPTEN__ blocks.
 #include "../mwmp/puppets.hpp"
-#endif
 
 #include <algorithm>
 #include <array>
