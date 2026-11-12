@@ -103,6 +103,14 @@ function guard.live(obj, field)
     return ok and v == true
 end
 
+-- An object's recordId for a LOG LINE: a handle that is valid but not loaded here throws on every
+-- accessor but id/isValid, and a log line must never be what throws. '?' when it cannot be read.
+function guard.rid(obj)
+    if obj == nil then return 'nil' end
+    local ok, r = pcall(function() return obj.recordId end)
+    return ok and tostring(r) or '?'
+end
+
 -- string.format('%d', x) throws under Lua 5.4 (the browser) for a non-integer, an Inf or a NaN,
 -- and LuaJIT (the peer) prints it truncated toward zero: that text on both, or '?'.
 function guard.int(x)

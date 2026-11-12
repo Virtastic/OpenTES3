@@ -10988,6 +10988,18 @@ do
     not id:find("string.format('%d+%s', claim.hp.c", 1, true) and id:find("guard.int(claim.hp.c) .. '+'", 1, true) ~= nil)
 end
 
+-- Finding 30: log lines read obj.recordId on a ref that may be valid but not loaded here.
+do
+  local g = freshGuard()
+  check('guard.rid reads a recordId for a log line and never throws',
+    g.rid(sandbox.staleObject('x')) == '?' and g.rid({ recordId = 'r' }) == 'r' and g.rid(nil) == 'nil')
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('objects.lua log lines and dropOut read recordIds through guard.rid; the 0.5 s mirrors skip an unreadable one',
+    not o:find('tostring(obj.recordId)', 1, true) and not o:find('tostring(object.recordId)', 1, true)
+      and not o:find('tostring(obj and obj.recordId)', 1, true)
+      and o:find("if obj:isValid() then pcall(function() netObjs[string.format('%.0f', netId)] = obj.recordId end) end", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

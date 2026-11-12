@@ -257,7 +257,7 @@ local isChargenCell = shared.isChargenCell
 local function sendAddressed(eventName, obj, extra)
     local addr = addrOf(obj)
     if not addr then
-        dropOut(eventName, 'unaddressable', tostring(obj.recordId))
+        dropOut(eventName, 'unaddressable', guard.rid(obj))
         return false
     end
     extra = extra or {}
@@ -485,7 +485,7 @@ local function diffContainer(obj, watch)
     local pack = packSnapshot()
     local current = snapshotContainer(obj, watch.live)
     if not current then
-        dropOut('ContainerOpRequest', 'contents-unreadable', tostring(obj.recordId))
+        dropOut('ContainerOpRequest', 'contents-unreadable', guard.rid(obj))
         return
     end
     if watch.rebase or watch.last == nil then
@@ -548,7 +548,7 @@ local function diffContainer(obj, watch)
         elseif now - a.since > MATCH_WINDOW_S then
             if a.c ~= 0 then
                 print(string.format('[mp] loot: %s %s x %s changed with no matching change in our pack -- not ours, not reported',
-                    tostring(obj.recordId), guard.int(a.c), tostring(recId))) -- OT3-278: %d threw on a non-integer under 5.4
+                    guard.rid(obj), guard.int(a.c), tostring(recId))) -- OT3-278: %d threw on a non-integer under 5.4
             end
             acc[recId] = nil -- a lone pack change (a potion drunk, a pickup) is not this container's business
         end
@@ -738,7 +738,7 @@ local function openContainerNow(object, now, live, packAtOpen)
         else
             openRetries[object.id] = nil
             -- Give up LOUDLY. The whole failure mode here is silence.
-            dropOut('ContainerOpen', 'never-addressable', tostring(object.recordId))
+            dropOut('ContainerOpen', 'never-addressable', guard.rid(object))
         end
         return
     end
@@ -783,7 +783,7 @@ local function openContainerNow(object, now, live, packAtOpen)
         why = 'sendAddressed refused'
     end
     print(string.format('[mp] CONTAINER NOT WATCHED: %s cell=%s why=%s',
-        tostring(object.recordId), tostring(cellKeyOfObj(object)), why))
+        guard.rid(object), tostring(cellKeyOfObj(object)), why))
 end
 
 -- BARTER. A merchant's stock is shared state for exactly as long as the window is open, and it
@@ -1292,7 +1292,7 @@ handlers.MP_ObjectSpawnRefused = function(data)
         local okM, errM = pcall(function() obj:moveInto(types.Actor.inventory(player)) end)
         if not okM then
             print(string.format('[mp] refused drop of %s could not go back into the pack: %s',
-                tostring(obj.recordId), tostring(errM)))
+                guard.rid(obj), tostring(errM)))
         end
     end
     if deps.noticeFn then
@@ -1488,7 +1488,7 @@ end
 -- one spell and then no more; enable/disable only started landing with 2094ccaf).
 local function sayActorEnabled(obj, want, via)
     local ok, actor = pcall(function() return types.Actor.objectIsInstance(obj) end)
-    if ok and actor then print(string.format('[mp] actor %s %s via %s', tostring(obj.recordId), want and 'ENABLED' or 'DISABLED', via)) end
+    if ok and actor then print(string.format('[mp] actor %s %s via %s', guard.rid(obj), want and 'ENABLED' or 'DISABLED', via)) end
 end
 
 handlers.MP_ObjectEnabled = function(data)
@@ -1517,7 +1517,7 @@ function objects.reviveBody(obj)
     if not (okD and isDead) then return false end
     pcall(mp.resurrect, obj)
     pcall(function() obj:sendEvent('MP_Revive', {}) end)
-    print(string.format('[mp] actor %s REVIVED (per-character death cleared)', tostring(obj.recordId)))
+    print(string.format('[mp] actor %s REVIVED (per-character death cleared)', guard.rid(obj)))
     return true
 end
 
@@ -2366,7 +2366,8 @@ function objects.tick(now)
         lastMirror = now
         local netObjs = {}
         for netId, obj in pairs(netToObj) do
-            if obj:isValid() then netObjs[string.format('%.0f', netId)] = obj.recordId end
+            -- OT3-278: valid is not loaded: an object whose cell unloaded throws on recordId.
+            if obj:isValid() then pcall(function() netObjs[string.format('%.0f', netId)] = obj.recordId end) end
         end
         mp.set('netObjects', json.encode(netObjs))
         -- Display names of the net objects: a PLACEHOLDER stand-in still "exists", so the
@@ -2374,7 +2375,7 @@ function objects.tick(now)
         local netNames = {}
         for netId, obj in pairs(netToObj) do
             if obj:isValid() then
-                netNames[string.format('%.0f', netId)] = worldmp.recordNameOf(obj.recordId) or ''
+                pcall(function() netNames[string.format('%.0f', netId)] = worldmp.recordNameOf(obj.recordId) or '' end)
             end
         end
         mp.set('netObjectNames', json.encode(netNames))
@@ -2388,9 +2389,9 @@ end
 
 function objects.sendContainerOp(obj, op, itemId, n)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
-    print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', tostring(obj and obj.recordId)))
+    print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) then
-        dropOut('ContainerOpRequest', 'chargen-cell', tostring(obj.recordId))
+        dropOut('ContainerOpRequest', 'chargen-cell', guard.rid(obj))
         return nil -- tutorial cells are local-only, by design
     end
     opCounter = opCounter + 1
@@ -2398,7 +2399,7 @@ function objects.sendContainerOp(obj, op, itemId, n)
     if not addr then
         -- No netId and no contentFile: nothing on the wire can name this object, so the take or
         -- put cannot be reported at all. The item still moved locally.
-        dropOut('ContainerOpRequest', 'unaddressable', tostring(obj.recordId))
+        dropOut('ContainerOpRequest', 'unaddressable', guard.rid(obj))
         return nil
     end
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
@@ -2424,7 +2425,7 @@ function objects.sendGoldOp(obj, delta)
     if isChargenCell(cellKeyOfObj(obj)) then return nil end
     local addr = addrOf(obj)
     if not addr then
-        dropOut('ContainerOpRequest', 'unaddressable-gold', tostring(obj.recordId))
+        dropOut('ContainerOpRequest', 'unaddressable-gold', guard.rid(obj))
         return nil
     end
     opCounter = opCounter + 1
