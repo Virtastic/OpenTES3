@@ -56,7 +56,7 @@
 // DIFFERENT reporter of the same (item, count) within WINDOW_MS is ignored.
 import { log } from '../log';
 import { PROTO_KEYS } from '../proto/lser';
-import { metrics } from '../metrics';
+import { census, metrics } from '../metrics';
 import { MAX_INV_DELTA_ITEMS, type CellFacts, type Fact } from './facts';
 
 export type CaptureKind = 'enable' | 'disable' | 'setdelete' | 'kill' | 'death' | 'move' | 'lock' | 'unlock'
@@ -118,6 +118,7 @@ const SLOT: Record<CaptureKind, Slot | undefined> = {
   enable: 'enabled', disable: 'disabled', setdelete: 'disabled', kill: 'dead', death: 'dead', move: 'moved',
   lock: 'lock', unlock: 'lock', additem: 'inv', removeitem: 'inv', ai: undefined, combat: undefined,
 };
+const NONPHASE_CENSUS: ReadonlySet<CaptureKind> = new Set<CaptureKind>(['enable', 'disable', 'lock', 'unlock']);
 // OT3-269: `forked` is a fight in progress, outranked by every quest effect.
 export const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2, forked: 1 };
 
@@ -148,7 +149,12 @@ export class PhaseCapture {
   }
 
   capture(ev: CaptureEvent, applyWorld?: () => void): Verdict {
-    if (!this.deps.isPhaseRef(ev.cellKey, ev.refKey)) return 'world';
+    if (!this.deps.isPhaseRef(ev.cellKey, ev.refKey)) {
+      // OT3-440: the peer's causer-less toggle of a ref no quest table lists goes to the shared
+      // world at once. Counted only (the scanner's blind spots, OT3-359, show up here).
+      if (ev.system && ev.causerCharId === undefined && ev.origin === 'object' && NONPHASE_CENSUS.has(ev.kind)) this.census('peer_nonphase', ev);
+      return 'world';
+    }
     const count = (result: string) => metrics.phaseCaptures.inc({ kind: ev.kind, result });
     if (ev.kind === 'ai' || ev.kind === 'combat') { count('transient'); return 'ignored'; }
     const slot = SLOT[ev.kind]!;
@@ -198,6 +204,7 @@ export class PhaseCapture {
     }
     if (applyWorld && ev.system && this.deps.peerUnattributed?.(ev) === 'drop') {
       count('peer_dropped');
+      this.census('peer_dropped', ev);
       log('info', 'phase.peer_unattributed_dropped', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
       this.correct(ev);
       return 'dropped';
@@ -206,6 +213,7 @@ export class PhaseCapture {
       // A ScriptEffect is not applied anywhere today; the world copy of its state travels on
       // the object events. Counted so the gap is visible.
       count('unattributed');
+      this.census('effect_unattributed', ev);
       log('info', 'phase.capture_unattributed', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
       return 'world';
     }
@@ -216,6 +224,7 @@ export class PhaseCapture {
       this.held.delete(key);
       if (this.fresh(ev.cellKey, ev.refKey, ev.kind)) { count('deduped'); this.correct(ev); return; }
       count('world_unattributed');
+      this.census('peer_world', ev);
       log('info', 'phase.world_unattributed', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
       applyWorld();
     }, this.windowMs);
@@ -223,6 +232,11 @@ export class PhaseCapture {
     this.held.set(key, { timer, ev });
     count('held');
     return 'held';
+  }
+
+  /** OT3-440: by script id and by cell (metrics.ts `census`). */
+  private census(event: string, ev: CaptureEvent): void {
+    census(event, { script: ev.script, cell: ev.cellKey });
   }
 
   /** Server shutdown: held world effects are dropped (they were unattributed and unapplied). */

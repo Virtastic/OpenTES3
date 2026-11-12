@@ -264,6 +264,67 @@ export class TopMovers extends Metric {
   }
 }
 
+// OT3-440: THE EFFECT CENSUS. Counts by an id that is NOT from a closed set (a script id, a cell
+// key, a record id), which the rule at the top of this file forbids for a plain Counter. So the
+// label space is bounded here instead: per (event, by) the `top` ids with the highest counts are
+// rendered under their own id and everything else is summed as id="other". At most `maxTracked`
+// ids are remembered per (event, by); a new id past that goes straight to "other". Ids are
+// lowercased and cut to MAX_CENSUS_ID characters (a script id is a client or peer string).
+// Because the named set is chosen per scrape, an id can move between its own series and "other":
+// sum by (event, by) is monotonic, a single id's series is a census reading, not a rate() input.
+export const MAX_CENSUS_ID = 96;
+export type CensusBy = 'script' | 'cell' | 'record' | 'why';
+export interface CensusRow { event: string; by: string; id: string; n: number }
+
+export class Census extends Metric {
+  private groups = new Map<string, { event: string; by: string; ids: Map<string, number>; overflow: number }>();
+
+  constructor(name: string, help: string, readonly top = 200, readonly maxTracked = 4096) {
+    super(name, help, ['event', 'by', 'id']);
+  }
+
+  static id(raw: unknown): string {
+    const s = typeof raw === 'string' ? raw.trim().toLowerCase().slice(0, MAX_CENSUS_ID) : '';
+    return s === '' ? 'none' : s === 'other' ? '_other' : s;
+  }
+
+  add(event: string, by: CensusBy, rawId: unknown, n = 1): void {
+    if (!Number.isFinite(n) || n <= 0) return;
+    const gk = `${event}\0${by}`;
+    let g = this.groups.get(gk);
+    if (!g) this.groups.set(gk, (g = { event, by, ids: new Map(), overflow: 0 }));
+    const id = Census.id(rawId);
+    const cur = g.ids.get(id);
+    if (cur === undefined && g.ids.size >= this.maxTracked) g.overflow += n;
+    else g.ids.set(id, (cur ?? 0) + n);
+  }
+
+  get(event: string, by: CensusBy, rawId: unknown): number | undefined {
+    return this.groups.get(`${event}\0${by}`)?.ids.get(Census.id(rawId));
+  }
+
+  /** What a scrape shows: per (event, by) the top ids, most first (ties by id), then "other". */
+  rows(): CensusRow[] {
+    const out: CensusRow[] = [];
+    for (const g of this.groups.values()) {
+      const sorted = [...g.ids].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      let other = g.overflow;
+      sorted.forEach(([id, n], i) => { if (i < this.top) out.push({ event: g.event, by: g.by, id, n }); else other += n; });
+      if (other > 0) out.push({ event: g.event, by: g.by, id: 'other', n: other });
+    }
+    return out;
+  }
+
+  render(out: string[]): void {
+    out.push(`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} counter`);
+    for (const r of this.rows()) out.push(`${this.name}${renderLabels({ event: r.event, by: r.by, id: r.id })} ${r.n}`);
+  }
+
+  reset(): void {
+    this.groups.clear();
+  }
+}
+
 const registry: Metric[] = [];
 
 function reg<T extends Metric>(m: T): T {
@@ -631,6 +692,20 @@ export const metrics = {
   phaseCellsOverAlert: reg(new LabeledGauge('omwmp_phase_cells_over_alert', 'Cells demanding more than [phases] alertActivePerCell peer phases (alert on > 0).', ['region'])),
   phaseCappedPlayers: reg(new LabeledGauge('omwmp_phase_capped_players', 'Players simulated as the base phase on the peer because their phase was capped.', ['region'])),
   phaseCapped: reg(new Counter('omwmp_phase_capped_total', 'Peer phase assignments refused by the budget (a cell+key that went to base).', [])),
+  // OT3-440: the effect census (class Census above). One series per (event, by, id), top 200 ids
+  // per (event, by), the rest as id="other". Read it with tools/census-export.mjs.
+  //   event peer_dropped        a causer-less sim-peer effect on a quest ref, dropped (phase/capture.ts)
+  //         peer_world          ...one applied to the SHARED world after the hold
+  //         peer_nonphase       a causer-less sim-peer enable/disable/lock on a ref no quest table
+  //                             lists: applied to the shared world at once
+  //         effect_unattributed a ScriptEffect on a quest ref nobody was named for
+  //         effect_unexpected   a client's quest effect the stage tables do not know (effectcheck.ts)
+  //         fork_refused        a fight that could not fork: no phase slot or no variant (fork.ts)
+  //         phase_capped        a (cell, phase key) the budget sent to base (budget.ts)
+  //         phase_capped_players  the players near it at that moment
+  //   by    script | cell | record (the target's record id) | why (fork_refused only)
+  census: reg(new Census('omwmp_census_total', 'Shared-world effect and phase-budget census, by script, cell, record or reason (top 200 ids per event, the rest as "other").')),
+  phaseCappedPlayersTotal: reg(new Counter('omwmp_phase_capped_players_total', 'Players near a phase key at the moment the budget capped it (they are simulated as base on the peer).', [])),
   // OT3-269/270: player attacks on per-character actors (phase/fork.ts). result: forked | already |
   // capped (no peer phase slot: the blow was refused) | killed | disengaged | stale | refused_<why>.
   phaseForks: reg(new Counter('omwmp_phase_forks_total', 'Fights forked into the attacker\'s own phase, by outcome.', ['result'])),
@@ -644,6 +719,14 @@ export const metrics = {
   phaseGhostEngagements: reg(new Gauge('omwmp_phase_ghost_engagements', 'Open or lingering engagements of players with a phased ref.')),
   phaseTagSetWraps: reg(new Counter('omwmp_phase_tagset_id_wraps_total', 'Per-cell actor tag-set ids that ran past 255 and restarted at 1 (phase/stream.ts).', [])),
 };
+
+/** OT3-440: one census event under each id given (a key present with no value counts as id
+ *  "none": a peer effect that names no script is still a row). `n` weights every row. */
+export function census(event: string, ids: Partial<Record<CensusBy, unknown>>, n = 1): void {
+  for (const by of ['script', 'cell', 'record', 'why'] as const) {
+    if (by in ids) metrics.census.add(event, by, ids[by], n);
+  }
+}
 
 const loopDelay = monitorEventLoopDelay({ resolution: 20 });
 loopDelay.enable();
