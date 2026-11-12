@@ -18,6 +18,7 @@ local mp = require('openmw.mp')
 local I = require('openmw.interfaces')
 
 local json = require('scripts.mp.json')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 local Actor = types.Actor
 local NPC = types.NPC
@@ -635,208 +636,227 @@ local function diffSend(kind, eventName, snapFn, now, sender)
     local snap = snapFn()
     local fp = fingerprint(snap)
     if fp ~= last[kind] then
+        (sender or mp.sendEvent)(eventName, snap)
+        -- OT3-278: remembered AFTER the send: a send that threw is tried again next interval,
+        -- where remembering it first meant that change was never sent at all.
         last[kind] = fp
-        ;(sender or mp.sendEvent)(eventName, snap)
         return snap
     end
 end
 
+-- OT3-278: each section runs isolated (guard.step, '[mp] onUpdate tick identity.<section> failed'):
+-- a throw in the appearance or inventory diff used to skip everything after it in the tick.
 function identity.tick(now)
+    local step = guard.step
     if restoring then return end
 
-    local app = diffSend('appearance', 'PlayerAppearance', snapAppearance, now)
-    if app then
-        -- A NEW LOOK REBUILDS THE AVATAR (global.lua MP_PlayerAppearance: destroy-and-respawn
-        -- on these same keys), and the new body carries none of our temporary effects -- a
-        -- Levitate running at the time dropped us out of the sky. Same cure as a peer
-        -- restart: re-send the active set, which goes out after this appearance.
-        local look = {}
-        for i, k in ipairs({ 'race', 'head', 'hair', 'isMale', 'class', 'birthsign', 'name' }) do look[i] = tostring(app[k]) end
-        look = table.concat(look, '|')
-        if look ~= lastLook then
-            lastLook = look
-            identity.resyncActive()
+    step('identity.appearance', function()
+        local app = diffSend('appearance', 'PlayerAppearance', snapAppearance, now)
+        if app then
+            -- A NEW LOOK REBUILDS THE AVATAR (global.lua MP_PlayerAppearance: destroy-and-respawn
+            -- on these same keys), and the new body carries none of our temporary effects -- a
+            -- Levitate running at the time dropped us out of the sky. Same cure as a peer
+            -- restart: re-send the active set, which goes out after this appearance.
+            local look = {}
+            for i, k in ipairs({ 'race', 'head', 'hair', 'isMale', 'class', 'birthsign', 'name' }) do look[i] = tostring(app[k]) end
+            look = table.concat(look, '|')
+            if look ~= lastLook then
+                lastLook = look
+                identity.resyncActive()
+            end
         end
-    end
-    local eq = diffSend('equipment', 'PlayerEquipment', snapEquipment, now, function(_, snap)
-        core.sendGlobalEvent('mpEquipmentOut', snap)
     end)
-    if eq then
-        local ids = {}
-        for _, id in pairs(eq.slots) do ids[#ids + 1] = id end
-        table.sort(ids)
-        mp.set('equippedIds', table.concat(ids, ','))
-    end
+    step('identity.equipment', function()
+        local eq = diffSend('equipment', 'PlayerEquipment', snapEquipment, now, function(_, snap)
+            core.sendGlobalEvent('mpEquipmentOut', snap)
+        end)
+        if eq then
+            local ids = {}
+            for _, id in pairs(eq.slots) do ids[#ids + 1] = id end
+            table.sort(ids)
+            mp.set('equippedIds', table.concat(ids, ','))
+        end
+    end)
 
-    local dead = Actor.isDead(self)
-    if dead and not wasDead then
-        -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.
-        last.dynamic = fingerprint(snapDynamic())
-        mp.sendEvent('PlayerStatsDynamic', snapDynamic())
-        mp.sendEvent('PlayerDeath', {})
-        -- The dead do not talk (backlog 33): close a conversation the killer interrupted,
-        -- which also lets go of the DialogueLock this client holds; the server drops it on
-        -- PlayerDeath too, so a corpse never keeps an NPC refused to everyone else.
-        pcall(function() I.UI.removeMode('Dialogue') end)
-    end
-    -- ...AND AGAIN EVERY 5 s WHILE DEAD. The edge fired once; a death the server refused or lost
-    -- (a heal racing it, a reconnect) left the player a corpse for good (s22 #172: hp 0 for five
-    -- minutes, never respawned). The respawn answers either message; alive, nothing is resent.
-    if dead and wasDead and now - (deathSentAt or 0) >= 5 then
-        mp.sendEvent('PlayerDeath', {})
-        deathSentAt = now
-    end
-    if dead and not wasDead then deathSentAt = now end
-    wasDead = dead
+    step('identity.death', function()
+        local dead = Actor.isDead(self)
+        if dead and not wasDead then
+            -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.
+            last.dynamic = fingerprint(snapDynamic())
+            mp.sendEvent('PlayerStatsDynamic', snapDynamic())
+            mp.sendEvent('PlayerDeath', {})
+            -- The dead do not talk (backlog 33): close a conversation the killer interrupted,
+            -- which also lets go of the DialogueLock this client holds; the server drops it on
+            -- PlayerDeath too, so a corpse never keeps an NPC refused to everyone else.
+            pcall(function() I.UI.removeMode('Dialogue') end)
+        end
+        -- ...AND AGAIN EVERY 5 s WHILE DEAD. The edge fired once; a death the server refused or lost
+        -- (a heal racing it, a reconnect) left the player a corpse for good (s22 #172: hp 0 for five
+        -- minutes, never respawned). The respawn answers either message; alive, nothing is resent.
+        if dead and wasDead and now - (deathSentAt or 0) >= 5 then
+            mp.sendEvent('PlayerDeath', {})
+            deathSentAt = now
+        end
+        if dead and not wasDead then deathSentAt = now end
+        wasDead = dead
+    end)
 
-    identity.fallWatch()
-    trackLocalChange()
-    if now >= nextAt.dynamic then
-        nextAt.dynamic = now + INTERVALS.dynamic
-        local dyn = snapDynamic()
-        mp.set('hp', tostring(dyn.hp.c)) -- mirror unconditionally (diff may be seeded)
-        if not baselineReady then
-            -- THE BOOT TEMPLATE'S BARS ARE NOBODY'S. Until the rejoin record lands (or chargen
-            -- ends) this engine is the raw template, and its maximums went out as the
-            -- character's: prod "Control", an Orc due 57 health, was saved at 35/35 and
-            -- magicka 30/50 by the seconds between Joined and MP_ApplyRecord. Progression has
-            -- waited behind this gate since backlog 404; the bars now do too.
-            for _, t in pairs(tracked) do t.delta = 0 end
-            fall.owed = 0
-            fall.kd = false
-        elseif peerBarsAt and now - peerBarsAt < PEER_RULES_S and not dead then
-            -- THE PEER RULES OUR BARS: send only what we changed, on top of what the peer
-            -- last said -- never a bar we merely echo from its report. An echoed report the
-            -- peer has since overtaken (a bite landed, a spend applied) would be taken as a
-            -- fresh claim: the bite undone, the cast refilled (s113).
-            local claim, any = {}, false
-            for k, t in pairs(tracked) do
-                -- A changed MAXIMUM is a claim too (a level-up, endurance, intelligence): the
-                -- base is ours to say, and the avatar must get it or the new maximum exists
-                -- on no body that fights.
-                local baseMoved = t.baseSaid ~= nil and math.abs(dyn[k].b - t.baseSaid) > 0.5
-                if t.peer ~= nil and (math.abs(t.delta) > 0.5 or baseMoved) then
-                    -- THE GAIN RIDES ALONG AS `d` (backlog 461). `c` is `last report + gain`,
-                    -- and the last report is stale for a round trip after every raise the
-                    -- server applies: each claim in that window was BELOW the doc, ignored
-                    -- as an echo, and its gain was zeroed here -- a 10x5 restore reached the
-                    -- avatar as +6..+10 of 50 (s165). The server adds `d` to what it holds.
-                    claim[k] = { c = math.floor(math.max(0, math.min(dyn[k].b, t.peer + t.delta)) + 0.5), b = dyn[k].b,
-                        d = math.floor(t.delta * 10 + 0.5) / 10 }
+    step('identity.fallWatch', function()
+        identity.fallWatch()
+    end)
+    step('identity.trackLocalChange', function()
+        trackLocalChange()
+    end)
+    step('identity.dynamic', function()
+        if now >= nextAt.dynamic then
+            nextAt.dynamic = now + INTERVALS.dynamic
+            local dyn = snapDynamic()
+            mp.set('hp', tostring(dyn.hp.c)) -- mirror unconditionally (diff may be seeded)
+            if not baselineReady then
+                -- THE BOOT TEMPLATE'S BARS ARE NOBODY'S. Until the rejoin record lands (or chargen
+                -- ends) this engine is the raw template, and its maximums went out as the
+                -- character's: prod "Control", an Orc due 57 health, was saved at 35/35 and
+                -- magicka 30/50 by the seconds between Joined and MP_ApplyRecord. Progression has
+                -- waited behind this gate since backlog 404; the bars now do too.
+                for _, t in pairs(tracked) do t.delta = 0 end
+                fall.owed = 0
+                fall.kd = false
+            elseif peerBarsAt and now - peerBarsAt < PEER_RULES_S and not wasDead then -- OT3-278: = this tick's `dead` (the death step set it)
+                -- THE PEER RULES OUR BARS: send only what we changed, on top of what the peer
+                -- last said -- never a bar we merely echo from its report. An echoed report the
+                -- peer has since overtaken (a bite landed, a spend applied) would be taken as a
+                -- fresh claim: the bite undone, the cast refilled (s113).
+                local claim, any = {}, false
+                for k, t in pairs(tracked) do
+                    -- A changed MAXIMUM is a claim too (a level-up, endurance, intelligence): the
+                    -- base is ours to say, and the avatar must get it or the new maximum exists
+                    -- on no body that fights.
+                    local baseMoved = t.baseSaid ~= nil and math.abs(dyn[k].b - t.baseSaid) > 0.5
+                    if t.peer ~= nil and (math.abs(t.delta) > 0.5 or baseMoved) then
+                        -- THE GAIN RIDES ALONG AS `d` (backlog 461). `c` is `last report + gain`,
+                        -- and the last report is stale for a round trip after every raise the
+                        -- server applies: each claim in that window was BELOW the doc, ignored
+                        -- as an echo, and its gain was zeroed here -- a 10x5 restore reached the
+                        -- avatar as +6..+10 of 50 (s165). The server adds `d` to what it holds.
+                        claim[k] = { c = math.floor(math.max(0, math.min(dyn[k].b, t.peer + t.delta)) + 0.5), b = dyn[k].b,
+                            d = math.floor(t.delta * 10 + 0.5) / 10 }
+                        any = true
+                    end
+                    t.baseSaid = dyn[k].b
+                    t.delta = 0
+                end
+                if fall.owed > 0.5 or fall.kd then
+                    -- `fall` is a LOSS: the server only ever subtracts it (and only under the WoW
+                    -- model), so a modified client can hurt nobody but itself with it. `kd`: the
+                    -- fall knocked us down, so the avatar lies down too.
+                    claim.hp = claim.hp or { c = math.floor((tracked.hp.peer or dyn.hp.c) + 0.5), b = dyn.hp.b }
+                    if fall.owed > 0.5 then claim.hp.fall = math.floor(fall.owed * 10 + 0.5) / 10 end
+                    if fall.kd then claim.hp.kd = true end
                     any = true
                 end
-                t.baseSaid = dyn[k].b
-                t.delta = 0
-            end
-            if fall.owed > 0.5 or fall.kd then
-                -- `fall` is a LOSS: the server only ever subtracts it (and only under the WoW
-                -- model), so a modified client can hurt nobody but itself with it. `kd`: the
-                -- fall knocked us down, so the avatar lies down too.
-                claim.hp = claim.hp or { c = math.floor((tracked.hp.peer or dyn.hp.c) + 0.5), b = dyn.hp.b }
-                if fall.owed > 0.5 then claim.hp.fall = math.floor(fall.owed * 10 + 0.5) / 10 end
-                if fall.kd then claim.hp.kd = true end
-                any = true
-            end
-            fall.owed = 0
-            fall.kd = false
-            if any then
-                mp.sendEvent('PlayerStatsDynamic', claim)
-                if claim.hp then mp.set('hpClaim', string.format('%d+%s', claim.hp.c, tostring(claim.hp.d))) end
-            end
-            last.dynamic = nil -- the next full snapshot (peer gone) must send unconditionally
-        else
-            -- OUR OWN BARS RULE (no fresh report) -- but the server may still be inside its
-            -- own freshness window, in which case it reads this snapshot as a claim, and a
-            -- gain zeroed here without being said was a heal that reached nobody (s150: the
-            -- rest's +24 in a frame the peer's word had gone stale). Say it, then zero it.
-            fall.owed = 0 -- our own bars rule: the drop is already in dyn.hp
-            fall.kd = false
-            local fp = fingerprint(dyn) -- of the bars alone: a gain is not a change to re-send
-            local anyGain = false
-            for k, t in pairs(tracked) do
-                if math.abs(t.delta) > 0.5 then
-                    dyn[k].d = math.floor(t.delta * 10 + 0.5) / 10
-                    anyGain = true
+                fall.owed = 0
+                fall.kd = false
+                if any then
+                    mp.sendEvent('PlayerStatsDynamic', claim)
+                    if claim.hp then mp.set('hpClaim', string.format('%d+%s', claim.hp.c, tostring(claim.hp.d))) end
                 end
-                t.delta = 0
-            end
-            if fp ~= last.dynamic or anyGain then
-                last.dynamic = fp
-                mp.sendEvent('PlayerStatsDynamic', dyn)
-                if dyn.hp.d then mp.set('hpClaim', string.format('%d+%s', dyn.hp.c, tostring(dyn.hp.d))) end
+                last.dynamic = nil -- the next full snapshot (peer gone) must send unconditionally
+            else
+                -- OUR OWN BARS RULE (no fresh report) -- but the server may still be inside its
+                -- own freshness window, in which case it reads this snapshot as a claim, and a
+                -- gain zeroed here without being said was a heal that reached nobody (s150: the
+                -- rest's +24 in a frame the peer's word had gone stale). Say it, then zero it.
+                fall.owed = 0 -- our own bars rule: the drop is already in dyn.hp
+                fall.kd = false
+                local fp = fingerprint(dyn) -- of the bars alone: a gain is not a change to re-send
+                local anyGain = false
+                for k, t in pairs(tracked) do
+                    if math.abs(t.delta) > 0.5 then
+                        dyn[k].d = math.floor(t.delta * 10 + 0.5) / 10
+                        anyGain = true
+                    end
+                    t.delta = 0
+                end
+                if fp ~= last.dynamic or anyGain then
+                    last.dynamic = fp
+                    mp.sendEvent('PlayerStatsDynamic', dyn)
+                    if dyn.hp.d then mp.set('hpClaim', string.format('%d+%s', dyn.hp.c, tostring(dyn.hp.d))) end
+                end
             end
         end
-    end
+    end)
 
-    if baselineReady and now >= nextAt.progression then
-        nextAt.progression = now + INTERVALS.progression
-        talkedToTick()
-        local prog = snapProgression()
-        -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
-        local fp = fingerprint(prog.attributes)
-        if fp ~= last.progression then
-            last.progression = fp
-            mp.sendEvent('PlayerAttributes', prog.attributes)
-        end
-        local sfp = fingerprint(prog.skills)
-        if sfp ~= last.skills then
-            last.skills = sfp
-            mp.sendEvent('PlayerSkills', prog.skills)
-        end
-        -- OT3-278 (state F6): the selection, through global for the record registry.
-        identity.selectionTick()
-        local lfp = levelExtraFingerprint(prog)
-        if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
-            last.level = prog.level
-            last.reputation = prog.reputation
-            last.levelExtra = lfp
-            mp.sendEvent('PlayerLevel', { level = prog.level, reputation = prog.reputation,
-                progress = prog.progress, attributeIncreases = prog.attributeIncreases,
-                specializationIncreases = prog.specializationIncreases, skillProgress = prog.skillProgress })
-        end
-        -- The mark, when the engine can read one; only a SET mark is sent (nothing clears one).
-        if prog.mark then
-            local mfp = fingerprint(prog.mark)
-            if mfp ~= last.mark then
-                last.mark = mfp
-                mp.sendEvent('PlayerMark', prog.mark)
+    step('identity.progression', function()
+        if baselineReady and now >= nextAt.progression then
+            nextAt.progression = now + INTERVALS.progression
+            talkedToTick()
+            local prog = snapProgression()
+            -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
+            local fp = fingerprint(prog.attributes)
+            if fp ~= last.progression then
+                last.progression = fp
+                mp.sendEvent('PlayerAttributes', prog.attributes)
             end
-        end
-        -- Skill books read (OT3-16): only fresh ids go out; the server keeps the union.
-        do
-            local ok, ids = pcall(mp.usedIds)
-            if ok and type(ids) == 'table' then
-                local fresh = {}
-                for _, id in ipairs(ids) do
-                    if not usedBooks[id] then usedBooks[id] = true; fresh[#fresh + 1] = id end
+            local sfp = fingerprint(prog.skills)
+            if sfp ~= last.skills then
+                last.skills = sfp
+                mp.sendEvent('PlayerSkills', prog.skills)
+            end
+            -- OT3-278 (state F6): the selection, through global for the record registry.
+            identity.selectionTick()
+            local lfp = levelExtraFingerprint(prog)
+            if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
+                last.level = prog.level
+                last.reputation = prog.reputation
+                last.levelExtra = lfp
+                mp.sendEvent('PlayerLevel', { level = prog.level, reputation = prog.reputation,
+                    progress = prog.progress, attributeIncreases = prog.attributeIncreases,
+                    specializationIncreases = prog.specializationIncreases, skillProgress = prog.skillProgress })
+            end
+            -- The mark, when the engine can read one; only a SET mark is sent (nothing clears one).
+            if prog.mark then
+                local mfp = fingerprint(prog.mark)
+                if mfp ~= last.mark then
+                    last.mark = mfp
+                    mp.sendEvent('PlayerMark', prog.mark)
                 end
-                if #fresh > 0 then mp.sendEvent('PlayerBooksRead', { list = fresh }) end
             end
+            -- Skill books read (OT3-16): only fresh ids go out; the server keeps the union.
+            do
+                local ok, ids = pcall(mp.usedIds)
+                if ok and type(ids) == 'table' then
+                    local fresh = {}
+                    for _, id in ipairs(ids) do
+                        if not usedBooks[id] then usedBooks[id] = true; fresh[#fresh + 1] = id end
+                    end
+                    if #fresh > 0 then mp.sendEvent('PlayerBooksRead', { list = fresh }) end
+                end
+            end
+            -- Spellbook add/remove diff on the same 1 s cadence.
+            local spells = snapSpells()
+            if last.spells then
+                local add, remove = {}, {}
+                for id in pairs(spells) do
+                    if not last.spells[id] then add[#add + 1] = id end
+                end
+                for id in pairs(last.spells) do
+                    if not spells[id] then remove[#remove + 1] = id end
+                end
+                if #add > 0 or #remove > 0 then
+                    -- Routed through global for the same reason equipment is (mpEquipmentOut):
+                    -- toNet lives in the global-only record registry, and a raw local dynamic id
+                    -- on the wire is the bug M7 exists to close.
+                    core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
+                end
+            else
+                local add = {}
+                for id in pairs(spells) do add[#add + 1] = id end
+                table.sort(add)
+                if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
+            end
+            last.spells = spells
         end
-        -- Spellbook add/remove diff on the same 1 s cadence.
-        local spells = snapSpells()
-        if last.spells then
-            local add, remove = {}, {}
-            for id in pairs(spells) do
-                if not last.spells[id] then add[#add + 1] = id end
-            end
-            for id in pairs(last.spells) do
-                if not spells[id] then remove[#remove + 1] = id end
-            end
-            if #add > 0 or #remove > 0 then
-                -- Routed through global for the same reason equipment is (mpEquipmentOut):
-                -- toNet lives in the global-only record registry, and a raw local dynamic id
-                -- on the wire is the bug M7 exists to close.
-                core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
-            end
-        else
-            local add = {}
-            for id in pairs(spells) do add[#add + 1] = id end
-            table.sort(add)
-            if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
-        end
-        last.spells = spells
-    end
+    end)
 
     -- Report COUNT INCREASES as they happen. Only increases: a decrease is a drop, a sale or a
     -- use, and the server learns about those from the snapshot — this exists solely to stop the
@@ -847,42 +867,46 @@ function identity.tick(now)
     -- clear and was granted a second time on relog: under load both passes land in one frame
     -- and this one ran second (s153 #175: 2 of mp_armor_1); unloaded, the 2 s declaration
     -- could see a gain the 0.25 s pass had not reported yet.
-    if baselineReady and (now >= nextAt.acquire or now >= nextAt.inventory) then
-        nextAt.acquire = now + ACQUIRE_INTERVAL
-        local counts = {}
-        for _, item in ipairs(Actor.inventory(self):getAll()) do
-            counts[item.recordId] = (counts[item.recordId] or 0) + item.count
-        end
-        -- The FIRST pass only seeds the baseline. Reporting everything a character already owns
-        -- as freshly acquired would credit their whole inventory twice over — once here and
-        -- again in the snapshot — and on a rejoin-restore that is the entire restored doc.
-        if last.acquired ~= nil then
-            for id, n in pairs(counts) do
-                local before = last.acquired[id] or 0
-                if n > before then
-                    -- Through global for the record registry, like the inventory itself: sent
-                    -- raw, a just-made item's LOCAL id sat in the server's credit ledger beside the
-                    -- declaration's net id, was folded into the doc at logout, and the relog
-                    -- granted it twice (s153 #148/#154).
-                    core.sendGlobalEvent('mpItemAcquiredOut', { id = id, n = n - before })
+    step('identity.inventory', function()
+        if baselineReady and (now >= nextAt.acquire or now >= nextAt.inventory) then
+            nextAt.acquire = now + ACQUIRE_INTERVAL
+            local counts = {}
+            for _, item in ipairs(Actor.inventory(self):getAll()) do
+                counts[item.recordId] = (counts[item.recordId] or 0) + item.count
+            end
+            -- The FIRST pass only seeds the baseline. Reporting everything a character already owns
+            -- as freshly acquired would credit their whole inventory twice over — once here and
+            -- again in the snapshot — and on a rejoin-restore that is the entire restored doc.
+            if last.acquired ~= nil then
+                for id, n in pairs(counts) do
+                    local before = last.acquired[id] or 0
+                    if n > before then
+                        -- Through global for the record registry, like the inventory itself: sent
+                        -- raw, a just-made item's LOCAL id sat in the server's credit ledger beside the
+                        -- declaration's net id, was folded into the doc at logout, and the relog
+                        -- granted it twice (s153 #148/#154).
+                        core.sendGlobalEvent('mpItemAcquiredOut', { id = id, n = n - before })
+                    end
                 end
             end
+            last.acquired = counts
         end
-        last.acquired = counts
-    end
+    end)
 
     -- Through global for the record registry, like equipment and the spellbook: a brewed
     -- potion or a self-enchanted ring is a `Generated:` id that means nothing to the next
     -- engine, so an inventory sent raw came back on relog as nothing -- or as whatever
     -- record the new engine had minted under that number.
-    if baselineReady then
-        diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
-            -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
-            -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
-            snap.statesSeen = identity.statesSeen
-            core.sendGlobalEvent('mpInventoryOut', snap)
-        end)
-    end
+    step('identity.records', function()
+        if baselineReady then
+            diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
+                -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
+                -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
+                snap.statesSeen = identity.statesSeen
+                core.sendGlobalEvent('mpInventoryOut', snap)
+            end)
+        end
+    end)
 
     -- Behind the baseline like the book and the inventory it is judged against (#359: an add
     -- needs a spell or item the server knows). Ungated, a chargen cast or Fargoth's ring used
@@ -894,37 +918,41 @@ function identity.tick(now)
     -- cure or an expiry clears the record too.
     -- The first save waits one interval: a restore's re-adds must be on the body before a
     -- snapshot of it can replace the record's copy.
-    if baselineReady and nextAt.activesSave == 0 then nextAt.activesSave = now + INTERVALS.activesSave end
-    if baselineReady and now >= nextAt.activesSave then
-        nextAt.activesSave = now + INTERVALS.activesSave
-        local list = snapActivesForSave()
-        if list and (#list > 0 or last.activesSaved ~= 0) then
-            core.sendGlobalEvent('mpActivesSaveOut', { list = list })
-            last.activesSaved = #list
+    step('identity.activesSave', function()
+        if baselineReady and nextAt.activesSave == 0 then nextAt.activesSave = now + INTERVALS.activesSave end
+        if baselineReady and now >= nextAt.activesSave then
+            nextAt.activesSave = now + INTERVALS.activesSave
+            local list = snapActivesForSave()
+            if list and (#list > 0 or last.activesSaved ~= 0) then
+                core.sendGlobalEvent('mpActivesSaveOut', { list = list })
+                last.activesSaved = #list
+            end
         end
-    end
+    end)
 
-    if baselineReady and now >= nextAt.active then
-        nextAt.active = now + INTERVALS.active
-        local active, cured = snapActive()
-        if active then
-            local add, remove = {}, {}
-            for _, c in ipairs(cured or {}) do remove[#remove + 1] = c end
-            for key, sp in pairs(active) do
-                if not (last.active and last.active[key]) then
-                    add[#add + 1] = { key = key, id = sp.id, effects = sp.effects, mags = sp.mags }
+    step('identity.active', function()
+        if baselineReady and now >= nextAt.active then
+            nextAt.active = now + INTERVALS.active
+            local active, cured = snapActive()
+            if active then
+                local add, remove = {}, {}
+                for _, c in ipairs(cured or {}) do remove[#remove + 1] = c end
+                for key, sp in pairs(active) do
+                    if not (last.active and last.active[key]) then
+                        add[#add + 1] = { key = key, id = sp.id, effects = sp.effects, mags = sp.mags }
+                    end
                 end
+                for key, sp in pairs(last.active or {}) do
+                    if not active[key] then remove[#remove + 1] = { key = key, id = sp.id } end
+                end
+                if #add > 0 or #remove > 0 then
+                    -- Through global for the record registry (toNet), like the spellbook.
+                    core.sendGlobalEvent('mpActiveSpellsOut', { add = add, remove = remove })
+                end
+                last.active = active
             end
-            for key, sp in pairs(last.active or {}) do
-                if not active[key] then remove[#remove + 1] = { key = key, id = sp.id } end
-            end
-            if #add > 0 or #remove > 0 then
-                -- Through global for the record registry (toNet), like the spellbook.
-                core.sendGlobalEvent('mpActiveSpellsOut', { add = add, remove = remove })
-            end
-            last.active = active
         end
-    end
+    end)
 
 end
 

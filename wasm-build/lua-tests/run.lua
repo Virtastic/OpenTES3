@@ -668,7 +668,7 @@ do
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua reconciles the self pose in a per-frame tick, not in the MP_SelfState handler',
     pl:find('local function selfReconcileTick()', 1, true) ~= nil
-    and pl:find('selfReconcileTick() -- Phase 3', 1, true) ~= nil
+    and pl:find("guard.step('movementTick.selfReconcileTick', selfReconcileTick) -- Phase 3", 1, true) ~= nil
     and not pl:find('local function onSelfState%(e%).-mp%.correctSelf.-local function selfReconcileTick'))
   -- The baseline gate reopens on EVERY connection for a finished character, not just when
   -- chargenstate first flips: identity.reset() shuts it on every tick outside Joined.
@@ -4757,7 +4757,7 @@ do
     I.fallWatch()
     check('an engine without the binding owes nothing and does not throw', math.abs(I._fall.owed - 23.5) < 1e-6)
   end
-  check('identity.tick takes falls every frame', id:find('    identity.fallWatch()\n    trackLocalChange()', 1, true) ~= nil)
+  check('identity.tick takes falls every frame', id:find("    step('identity.fallWatch', function()\n        identity.fallWatch()\n    end)\n    step('identity.trackLocalChange', function()\n        trackLocalChange()", 1, true) ~= nil)
   check('the claim carries it as hp.fall', id:find('claim.hp.fall = math.floor(fall.owed * 10 + 0.5) / 10', 1, true) ~= nil)
   local ch = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('character.cpp hands the skipped fall to MWMP', ch:find('if (isPlayer && MWMP::peerRulesBody())\n                                MWMP::recordFall(realHealthLost);', 1, true) ~= nil
@@ -10668,6 +10668,44 @@ do
   check('onBarterClose lets each live watch go before its (guarded) last diff',
     bc:find('containerWatch[id] = nil -- OT3-278', 1, true) ~= nil and bc:find("guard.entry('barterClose.diffContainer'", 1, true) ~= nil
       and bc:find('containerWatch[id] = nil', 1, true) < bc:find("guard.entry('barterClose.diffContainer'", 1, true))
+end
+
+-- Finding 14: identity.tick was one chain (a throw skipped every later diff), and diffSend
+-- remembered a change before sending it (a send that threw was never sent again).
+do
+  fresh()
+  package.loaded['scripts.mp.guard'] = nil
+  local env = stubs.install({})
+  local identity = require('scripts.mp.identity')
+  identity.markBaselineReady()
+  local mpm = package.loaded['openmw.mp']
+  local rawSend = mpm.sendEvent
+  local failAppearance = true
+  mpm.sendEvent = function(name, body)
+    if name == 'PlayerAppearance' and failAppearance then error('serialize: json.null in appearance') end
+    return rawSend(name, body)
+  end
+  local function count(name)
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == name then n = n + 1 end end
+    return n
+  end
+  local logged, ok, e = captureLog(function() identity.tick(10) end)
+  check('identity.tick: a throwing appearance send is isolated, the bars still go out the same tick',
+    ok and count('PlayerStatsDynamic') >= 1 and saidLine(logged, '[mp] onUpdate tick identity.appearance failed'), tostring(e))
+  failAppearance = false
+  identity.tick(11.5) -- past the appearance interval
+  check('...and the appearance whose send threw is sent on the next interval (remembered after the send)',
+    count('PlayerAppearance') == 1, 'sent ' .. count('PlayerAppearance'))
+  mpm.sendEvent = rawSend
+  fresh()
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local mt = pl:match('local function movementTick%(%)(.-)\n    local key = cellKey%(%)') or ''
+  local bare = 0
+  for _, n in ipairs({ 'selfReconcileTick', 'inputTick', 'identity.tick', 'identity.equipRetryTick', 'uiModeMirrorTick' }) do
+    if not mt:find("guard.step('movementTick." .. n .. "'", 1, true) then bare = bare + 1 end
+  end
+  check('movementTick runs each sub-tick through guard.step before PlayerCellChange and the pose', mt ~= '' and bare == 0, 'bare=' .. bare)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

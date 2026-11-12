@@ -613,13 +613,15 @@ local function movementTick()
         self.controls.jump = false
     end
     frameCorrX, frameCorrY, frameCorrZ = corrX, corrY, corrZ -- before this frame's correction
-    selfReconcileTick() -- Phase 3: one correction per frame toward the newest peer pose
-    inputTick(now) -- Phase 3: raw intent to the peer, beside the pose stream
-    identity.tick(now) -- M2: appearance/equipment/stats/inventory diff broadcasts
-    identity.equipRetryTick(now)
-    uiModeMirrorTick()
-    deadGuardTick() -- OT3-278
-    guiScaleTick()
+    -- OT3-278: each runs isolated (guard.step): a throw in identity.tick skipped the
+    -- PlayerCellChange and the pose below, and one before equipRetryTick left `restoring` set.
+    guard.step('movementTick.selfReconcileTick', selfReconcileTick) -- Phase 3: one correction per frame toward the newest peer pose
+    guard.step('movementTick.inputTick', inputTick, now) -- Phase 3: raw intent to the peer, beside the pose stream
+    guard.step('movementTick.identity.tick', identity.tick, now) -- M2: appearance/equipment/stats/inventory diff broadcasts
+    guard.step('movementTick.identity.equipRetryTick', identity.equipRetryTick, now)
+    guard.step('movementTick.uiModeMirrorTick', uiModeMirrorTick)
+    guard.step('movementTick.deadGuardTick', deadGuardTick) -- OT3-278
+    guard.step('movementTick.guiScaleTick', guiScaleTick)
 
     -- PlayerCellChange: immediately once Joined (before it we are invisible and receive no
     -- batches), then on every cell change -- AND on any single-frame position jump. A jump
