@@ -12,7 +12,7 @@
 // The pre-existing social.db already runs WAL against that same shared dir, so this is the
 // arrangement already proven in production here rather than a new bet.
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { log } from '../log';
 
@@ -20,12 +20,34 @@ type Migration = {
   // Human label, logged when applied. Keep it descriptive: it is the schema's changelog.
   name: string;
   up: (db: DatabaseSync) => void;
+  // OT3-278: runs OUTSIDE the migration's transaction, only when the migration is pending
+  // (VACUUM INTO, the pre-migration backup, cannot run inside one). Best effort by contract:
+  // a racing sibling process may run it too, which is harmless for a backup.
+  before?: (db: DatabaseSync, path: string) => void;
 };
+
+// OT3-278: WAL growth. The default autocheckpoint (1000 pages) only runs when no reader holds
+// an old snapshot; journal_size_limit truncates the -wal back to this after a checkpoint so a
+// burst (a migration, a big sweep) does not leave a 1 GB file behind for the life of the db.
+const WAL_SIZE_LIMIT = 64 * 1024 * 1024;
+
+/** OT3-278: the refusal a corrupt database gets at boot. Exported for the test. */
+export function corruptDbMessage(path: string, detail: string): string {
+  return `${path} failed PRAGMA quick_check (${detail}). Refusing to start: writing to a corrupt `
+    + 'database spreads the damage. Restore: stop every process using the data dir; move the file '
+    + 'and its -wal/-shm aside (keep them); extract the newest sqlite-*.tar.gz written by '
+    + 'tools/backup-sqlite.mjs and copy that file back into place; start again (server/README.md, '
+    + 'Backups). Set OMW_SQLITE_CHECK=off only to inspect the damaged file, never to serve players.';
+}
+
+// One check per path per process: shared stores are opened by several owners in tests.
+const checked = new Set<string>();
 
 // Open a database, apply pragmas, and run any migrations not yet applied. Idempotent: the
 // applied set is recorded in schema_migrations, so re-running is a no-op.
 export function openDb(path: string, migrations: Migration[] = []): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
+  const created = path !== ':memory:' && !existsSync(path);
   const db = new DatabaseSync(path);
   // busy_timeout FIRST, before anything that can contend. Switching journal_mode to WAL takes
   // a brief EXCLUSIVE lock, so if another process is mid-write at that moment a connection
@@ -46,6 +68,21 @@ export function openDb(path: string, migrations: Migration[] = []): DatabaseSync
   // crash-safe — a power loss can only lose the last commits, never corrupt the file.
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = ON');
+  db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`);
+  db.exec('PRAGMA wal_autocheckpoint = 1000');
+  // OT3-278: a corrupt file is refused at boot with the restore steps, instead of serving
+  // from it until a write hits the damaged page. quick_check is O(pages) without the index
+  // cross-checks: measured ~0.3 s on a 3,000-character players.db (durability.test.ts).
+  if (!created && !checked.has(path) && process.env['OMW_SQLITE_CHECK'] !== 'off') {
+    checked.add(path);
+    const rows = db.prepare('PRAGMA quick_check').all() as Record<string, unknown>[];
+    const first = rows.length ? String(Object.values(rows[0]!)[0]) : 'no result';
+    if (rows.length !== 1 || first !== 'ok') {
+      db.close();
+      log('error', 'sqlite.corrupt', { db: path, detail: first });
+      throw new Error(corruptDbMessage(path, rows.slice(0, 3).map((r) => String(Object.values(r)[0])).join('; ')));
+    }
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     appliedAt TEXT NOT NULL
@@ -56,6 +93,9 @@ export function openDb(path: string, migrations: Migration[] = []): DatabaseSync
   const applied = db.prepare('SELECT 1 FROM schema_migrations WHERE name = ?');
   for (const m of migrations) {
     if (done.has(m.name)) continue;
+    if (m.before) {
+      try { m.before(db, path); } catch (err) { db.close(); throw new Error(`migration "${m.name}" pre-step failed on ${path}: ${String(err)}`); }
+    }
     // One transaction per migration: a migration that throws leaves NOTHING behind, so the
     // next boot retries it from a clean state instead of resuming a half-applied schema.
     //
@@ -87,7 +127,15 @@ export function openDb(path: string, migrations: Migration[] = []): DatabaseSync
       throw new Error(`migration "${m.name}" failed on ${path}: ${String(err)}`);
     }
   }
+  // OT3-278: a NEW file's directory entry is durable only once the directory is fsynced; a
+  // power cut right after creation could otherwise lose the whole file, not just a commit.
+  if (created) fsyncDir(dirname(path));
   return db;
+}
+
+export function fsyncDir(dir: string): void {
+  try { const fd = openSync(dir, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } }
+  catch { /* not supported on this platform/filesystem: best effort */ }
 }
 
 // Switch a database to WAL, tolerating a concurrent opener doing the same thing.
