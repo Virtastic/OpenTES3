@@ -169,6 +169,10 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
       `userDataDir = ${JSON.stringify(join(dataDir, 'peer-user'))}`,
       'startCell = "-2,-9"', 'maxPeers = 1', 'anchorIdleSec = 60', 'idleReapMs = 600000',
       'startTimeoutMs = 240000', 'restartBackoffMs = 5000',
+      // OT3-278 simHealth refuses joiners after refuseJoinsAfterSec unsimulated (default 120 s,
+      // counted from boot): longer than the peer's own start budget above, so a slow software-
+      // rendered start does not refuse every managedPeer scenario's first joiners.
+      'refuseJoinsAfterSec = 300',
     ]);
   }
   // Default section is `rules`: scenarios predating the merge export a bare key
