@@ -17,6 +17,7 @@ local self = require('openmw.self')
 local core = require('openmw.core')
 local types = require('openmw.types')
 local I = require('openmw.interfaces')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 -- 1 Hz. Recruiting is a dialogue action and losing a follower is a conversation or a death --
 -- none of it needs a fast beat, and the cost here is multiplied by every actor in the cell.
@@ -175,7 +176,18 @@ return {
             -- line per hit this actor takes: attacker, whether it connected, the damage.
             if isPeer and not hitLogArmed and I.Combat and I.Combat.addOnHitHandler then
                 hitLogArmed = true
-                I.Combat.addOnHitHandler(function(attack)
+                -- OT3-278: the body runs guarded. A throw in it (a story section unreadable, an
+                -- attacker not loaded) skipped the engine's later on-hit handlers: the hit was
+                -- lost. On a throw nothing is vetoed (nil), and it is said once per 5 s.
+                local function guardedHit(body)
+                    return function(attack)
+                        local okH, r = pcall(body, attack)
+                        if okH then return r end
+                        guard.log('handler', 'companion.onHit', r)
+                        return nil
+                    end
+                end
+                I.Combat.addOnHitHandler(guardedHit(function(attack)
                     local okn, who = pcall(function() return attack.attacker and attack.attacker.recordId end)
                     local d = attack.damage or {}
                     print(string.format('[mp] hit on peer: %s by %s ok=%s health=%s fatigue=%s type=%s',
@@ -221,7 +233,7 @@ return {
                             core.sendGlobalEvent('mpActorHitBy', { actor = self.object, attacker = attack.attacker })
                         end
                     end
-                end)
+                end))
             end
             if isPeer then
                 local okc, casting = pcall(function() return require('openmw.animation').isPlaying(self, 'spellcast') end)

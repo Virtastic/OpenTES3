@@ -10914,6 +10914,29 @@ do
       and not cp:find("t and tostring(t.recordId) or 'none',", 1, true))
 end
 
+-- Finding 25: companion.lua's I.Combat hit handler body ran unguarded.
+do
+  local env = stubs.install({ system = true })
+  local handlers = {}
+  local I = package.loaded['openmw.interfaces']
+  local savedCombat = I.Combat
+  I.Combat = { addOnHitHandler = function(f) handlers[#handlers + 1] = f end }
+  local mpm = package.loaded['openmw.mp']
+  local savedSys = rawget(mpm, 'isSystem')
+  mpm.isSystem = function() return true end
+  package.loaded['openmw.storage'] = { globalSection = function() error('storage section unreadable') end }
+  package.loaded['scripts.mp.guard'] = nil
+  local okL, cs = pcall(dofile, './openmw/files/data/scripts/mp/companion.lua')
+  if okL then pcall(cs.engineHandlers.onUpdate) end
+  local logged, ok, r = captureLog(function()
+    return handlers[1] and handlers[1]({ attacker = { id = 'av1', recordId = 'player' }, damage = { health = 5 }, successful = true })
+  end)
+  I.Combat = savedCombat; mpm.isSystem = savedSys; package.loaded['openmw.storage'] = nil
+  check('a throw in the companion hit handler vetoes nothing (nil, the later handlers run) and is logged',
+    okL and #handlers == 1 and ok and r == nil and saidLine(logged, '[mp] handler companion.onHit failed'),
+    tostring(cs) .. ' handlers=' .. #handlers .. ' ' .. tostring(r))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
