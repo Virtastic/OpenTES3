@@ -37,6 +37,7 @@ import { metrics } from '../metrics';
 export const MAX_JOURNAL_LOG = 5000;
 const MAX_CELL_KEY = 128;
 const MAX_INDEX = 0x7fffffff;
+const MAX_RID = 64; // OT3-322: a record id a client names (ObjectActivated/DialogueLock `rid`)
 
 // M7 owns the clock: these never travel as GlobalVarUpdate.
 const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed']);
@@ -359,6 +360,7 @@ export class Quests {
     if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ObjectActivated', 'activation from afar'); return; }
     player.questTriggerAt = Date.now();
     this.noteMemberTouch(player, cellKey, ref.key); // OT3-319
+    cureCheck.noteActivate(player, str(body.get('rid'), MAX_RID)); // OT3-322: a shrine's cast is a cure cause
   }
 
   // OT3-95: a client activated an object whose local script is WORLD-class (scripts/mp/
@@ -1206,7 +1208,7 @@ export class Quests {
     // buy the same-cell jump or bounty-drop passes.
     if (!want) {
       if (talkers?.has(player.id)) {
-        if (!player.system) player.lastDialogueAt = Date.now();
+        if (!player.system) { player.lastDialogueAt = Date.now(); cureCheck.noteTalk(player, undefined); } // OT3-322
         this.endTalk(ref.key, player.id);
         // A dialogue's consequences land AFTER the window closes -- a taunted NPC or a guard
         // whose arrest was resisted starts combat on "Goodbye" -- and the client's report of
@@ -1231,6 +1233,8 @@ export class Quests {
     // Parked while anyone talks; it turns to face the latest talker.
     this.holdForDialogue(ref, cellKey, true, player.id, vphase);
     if (!player.system) this.ctx.ghostEngage?.(player, 'talk', cellKey, ref.key, vphase); // OT3-274
+    // OT3-322: the speaker's dialogue results may cure (a healer, a Temple/Cult blessing).
+    if (!player.system) cureCheck.noteTalk(player, str(body.get('rid'), MAX_RID) ?? '');
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
   }
 

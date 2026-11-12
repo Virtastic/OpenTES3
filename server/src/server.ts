@@ -46,7 +46,7 @@ import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
 import { itemSources } from './core/itemsource';
-import { cureCheck } from './core/curecheck';
+import { cureCheck, customEffects } from './core/curecheck';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { AdminAudit, LoginLog } from './core/admin-audit';
@@ -845,6 +845,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
   cureCheck.mode = config.limits.cureCheck; // OT3-322
+  // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
+  // table knows as an item or spell with no effects cures nothing ([]); a custom record (brewed
+  // potion, spellmaker spell, self-made enchantment) is read from its own effect list.
+  if (contentTable.hasEffects()) {
+    cureCheck.effectsOf = (id) => contentTable.effectsOf(id)
+      ?? customEffects(recordStore.get(id)?.data)
+      ?? (id.startsWith('$') || id.startsWith('Generated:') ? undefined
+        : contentTable.isKnownItem(id) || contentTable.isKnownSpell(id) ? [] : undefined);
+    cureCheck.objectEffects = (rid) => contentTable.objectEffects(rid);
+    cureCheck.dialogueEffects = (speaker) => contentTable.dialogueEffects(speaker);
+  } else {
+    cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+  }
+  const cureTick = setInterval(() => cureCheck.sweep(), 500);
+  (cureTick as { unref?: () => void }).unref?.();
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   const stateCtx: StateCtx = {
@@ -2988,6 +3003,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       restartCountdown.stop();
       clearInterval(pluginTick);
       clearInterval(itemSourceTick);
+      clearInterval(cureTick);
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

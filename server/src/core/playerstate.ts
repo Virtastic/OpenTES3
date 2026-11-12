@@ -16,7 +16,7 @@ import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources } from './itemsource';
-import { cureCheck } from './curecheck';
+import { cureCheck, type Eff } from './curecheck';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -339,7 +339,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const have = cur?.mp; if (have === undefined) return undefined;
       const b = newBase('mp', v) ?? have.b;
       const d = gainOf('mp'); // the net local change: a cast's cost and a restore alike
-      if (d !== undefined && d < -0.5) cureCheck.noteCause(player, 'cast'); // OT3-322
+      // OT3-322: a spend is a cast: its effects are those of the spells pressed cast on just before
+      // (CombatCast); none pressed = a spend that cures nothing (a table that knows effects).
+      if (d !== undefined && d < -0.5) {
+        const now = Date.now();
+        const pressed = [...(player.casts ?? [])].filter(([, at]) => now - at <= CAST_EFFECT_MS).map(([id]) => id);
+        cureCheck.noteCause(player, 'cast', cureCheck.effectsOf ? cureCheck.effectsOfIds(pressed) : undefined);
+      }
       const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
     };
@@ -468,6 +474,27 @@ function raiseWithin(player: Player, key: string, delta: number, limit: number):
   return true;
 }
 
+// OT3-322: what a cure that waited for its cause does once judged. Accept: the record's damage
+// falls to `to` (never raises it: damage taken since stands) and the peer cures the body by the
+// difference. Refuse: the client is put back to what the record holds.
+function attrCureLater(ctx: StateCtx, player: Player, key: string, to: number): { accept(): void; refuse(): void } {
+  const attr = key.slice(0, -'_damage'.length);
+  const current = () => ctx.store.getCached(player.charId)?.stats?.attributes?.[key] ?? 0;
+  return {
+    accept() {
+      const cur = current();
+      if (!(to < cur - 0.01)) return;
+      ctx.store.update(player.charId, (doc) => {
+        doc.stats = { ...doc.stats, attributes: { ...(doc.stats?.attributes ?? {}), [key]: to } };
+      });
+      ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, ad: { [attr]: { to, by: cur - to } } });
+    },
+    refuse() { player.peer.sendEvent('SelfAttrDamage', { damage: { [attr]: current() } }); },
+  };
+}
+// OT3-322: how long a pressed cast (CombatCast) names the spell a magicka spend paid for.
+const CAST_EFFECT_MS = 3_000;
+
 function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'attributes' | 'skills'): boolean {
   const map = parseNumberMap(body, player, field);
   if (!map) return false;
@@ -510,6 +537,8 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // fall keeps the record's damage, and the client is put back to it (SelfAttrDamage) so its
   // sheet does not show a cure the world never had. A rise is recorded as that attribute being
   // hit: the combat window refuses a cure right after it.
+  // A cure whose cause has not landed yet (enforce, or mid-fight) waits CURE_GRACE_MS with the
+  // record unchanged; its cause applies it then (attrCureLater), or the sweep corrects it back.
   const cures: Record<string, { to: number; by: number }> = Object.create(null);
   const refused: Record<string, number> = Object.create(null);
   if (field === 'attributes' && had) {
@@ -519,8 +548,10 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       const before = had[k] ?? 0;
       if (v > before + 0.01) cureCheck.noteAttrHit(player, attr);
       if (!(v < before - 0.01)) continue;
-      if (ctx.harness || cureCheck.attr(player, attr).accept) cures[attr] = { to: v, by: before - v };
-      else { refused[attr] = before; map[k] = before; }
+      const verdict = ctx.harness ? 'accept'
+        : cureCheck.check(player, `attr:${attr}`, { what: 'attr', attr }, attrCureLater(ctx, player, k, v));
+      if (verdict === 'accept') cures[attr] = { to: v, by: before - v };
+      else { map[k] = before; if (verdict === 'refuse') refused[attr] = before; }
     }
   }
   ctx.store.update(player.charId, (doc) => {
@@ -739,10 +770,20 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   // gets the spell back (SelfSpells quiet).
   const had = ctx.store.getCached(player.charId);
   const recordHad = new Set(had?.spells ?? []);
+  // OT3-322: a curable one (disease, blight) needs a cause that cures THAT (curecheck); one
+  // whose cause has not landed yet stays in the record and on the avatar until it does
+  // (spellCureLater), or is given back when the grace runs out.
   const keep: string[] = [];
+  const held: string[] = [];
   const cured = remove.filter((id) => {
     if (!recordHad.has(id)) return false;
-    if (ctx.harness || spellRemovable(ctx, player, id, had?.spellSrc?.[id])) return true;
+    const r = ctx.harness ? true : spellRemovable(ctx, player, id, had?.spellSrc?.[id]);
+    if (r === true) return true;
+    if (r === 'curable') {
+      const v = cureCheck.check(player, `spell:${id}`, { what: 'spell', id, t: ctx.spellType?.(id) }, spellCureLater(ctx, player, id));
+      if (v === 'accept') return true;
+      if (v === 'pending') { held.push(id); return false; }
+    }
     keep.push(id);
     return false;
   });
@@ -758,22 +799,39 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
       spells.add(id);
       src[id] = 'c';
     }
-    for (const id of remove) if (!keep.includes(id)) { spells.delete(id); delete src[id]; }
+    for (const id of remove) if (!keep.includes(id) && !held.includes(id)) { spells.delete(id); delete src[id]; }
     doc.spells = [...spells].slice(0, MAX_SPELLS);
     const kept = new Set(doc.spells);
     for (const id of Object.keys(src)) if (!kept.has(id)) delete src[id];
     doc.spellSrc = { ...src };
   });
   if (keep.length > 0) player.peer.sendEvent('SelfSpells', { add: keep, quiet: true });
-  if (cured.length > 0) {
-    const now = Date.now();
-    const at = (player.spellCuredAt ??= new Map());
-    for (const id of cured) at.set(id, now);
-    if (at.size > 256) for (const [k, t] of at) if (now - t > CURE_RACE_MS) at.delete(k);
-    // Sent before the AvatarState the router sends after this handler, on the same channel.
-    ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, cure: cured });
-  }
+  if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;
+}
+function sendSpellCure(ctx: StateCtx, player: Player, cured: string[]): void {
+  const now = Date.now();
+  const at = (player.spellCuredAt ??= new Map());
+  for (const id of cured) at.set(id, now);
+  if (at.size > 256) for (const [k, t] of at) if (now - t > CURE_RACE_MS) at.delete(k);
+  // Sent before the AvatarState the router sends after this handler, on the same channel.
+  ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, cure: cured });
+}
+// OT3-322: a disease removal that waited for its cause. Accept: out of the record and off the
+// body. Refuse: the client gets it back (quiet). Either only while the record still holds it.
+function spellCureLater(ctx: StateCtx, player: Player, id: string): { accept(): void; refuse(): void } {
+  const holds = () => ctx.store.getCached(player.charId)?.spells?.includes(id) === true;
+  return {
+    accept() {
+      if (!holds()) return;
+      ctx.store.update(player.charId, (doc) => {
+        doc.spells = (doc.spells ?? []).filter((s) => s !== id);
+        if (doc.spellSrc) { const src = { ...doc.spellSrc }; delete src[id]; doc.spellSrc = src; }
+      });
+      sendSpellCure(ctx, player, [id]);
+    },
+    refuse() { if (holds()) player.peer.sendEvent('SelfSpells', { add: [id], quiet: true }); },
+  };
 }
 // A peer report of a spell the owner cured this recently was taken before the cure reached the
 // body (OT3-300): it is not a new catch, and taking it gave the disease straight back.
@@ -790,7 +848,7 @@ export const CURE_RACE_MS = 5_000;
 // Anything else (an ordinary spell or power): the client's own book to manage.
 const PROTECTED_SPELL_ID = /^(vampire|werewolf|lycanthrop)|corprus|^bm_(wolf|were)/i;
 const SPELL_ABILITY = 1, SPELL_BLIGHT = 2, SPELL_DISEASE = 3, SPELL_CURSE = 4;
-export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined): boolean {
+export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined): boolean | 'curable' {
   const t = ctx.spellType?.(id);
   const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
   if (isProtected) {
@@ -801,7 +859,7 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
   if (src === 'c') return true;
   const curable = t !== undefined ? t === SPELL_DISEASE || t === SPELL_BLIGHT : src === 'p';
   if (!curable) return true;
-  return cureCheck.spell(player, id).accept;
+  return 'curable';
 }
 
 // Deliberately absurd-only thresholds, exactly like the movement envelope: Morrowind has
@@ -871,8 +929,11 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const nowIds = new Set(out.map((i) => i.id));
   if ((player.recentlyUsed?.size ?? 0) > 512) player.recentlyUsed!.clear(); // bounded; entries expire in 10 s anyway
   for (const id of before.keys()) if (!nowIds.has(id)) (player.recentlyUsed ??= new Map()).set(id, Date.now());
-  // OT3-322: something was used up (a potion drunk, a scroll read): a cure cause for a moment.
-  if (out.some((i) => (before.get(i.id) ?? 0) > i.n) || [...before.keys()].some((id) => !nowIds.has(id))) cureCheck.noteCause(player, 'item');
+  // OT3-322: something was used up (a potion drunk, a scroll read): a cure cause for a moment,
+  // carrying that item's effects (an id the table does not know: causes only).
+  const nowN = new Map(out.map((i) => [i.id, i.n]));
+  const usedUp = [...before].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
+  if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
   let newIds = 0;
   for (const { id, n } of out) {
     const had = before.get(id);
@@ -1188,6 +1249,14 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
       if (h.soul && m && !m.soul) recharge = true;
     });
   }
+  // OT3-322: an enchanted item's charge fell (cast on use, a scroll's cast-once): a cure cause
+  // with that item's enchantment effects.
+  const spent = new Set<string>();
+  for (const [recId, bucket] of Object.entries(states)) {
+    const had = stored[recId];
+    if (had) bucket.forEach((m, i) => { const h = had[i]; if (h && m.charge !== undefined && h.charge !== undefined && m.charge < h.charge - 0.5) spent.add(recId); });
+  }
+  if (spent.size > 0) cureCheck.noteCause(player, 'charge', cureCheck.effectsOfIds([...spent].slice(0, 16)));
   const elapsedS = last ? Math.max(0, (now - last.at) / 1000) : 0;
   const unexplained: string[] = [];
   for (const [recId, bucket] of Object.entries(states)) {
@@ -1473,6 +1542,18 @@ function magsOf(e: LTable, n: number): number[] | undefined | null {
   }
   return out;
 }
+// OT3-322: the [effect, attribute] pairs these active-spell adds apply: the record's effects at
+// the indexes each add names. undefined when the table does not know one of the records.
+function activeEffects(add: ActiveOp[]): Eff[] | undefined {
+  if (!cureCheck.effectsOf) return undefined;
+  const out: Eff[] = [];
+  for (const op of add) {
+    const fx = cureCheck.effectsOf(op.id);
+    if (!fx) return undefined;
+    for (const i of op.effects ?? []) { const e = fx[i]; if (e) out.push(e); }
+  }
+  return out;
+}
 function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = (v: LValue | undefined, withEffects: boolean): ActiveOp[] | undefined => {
     const t = tbl(v);
@@ -1544,7 +1625,8 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     return true; // consumed, not forwarded
   }
   player.activeMagInWindow = (player.activeMagInWindow ?? 0) + mag;
-  if (add.length > 0) cureCheck.noteCause(player, 'effect'); // OT3-322: relayed to the peer below
+  // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
+  if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
   for (const op of add) player.actives.set(op.key, op);
   for (const op of remove) player.actives.delete(op.key);

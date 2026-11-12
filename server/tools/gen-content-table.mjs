@@ -29,19 +29,113 @@ const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 
 
 const items = new Set();
 const spells = {};
+// OT3-322: what each id's magic DOES, for the cure check (core/curecheck.ts): id -> its effects as
+// [effect index, attribute index (-1 none)] pairs, in record order (the index a Lua active-spell
+// effect names). Spells, potions, ingredients (all four candidates), enchantments, and an
+// enchanted item under its own id (resolved after the scan: the item names its ENCH).
+const effects = {};
+const itemEnch = {}; // item id -> enchantment id
+const enchCharge = {}; // enchantment id -> charge (non-autocalc records only; autocalc needs MGEF costs)
+// OT3-322 (M1): an item's true condition maximum (weapon/armor health, tool uses), and the
+// enchantment charge of an enchanted item (resolved after the scan).
+const itemMax = {};
+// OT3-322: object record id -> its script; script id -> the spells it casts at the player and
+// the ones it removes from the player; dialogue speaker ('*' = any speaker) -> the same for its
+// INFO results. Resolved to effects after the scan.
+const objScript = {};
+const scriptMagic = {};
+const dialogueMagic = {};
+const SCRIPTED = new Set([...ITEM_TYPES, 'ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA']);
+// MWScript: `Cast "<spell>" player` / `ExplodeSpell "<spell>"` (on the caller, who is next to the
+// player) and `player->RemoveSpell "<spell>"`. Ids may be quoted (spaces) or bare.
+const ARG = String.raw`(?:"([^"]+)"|([\w']+))`;
+const CAST_RE = new RegExp(String.raw`\bcast\s*,?\s*` + ARG + String.raw`\s*,?\s*player\b`, 'gi');
+const EXPLODE_RE = new RegExp(String.raw`\bexplodespell\s*,?\s*` + ARG, 'gi');
+const REMOVE_RE = new RegExp(String.raw`\bplayer\s*->\s*removespell\s*,?\s*` + ARG, 'gi');
+function scriptMagicOf(text) {
+  const m = { cast: new Set(), remove: new Set() };
+  for (const re of [CAST_RE, EXPLODE_RE]) for (const x of text.matchAll(re)) m.cast.add((x[1] ?? x[2]).toLowerCase());
+  for (const x of text.matchAll(REMOVE_RE)) m.remove.add((x[1] ?? x[2]).toLowerCase());
+  return m;
+}
+const mergeMagic = (into, m) => { for (const k of ['cast', 'remove']) for (const v of m[k]) into[k].add(v); };
+// ENAM (SPEL/ALCH/ENCH): effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
+const enamEffects = (rec) => rec.subs.filter(([s, d]) => s === 'ENAM' && d.length >= 24).map(([, d]) => [d.readInt16LE(0), d.readInt8(3)]);
 const races = {};
 const classes = {};
+
+// OT3-322: an item record's magic and maxima. A later record replaces an earlier one's facts.
+function itemFacts(type, id, rec) {
+  delete itemEnch[id]; delete itemMax[id];
+  if (type === 'ALCH') effects[id] = enamEffects(rec);
+  if (type === 'INGR') {
+    // IRDT: weight f32, value i32, effect i32[4], skill i32[4], attribute i32[4]; -1 = no effect.
+    const d = sub(rec, 'IRDT');
+    if (d && d.length >= 56) {
+      const e = [];
+      for (let i = 0; i < 4; i++) { const eff = d.readInt32LE(8 + i * 4); if (eff >= 0) e.push([eff, d.readInt32LE(40 + i * 4)]); }
+      effects[id] = e;
+    }
+  }
+  if (type === 'WEAP' || type === 'ARMO' || type === 'CLOT' || type === 'BOOK') {
+    const ench = zstr(sub(rec, 'ENAM')).toLowerCase();
+    if (ench) itemEnch[id] = ench;
+  }
+  // WPDT: weight f32, value i32, type i16, health u16. AODT: type i32, weight f32, value i32, health i32.
+  // RIDT (REPA): weight f32, value i32, uses i32. LKDT (LOCK/PROB): weight f32, value i32, quality f32, uses i32.
+  let h;
+  if (type === 'WEAP') { const d = sub(rec, 'WPDT'); if (d && d.length >= 12) h = d.readUInt16LE(10); }
+  else if (type === 'ARMO') { const d = sub(rec, 'AODT'); if (d && d.length >= 16) h = d.readInt32LE(12); }
+  else if (type === 'REPA') { const d = sub(rec, 'RIDT'); if (d && d.length >= 12) h = d.readInt32LE(8); }
+  else if (type === 'LOCK' || type === 'PROB') { const d = sub(rec, 'LKDT'); if (d && d.length >= 16) h = d.readInt32LE(12); }
+  if (h !== undefined && h > 0) itemMax[id] = { h };
+}
 
 function scan(path) {
   let n = 0;
   for (const rec of readRecords(path)) {
     const { type } = rec;
-    if (!(ITEM_TYPES.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS')) continue;
+    if (type === 'SCPT') {
+      // SCHD: name char[32], then counts. SCTX: the source text.
+      const name = zstr(sub(rec, 'SCHD')?.subarray(0, 32)).toLowerCase();
+      if (name) scriptMagic[name] = scriptMagicOf(zstr(sub(rec, 'SCTX')));
+      n++;
+      continue;
+    }
+    if (type === 'INFO') {
+      const result = zstr(sub(rec, 'BNAM'));
+      if (!result) continue;
+      const m = scriptMagicOf(result);
+      if (m.cast.size === 0 && m.remove.size === 0) continue;
+      const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
+      mergeMagic(dialogueMagic[speaker] ??= { cast: new Set(), remove: new Set() }, m);
+      continue;
+    }
+    if (type === 'ENCH') {
+      const id = zstr(sub(rec, 'NAME')).toLowerCase();
+      if (!id) continue;
+      effects[id] = enamEffects(rec);
+      // ENDT: type i32, cost i32, charge i32, flags i32 (1 = autocalc).
+      const d = sub(rec, 'ENDT');
+      if (d && d.length >= 16 && (d.readInt32LE(12) & 1) === 0) enchCharge[id] = d.readInt32LE(8);
+      else delete enchCharge[id];
+      n++;
+      continue;
+    }
+    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS')) continue;
     const id = zstr(sub(rec, 'NAME')).toLowerCase();
     if (!id) continue;
     n++;
-    if (ITEM_TYPES.has(type)) items.add(id);
-    else if (type === 'SPEL') {
+    if (SCRIPTED.has(type)) {
+      const scri = zstr(sub(rec, 'SCRI')).toLowerCase();
+      if (scri) objScript[id] = scri; else delete objScript[id];
+    }
+    if (ITEM_TYPES.has(type)) {
+      items.add(id);
+      itemFacts(type, id, rec);
+    } else if (SCRIPTED.has(type)) {
+      // an activator, container, door or actor: only its script mattered
+    } else if (type === 'SPEL') {
       // ENAM: effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
       let mag = 0, dur = 0;
       for (const [s, d] of rec.subs) if (s === 'ENAM') { dur = Math.max(dur, d.readInt32LE(12)); mag = Math.max(mag, d.readInt32LE(20)); }
@@ -50,6 +144,7 @@ function scan(path) {
       const spdt = sub(rec, 'SPDT');
       const t = spdt && spdt.length >= 4 ? spdt.readInt32LE(0) : undefined;
       spells[id] = t === undefined ? { mag, dur } : { mag, dur, t };
+      effects[id] = enamEffects(rec);
     } else if (type === 'RACE') {
       // RADT: 7 x (skill i32, bonus i32), 8 x (male i32, female i32), then height/weight/flags.
       const d = sub(rec, 'RADT');
@@ -80,7 +175,35 @@ const files = args.filter((_, i) => i !== o && i !== o + 1);
 if (files.length === 0) { console.error('no content files given'); process.exit(2); }
 
 for (const f of files) console.log(`${f}: ${scan(f)} records`);
+// OT3-322: resolve what the scan could only name. An enchanted item casts its enchantment (and
+// carries its charge); a scripted object, or a speaker's dialogue results, apply the effects of
+// the spells they cast at the player, plus a pseudo-effect per spell they remove (Cure Common
+// Disease 69 for a disease, Cure Blight Disease 70 for a blight, Remove Curse 100 for anything else).
+for (const [item, ench] of Object.entries(itemEnch)) {
+  if (effects[ench]) effects[item] = effects[ench];
+  if (enchCharge[ench] !== undefined) (itemMax[item] ??= {}).ch = enchCharge[ench];
+}
+function magicEffects(m) {
+  const e = [];
+  for (const sp of m.cast) for (const x of effects[sp] ?? []) e.push(x);
+  for (const sp of m.remove) { const t = spells[sp]?.t; e.push([t === 3 ? 69 : t === 2 ? 70 : 100, -1]); }
+  const seen = new Set();
+  return e.filter(([a, b]) => { const k = `${a}:${b}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+const objectEffects = {};
+for (const [obj, scr] of Object.entries(objScript)) {
+  const m = scriptMagic[scr];
+  if (!m) continue;
+  const e = magicEffects(m);
+  if (e.length > 0) objectEffects[obj] = e;
+}
+const dialogueEffects = {};
+for (const [speaker, m] of Object.entries(dialogueMagic)) {
+  const e = magicEffects(m);
+  if (e.length > 0) dialogueEffects[speaker] = e;
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
-Object.assign(doc, { items: [...items].sort(), spells, races, classes });
+Object.assign(doc, { items: [...items].sort(), spells, races, classes, effects, objectEffects, dialogueEffects, itemMax });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
-console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes`);
+console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima`);

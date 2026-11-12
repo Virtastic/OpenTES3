@@ -40,6 +40,16 @@ interface ContentTableDoc {
   spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
   races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number> }>;
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
+  // OT3-322 (same tool; absent in older tables): magic effects as [effect index, attribute index
+  // or -1] pairs. `effects`: spell, potion, ingredient, enchantment or enchanted-item id, in record
+  // order. `objectEffects`: an object whose script casts at (or removes a spell from) the player.
+  // `dialogueEffects`: a speaker's ('*' = any speaker's) dialogue results, the same way.
+  effects?: Record<string, [number, number][]>;
+  objectEffects?: Record<string, [number, number][]>;
+  dialogueEffects?: Record<string, [number, number][]>;
+  // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
+  // enchantment charge (ch; only for a non-autocalc enchantment).
+  itemMax?: Record<string, { h?: number; ch?: number }>;
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
   // operator override; the game data's own kill stages come from story-kills.json, see
   // StoryKills). A story actor takes no damage from a player unless THAT character's quest
@@ -48,6 +58,12 @@ interface ContentTableDoc {
   // OT3-179: personal stashes, as "<cellKey>|<refKey>" (e.g. "balmora, south wall cornerclub|c:1234:0").
   // Each character sees only what they put in; the content's own items never appear.
   stashes?: string[];
+}
+
+// A client-named key into a table map: own keys only (never "constructor" off the prototype).
+function ownOf<T>(m: Record<string, T> | undefined, key: string): T | undefined {
+  const k = key.toLowerCase();
+  return m && Object.hasOwn(m, k) ? m[k] : undefined;
 }
 
 // ESM skill order; a skill's specialization is index / 9 (combat, magic, stealth).
@@ -384,6 +400,26 @@ export class ContentTable {
   spellType(id: string): number | undefined {
     const t = this.doc.spells?.[id.toLowerCase()]?.t;
     return typeof t === 'number' ? t : undefined;
+  }
+
+  // OT3-322: what an id's magic does ([effect, attribute] pairs). undefined = the table does not
+  // know (an older table, a custom record, an unknown id): the cure check falls back to "a cause
+  // of this kind happened".
+  effectsOf(id: string): [number, number][] | undefined {
+    return ownOf(this.doc.effects, id);
+  }
+  hasEffects(): boolean { return this.doc.effects !== undefined; }
+  objectEffects(recordId: string): [number, number][] | undefined {
+    if (!this.doc.objectEffects) return undefined;
+    return ownOf(this.doc.objectEffects, recordId) ?? [];
+  }
+  dialogueEffects(speaker: string): [number, number][] | undefined {
+    const d = this.doc.dialogueEffects;
+    if (!d) return undefined;
+    return [...(ownOf(d, speaker) ?? []), ...(ownOf(d, '*') ?? [])];
+  }
+  itemMax(id: string): { h?: number; ch?: number } | undefined {
+    return ownOf(this.doc.itemMax, id);
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.

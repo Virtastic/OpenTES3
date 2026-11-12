@@ -5,61 +5,167 @@
 // Since OT3-300 a client's report that an attribute's damage FELL, or that a spell left its book,
 // is sent to the peer as a cure of the avatar (AvatarRestore `ad` / `cure`). Unchecked, a
 // modified client cleared attribute damage and stripped diseases mid-fight at will. A cure now
-// needs a CAUSE the server saw for that player within CURE_CAUSE_MS:
+// needs a CAUSE the server saw for that player within CURE_CAUSE_MS, and the cause has to be one
+// that could cure THAT thing: it carries the magic effects it applied ([effect, attribute]
+// pairs from the content table, tools/gen-content-table.mjs):
 //   effect    the client's own active-spell add was accepted and relayed to the peer (a potion,
-//             a spell or a scroll it used on itself: PlayerActiveSpells);
-//   item      an item left the inventory in a declaration (a potion drunk: PlayerInventory);
-//   cast      magicka was spent (a spell cast: PlayerStatsDynamic);
-//   rest      a rest of at least an hour (WorldTimeRequest reason=rest);
-//   level     a level-up (PlayerLevel);
-//   quest     a journal write (JournalEntry: a quest script or dialogue result ran);
-//   dialogue  a dialogue result touched a world object ("@dialogue:" ScriptEffect/ObjectEnabled).
-// HONEST PATHS THE SERVER CANNOT MATCH: a shrine activation, a temple/healer cure bought in
-// dialogue that writes no journal and touches no object, a quest script's RestoreAttribute /
-// RemoveSpell with no journal write, the console. That is why [limits] cureCheck defaults to
-// `observe` (counted + logged, applied) and `enforce` refuses them.
-// ALWAYS ENFORCED, whatever the mode:
+//             a spell or a scroll it used on itself: PlayerActiveSpells; the record's effects at
+//             the indexes the add names);
+//   item      an item left the inventory in a declaration (a potion drunk, a scroll read, an
+//             ingredient eaten: PlayerInventory; that item's effects);
+//   charge    an enchanted item's charge fell (cast on use: PlayerInventory itemStates);
+//   cast      magicka was spent (PlayerStatsDynamic), with the effects of the spells the player
+//             pressed cast on just before (CombatCast);
+//   activate  the player activated an object whose script casts at the player or removes a spell
+//             from them (a shrine, an altar: ObjectActivated/ScriptActivate `rid`);
+//   dialogue  the player is (or just was) in conversation with a speaker whose dialogue results
+//             cast at or remove a spell from the player (DialogueLock `rid`; a healer's cure, a
+//             Temple/Cult blessing bought in dialogue), or a dialogue result touched an object;
+//   rest      a rest of at least an hour (WorldTimeRequest reason=rest): any attribute;
+//   level     a level-up (PlayerLevel): any attribute;
+//   quest     a journal write (JournalEntry: a quest script or dialogue result ran): anything.
+// A cause whose effects the table does not know (an older table, an unknown or custom id) is
+// "causes only": it matches anything, as before the table carried effects.
+//
+// WHAT IS REFUSED. Always, whatever the mode:
 //   combat    an attribute cure while the player was hurt on the peer (an hp fall, an effect the
 //             world landed on the avatar, or that attribute's damage rising) inside COMBAT_MS,
-//             with no relayed `effect` cause: curing mid-fight needs a potion/spell the peer was
-//             told about. (The relayed effect is applied by the peer itself, so the `ad` cure is
-//             only the bookkeeping of something the peer already did.)
-//   budget    more than CURE_BUDGET cures of one attribute per CURE_BUDGET_WINDOW_MS.
-//   protected (H2, spells) a spell the client did not add itself and that no cure effect can
-//             remove (curses, abilities, vampirism, lycanthropy, corprus): see spellprovenance.
+//             without a relayed `effect` cause that restores that attribute;
+//   budget    more than CURE_BUDGET cures of one attribute per CURE_BUDGET_WINDOW_MS;
+//   protected (H2, spells) a curse, ability, vampirism, lycanthropy or corprus a bare
+//             declaration removes (playerstate.ts spellRemovable; only a journal write lets one go).
+// In `enforce` also: a cure with no cause (`*_nocause`) or only causes that cure something else
+// (`*_mismatch`: a Restore Strength for an Agility cure, a Restore effect for a disease). In
+// `observe` those are counted as `*_observed` and applied.
+// ORDER: a cause can land after the cure it explains (the inventory diff is 2 s, the attribute
+// report 1 s), so an unmatched cure under enforce -- and a mid-fight one in either mode -- waits
+// up to CURE_GRACE_MS for its cause before it is refused (`check` with `later`; `sweep`).
+//
+// INVARIANT: THIS MODULE CLASSIFIES, IT NEVER GRANTS. A cause report changes nothing by itself:
+// it only lets a client's OWN declared fall (bounded by what the record held) through. No cause
+// adds an item, a stat, a spell or an effect anywhere. (test/curecheck.test.ts asserts it.)
 import { log } from '../log';
 import { metrics } from '../metrics';
 import type { Player } from './players';
 
 export type CureCheckMode = 'observe' | 'enforce';
-export type CureCause = 'effect' | 'item' | 'cast' | 'rest' | 'level' | 'quest' | 'dialogue';
+export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest';
+/** [magic effect index, attribute index or -1]; ESM order (components/esm3/loadmgef.cpp). */
+export type Eff = [number, number];
+
+export const EFFECT = {
+  CureCommonDisease: 69, CureBlightDisease: 70, CureCorprusDisease: 71, CurePoison: 72, CureParalyzation: 73,
+  RestoreAttribute: 74, RestoreHealth: 75, RestoreMagicka: 76, RestoreFatigue: 77, RestoreSkill: 78, RemoveCurse: 100,
+} as const;
+// OpenMW Lua's attribute ids, in ESM index order.
+export const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+// A custom (spellmaker / enchanting) record's effects name ids as strings (world.lua EFFECT_FIELDS).
+const EFFECT_BY_NAME: Record<string, number> = Object.assign(Object.create(null), {
+  curecommondisease: 69, cureblightdisease: 70, curecorprusdisease: 71, curepoison: 72, cureparalyzation: 73,
+  restoreattribute: 74, restorehealth: 75, restoremagicka: 76, restorefatigue: 77, restoreskill: 78, removecurse: 100,
+});
 
 export const CURE_CAUSE_MS = 20_000;
 export const COMBAT_MS = 5_000;
 export const CURE_BUDGET = 4;
 export const CURE_BUDGET_WINDOW_MS = 60_000;
+export const CURE_GRACE_MS = 3_000;
+// Client-originated cause reports (activate, dialogue) are capped per kind: past it they are
+// ignored (and counted as cause_capped). An honest player activates a shrine a few times a minute.
+export const CAUSE_REPORT_CAP = 6;
+export const CAUSE_REPORT_WINDOW_MS = 10_000;
+const MAX_CAUSES = 32;
+const MAX_TALK_MS = 10 * 60_000; // a conversation "open" longer than this is a lost release
 const LOG_EVERY_MS = 10_000;
+const CAPPED_KINDS = new Set<CureCause>(['activate', 'dialogue']);
+// Causes that heal attribute damage whatever it was (no effect list): a rest, a level-up, a quest.
+const ANY_ATTR = new Set<CureCause>(['rest', 'level', 'quest']);
+const ANY_SPELL = new Set<CureCause>(['quest']);
 
+/** What a cure takes away: an attribute's damage, or a curable spell (SPDT 2 blight, 3 disease). */
+export type Need = { what: 'attr'; attr: string } | { what: 'spell'; id: string; t?: number };
+
+interface Cause { kind: CureCause; at: number; effects?: Eff[] }
+interface Pending { need: Need; combat: boolean; at: number; later: { accept(): void; refuse(): void } }
 interface State {
-  causes: Map<CureCause, number>;
+  causes: Cause[];
   hitAt?: number;
   attrHitAt: Map<string, number>;
   budget: Map<string, { at: number; n: number }>;
+  reports: Map<CureCause, { at: number; n: number }>;
+  pending: Map<string, Pending>;
+  talk?: { at: number; effects?: Eff[] };
   loggedAt?: number;
   suppressed: number;
 }
 const states = new WeakMap<Player, State>();
+const withPending = new Set<Player>();
 const stateOf = (p: Player): State => {
   let s = states.get(p);
-  if (!s) states.set(p, (s = { causes: new Map(), attrHitAt: new Map(), budget: new Map(), suppressed: 0 }));
+  if (!s) states.set(p, (s = { causes: [], attrHitAt: new Map(), budget: new Map(), reports: new Map(), pending: new Map(), suppressed: 0 }));
   return s;
 };
+
+/** A custom record's effects (RecordStore data: { effects: [{ id, affectedAttribute }] }), or undefined. */
+export function customEffects(data: unknown): Eff[] | undefined {
+  const fx = (data as { effects?: unknown } | undefined)?.effects;
+  if (!Array.isArray(fx)) return undefined;
+  return fx.map((e: { id?: unknown; affectedAttribute?: unknown }) => {
+    const eff = typeof e?.id === 'string' ? EFFECT_BY_NAME[e.id.toLowerCase()] ?? -2 : -2;
+    const a = typeof e?.affectedAttribute === 'string' ? ATTRS.indexOf(e.affectedAttribute.toLowerCase()) : -1;
+    return [eff, a] as Eff;
+  });
+}
+
+function matches(c: Cause, need: Need): boolean {
+  if (need.what === 'attr') {
+    if (ANY_ATTR.has(c.kind)) return true;
+    if (!c.effects) return true; // causes-only fallback
+    const ai = ATTRS.indexOf(need.attr);
+    return c.effects.some(([e, a]) => e === EFFECT.RestoreAttribute && (a === ai || a < 0));
+  }
+  if (ANY_SPELL.has(c.kind)) return true;
+  if (!c.effects) return true;
+  const want = need.t === 3 ? [EFFECT.CureCommonDisease] : need.t === 2 ? [EFFECT.CureBlightDisease]
+    : [EFFECT.CureCommonDisease, EFFECT.CureBlightDisease];
+  return c.effects.some(([e]) => want.includes(e as 69 | 70));
+}
 
 export const cureCheck = {
   mode: 'observe' as CureCheckMode,
   now: () => Date.now(),
+  // Content lookups (server.ts wires the ContentTable and RecordStore). Absent = no table:
+  // every cause is "causes only".
+  effectsOf: undefined as ((id: string) => Eff[] | undefined) | undefined,
+  objectEffects: undefined as ((recordId: string) => Eff[] | undefined) | undefined,
+  dialogueEffects: undefined as ((speaker: string) => Eff[] | undefined) | undefined,
 
-  noteCause(p: Player, kind: CureCause): void { stateOf(p).causes.set(kind, this.now()); },
+  /** The effects of these spells/items (union); undefined when any one is unknown to the table. */
+  effectsOfIds(ids: Iterable<string>): Eff[] | undefined {
+    if (!this.effectsOf) return undefined;
+    const out: Eff[] = [];
+    for (const id of ids) {
+      const e = this.effectsOf(id);
+      if (!e) return undefined;
+      out.push(...e);
+    }
+    return out;
+  },
+
+  /** A cause the server saw. `effects` undefined = unknown (matches anything). Never grants. */
+  noteCause(p: Player, kind: CureCause, effects?: Eff[]): void {
+    const s = stateOf(p);
+    const now = this.now();
+    if (CAPPED_KINDS.has(kind)) {
+      const r = s.reports.get(kind);
+      const n = r && now - r.at <= CAUSE_REPORT_WINDOW_MS ? r.n : 0;
+      if (n >= CAUSE_REPORT_CAP) { metrics.cureRefused.inc({ kind: 'cause_capped' }); return; }
+      s.reports.set(kind, { at: n > 0 ? r!.at : now, n: n + 1 });
+    }
+    s.causes.push(effects ? { kind, at: now, effects: effects.slice(0, 64) } : { kind, at: now });
+    while (s.causes.length > MAX_CAUSES || (s.causes.length > 0 && now - s.causes[0]!.at > CURE_CAUSE_MS)) s.causes.shift();
+    this.recheck(p, s);
+  },
   /** The player was hurt on the peer (hp fell, or the world landed an effect on the avatar). */
   noteHit(p: Player): void { stateOf(p).hitAt = this.now(); },
   /** This attribute's damage rose on the record (the peer's Damage Attribute coming back). */
@@ -69,48 +175,132 @@ export const cureCheck = {
     if (s.attrHitAt.size > 64) s.attrHitAt.clear();
   },
 
-  /** The causes seen within CURE_CAUSE_MS. */
+  /** The kinds of the causes seen within CURE_CAUSE_MS. */
   causes(p: Player): CureCause[] {
+    return [...new Set(this.live(p).map((c) => c.kind))];
+  },
+  live(p: Player): Cause[] {
     const now = this.now();
-    return [...stateOf(p).causes].filter(([, at]) => now - at <= CURE_CAUSE_MS).map(([k]) => k);
+    const s = stateOf(p);
+    const out = s.causes.filter((c) => now - c.at <= CURE_CAUSE_MS);
+    // An open conversation is a standing dialogue cause (a result can run at any point in it).
+    if (s.talk && now - s.talk.at <= MAX_TALK_MS) out.push(s.talk.effects ? { kind: 'dialogue', at: now, effects: s.talk.effects } : { kind: 'dialogue', at: now });
+    return out;
   },
 
-  /** H1: may this attribute's damage fall? accept = send the cure; false = drop and correct back. */
-  attr(p: Player, attr: string): { accept: boolean; why: string } {
+  /**
+   * The player's conversation (DialogueLock): `speaker` = the record id they now talk to (its
+   * dialogue results' effects, plus every speaker's), undefined = the window closed (a cause
+   * for CURE_CAUSE_MS more: a result's effect is reported after the window shuts).
+   */
+  noteTalk(p: Player, speaker: string | undefined): void {
+    const s = stateOf(p);
+    if (speaker === undefined) {
+      if (s.talk) { const fx = s.talk.effects; s.talk = undefined; this.noteCause(p, 'dialogue', fx); }
+      return;
+    }
+    s.talk = { at: this.now(), effects: this.dialogueEffects?.(speaker) };
+    this.noteCause(p, 'dialogue', s.talk.effects);
+  },
+  /** A scripted object the player activated (`rid` its record id): the effects its script applies. */
+  noteActivate(p: Player, rid: string | undefined): void {
+    if (!this.objectEffects) { this.noteCause(p, 'activate'); return; }
+    // An object whose script cures nothing is a cause that matches nothing (and still counts
+    // against the report cap).
+    this.noteCause(p, 'activate', rid === undefined ? [] : this.objectEffects(rid) ?? []);
+  },
+
+  /**
+   * May this cure go through? 'accept' = now; 'refuse' = never (correct the client back);
+   * 'pending' = only with `later`: it waits CURE_GRACE_MS for a cause, then `later.accept()` or
+   * `later.refuse()` runs. A key already pending is replaced (keeping its start).
+   */
+  check(p: Player, key: string, need: Need, later?: Pending['later']): 'accept' | 'refuse' | 'pending' {
     const s = stateOf(p);
     const now = this.now();
-    const causes = this.causes(p);
-    const relayed = causes.includes('effect');
-    const lastHit = Math.max(s.hitAt ?? -Infinity, s.attrHitAt.get(attr) ?? -Infinity);
-    if (now - lastHit <= COMBAT_MS && !relayed) return this.refuse(p, 'attr_combat', { attr, causes });
-    const b = s.budget.get(attr);
-    const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
-    if (n >= CURE_BUDGET) return this.refuse(p, 'attr_budget', { attr, n });
-    if (causes.length === 0) {
-      if (this.mode === 'enforce') return this.refuse(p, 'attr_nocause', { attr });
-      this.count(p, 'attr_nocause_observed', { attr });
+    const live = this.live(p);
+    let combat = false;
+    if (need.what === 'attr') {
+      const lastHit = Math.max(s.hitAt ?? -Infinity, s.attrHitAt.get(need.attr) ?? -Infinity);
+      combat = now - lastHit <= COMBAT_MS;
+      const b = s.budget.get(need.attr);
+      const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
+      if (n >= CURE_BUDGET) { this.refuse(p, 'attr_budget', { attr: need.attr, n }); return 'refuse'; }
     }
-    s.budget.set(attr, { at: n > 0 ? b!.at : now, n: n + 1 });
-    if (s.budget.size > 64) s.budget.clear();
-    return { accept: true, why: causes.join(',') || 'observed' };
+    const verdict = this.judge(need, combat, live);
+    if (verdict === 'ok') return this.accepted(p, need, live, false);
+    const base = need.what === 'attr' ? 'attr' : 'spell';
+    const why = combat ? `${base}_combat` : `${base}_${verdict}`;
+    if (!combat && this.mode === 'observe') {
+      this.count(p, `${why}_observed`, this.detail(need, live));
+      return this.accepted(p, need, live, true);
+    }
+    if (later) {
+      const had = s.pending.get(key);
+      s.pending.set(key, { need, combat, at: had?.at ?? now, later });
+      withPending.add(p);
+      return 'pending';
+    }
+    this.refuse(p, why, this.detail(need, live));
+    return 'refuse';
   },
 
-  /** H2: may this curable spell (a common disease or blight) leave the book? */
-  spell(p: Player, id: string): { accept: boolean; why: string } {
-    const causes = this.causes(p);
-    if (causes.length > 0) return { accept: true, why: causes.join(',') };
-    if (this.mode === 'enforce') return this.refuse(p, 'spell_nocause', { spell: id });
-    this.count(p, 'spell_nocause_observed', { spell: id });
-    return { accept: true, why: 'observed' };
+  judge(need: Need, combat: boolean, live: Cause[]): 'ok' | 'nocause' | 'mismatch' {
+    const pool = combat ? live.filter((c) => c.kind === 'effect') : live;
+    if (pool.some((c) => matches(c, need))) return 'ok';
+    return pool.length === 0 ? 'nocause' : 'mismatch';
+  },
+
+  accepted(p: Player, need: Need, _live: Cause[], _observed: boolean): 'accept' {
+    if (need.what === 'attr') {
+      const s = stateOf(p);
+      const now = this.now();
+      const b = s.budget.get(need.attr);
+      const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
+      s.budget.set(need.attr, { at: n > 0 ? b!.at : now, n: n + 1 });
+      if (s.budget.size > 64) s.budget.clear();
+    }
+    return 'accept';
+  },
+
+  recheck(p: Player, s: State): void {
+    if (s.pending.size === 0) return;
+    const live = this.live(p);
+    for (const [key, e] of [...s.pending]) {
+      if (this.judge(e.need, e.combat, live) !== 'ok') continue;
+      s.pending.delete(key);
+      this.accepted(p, e.need, live, false);
+      e.later.accept();
+    }
+    if (s.pending.size === 0) withPending.delete(p);
+  },
+
+  /** Refuse every cure that waited CURE_GRACE_MS for a cause (server.ts ticks it). */
+  sweep(): void {
+    const now = this.now();
+    for (const p of [...withPending]) {
+      const s = stateOf(p);
+      for (const [key, e] of [...s.pending]) {
+        if (now - e.at < CURE_GRACE_MS) continue;
+        s.pending.delete(key);
+        const live = this.live(p);
+        const base = e.need.what === 'attr' ? 'attr' : 'spell';
+        this.refuse(p, e.combat ? `${base}_combat` : `${base}_${this.judge(e.need, false, live)}`, this.detail(e.need, live));
+        e.later.refuse();
+      }
+      if (s.pending.size === 0) withPending.delete(p);
+    }
+  },
+  pendingCount(p: Player): number { return stateOf(p).pending.size; },
+
+  detail(need: Need, live: Cause[]): Record<string, unknown> {
+    return { ...(need.what === 'attr' ? { attr: need.attr } : { spell: need.id }), causes: [...new Set(live.map((c) => c.kind))] };
   },
 
   /** H2: a spell no bare declaration may remove. Always refused. */
   protectedSpell(p: Player, id: string): void { this.refuse(p, 'spell_protected', { spell: id }); },
 
-  refuse(p: Player, kind: string, detail: Record<string, unknown>): { accept: false; why: string } {
-    this.count(p, kind, detail);
-    return { accept: false, why: kind };
-  },
+  refuse(p: Player, kind: string, detail: Record<string, unknown>): void { this.count(p, kind, detail); },
   count(p: Player, kind: string, detail: Record<string, unknown>): void {
     metrics.cureRefused.inc({ kind });
     const s = stateOf(p);

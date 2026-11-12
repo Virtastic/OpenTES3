@@ -544,7 +544,9 @@ function quests.onActivate(object, actor)
     if not script then return end
     -- 1.7.1: the server's trace for a quest write this activation's OnActivate may make outside
     -- a conversation (quests.ts guestWriteUnbacked). Sent before the script runs, so it lands first.
-    mp.sendEvent('ObjectActivated', { ref = object, cellKey = cellKeyOf(object.cell) })
+    -- OT3-322: rid = the record, so the server knows what this object's script may do to us (a
+    -- shrine's cast is a cure cause: core/curecheck.ts). It classifies; it grants nothing.
+    mp.sendEvent('ObjectActivated', { ref = object, cellKey = cellKeyOf(object.cell), rid = object.recordId })
     -- The NPC we are talking to is already watched for the whole conversation (armWatch on
     -- the grant); the re-run activation must not shorten that to the 6 s window.
     if lockHeld and lockHeld.id == object.id and memberWatch[object.id] then return end
@@ -662,6 +664,7 @@ local function requestLock(obj, forced)
     if not a then return end
     mp.sendEvent('DialogueLock', {
         ref = a.ref, net = a.net, cellKey = deps.ownCellKeyFn(), want = true,
+        rid = obj.recordId, -- OT3-322: the speaker, whose dialogue results may cure us (curecheck)
     })
 end
 

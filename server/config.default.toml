@@ -354,12 +354,17 @@ probationHours = 24
 itemSourceCheck = "observe"
 # OT3-322: a client saying an attribute's damage fell, or a curable disease left its spellbook,
 # is a cure of its avatar on the peer. It needs a cause the server saw for that player in the
-# last 20 s (a potion/spell it used, an item used up, magicka spent, a rest, a level-up, a
-# journal write, a dialogue result). "observe" = an unmatched cure is counted
-# (omwmp_cure_refused_total{kind="*_observed"}), logged and applied; "enforce" = refused and
-# the client corrected back. ALWAYS refused in both: an attribute cure within 5 s of the player
-# being hurt on the peer with no potion/spell relayed, more than 4 cures of one attribute a
-# minute, and removing a curse/ability/vampirism/lycanthropy/corprus the client did not add.
+# last 20 s that cures THAT thing (core/curecheck.ts): a potion/scroll/ingredient used up, an own
+# active effect relayed, an enchanted item's charge spent, a spell cast, a scripted object
+# activated (a shrine), a conversation with a speaker whose results cure, a rest or level-up (any
+# attribute), a journal write (anything). With a content table that carries `effects`
+# (tools/gen-content-table.mjs) a cause must carry the matching effect (Restore Attribute of that
+# attribute, Cure Common/Blight Disease); without one any cause counts. "observe" = an unmatched
+# cure is counted (omwmp_cure_refused_total{kind="*_observed"}), logged and applied; "enforce" =
+# it waits 3 s for its cause, then is refused and the client corrected back. ALWAYS refused in
+# both: an attribute cure within 5 s of the player being hurt on the peer without a relayed effect
+# restoring it, more than 4 cures of one attribute a minute, and removing a curse/ability/
+# vampirism/lycanthropy/corprus without a journal write.
 cureCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
