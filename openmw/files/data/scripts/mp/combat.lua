@@ -164,6 +164,30 @@ end
 -- Spell damage forwarded from a puppet (see puppet.lua forwardMagicHits). Same addressing
 -- rules as onPuppetHit: a player victim needs PvP on, an actor victim is addressed by cell.
 -- The server has always implemented CombatSpellHit; until now no client ever sent one.
+-- CHARM IS THE CASTER'S. Dialogue and haggling run on the caster's own client against its
+-- puppet of the NPC, and the puppet seam (spelleffects.cpp) forwards every effect to the peer
+-- without adding its magnitude locally -- so a Charm moved the peer's NPC and never the
+-- disposition the caster talks to. The caster's engine gets the magnitude on its own puppet for
+-- the effect's duration (activeEffects:modify from this global script), and nobody else's does:
+-- per caster by construction. The peer still applies it (its own NPC), harmlessly.
+-- Returns the timer handle's undo (tests); nil when nothing was applied.
+function combat.localCharm(victim, magnitude, duration)
+    if mp.isSystem() then return nil end
+    local mag = math.floor((tonumber(magnitude) or 0) + 0.5)
+    local dur = tonumber(duration) or 0
+    if mag <= 0 or dur <= 0 or not (victim and types.NPC.objectIsInstance(victim)) then return nil end
+    local ok = pcall(function() types.Actor.activeEffects(victim):modify(mag, 'charm') end)
+    if not ok then return nil end
+    local undone = false
+    local function undo()
+        if undone then return end
+        undone = true
+        pcall(function() if victim:isValid() then types.Actor.activeEffects(victim):modify(-mag, 'charm') end end)
+    end
+    pcall(function() require('openmw.async'):newUnsavableSimulationTimer(dur, undo) end)
+    return undo
+end
+
 function combat.onPuppetSpellHit(data)
     local function note(why) pcall(function() mp.set('spellFwd', why) end) end
     local effects = data.effects or {}
@@ -185,6 +209,19 @@ function combat.onPuppetSpellHit(data)
     elseif data.victim and data.victim:isValid() then
         local cellKey = deps.cellKeyOfObj(data.victim)
         if not cellKey then note('no-cell') return end
+        for _, e in ipairs(effects) do
+            if string.lower(tostring(e.id)) == 'charm' then
+                -- The hit carries no duration (puppet.lua): the record's effect has it.
+                local dur = tonumber(e.duration) or 0
+                if dur <= 0 then pcall(function()
+                    local fx = combat.recordEffectsOf(data.spellId)
+                    local re = fx and (type(e.index) == 'number' and fx[e.index + 1] or nil)
+                    if not re then for _, x in ipairs(fx or {}) do if string.lower(tostring(x.id)) == 'charm' then re = x break end end end
+                    dur = re and tonumber(re.duration) or 0
+                end) end
+                combat.localCharm(data.victim, e.magnitude, dur)
+            end
+        end
         local netId = deps.netIdOf and deps.netIdOf(data.victim)
         target = { ref = (not netId) and data.victim or nil, net = netId, cellKey = cellKey }
         local epoch = deps.epochOf(cellKey)
@@ -326,6 +363,7 @@ local function sourceEffects(id)
     return nil
 end
 
+combat.recordEffectsOf = sourceEffects
 combat.handlers.MP_CombatSpellHit = function(data)
     local victim = resolveVictim(data)
     -- The peer's side of s59 (#432), like CombatHit's: whether the cast arrived, resolved,

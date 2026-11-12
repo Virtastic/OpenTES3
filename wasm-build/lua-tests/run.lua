@@ -6148,6 +6148,37 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('combat fix: Charm lands on the CASTER\'s own puppet for its duration (its dialogue reads it)')
+do
+  local function run(system)
+    stubs.install({ system = system })
+    package.loaded['scripts.mp.world'] = nil
+    local T = package.loaded['openmw.types']
+    local mods = {}
+    T.NPC.objectIsInstance = function(o) return o.npc == true end
+    T.Actor.activeEffects = function(o) return { modify = function(_, v, id) mods[#mods + 1] = { o = o, v = v, id = id } end } end
+    local timers = {}
+    package.loaded['openmw.async'] = { newUnsavableSimulationTimer = function(_, d, fn) timers[#timers + 1] = { d = d, fn = fn } end }
+    package.loaded['openmw.core'].magic.spells.records['charm spell'] = { effects = { { id = 'charm', duration = 30 } } }
+    local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+    combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return 3 end,
+      cellKeyOfObj = function() return '-2,-9' end, netIdOf = function() return nil end, epochOf = function() return 1 end,
+      isPvpEnabled = function() return false end })
+    local npc = { npc = true, recordId = 'arrille', isValid = function() return true end }
+    combat.onPuppetSpellHit({ victim = npc, spellId = 'charm spell', beneficial = false,
+      effects = { { id = 'charm', magnitude = 20, duration = 0, index = 0 } } })
+    package.loaded['openmw.async'] = nil
+    return mods, timers
+  end
+  local mods, timers = run(false)
+  check('the caster\'s puppet gets the charm magnitude', #mods == 1 and mods[1].v == 20 and mods[1].id == 'charm', tostring(#mods))
+  check('for the record\'s duration', #timers == 1 and timers[1].d == 30)
+  if timers[1] then timers[1].fn(); timers[1].fn() end
+  check('and loses it, once, when that runs out', #mods == 2 and mods[2].v == -20)
+  local pm = run(true)
+  check('the peer adds nothing to its own NPC this way (it applies the effect natively)', #pm == 0)
+end
+
 print('OT3-164 story licence: an unmapped PLAYER is refused, a non-player source is not')
 do
   stubs.install({ system = true })

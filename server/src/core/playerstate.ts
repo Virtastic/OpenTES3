@@ -334,9 +334,11 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // spell stance to Nothing; the owner's client casts and forwards the hit), so nothing on
     // the peer ever SPENDS magicka -- and under raise-only the cost of every spell was a
     // "lower" claim thrown away, then overwritten by the avatar's full bar on its next
-    // report: casting was free. A spend is accepted like a restore, clamped to [0, base];
-    // the trade is that Damage Magicka landed on the avatar is re-raised by the client's next
-    // diff, which is rare, against free spells for every mage, which is constant.
+    // report: casting was free. A spend is accepted like a restore, clamped to [0, base].
+    // A LOSS THE WORLD DEALT (Damage/Absorb Magicka on the avatar) is not undone by it: the
+    // peer's report writes the doc and the owner's bar (SelfStats), and a claim carrying its
+    // change as `d` lands on top of that (avatarstats.test.ts). Only a client too old to send
+    // `d` re-raises it with an absolute `c`.
     const spend = (v: DynamicStatDoc) => {
       const have = cur?.mp; if (have === undefined) return undefined;
       const b = newBase('mp', v) ?? have.b;

@@ -854,3 +854,27 @@ test('a spell the owner drops is cured on the avatar; a peer report of it in fli
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore'), 'no cure for a spell the record lacked');
 });
+
+// Combat fix (audit "Drain/Absorb Magicka is undone by the owner's client"): a magicka LOSS the
+// world dealt the avatar (Damage/Absorb Magicka from an NPC or a duel partner) reaches the doc
+// on the peer's report and the owner on SelfStats; the owner's next spend, carried as `d`, lands
+// on top of it -- it is not re-raised to the client's pre-hit bar.
+test('a magicka loss dealt on the peer sticks through the owner\'s next spend', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(100) }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 50);
+  // An Absorb Magicka on the avatar: 30 gone, on the peer.
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(100), mp: { c: 20, b: 50 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 20);
+  // The owner, whose last frame still showed 50, casts for 10 (c built from its stale bar).
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 40, b: 50, d: -10 } });
+  const spend = await peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; mp?: unknown })?.id === a.playerId && (v as { mp?: unknown }).mp !== undefined);
+  assert.equal((spend.value as { mp?: { c?: number; g?: number } }).mp?.c, 10, 'the spend lands on the damaged bar (20 - 10), not the stale 40');
+  assert.equal((spend.value as { mp?: { g?: number } }).mp?.g, -10, 'the avatar is told the change, not a bar to overwrite with');
+});
