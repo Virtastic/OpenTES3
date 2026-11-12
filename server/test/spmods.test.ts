@@ -223,10 +223,30 @@ test('saves remember the profile that made them; a mismatch names the missing pl
   assert.equal(r.map['/s/2.omwsave'].profile, 'vanilla');
   const ps = M.parseProfiles(modlib, null);
   const mm = M.saveMismatch(r.map['/s/1.omwsave'], ['A.esp'], ps);
-  assert.deepEqual(J(mm), { missing: ['B.esp'], profile: 'custom', profileName: 'My mods', canSwitch: true });
+  assert.deepEqual(J(mm), { missing: ['B.esp'], added: [], reordered: null, profile: 'custom', profileName: 'My mods', canSwitch: true });
+  assert.equal(M.mismatchLabel(mm), 'Mods differ: missing');
   assert.equal(M.saveMismatch(r.map['/s/1.omwsave'], ['a.esp', 'b.esp', 'c.esp'], ps), null);
   assert.equal(M.saveMismatch({ profile: null, content: null }, [], ps), null, 'an unknown save is never flagged');
   assert.equal(M.saveMismatch({ ...rec, profile: 'gone' }, [], ps).canSwitch, false);
+});
+
+test('OT3-310: a save mismatch is classed reordered / added / missing, with the engine prompt wording', opts, () => {
+  const M = load();
+  const ps = M.parseProfiles(modlib, null);
+  const rec = { profile: 'custom', profileName: 'My mods', content: ['A.esp', 'B.esp'] };
+  const ro = M.saveMismatch(rec, ['b.esp', 'A.esp'], ps);
+  assert.deepEqual(J(ro.reordered), { at: 1, was: 'A.esp', now: 'b.esp' });
+  assert.equal(M.mismatchLabel(ro), 'Mods differ: reordered');
+  assert.match(M.mismatchDetail(ro, 'Now'), /Reordered: position 1 was A\.esp, now b\.esp\./);
+  const both = M.saveMismatch(rec, ['B.esp', 'C.esp', 'A.esp'], ps);
+  assert.deepEqual(J(both.added), ['C.esp']);
+  assert.equal(M.mismatchLabel(both), 'Mods differ: reordered, added');
+  assert.equal(M.saveMismatch(rec, ['A.esp', 'C.esp', 'B.esp'], ps), null, 'added alone, order kept: not flagged (as the engine)');
+  const miss = M.saveMismatch(rec, ['B.esp', 'C.esp'], ps);
+  assert.equal(miss.reordered, null, 'missing takes precedence over order, as in the engine');
+  assert.equal(M.mismatchLabel(miss), 'Mods differ: added, missing');
+  assert.match(M.mismatchDetail(miss, 'Now'), /^Made with "My mods"\. Missing from "Now": A\.esp\. Added since: C\.esp\.$/);
+  assert.equal(M.mismatchLabel(null), '');
 });
 
 test('space: refused with the numbers when it will not fit; the large-set warning names its threshold', opts, () => {

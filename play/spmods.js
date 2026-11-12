@@ -340,13 +340,43 @@
     return { map: out, added: added };
   }
   // A save's recorded plugins against what the active profile would load now.
+  // OT3-310: the same three cases the engine's load prompt names. Missing or reordered flags the
+  // save; added plugins alone do not (OpenMW tolerates them), they are only listed alongside.
   function saveMismatch(entry, activeContent, profiles){
-    if (!entry) return null;
-    var now = new Set(activeContent.map(function(f){ return f.toLowerCase(); }));
-    var missing = (entry.content || []).filter(function(f){ return !now.has(f.toLowerCase()); });
-    if (!missing.length) return null;
+    if (!entry || !Array.isArray(entry.content)) return null;
+    var lc = function(f){ return String(f).toLowerCase(); };
+    var saved = entry.content, was = new Set(saved.map(lc)), now = new Set(activeContent.map(lc));
+    var missing = saved.filter(function(f){ return !now.has(lc(f)); });
+    var added = activeContent.filter(function(f){ return !was.has(lc(f)); });
+    var reordered = null;
+    if (!missing.length) {
+      var common = activeContent.filter(function(f){ return was.has(lc(f)); });
+      for (var i = 0; i < saved.length && i < common.length; i++)
+        if (lc(saved[i]) !== lc(common[i])) { reordered = { at: i + 1, was: saved[i], now: common[i] }; break; }
+    }
+    if (!missing.length && !reordered) return null;
     var still = profiles && profiles.profiles.some(function(p){ return p.id === entry.profile; });
-    return { missing: missing, profile: entry.profile, profileName: entry.profileName, canSwitch: !!still };
+    return { missing: missing, added: added, reordered: reordered, profile: entry.profile, profileName: entry.profileName, canSwitch: !!still };
+  }
+
+  // "Mods differ: reordered, added, missing" -- the wording the engine prompt uses.
+  function mismatchLabel(mm){
+    if (!mm) return '';
+    var k = [];
+    if (mm.reordered) k.push('reordered');
+    if (mm.added && mm.added.length) k.push('added');
+    if (mm.missing && mm.missing.length) k.push('missing');
+    return 'Mods differ: ' + k.join(', ');
+  }
+
+  // One sentence per kind, for the line under the badge.
+  function mismatchDetail(mm, activeName){
+    if (!mm) return '';
+    var out = [];
+    if (mm.missing && mm.missing.length) out.push('Missing from "' + activeName + '": ' + mm.missing.join(', ') + '.');
+    if (mm.reordered) out.push('Reordered: position ' + mm.reordered.at + ' was ' + mm.reordered.was + ', now ' + mm.reordered.now + '.');
+    if (mm.added && mm.added.length) out.push('Added since: ' + mm.added.join(', ') + '.');
+    return 'Made with "' + (mm.profileName || 'another profile') + '". ' + out.join(' ');
   }
 
   // The size warning for an enabled set (state the threshold; browser memory is the limit).
@@ -567,7 +597,7 @@
     switchProfile: switchProfile, moveMod: moveMod, movePlugin: movePlugin, migrateProfiles: migrateProfiles,
     PROFILES_VERSION: PROFILES_VERSION, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
     listHash: listHash, bootRecord: bootRecord, safeModeDecision: safeModeDecision, recordSaves: recordSaves,
-    saveMismatch: saveMismatch, sizeWarning: sizeWarning,
+    saveMismatch: saveMismatch, mismatchLabel: mismatchLabel, mismatchDetail: mismatchDetail, sizeWarning: sizeWarning,
     listInstalled: listInstalled, loadProfiles: loadProfiles, saveProfiles: saveProfiles, state: state,
     install: install, addZip: addZip, addFolder: addFolder, removeMod: removeMod, removeAll: removeAll, renameMod: renameMod, mountMods: mountMods,
     lsGet: lsGet, lsSet: lsSet, markChanged: markChanged, lean: lean,

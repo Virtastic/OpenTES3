@@ -1067,10 +1067,10 @@
      if (e && e.profileName) nm.querySelector('.sv-meta').textContent += ' · ' + e.profileName;
      const mm = M.saveMismatch(e, ctx.content, ctx.st.profiles);
      if (!mm) return;
-     const b = document.createElement('span'); b.className = 'sv-badge'; b.textContent = 'Mods differ';
+     const b = document.createElement('span'); b.className = 'sv-badge'; b.textContent = M.mismatchLabel(mm);
      nm.firstChild.after(b);
      const why = document.createElement('span'); why.className = 'sv-meta';
-     why.textContent = 'Made with "' + (mm.profileName || 'another profile') + '". Not in "' + ctx.st.active.name + '": ' + mm.missing.join(', ') + '.';
+     why.textContent = M.mismatchDetail(mm, ctx.st.active.name);
      nm.appendChild(why);
      if (mm.canSwitch && mm.profile !== ctx.st.active.id) {
        const sw = document.createElement('button'); sw.type = 'button'; sw.className = 'btn btn-ghost';

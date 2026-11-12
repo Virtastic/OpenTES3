@@ -4,7 +4,9 @@
 
 #include "../mwmp/netmanager.hpp"
 
+#include <cstdlib>
 #include <filesystem>
+#include <string>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -57,6 +59,96 @@
 #include "../mwscript/globalscripts.hpp"
 
 #include "quicksavemanager.hpp"
+
+namespace
+{
+    // OT3-310: the engine already prompts for MISSING content files (confirmLoading). This covers
+    // the case upstream accepts silently: every file is present but the load order differs, which
+    // can change which plugin wins a record. Extra files active now are named in the same prompt
+    // but never prompt on their own (upstream deliberately tolerates them). Single player only:
+    // the caller has already returned for a joined MP client, and a headless peer never prompts.
+    // Returns false when the player cancels.
+    bool confirmLoadOrder(const std::vector<std::string>& saved, const std::vector<std::string>& current)
+    {
+        if (std::getenv("OPENMW_HEADLESS") != nullptr)
+            return true;
+        if (MWMP::NetManager::instance().state() != MWMP::NetManager::State::Offline)
+            return true;
+
+        constexpr size_t displayLimit = 12;
+
+        // Files active now that the save did not have, and the current order restricted to the
+        // files the save did have.
+        std::vector<std::string> extra;
+        std::vector<std::string> currentCommon;
+        for (const std::string& file : current)
+        {
+            bool inSave = false;
+            for (const std::string& savedFile : saved)
+                if (Misc::StringUtils::ciEqual(file, savedFile))
+                {
+                    inSave = true;
+                    break;
+                }
+            if (inSave)
+                currentCommon.push_back(file);
+            else
+                extra.push_back(file);
+        }
+
+        // Callers only get here with no missing files, so the sizes match; guard anyway.
+        size_t firstDiff = saved.size();
+        for (size_t i = 0; i < saved.size() && i < currentCommon.size(); ++i)
+            if (!Misc::StringUtils::ciEqual(saved[i], currentCommon[i]))
+            {
+                firstDiff = i;
+                break;
+            }
+
+        if (firstDiff == saved.size())
+        {
+            if (!extra.empty())
+                Log(Debug::Info) << "Saved game was made without " << extra.size()
+                                 << " content file(s) active now; loading anyway";
+            return true;
+        }
+
+        Log(Debug::Warning) << "Warning: Saved game load order differs at position " << (firstDiff + 1) << ": was "
+                            << saved[firstDiff] << ", now " << currentCommon[firstDiff];
+
+        std::string message = "Mods differ: reordered.\nThis save was made with a different load order.\n\nAt position ";
+        message += std::to_string(firstDiff + 1);
+        message += " the save had ";
+        message += saved[firstDiff];
+        message += ", now ";
+        message += currentCommon[firstDiff];
+        message += ".";
+        if (!extra.empty())
+        {
+            message += "\n\nMods differ: added (";
+            message += std::to_string(extra.size());
+            message += "):\n";
+            for (size_t i = 0; i < extra.size() && i < displayLimit; ++i)
+            {
+                message += extra[i];
+                message += "\n";
+            }
+            if (extra.size() > displayLimit)
+                message += "...\n";
+        }
+        else
+            message += "\n";
+        message += "\nLoad anyway?";
+
+        std::vector<std::string> buttons;
+        buttons.emplace_back("#{Interface:Yes}");
+        buttons.emplace_back("#{Interface:No}");
+
+        auto windowManager = MWBase::Environment::get().getWindowManager();
+        windowManager->interactiveMessageBox(message, buttons, true, -1);
+        return windowManager->readPressedButton() == 0;
+    }
+}
 
 void MWState::StateManager::cleanup(bool force)
 {
@@ -557,7 +649,8 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
                     profile.load(reader);
                     const auto& selectedContentFiles = MWBase::Environment::get().getWorld()->getContentFiles();
                     auto missingFiles = profile.getMissingContentFiles(selectedContentFiles);
-                    if (!missingFiles.empty() && !confirmLoading(missingFiles))
+                    if (missingFiles.empty() ? !confirmLoadOrder(profile.mContentFiles, selectedContentFiles)
+                                             : !confirmLoading(missingFiles))
                     {
                         cleanup(true);
                         MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
