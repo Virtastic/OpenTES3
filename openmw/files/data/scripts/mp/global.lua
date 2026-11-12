@@ -24,7 +24,7 @@ function kit.idKey(id)
     return type(id) == 'number' and string.format('%.0f', id) or tostring(id)
 end
 
--- Chargen gate: multiplayer surfaces (chat, social, leaving your solo world) unlock only once
+-- Chargen gate: multiplayer surfaces (chat, social) unlock only once
 -- character creation is DONE (race/class/sign chosen — mwscript CharGenState == -1). Mirrored
 -- to JS so the HTML overlays hide themselves until then; mpWhere refuses too. Never un-done:
 -- once true it stays true for the session (an existing character starts at -1 immediately).

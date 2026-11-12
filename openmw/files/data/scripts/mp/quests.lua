@@ -836,8 +836,8 @@ end
 
 -- #220: Dagoth Gares' CorprusOnPC runs OnDeath on every client in the cell, so "player->AddSpell
 -- Corprus" cursed every guest standing there -- while the A2_2 journal entry, and with it the
--- whole cure, went to the HOST's campaign. Guests keep loot, not quests: at home, a character
--- whose own campaign never reached the curse (A2_2_6thHouse 50) does not carry it.
+-- whole cure, went to the HOST's campaign (v1). Still run on every JournalSync: a character
+-- whose own journal never reached the curse (A2_2_6thHouse 50) does not carry it.
 function quests.dropBorrowedCurse(player)
     if not player then return end
     pcall(function()
@@ -847,7 +847,7 @@ function quests.dropBorrowedCurse(player)
         if q and (q.stage or 0) >= 50 then return end
         spells:remove('corprus')
         print('[mp] corprus: removed a curse from another campaign')
-        notice("Dagoth Gares' curse belonged to the campaign you visited; it does not follow you home.")
+        notice("Dagoth Gares' curse belongs to a quest your journal has not reached, so it was lifted.")
     end)
 end
 

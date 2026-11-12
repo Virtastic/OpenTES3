@@ -879,7 +879,7 @@ window.omw = (function(){
      else el.classList.add('indet');
    }
    var boot = true, bootPct = 0;
-   var BOOT_AT = { 'Connecting to the server': 91, 'Signing in': 93, 'Starting your world': 93,
+   var BOOT_AT = { 'Connecting to the server': 91, 'Signing in': 93, 'Starting the world': 93,
                    'Placing you where you left off': 95, 'Almost there': 97 };
    function bootAt(p){
      if (!E() || p <= bootPct) return; // only forward: a late per-file % never pulls the bar back
@@ -914,15 +914,12 @@ window.omw = (function(){
    // on "Running" while the client connected, signed in and joined -- the stretch that feels
    // hung. Only replaces the engine's own labels: the settle/world-switch/reconnect owners set
    // their own text and are left alone.
-   // WHERE WE ARE GOING, SAID ONCE. A world switch names its destination ("Joining Ada's
-   // world", "Going home") and the reboot carries it here; without it a guest arriving in a
-   // friend's game was told "Joining your world".
-   var arriveAs = 'Joining your world';
-   try { arriveAs = sessionStorage.getItem('omwmp:arrive') || arriveAs; sessionStorage.removeItem('omwmp:arrive'); } catch (e) {}
+   // One shared world (OT3-298): every join goes to the same place, so one label says it.
+   var arriveAs = 'Joining the world';
    var NET = { Connecting: 'Connecting to the server', HelloSent: 'Connecting to the server',
                Authing: 'Signing in', Joining: arriveAs };
    var OWNED_LABELS = ['Loading Morrowind', 'Running', 'Connecting to the server', 'Signing in',
-                       'Joining your world', arriveAs, 'Placing you where you left off'];
+                       arriveAs, 'Placing you where you left off'];
    var OWNED = { test: function(t){ return OWNED_LABELS.indexOf(t) >= 0; } };
    // THE INTRO IS SHOWN, NOT COVERED. A new game plays Morrowind's opening movie before the game
    // starts, and the multiplayer join (and this screen's release) only comes after it: the player
@@ -1967,8 +1964,8 @@ window.omw = (function(){
                btn.style.cssText = 'margin-top:22px;width:100%;box-sizing:border-box;padding:13px 20px;'
                  + 'border-radius:6px;cursor:pointer;border:1px solid #eecb78;font:600 12.5px/1 Optima,"Gill Sans",sans-serif;'
                  + 'letter-spacing:.12em;text-transform:uppercase;background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207';
-               // ON PURPOSE: tell the world before going, so a Party world closes to its
-               // guests now rather than after the crash grace (see net.lua switchTo).
+               // ON PURPOSE: tell the world before going (see net.lua switchTo), so the player
+               // leaves now rather than after the crash grace.
                btn.onclick = function(){ window.__omwExitToLauncher(signedIn ? '/join#characters' : '/'); };
                if (opts && opts.reload) {
                  var rl = document.createElement('button');
@@ -4571,15 +4568,10 @@ window.omw = (function(){
       // the player sees; this is only how the latch learns it did not work.
       throw new Error('no locker session');
     }
-    // One label for the whole trip: the click names it (window.__omwSwitchLabel), this screen
-    // and the next page's arrival both say it. "Going home" used to flip to "Changing world".
-    // A refused join leaves its label behind; only a click from the last half minute names this trip.
-    var lbl = window.__omwSwitchLabel || {};
-    if (!(Date.now() - (lbl.at || 0) < 30000)) lbl = {};
-    try { sessionStorage.setItem('omwmp:switchAt', String(lbl.at || Date.now())); } catch (e) {}
-    window.__omwSwitchLabel = null;
-    window.__omwLoading.show(lbl.title || 'Changing world', 'Getting you a seat…');
-    try { if (lbl.arrive) sessionStorage.setItem('omwmp:arrive', lbl.arrive); } catch (e) {}
+    // Nothing names a destination any more (no world switching, OT3-298): the callers are the
+    // character switch and the SSO rescue, both into the one world.
+    try { sessionStorage.setItem('omwmp:switchAt', String(Date.now())); } catch (e) {}
+    window.__omwLoading.show('Changing world', 'Getting you a seat…');
     // A SEAT MINTED AHEAD. Opening the social panel asks for a ticket in the background
     // (__omwPremintTicket below), so the click that follows does not wait a round trip for it.
     // Single use, 15 minutes server-side; taken only while comfortably inside that.
@@ -6450,7 +6442,7 @@ window.omw = (function(){
         // up (say the world is waking) or already released to a rendering game -- putting it back
         // then was the 2026-10-26 "Waking the server" curtain dropping over a world in view.
         // uiHold above still pauses input; the status line says why.
-        else if (window.__omwLoading.up()) window.__omwLoading.show('Starting your world', 'Waking the server, this takes a moment…');
+        else if (window.__omwLoading.up()) window.__omwLoading.show('Starting the world', 'Waking the server, this takes a moment…');
         else setStatus('Waking the server, this takes a moment…');
       }
       // NOT WHILE THE BOOT SETTLE OWNS THE SCREEN. The first dial into a world that is still
