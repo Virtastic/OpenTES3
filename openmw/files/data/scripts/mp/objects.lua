@@ -2394,6 +2394,12 @@ function objects.tick(now)
     for opId, op in pairs(pendingTakes) do
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
     end
+    -- OT3-278: a spawn whose answer never came and whose object is gone: the ack and the refusal
+    -- both do nothing for an invalid object, and the row was kept for the life of the session.
+    for tempId, obj in pairs(pendingSpawns) do
+        local okV, v = pcall(function() return obj:isValid() end)
+        if not (okV and v) then pendingSpawns[tempId] = nil end
+    end
 
     guard.step('objects.mirror', function()
         if now - lastMirror >= 0.5 then

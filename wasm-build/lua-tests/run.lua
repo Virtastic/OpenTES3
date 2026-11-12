@@ -5608,7 +5608,7 @@ do
   local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the holder broadcast skips an actor it handed off while it is still a puppet',
     src:find('elseif handedOff[refKeyOf(obj)] and puppetActors[refKeyOf(obj)] then', 1, true) ~= nil)
-  check('reset forgets every handoff', src:find('    puppetActors = {}\n    handedOff = {}\nend', 1, true) ~= nil)
+  check('reset forgets every handoff', (src:match('\nfunction actors%.reset%(%)\n(.-)\nend\n') or ''):find('    puppetActors = {}\n    handedOff = {}\n', 1, true) ~= nil)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end
@@ -11354,6 +11354,39 @@ do
   local st = g:match('\nlocal function selfStatesTick%(%)\n(.-)\nend\n') or ''
   check('selfStatesTick reads the inventory before it lets the queued states go',
     (st:find('types.Actor.inventory(player)', 1, true) or 1e9) < (st:find('pendingSelfStates = nil', 1, true) or 0))
+end
+
+-- Sweep (e): rows keyed by an object id are let go when the object is.
+do
+  local AC = './openmw/files/data/scripts/mp/actors.lua'
+  local a = io.open(AC):read('*a')
+  local np = {}
+  local fn, err = excerpt(AC, '        for oid, o in pairs(netPending) do\n', '        -- Re-assert server truth', nil, nil,
+    { netPending = np, pairs = pairs, pcall = pcall })
+  check('the netPending prune is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    np.live = { count = 1, isValid = function() return true end }
+    np.expired = { count = 0, isValid = function() return true end }
+    np.removed = sandbox.staleObject('removed')
+    np.unreadable = setmetatable({ isValid = function() return true end }, { __index = function() error('Object is not available') end })
+    local ok, e = pcall(fn)
+    check('netPending lets go of a removed body and an expired summon; a live or unreadable one keeps its row (never asked twice)',
+      ok and np.live ~= nil and np.unreadable ~= nil and np.expired == nil and np.removed == nil, tostring(e))
+  end
+  local reset = a:match('\nfunction actors%.reset%(%)\n(.-)\nend\n') or ''
+  check('actors.reset forgets netPending, movedTo and pendingDeaths with the session (objects.reset forgot the net ids)',
+    reset:find('netPending = {}', 1, true) ~= nil and reset:find('movedTo = {}', 1, true) ~= nil and reset:find('pendingDeaths = {}', 1, true) ~= nil
+      and a:find('netPending[obj.id] = obj', 1, true) ~= nil)
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local ps = { [1] = { isValid = function() return true end }, [2] = sandbox.staleObject('gone'), [7] = { isValid = function() error('x') end } }
+  local fnP, errP = excerpt(OB, '    for tempId, obj in pairs(pendingSpawns) do\n        local okV', "\n    guard.step('objects.mirror'", nil, nil,
+    { pendingSpawns = ps, pairs = pairs, pcall = pcall })
+  check('the pendingSpawns prune is where this test expects it', fnP ~= nil, tostring(errP))
+  if fnP then
+    local ok, e = pcall(fnP)
+    check('pendingSpawns lets go of a spawn whose object is gone; one still waiting keeps its row',
+      ok and ps[1] ~= nil and ps[2] == nil and ps[7] == nil, tostring(e))
+  end
 end
 
 -- THE COUNT (OT3-278): every entry script of mp.omwscripts is LOADED here under permissive

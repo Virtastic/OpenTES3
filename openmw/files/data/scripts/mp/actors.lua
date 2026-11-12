@@ -347,7 +347,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             -- forgetting it and the engine removing it -- and naming it made every client
             -- try to build an actor from a record only this process knows.
             and not tostring(obj.recordId):lower():match('^generated:') then
-            netPending[obj.id] = true
+            netPending[obj.id] = obj -- OT3-278: the body, so the row can be let go once it is gone
             deps.requestNetActor(obj, cellKey)
         end
     end
@@ -1976,6 +1976,12 @@ function actors.tick(now)
             local okV, v = pcall(function() return row.obj:isValid() end)
             if not (okV and v) then puppetActors[key] = nil end
         end
+        -- ...and a runtime actor we asked a name for, once its body is gone (count 0 is an
+        -- expired summon, see broadcastCell): one row per spawn for the life of the peer.
+        for oid, o in pairs(netPending) do
+            local okV, gone = pcall(function() return not o:isValid() or o.count == 0 end)
+            if okV and gone then netPending[oid] = nil end
+        end
         -- Re-assert server truth over any local engine death increments (see authKills).
         for refId, count in pairs(authKills) do
             if mp.getDeadCount(refId) ~= count then mp.setDeadCount(refId, count) end
@@ -2104,6 +2110,12 @@ function actors.reset()
     infoEpoch = {}
     puppetActors = {}
     handedOff = {}
+    -- OT3-278: session state too. objects.reset forgets every net id, so an actor still marked
+    -- "asked" here was never named again after a reconnect (nobody saw it); a recorded move or
+    -- death of the old session must not be applied to the next one.
+    netPending = {}
+    movedTo = {}
+    pendingDeaths = {}
 end
 
 function actors.init(d)
