@@ -269,6 +269,29 @@ drops and join time climb at once, ping follows). Spread out, 200 is nowhere nea
 `omwmp_relay_checks_total` and `omwmp_event_loop_delay_p99_seconds` on /metrics; the display cap
 (`limits.maxVisiblePlayers`, OT3-197) is the lever, and is untested under this soak.
 
+### Hub fan-out: crowd rule (OT3-280)
+
+Cause of the hub wall above: every accepted pose was also forwarded ON ARRIVAL as its own
+one-entry frame to each near-tier watcher, so a hub of N sent N x (N-1) frames per 66 ms on top
+of the tick's N batch frames. Counted with `MoveBroadcaster` and fake sockets (N players in one
+exterior cell, everyone near, each moving at 15 Hz, shipped [limits]; 150 ticks; timings are
+on a loaded laptop and indicative only, frame counts are exact):
+
+| N | frames/tick before | after (`relayCrowdThreshold = 12`) | relay+tick ms before | after |
+| --- | --- | --- | --- | --- |
+| 13 | 156 | 156 (12 watchers: immediate relay kept) | 0.13 | 0.23 |
+| 25 | 600 | 25 | 0.33 | 0.40 |
+| 50 | 2 450 | 50 | 0.80 | 0.86 |
+| 100 | 9 900 (150k sends/s) | 100 (1.5k sends/s) | 2.53 | 3.27 |
+| 200 | 39 784 | 200 | 10.3 | 8.70 |
+
+Bytes on the wire fall ~24% (one envelope per batch, not per pose); the CPU the fake socket
+hides is the per-`ws.send` cost, which is what the soak's 71% was. A pose deferred this way
+waits at most one tick (inside the client's ~100 ms playout delay); jump/use edges still go at
+once. Actor batches are no longer sent past `actorCullRadius` (14336 from the streamed cell's
+centre: 7168 actors processing range + 5793 centre-to-corner + margin). Re-run the soak to get
+the new hub numbers.
+
 **Not measured: the peer.** testhost has none, so peer frame time, sim/real ratio and the
 peer's own RSS are absent, and the peer is the suspected first wall (20-50 scattered players or
 one dense city). The numbers above are an upper bound on what the Node process alone allows.

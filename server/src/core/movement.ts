@@ -125,6 +125,12 @@ export interface InterestSettings {
   nearStride: number; // ticks between sends for the near tier (1 = every tick)
   midStride: number;
   farStride: number;
+  /** OT3-280 crowd rule: a pose skips relayNow when its sender has more than this many near-tier
+   *  watchers, and rides the next tick's per-recipient batch instead. 0 = always relay now. */
+  relayCrowd?: number;
+  /** OT3-280: an ActorMoveBatch is not sent to a recipient farther than this (squared, 2D) from
+   *  the streamed cell's centre. Infinity = never culled (actorCullRadius = 0). */
+  actorCullR2?: number;
 }
 
 function stride(hz: number, intervalMs: number): number {
@@ -146,6 +152,9 @@ export function interestFromLimits(limits: Config['limits'], intervalMs = BATCH_
     nearStride: stride(limits.lodNearHz, intervalMs),
     midStride: stride(limits.lodMidHz, intervalMs),
     farStride: stride(limits.lodFarHz, intervalMs),
+    relayCrowd: limits.relayCrowdThreshold ?? 0,
+    // Never inside the mid tier (that would cut NPC streams the tiers still budget for).
+    actorCullR2: limits.actorCullRadius ? Math.max(limits.actorCullRadius, limits.lodMidRadius) ** 2 : Infinity,
   };
 }
 
@@ -251,6 +260,11 @@ export class MoveBroadcaster {
   private readonly index = new CellIndex();
   private readonly cand: Player[] = [];
   private readonly relayedAt = new Map<number, number>(); // sender id -> last relayNow fan-out
+  // OT3-280: sender id -> recipients holding it at the NEAR tier, as of the last tick (the same
+  // snapshot relayNow's view.near reads). Rebuilt each tick in buildBatch; no entry = 0.
+  private readonly nearWatchers = new Map<number, number>();
+  /** Poses relayNow left to the tick because the sender was in a crowd (OT3-280). */
+  crowdDeferred = 0;
   // Sender-candidates examined this tick. This is the number the spatial index exists to
   // flatten, and it is asserted directly in the tests — CPU time is a proxy that moves for
   // a dozen unrelated reasons, whereas this counts the exact work the index removes.
@@ -278,6 +292,8 @@ export class MoveBroadcaster {
       nearStride: 1,
       midStride: 1,
       farStride: 1,
+      relayCrowd: 0,
+      actorCullR2: Infinity,
     };
   }
 
@@ -345,6 +361,7 @@ export class MoveBroadcaster {
     // players are in order to simulate around them. It just must never be seen.
     this.index.rebuild(inWorld.filter((p) => p.system !== true));
     this.pairsExamined = 0;
+    this.nearWatchers.clear();
 
     for (const recipient of inWorld) {
       let views = this.perRecipient.get(recipient.id);
@@ -456,6 +473,7 @@ export class MoveBroadcaster {
       }
       const st = lodStride(this.inD2[i]!, s);
       view.near = st === 1;
+      if (view.near) this.nearWatchers.set(sender.id, (this.nearWatchers.get(sender.id) ?? 0) + 1);
       if (!sender.pose) continue; // nothing to relay yet
       if (view.version === sender.poseVersion) continue; // unchanged since last batch
       // LOD. version < 0 is a first sighting or a re-entry: it bypasses the stride so the
@@ -478,8 +496,22 @@ export class MoveBroadcaster {
   // mid/far strides stay the tick's (it sees the version and skips what went out here). One
   // frame for every recipient, like the actor relay. Rate-limited per sender to the client's
   // send rate (RELAY_MIN_MS), except a jump or use edge, which is one sample long.
+  //
+  // OT3-280 CROWD RULE. Each relayNow is one ws.send per near watcher, so a hub of N costs
+  // N x (N-1) one-entry frames per 66 ms (9 900 at N=100) on top of the tick's N batch frames.
+  // Past `relayCrowd` near watchers the pose is left to the tick: its version is unchanged in
+  // every view, so the next tick (<= 66 ms, inside the client's ~100 ms playout delay) carries
+  // it in the batch frame that recipient gets anyway. Jump/use edges still go now: a client
+  // pose has no edge carry-over (acceptPeerPose is the peer's), so a newer sample landing
+  // before the tick would erase a one-sample jump. Stops and cell changes need nothing extra:
+  // a stop is just a newer version the tick carries, and a cell change never came through here.
   relayNow(sender: Player): void {
     if (sender.system === true || !sender.pose) return;
+    const crowd = this.s.relayCrowd ?? 0;
+    if (crowd > 0 && (sender.pose.flags & POSE_EDGE_BITS) === 0 && (this.nearWatchers.get(sender.id) ?? 0) > crowd) {
+      this.crowdDeferred++;
+      return;
+    }
     const now = Date.now();
     if ((sender.pose.flags & POSE_EDGE_BITS) === 0 && now - (this.relayedAt.get(sender.id) ?? -Infinity) < RELAY_MIN_MS) return;
     this.relayedAt.set(sender.id, now);

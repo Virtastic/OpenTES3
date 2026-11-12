@@ -1342,14 +1342,18 @@ export class WorldState {
     let frame: Buffer | undefined;
     this.roster.interest.near(cellKey, (p) => {
       if (p.id === player.id) return;
-      // LOD: a player across the cell does not need 15 Hz NPC updates. Rate only, NEVER
-      // culled — actors have no leave-view signal, so cutting the stream would freeze
-      // NPC puppets in place instead of removing them. The recipient's own cell is never
-      // strided: those are the NPCs standing next to them.
+      // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
+      // cell is never strided or culled: those are the NPCs standing next to them.
+      // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so
+      // a cut stream freezes NPC puppets; that radius is set so none of this cell's NPCs can
+      // be inside the client's draw range (actors processing range) out there, and the stream
+      // resumes before one can be. The sim peer is never culled (it has no pose here anyway).
       if (c && p.pose && p.cellKey !== cellKey) {
         const dx = p.pose.x - cx;
         const dy = p.pose.y - cy;
-        const st = lodStride(dx * dx + dy * dy, this.interest!);
+        const d2 = dx * dx + dy * dy;
+        if (d2 > (this.interest!.actorCullR2 ?? Infinity) && p.system !== true) return;
+        const st = lodStride(d2, this.interest!);
         if (st > 1 && (batchNo + p.id) % st !== 0) return;
       }
       frame ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), payload);

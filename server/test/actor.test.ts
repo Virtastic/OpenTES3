@@ -767,3 +767,46 @@ test('backlog 209: the actor relay is not queued behind a stalled world mutation
   assert.equal(wanderer.inbox.events.some((e) => e.name === 'WorldCellState' && (e.value as { cellKey?: string }).cellKey === '40,40'),
     false, 'the chain really was parked');
 });
+
+// OT3-280: beyond actorCullRadius (from the streamed cell's centre) a recipient gets no actor
+// batch at all; inside it nothing changes, and 0 restores the never-culled stream.
+for (const cull of [14336, 0]) {
+  test(`actor batch cull at actorCullRadius=${cull}: far recipients ${cull ? 'get nothing' : 'still served'}, near unchanged`, async (t) => {
+    const server = await startServer({
+      requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+      configOverride: {
+        server: { password: PEER_PASS },
+        // Equal rates: stride 1 everywhere, so the cull is the only variable.
+        limits: { maxConnsPerIp: 16, lodNearHz: 15, lodMidHz: 15, lodFarHz: 15, actorCullRadius: cull },
+      },
+    });
+    t.after(() => server.close());
+    const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+    t.after(() => peer.close());
+    peer.sendCellChange('0,0', 0, 0, 0);
+    await peer.waitEvent('PlayerCellChange');
+    const epoch = ((await peer.waitEvent('ActorAuthorityGrant')).value as { epoch: number }).epoch;
+    const join = async (name: string, cell: string, x: number, y: number) => {
+      const c = await TestClient.connect(server.port);
+      t.after(() => c.close());
+      await c.joinAsNew(name);
+      await c.waitEvent('PlayerList');
+      c.sendCellChange(cell, x, y, 0);
+      await c.waitEvent('PlayerCellChange');
+      return c;
+    };
+    const own = await join('Own', '0,0', 100, 100); // own cell, at a corner: never culled
+    const near = await join('Nearby', '1,0', 8500, 4096); // 4404 from cell 0,0's centre
+    const far = await join('Faraway', '1,1', 16000, 16000); // 16834 from it, cell-visible
+    for (const c of [own, near, far]) c.inbox.actorBatches.length = 0;
+    peer.sendActorMoveBatch(epoch, [REF_ENTRY]);
+    assert.deepEqual((await own.waitActorBatch()).batch.entries, [REF_ENTRY]);
+    assert.deepEqual((await near.waitActorBatch()).batch.entries, [REF_ENTRY]);
+    if (cull) {
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(far.inbox.actorBatches.length, 0, 'a recipient beyond actorCullRadius was sent the actor batch');
+    } else {
+      assert.deepEqual((await far.waitActorBatch()).batch.entries, [REF_ENTRY], 'actorCullRadius=0 must not cull');
+    }
+  });
+}

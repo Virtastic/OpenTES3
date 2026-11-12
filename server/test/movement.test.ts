@@ -738,3 +738,80 @@ test('the batch tick is 66 ms and the shipped LOD rates keep their meaning on it
   assert.equal(s.midStride, 3);
   assert.equal(s.farStride, 15);
 });
+
+// ---------------------------------------------------------------- OT3-280 crowd rule
+// A hub of `n` players within the near radius of each other; returns the sender and helpers.
+function crowd(n: number, relayCrowdThreshold: number | undefined) {
+  const h = harness(settings({ interestRadius: 0, lodNearRadius: 100_000, lodMidRadius: 200_000, lodNearHz: 15, lodMidHz: 5, lodFarHz: 1, ...(relayCrowdThreshold === undefined ? {} : { relayCrowdThreshold }) }));
+  for (let i = 1; i <= n; i++) h.add(i, '0,0', i * 10);
+  h.bc.tick(); // sightings: everyone near, near-watcher counts known
+  const frames = (): number => [...h.recv.values()].reduce((a, r) => a + r.frames.length, 0);
+  return { ...h, frames };
+}
+
+test('OT3-280 crowd rule: a crowded sender takes the batch path; the watcher gets the pose on the next tick', () => {
+  const h = crowd(20, 12); // 19 near watchers > 12
+  const sender = 1;
+  const before = h.updates(2, sender);
+  const f0 = h.frames();
+  const p = (h.bc as unknown as { roster: Roster }).roster.get(sender)!;
+  h.moveTo(p, 555);
+  h.bc.relayNow(p);
+  assert.equal(h.frames(), f0, 'a crowded pose must not fan out as one-entry frames');
+  assert.equal(h.bc.crowdDeferred, 1);
+  h.bc.tick();
+  assert.equal(h.updates(2, sender), before + 1, 'the deferred pose did not ride the next tick');
+  const last = h.recv.get(2)!.frames.at(-1)!.entries.find((e) => e.id === sender)!;
+  assert.ok(Math.abs(last.pose.x - 555) < 1, 'the tick carried the newest pose');
+  // One batch frame per recipient for the whole tick, not one per pose.
+  assert.equal(h.frames(), f0 + 19); // one batch frame per watcher for the tick (the sender has nothing new to receive)
+});
+
+test('OT3-280 crowd rule: a jump/use edge still relays at once in a crowd', () => {
+  const h = crowd(20, 12);
+  const p = (h.bc as unknown as { roster: Roster }).roster.get(1)!;
+  const before = h.updates(2, 1);
+  p.pose = { ...p.pose!, flags: 4 };
+  p.poseVersion++;
+  h.bc.relayNow(p);
+  assert.equal(h.updates(2, 1), before + 1, 'a one-sample jump must not wait for a tick that a newer sample can overwrite');
+});
+
+test('OT3-280 crowd rule: a sparse sender keeps the immediate relay', () => {
+  const h = crowd(13, 12); // exactly 12 near watchers: not above the threshold
+  const p = (h.bc as unknown as { roster: Roster }).roster.get(1)!;
+  const before = h.updates(2, 1);
+  h.moveTo(p, 777);
+  h.bc.relayNow(p);
+  assert.equal(h.updates(2, 1), before + 1, 'a sparse sender lost its on-arrival relay');
+  assert.equal(h.bc.crowdDeferred, 0);
+});
+
+test('OT3-280 crowd rule: threshold 0 (and unset) is the old always-relay behaviour', () => {
+  for (const thr of [0, undefined]) {
+    const h = crowd(40, thr);
+    const p = (h.bc as unknown as { roster: Roster }).roster.get(1)!;
+    const f0 = h.frames();
+    h.moveTo(p, 999);
+    h.bc.relayNow(p);
+    assert.equal(h.frames(), f0 + 39, `threshold ${String(thr)}: one frame per near watcher on arrival`);
+    assert.equal(h.bc.crowdDeferred, 0);
+  }
+});
+
+test('OT3-280 config: relayCrowdThreshold / actorCullRadius defaults and validation', async () => {
+  const { loadConfig } = await import('../src/config');
+  const dir = tmpDataDir();
+  const c = loadConfig(dir);
+  assert.equal(c.limits.relayCrowdThreshold, 12);
+  assert.equal(c.limits.actorCullRadius, 14336);
+  assert.equal(c.limits.maxVisiblePlayers, 0, 'the display cap stays off by default');
+  assert.equal(loadConfig(dir, { limits: { relayCrowdThreshold: 0, actorCullRadius: 0 } } as never).limits.relayCrowdThreshold, 0);
+  assert.equal(interestFromLimits(loadConfig(dir, { limits: { actorCullRadius: 0 } } as never).limits).actorCullR2, Infinity);
+  assert.throws(() => loadConfig(dir, { limits: { relayCrowdThreshold: -1 } } as never), /relayCrowdThreshold/);
+  assert.throws(() => loadConfig(dir, { limits: { relayCrowdThreshold: 2.5 } } as never), /relayCrowdThreshold/);
+  assert.throws(() => loadConfig(dir, { limits: { relayCrowdThreshold: 'x' } } as never), /relayCrowdThreshold/);
+  assert.throws(() => loadConfig(dir, { limits: { actorCullRadius: -5 } } as never), /actorCullRadius/);
+  const inside = loadConfig(dir, { limits: { actorCullRadius: 4000 } } as never).limits;
+  assert.equal(interestFromLimits(inside).actorCullR2, inside.lodMidRadius ** 2, 'a cull inside the mid tier is raised to lodMidRadius');
+});

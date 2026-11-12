@@ -161,7 +161,7 @@ broadcasts on a 66 ms tick containing the latest pose of every VISIBLE player th
 since the last tick. An accepted `0x0100` is also forwarded ON ARRIVAL, as a one-entry batch,
 to every observer that already has that player in view at the near LOD tier (at most every
 50 ms per sender, the client's 15 Hz with jitter room; a jump/use edge always goes); the tick
-then skips what already went out, and keeps visibility, first sightings and the mid/far tiers. Visibility = same cell, or adjacent exterior grid cells, narrowed by
+then skips what already went out, and keeps visibility, first sightings and the mid/far tiers. A player with more than `[limits] relayCrowdThreshold` (default 12) near-tier observers gets no on-arrival forward except jump/use edges: in a crowd every pose rides the next tick's batch (at most 66 ms later); 0 = always forward (OT3-280). Visibility = same cell, or adjacent exterior grid cells, narrowed by
 interest management (below). When a player first becomes visible (join, cell entry, or
 re-entering the interest radius), the server sends their current pose in the next batch
 unconditionally. Client transport decodes this in C++ and delivers ONE global Lua
@@ -189,7 +189,11 @@ rule the server applies, **for exterior cells only** (interiors stay cell-granul
 - **Rate tiering.** Pose updates are sent at `lodNearHz` within `lodNearRadius`,
   `lodMidHz` within `lodMidRadius`, and `lodFarHz` beyond it (rounded to whole 66 ms
   ticks). `0x0200` ActorMoveBatch is tiered the same way on the recipient's distance from
-  the authority holder — but it is **never culled**, so NPC puppets can't freeze.
+  the centre of the streamed cell, and is not sent at all to a recipient farther than
+  `[limits] actorCullRadius` (default 14336; 0 = never) from that centre. The default lies past
+  7168 (the largest client actors processing range, beyond which NPCs are not drawn) plus 5793
+  (centre to cell corner), so a cut stream never leaves a visible NPC frozen. The recipient's
+  own cell is never tiered or culled (OT3-280).
   Rates are per-peer; a first sighting or re-entry always bypasses the tier.
 
 **`PlayerLeaveView {id}` — required client behaviour.** Puppets are spawned on the first

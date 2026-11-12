@@ -298,6 +298,22 @@ lodNearMaxAvatars = 12
 # (bots/soak.ts --onecell at 100 bots), not a guess; a client that already hits its frame budget
 # at lodNearMaxAvatars wants this at about 40-60.
 maxVisiblePlayers = 0
+# OT3-280 CROWD RULE. A pose normally goes to each near-tier observer the moment it lands (one
+# frame per observer per pose), which in a hub of N is N x (N-1) frames per 66 ms tick: 9 900 at
+# 100 players, ~150k ws.send/s, the measured Node wall. Once a player has MORE than this many
+# near observers their poses ride the next 66 ms batch instead (inside the client's ~100 ms
+# playout delay). Jump/use edges still go at once. 12 matches interestMinPeers: a party or a
+# small group keeps the immediate relay; a crowd costs one batch frame per observer per tick.
+# 0 = always relay immediately (pre-OT3-280).
+relayCrowdThreshold = 12
+# OT3-280: NPC batches (ActorMoveBatch) are not sent to a player farther than this from the
+# streamed cell's centre (2D, world units). Clients draw NPCs only inside their actors
+# processing range (7168 max, play/index.html TIER.actors), and no point of a cell is farther
+# than 5793 from its centre, so beyond 7168 + 5793 = 12961 none of that cell's NPCs can be
+# drawn; 14336 leaves ~1400 for NPCs that stray past the cell edge. A frozen NPC is therefore
+# never on screen: the stream resumes before any of them can come into draw range.
+# 0 = never culled (rate-strided only, pre-OT3-280). A value below lodMidRadius is raised to it.
+actorCullRadius = 14336
 # WHO SAYS WHERE A PLAYER IS. true (the World of Warcraft model): each player's own game owns
 # its character's position; the server checks every move (speed over a 200 ms window) and
 # relays it, refuses an impossible one with a correction, and the sim peer stands that

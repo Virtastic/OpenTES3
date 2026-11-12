@@ -251,6 +251,10 @@ export interface Config {
     lodNearMaxAvatars: number;
     /** OT3-197: most other players one client is sent (party members always included). 0 = no cap. */
     maxVisiblePlayers?: number;
+    /** OT3-280: near watchers above which a pose waits for the 66 ms batch. 0 = always relay now. */
+    relayCrowdThreshold?: number;
+    /** OT3-280: no ActorMoveBatch to a recipient beyond this from the streamed cell's centre. 0 = off. */
+    actorCullRadius?: number;
     // THE WOW MODEL (2026-10-22): each player's own client owns its position, the server
     // validates every move and relays it, and the sim peer places that player's avatar where
     // the client put it. false = the peer replays inputs and the client reconciles to it.
@@ -393,6 +397,18 @@ function playerCap(t: Tree): number {
   let regions = 1;
   try { regions = Math.max(1, parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']).length); } catch { /* reported by [[simPeer.regions]] below */ }
   return effectiveMaxPlayers(measured, regions, fallback);
+}
+
+// Absent = the default; present = must be a non-negative integer (a count) / non-negative number.
+function optCount(t: Tree, sec: string, key: string, dflt: number): number {
+  const v = (t[sec] as Tree | undefined)?.[key];
+  if (v === undefined) return dflt;
+  return Number.isInteger(v) && (v as number) >= 0 ? (v as number) : fail(`[${sec}].${key}`, 'a non-negative integer');
+}
+function optNonNeg(t: Tree, sec: string, key: string, dflt: number): number {
+  const v = (t[sec] as Tree | undefined)?.[key];
+  if (v === undefined) return dflt;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fail(`[${sec}].${key}`, 'a non-negative number');
 }
 
 function optNum(t: Tree, sec: string, key: string, dflt: number): number {
@@ -712,6 +728,8 @@ function validate(t: Tree): Config {
       renderLod: reqEnum(t, 'limits', 'renderLod', ENUM_OPTIONS['limits.renderLod']),
       lodNearMaxAvatars: reqNum(t, 'limits', 'lodNearMaxAvatars'),
       maxVisiblePlayers: optNum(t, 'limits', 'maxVisiblePlayers', 0),
+      relayCrowdThreshold: optCount(t, 'limits', 'relayCrowdThreshold', 12),
+      actorCullRadius: optNonNeg(t, 'limits', 'actorCullRadius', 14336),
       clientAuthority: optBool(t, 'limits', 'clientAuthority', true),
     },
     authority: {
