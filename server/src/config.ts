@@ -162,6 +162,9 @@ export interface Config {
     peerJournalFallback: 'drop' | 'holders';
     /** OT3-319: NPC locals follow the character whose action set them (default on). */
     memberVarIsolation: boolean;
+    /** OT3-278: a talker's raise of an NPC's Fight/Alarm (a taunt) stays off the shared NPC
+     *  (default private; shared = the pre-OT3-278 relay). */
+    talkerAiRaise: 'private' | 'shared';
     /** OT3-319: a human who hit an actor, or whom it targeted, this long before its death shares
      *  the kill for killEffectCheck (default 30). */
     killAssistSeconds: number;
@@ -783,6 +786,7 @@ function validate(t: Tree): Config {
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
+      talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),
       killAssistSeconds: optNonNeg(t, 'sharing', 'killAssistSeconds', 30),
     },
     economy: {

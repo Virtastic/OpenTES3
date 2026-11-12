@@ -618,6 +618,12 @@ export class WorldState {
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
   private readonly sharedDisp = new Map<string, number>();
   sharedDispositionOf(refKey: string): number | undefined { return this.sharedDisp.get(refKey); }
+  /** OT3-278 (dialogue F7): refKey -> the Fight/Flee/Alarm the holder last broadcast. */
+  private readonly sharedAi = new Map<string, Record<string, number>>();
+  /** [sharing] talkerAiRaise: 'private' (default) keeps a talker's RAISE of Fight or Alarm off
+   *  the shared NPC (the taunt reaches the holder as a combat claim naming the talker only);
+   *  'shared' relays it to everyone, as before OT3-278. Set by server.ts. */
+  talkerAiRaise: 'private' | 'shared' = 'private';
   // The cells simPeerPass has the peer holding right now (anchors and the ring around each
   // player). Set by server.ts; absent (tests, no peer) = none.
   peerHolds?: (cellKey: string) => boolean;
@@ -1857,6 +1863,22 @@ export class WorldState {
       this.personalDisposition?.(player, ref, cellKey, disposition, mod === undefined ? undefined : Math.round(mod));
       if (ai !== undefined) {
         const { disposition: _mine, mod: _myMod, ...shared } = lToJs(body) as Record<string, JsLike>;
+        // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
+        // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
+        // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
+        // (ActorAI combat=talker, a StartCombat on that avatar only), so only a LOWERED Fight/
+        // Alarm, and Flee, stay shared. Unknown holder value = treated as a raise.
+        if (this.talkerAiRaise === 'private' && shared['ai'] !== null && typeof shared['ai'] === 'object') {
+          const known = this.sharedAi.get(ref.key);
+          const kept: Record<string, JsLike> = {};
+          for (const [k, v] of Object.entries(shared['ai'] as Record<string, JsLike>)) {
+            const raise = (k === 'fight' || k === 'alarm') && (known?.[k] === undefined || (v as number) > known[k]!);
+            if (raise) log('info', 'actor.talker_ai_private', { from: player.name, cellKey, key: ref.key, setting: k, value: v as number, shared: known?.[k] ?? null });
+            else kept[k] = v;
+          }
+          if (Object.keys(kept).length === 0) return;
+          shared['ai'] = kept;
+        }
         this.relayActor(cellKey, player.id, name, shared, ref.key);
       }
       return;
@@ -1917,7 +1939,10 @@ export class WorldState {
       const d = out['disposition'];
       if (typeof d === 'number' && Number.isFinite(d)) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
     }
-    if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));
+    if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
+      out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));
+      this.sharedAi.set(ref.key, { ...this.sharedAi.get(ref.key), ...(out['ai'] as Record<string, number>) }); // OT3-278
+    }
     // ActorSay (#217) is a script line the PEER's engine spoke: only the system peer sends it,
     // and its strings are bounded -- a human holder in degraded mode must not push free text
     // as an NPC subtitle past chat moderation.

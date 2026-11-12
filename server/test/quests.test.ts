@@ -239,10 +239,12 @@ test('dialogue lock', async (t) => {
     a.sendEvent('ChatSend', { text: 'bribefence' });
     await b.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'bribefence');
     assert.equal(b.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "alice's bribe is not bob's");
-    // The Fight/Flee/Alarm a taunt wrote is shared: it relays, without the disposition.
-    a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 90 } });
-    const shared = (await b.waitEvent('ActorDisposition')).value as { disposition?: number; ai?: { fight?: number } };
-    assert.equal(shared.ai?.fight, 90);
+    // OT3-278: a taunt's RAISED Fight stays between the NPC and the taunter (no holder value is
+    // known here, so any Fight is a raise); Flee still relays, without the disposition.
+    a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 90, flee: 20 } });
+    const shared = (await b.waitEvent('ActorDisposition')).value as { disposition?: number; ai?: { fight?: number; flee?: number } };
+    assert.equal(shared.ai?.fight, undefined, "alice's taunt does not turn the NPC on bob");
+    assert.equal(shared.ai?.flee, 20);
     assert.equal(shared.disposition, undefined);
     a.inbox.events.length = 0;
     b.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 5 }); // not talking to them

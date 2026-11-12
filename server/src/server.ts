@@ -1007,6 +1007,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278
+  world.talkerAiRaise = config.sharing.talkerAiRaise; // OT3-278 (dialogue F7)
 
   // Phase C. The store is opened here so its lifetime matches the server's; social.stop()
   // clears presence timers that would otherwise keep the process alive on shutdown.

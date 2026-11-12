@@ -725,15 +725,31 @@ const NPC = { __refnum: { index: 300, contentFile: 0 } };
 // (worldstate.ts `aiOk` beside the disposition bound); from the cell holder it relays verbatim.
 test('ActorDisposition ai: bounded from a talker, relayed without their disposition (OT3-155)', async (t) => {
   const { bob, peer, epoch, human } = await heldCell(t);
-  const { c: alice } = await human('Alice');
+  const { c: alice, playerId: alicePid } = await human('Alice');
   alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
   assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
 
+  // The holder's own AI settings first (OT3-278: a talker's change is judged against them).
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 50, flee: 10, alarm: 100 } });
+  await bob.waitEvent('ActorDisposition');
   bob.inbox.events.length = 0;
   alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30, flee: 0, alarm: 100 } });
   const got = (await bob.waitEvent('ActorDisposition')).value as { disposition?: number; ai: Record<string, number> };
   assert.equal(got.disposition, undefined, "alice's standing with the NPC is hers");
-  assert.deepEqual(got.ai, { fight: 30, flee: 0, alarm: 100 }, 'the taunt reaches the other screen');
+  assert.deepEqual(got.ai, { fight: 30, flee: 0, alarm: 100 }, 'a calming (lowered Fight) reaches the other screen');
+
+  // OT3-278 (dialogue F7): a taunt RAISES Fight: that stays between the NPC and Alice (her
+  // combat claim names her alone); the holder and Bob never get the raised value.
+  bob.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 100 } });
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid });
+  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined)).value as { combat?: number };
+  assert.equal(claim.combat, alicePid, 'the holder starts the fight with the taunter only');
+  alice.sendEvent('ChatSend', { text: 'tauntfence' });
+  await bob.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'tauntfence');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: unknown }).ai !== undefined).length, 0, 'the raised Fight reached the shared NPC');
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "the raised Fight reached bob's screen");
 
   bob.inbox.events.length = 0;
   alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 101 } });
