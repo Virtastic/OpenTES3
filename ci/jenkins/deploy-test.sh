@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# STALE (OT3-278), kept as a recipe and NOT rewritten. For the v2 compose layout use
+# deploy/deploy-compose.sh (and deploy/build-prod.sh for the images). Assumptions below that no
+# longer hold:
+#   - it runs as a Jenkins stage on every green build: Jenkins is retired (CLAUDE.md);
+#   - TEST_HOST/SSH_KEY from ci/jenkins/config.env as user@host + key path, not an ssh alias;
+#   - containers are started with `docker run` on one network (NETWORK=omw-test) with a
+#     side-port candidate, not two compose projects in their own directories;
+#   - no pre-deploy data backup at all: a rollback here restores images only and has nothing
+#     to restore data from;
+#   - the edge has no CDN (host-gate.sh's old notes); v2 now sits behind a CDN with an origin
+#     certificate (deploy/edge/README.md).
 # Ship a locally-built image to the test app server and restart it there.
 #
 # Usage: deploy-test.sh engine|server
