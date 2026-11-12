@@ -6095,6 +6095,13 @@ do
     (a:find('mp.takeScriptPlaced, obj', 1, true) or math.huge) < (a:find('deps.requestNetActor(obj, cellKey)', 1, true) or 0)
     and a:find('obj:remove()', 1, true) ~= nil)
 end
+-- OT3-278: the client's clock applies only the `sky` part of a personal rest offset.
+print('world.lua -- a rest offset reaches the sky only as the server says (OT3-278)')
+do
+  local w = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
+  local h = w:match('handlers%.MP_TimeOffset = function%(data%)(.-)\nend') or ''
+  check('MP_TimeOffset prefers sky over hours', h:find('tonumber(data.sky) or tonumber(data.hours)', 1, true) ~= nil)
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

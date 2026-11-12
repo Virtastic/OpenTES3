@@ -813,8 +813,11 @@ worldmp.handlers = handlers
 -- OT3-108: the server took our rest as personal and says what our offset is now. The jump
 -- the detector already adopted (pendingJump) is part of it, so swap one for the other; this
 -- holds whether or not a WorldTime landed in between and cleared pendingJump.
+-- OT3-278: `sky` is the part of the offset our clock shows (whole days under the server's shared
+-- sky rule): the sun here is the peer's sun, which is what burns a vampire. An older server sends
+-- only `hours`.
 handlers.MP_TimeOffset = function(data)
-    local hours = tonumber(data.hours) or 0
+    local hours = tonumber(data.sky) or tonumber(data.hours) or 0
     if targetAbs then targetAbs = targetAbs - pendingJump + (hours - personalOffset) end
     pendingJump = 0
     personalOffset = hours

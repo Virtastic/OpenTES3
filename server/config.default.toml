@@ -127,6 +127,13 @@ sayScope = "world"
 # OT3-108: a Rest/Wait never moves the shared clock under "owner"/"anyone" -- it heals and
 # levels the rester and moves only their own clock offset. Only a script skip is shared.
 timeSkip = "owner"
+# OT3-278: how much of a character's personal rest offset (OT3-108) their own clock and sky show.
+# "shared" (default): whole days only. Everyone outdoors sees the one shared sun, the sun the sim
+# peer applies vampire sun damage by, and a rest never makes noon look like night on one screen.
+# The calendar still runs ahead by whole days, so day-counting quest timers move. "personal": all
+# of it (the sky can differ from the shared one by up to 23 hours; a vampire can burn under a
+# night sky).
+restSky = "shared"
 # Difficulty is surfaced in SessionWelcome.flags and applied CLIENT-side, in the victim's
 # own combat pipeline (the server never computes damage). Morrowind scale: -100..100.
 difficulty = 0

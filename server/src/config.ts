@@ -249,6 +249,9 @@ export interface Config {
     // 'anyone' (M7 behaviour), 'owner' (only the world's owner), 'off' (time flows
     // continuously). CL15: the legacy 'party' spelling is gone and refuses boot.
     timeSkip: 'anyone' | 'owner' | 'off';
+    /** OT3-278: how much of a personal rest offset the resting client's clock (its sky) shows:
+     *  'shared' (default) whole days only, so everyone sees one sun; 'personal' all of it. */
+    restSky: 'shared' | 'personal';
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
@@ -885,6 +888,7 @@ function validate(t: Tree): Config {
       safeCells: reqStrArray(t, 'rules', 'safeCells'),
       sayScope: reqEnum(t, 'rules', 'sayScope', ENUM_OPTIONS['rules.sayScope']),
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
+      restSky: optEnum(t, 'rules', 'restSky', ['shared', 'personal'] as const, 'shared'),
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),

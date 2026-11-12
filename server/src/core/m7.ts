@@ -172,6 +172,9 @@ interface M7Ctx {
   maySkipTime?(player: Player): { may: boolean; why: string };
   /** OT3-108: rest/wait move a personal clock offset instead of asking for the world's. */
   restsPersonal?(): boolean;
+  /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
+   *  client's clock) or 'personal' (the OT3-108 rule: the whole offset). */
+  restSky?(): 'shared' | 'personal';
   /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
   weatherMode?(): 'character' | 'shared';
   /** OT3-273: whose world a player sees (the party anchor's character while following). */
@@ -303,7 +306,7 @@ export class WorldM7 {
   onJoinWorld(player: Player): void {
     // Offset first, so the arrival adoption of the clock already includes it (OT3-108).
     const offset = this.ctx.players?.getCached(player.charId)?.timeOffsetHours;
-    if (offset) player.peer.sendEvent('TimeOffset', { hours: offset });
+    if (offset) player.peer.sendEvent('TimeOffset', this.offsetBody(offset));
     this.clock.sendTo((name, body) => player.peer.sendEvent(name, body));
     this.weather.sendSyncTo(player);
     // OT3-81: NOT the whole set. A joiner gets the records it authored; every other one arrives the
@@ -330,6 +333,15 @@ export class WorldM7 {
     if (missing) this.sendRecordsSync(player, missing);
   }
 
+  /** OT3-278: `sky` = the part of the offset the client's clock shows. Under the shared sky
+   *  (default) only whole days: the sun the vampire sees is the sun the peer burns them by
+   *  (spelleffects.cpp SunDamage on the peer's clock), and a rest never turns noon into night on
+   *  one screen. The calendar (days) still runs ahead, so day-counting quest timers move. */
+  private offsetBody(hours: number): { hours: number; sky: number } {
+    const sky = this.ctx.restSky?.() === 'personal' ? hours : Math.floor(hours / 24) * 24;
+    return { hours, sky };
+  }
+
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
   private personalRest(player: Player, hours: unknown): void {
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > MAX_PERSONAL_HOURS) {
@@ -347,7 +359,7 @@ export class WorldM7 {
       doc.timeOffsetHours = total;
     });
     log('info', 'time.personal', { from: player.name, hours, total });
-    player.peer.sendEvent('TimeOffset', { hours: total });
+    player.peer.sendEvent('TimeOffset', this.offsetBody(total));
   }
 
   onDisconnect(playerId: number): void {

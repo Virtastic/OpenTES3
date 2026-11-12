@@ -1251,7 +1251,7 @@ silently skipped every one of them.
 | `PlayerCrime` / `PlayerArrest` | S→C (owner) | see §M6 — the peer's crime and arrest reports, forwarded to the wanted player |
 | `StateRefused` | S→C | `{kind=string}` — see §M0 |
 | `RecordCreateRefused` | S→C | `{tempId, reason}` — an M7 record create beyond the caps (src/core/m7.ts) |
-| `TimeOffset` | S→C | `{hours}` — this character's own clock offset at join (OT3-108: a Rest/Wait moves only the rester's clock) |
+| `TimeOffset` | S→C | `{hours, sky?}` — this character's own clock offset at join (OT3-108: a Rest/Wait moves only the rester's clock). OT3-278: `sky` is the part the client's clock applies — whole days under `[rules] restSky = "shared"` (default), so every screen shows the shared sun the peer burns a vampire by; all of `hours` under `"personal"`. An older client reads `hours` |
 | `SelfTalkedTo` | S→C (owner, LSER) | `{list={ref, …}}` — the NPCs this character has talked to, at join (backlog 230) |
 | `PlayerTitles` | S→C | `{titles=[…]}` — faction titles for nameplates, on change (OT3-99, src/core/titles.ts) |
 | `ObjectRelocate` | S→C (the fact's viewers) | `{ref…, refKey, cellKey=<to>, from, x, y, z, rotZ}` — a per-character fact moved an object to another cell (OT3-271); viewers of both cells move their own copy |

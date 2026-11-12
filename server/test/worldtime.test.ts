@@ -334,6 +334,30 @@ test('the personal rest offset never wraps or goes back over a long sequence of 
   await a.closed;
 });
 
+// OT3-278: the shared sky. A rest's hours never reach the rester's sky (the peer burns a vampire
+// by the shared sun); only whole days do, so the calendar still runs ahead.
+test('a personal rest moves the rester\'s calendar by whole days only, never their sky\'s hour', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner' } });
+  const { c: a } = await join(server, 'Vampire');
+  await a.waitEvent('WorldTime');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
+  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 0 });
+  a.sendEvent('WorldTimeRequest', { advanceHours: 20, reason: 'rest' });
+  assert.deepEqual((await a.waitEvent('TimeOffset', (v) => (v as { hours: number }).hours === 30)).value, { hours: 30, sky: 24 });
+  a.close();
+  await a.closed;
+});
+
+test('restSky = personal keeps the OT3-108 sky', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner', restSky: 'personal' } });
+  const { c: a } = await join(server, 'Sleeper');
+  await a.waitEvent('WorldTime');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
+  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 10 });
+  a.close();
+  await a.closed;
+});
+
 // OT3-112: a jail sentence is a server timer; it releases the player and never moves the clock.
 test('a jailed player is released by a server timer and the world clock does not move', async (t) => {
   const { server } = await boot(t);
