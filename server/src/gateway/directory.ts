@@ -183,10 +183,12 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
   // supervisor field must be added here deliberately to reach the internet.
   const pub = (w: WorldInfo): {
     id: string; playerCount: number; maxPlayers: number; name: string; up: boolean;
-    abandoned: boolean; wsPath: string;
+    abandoned: boolean; wsPath: string; recovering: boolean;
   } => ({
     id: w.id, playerCount: w.playerCount, maxPlayers: w.maxPlayers, name: w.name,
     up: w.up, abandoned: w.abandoned,
+    // OT3-278: up, but nothing simulates it and joins are refused (retryably) until it does.
+    recovering: w.up && w.sim?.state === 'recovering',
     wsPath: `/w/${w.id}`,
   });
 
@@ -278,6 +280,9 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
         worlds: deps.worlds.running,
         capacity: Number.isFinite(cap.cap) ? cap.cap : null,
         capacityReason: cap.reason,
+        // OT3-278: worlds up but unsimulated past the refusal point. Still 200: the gateway is
+        // healthy, and a world restarts ITSELF ([simPeer].exitAfterUnsimulatedSec).
+        recovering: deps.worlds.list().filter((w) => w.sim?.state === 'recovering').length,
       });
       return;
     }

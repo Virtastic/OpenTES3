@@ -57,6 +57,12 @@ export default async function run(ctx) {
   // ...and back. The server restarts it after its backoff and re-anchors the occupied cell.
   const second = await waitHolder(ctx, a, (h) => h !== 'none', 300_000, 'the server never restarted its peer (or it never re-took the cell)');
   ctx.log(`a peer holds the cell again (holder=${second})`);
+  // OT3-278: a restart inside [simPeer].outageGraceSec keeps the players' sessions: nobody was
+  // sent to the reconnect screen (the "recovering" eviction) while the peer was gone.
+  for (const c of [a, b]) {
+    const n = Number(await c.eval('window.omw.state.reconnectTotal||0'));
+    assert.equal(n, 0, `${c.name} was disconnected during a short peer outage (reconnectTotal=${n})`);
+  }
   await b.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', STEP, 'B sees the new holder');
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 60_000, `${c.name} puppets the cell actors under the new peer`);
 

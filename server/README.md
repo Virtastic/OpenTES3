@@ -363,7 +363,7 @@ npx tsx bots/soak.ts --attach 18737 --metrics-token cap-scrape --container omw-c
 - `--cellkeys spread20` puts the fleet on 20 real exterior cells (`balmora` = the 4 Balmora
   cells, or a `;`-separated list). Without it bots claim synthetic `k,0` keys.
 - Do NOT pass `--server-password` against a real peer: it stands up a fake system peer, and a
-  system peer with the wrong content list gets the real peer `simpeer.disabled_permanently`
+  system peer with the wrong content list gets the real peer `simpeer.disabled`
   (seen on the first try of this run; the container had to be restarted).
 - Each step prints a `[peer]` line: worst region frame-interval p99, lowest sim/real, held
   cells, peer RSS and CPU, node RSS and CPU, loop p99, server bytes out per session, relay
@@ -552,6 +552,60 @@ Measured 2026-07-19 on the shared OVH box (before openmw-mp existed):
 The compose `mem_limit: 384m` + in-process 256 MB heap cap are therefore extremely
 conservative on this box; `[server] maxPlayers` is the relief valve if that ever changes.
 Re-measure with `free -m` + `docker stats --no-stream` before raising limits.
+
+## When the sim peer dies
+
+OT3-278. The sim peer is the only thing that simulates NPCs, so a world without one has frozen
+NPCs and quests that cannot progress. The server refuses players into such a world and recovers
+by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.default.toml).
+
+**What can stop it, and what happens by itself**
+
+| Failure | What the server does |
+|---|---|
+| Peer process exits | Restarted after `restartBackoffMs`, doubling per early crash (15 s .. 300 s). |
+| 5 early crashes in a row (crash loop) | Peer *disabled* (`simpeer.disabled`, kind `crash_loop`), then retried for ever: one probe at a time, `recoverRetryMinSec` (60) doubling to `recoverRetryMaxSec` (300). |
+| Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
+| Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
+| Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |
+| One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into a non-default region at once. |
+
+Every recovery attempt is the full start + hello handshake. The first one that completes logs
+`simpeer.recovered` and the world reopens on its own.
+
+**What players see**
+
+- New joiners: admitted during an ordinary restart (they wait on "Waiting for the world to be
+  simulated"). Once the peer is disabled, or nothing has simulated the world for
+  `refuseJoinsAfterSec` (120), they are refused with SHUTDOWN, `recovering: true` and a message
+  saying they will be let in automatically. Their client keeps redialling (past its usual
+  45 s first-dial grace) and gets in without any action once the world is simulated again.
+- Players already in keep their session and see "The world's simulation is restarting". Their
+  NPCs stand still; nothing they do is applied as if simulated: unheld cells refuse script
+  spawns, reveal toggles and loot seeds during the outage (chargen cells excepted). After
+  `outageGraceSec` (300) they are disconnected to "The world is recovering" with a resume
+  ticket and rejoin in place once it is back. Characters are saved on that disconnect as on
+  any other.
+- The front page's Online card says "Recovering, back shortly" (`GET /worlds` row
+  `recovering: true`).
+
+**Last resort.** Unsimulated for `exitAfterUnsimulatedSec` (3600; 0 = never), the world process
+shuts down cleanly (`sim.outage_exit`: flush, SHUTDOWN to everyone) and the gateway starts it
+fresh on the next dial. It can fire at most once per that period, so it is not a restart storm.
+The container healthcheck (gateway `/healthz`) stays 200: the gateway is healthy, and restarting
+the container would not fix a peer the world process can restart itself. `/healthz` reports
+`recovering: <n worlds>`.
+
+**What needs a human**: only a `misconfig` outage (a peer image or game data that does not match
+the server). It keeps retrying every 15 minutes, so fixing the files is enough; no restart.
+
+**Watching it**: one `sim.state` line per change (`up` / `starting` / `restarting` /
+`recovering`), `sim.join_refused` at most once a minute (with `suppressed`), metrics
+`omwmp_world_simulated`, `omwmp_world_unsimulated_seconds`, `omwmp_simpeer_disabled`,
+`omwmp_sim_outage_refused_total`; the world's `/status` and the admin status carry
+`sim: {state, unsimulatedSec, reason, kind, nextRetrySec}`; `deploy/mp-health.py --probe` flags a
+recovering world and counts the outage events. The peerless test host and a soak server
+(`simPeer.enabled = false`) are never judged.
 
 ## Backups
 

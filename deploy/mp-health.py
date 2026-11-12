@@ -63,6 +63,9 @@ def probe(base):
         notes.append(f"worlds listed: {len(listing['worlds'])}" + (', maintenance on' if listing.get('maintenance') else ''))
         if listing.get('maintenance'): mp.append('maintenance mode is on')
         sp_on = listing.get('singlePlayer') is not False
+        # OT3-278: up, but nothing simulates it -- joins are refused (retryably) until it recovers.
+        for w in listing['worlds']:
+            if isinstance(w, dict) and w.get('recovering'): mp.append(f"world {w.get('id', '?')} is up but unsimulated (sim peer recovering): joins are refused")
     # Single player: the chooser, the game page and the engine it names. Never through the gateway.
     code, h, body = req('/')
     page = body.decode(errors='replace')
@@ -238,6 +241,8 @@ print('frame time by tier (visible play windows; frameMs high = CPU-bound, low w
     for k, v in sorted(frame_by_tier.items())) or '  (no frameMs yet)'))
 print(f"facing: walking NPCs drawn turned round (>120 deg off the server) {facing_bad}/{facing_n} samples" + (f" ({100 * facing_bad / facing_n:.1f}%)" if facing_n else ''))
 print(f'Lua errors (peer + clients): {lua_errors}')
+print(f"sim outages (OT3-278): disabled {ev['simpeer.disabled']}, recovered {ev['simpeer.recovered']}, failed recovery attempts {ev['simpeer.recovery_failed']}, "
+      f"joins refused (logged, rate-limited) {ev['sim.join_refused']}, players evicted after the grace {ev['sim.outage_evict']}, world exits {ev['sim.outage_exit']}")
 print(f"sim peer start failures: {ev['simpeer.start_timeout']}   peer errors:\n{top(peer_err, 8)}")
 print(f"refused player actions (a thing a player did that did nothing):\n{top(drops)}")
 print(f"streamed files the game waited on (>300 ms), by file:\n{top(slow_reads)}")

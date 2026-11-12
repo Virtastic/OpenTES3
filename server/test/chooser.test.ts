@@ -87,13 +87,15 @@ test('the hosted copy is offered only to a verified owner; others get the check 
   assert.doesNotMatch(/<button class="ch-opt" id="src-demo"[^>]*>/.exec(html)![0], /hidden|disabled/);
 });
 
-test('the Online card status: up, restarting, maintenance, full and unreachable', opts, () => {
+test('the Online card status: up, restarting, recovering, maintenance, full and unreachable', opts, () => {
   const C = loadChooser();
   const w = (o: object) => ({ ok: true, body: { worlds: [{ up: true, abandoned: false, playerCount: 0, maxPlayers: 32, ...o }] } });
   assert.equal(C.worldStatus(w({})).state, 'up');
   assert.equal(C.worldStatus(w({ playerCount: 3 })).text, 'Open · 3 playing');
   assert.equal(C.worldStatus({ ok: true, body: { worlds: [] } }).state, 'up', 'no world yet: it starts on join');
   assert.equal(C.worldStatus(w({ up: false })).state, 'restarting');
+  assert.equal(C.worldStatus(w({ recovering: true })).state, 'recovering', 'OT3-278: up, but its simulation is down');
+  assert.equal(C.worldStatus(w({ recovering: true })).text, 'Recovering, back shortly');
   assert.equal(C.worldStatus(w({ playerCount: 32 })).state, 'full');
   assert.equal(C.worldStatus({ ok: true, body: { worlds: [], maintenance: true } }).state, 'maintenance');
   assert.equal(C.worldStatus(null).state, 'unreachable');

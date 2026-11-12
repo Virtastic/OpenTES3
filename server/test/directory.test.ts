@@ -17,7 +17,7 @@ class FakeChild extends EventEmitter {
   kill(sig: string): boolean { queueMicrotask(() => this.emit('exit', 0, sig)); return true; }
 }
 
-async function harness(maxWorlds = 5) {
+async function harness(maxWorlds = 5, sim?: { state: string; unsimulatedSec: number }) {
   const wdir = mkdtempSync(join(tmpdir(), 'omw-dir-'));
   const worlds = new WorldSupervisor({
     settings: {
@@ -28,7 +28,7 @@ async function harness(maxWorlds = 5) {
       sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
-    fetchStatus: async (port) => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: `w${port}` }),
+    fetchStatus: async (port) => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: `w${port}`, ...(sim ? { sim } : {}) }),
   });
   await worlds.poll();
   const dir = await startDirectory({
@@ -209,4 +209,21 @@ test('H1: POST /worlds is rate limited per account', async () => {
     });
     assert.equal(other.status, 200, 'another account keeps its own budget');
   } finally { await h.cleanup(); }
+});
+
+// OT3-278: a world that is up but unsimulated says so, so the Online card reads "recovering".
+test('directory: GET /worlds and /healthz flag a world whose simulation is recovering', async () => {
+  for (const [sim, want] of [[{ state: 'recovering', unsimulatedSec: 200 }, true], [{ state: 'up', unsimulatedSec: 0 }, false], [undefined, false]] as const) {
+    const h = await harness(5, sim);
+    try {
+      await fetch(`${h.base}/worlds`, { method: 'POST', headers: { authorization: 'Bearer alice' }, body: JSON.stringify({ id: 'x' }) });
+      await h.worlds.poll();
+      const l = await (await fetch(`${h.base}/worlds`)).json() as { worlds: { up: boolean; recovering: boolean }[] };
+      assert.equal(l.worlds[0]?.up, true);
+      assert.equal(l.worlds[0]?.recovering, want, `sim ${sim?.state ?? 'absent'}`);
+      const hz = await fetch(`${h.base}/healthz`);
+      assert.equal(hz.status, 200, 'the gateway itself stays healthy');
+      assert.equal(((await hz.json()) as { recovering: number }).recovering, want ? 1 : 0);
+    } finally { await h.cleanup(); }
+  }
 });

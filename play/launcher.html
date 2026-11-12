@@ -797,6 +797,8 @@
      if (b.maintenance) return { state: 'maintenance', text: 'Down for maintenance' };
      var w = Array.isArray(b.worlds) ? b.worlds[0] : null;
      if (w && w.up === false && !w.abandoned) return { state: 'restarting', text: 'Restarting, back in a moment' };
+     // OT3-278: the server is up but nothing simulates the world; joins wait and get in by themselves.
+     if (w && w.recovering === true) return { state: 'recovering', text: 'Recovering, back shortly' };
      if (w && w.maxPlayers > 0 && w.playerCount >= w.maxPlayers) return { state: 'full', text: 'Full right now' };
      var n = w && w.playerCount > 0 ? w.playerCount : 0;
      return { state: 'up', text: n ? 'Open · ' + n + ' playing' : 'Open' };
