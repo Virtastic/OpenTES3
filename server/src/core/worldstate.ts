@@ -3591,7 +3591,7 @@ export class WorldState {
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   private async containerOp(player: Player, body: LTable, held = false,
-    pre?: { held?: number }): Promise<boolean | void> {
+    pre?: { held?: number; n?: number; debited?: boolean }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -3780,7 +3780,11 @@ export class WorldState {
     }
     view.stateSeq++;
     this.cells.markDirty(cellKey);
-    if (!player.system) this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -n }); // OT3-278
+    // OT3-278: journal the move. Integration: a put prePut already took off the server's pack
+    // copy (economy fix 2, at request time) is not debited a second time here; a parked op
+    // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
+    const preDebit = op === 'put' && pre?.debited ? Math.min(n, pre.n ?? 0) : 0;
+    if (!player.system) this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit) }); // OT3-278
     // Result to the requester first (FIFO: it resolves opId before its own Update),
     // then one Update INCLUDING the requester — a single apply path. A per-character copy
     // changed for nobody else, so only the requester hears it.

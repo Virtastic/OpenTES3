@@ -190,3 +190,14 @@ test('containTrade = false lets a contained account trade', async (t) => {
   offer(c, [{ id: 'silver_sword', n: 1 }]);
   await c.waitEvent('TradeState', (v) => (v as { mine: unknown[] }).mine.length === 1);
 });
+
+// Integration (OT3-278, economy x durability): a landed put is taken off the server's pack copy
+// ONCE. prePut debits it at the request; the durability journal's valueMoved used to debit it
+// again when the op landed, so the rest of the stack read as not held and a later honest sale
+// of it into merchant stock was refused as unowned.
+test('a landed put debits the pack once: the rest of the stack can still be sold', async (t) => {
+  const { a } = await setup(t);
+  assert.equal((await result(a, put(a, CHEST, 'arrow', 6))).ok, true);
+  const r = await result(a, put(a, SHOP, 'arrow', 4));
+  assert.equal(r.ok, true, `the 4 arrows left were refused: ${r.reason}`);
+});

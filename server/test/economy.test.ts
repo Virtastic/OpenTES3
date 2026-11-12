@@ -296,6 +296,10 @@ test("a merchant restocks on the 24-hour rule, including across a month boundary
   const a = await TestClient.connect(server.port);
   await a.joinAsNew('Trader');
   await a.waitEvent('PlayerList');
+  // Integration (OT3-278): the yam sold below must be in the server's copy of the pack. With
+  // the durability journal a take now lands in that copy at once, so the copy exists and an
+  // unheld put into merchant stock is refused (refuseUnownedPuts), as it should be.
+  a.sendEvent('PlayerInventory', { items: [{ id: 'ash_yam', n: 1 }] });
   a.sendCellChange('0,0', 0, 0, 0);
   a.sendEvent('ContainerOpen', {
     ref: REF, cellKey: '0,0', contents: [{ id: 'iron_dagger', n: 1 }], gold: 500,

@@ -861,6 +861,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
     if (credit && credit.n < 0) debitInventory(player, credit.id, -credit.n);
+    // (n = 0: a put already debited at request time: only the journal commit below)
     else if (credit && credit.n > 0) {
       playerStore.update(player.charId, (doc) => {
         const inv = (doc.inventory ??= []);
