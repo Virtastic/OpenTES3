@@ -848,7 +848,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // right damage. Same AvatarState the join sends; applyAvatarDoc reconciles shortfall,
     // surplus and states without duplicating what the body already holds.
     const worldPeer = ctx.peerFor(player.cellKey);
-    if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty));
+    if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION));
   });
   // The snapshot now accounts for everything credited since the last one, so the credit is
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
@@ -1404,7 +1404,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (ok && (name === 'PlayerAttributes' || name === 'PlayerSkills' || name === 'PlayerLevel' || name === 'PlayerSpellbook')) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
-    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty));
+    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION));
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
     if (name === 'PlayerSkills') {
@@ -1434,7 +1434,7 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     }
     // Phase 2b: a JOINING PEER gets the whole character of everyone already here.
     if (joiner.system === true && !other.system && doc) {
-      joiner.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty));
+      joiner.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED));
     }
   }
   const own = ctx.store.getCached(joiner.charId);
@@ -1444,7 +1444,7 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     if (other.system === true || joiner.system === true || cellsVisible(other.cellKey, joiner.cellKey)) sendLooks(ctx.store, other, joiner);
     // Phase 2b: every PEER gets the whole character of a joining player.
     if (other.system === true && joiner.system !== true) {
-      other.peer.sendEvent('AvatarState', avatarStateBody(joiner.id, own, joiner.bounty));
+      other.peer.sendEvent('AvatarState', avatarStateBody(joiner.id, own, joiner.bounty, JOIN_SEED));
     }
   }
 }
@@ -1466,7 +1466,7 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
   for (const other of ctx.roster.inWorld()) {
     if (other.system === true) continue;
     const doc = ctx.store.getCached(other.charId);
-    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty));
+    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED));
     // The first pose the NEW peer streams for each player goes on record too (s69 #132: a
     // watcher ended up at the world origin after a restart, and the log had no first pose).
     other.avatarPoseLogged = false;
@@ -1480,7 +1480,18 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 // shape (persist/playerstore.ts) is already exactly the right payload; this only sends it.
 // Incremental freshness rides the existing Player* identity relays, which peers receive
 // like any client; this is the join-time snapshot that must precede the avatar acting.
-function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number): JsLike {
+//
+// BARS ONLY WHERE THE PEER HAS NO BODY YET (OT3-278). The peer owns an avatar's current
+// health/magicka/fatigue; the doc's `c` is only its last ~1 Hz report, older than any damage
+// or spend since. The three join/handover sends below (a joining peer, a joining player, a
+// replacement peer) seed a body that does not exist yet, so they carry `c`. Every mid-session
+// refresh (inventory diff, attributes/skills/level/spellbook) is MID_SESSION: base values only
+// -- a level-up or fortify still moves the max -- because an absolute `c` there set the bar
+// back to the stale report (an arrow fired undid the last hit; a potion counted twice with the
+// AvatarRestore `g`). Respawn/revive bars travel on AvatarResurrect, never on AvatarState.
+const MID_SESSION = { bars: false } as const;
+const JOIN_SEED = { bars: true } as const;
+export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }): JsLike {
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills
@@ -1490,6 +1501,11 @@ function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number): JsLik
   const hp = stats?.dynamic?.hp;
   if (stats && hp && hp.c <= 0) {
     stats = { ...stats, dynamic: { ...stats.dynamic!, hp: { c: Math.max(1, Math.floor(hp.b * 0.1)), b: hp.b } } };
+  }
+  if (stats?.dynamic && !opts.bars) {
+    const baseOnly: Record<string, { b: number }> = {};
+    for (const [k, v] of Object.entries(stats.dynamic)) if (v) baseOnly[k] = { b: v.b };
+    stats = { ...stats, dynamic: baseOnly as unknown as typeof stats.dynamic };
   }
   return {
     id,

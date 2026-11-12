@@ -173,3 +173,40 @@ test("a character who left dead is handed to the peer with a sliver of health, n
   const hp = (got.value as { stats?: { dynamic?: { hp?: { c: number; b: number } } } }).stats?.dynamic?.hp;
   assert.ok(hp && hp.c > 0 && hp.c <= 8 && hp.b === 80, `avatar seeded with hp ${JSON.stringify(hp)}: a corpse, or a full heal`);
 });
+
+// OT3-278: THE PEER OWNS THE BARS. Only a send that seeds a body the peer does not have yet
+// (a joining peer, a joining player, a replacement peer) carries current values; a mid-session
+// refresh carries bases only, or its stale `c` sets the avatar's bars back to an old report.
+test('avatarStateBody: join seeds carry bar currents, mid-session refreshes carry bases only', async () => {
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  const doc = { stats: { level: 3, dynamic: { hp: { c: 40, b: 80 }, mp: { c: 10, b: 50 }, ft: { c: 0, b: 100 } } } };
+  const seed = avatarStateBody(1, doc as never) as unknown as { stats: { dynamic: Record<string, { c?: number; b: number }> } };
+  assert.deepEqual(seed.stats.dynamic, { hp: { c: 40, b: 80 }, mp: { c: 10, b: 50 }, ft: { c: 0, b: 100 } });
+  const mid = avatarStateBody(1, doc as never, undefined, { bars: false }) as unknown as typeof seed & { stats: { level: number } };
+  assert.deepEqual(mid.stats.dynamic, { hp: { b: 80 }, mp: { b: 50 }, ft: { b: 100 } });
+  assert.equal(mid.stats.level, 3, 'the rest of the record still travels');
+  assert.equal(doc.stats.dynamic.hp.c, 40, 'the stored doc is not mutated');
+});
+
+test('an inventory or level change mid-session sends AvatarState without current bars; the join seed has them', async (t) => {
+  const { server, a } = await bootWithCharacter(t);
+  t.after(() => a.close());
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 60, b: 80 }, mp: { c: 10, b: 50 }, ft: { c: 5, b: 100 } });
+  await new Promise((r) => setTimeout(r, 300));
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  type Body = { id?: number; inventory?: unknown[]; stats?: { level?: number; dynamic?: Record<string, { c?: number; b?: number }> } };
+  const seed = await peer.waitEvent('AvatarState', (v) => (v as Body).id === a.playerId, 8000);
+  assert.equal((seed.value as Body).stats?.dynamic?.hp?.c, 60, 'the join seed carries the bars');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 9 }] });
+  const inv = await peer.waitEvent('AvatarState', (v) => (v as Body).id === a.playerId, 8000);
+  const invDyn = (inv.value as Body).stats?.dynamic;
+  assert.ok(invDyn && Object.values(invDyn).every((d) => d.c === undefined && typeof d.b === 'number'),
+    `inventory refresh carried bars: ${JSON.stringify(invDyn)}`);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerLevel', { level: 8 });
+  const lvl = await peer.waitEvent('AvatarState', (v) => (v as Body).stats?.level === 8, 8000);
+  const lvlDyn = (lvl.value as Body).stats?.dynamic;
+  assert.ok(lvlDyn && lvlDyn.hp?.c === undefined && lvlDyn.hp?.b === 80, `level refresh: ${JSON.stringify(lvlDyn)}`);
+});

@@ -4272,6 +4272,54 @@ do
   end
 end
 
+-- ====================================== a later doc never resets the peer's bars (OT3-278)
+print('avatar.lua -- the first doc seeds a body\'s bars; a later doc\'s stale `c` does not reset them (OT3-278)')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local a = select(2, av:find('mpAvatarStats = function(stats)', 1, true))
+  local b = a and av:find('\n        end,\n', a, true)
+  local function fresh()
+    local bars = {}
+    local function bar(k) bars[k] = bars[k] or { base = 0, current = 0, modifier = 0 }; return function() return bars[k] end end
+    local env = setmetatable({
+      self = {}, print = function() end,
+      types = { NPC = { objectIsInstance = function() return false end }, Actor = { stats = {
+        level = function() return {} end, attributes = {},
+        dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') },
+      } } },
+    }, { __index = _G })
+    local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
+    setfenv(chunk, env)
+    return chunk(), bars
+  end
+  check('mpAvatarStats is where this test expects it', a ~= nil and b ~= nil)
+  if a and b then
+    local apply, bars = fresh()
+    apply({ doc = true, dynamic = { hp = { c = 70, b = 80 }, mp = { c = 40, b = 50 }, ft = { c = 90, b = 100 } } })
+    check('the first doc for a new body sets current health/magicka/fatigue',
+      bars.hp.current == 70 and bars.mp.current == 40 and bars.ft.current == 90)
+    bars.hp.current, bars.mp.current, bars.ft.current = 50, 20, 60 -- a hit, a cast, a sprint on the peer
+    apply({ doc = true, dynamic = { hp = { c = 70, b = 90 }, mp = { c = 40, b = 50 }, ft = { c = 90, b = 100 } } })
+    check('a second doc with stale currents leaves the bars where the peer had them',
+      bars.hp.current == 50 and bars.mp.current == 20 and bars.ft.current == 60,
+      bars.hp.current .. '/' .. bars.mp.current .. '/' .. bars.ft.current)
+    check('...while its changed base (a level-up) applies', bars.hp.base == 90)
+    apply({ doc = true, dynamic = { hp = { b = 90 }, mp = { b = 50 }, ft = { b = 100 } } })
+    check('a base-only doc (what the server now sends mid-session) moves nothing', bars.hp.current == 50 and bars.mp.current == 20)
+    apply({ dynamic = { hp = { c = 60, b = 90, g = 15 } } })
+    check('a restore still adds its gain on top of the peer\'s bar', bars.hp.current == 65)
+    apply({ doc = true, dynamic = { mp = { b = 10 } } })
+    check('a lowered base still caps the bar', bars.mp.current == 10)
+    local apply2, bars2 = fresh()
+    apply2({ doc = true, level = 2 }) -- a doc with no bars yet (a fresh character)
+    apply2({ doc = true, dynamic = { hp = { c = 33, b = 40 } } })
+    check('the first doc that carries bars seeds them', bars2.hp.current == 33)
+  end
+  local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('applyAvatarDoc marks what it sends as a doc', avs:find("local st = { doc = true }", 1, true) ~= nil
+    and avs:find("obj:sendEvent('mpAvatarStats', st)", 1, true) ~= nil)
+end
+
 -- ====================================== the avatar winds up as long as its owner held the button
 print('avatar.lua -- a press during the follow-through still swings as hard as the owner held (prod 2026-10-23)')
 do

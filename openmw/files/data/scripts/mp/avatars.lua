@@ -103,7 +103,10 @@ local function applyAvatarDoc(id)
     -- the first line, and the pcall that used to wrap this block swallowed it -- so the
     -- avatar stayed the level-1 template it was built from: attributes, skills, level and
     -- the HEALTH POOL. A level-20 player's avatar had a level-1 body's bars.
-    pcall(function() obj:sendEvent('mpAvatarStats', doc.stats or {}) end)
+    -- Marked `doc` (OT3-278): avatar.lua takes current bars from the first doc a body gets only.
+    local st = { doc = true }
+    for k, v in pairs(doc.stats or {}) do st[k] = v end
+    pcall(function() obj:sendEvent('mpAvatarStats', st) end)
     for _, sid in ipairs(doc.spells or {}) do
         pcall(function() types.Actor.spells(obj):add(sid) end)
     end

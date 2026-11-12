@@ -117,6 +117,9 @@ local avatarObjIds = {}
 -- revive's protectMs): every hit vetoed, health held, harmful effects dropped, no swing. Both
 -- end on their own clock too, so no lost event leaves a body untouchable for good.
 local docSkillsSaid = nil -- OT3-278: the last doc's skills line (mpAvatarStats)
+-- OT3-278: this body has taken its bars from a doc once. The peer owns them from then on: a
+-- later doc's `c` is the server's copy of an old bar report (mpAvatarStats).
+local barsSeeded = false
 local dn = { on = false, deadline = 0, protectUntil = 0, floorHp = nil, killSaid = false }
 dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 10, 70
 function dn.protectedNow() return core.getRealTime() < dn.protectUntil end
@@ -651,6 +654,15 @@ return {
                 local map = { hp = 'health', mp = 'magicka', ft = 'fatigue' }
                 -- OT3-294: a downed body's bars do not move (a heal on a corpse is a corpse with bars).
                 if dn and dn.on then map = {} end -- (dn: nil where a test lifts this handler alone)
+                -- THE BARS ARE THIS BODY'S (OT3-278). A doc (applyAvatarDoc marks it `doc`) seeds
+                -- current values ONCE, for a body that has none yet; every later doc is a refresh
+                -- (inventory, skills, a level) whose `c` is the server's copy of a report older than
+                -- the last hit or spend, and writing it undid that damage or doubled a potion. The
+                -- server stops sending it mid-session; this is the defence against an older server
+                -- or a reordered message. Bases (`b`) still land: a level-up moves the max.
+                -- Restores (no `doc`) carry their change as `g` and are not gated here.
+                local docSeeds = not (stats.doc and barsSeeded)
+                if stats.doc and stats.dynamic then barsSeeded = true end
                 for k, statName in pairs(map) do
                     local d = stats.dynamic and stats.dynamic[k]
                     if d then
@@ -659,7 +671,7 @@ return {
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
                         if d.g then stat.current = math.max(0, math.min(stat.base + (stat.modifier or 0), stat.current + d.g)) -- base + modifier: a Fortify raises the cap; capping at base cut a fortified bar on every spend (prod scan 2026-10-23)
-                        elseif d.c then stat.current = d.c end
+                        elseif d.c and docSeeds then stat.current = d.c end
                         -- A base that DROPS (chargen, a record edit) leaves current where it was;
                         -- the next bar report then hands the owner 50/30 magicka (prod 1.7.13).
                         local cap = stat.base + (stat.modifier or 0)
