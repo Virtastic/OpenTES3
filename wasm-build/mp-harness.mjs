@@ -1104,6 +1104,7 @@ for (const file of files) {
   // handler says so. Otherwise a Lua error on either engine FAILS the scenario (it used to be
   // printed and forgotten; the last sweep carried one, s125's mpPuppetDetached).
   let luaErrorsAllowed = false;
+  let rulesText = ''; // the scenario's serverRules, for the finally (OT3-278)
   const childLogs = []; // scenario-spawned processes (gateways), dumped on failure
   const peerBufs = []; // every sim peer's full stdout (ctx.peerLogTail)
   let ceilingTimer; // the per-scenario ceiling, cleared in the finally
@@ -1115,6 +1116,7 @@ for (const file of files) {
     isCritical = !!critical;
     isDiagnostic = !!diagnostic;
     luaErrorsAllowed = !!allowLuaErrors;
+    rulesText = typeof serverRules === 'string' ? serverRules : '';
     const envForRun = typeof serverEnv === 'function' ? serverEnv(RUN_ID) : (serverEnv ?? {});
     server = await startGameServer(serverRules, envForRun, { managedPeer: !!managedPeer });
     // A CEILING PER SCENARIO. run() was awaited bare: a scenario looping on a cheap eval with
@@ -1318,7 +1320,7 @@ for (const file of files) {
       // log lines (core/simpeer.ts forwards every "[mp]" line at info). Read them too, but only
       // when this run turned script classes on (the scenario's serverRules or
       // HARNESS_EXTRA_CONFIG names scriptClasses), so runs without the switch are unchanged.
-      ...(/scriptClasses\s*=\s*true/.test(`${serverRules ?? ''}\n${(process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n')}`) && server
+      ...(/scriptClasses\s*=\s*true/.test(`${rulesText}\n${(process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n')}`) && server
         ? String(server.logTail(400_000)).split(NL).filter((l) => l.includes('"simpeer.output"') && l.includes('UNCLASSIFIED SCRIPT '))
           .map((l) => l.slice(l.indexOf('UNCLASSIFIED SCRIPT ')).replace(/\\?"[,}].*$/, ''))
         : []),
