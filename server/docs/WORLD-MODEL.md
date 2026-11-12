@@ -306,6 +306,17 @@ filed on that character and sent to them alone. A peer write with no such causer
 before, but it is not pushed into the engine of a character who keeps a different value of its
 own, and a character's own var is never refused because the peer drove it.
 
+Checked with script classes off and left as they are (OT3-319). A dialogue result runs only in the
+talker's engine. A global script it starts (`StartScript`) runs only there too: the client
+forwards `ScriptStart` to the peer only for a world-class script, and with the table off there is
+none. It is stored in the talker's own `scripts` and restarted only for them. What it does to NPCs
+and refs (moves, AI packages, enable/disable) reaches the shared world as that client's script
+effects, or the talker's facts on a phase-relevant ref. A topic it adds is stored per character and
+never relayed. Rent and other story globals are per character, as is Mark. `JournalEntry.actorRefId`
+is only shape-checked and credits nobody. No retail OnDeath script changes crime level or calls
+PCExpell, and the engine's own murder bounty and expulsion go only to the local player who did it,
+so a bystander gets neither.
+
 With script classes off the peer still runs every quest script, and its seed is still the union of
 every character's story globals. `[sharing] peerStoryIsolation` (default on) keeps that from
 reaching a character (OT3-284). A peer write to a story global no longer takes ownership of the
