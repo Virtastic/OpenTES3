@@ -104,10 +104,11 @@ function guard.live(obj, field)
 end
 
 -- string.format('%d', x) throws under Lua 5.4 (the browser) for a non-integer, an Inf or a NaN,
--- and LuaJIT (the peer) prints a truncation: the same text on both, or '?'.
+-- and LuaJIT (the peer) prints it truncated toward zero: that text on both, or '?'.
 function guard.int(x)
     x = tonumber(x)
     if not x or x ~= x or x == math.huge or x == -math.huge then return '?' end
+    x = x >= 0 and math.floor(x) or math.ceil(x)
     return string.format('%.0f', x)
 end
 

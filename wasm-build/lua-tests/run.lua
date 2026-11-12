@@ -1878,7 +1878,7 @@ do
     and av:find('\n            fallProbe()\n', 1, true) ~= nil)
   check('global.lua no longer calls isOnGround on a GObject and prints from mpAvatarLanded (341)',
     not g:find('pcall(types.Actor.isOnGround, p.obj)', 1, true) and g:find('mpAvatarLanded = av.avatarLanded', 1, true) ~= nil
-    and g:find("'[mp] avatar #%d landed from z=%d at z=%d (fell %d) hp=%s'", 1, true) ~= nil)
+    and g:find("'[mp] avatar #%s landed from z=%s at z=%s (fell %s) hp=%s'", 1, true) ~= nil) -- OT3-278: guard.int, not %d
   -- 342: a player puppet is marked as such in the registry.
   check('puppet.lua marks a remote-player puppet with mp.setPlayerPuppet (342)',
     pp:find('if ok and on and playerId ~= nil then', 1, true) ~= nil
@@ -10957,6 +10957,35 @@ do
   check('a throw in the companion hit handler vetoes nothing (nil, the later handlers run) and is logged',
     okL and #handlers == 1 and ok and r == nil and saidLine(logged, '[mp] handler companion.onHit failed'),
     tostring(cs) .. ' handlers=' .. #handlers .. ' ' .. tostring(r))
+end
+
+-- Finding 29 / sweep (f): string.format('%d', x) THROWS under Lua 5.4 (the browser) for a
+-- non-integer, an Inf or a NaN, and truncates under LuaJIT (the peer). Every %d left in mp/*.lua
+-- was reviewed as an integer by construction (a count, #t, math.floor of a finite engine value,
+-- a peer-only line); a wire or bar value goes through guard.int. A NEW %d fails here until it is
+-- reviewed and the count below raised.
+do
+  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['global.lua'] = 4,
+    ['json.lua'] = 1, ['net.lua'] = 6, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
+    ['world.lua'] = 1 }
+  local over = {}
+  local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
+  for f in p:lines() do
+    local nm = f:match('[^/]+$')
+    local n = 0
+    for line in io.open(f):read('*a'):gmatch('[^\n]+') do
+      local code = line:match('^%s*%-%-') and '' or line
+      local fmt = code:match("string%.format%(%s*'([^']*)'") or code:match('string%.format%(%s*"([^"]*)"')
+      if fmt and (fmt:gsub('%%%%', ''):find('%%[-0-9]*d')) then n = n + 1 end
+    end
+    if n > (REVIEWED[nm] or 0) then over[#over + 1] = nm .. ' has ' .. n .. ' (reviewed ' .. (REVIEWED[nm] or 0) .. ')' end
+  end
+  p:close()
+  check("every string.format '%d' in mp/*.lua is a reviewed integer site (5.4 throws on a float, LuaJIT truncates)",
+    #over == 0, table.concat(over, '; '))
+  local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  check('identity.lua mirrors the hp claim with guard.int (a fractional bar threw in the browser and cut identity.tick short)',
+    not id:find("string.format('%d+%s', claim.hp.c", 1, true) and id:find("guard.int(claim.hp.c) .. '+'", 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

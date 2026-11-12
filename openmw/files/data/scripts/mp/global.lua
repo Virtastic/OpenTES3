@@ -1789,7 +1789,7 @@ local eventHandlers = {
                 end
             end)
         end
-        notice(string.format('Your %s was reported. Bounty +%d.', tostring(data.kind or 'crime'), math.floor(data.bounty + 0.5)))
+        notice(string.format('Your %s was reported. Bounty +%s.', tostring(data.kind or 'crime'), guard.int((tonumber(data.bounty) or 0) + 0.5))) -- OT3-278: %d of a NaN threw in 5.4
     end,
 
     MP_PlayerArrest = function(data)
@@ -2334,8 +2334,8 @@ local eventHandlers = {
                 end or nil
                 local moved = tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)
                 if isSystem then
-                    print(string.format('[mp] avatar #%d follow-teleport to (%.0f,%.0f,%.0f) ok=%s',
-                        data.id, data.x, data.y, data.z, tostring(moved)))
+                    print(string.format('[mp] avatar #%s follow-teleport to (%.0f,%.0f,%.0f) ok=%s',
+                        guard.int(data.id), data.x, data.y, data.z, tostring(moved)))
                 end
             else
                 spawnPuppet(data.id, data)

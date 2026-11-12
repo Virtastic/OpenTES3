@@ -289,9 +289,9 @@ end
 
 function ghosts.dump()
     local out = {}
-    for id, p in pairs(players) do out[#out + 1] = string.format('p%d=%s/%d', id, p.want and 'on' or 'off', p.applied) end
+    for id, p in pairs(players) do out[#out + 1] = string.format('p%.0f=%s/%.0f', id, p.want and 'on' or 'off', p.applied) end
     for gid, g in pairs(actorsG) do
-        out[#out + 1] = string.format('g%d=%s/%d%s%s', gid - ghosts.GHOST_ID_BASE, g.obj and 'obj' or 'none', g.applied,
+        out[#out + 1] = string.format('g%.0f=%s/%.0f%s%s', gid - ghosts.GHOST_ID_BASE, g.obj and 'obj' or 'none', g.applied,
             g.dead and '/dead' or '', g.ending and '/ending' or '')
     end
     table.sort(out)

@@ -450,7 +450,7 @@ local function avatarDrownProbe(now)
             local ok, d = pcall(mp.drownState, p.obj)
             if ok and d and d.submerged then
                 local okh, hp = pcall(function() return types.Actor.stats.dynamic.health(p.obj).current end)
-                print(string.format('[mp] avatar #%d submerged: breath=%s hp=%s god=%s wb=%s inRange=%s ai=%s dead=%s', id,
+                print(string.format('[mp] avatar #%s submerged: breath=%s hp=%s god=%s wb=%s inRange=%s ai=%s dead=%s', guard.int(id),
                     tostring(d.breath), tostring(okh and hp or '?'), tostring(d.godmode), tostring(d.waterBreathing), tostring(d.inRange), tostring(d.aiActive), tostring(d.dead)))
             end
         end
@@ -467,8 +467,8 @@ local function avatarLanded(data)
     for id, p in pairs(puppets) do
         if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
             local okh, hp = pcall(function() return types.Actor.stats.dynamic.health(p.obj).current end)
-            print(string.format('[mp] avatar #%d landed from z=%d at z=%d (fell %d) hp=%s', id,
-                math.floor(data.top), math.floor(data.z), math.floor(data.top - data.z), tostring(okh and hp or '?')))
+            print(string.format('[mp] avatar #%s landed from z=%s at z=%s (fell %s) hp=%s', guard.int(id),
+                guard.int(data.top), guard.int(data.z), guard.int((tonumber(data.top) or 0) - (tonumber(data.z) or 0)), tostring(okh and hp or '?')))
             return
         end
     end

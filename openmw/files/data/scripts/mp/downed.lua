@@ -253,7 +253,7 @@ function M.new(deps)
             if isMe(d.byId) then
                 sound('complete')
                 local gold = tonumber(d.reward)
-                say('You revived ' .. nameOf(d.id) .. '.' .. ((gold and gold > 0) and string.format(' +%d gold', math.floor(gold)) or ''))
+                say('You revived ' .. nameOf(d.id) .. '.' .. ((gold and gold > 0 and gold < math.huge) and string.format(' +%d gold', math.floor(gold)) or ''))
             end
         end
         S.dirty = true

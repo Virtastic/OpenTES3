@@ -36,6 +36,19 @@ if [ -n "${LUA:-}" ]; then
   else
     echo "  skip no luac5.4 on PATH: the browser's Lua 5.4 compile was NOT checked" >&2
   fi
+  # OT3-278: and RUN the pure modules under both interpreters: the browser (5.4) and the peer
+  # (LuaJIT, 5.1 semantics) must give the same answers (portable.lua), json's escaping too.
+  LUA54="${LUA54:-$(command -v lua5.4 || true)}"
+  if [ -n "$LUA54" ]; then
+    a="$(mktemp)"; b="$(mktemp)"
+    "$LUA" wasm-build/lua-tests/portable.lua > "$a" 2>&1; "$LUA54" wasm-build/lua-tests/portable.lua > "$b" 2>&1
+    if ! diff "$a" "$b"; then echo "FAIL portable.lua: Lua 5.1 and Lua 5.4 disagree (the peer and the browser would)"; rm -f "$a" "$b"; exit 1; fi
+    rm -f "$a" "$b"
+    "$LUA54" wasm-build/lua-tests/json54.lua && "$LUA" wasm-build/lua-tests/json54.lua || exit 1
+    echo "  ok   portable.lua gives the same answers under $("$LUA" -v 2>&1 | cut -d' ' -f1-2) and $("$LUA54" -v 2>&1 | cut -d' ' -f1-2)"
+  else
+    echo "  skip no lua5.4 on PATH: the pure modules were NOT run under the browser's interpreter" >&2
+  fi
   "$LUA" wasm-build/lua-tests/run.lua; exit $?
 fi
 if ! command -v docker >/dev/null 2>&1; then
@@ -57,4 +70,7 @@ exec docker run --rm -v "$ROOT:/repo" -w /repo alpine:3 sh -c \
    && for f in openmw/files/data/scripts/mp/*.lua; do awk -f wasm-build/strip-testhooks.awk "$f" > /tmp/s.lua && luac5.4 -p /tmp/s.lua || { echo "FAIL $f does not compile once its @testhook regions are stripped (the release bake)"; exit 1; }; done \
    && echo "  ok   every mp/*.lua compiles with its test hooks stripped" \
    && lua5.4 wasm-build/lua-tests/json54.lua && lua5.1 wasm-build/lua-tests/json54.lua \
+   && lua5.1 wasm-build/lua-tests/portable.lua > /tmp/p51 2>&1 && lua5.4 wasm-build/lua-tests/portable.lua > /tmp/p54 2>&1 \
+   && { diff /tmp/p51 /tmp/p54 || { echo "FAIL portable.lua: Lua 5.1 and Lua 5.4 disagree"; exit 1; }; } \
+   && echo "  ok   portable.lua gives the same answers under Lua 5.1 and Lua 5.4" \
    && exec lua5.1 wasm-build/lua-tests/run.lua'

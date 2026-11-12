@@ -758,7 +758,7 @@ function identity.tick(now)
                 fall.kd = false
                 if any then
                     mp.sendEvent('PlayerStatsDynamic', claim)
-                    if claim.hp then mp.set('hpClaim', string.format('%d+%s', claim.hp.c, tostring(claim.hp.d))) end
+                    if claim.hp then mp.set('hpClaim', guard.int(claim.hp.c) .. '+' .. tostring(claim.hp.d)) end
                 end
                 last.dynamic = nil -- the next full snapshot (peer gone) must send unconditionally
             else
@@ -780,7 +780,7 @@ function identity.tick(now)
                 if fp ~= last.dynamic or anyGain then
                     last.dynamic = fp
                     mp.sendEvent('PlayerStatsDynamic', dyn)
-                    if dyn.hp.d then mp.set('hpClaim', string.format('%d+%s', dyn.hp.c, tostring(dyn.hp.d))) end
+                    if dyn.hp.d then mp.set('hpClaim', guard.int(dyn.hp.c) .. '+' .. tostring(dyn.hp.d)) end
                 end
             end
         end

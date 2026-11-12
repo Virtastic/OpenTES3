@@ -949,7 +949,7 @@ function objects.flushPackGains(now)
             if #items < ITEM_GAIN_MAX then
                 items[#items + 1] = { id = worldmp.toNet(id), n = g.d, why = g.why, script = g.script }
             else
-                print(string.format('[mp] item gain: %d x %s (%s) over the %d-entry report, not said', g.d, id, tostring(g.why), ITEM_GAIN_MAX))
+                print(string.format('[mp] item gain: %s x %s (%s) over the %d-entry report, not said', guard.int(g.d), id, tostring(g.why), ITEM_GAIN_MAX))
             end
         end
     end
@@ -2388,7 +2388,7 @@ end
 
 function objects.sendContainerOp(obj, op, itemId, n)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
-    print(string.format('[mp] loot: %s %d x %s %s %s', tostring(op), n or 0, tostring(itemId), op == 'take' and 'from' or 'into', tostring(obj and obj.recordId)))
+    print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', tostring(obj and obj.recordId)))
     if isChargenCell(cellKeyOfObj(obj)) then
         dropOut('ContainerOpRequest', 'chargen-cell', tostring(obj.recordId))
         return nil -- tutorial cells are local-only, by design
