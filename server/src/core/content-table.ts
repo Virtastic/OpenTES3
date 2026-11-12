@@ -20,6 +20,7 @@
 // behaviour. Rules degrade to permissive, never to broken.
 
 import type { ContentLock } from '../phase/inventory';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { log } from '../log';
@@ -383,6 +384,18 @@ export class ContentTable {
   static async load(dataDir: string, phaseDir?: string): Promise<ContentTable> {
     const table = await ContentTable.loadDoc(dataDir);
     if (phaseDir) {
+      // OT3-278: the tables are generated from the game data (tools/build-phase-tables.sh) and are
+      // absent from an image built without `--build-context mwdata=...`. Every file below is
+      // optional on its own, so their absence used to be SILENT, while the per-character world
+      // (facts, locks, story kills, the quest effect check) quietly fell back to shared state.
+      const missing = PHASE_TABLE_FILES.filter((f) => !existsSync(join(phaseDir, f)));
+      if (missing.length === PHASE_TABLE_FILES.length) {
+        log('error', 'content_table.phase_tables_missing', { dir: phaseDir, missing,
+          impact: 'no per-character world: quest effects, locks and story kills stay SHARED and nothing is checked',
+          fix: 'build the image with --build-context mwdata=<Data Files> or mount the tables and set OMW_PHASE_TABLES' });
+      } else if (missing.length > 0) {
+        log('warn', 'content_table.phase_tables_incomplete', { dir: phaseDir, missing });
+      }
       try {
         const kills = JSON.parse(await readFile(join(phaseDir, 'story-kills.json'), 'utf8')) as Record<string, { quest: string; index: number }[]>;
         table.setStoryKills(kills);
@@ -463,6 +476,10 @@ export class ContentTable {
     return new ContentTable({});
   }
 }
+
+/** The files tools/build-phase-tables.sh requires after a scan (phase-load-order.json is optional). */
+export const PHASE_TABLE_FILES = ['phase-cells.json', 'phase-quests.json', 'phase-stages.json', 'phase-refs.json',
+  'phase-ref-effects.json', 'phase-locks.json', 'script-classes.json', 'story-kills.json'] as const;
 
 const PLUGIN = /\.(esm|esp|omwaddon)$/i;
 /** OT3-278: scanner file index -> the world's contentFile index (see ContentTable.adoptContentList).
