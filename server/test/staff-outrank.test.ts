@@ -57,6 +57,7 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
     moderation: { chat: { readRecent: async () => [] }, reports: { list: async () => [], setStatus: () => true } },
     setMuted: (k: string) => fx.mutes.push(k),
     setMentor: () => 'ok',
+    handles: { lockMs: 1000, set: async (k: string) => { fx.renames.push(`handle:${k}`); return { ok: true, announced: 0, sessions: 0 }; } },
     ledger: () => {},
     restore: (k: string) => { fx.restores.push(k); return 1_700_000_000_000; },
     pvp: { staffEnd: () => { fx.edits.push('pvp'); return { duel: true, flag: false }; } },
@@ -99,6 +100,7 @@ const CASES: Case[] = [
   { cmd: 'mute', args: (w) => [w, 'perm', 'spam'], offline: true, target: 'account' },
   { cmd: 'unmute', args: (w) => [w], offline: true, target: 'account' },
   { cmd: 'ban', args: (w) => [w, '1d', 'griefing'], offline: true, target: 'account' },
+  { cmd: 'handle', args: (w) => [w, 'NewHandle', '--', 'offensive'], offline: true, target: 'account' }, // OT3-323
   { cmd: 'unstick', args: (w) => [w, 'fell through'], offline: true, target: 'char' },
   { cmd: 'rename', args: (w) => [w, 'New Name', '--', 'offensive'], offline: true, target: 'char' },
   { cmd: 'restoreitem', args: (w) => [w, 'iron_dagger', '1', 'crash'], offline: true, target: 'char' },

@@ -535,6 +535,9 @@ allowConsole = true
 # Bearer token for the web admin dashboard at /admin (live worlds, players, anomaly
 # counters, report queue, kick/ban/mute/broadcast). Empty = the dashboard is not served at
 # all, which is the right default: the in-game panel already covers a self-hosted world.
+# OT3-323: after a staff /handle change (an offensive handle), the player cannot change their
+# handle again for this many days, so the old one cannot come straight back.
+handleLockDays = 30
 dashboardToken = ""
 # H6: who may reach /admin on the multiplayer gateway, as client addresses or IPv4 CIDRs
 # (["203.0.113.7", "10.0.0.0/8"]). Anyone else gets 404, as if there were no dashboard.

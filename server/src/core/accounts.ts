@@ -85,6 +85,9 @@ export interface Account {
   username?: string;
   marketingOptIn?: boolean;
   usernameChangedAt?: string; // rename rate-limit anchor
+  /** OT3-323: a staff /handle change locks the handle until then: the player cannot change it
+   *  (nor back to the offensive one) from the sign-in page or in game. */
+  usernameLockedUntil?: string;
   // Web dashboard access, deliberately SEPARATE from `rank`. "May run /console in-game" and
   // "may edit [economy] in a browser" are different questions that usually travel together
   // and occasionally must not: a trusted in-world admin is not automatically someone who
@@ -691,6 +694,7 @@ export class AccountStore {
       this.mutate(account, (doc) => { doc.username = username; return 'ok'; });
       return 'ok';
     }
+    if (account.usernameLockedUntil !== undefined && Date.parse(account.usernameLockedUntil) > Date.now()) return 'cooldown'; // OT3-323
     if (account.username !== undefined && account.usernameChangedAt !== undefined) {
       const since = Date.now() - Date.parse(account.usernameChangedAt);
       if (since < USERNAME_RENAME_COOLDOWN_MS) return 'cooldown';
@@ -733,6 +737,39 @@ export class AccountStore {
       return 'ok';
     });
     return 'ok';
+  }
+
+  /** OT3-323: staff replace an (offensive) handle. The same format, reserved-word and uniqueness
+   *  rules as setUsername, without the player's cooldown; the old handle is held for nobody to
+   *  claim (a reservation in this account's name, at least as long as the lock), and the account
+   *  cannot change its handle again until `lockUntil` (setUsername answers 'cooldown'). */
+  async staffSetUsername(account: Account, username: string, lockUntil: number):
+    Promise<{ ok: true; old?: string } | { ok: false; why: 'badformat' | 'reserved-word' | 'taken' | 'same' }> {
+    const valid = validUsername(username);
+    if (valid !== 'ok') return { ok: false, why: valid };
+    const accountKey = account.name.toLowerCase();
+    const usernameLower = username.toLowerCase();
+    const old = account.username;
+    const oldLower = old?.toLowerCase();
+    if (old === username) return { ok: false, why: 'same' };
+    if (oldLower !== usernameLower) {
+      const row = this.db.prepare('SELECT accountKey, reservedUntil FROM usernames WHERE username = ?')
+        .get(usernameLower) as { accountKey: string; reservedUntil: string | null } | undefined;
+      if (row && row.accountKey !== accountKey && (row.reservedUntil === null || Date.parse(row.reservedUntil) > Date.now())) return { ok: false, why: 'taken' };
+      const holdUntil = new Date(Math.max(lockUntil, Date.now() + USERNAME_RESERVE_MS)).toISOString();
+      tx(this.db, () => {
+        const put = this.db.prepare('INSERT OR REPLACE INTO usernames (username, accountKey, reservedUntil) VALUES (?, ?, ?)');
+        put.run(usernameLower, accountKey, null);
+        if (oldLower !== undefined) put.run(oldLower, accountKey, holdUntil);
+      });
+    }
+    this.mutate(account, (doc) => {
+      doc.username = username;
+      doc.usernameChangedAt = new Date().toISOString();
+      doc.usernameLockedUntil = new Date(lockUntil).toISOString();
+      return 'ok';
+    });
+    return { ok: true, ...(old !== undefined ? { old } : {}) };
   }
 
   setEmail(account: Account, email: string, marketingOptIn?: boolean, verified = false): void {

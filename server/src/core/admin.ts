@@ -58,6 +58,7 @@ export async function operatorRank(accounts: Pick<AccountStore, 'get' | 'keyForU
 const MAX_ARG = 256;
 const BAN_USAGE = '/ban <account> [30m|12h|7d|perm] <reason>';
 const IPBAN_USAGE = '/ipban <player|ip> [30m|12h|7d|perm] <reason>';
+const HANDLE_USAGE = '/handle <player|account> <newHandle|@reset> -- <reason>';
 const SCHEDULE_USAGE = '/schedule <10m|2h|1d> [motd] <text> | /schedule list | /schedule cancel <id>';
 const MAX_SCHEDULE_MS = 30 * 86_400_000;
 const SPAN_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -143,6 +144,12 @@ interface AdminCtx {
   pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
   liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number } };
+  // OT3-323: staff replace an account's public handle live (accounts.ts staffSetUsername, then
+  // Roster.renameLive on every live session of the account, the path a player's own change takes).
+  handles?: {
+    lockMs: number;
+    set(accountKey: string, handle: string, lockUntil: number): Promise<{ ok: true; old?: string; announced: number; sessions: number } | { ok: false; why: string }>;
+  };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -805,6 +812,49 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (typeof res === 'string') return rec.no('invalid', res);
       audit(rec, actor, 'rename', { oldName: res.old, newName, reason });
       return `Renamed ${res.old} to ${newName}; others see it from their next login (old name kept in the audit).`;
+    },
+  },
+  // OT3-323: an offensive HANDLE (the account's public name; /rename is the character's). Live,
+  // no disconnect: the same validation as the player's own change, re-announced through
+  // Roster.renameLive, and locked so the player cannot put it back for [admin] handleLockDays.
+  handle: {
+    minRank: 1,
+    usage: HANDLE_USAGE,
+    help: 'replace an account\'s public handle live (no disconnect); @reset picks a neutral one; the player cannot change it back for [admin] handleLockDays',
+    async run(ctx, actor, args, rec) {
+      const who = arg(args, 0);
+      const sep = args.indexOf('--');
+      const raw = arg(args, 1);
+      const reason = sep >= 0 ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
+      if (!who || !raw || sep !== 2 || !reason) return usage(rec, HANDLE_USAGE);
+      rec.reason = reason;
+      if (!ctx.handles) return rec.no('unavailable', 'Handles are not kept on this world.');
+      const t = await resolveTarget(ctx, actor, who, ctx.roster.findByName(who) ? 'online' : 'account');
+      if (refused(t)) return rec.miss(who, t);
+      rec.on(t);
+      if (!t.accountKey) return rec.no('notfound', `${t.name} has no account.`);
+      const lockUntil = Date.now() + ctx.handles.lockMs;
+      const reset = raw.toLowerCase() === '@reset';
+      let r: Awaited<ReturnType<NonNullable<AdminCtx['handles']>['set']>> = { ok: false, why: 'taken' };
+      let handle = raw;
+      for (let i = 0; i < (reset ? 8 : 1) && !r.ok; i++) {
+        if (reset) handle = `Wanderer${Math.floor(10000 + Math.random() * 90000)}`;
+        r = await ctx.handles.set(t.accountKey, handle, lockUntil);
+        if (!r.ok && r.why !== 'taken') break;
+      }
+      if (!r.ok) {
+        const why: Record<string, string> = { badformat: 'a handle is 3-20 letters and digits', 'reserved-word': 'that word is reserved',
+          taken: 'another account holds or reserves it', same: 'that is already their handle', noaccount: 'no such account' };
+        return rec.no(r.why === 'noaccount' ? 'notfound' : 'invalid', `Handle not changed: ${why[r.why] ?? r.why}.`);
+      }
+      const until = new Date(lockUntil).toISOString().slice(0, 16).replace('T', ' ');
+      for (const p of ctx.roster.inWorld()) {
+        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} changed your handle to ${handle}: ${reason}` });
+      }
+      audit(rec, actor, 'handle', { old: r.old, handle, reset, lockedUntil: new Date(lockUntil).toISOString(), live: r.sessions, reason });
+      return `Handle of ${t.accountKey} is now ${handle} (was ${r.old ?? 'none'}); `
+        + (r.sessions ? `shown live to everyone (${r.sessions} session(s), no disconnect)` : 'they are offline: it applies at their next join')
+        + `. Locked until ${until} UTC. The old handle is held so nobody else can take it.`;
     },
   },
   // OT3-181: put an item back on a character, online or offline, through the item ledger.

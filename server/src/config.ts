@@ -258,7 +258,7 @@ export interface Config {
   // dashboard is off, which is the right default for a self-hoster who only wants the
   // in-game panel.
   // allowFrom: client addresses / IPv4 CIDRs that may reach /admin (gateway and single-world server, H6). Empty = all.
-  admin: { owners: string[]; allowConsole: boolean; dashboardToken: string; allowFrom: string[] };
+  admin: { owners: string[]; allowConsole: boolean; dashboardToken: string; allowFrom: string[]; /** OT3-323: a staff /handle change locks the handle this long. */ handleLockDays: number };
   /** What the setup wizard recorded. Bookkeeping, not tuning &mdash; see config.default.toml. */
   setup: {
     completed: boolean; contentProfile: string; hosting: string;
@@ -869,6 +869,7 @@ function validate(t: Tree): Config {
       allowConsole: reqBool(t, 'admin', 'allowConsole'),
       dashboardToken: reqStr(t, 'admin', 'dashboardToken'),
       allowFrom: optStrArray(t, 'admin', 'allowFrom', []),
+      handleLockDays: optNum(t, 'admin', 'handleLockDays', 30),
     },
     moderation: {
       chatLog: reqBool(t, 'moderation', 'chatLog'),

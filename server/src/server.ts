@@ -370,6 +370,22 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pvp: { staffEnd: (p) => pvpConsent.staffEnd(p) },
     itemSourceOf: (charKey) => itemSources.tally(charKey),
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
+    // OT3-323: /handle. The account store is the shared one (a gateway's front door reads the
+    // same rows), so the world writes it and announces it the way 'handleChanged' does.
+    handles: {
+      lockMs: config.admin.handleLockDays * 86_400_000,
+      set: async (accountKey, handle, lockUntil) => {
+        const account = await accounts.get(accountKey);
+        if (!account) return { ok: false, why: 'noaccount' };
+        const r = await accounts.staffSetUsername(account, handle, lockUntil);
+        if (!r.ok) return r;
+        const live = roster.inWorld().filter((p) => p.accountKey === accountKey);
+        let announced = 0;
+        for (const p of live) if (roster.renameLive(p, handle)) announced++;
+        log('info', 'player.handle_staff_changed', { account: accountKey, username: handle, sessions: live.length, announced });
+        return { ok: true, ...(r.old !== undefined ? { old: r.old } : {}), announced, sessions: live.length };
+      },
+    },
     questRepair,
     roster,
     accounts,
