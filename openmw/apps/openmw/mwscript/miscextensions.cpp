@@ -379,7 +379,20 @@ namespace MWScript
                 MWWorld::Ptr ptr = R()(runtime);
 
                 if (ptr.getRefData().activateByScript() || ptr.getContainerStore())
+                {
+                    // OT3-290: the sim peer's player is nobody's. The default action a world
+                    // script asks for (dialogue, loot, a book, a door) belongs to the player
+                    // whose activation this run serves: note it with that causer (stamped by
+                    // recordScriptNote) and the server has their client run it. No causer:
+                    // the note goes out unattributed and the server drops and counts it.
+                    if (MWMP::isSimPeer())
+                    {
+                        if (ptr.isInCell())
+                            MWMP::recordScriptNote(MWMP::effectNote("defaultactivate", ptr));
+                        return;
+                    }
                     context.executeActivation(ptr, MWMechanics::getPlayer());
+                }
             }
         };
 

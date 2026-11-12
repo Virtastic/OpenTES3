@@ -649,6 +649,30 @@ namespace MWMP
                 }
             }
         };
+        // OT3-290: ScriptClasses `worldOnActivate` -- the world scripts that read OnActivate,
+        // whose activations a client forwards (mwlua/worldbindings.cpp). Call after
+        // setScriptClasses, which clears it.
+        api["setScriptsUsingOnActivate"] = [](sol::table ids) {
+            for (std::size_t i = 1; i <= ids.size(); ++i)
+            {
+                sol::optional<std::string> id = ids[i];
+                if (id && !id->empty())
+                    setScriptUsesOnActivate(*id);
+            }
+        };
+        // OT3-290: the activating player's half of a default action a world script asked for on
+        // the peer (ScriptDefaultActivate): the standard activation, run here directly, so it is
+        // NOT forwarded again (the forward lives in _runStandardActivationAction) and does not
+        // re-buffer OnActivate (the script that wanted it ran on the peer).
+        api["runDefaultActivation"] = [luaManager = context.mLuaManager](const MWLua::GObject& object) {
+            luaManager->addAction(
+                [object] {
+                    const MWWorld::Ptr& ptr = object.ptr();
+                    MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+                    ptr.getClass().activate(ptr, player)->execute(player);
+                },
+                "mpRunDefaultActivation");
+        };
         api["takeUnclassifiedScripts"] = [](sol::this_state state) {
             sol::table out(state, sol::create);
             int i = 1;
@@ -674,9 +698,14 @@ namespace MWMP
                         noteRefCause(ptr.getCellRef().getRefNum(), CauseTrigger::Activate, causer);
                         return;
                     }
+                    // OT3-290: the script did not take the activation, so it gets the default
+                    // action -- but for the ACTIVATING player, on their client, never for this
+                    // peer's own player (a dialogue, loot window or book pickup nobody sees, a
+                    // door that teleports the peer). Noted with the causer; the server has that
+                    // player's client run it (ScriptDefaultActivate).
                     ScriptRunScope scope("@activate", causer);
-                    MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
-                    ptr.getClass().activate(ptr, player)->execute(player);
+                    if (ptr.isInCell())
+                        recordScriptNote(effectNote("defaultactivate", ptr));
                 },
                 "mpActivateForScript");
         };

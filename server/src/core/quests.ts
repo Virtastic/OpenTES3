@@ -103,6 +103,7 @@ export const QUEST_EVENTS = new Set([
   'ObjectActivated',
   'ScriptActivate',
   'ScriptStart',
+  'ScriptDefaultActivate', // OT3-290: peer -> the activating player's client
 ]);
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
@@ -293,6 +294,7 @@ export class Quests {
       case 'ObjectActivated': this.activated(player, body); break;
       case 'ScriptActivate': this.scriptActivate(player, body); break;
       case 'ScriptStart': this.scriptStart(player, body); break;
+      case 'ScriptDefaultActivate': this.defaultActivate(player, body); break;
     }
     return true;
   }
@@ -322,11 +324,31 @@ export class Quests {
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     if (!holder || holder.system !== true) {
-      // Nobody (or a client) simulates the cell: no engine runs world scripts there.
+      // Nobody (or a client) simulates the cell: no engine runs world scripts there. OT3-290:
+      // the player activates it locally, as in single player (the script just does not run).
       this.drop(player, 'ScriptActivate', 'no peer holds the cell');
+      player.peer.sendEvent('ScriptDefaultActivate', { ...objRefToJs(ref), cellKey });
       return;
     }
     holder.peer.sendEvent('ScriptActivate', { ...objRefToJs(ref), cellKey, by: player.id });
+  }
+
+  // OT3-290: A WORLD SCRIPT'S DEFAULT ACTION IS THE ACTIVATING PLAYER'S. The peer ran the
+  // object's script on a forwarded activation and it asked for the default action (Activate), or
+  // did not take the activation at all. That action (a conversation, a loot window, a book, a
+  // door) happens on the player's client, which runs the standard activation without forwarding
+  // it again. Only a sim peer may say so, only for a player it names (`by`), and only toward
+  // that player, who must still see the object's cell. Anything else is dropped.
+  private defaultActivate(player: Player, body: LTable): void {
+    if (player.system !== true) { this.drop(player, 'ScriptDefaultActivate', 'not a peer'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || !cellKey) { this.drop(player, 'ScriptDefaultActivate', 'invalid shape'); return; }
+    const c = countedCauserOf(player, body, this.ctx.roster, 'ScriptDefaultActivate');
+    const target = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
+    if (!target || !target.inWorld) { this.drop(player, 'ScriptDefaultActivate', `no player (${c.source})`); return; }
+    if (!cellsVisible(target.cellKey, cellKey)) { this.drop(player, 'ScriptDefaultActivate', 'player out of reach'); return; }
+    target.peer.sendEvent('ScriptDefaultActivate', { ...objRefToJs(ref), cellKey });
   }
 
   // OT3-95: a client's StartScript of a WORLD-class global script. Only a peer runs those, so it
@@ -423,16 +445,18 @@ export class Quests {
   sendScriptClasses(player: Player): void {
     const table = this.ctx.scriptClasses?.();
     if (!table) return;
+    // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
     const all: [keyof ScriptClassLists, string][] = [];
-    for (const k of ['world', 'client', 'both'] as const) for (const id of table[k]) all.push([k, id]);
+    for (const k of ['world', 'client', 'both', 'worldOnActivate'] as const) for (const id of table[k] ?? []) all.push([k, id]);
     if (all.length > MAX_SCRIPT_CLASS_IDS) {
       log('error', 'quest.script_classes_capped', { ids: all.length, cap: MAX_SCRIPT_CLASS_IDS });
       all.length = MAX_SCRIPT_CLASS_IDS;
     }
     const parts = Math.max(1, Math.ceil(all.length / SCRIPT_CLASSES_PER_FRAME));
     for (let part = 1; part <= parts; part++) {
-      const body: Record<keyof ScriptClassLists, string[]> & { [k: string]: JsLike } = { world: [], client: [], both: [], part, parts };
-      for (const [k, id] of all.slice((part - 1) * SCRIPT_CLASSES_PER_FRAME, part * SCRIPT_CLASSES_PER_FRAME)) body[k].push(id);
+      const body: ScriptClassLists & { [k: string]: JsLike } = { world: [], client: [], both: [], part, parts };
+      if (table.worldOnActivate) body.worldOnActivate = [];
+      for (const [k, id] of all.slice((part - 1) * SCRIPT_CLASSES_PER_FRAME, part * SCRIPT_CLASSES_PER_FRAME)) (body[k] ??= []).push(id);
       player.peer.sendEvent('ScriptClasses', body);
     }
   }

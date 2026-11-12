@@ -6104,5 +6104,94 @@ do
     lb:find('(*a)["idle"]', 1, true) ~= nil and lb:find('setSimAnchors(out, rooms, idle)', 1, true) ~= nil)
 end
 
+-- OT3-290: activating a world-script object. Forwarded only when its script reads OnActivate;
+-- the peer never runs a default action as its own player; the activating client runs it.
+print('OT3-290 activating a world-script object')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local wb, me, lb, pp = src('mwlua/worldbindings.cpp'), src('mwscript/miscextensions.cpp'), src('mwmp/luabindings.cpp'), src('mwmp/puppets.cpp')
+  local std = wb:match('api%["_runStandardActivationAction"%](.-)\n        };') or ''
+  check('a client forwards only a world script that reads OnActivate',
+    std:find('MWMP::ScriptClass::World\n                    && MWMP::scriptUsesOnActivate(script.getRefIdString()))', 1, true) ~= nil)
+  check('every other world-script object falls through to the single-player activation',
+    (std:find('return;\n                }\n            }', 1, true) or math.huge) < (std:find('getRefData().activate()', 1, true) or 0))
+  check('an empty on-activate list (older server) forwards every world script; the class table clears it',
+    pp:find('return set.empty() || set.count(', 1, true) ~= nil and pp:find('onActivateScripts().clear();', 1, true) ~= nil)
+  local op = me:match('class OpActivate(.-)\n        };') or ''
+  check('MWScript Activate on the peer notes defaultactivate and never executes for its own player',
+    (op:find('if (MWMP::isSimPeer())', 1, true) or math.huge) < (op:find('context.executeActivation', 1, true) or 0)
+    and op:find('MWMP::effectNote("defaultactivate", ptr)', 1, true) ~= nil and op:match('defaultactivate", ptr%)%);%s*return;') ~= nil)
+  local act = lb:match('api%["activateForScript"%](.-)\n        };') or ''
+  check('a forwarded activation the script does not take is reported, not run on the peer',
+    act:find('recordScriptNote(effectNote("defaultactivate", ptr));', 1, true) ~= nil and act:find('->execute(', 1, true) == nil)
+  local rd = lb:match('api%["runDefaultActivation"%](.-)\n        };') or ''
+  check('runDefaultActivation runs the standard action directly: no forward, no OnActivate buffering',
+    rd:find('->execute(player)', 1, true) ~= nil and rd:find('recordScriptNote', 1, true) == nil
+    and rd:find('getRefData().activate()', 1, true) == nil)
+
+  local function boot(system)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local env = stubs.install({ system = system })
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return nil end })
+    return env, q
+  end
+  local function evs(env, name)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
+    return out
+  end
+  local valid = { isValid = function() return true end }
+  local gone = { isValid = function() return false end }
+
+  -- The class table carries the list into the engine, after setScriptClasses.
+  local env, q = boot(false)
+  local order = {}
+  env.mp.setScriptClasses = function() order[#order + 1] = 'classes' end
+  env.mp.setScriptsUsingOnActivate = function(ids) order[#order + 1] = 'onactivate:' .. table.concat(ids, ',') end
+  q.handlers.MP_ScriptClasses({ world = { 'crank', 'lookout' }, worldOnActivate = { 'crank' }, part = 1, parts = 2 })
+  q.handlers.MP_ScriptClasses({ world = {}, worldOnActivate = { 'door' }, part = 2, parts = 2 })
+  check('worldOnActivate is collected over the parts and set after the classes', #order == 2
+    and order[1] == 'classes' and order[2] == 'onactivate:crank,door', table.concat(order, ' '))
+
+  -- Peer: a defaultactivate note goes out with the causer; a human never sends one.
+  env, q = boot(true)
+  q.noteDefaultActivate({ kind = 'defaultactivate', ref = valid, cellKey = 'vivec, arena', by = 4 })
+  local d = evs(env, 'ScriptDefaultActivate')
+  check('the peer reports the default action for the causing player', #d == 1 and d[1].by == 4 and d[1].cellKey == 'vivec, arena')
+  env, q = boot(false)
+  q.noteDefaultActivate({ kind = 'defaultactivate', ref = valid, cellKey = 'vivec, arena', by = 4 })
+  check('a client never reports a default action', #evs(env, 'ScriptDefaultActivate') == 0)
+
+  -- Peer: a forwarded activation of an object it does not have bounces back as a local activation.
+  env, q = boot(true)
+  local fwd = 0
+  env.mp.activateForScript = function() fwd = fwd + 1 end
+  q.handlers.MP_ScriptActivate({ ref = gone, cellKey = '3,4', by = 7 })
+  d = evs(env, 'ScriptDefaultActivate')
+  check('the peer without the object hands it back to the player', fwd == 0 and #d == 1 and d[1].by == 7)
+  q.handlers.MP_ScriptActivate({ ref = valid, cellKey = '3,4', by = 7 })
+  check('the peer with the object feeds its OnActivate', fwd == 1 and #evs(env, 'ScriptDefaultActivate') == 1)
+
+  -- Client: the result event runs the standard activation locally and sends nothing (no loop).
+  env, q = boot(false)
+  local ran, fwdC = {}, 0
+  env.mp.runDefaultActivation = function(o) ran[#ran + 1] = o end
+  env.mp.activateForScript = function() fwdC = fwdC + 1 end
+  local n0 = #env.calls.events
+  q.handlers.MP_ScriptDefaultActivate({ ref = valid, cellKey = 'vivec, arena' })
+  check('the client runs the default action on the result event', #ran == 1 and ran[1] == valid)
+  check('and forwards nothing back (no ScriptActivate, no loop)', #env.calls.events == n0 and fwdC == 0)
+  q.handlers.MP_ScriptDefaultActivate({ ref = gone, cellKey = 'vivec, arena' })
+  check('an object that is not here is ignored', #ran == 1)
+  env, q = boot(true)
+  ran = {}
+  env.mp.runDefaultActivation = function(o) ran[#ran + 1] = o end
+  q.handlers.MP_ScriptDefaultActivate({ ref = valid, cellKey = 'vivec, arena' })
+  check('the peer never runs a default action from the server', #ran == 0)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -228,6 +228,8 @@ namespace MWMP
     /** A multiplayer CLIENT (a browser engine with a session URL), as opposed to the sim peer
      *  (OPENMW_MP_SYSTEM) or singleplayer (no URL). Read once: the environment never changes. */
     bool isClient();
+    /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
+    bool isSimPeer();
 
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
@@ -359,6 +361,13 @@ namespace MWMP
     bool scriptRunsHere(std::string_view scriptId);
     /** Ids this engine ran that the (non-empty) table does not name, each once. */
     std::vector<std::string> takeUnclassifiedScripts();
+    /** OT3-290: the WORLD scripts that read OnActivate (ScriptClasses `worldOnActivate`). A
+     *  client forwards an activation to the peer only when the object's world script is one of
+     *  these; any other world-script object is activated locally, as in single player (the
+     *  script just does not run here). Cleared with the class table; an empty list (a server
+     *  that does not send it) forwards every world script, the pre-OT3-290 behaviour. */
+    void setScriptUsesOnActivate(std::string_view scriptId);
+    bool scriptUsesOnActivate(std::string_view scriptId);
 
     /** The wire's cell key (scripts/mp cellKeyOfObj): "x,y" for an exterior, the lower-cased
      *  name otherwise. */

@@ -42,6 +42,12 @@ local function applyScriptClasses(classes)
         local ok, err = pcall(mp.setScriptClasses, classes)
         if not ok then print('[mp] setScriptClasses failed: ' .. tostring(err)) end
     end
+    -- OT3-290: the world scripts that read OnActivate (after setScriptClasses, which clears
+    -- them). Only their objects' activations go to the peer; absent = forward every world script.
+    if type(classes.worldOnActivate) == 'table' and #classes.worldOnActivate > 0 and mp.setScriptsUsingOnActivate then
+        local ok, err = pcall(mp.setScriptsUsingOnActivate, classes.worldOnActivate)
+        if not ok then print('[mp] setScriptsUsingOnActivate failed: ' .. tostring(err)) end
+    end
 end
 applyScriptClasses(scriptClasses)
 
@@ -946,8 +952,8 @@ end
 local pendingClasses = nil
 handlers.MP_ScriptClasses = function(data)
     local part, parts = tonumber(data.part) or 1, tonumber(data.parts) or 1
-    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {} } end
-    for _, k in ipairs({ 'world', 'client', 'both' }) do
+    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {}, worldOnActivate = {} } end
+    for _, k in ipairs({ 'world', 'client', 'both', 'worldOnActivate' }) do
         local dst = pendingClasses[k]
         for _, id in ipairs(type(data[k]) == 'table' and data[k] or {}) do
             if type(id) == 'string' and id ~= '' then dst[#dst + 1] = id end
@@ -957,8 +963,8 @@ handlers.MP_ScriptClasses = function(data)
     local t = pendingClasses
     pendingClasses = nil
     applyScriptClasses(t)
-    print(string.format('[mp] script classes: %d world, %d client, %d both',
-        #t.world, #t.client, #t.both))
+    print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both',
+        #t.world, #t.worldOnActivate, #t.client, #t.both))
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
@@ -1151,6 +1157,15 @@ function quests.noteScriptActivate(n)
     mp.sendEvent('ScriptActivate', { ref = n.ref, cellKey = n.cellKey })
 end
 
+-- OT3-290 (ScriptNote 'defaultactivate', sim peer): a world script asked for the default
+-- action of its object (Activate), or did not take a forwarded activation. That action is the
+-- activating player's: the server has their client run it (MP_ScriptDefaultActivate).
+function quests.noteDefaultActivate(n)
+    if not mp.isSystem() then return end
+    if n.ref == nil or type(n.cellKey) ~= 'string' or n.cellKey == '' then return end
+    mp.sendEvent('ScriptDefaultActivate', { ref = n.ref, cellKey = n.cellKey, by = causerArg(n.by) })
+end
+
 -- OT3-95 (ScriptNote 'startscript'): this client started a WORLD-class global script, which
 -- only the peer runs.
 function quests.noteStartScript(n)
@@ -1174,6 +1189,11 @@ handlers.MP_ScriptActivate = function(data)
     local okValid, valid = pcall(function() return obj:isValid() end)
     if not (okValid and valid) then
         print('[mp] script activate: object not here (' .. tostring(data.cellKey) .. ')')
+        -- OT3-290: no script here to run it, so the player activates it as in single player.
+        if data.ref ~= nil or data.net ~= nil then
+            mp.sendEvent('ScriptDefaultActivate', { ref = data.ref, net = data.net, cellKey = data.cellKey,
+                by = causerArg(data.by) })
+        end
         return
     end
     -- OT3-283: `by` (the activating player) is the causer of the script run that consumes
@@ -1188,6 +1208,19 @@ handlers.MP_ScriptStart = function(data)
     -- OT3-283: the player who started it is its causer for as long as it runs.
     local ok, err = pcall(mp.startGlobalScript, data.script, causerArg(data.by))
     if not ok then print('[mp] script start "' .. data.script .. '" failed: ' .. tostring(err)) end
+end
+
+-- OT3-290: the activating player's half of a world script's default action (server: quests.ts
+-- defaultActivate). Runs the standard activation directly (mp.runDefaultActivation), so it is
+-- not forwarded to the peer again: no loop.
+handlers.MP_ScriptDefaultActivate = function(data)
+    if mp.isSystem() or not mp.runDefaultActivation then return end
+    local obj = data.ref
+    if data.net ~= nil and deps.objOfNet then obj = deps.objOfNet(data.net) end
+    local okValid, valid = pcall(function() return obj:isValid() end)
+    if not (okValid and valid) then return end
+    local ok, err = pcall(mp.runDefaultActivation, obj)
+    if not ok then print('[mp] default activation failed: ' .. tostring(err)) end
 end
 
 quests.handlers = handlers

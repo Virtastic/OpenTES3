@@ -264,11 +264,16 @@ namespace MWLua
             // would never fire and the default action would bypass it (a scripted door opening
             // without its lock check). The holder runs it instead: note the activation, act on
             // nothing here.
+            // OT3-290: only when that script READS OnActivate. Any other world-script object
+            // (a scripted NPC, chest, corpse, book) is activated here exactly as in single
+            // player; its script simply does not run on this client. The peer reports back a
+            // default action the script asks for (Activate) and mp.runDefaultActivation runs it.
             if (MWMP::isClient())
             {
                 const MWWorld::Ptr& objPtr = object.ptr();
                 const ESM::RefId& script = objPtr.getClass().getScript(objPtr);
-                if (!script.empty() && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::World)
+                if (!script.empty() && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::World
+                    && MWMP::scriptUsesOnActivate(script.getRefIdString()))
                 {
                     MWMP::ScriptNote note;
                     note.mKind = "scriptactivate";

@@ -454,6 +454,12 @@ namespace MWMP
         return v;
     }
 
+    bool isSimPeer()
+    {
+        static const bool v = std::getenv("OPENMW_MP_URL") != nullptr && std::getenv("OPENMW_MP_SYSTEM") != nullptr;
+        return v;
+    }
+
     namespace
     {
         std::vector<ScriptNote>& scriptNotes()
@@ -737,6 +743,24 @@ namespace MWMP
             static Unclassified v;
             return v;
         }
+        std::unordered_set<std::string>& onActivateScripts()
+        {
+            static std::unordered_set<std::string> v;
+            return v;
+        }
+    }
+
+    void setScriptUsesOnActivate(std::string_view scriptId)
+    {
+        onActivateScripts().insert(Misc::StringUtils::lowerCase(scriptId));
+    }
+
+    bool scriptUsesOnActivate(std::string_view scriptId)
+    {
+        const auto& set = onActivateScripts();
+        // An empty set is a table without the list (an older server): forward every world
+        // script, as before -- the peer bounces a default action back (defaultactivate).
+        return set.empty() || set.count(Misc::StringUtils::lowerCase(scriptId)) > 0;
     }
 
     void setScriptClass(std::string_view scriptId, ScriptClass cls)
@@ -747,6 +771,7 @@ namespace MWMP
     void clearScriptClasses()
     {
         scriptClasses().clear();
+        onActivateScripts().clear();
     }
 
     ScriptClass scriptClassOf(std::string_view scriptId)

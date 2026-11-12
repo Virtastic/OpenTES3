@@ -720,6 +720,8 @@ local function scriptNotesTick()
             quests.noteScriptActivate(n) -- OT3-95
         elseif n.kind == 'startscript' then
             quests.noteStartScript(n) -- OT3-95
+        elseif n.kind == 'defaultactivate' then
+            quests.noteDefaultActivate(n) -- OT3-290
         elseif n.kind == 'weather' then
             worldmp.noteChangeWeather(n) -- OT3-83
         elseif n.kind == 'modregion' then

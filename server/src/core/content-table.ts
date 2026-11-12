@@ -101,8 +101,10 @@ const DEFAULT_NOTABLE_ITEMS = [
   'shield_auriel_unique', 'bow_auriel_unique', 'staff_magnus_unique',
 ];
 
-/** OT3-282: the script-class table as the engine takes it (mp.setScriptClasses). */
-export interface ScriptClassLists { world: string[]; client: string[]; both: string[] }
+/** OT3-282: the script-class table as the engine takes it (mp.setScriptClasses).
+ *  OT3-290: `worldOnActivate` -- the world ids whose script reads OnActivate (the scanner's
+ *  analysis.onActivate); present only when there is at least one. */
+export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[] }
 
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
@@ -130,12 +132,15 @@ export class ContentTable {
   }
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; analysis?: { onActivate?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
+    const onActivate: string[] = [];
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+      if (run === 'world' && row?.analysis?.onActivate === true) onActivate.push(id.toLowerCase());
     }
+    if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
   }
 
@@ -235,7 +240,7 @@ export class ContentTable {
       try {
         table.setScriptClasses(JSON.parse(await readFile(join(phaseDir, 'script-classes.json'), 'utf8')) as Record<string, { run?: unknown }>);
         const c = table.scriptClasses;
-        log('info', 'content_table.script_classes', c ? { world: c.world.length, client: c.client.length, both: c.both.length } : { empty: true });
+        log('info', 'content_table.script_classes', c ? { world: c.world.length, client: c.client.length, both: c.both.length, worldOnActivate: c.worldOnActivate?.length ?? 0 } : { empty: true });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_script_classes', { error: String(err) });
       }
