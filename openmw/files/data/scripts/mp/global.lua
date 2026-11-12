@@ -1154,6 +1154,8 @@ local function puppetTick()
         lastPuppetMirror = now
         mirrorPuppets()
         pushNameplates()
+        -- OT3-278: ghosts and (flags.playerCollision off) strangers do not block us.
+        pcall(require('scripts.mp.ghosts').syncBodies, puppets)
     end
 end
 
@@ -1444,7 +1446,10 @@ local eventHandlers = {
     end,
     MP_FriendRequestReceived = function(data) toPlayer('MP_FriendRequestReceived', data) end,
     MP_InviteReceived = function(data) toPlayer('MP_InviteReceived', data) end,
-    MP_PartyState = function(data) toPlayer('MP_PartyState', data) end,
+    MP_PartyState = function(data)
+        pcall(require('scripts.mp.ghosts').setParty, data) -- OT3-278: party members stay solid
+        toPlayer('MP_PartyState', data)
+    end,
     -- OT3-273: the world this player sees moved (party anchor). player.lua folds it into the
     -- page's partyWorld (toast, fade, Stories panel); the server already sent the deltas.
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,

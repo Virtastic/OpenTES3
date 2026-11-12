@@ -32,6 +32,8 @@ local ghosts = { handlers = {} }
 ghosts.GHOST_ID_BASE = 0xF0000000
 ghosts.GHOST_PHASE = '\0ghost'
 ghosts.VIEWER_PHASE = '\0viewer'
+-- OT3-278: the key a body that must not block this viewer is tagged with (see bodyKey).
+ghosts.PLAYER_PHASE = '\0player'
 local CHAMELEON = 60 -- alpha 0.4
 local FADE_SECONDS = 0.5
 
@@ -40,6 +42,19 @@ local players = {} -- playerId -> { want = bool, applied = n, obj }
 local actorsG = {} -- gid -> { gid, of, cellKey, ref, net, recordId, dead, obj, applied, ending, endAt }
 local byObj = {} -- ghost obj.id -> gid
 local viewerTagged = false
+-- OT3-278: OTHER PLAYERS' BODIES ON THIS ENGINE. playerId -> { obj, key } -- the phase key the
+-- body carries here (nil = untagged, solid). Two cases make a body intangible to us:
+--   * it is a GHOST (MP_PlayerGhost on): GHOST_PHASE, like the ghost target copy -- it neither
+--     blocks us nor takes our arrows/bolts/blows, and is not activatable (isGhost);
+--   * PLAYERS DO NOT BLOCK PLAYERS (SessionWelcome.flags.playerCollision == false) while world
+--     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay solid so a heal bolt
+--     still lands on them; with pvp on every body stays solid (the client does not know who is
+--     in a duel with whom, and a duel needs bolts that land).
+-- Either way OUR body is tagged VIEWER_PHASE (setViewerTag): two tagged objects with disjoint
+-- keys never meet (mwphysics/phasefilter.hpp), and an untagged one meets everything.
+local bodies = {}
+local ghostObj = {} -- obj.id -> playerId while that body is a ghost
+local partyIds = {} -- playerId -> true: members of our party (PartyState)
 local lastTick = nil
 
 function ghosts.init(d)
@@ -57,7 +72,7 @@ function ghosts.isGhostNet(n) return type(n) == 'number' and n >= ghosts.GHOST_I
 function ghosts.isGhost(obj)
     if not obj then return false end
     local ok, id = pcall(function() return obj.id end)
-    return ok and id ~= nil and byObj[id] ~= nil
+    return ok and id ~= nil and (byObj[id] ~= nil or ghostObj[id] ~= nil)
 end
 
 local function valid(obj)
@@ -83,6 +98,62 @@ local function setViewerTag(on)
 end
 
 local function anyGhostActor() return next(actorsG) ~= nil end
+local function anyTaggedBody()
+    for _, b in pairs(bodies) do if b.key then return true end end
+    return false
+end
+local function refreshViewerTag() setViewerTag(anyGhostActor() or anyTaggedBody()) end
+
+-- ------------------------------------------------------------------ player bodies (OT3-278)
+
+local function flags()
+    local ok, net = pcall(require, 'scripts.mp.net')
+    return ok and type(net) == 'table' and type(net.flags) == 'table' and net.flags or {}
+end
+function ghosts.setParty(data)
+    partyIds = {}
+    for _, m in ipairs(type(data) == 'table' and type(data.members) == 'table' and data.members or {}) do
+        if type(m) == 'table' and type(m.playerId) == 'number' then partyIds[m.playerId] = true end
+    end
+end
+-- The key player `id`'s body should carry on this engine (nil = solid). Never on the sim peer:
+-- its avatars are phase-tagged by the server's phases (global.lua applyAvatarPhase).
+function ghosts.bodyKey(id)
+    if mp.isSystem() then return nil end
+    local p = players[id]
+    if p and p.want then return ghosts.GHOST_PHASE end
+    local f = flags()
+    if f.playerCollision == false and f.pvp ~= true and not partyIds[id] then return ghosts.PLAYER_PHASE end
+    return nil
+end
+local function applyBody(id, obj)
+    local b = bodies[id]
+    if not valid(obj) then
+        if b then if b.obj then ghostObj[b.obj.id] = nil end bodies[id] = nil end
+        return
+    end
+    local want = ghosts.bodyKey(id)
+    if b and b.obj == obj and b.key == want then return end
+    if b and b.obj and b.obj ~= obj then ghostObj[b.obj.id] = nil end
+    if pcall(mp.setRefPhases, obj, want and { want } or {}) then
+        bodies[id] = { obj = obj, key = want }
+        ghostObj[obj.id] = (want == ghosts.GHOST_PHASE) and id or nil
+    end
+end
+-- Every other player's body this engine draws (global.lua puppetTick, twice a second): `list`
+-- is global.lua's puppets table (playerId -> { obj }).
+function ghosts.syncBodies(list)
+    if mp.isSystem() then return end
+    for id, p in pairs(list or {}) do applyBody(id, p and p.obj) end
+    for id, b in pairs(bodies) do
+        if not (list and list[id]) then
+            if b.obj then ghostObj[b.obj.id] = nil end
+            bodies[id] = nil
+        end
+    end
+    refreshViewerTag()
+end
+function ghosts.bodyTag(id) return bodies[id] and bodies[id].key or nil end
 
 -- ------------------------------------------------------------------ ghost players
 
@@ -114,7 +185,7 @@ local function removeGhost(g)
         end
     end
     actorsG[g.gid] = nil
-    if not anyGhostActor() then setViewerTag(false) end
+    refreshViewerTag()
 end
 
 ghosts.handlers.MP_GhostActor = function(data)
@@ -200,6 +271,10 @@ function ghosts.tick(now)
         local obj = deps.playerObjOf and deps.playerObjOf(id)
         if obj ~= p.obj then p.obj, p.applied = obj, 0 end -- a new body: its alpha starts solid
         p.applied = stepAlpha(p.obj, p.applied, p.want and CHAMELEON or 0, dt)
+        -- OT3-278: intangible while a ghost, from the first frame of the fade.
+        local before = bodies[id] and bodies[id].key
+        applyBody(id, obj)
+        if (bodies[id] and bodies[id].key) ~= before then refreshViewerTag() end
         if not p.want and (p.applied == 0 or not valid(p.obj)) then players[id] = nil end
     end
     for _, g in pairs(actorsG) do
@@ -225,7 +300,9 @@ end
 function ghosts.viewerTagged() return viewerTagged end
 function ghosts.reset()
     for _, g in pairs(actorsG) do removeGhost(g) end
+    for _, b in pairs(bodies) do if valid(b.obj) then pcall(mp.setRefPhases, b.obj, {}) end end
     players, actorsG, byObj, lastTick = {}, {}, {}, nil
+    bodies, ghostObj, partyIds = {}, {}, {}
     setViewerTag(false)
 end
 

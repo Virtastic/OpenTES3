@@ -245,6 +245,10 @@ export interface Config {
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
     // (puppet.lua predictHit); health and death still come from the peer. Default on.
     hitPrediction?: boolean;
+    // OT3-278: do players' bodies block each other on a viewer's screen? 'off' (default) = a
+    // stranger's body is intangible to you while world PvP is off (party members stay solid);
+    // 'on' = every body collides, as before.
+    playerCollision?: 'on' | 'off';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -855,6 +859,7 @@ function validate(t: Tree): Config {
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
+      playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       ...parseDowned(t),
     },
     engine: {

@@ -8411,6 +8411,38 @@ do
   ghosts.reset()
   check('reset clears everything', ghosts.dump() == '' and tags.me == nil)
 
+  -- OT3-278: a ghost PLAYER is intangible too, and strangers do not block (flags.playerCollision false)
+  package.loaded['scripts.mp.net'] = { flags = {} }
+  ghosts.init({ playerObjOf = function(id) return id == 7 and puppetA or nil end })
+  ghosts.handlers.MP_PlayerGhost({ id = 7, on = true })
+  run(0.2)
+  check('a ghost player body is tagged the ghost phase at once, and our player out of it',
+    tags.puppetA == ghosts.GHOST_PHASE and tags.me == ghosts.VIEWER_PHASE, tostring(tags.puppetA) .. '/' .. tostring(tags.me))
+  check('a ghost player body is not activatable', ghosts.isGhost(puppetA) and handlers[#handlers](puppetA) == false)
+  ghosts.handlers.MP_PlayerGhost({ id = 7, on = false })
+  run(1)
+  check('ghost over: solid again, our player untagged', tags.puppetA == nil and tags.me == nil and not ghosts.isGhost(puppetA))
+  local puppetB = mkObj('puppetB', 'generated:b')
+  ghosts.syncBodies({ [7] = { obj = puppetA }, [8] = { obj = puppetB } })
+  check('flag absent (an older server): every body solid, as before', tags.puppetA == nil and tags.puppetB == nil and tags.me == nil)
+  package.loaded['scripts.mp.net'].flags = { playerCollision = false, pvp = false }
+  ghosts.setParty({ id = 3, members = { { acct = 'x', playerId = 8 } } })
+  ghosts.syncBodies({ [7] = { obj = puppetA }, [8] = { obj = puppetB } })
+  check('playerCollision off: a stranger is intangible, a party member stays solid',
+    tags.puppetA == ghosts.PLAYER_PHASE and tags.puppetB == nil and tags.me == ghosts.VIEWER_PHASE)
+  check('...and the stranger is still activatable (revive, not a ghost)', not ghosts.isGhost(puppetA))
+  package.loaded['scripts.mp.net'].flags = { playerCollision = false, pvp = true }
+  ghosts.syncBodies({ [7] = { obj = puppetA }, [8] = { obj = puppetB } })
+  check('world pvp on: every body solid (a duel needs bolts that land)', tags.puppetA == nil and tags.me == nil)
+  package.loaded['scripts.mp.net'].flags = { playerCollision = false }
+  ghosts.syncBodies({ [8] = { obj = puppetB } })
+  check('a body that left is forgotten; our tag follows', tags.me == nil)
+  ghosts.reset()
+  package.loaded['scripts.mp.net'] = nil
+  local glsrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua syncs the bodies and the party into ghosts.lua',
+    glsrc:find("pcall(require('scripts.mp.ghosts').syncBodies, puppets)", 1, true) ~= nil and glsrc:find("pcall(require('scripts.mp.ghosts').setParty, data)", 1, true) ~= nil)
+
   -- wiring
   local MP = './openmw/files/data/scripts/mp/'
   local ac = io.open(MP .. 'actors.lua'):read('*a')

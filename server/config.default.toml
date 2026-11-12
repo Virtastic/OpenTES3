@@ -133,6 +133,11 @@ difficulty = 0
 # OT3-289: the attacker's client plays the hit sound/blood/flinch on an NPC at swing time instead
 # of a round trip later (SessionWelcome.flags.hitPrediction). Health and death stay the peer's.
 hitPrediction = true
+# OT3-278: do players block players? "off" = on your screen a stranger's body does not block
+# your movement and is not hit by your arrows/bolts while world pvp is off (party members stay
+# solid, so a heal bolt still lands on them; ghosts are always intangible). "on" = every body
+# collides, as before (SessionWelcome.flags.playerCollision).
+playerCollision = "off"
 # OT3-294: DOWNED, NOT DEAD. true = a player at zero health lies where they fell with a bleed-out
 # timer if another player could plausibly reach them (a party member anywhere, or anyone in the
 # same/an adjacent cell); another player holds revive beside them to stand them up. Nobody
