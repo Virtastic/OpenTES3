@@ -71,6 +71,9 @@ local avatarDocs = {}
 local avatarDocDirty = {}
 -- The frame each avatar's doc was last applied in (reconcile.worldGivenSpells reads it).
 local avatarDocAppliedGen = {}
+-- id -> { obj = body id, spells = { spellId -> true } }: what the last doc applied to THAT body
+-- listed, so a later doc sheds only what a doc granted (OT3-278, reconcile.spellsToShed).
+local avatarDocGranted = {}
 
 -- Backlog 507: ids whose avatar shed something, and when to read what the shed left them
 -- able to do (a frame later: the engine applies a Lua inventory change at the end of the
@@ -154,14 +157,21 @@ local function applyAvatarDoc(id)
         local keep = {}
         for _, sid in ipairs(doc.spells) do keep[sid] = true end
         local spells = types.Actor.spells(obj)
-        local drop = {}
+        local present = {}
         for _, sp in pairs(spells) do
             local sid = type(sp) == 'table' and sp.id or sp
-            -- Racial/birthsign abilities ride the doc's spell list (identity.lua snapshots
-            -- them as spells), so anything absent is the template's.
-            if sid and not keep[sid] then drop[#drop + 1] = sid end
+            if sid then present[sid] = true end
         end
-        for _, sid in ipairs(drop) do pcall(function() spells:remove(sid) end) end
+        -- Racial/birthsign abilities ride the doc's spell list (identity.lua snapshots them as
+        -- spells), so on a body's first doc anything absent is the template's. After that only
+        -- what an earlier doc granted is shed: a disease this body caught on the peer is not
+        -- the record's to drop before the server has even heard of it (reconcile.spellsToShed).
+        local prev = avatarDocGranted[id]
+        local prevSet = (prev and prev.obj == obj.id) and prev.spells or nil
+        for _, sid in ipairs(reconcile.spellsToShed(present, keep, prevSet)) do
+            pcall(function() spells:remove(sid) end)
+        end
+        avatarDocGranted[id] = { obj = obj.id, spells = keep }
     end)
     end
     if doc.spells ~= nil then avatarDocAppliedGen[id] = reconcile.generation() end
@@ -984,6 +994,7 @@ M.usePending = usePending
 M.avatarDocs = avatarDocs
 M.avatarDocDirty = avatarDocDirty
 M.avatarDocAppliedGen = avatarDocAppliedGen
+M.avatarDocGranted = avatarDocGranted
 M.applyAvatarDoc = applyAvatarDoc
 M.avatarDocTick = avatarDocTick
 M.avatarLanded = avatarLanded

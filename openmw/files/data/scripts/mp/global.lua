@@ -1919,6 +1919,7 @@ local eventHandlers = {
         -- A full character doc per join, kept for ever on a 24/7 peer (backlog 330). Both
         -- are re-sent on the next join, so nothing is lost by dropping them here.
         av.avatarDocs[data.id] = nil
+        av.avatarDocGranted[data.id] = nil
         remoteIdentity[data.id] = nil
         -- The input seqs too, here and NOT in despawnPuppet (a rebuild keeps its stream): ids are
         -- reused, the next player's inputs count from 1 again, and mpAvatarApplied refused every

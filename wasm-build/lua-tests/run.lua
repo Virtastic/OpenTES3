@@ -3715,6 +3715,21 @@ do
       #notYet == 0 and #sameFrame == 0 and #later == 1 and later[1] == 'common disease',
       string.format('notYet=%d sameFrame=%d later=%s', #notYet, #sameFrame, table.concat(later, ',')))
   end
+
+  -- OT3-278: a re-applied doc sheds only what a doc granted, never what the peer gave the body.
+  do
+    local first = R.spellsToShed({ ['ancestor guardian'] = true, fireball = true }, { fireball = true }, nil)
+    check('first doc on a body: the template kit is shed', #first == 1 and first[1] == 'ancestor guardian', table.concat(first, ','))
+    local granted = { fireball = true, ['bound dagger'] = true }
+    local body = { fireball = true, ['bound dagger'] = true, ['rust chancre'] = true } -- caught on the peer
+    local later = R.spellsToShed(body, { fireball = true, ['bound dagger'] = true }, granted)
+    check('a later doc (an inventory change) keeps a disease caught on the peer it could not know of', #later == 0, table.concat(later, ','))
+    local cured = R.spellsToShed(body, { fireball = true }, granted)
+    check('...while a spell an earlier doc granted and this one drops is shed', #cured == 1 and cured[1] == 'bound dagger', table.concat(cured, ','))
+    local reported = R.spellsToShed({ fireball = true, ['rust chancre'] = true }, { fireball = true },
+      { fireball = true, ['rust chancre'] = true })
+    check('...and the disease once the record listed it and the owner cured it', #reported == 1 and reported[1] == 'rust chancre')
+  end
 end
 
 -- ============================================================ every MP_ handler, exercised
@@ -8119,6 +8134,41 @@ do
     marked[157] = true -- what global.lua MP_AvatarState does with av.avatarDocDirty
     av.avatarDocTick() -- applyAvatarDoc(157) returns early (no puppet); the mark is consumed
     check('the dirty table global.lua writes is the one the tick drains', av.avatarDocDirty == marked and marked[157] == nil)
+
+    -- OT3-278: re-applying the doc mid-session must not strip a disease the body caught here.
+    local book = { ['ancestor guardian'] = true } -- the template NPC's kit
+    local stubs2 = package.loaded['openmw.types']
+    stubs2.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = { id = sid } end
+      return setmetatable(t, { __index = { add = function(_, sid) book[sid] = true end,
+        remove = function(_, sid) book[sid] = nil end } })
+    end
+    local events = {}
+    local body = { id = 'body1', isValid = function() return true end,
+      sendEvent = function(_, name, data) events[#events + 1] = { name = name, data = data } end }
+    av.init({ puppets = { [9] = { obj = body } }, remoteIdentity = {}, applyItemStates = function() end,
+      pushEquipmentToPuppet = function() end, kit = { idKey = tostring } })
+    av.avatarDocs[9] = { spells = { 'fireball' }, stats = { dynamic = { hp = { c = 50, b = 80 } } } }
+    av.applyAvatarDoc(9)
+    check('first doc: the template kit is shed and the doc granted',
+      book.fireball == true and book['ancestor guardian'] == nil)
+    check('...and its stats go to the body marked as a doc', events[1] and events[1].name == 'mpAvatarStats'
+      and events[1].data.doc == true and events[1].data.dynamic.hp.c == 50)
+    book['rust chancre'] = true -- a bite on the peer; the server has not heard of it yet
+    av.applyAvatarDoc(9) -- an inventory change re-sends the same record
+    check('a re-applied doc keeps the disease the peer gave the body', book['rust chancre'] == true and book.fireball == true)
+    av.avatarDocs[9] = { spells = { 'fireball', 'rust chancre' } } -- the report reached the record
+    av.applyAvatarDoc(9)
+    av.avatarDocs[9] = { spells = { 'fireball' } } -- cured at a shrine
+    av.applyAvatarDoc(9)
+    check('...and sheds it once a doc that listed it drops it', book['rust chancre'] == nil and book.fireball == true)
+    local body2 = { id = 'body2', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [9] = { obj = body2 } }, remoteIdentity = {}, applyItemStates = function() end,
+      pushEquipmentToPuppet = function() end, kit = { idKey = tostring } })
+    book = { fireball = true, ['ancestor guardian'] = true }
+    av.applyAvatarDoc(9)
+    check('a NEW body for the same id gets the first-doc shed again', book['ancestor guardian'] == nil and book.fireball == true)
   end
   package.loaded['scripts.mp.avatars'] = nil
 end

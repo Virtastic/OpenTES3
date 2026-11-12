@@ -185,6 +185,25 @@ function R.reconcileInventory(opts)
     return out
 end
 
+-- ---------------------------------------------------------------- spells a doc sheds
+-- Which spells to take off an avatar's body when its doc is (re)applied (OT3-278). On a body's
+-- FIRST apply (prevGranted nil) everything the doc does not list goes: that is the template
+-- NPC's own spell kit. On every later apply only what an EARLIER doc granted and this one no
+-- longer lists goes (the owner cured it, unlearned it, a curse was lifted). A spell the body
+-- picked up on the peer itself -- a disease from a bite, a blight, a curse -- was never in a
+-- doc the record could have had: the server only learns of it from avatarEffectsTick's report,
+-- a second or more later, and an AvatarState already in flight (or any inventory change before
+-- the report lands) lacks it. Shedding "everything not listed" stripped it before the owner
+-- ever heard of it. present / docSet / prevGranted are { spellId -> true }.
+function R.spellsToShed(present, docSet, prevGranted)
+    local drop = {}
+    for sid in pairs(present) do
+        if not docSet[sid] and (prevGranted == nil or prevGranted[sid]) then drop[#drop + 1] = sid end
+    end
+    table.sort(drop)
+    return drop
+end
+
 -- ---------------------------------------------------------------- spells the world gave
 -- Which spells on an avatar's body to report as the WORLD's (a disease, blight, a curse) rather
 -- than its owner's: present on the body, absent from the doc, not reported yet. Only once the
