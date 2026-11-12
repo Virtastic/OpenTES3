@@ -1268,6 +1268,8 @@ actors.handlers.MP_ActorOnDeath = function(data)
     if mp.isSystem() or not mp.grantOnDeath then return end
     local obj = actorOf(data)
     if obj then pcall(mp.grantOnDeath, obj) end
+    -- One line per grant (s214): whether it named a body here at all.
+    print(string.format('[mp] OnDeath granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
 end
 
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted

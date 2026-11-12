@@ -13,7 +13,7 @@
 //   1. A kills him (hitn: relay hook); 2. A's journal B4_ErabenimsunKill = 1, once (it never
 //   re-fires over the next 10 s, and the journal stays at 1); 3. B's journal has no such quest.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, STEP, deadOrGoneExpr, hitUntil, scriptClassesEnv, waitClasses } from './_phase.mjs';
+import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, STEP, deadOrGoneExpr, hitUntil, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 
 export const managedPeer = true;
 export const serverRules = SCRIPT_CLASSES_RULES + '\n[rules]\nrespawnCellKey = ""\n';
@@ -44,8 +44,16 @@ export default async function run(ctx) {
   const n = await hitUntil(ctx, a, NPC, deadOrGoneExpr(NPC), { dmg: 80, budgetMs: 150_000 });
   assert.ok(n >= 0, `${NPC} never died on A's screen`);
   ctx.log(`A killed ${NPC} in ${n} blow(s)`);
-  await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v===1)`, STEP,
-    `A's journal reached ${QUEST} 1 (the OnDeath grant let A's client-class script see the death)`);
+  try {
+    await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v===1)`, STEP,
+      `A's journal reached ${QUEST} 1 (the OnDeath grant let A's client-class script see the death)`);
+  } catch (e) {
+    // Which half failed: the server's grant (quest.ondeath_grant) or A's engine taking it.
+    const grants = srvEvents(ctx, 'quest.ondeath_grant').map((g) => JSON.stringify(g)).join(' | ') || 'none logged';
+    const got = a.logMatches(/\[mp\] OnDeath granted: .*/).join(' | ') || 'none';
+    const deaths = srvEvents(ctx, 'phase.variant_death').map((g) => JSON.stringify(g)).join(' | ') || 'none logged';
+    throw new Error(`${e.message}\n  server grants: ${grants}\n  A's engine: ${got}\n  variant deaths: ${deaths}`);
+  }
   // Exactly once: the journal entry count for the quest does not grow, the index stays 1.
   const entries0 = String(await a.eval('window.omw.state.journal||""')).toLowerCase().split(QUEST).length;
   await ctx.sleep(10_000);

@@ -379,11 +379,15 @@ export class Quests {
   // actorDeath: the killer and every human who saw it), and actorDeath runs once per death.
   sendOnDeath(cellKey: string, ref: Record<string, JsLike>, credited: number[]): void {
     if (!this.ctx.scriptClasses?.()) return;
+    const to: string[] = [];
     for (const id of new Set(credited)) {
       const p = this.ctx.roster.get(id);
       if (!p || p.system || p.bot || !p.inWorld) continue;
       p.peer.sendEvent('ActorOnDeath', { ...ref, cellKey });
+      to.push(p.name);
     }
+    // One line per death (s214 reads it): who was granted OnDeath, or that nobody was.
+    log('info', 'quest.ondeath_grant', { cellKey, credited: credited.length, to });
   }
 
   // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest
