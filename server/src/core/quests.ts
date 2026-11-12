@@ -1609,6 +1609,30 @@ export class Quests {
       ...(vphase !== undefined ? { vphase } : {}) });
   }
 
+  // OT3-278 outbox: a conversation that ended while the connection was already dead sent its
+  // ActorDisposition into that socket; the replay arrives on the NEXT session, after the lock
+  // went with the old one. What the character was talking to when its session closed is kept
+  // here for a short while, and admits that one replay (worldstate.ts ActorDisposition).
+  private readonly droppedTalks = new Map<string, number>();
+  private static readonly DROPPED_TALK_MS = 120_000;
+  noteDroppedTalks(player: Player, now = Date.now()): void {
+    if (player.system) return;
+    for (const [k, at] of this.droppedTalks) if (now - at > Quests.DROPPED_TALK_MS) this.droppedTalks.delete(k);
+    for (const [key, talkers] of this.dialogueLocks) if (talkers.has(player.id)) this.droppedTalks.set(`${player.charId}|${key}`, now);
+    for (const [k, r] of this.recentlyHeld) { // ...or had just stopped talking to (the lock's own 5 s grace)
+      const tail = `#${player.id}`;
+      if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) this.droppedTalks.set(`${player.charId}|${k.slice(0, -tail.length)}`, now);
+    }
+  }
+  /** Single use: true once for a (character, NPC) pair noted above, inside the window. */
+  takeDroppedTalk(refKey: string, charId: string, now = Date.now()): boolean {
+    const k = `${charId}|${refKey}`;
+    const at = this.droppedTalks.get(k);
+    if (at === undefined) return false;
+    this.droppedTalks.delete(k);
+    return now - at <= Quests.DROPPED_TALK_MS;
+  }
+
   // Release every lock held by a player (disconnect), or only those bound to a cell they
   // just left (cell change) — walking away ends the conversation.
   releaseDialogueLocks(playerId: number, onlyCellKey?: string, grace = false): void {

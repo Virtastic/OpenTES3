@@ -715,6 +715,7 @@ export class WorldState {
   // Is this player (one of) those talking to an NPC (quests.ts)? Wired by server.ts; the
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
+  talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
@@ -2199,7 +2200,10 @@ export class WorldState {
         this.invalid(player, name);
         return;
       }
-      if (player.system || !this.talkingTo?.(ref.key, player.id) || !cellsVisible(player.cellKey, cellKey)) {
+      // OT3-278 outbox: or the conversation its previous session was in when it dropped (the
+      // replay of a result sent into the dead socket), once.
+      if (player.system || !cellsVisible(player.cellKey, cellKey)
+        || !(this.talkingTo?.(ref.key, player.id) || this.talkedBeforeDrop?.(ref.key, player))) {
         log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'disposition without the conversation' });
         return;
       }

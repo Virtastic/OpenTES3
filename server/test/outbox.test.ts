@@ -15,14 +15,14 @@ import type { PlayerDoc } from '../src/persist/playerstore';
 
 type Json = Record<string, unknown>;
 
-function helloOutbox(c: TestClient, outbox = true): void {
+function helloOutbox(c: TestClient, outbox = true, simulates = true): void {
   c.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST,
-    simulatesActors: true, ...(outbox ? { outbox: 1 } : {}) });
+    ...(simulates ? { simulatesActors: true } : {}), ...(outbox ? { outbox: 1 } : {}) });
 }
 
-async function join(port: number, account: string, mode: 'register' | 'login'): Promise<{ c: TestClient; w: Json }> {
+async function join(port: number, account: string, mode: 'register' | 'login', simulates = true): Promise<{ c: TestClient; w: Json }> {
   const c = await TestClient.connect(port);
-  helloOutbox(c);
+  helloOutbox(c, true, simulates);
   await c.waitJson('SessionHelloOk');
   if (mode === 'register') c.register(account, 'hunter22'); else c.login(account, 'hunter22');
   const w = await c.waitJson('SessionWelcome');
@@ -31,9 +31,9 @@ async function join(port: number, account: string, mode: 'register' | 'login'): 
   return { c, w };
 }
 
-async function resume(port: number, token: string): Promise<{ c: TestClient; w: Json }> {
+async function resume(port: number, token: string, simulates = true): Promise<{ c: TestClient; w: Json }> {
   const c = await TestClient.connect(port);
-  helloOutbox(c);
+  helloOutbox(c, true, simulates);
   await c.waitJson('SessionHelloOk');
   c.sendJson({ t: 'SessionResume', token });
   const w = await c.waitJson('SessionWelcome');
@@ -193,4 +193,102 @@ test('JournalSync names the applied seq; two writes to one quest out of order ke
   assert.equal(((sync.value as Json)['quests'] as Json)['oo_q'], 30);
   back.c.close();
   await back.c.closed;
+});
+
+test('the Ack follows the disk: at the Ack the seq and the state it wrote are already in players.db', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await boot(dataDir);
+  t.after(() => server.close());
+  const { c, w } = await join(server.port, 'Durable', 'register');
+  declare(c);
+  c.sendEvent('JournalEntry', { questId: 'du_q', index: 10, oseq: 1 });
+  c.sendEvent('PlayerItemAcquired', { id: 'gold_001', n: 3, oseq: 2 });
+  await waitAck(c, 2);
+  // The server is still running: a crash at this instant loses nothing the client has let go of.
+  const doc = readPlayerDoc(dataDir, w['characterId'] as string);
+  assert.equal(doc?.['oseq'], 2);
+  assert.equal((doc?.['journal'] as Json | undefined)?.['du_q'], 10);
+  assert.ok(!c.inbox.json.some((m) => m.t === 'Ack' && (m['seq'] as number) > 2));
+  // The Welcome's number is on disk too: a resume straight after an event, before any flush.
+  c.sendEvent('JournalEntry', { questId: 'du_q', index: 20, oseq: 3 });
+  c.sendEvent('ChatSend', { text: 'fence' }); // ordering fence: #3 is applied before the close
+  await new Promise((r) => setTimeout(r, 50));
+  c.close();
+  await c.closed;
+  const back = await resume(server.port, w['sessionToken'] as string);
+  if (oseqOf(back.w) === 3) assert.equal(readPlayerDoc(dataDir, w['characterId'] as string)?.['oseq'], 3);
+  back.c.close();
+  await back.c.closed;
+});
+
+test('warm-resume list: a trade marks the ids it moved (invSrv), the next accepted declaration clears it', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await boot(dataDir);
+  t.after(() => server.close());
+  const a = await join(server.port, 'Seller', 'register');
+  const b = await join(server.port, 'Buyer', 'register');
+  // Everything `from` sent before this has been handled once `to` hears it.
+  const fence = async (from: TestClient, to: TestClient, text: string): Promise<void> => {
+    from.sendEvent('ChatSend', { text });
+    await to.waitEvent('ChatMessage', (v) => (v as Json)['text'] === text);
+  };
+  for (const x of [a, b]) { x.c.sendEvent('ChargenComplete', {}); x.c.sendCellChange('0,0', 0, 0, 0); }
+  a.c.sendEvent('PlayerInventory', { items: [{ id: 'misc_spoon_01', n: 3 }] });
+  b.c.sendEvent('PlayerInventory', { items: [{ id: 'misc_fork_01', n: 2 }] });
+  await fence(a.c, b.c, 'a-ready');
+  await fence(b.c, a.c, 'b-ready');
+  a.c.sendEvent('TradeRequest', { name: 'Buyer' });
+  await b.c.waitEvent('TradeAsk');
+  b.c.sendEvent('TradeAccept', { name: 'Seller' });
+  await fence(b.c, a.c, 'accepted');
+  a.c.sendEvent('TradeOffer', { payload: JSON.stringify([{ id: 'misc_spoon_01', n: 2 }]) });
+  for (let i = 0; i < 2; i++) {
+    a.c.sendEvent('TradeConfirm', {}); await fence(a.c, b.c, `a-confirm-${i}`);
+    b.c.sendEvent('TradeConfirm', {}); await fence(b.c, a.c, `b-confirm-${i}`);
+  }
+  await b.c.waitEvent('TradeApply');
+  // The seller's TradeApply is "lost": its connection goes before its engine changed anything.
+  a.c.close();
+  await a.c.closed;
+  const back = await resume(server.port, a.w['sessionToken'] as string);
+  const rec = back.w['playerRecord'] as Json;
+  assert.deepEqual(rec['invSrv'], ['misc_spoon_01'], 'the id the trade moved is the server\'s on this resume');
+  assert.deepEqual(rec['inventory'], [{ id: 'misc_spoon_01', n: 1 }]);
+  // The client reconciled (pack = 1 spoon) and declares: nothing is the server's alone any more.
+  back.c.sendEvent('PlayerInventory', { items: [{ id: 'misc_spoon_01', n: 1 }] });
+  back.c.sendEvent('ChatSend', { text: 'declared' });
+  await b.c.waitEvent('ChatMessage', (v) => (v as Json)['text'] === 'declared');
+  back.c.close();
+  await back.c.closed;
+  const again = await resume(server.port, back.w['sessionToken'] as string);
+  assert.deepEqual((again.w['playerRecord'] as Json)['invSrv'], []);
+  again.c.close(); b.c.close();
+  await Promise.all([again.c.closed, b.c.closed]);
+});
+
+test("a conversation's result replayed after the drop is admitted once (ActorDisposition), and only for that NPC", async () => {
+  const NPC = { __refnum: { index: 300, contentFile: 0 } };
+  const OTHER = { __refnum: { index: 301, contentFile: 0 } };
+  const dataDir = tmpDataDir();
+  const server = await boot(dataDir);
+  const { c, w } = await join(server.port, 'Talker', 'register', false);
+  c.sendEvent('ChargenComplete', {});
+  declare(c);
+  c.sendCellChange('0,0', 0, 0, 0);
+  c.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await c.waitEvent('DialogueLockResult');
+  // The bribe worked, the window closed -- into a socket that was already dead.
+  c.close();
+  await c.closed;
+  const back = await resume(server.port, w['sessionToken'] as string, false);
+  back.c.sendCellChange('0,0', 0, 0, 0);
+  back.c.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 75, oseq: 1 });
+  back.c.sendEvent('ActorDisposition', { ref: OTHER, cellKey: '0,0', epoch: 0, disposition: 90, oseq: 2 }); // never talked to
+  back.c.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 100, oseq: 3 }); // not a second time
+  await waitAck(back.c, 3);
+  back.c.close();
+  await back.c.closed;
+  await server.close();
+  const disp = Object.values((readPlayerDoc(dataDir, w['characterId'] as string)?.['dispositions'] ?? {}) as Record<string, { d: number }>);
+  assert.deepEqual(disp.map((d) => d.d), [75]);
 });

@@ -874,6 +874,12 @@ export class PlayerStore {
     }
   }
 
+  /** OT3-278 outbox: changes to this doc are still waiting for their write. A character in
+   *  creation is never written (suppressSaves), so nothing is waiting for it. */
+  unsaved(key: string): boolean {
+    return this.dirty.has(key) && !this.creating.has(key) && !this.ephemeral.has(key);
+  }
+
   /** OT3-278: every 'now' write inside fn lands in ONE transaction at its end: a value moving
    *  between two characters (a trade) is on disk for both or for neither. */
   batch<T>(fn: () => T): T {

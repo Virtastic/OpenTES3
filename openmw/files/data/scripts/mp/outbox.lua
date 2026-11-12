@@ -29,7 +29,7 @@ M.REPLAY_BURST = 30
 -- Events whose replay changes what a cell shows: after their ack, the cell is asked for again so
 -- the state the resume sync put back (older) is replaced by the one the replay wrote.
 local CELL_EVENTS = { ObjectLock = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true,
-    ContainerOpRequest = true, BarterDone = true }
+    ContainerOpRequest = true, BarterDone = true, ObjectSpawnRequest = true }
 
 local queue = {}      -- { seq, name, body, bytes }, oldest first
 local bytes = 0

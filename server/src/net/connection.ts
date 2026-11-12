@@ -161,6 +161,8 @@ import { log } from '../log';
 import { OSEQ_KEY, admitOseq, validOseq } from './outbox';
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 const ACK_DELAY_MS = 200;
+/** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
+const ACK_FORCE_MS = 3_000;
 import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { metrics } from '../metrics';
@@ -702,6 +704,7 @@ export class Connection implements Peer {
       const linger = !superseded && (this.ctx.combatLinger?.begin(this.player) ?? false);
       this.ctx.roster.remove(this.player, linger);
       // M6: drop every conversation this player held (same teardown as authority).
+      if (this.outbox) this.ctx.quests.noteDroppedTalks(this.player); // OT3-278: its replayed result is admitted once
       this.ctx.quests.releaseDialogueLocks(this.player.id);
       this.ctx.quests.onCharacterLeft(this.player); // OT3-278: the peer's story copy of them goes neutral
       if (this.player.system !== true) this.ctx.world.sweepPrivateSpawns(this.player.charId); // OT3-278: their private spawns go
@@ -982,12 +985,22 @@ export class Connection implements Peer {
     return true;
   }
 
-  // One cumulative Ack per ACK_DELAY_MS at most, carrying the newest applied seq.
-  private scheduleAck(): void {
+  // One cumulative Ack per ACK_DELAY_MS at most, carrying the newest applied seq -- and only
+  // once the doc that holds it is WRITTEN: the client forgets an event at its Ack, so an Ack
+  // ahead of the disk would lose the event to a crash in between. The seq's own write is a
+  // 'soon' one ([persist] progressFlushMs, 1.5 s); past ACK_FORCE_MS the doc is written here.
+  private scheduleAck(waited = 0): void {
     if (this.ackTimer) return;
     this.ackTimer = setTimeout(() => {
       this.ackTimer = undefined;
-      if (this.player?.oseqApplied !== undefined && this.state === 'IN_WORLD') this.sendText(outboxAck(this.player.oseqApplied));
+      const p = this.player;
+      if (p?.oseqApplied === undefined || this.state !== 'IN_WORLD') return;
+      if (this.ctx.players.unsaved(p.charId)) {
+        if (waited + ACK_DELAY_MS < ACK_FORCE_MS) { this.scheduleAck(waited + ACK_DELAY_MS); return; }
+        this.ctx.players.commitKeys([p.charId]);
+        if (this.ctx.players.unsaved(p.charId)) { this.scheduleAck(0); return; } // the write failed: not yet
+      }
+      this.sendText(outboxAck(p.oseqApplied));
     }, ACK_DELAY_MS);
     this.ackTimer.unref();
   }
@@ -2562,7 +2575,11 @@ export class Connection implements Peer {
     this.ctx.quests.seedBounty(this.player);
     const explored = this.ctx.m7.exploredFor(this.player); // backlog 260: own map, or the campaign's when shared
     // OT3-278 outbox: the applied seq from the doc this session plays (what a restart kept).
-    if (this.outbox) this.player.oseqApplied = this.ctx.players.getCached(this.player.charId)?.oseq ?? doc?.oseq ?? 0;
+    if (this.outbox) {
+      this.player.oseqApplied = this.ctx.players.getCached(this.player.charId)?.oseq ?? doc?.oseq ?? 0;
+      // The client drops what it holds at or below the Welcome's number: it has to be on disk.
+      if (this.ctx.players.unsaved(this.player.charId)) this.ctx.players.commitKeys([this.player.charId]);
+    }
     const record = doc && (doc.appearance || forceRecord)
       ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only

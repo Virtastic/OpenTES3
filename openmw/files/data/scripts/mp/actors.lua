@@ -13,6 +13,7 @@ local mp = require('openmw.mp')
 local json = require('scripts.mp.json')
 -- teleports refused while another is in flight land on a later frame (latest wins)
 local retry = require('scripts.mp.retry')
+local outbox = require('scripts.mp.outbox') -- OT3-278: a conversation's result is a one-shot
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 -- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
@@ -1137,7 +1138,9 @@ function actors.noteDisposition(obj, disposition, ai, before)
         mod = mod, -- OT3-278: this character's modifier over the shared base
         ai = ai, -- #229: Fight/Flee/Alarm the conversation changed (nil = unchanged)
     }, obj)
-    if body then mp.sendEvent('ActorDisposition', body) end
+    -- OT3-278: through the outbox. Replayed after a reconnect, the server admits it once for the
+    -- conversation the dropped session was in (quests.ts noteDroppedTalks).
+    if body then outbox.send('ActorDisposition', body) end
 end
 
 -- COMBAT STATE, the sending half. Holder-only (the holder is where the fight is real): who

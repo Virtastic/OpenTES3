@@ -1248,7 +1248,8 @@ function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, 
     local pos = posOverride or obj.position
     local okYaw, rotZ = pcall(function() return obj.rotation:getYaw() end)
     if not okYaw or rotZ ~= rotZ then rotZ = 0 end -- NaN pre-placement
-    mp.sendEvent('ObjectSpawnRequest', {
+    -- OT3-278: a drop already left the pack here; lost, the item is in nobody's save.
+    outbox.send('ObjectSpawnRequest', {
         tempId = tempCounter,
         state = (not actor) and itemStateOf(obj) or nil,
         -- M7: a client-minted record id is meaningless (and dangerous) on a peer — send the
@@ -2007,7 +2008,8 @@ function objects.onScriptNote(n)
         sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })
     elseif n.kind == 'spawn' then
         if type(n.recordId) ~= 'string' or type(n.cellKey) ~= 'string' or isChargenCell(n.cellKey) then return end
-        mp.sendEvent('ObjectSpawnRequest', {
+        -- OT3-278: a script's PlaceAtPC runs once, so its request is held until acknowledged.
+        outbox.send('ObjectSpawnRequest', {
             tempId = 0, actor = true, recordId = n.recordId, cellKey = n.cellKey,
             x = n.x, y = n.y, z = n.z, rotZ = 0, count = math.max(1, math.floor(tonumber(n.count) or 1)),
         })
@@ -2523,7 +2525,14 @@ function objects.reset()
     netToObj = {}
     objIdToNet = {}
     netSpawned = {}
-    pendingSpawns = {}
+    -- OT3-278: a drop whose request is still in the outbox keeps its local object, so the ack
+    -- of the replay adopts it as the net object instead of the Place building a second one.
+    local heldSpawns = outbox.pendingBy('ObjectSpawnRequest', 'tempId')
+    local keptSpawns = {}
+    for tempId, obj in pairs(pendingSpawns) do
+        if heldSpawns[tempId] then keptSpawns[tempId] = obj end
+    end
+    pendingSpawns = keptSpawns
     pendingOps = {}
     recentPickups = {}
     pendingTakes = {}

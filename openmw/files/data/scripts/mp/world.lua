@@ -713,6 +713,11 @@ end
 handlers.MP_WorldModRegion = function(data)
     if type(data.region) ~= 'string' or type(data.chances) ~= 'table' then return end
     if not mp.modRegion then return end -- engine baked before the binding
+    -- OT3-278: our own ModRegion for this region is still on its way (un-acknowledged): the
+    -- join's replay of the saved chances is the older word. Ours stays; the replay overwrites it there.
+    for region in pairs(outbox.pendingBy('WorldModRegion', 'region')) do
+        if string.lower(tostring(region)) == string.lower(data.region) then return end
+    end
     local ok, err = pcall(mp.modRegion, data.region, data.chances)
     if not ok then print('[mp] modRegion(' .. data.region .. ') failed: ' .. tostring(err)) end
     modRegionApplied = modRegionApplied + 1
@@ -1203,7 +1208,7 @@ function worldmp.noteModRegion(n)
     if personalMode and not (mp.isSystem and mp.isSystem() == true) then
         personalChances[string.lower(n.region)] = n.chances
     end
-    mp.sendEvent('WorldModRegion', { region = canonRegion(n.region), chances = n.chances })
+    outbox.send('WorldModRegion', { region = canonRegion(n.region), chances = n.chances }) -- OT3-278: a world fact, one-shot
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

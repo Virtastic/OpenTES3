@@ -606,7 +606,7 @@ do
   check("objects.onScriptNote sends ObjectEnabled under the OBJECT's cell key",
     ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })", 1, true) ~= nil)
   check('objects.onScriptNote asks the server for a scripted actor spawn',
-    ob:find("mp.sendEvent%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil)
+    ob:find("outbox.send%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil) -- OT3-278: via the outbox
   check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(sectionOf(data.enabled)) do', 1, true) ~= nil)
   check('the peer tells the engine its avatars are placed (no fall damage of their own)',
     io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):find('if mp.setAvatarsPlaced then pcall(mp.setAvatarsPlaced, placed) end', 1, true) ~= nil,
@@ -6340,7 +6340,7 @@ do
   local ncw = w:match('function worldmp%.noteChangeWeather%(n%)(.-)\nend') or ''
   check('a non-holder forwards a script ChangeWeather; the holder only re-says',
     ncw:find("mp.sendEvent('WorldWeatherScript'", 1, true) ~= nil and ncw:find('isHolderOf(region)', 1, true) ~= nil)
-  check('noteModRegion sends WorldModRegion', (w:match('function worldmp%.noteModRegion%(n%)(.-)\nend') or ''):find("mp.sendEvent('WorldModRegion'", 1, true) ~= nil)
+  check('noteModRegion sends WorldModRegion', (w:match('function worldmp%.noteModRegion%(n%)(.-)\nend') or ''):find("outbox.send('WorldModRegion'", 1, true) ~= nil) -- OT3-278: through the outbox
   local hs = w:match('handlers%.MP_WorldWeatherScript = function%(data%)(.-)\nend') or ''
   check('MP_WorldWeatherScript applies only while still the holder', hs:find('if not isHolderOf(data.region) then return end', 1, true) ~= nil
     and hs:find('core.weather.changeWeather', 1, true) ~= nil)
@@ -11826,6 +11826,61 @@ do
     held.arrow == 4 and held.sword == 0 and held.potion == 2 and r.added == 0,
     string.format('arrow %s sword %s potion %s', tostring(held.arrow), tostring(held.sword), tostring(held.potion)))
   package.loaded['scripts.mp.reconcile'] = nil
+end
+
+print('OT3-278 objects.lua / actors.lua / world.lua -- a drop, a conversation result and a ModRegion ride the outbox')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.objects', 'scripts.mp.world', 'scripts.mp.actors' }) do package.loaded[m] = nil end
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local sent = {}
+  env.mp.sendEvent = function(name, body) sent[#sent + 1] = { name = name, body = body }; return true end
+  local ob = require('scripts.mp.outbox')
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  ob.onWelcome(0, 'c1'); ob.onReady()
+  local function item(id) return { id = id, recordId = 'misc_spoon_01', count = 1, isValid = function() return true end } end
+  local spoon, fork = item('drop1'), item('drop2')
+  objects.requestSpawn(spoon, { x = 1, y = 2, z = 3 }, '0,0', true)
+  local req = sent[#sent]
+  check('a drop is stamped and held (ObjectSpawnRequest, fromInventory)',
+    req and req.name == 'ObjectSpawnRequest' and req.body.oseq == 1 and req.body.fromInventory == true and ob.depth() == 1)
+  ob.ack(1)
+  objects.requestSpawn(fork, { x = 1, y = 2, z = 3 }, '0,0', true) -- #2, into the dead socket
+  local forkTemp = sent[#sent].body.tempId
+  ob.onLost()
+  objects.reset() -- what leaving Joined does
+  ob.onWelcome(1, 'c1'); ob.onReady() -- the server never saw #2: it goes again
+  check('the un-acked drop is replayed with its tempId', sent[#sent].name == 'ObjectSpawnRequest' and sent[#sent].body.tempId == forkTemp
+    and sent[#sent].body.oseq == 2)
+  objects.handlers.MP_ObjectSpawnAck({ tempId = forkTemp, netId = 501 })
+  check("...and its ack adopts the object already lying there (no second copy from the Place)", objects.objOfNet(501) == fork)
+  objects.handlers.MP_ObjectSpawnAck({ tempId = req.body.tempId, netId = 502 })
+  check('a drop that was acknowledged before the reset is not kept across it', objects.objOfNet(502) == nil)
+  ob.ack(2)
+  check('the ack covering the replayed drop asks for its cell again', sent[#sent].name == 'ResyncRequest' and sent[#sent].body.cellKey == '0,0')
+
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check("a conversation's disposition result goes through the outbox",
+    (src:match('function actors%.noteDisposition%(obj, disposition, ai, before%)(.-)\nend') or ''):find("outbox.send('ActorDisposition', body)", 1, true) ~= nil)
+
+  -- ModRegion: ours, un-acked, is not overwritten by the join's replay of the saved chances.
+  local w = require('scripts.mp.world')
+  local applied = {}
+  env.mp.modRegion = function(region, chances) applied[#applied + 1] = { region = region, chances = chances } end
+  w.noteModRegion({ region = 'Red Mountain Region', chances = { 100, 0, 0, 0, 0, 0, 0, 0 } })
+  check('a ModRegion is stamped', sent[#sent].name == 'WorldModRegion' and sent[#sent].body.oseq == 3)
+  w.handlers.MP_WorldModRegion({ region = 'red mountain region', chances = { 0, 0, 0, 0, 0, 0, 100, 0 } })
+  w.handlers.MP_WorldModRegion({ region = 'Sheogorad', chances = { 0, 0, 100, 0, 0, 0, 0, 0 } })
+  check("the server's older chances for that region are skipped while ours is un-acked; other regions apply",
+    #applied == 1 and applied[1].region == 'Sheogorad', tostring(#applied))
+  ob.ack(3)
+  w.handlers.MP_WorldModRegion({ region = 'red mountain region', chances = { 0, 0, 0, 0, 0, 0, 100, 0 } })
+  check('...and once acknowledged the server speaks for it again', #applied == 2)
+  for _, m in ipairs({ 'scripts.mp.objects', 'scripts.mp.world', 'scripts.mp.actors', 'scripts.mp.outbox' }) do package.loaded[m] = nil end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
