@@ -59,6 +59,8 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
     setMentor: () => 'ok',
     ledger: () => {},
     restore: (k: string) => { fx.restores.push(k); return 1_700_000_000_000; },
+    downed: { staffList: () => ({ down: [], parked: [], owed: [], protectedIds: [] }), staffRevive: () => { fx.edits.push('revive'); return true; },
+      staffRespawn: () => { fx.edits.push('respawn'); return 'down'; }, staffUnprotect: () => true },
     questRepair: { inspect: () => ({ journal: {}, globals: {} }), setStage: () => true, clearSpawnCooldowns: () => {} },
     facts: {
       clear: async (c: string) => { fx.cleared.push(c); return { removed: [], kept: [], failed: [], online: false }; },
@@ -99,6 +101,8 @@ const CASES: Case[] = [
   { cmd: 'restoreitem', args: (w) => [w, 'iron_dagger', '1', 'crash'], offline: true, target: 'char' },
   { cmd: 'restore', args: (w) => [w, '60', 'duped gold'], offline: true, target: 'char' },
   { cmd: 'quest', args: (w) => ['set', w, 'a1_1_findspymaster', '10'], offline: true, target: 'char' },
+  { cmd: 'downed', args: (w) => ['revive', w], offline: false, target: 'char' },
+  { cmd: 'respawn', args: (w) => [w, 'stuck'], offline: true, target: 'char' },
   { cmd: 'facts', args: (w) => [w, 'clearall', '--', 'reset'], offline: true, target: 'char' },
 ];
 // Exempt on purpose (and why): tpto moves only the actor; setrank is owner-only and an owner must

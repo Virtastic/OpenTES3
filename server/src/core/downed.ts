@@ -341,6 +341,73 @@ export class Downed {
     if (s) this.end(s, 'giveup');
   }
 
+  // ---------------------------------------------------------------- staff (OT3-159)
+
+  /** Who is down now, and which characters hold a parked down or an owed respawn (offline). */
+  staffList(): { down: { id: number; name: string; cellKey: string; bleedMs: number; downs: number; reviver?: number }[];
+    parked: { charId: string; name: string; bleedMs: number }[]; owed: string[]; protectedIds: number[] } {
+    const now = this.d.now();
+    return {
+      down: [...this.downed.values()].map((s) => ({ id: s.id, name: s.name, cellKey: s.cellKey, bleedMs: this.left(s), downs: s.downs,
+        ...(s.hold ? { reviver: s.hold.byId } : {}) })),
+      parked: [...this.away.values()].map((s) => ({ charId: s.charId, name: s.name, bleedMs: this.leftParked(s) })),
+      owed: [...this.owed.keys()],
+      protectedIds: [...this.protectUntil].filter(([, t]) => t > now).map(([id]) => id),
+    };
+  }
+
+  /** Staff stand a downed player up where they lie (as a revive spell would, no helper credit).
+   *  False = they are not down. */
+  staffRevive(p: Player, byName: string): boolean {
+    const s = this.downed.get(p.id);
+    if (!s) return false;
+    if (s.hold) this.cancelHoldBy(s.hold.byId, 'replaced');
+    this.clearDown(s);
+    this.protectUntil.set(p.id, this.d.now() + this.rules.protectMs);
+    const hp = Math.max(1, Math.round((this.d.maxHealth(p.id) ?? 40) * this.rules.hpFraction));
+    this.d.send(p, 'PlayerResurrect', {
+      cellKey: s.cellKey, x: s.x, y: s.y, z: s.z, standUp: true, hp,
+      fatigueFraction: REVIVE_FATIGUE_FRACTION, protectMs: this.rules.protectMs,
+    });
+    const body = { id: p.id, name: p.name, byId: p.id, byName, method: 'spell', protectMs: this.rules.protectMs };
+    for (const t of this.audience(s)) this.d.send(t, 'PlayerRevived', body);
+    this.toPeers('PlayerRevived', body);
+    log('info', 'downed.revived', { id: p.id, by: byName, method: 'staff', hp });
+    this.checkWipe();
+    return true;
+  }
+
+  /** Staff end whatever downed state a character is in and send them to the respawn point:
+   *  a live down ends (as giving up does), a parked or owed one is dropped, protection goes.
+   *  Online without any of that, it is a plain respawn. What was ended, for the reply. */
+  staffRespawn(p: Player | undefined, charId: string): 'down' | 'parked' | 'owed' | 'respawn' | 'none' {
+    const parked = this.away.get(charId);
+    if (parked) {
+      if (parked.bleedTimer !== undefined) this.d.clearTimer(parked.bleedTimer);
+      this.away.delete(charId);
+    }
+    const owed = this.owed.delete(charId);
+    if (p) {
+      this.dropArrived(p.id);
+      this.protectUntil.delete(p.id);
+      const s = this.downed.get(p.id);
+      if (s) { this.end(s, 'giveup'); return 'down'; }
+      this.ended.set(p.id, this.d.now());
+      this.d.respawn(p, 'giveup');
+      log('info', 'downed.straight_respawn', { id: p.id, name: p.name, why: 'staff' });
+      return parked ? 'parked' : owed ? 'owed' : 'respawn';
+    }
+    // Offline: the next login is an ordinary one (its saved body is handled by onJoin's dead check).
+    return parked ? 'parked' : owed ? 'owed' : 'none';
+  }
+
+  /** Staff lift the post-revive protection window early. False = none was running. */
+  staffUnprotect(id: number): boolean {
+    const had = this.isProtected(id);
+    this.protectUntil.delete(id);
+    return had;
+  }
+
   private helpPing(p: Player): void {
     const s = this.downed.get(p.id);
     if (!s) return;

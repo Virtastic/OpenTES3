@@ -117,6 +117,16 @@ interface AdminCtx {
   questEffects?: Pick<QuestEffects, 'apply'>;
   // OT3-277: the staff world-fact tools (phase/factadmin.ts). Absent = /facts reports it is off.
   facts?: FactAdmin;
+  // OT3-159: staff end a stuck down / a body that never respawns. `downed` is absent when
+  // [rules] downed = false; `respawn` (respawn.ts respawnDowned) works either way.
+  downed?: {
+    staffList(): { down: { id: number; name: string; cellKey: string; bleedMs: number; downs: number; reviver?: number }[];
+      parked: { charId: string; name: string; bleedMs: number }[]; owed: string[]; protectedIds: number[] };
+    staffRevive(p: Player, byName: string): boolean;
+    staffRespawn(p: Player | undefined, charId: string): 'down' | 'parked' | 'owed' | 'respawn' | 'none';
+    staffUnprotect(id: number): boolean;
+  };
+  respawn?(p: Player): void;
 }
 
 // OT3-191: staff act only on people BELOW them; equal rank is refused too (a moderator
@@ -562,6 +572,67 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.chars!.edit(got.charKey, (doc) => { doc.position = { ...safe }; });
       audit(rec, actor, 'unstick', { cellKey: safe.cellKey, reason });
       return `Moved ${got.label} to ${safe.cellKey}; they spawn there on their next login.`;
+    },
+  },
+  // OT3-159: a player stuck downed, dead and never respawning, or dying again inside the
+  // protection window. Live (no disconnect): the respawn is the one every death takes.
+  downed: {
+    minRank: 1,
+    usage: '/downed | /downed revive <player> | /downed unprotect <player>',
+    help: 'list downed players (and parked downs of offline characters); stand one up where they lie; lift revive protection',
+    async run(ctx, actor, args, rec) {
+      const d = ctx.downed;
+      if (!d) return rec.no('unavailable', 'Downed is off on this world ([rules] downed = false); use /respawn.');
+      const sub = args[0];
+      if (sub === undefined || sub === 'list') {
+        const l = d.staffList();
+        const lines = [
+          ...l.down.map((x) => `down #${x.id} ${x.name} @${x.cellKey} bleed ${Math.round(x.bleedMs / 1000)} s, down ${x.downs}x${x.reviver !== undefined ? `, being revived by #${x.reviver}` : ''}`),
+          ...l.parked.map((x) => `parked (offline) ${x.name} [${x.charId}] bleed ${Math.round(x.bleedMs / 1000)} s`),
+          ...l.owed.map((c) => `respawn owed at next login: ${ctx.chars?.nameOf?.(c) ?? c} [${c}]`),
+          ...l.protectedIds.map((id) => `protected #${id} ${ctx.roster.get?.(id)?.name ?? ''}`.trimEnd()),
+        ];
+        return lines.length ? lines.join('\n') : 'Nobody is downed.';
+      }
+      const who = arg(args, 1);
+      if ((sub !== 'revive' && sub !== 'unprotect') || !who) return usage(rec, '/downed | /downed revive <player> | /downed unprotect <player>');
+      const t = await resolveTarget(ctx, actor, who, 'online');
+      if (refused(t)) return rec.miss(who, t);
+      rec.on(t);
+      if (sub === 'revive') {
+        if (!d.staffRevive(t.online!, actor.name)) return rec.no('invalid', `${t.name} is not downed (use /respawn for a dead body).`);
+        audit(rec, actor, 'downed', { sub });
+        return `Stood ${t.name} up where they lay.`;
+      }
+      const had = d.staffUnprotect(t.online!.id);
+      audit(rec, actor, 'downed', { sub, had });
+      return had ? `Lifted ${t.name}'s revive protection.` : `${t.name} had no revive protection running.`;
+    },
+  },
+  respawn: {
+    minRank: 1,
+    usage: '/respawn <player|charKey> [reason]',
+    help: 'send a player to the respawn point now (ends a down, a parked down or an owed respawn); works with downed on or off',
+    async run(ctx, actor, args, rec) {
+      const who = arg(args, 0);
+      if (!who) return usage(rec, '/respawn <player|charKey> [reason]');
+      rec.reason = args.slice(1).join(' ').slice(0, MAX_ARG);
+      const t = await resolveTarget(ctx, actor, who, ctx.chars ? 'char' : 'online');
+      if (refused(t)) return rec.miss(who, t);
+      rec.on(t);
+      if (ctx.downed) {
+        const r = ctx.downed.staffRespawn(t.online, t.charKey!);
+        if (r === 'none') return rec.no('invalid', `${t.name} is offline with no parked down; /unstick moves their saved position.`);
+        audit(rec, actor, 'respawn', { ended: r });
+        return r === 'down' ? `Ended ${t.name}'s down; respawning them.`
+          : !t.online ? `Dropped ${t.name}'s ${r === 'parked' ? 'parked down' : 'owed respawn'}; their next login is an ordinary one.`
+          : `Respawning ${t.name}${r === 'respawn' ? '' : ` (dropped a ${r === 'parked' ? 'parked down' : 'owed respawn'})`}.`;
+      }
+      if (!t.online) return rec.no('invalid', `${t.name} is not online; /unstick moves their saved position.`);
+      if (!ctx.respawn) return rec.no('unavailable', 'Respawn is not available on this world.');
+      ctx.respawn(t.online);
+      audit(rec, actor, 'respawn', { ended: 'respawn' });
+      return `Respawning ${t.name}.`;
     },
   },
   // OT3-194: force a new name on a character (an offensive one). Online targets are
