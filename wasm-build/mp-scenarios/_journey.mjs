@@ -1,0 +1,200 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// Shared steps for the player-journey scenarios s425-s439 (OT3-158; audit report
+// player-journey-and-test-coverage.md). Library, not a scenario (leading underscore).
+// WRITTEN WITHOUT A RUN (no harness in the authoring session): every helper here is built from
+// commands and mirrors existing scenarios already use, named beside each one.
+import assert from 'node:assert/strict';
+
+export const STEP = 30_000;
+export const LONG = 60_000;
+export const GOLD = 'gold_001';
+
+// ---------------------------------------------------------------- mirrors
+/** A JSON mirror, parsed ({} when unset). */
+export const mirror = async (c, key) => JSON.parse(await c.eval(`window.omw.state[${JSON.stringify(key)}]||"{}"`));
+/** Case-insensitive lookup in a {name: value} mirror (journalEngine, globalVars, factions). */
+export const pick = (obj, name) => { for (const [k, v] of Object.entries(obj)) if (k.toLowerCase() === name.toLowerCase()) return v; return undefined; };
+export const stageOf = async (c, quest) => pick(await mirror(c, 'journalEngine'), quest);
+export const globalOf = async (c, name) => pick(await mirror(c, 'globalVars'), name);
+export const factionOf = async (c, id) => pick(await mirror(c, 'factions'), id);
+/** Expression: mirror `key` holds `name` (case-insensitive) with exactly `value`. */
+export const hasExpr = (key, name, value) =>
+  `Object.entries(JSON.parse(window.omw.state[${JSON.stringify(key)}]||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(String(name).toLowerCase())}&&v===${JSON.stringify(value)})`;
+export const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
+export const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+export const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
+/** The peer-reported health bar "cur/base" (selfStats, player.lua MP_SelfStats); null before it flows. */
+export const barsOf = async (c) => {
+  const m = String(await c.eval('window.omw.state.selfStats||""')).match(/^(-?[\d.]+)\/(-?[\d.]+)$/);
+  return m ? { c: Number(m[1]), b: Number(m[2]) } : null;
+};
+
+/** How many of `id` the pack holds (count: hook; s198's reader). */
+export async function countOf(c, id) {
+  await c.eval("if (window.omw.state) window.omw.state.count = null; 'cleared';");
+  await c.cmd(`count:${id}`);
+  await c.waitFor("typeof window.omw.state.count === 'string'", 15_000, `${c.name} reported its count of ${id} (count: hook)`);
+  return Number(await c.eval('window.omw.state.count'));
+}
+/** Polls countOf until `pred(n)`; returns the last count either way. */
+export async function countUntil(ctx, c, id, pred, timeoutMs = STEP) {
+  let n = await countOf(c, id);
+  for (const until = Date.now() + timeoutMs; !pred(n) && Date.now() < until;) { await ctx.sleep(1_000); n = await countOf(c, id); }
+  return n;
+}
+/** give: one at a time (mpGrantItem makes one object per command), then wait for the pack. */
+export async function give(ctx, c, id, n = 1) {
+  const had = await countOf(c, id);
+  for (let i = 0; i < n; i++) await c.cmd(`give:${id}`);
+  const now = await countUntil(ctx, c, id, (x) => x >= had + n, 20_000);
+  assert.ok(now >= had + n, `${c.name}: give:${id} x${n} did not land in the pack (${had} -> ${now}): is ${id} a record of the loaded content?`);
+  return now;
+}
+
+// ---------------------------------------------------------------- the server
+export const NL = String.fromCharCode(10);
+/** Parsed server log entries named `event` (the structured log, one JSON object a line). */
+export function srv(ctx, event, n = 400_000) {
+  const out = [];
+  for (const line of String(ctx.serverLogTail(n)).split(NL)) {
+    const at = line.indexOf('{');
+    if (at < 0 || !line.includes(`"event":"${event}"`)) continue;
+    try { out.push(JSON.parse(line.slice(at))); } catch { /* a torn line */ }
+  }
+  return out;
+}
+/** Every server log entry whose event name matches `re` (e.g. /refus|anomal/). */
+export function srvMatching(ctx, re, n = 400_000) {
+  const out = [];
+  for (const line of String(ctx.serverLogTail(n)).split(NL)) {
+    const at = line.indexOf('{');
+    if (at < 0) continue;
+    const m = /"event":"([^"]+)"/.exec(line);
+    if (!m || !re.test(m[1])) continue;
+    try { out.push(JSON.parse(line.slice(at))); } catch { /* a torn line */ }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- sessions
+/** A full logout and a fresh login on the same account (s203's relog: the tab is closed, a new
+ *  browser boots; nothing of the old engine survives, so what it shows came from the server). */
+export async function relogFresh(ctx, c, label, boot) {
+  c.close();
+  await ctx.sleep(3_000);
+  return joinFresh(ctx, label, boot);
+}
+/** The second half of relogFresh, for a tab that is already gone. */
+export async function joinFresh(ctx, label, boot) {
+  const c2 = await ctx.launchClient(label, '', boot);
+  await c2.waitFor('window.omw.state.restored === "1"', 120_000, `${label}: the rejoin restore was applied (restored mirror)`);
+  await c2.waitFor('window.omw.state.journalSynced === "true"', LONG, `${label}: JournalSync was consumed after the relog`);
+  await c2.waitFor('(window.omw.state.globalVars||"") !== ""', LONG, `${label}: the globals mirror is live after the relog`);
+  await ctx.sleep(4_000); // GlobalVarSync, the faction record and the inventory grant land after JournalSync (s203)
+  return c2;
+}
+/** The client noticed a server restart, redialled and is Joined again without the fatal modal (s178). */
+export async function rejoinedAfter(ctx, c, before, how) {
+  await c.waitFor(`Number(window.omw.state.reconnectTotal || 0) > ${Number(before)}`, LONG, `${c.name}: noticed the ${how} and redialled (reconnectTotal)`);
+  await c.waitFor('window.omw.state.state === "Joined"', 180_000, `${c.name}: rejoined by itself after the ${how}`);
+  assert.equal(await c.eval(`!!document.getElementById('mp-error-modal')`), false, `${c.name}: the fatal modal was shown after the ${how}`);
+}
+
+// ---------------------------------------------------------------- party
+/** The party mirror: { id, leader, youLead, members: [{acct, name, online, playerId}], phase }. */
+export const partyOf = async (c) => mirror(c, 'party');
+export const partySizeExpr = (n) => `(JSON.parse(window.omw.state.party||'{}').members||[]).length === ${Number(n)}`;
+
+// ---------------------------------------------------------------- trade (OT3-177, core/trade.ts)
+const tradeOf = async (c) => mirror(c, 'trade');
+const tradeExpr = (body) => `(function(){var t=JSON.parse(window.omw.state.trade||'{}');return ${body};})()`;
+/**
+ * One player-to-player trade through the wire the trade card uses: TradeRequest (by name),
+ * TradeAccept, TradeOffer {payload: JSON [{id,n}]}, TradeConfirm twice each (lock, then accept).
+ * `aGives` / `bGives`: [{id, n}]. Throws with the server's reason when it ends not ok.
+ * An offer of an item the server's record does not hold yet is refused `not_held:<id>` (the
+ * inventory declaration lags the pack by up to 2 s): the offer is re-sent for `offerMs`.
+ */
+export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs = STEP } = {}) {
+  // The ask: a refusal comes back to the asker as TradeEnd {ok:false, why} ('busy' while the
+  // other side is in a window or inside its arrival grace, 'cooldown' within 10 s of the last ask).
+  let asked = false, lastWhy = '';
+  for (let i = 0; i < 4 && !asked; i++) {
+    const seqA = Number((await tradeOf(a)).seq || 0), seqB = Number((await tradeOf(b)).seq || 0);
+    await a.cmd(`social:TradeRequest:${bName}`);
+    for (const until = Date.now() + 15_000; Date.now() < until && !asked;) {
+      if (await b.eval(tradeExpr(`t.phase==='ask' && Number(t.seq||0) > ${seqB}`))) { asked = true; break; }
+      const ta = await tradeOf(a);
+      if (ta.phase === 'end' && Number(ta.seq || 0) > seqA) { lastWhy = String(ta.why); break; }
+      await ctx.sleep(500);
+    }
+    if (!asked) { ctx.log(`  trade ask ${i + 1} from ${aName} to ${bName} not delivered (${lastWhy || 'no answer'}); asking again after the 10 s cooldown`); await ctx.sleep(11_000); }
+  }
+  assert.ok(asked, `${b.name}: the trade request from ${aName} never arrived (trade mirror phase 'ask'); the server's last refusal to the asker: "${lastWhy || 'none'}"`);
+  const from = String((await tradeOf(b)).from || aName);
+  await b.cmd(`social:TradeAccept:${from}`);
+  for (const c of [a, b]) await c.waitFor(tradeExpr(`t.phase==='open'`), STEP, `${c.name}: the trade never opened (TradeState)`);
+  for (const [c, gives, other] of [[a, aGives, b], [b, bGives, a]]) {
+    const want = JSON.stringify(gives);
+    const sees = tradeExpr(`t.phase==='open' && JSON.stringify((t.theirs||[]).map(function(i){return {id:String(i.id).toLowerCase(),n:i.n};})) === ${JSON.stringify(JSON.stringify(gives.map((i) => ({ id: i.id.toLowerCase(), n: i.n }))))}`);
+    let ok = false;
+    for (const until = Date.now() + offerMs; Date.now() < until && !ok;) {
+      await c.cmd(`social:TradeOffer:${want}`);
+      ok = await other.waitFor(sees, 5_000, 'offer').then(() => true, () => false);
+      const t = await tradeOf(c);
+      // not_held: the op failed, the trade itself is still open on the server (trade.ts fail()).
+      if (!ok && t.phase === 'end' && !String(t.why || '').startsWith('not_held')) throw new Error(`${c.name}: the trade ended while offering ${want}: ${JSON.stringify(t)}`);
+      if (!ok) await ctx.sleep(1_500);
+    }
+    assert.ok(ok, `${other.name} never saw ${c.name}'s offer ${want} on the table (trade mirror: ${JSON.stringify(await tradeOf(other))}; ${c.name}: ${JSON.stringify(await tradeOf(c))})`);
+  }
+  // Lock both, then accept both: a second confirm before the other side locked is ignored.
+  for (const c of [a, b]) await c.cmd('social:TradeConfirm:');
+  for (const c of [a, b]) await c.waitFor(tradeExpr(`t.phase==='end' || (Number(t.myStage)>=1 && Number(t.theirStage)>=1)`), STEP, `${c.name}: both sides never showed as locked (myStage/theirStage)`);
+  for (const c of [a, b]) await c.cmd('social:TradeConfirm:');
+  for (const c of [a, b]) {
+    await c.waitFor(tradeExpr(`t.phase==='end'`), STEP, `${c.name}: the trade never completed (TradeEnd)`);
+    const t = await tradeOf(c);
+    assert.equal(t.ok, true, `${c.name}: the trade ended without the swap: ${JSON.stringify(t)}`);
+  }
+}
+
+// ---------------------------------------------------------------- places (Morrowind.esm, read from the ESM)
+// Addamasartus, the slavers' cave beside Seyda Neen: its door stands in exterior cell -1,-9 at
+// (-6651,-66866,391); the cave's own exit door leads to OUTSIDE (the DODT of ref 287946).
+// Inside: three hostile slavers (Fight 90, levels 1-2: tanisie verethi near the entrance,
+// mulvisie othril and melar baram deeper in) and three slaves (Fight 10).
+export const CAVE = {
+  cell: 'Addamasartus', outsideCell: '-1,-9', outside: { x: -6735, y: -67063, z: 377 },
+  slavers: ['tanisie verethi', 'mulvisie othril', 'melar baram'],
+};
+/** From anywhere outdoors: snap to the cave mouth (snapto: crosses exterior cells, s198) and walk
+ *  through the nearest load door (door:enter, s117). */
+export async function enterCave(ctx, c) {
+  await c.cmd(`snapto:${CAVE.outside.x},${CAVE.outside.y},${CAVE.outside.z}`);
+  await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CAVE.outsideCell)}`, LONG, `${c.name}: never arrived at the cave mouth in ${CAVE.outsideCell} (snapto:)`);
+  await ctx.sleep(1_500); // the cell's doors are in the scene before door:enter looks for the nearest
+  for (let i = 0; i < 3; i++) {
+    await c.eval('window.omw.state.doorEnter = ""; 1');
+    await c.cmd('door:enter');
+    const inside = await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CAVE.cell.toLowerCase())}`, 40_000, 'inside').then(() => true, () => false);
+    if (inside) return;
+    ctx.log(`  ${c.name}: door:enter try ${i + 1} did not reach ${CAVE.cell} (doorEnter="${await c.eval('String(window.omw.state.doorEnter||"")')}", cell="${await cellOf(c)}")`);
+  }
+  throw new Error(`${c.name}: could not walk into ${CAVE.cell} through its door (door:enter x3); cell is "${await cellOf(c)}"`);
+}
+
+/** More health for a fight that must last: `steps` legal base steps of +60 (playerstate
+ *  MAX_BASE_STEP per 10 s; s147's ladder), then the bar filled to it. Returns the new base. */
+export async function toughen(ctx, c, steps = 2) {
+  const bars = await barsOf(c);
+  let base = bars && bars.b > 0 ? bars.b : 40;
+  for (let i = 0; i < steps; i++) {
+    base += 60;
+    await c.cmd(`sethpbase:${base}`);
+    await ctx.sleep(11_000);
+  }
+  await c.cmd(`sethp:${base}`);
+  return base;
+}
