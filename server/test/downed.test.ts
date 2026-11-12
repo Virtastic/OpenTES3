@@ -786,6 +786,25 @@ test('a respawn owed is never skipped: no death report within the deadline -> re
   assert.equal(r.respawns.length, 1);
 });
 
+test('OT3-322 M2: a second disconnect inside the backstop window does not cancel the owed respawn', () => {
+  const r = rig();
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  r.advance(60_000); // bled out while away: respawn owed
+  const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+  assert.equal(r.d.respawnOwed(a2), true);
+  r.advance(5_000);
+  r.players.delete(11); r.d.onDisconnect(11); // leaves before the 15 s backstop
+  r.advance(60_000);
+  assert.equal(r.respawns.length, 0);
+  const a3 = back(a, 12); r.add(a3); r.d.onJoin(a3);
+  assert.equal(r.d.respawnOwed(a3), true, 'still owed on the third session');
+  r.advance(15_000);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]), [[12, 'away']]);
+  assert.equal(r.d.respawnOwed(a3), false, 'paid');
+});
+
 test('back with a living body (doc hp > 0): not downed, not untouchable; the parked clock still respawns them, or a real death takes the same down up', () => {
   const r = rig({}, { alive: new Set(['c1']) });
   const a = mk(1); r.add(a, mk(2, '0,0', 50));
@@ -866,4 +885,26 @@ test('abuse: dropping while downed never heals, never skips the penalty, never a
   r.advance(11_000);
   assert.equal(r.d.onDeath(a2), 'down');
   assert.equal(r.sent.filter((e) => e.to === 11 && e.name === 'PlayerDowned').at(-1)!.body.downs, 2, 'the resumed down counted once, not twice');
+});
+
+test('OT3-322 M2: a client heal off a stored 0 is refused while a respawn is owed (both bar paths)', async () => {
+  const { handleStateEvent } = await import('../src/core/playerstate');
+  const { jsToL } = await import('../src/proto/lser');
+  let doc: { stats?: { dynamic?: { hp: { c: number; b: number }; mp: { c: number; b: number }; ft: { c: number; b: number } } } } = {
+    stats: { dynamic: { hp: { c: 0, b: 100 }, mp: { c: 10, b: 50 }, ft: { c: 10, b: 100 } } } };
+  let owed = true;
+  const sent: string[] = [];
+  const player = { id: 7, charId: 'c7', name: 'Z', accountKey: 'z', cellKey: '0,0', peer: { sendEvent: (n: string) => sent.push(n) } } as never;
+  const ctx = {
+    store: { getCached: () => doc, update: (_c: string, fn: (d: typeof doc) => void) => fn(doc) },
+    roster: { inWorld: () => [] }, peerFor: () => undefined, isPeer: () => false, worldPeer: () => undefined,
+    onPlayerDeath: () => {}, respawnOwed: () => owed,
+  } as never;
+  const claim = { hp: { c: 80, b: 100 }, mp: { c: 10, b: 50 }, ft: { c: 10, b: 100 } };
+  handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL(claim));
+  assert.equal(doc.stats!.dynamic!.hp.c, 0, 'client-authoritative path: no stand-up off 0 while owed');
+  owed = false;
+  handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL(claim));
+  assert.equal(doc.stats!.dynamic!.hp.c, 80, 'after the respawn (nothing owed) the bars flow');
+  void sent;
 });

@@ -94,6 +94,8 @@ export interface StateCtx {
   isKnownSpell?(id: string): boolean;
   // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
   spellType?(id: string): number | undefined;
+  // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
+  respawnOwed?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
   // undefined = unchecked.
   chargenCeiling?(appearance: PlayerAppearanceDoc): { attributes: Record<string, number>; skills: Record<string, number> } | undefined;
@@ -308,7 +310,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // ...a corpse the DOC agrees is dead: avatarDead alone can be stale (a death report while
       // not driving sets it, and the living reports after it are gated), and it then refused
       // every heal of a living player (#175 s112).
-      if (k === 'hp' && player.avatarDead === true && have.c <= 0) return undefined;
+      // OT3-322 (M2): ...nor one the downed rules still owe a respawn: avatarDead is per-session
+      // (undefined after a rejoin), so a player who bled out offline came back and healed off 0.
+      if (k === 'hp' && have.c <= 0 && (player.avatarDead === true || ctx.respawnOwed?.(player) === true)) return undefined;
       if (restRefused) {
         // Only the RAISE is the refused rest's healing; a base step in the window is a
         // level-up, and dropping it lost the health gain for the session (backlog 256).
@@ -400,6 +404,12 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   // not per tick.
   // Client-authoritative (nobody simulating this player): the full triple is the contract.
   if (!hp || !mp || !ft) return false;
+  // OT3-322 (M2): a respawn owed is collected before this body may report itself alive.
+  const stored = ctx.store.getCached(player.charId)?.stats?.dynamic?.hp;
+  if (hp.c > 0 && stored !== undefined && stored.c <= 0 && ctx.respawnOwed?.(player) === true) {
+    log('info', 'state.heal_refused_respawn_owed', { player: player.name });
+    return true;
+  }
   const died = hp.c <= 0;
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, dynamic: { hp, mp, ft } };

@@ -155,7 +155,10 @@ export class Downed {
    *  consequence (player.death log, killedBy, dialogue locks, every plugin's onPlayerDeath:
    *  duel result, operator death counters). OT3-294: s204/s205 logged player.death every 5 s. */
   isRepeatDeath(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
-  bleedLeft(id: number): number | undefined {
+  /** OT3-322 (M2): this character bled out while away (or came back with a dead body) and the
+   *  respawn has not run yet: no heal may stand the body back up before it does. */
+  respawnOwed(p: Player): boolean { return this.owed.has(p.charId) || this.arrivedDead.has(p.id); }
+    bleedLeft(id: number): number | undefined {
     const s = this.downed.get(id);
     return s ? this.left(s) : undefined;
   }
@@ -177,7 +180,7 @@ export class Downed {
     const arrived = this.arrivedDead.get(p.id);
     if (arrived) {
       this.dropArrived(p.id);
-      if (now <= arrived.until) return this.straight(p, arrived.owed ? 'bled_out_away' : 'arrived_dead');
+      if (now <= arrived.until) { this.owed.delete(p.charId); return this.straight(p, arrived.owed ? 'bled_out_away' : 'arrived_dead'); }
     }
     // Came back alive and died for real while the old down still bleeds: the same down goes on.
     if (this.away.has(p.charId)) { this.takeUp(p, this.away.get(p.charId)!); return 'down'; }
@@ -475,7 +478,9 @@ export class Downed {
     }
     const owed = this.owed.get(p.charId) !== undefined;
     if (!dead && !owed) return;
-    this.owed.delete(p.charId);
+    // OT3-322 (M2): the debt stays in `owed` until the respawn actually runs (the death report's
+    // straight respawn or the backstop below). Deleted here, a second disconnect inside the
+    // backstop window (dropArrived clears the timer) skipped the respawn for good.
     const now = this.d.now();
     const mark: { until: number; owed: boolean; timer?: Timer } = { until: now + ARRIVED_DEAD_MS, owed };
     // A respawn owed is owed: the death report normally collects it; this is the backstop.
@@ -486,6 +491,7 @@ export class Downed {
         const q = this.d.byId(p.id);
         if (!q) { this.owed.set(p.charId, now); return; }
         log('info', 'downed.straight_respawn', { id: q.id, name: q.name, why: 'bled_out_away' });
+        this.owed.delete(q.charId);
         this.ended.set(q.id, this.d.now());
         this.d.respawn(q, 'away');
       }, ARRIVED_DEAD_MS);
