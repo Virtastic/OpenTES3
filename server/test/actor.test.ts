@@ -687,9 +687,9 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
 });
 
 // OT3-164: a licensed character's kill of a story actor must not end everyone else's story. The
-// body is one actor in the shared world, so its death is recorded as respawning: past 72 h it
-// stands again, where a plain content NPC stays dead.
-test('a story actor killed by a licensed player stands again after fCorpseRespawnDelay', async (t) => {
+// body is one actor in the shared world, so its death is recorded as respawning: past 2 h
+// (STORY_RESPAWN_HOURS) it stands again, where a plain content NPC stays dead.
+test('a story actor killed by a licensed player stands again after the story respawn delay', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, time: { scale: 0 } },
@@ -714,8 +714,8 @@ test('a story actor killed by a licensed player stands again after fCorpseRespaw
     b.sendCellChange('0,0', 0, 0, 0);
     return ((await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { deaths: string[] }).deaths.sort();
   };
-  assert.deepEqual(await deathsAfter(10), ['c:42:0', 'c:44:0'], 'ten hours on, both dead');
-  assert.deepEqual(await deathsAfter(70), ['c:42:0'], 'past 72 h the story actor stands again; the plain NPC stays dead');
+  assert.deepEqual(await deathsAfter(1), ['c:42:0', 'c:44:0'], 'one hour on, both dead');
+  assert.deepEqual(await deathsAfter(1.5), ['c:42:0'], 'past 2 h the story actor stands again; the plain NPC stays dead');
   peer.close();
   await peer.closed;
 });

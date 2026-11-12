@@ -110,6 +110,11 @@ const GOLD_RESTOCK_HOURS = 24;
 // each boot is a fresh game, so a forgotten Fargoth would stand back up for good. No GMST
 // table is read server-side; the value is the unmodded default, like GOLD_RESTOCK_HOURS.
 const CORPSE_RESPAWN_HOURS = 72;
+// OT3-164: a story actor one licensed character killed stands again much sooner than a levelled
+// spawn. Until the kill forks into the killer's own phase (OT3-269) the body is shared, and the
+// next character whose quest needs that actor is waiting on this timer: 2 game hours is about
+// four minutes of real time at the default timescale, long enough for the killer to loot.
+const STORY_RESPAWN_HOURS = 2;
 
 // Morrowind's calendar collapsed to one number so two readings can be compared; only
 // DIFFERENCES matter, so the epoch is arbitrary.
@@ -361,7 +366,7 @@ export class WorldState {
   // OT3-164: protected story actors (content-table storyActors). One licensed character's kill
   // must not end everyone else's story, and an NPC body is one actor in the shared world -- it
   // cannot be dead for one character and alive for another. So a story actor's death is
-  // recorded as RESPAWNING: it stands again after CORPSE_RESPAWN_HOURS like a levelled spawn.
+  // recorded as RESPAWNING: it stands again after STORY_RESPAWN_HOURS.
   // The kill tally (GetDeadCount) is per character already (charKills), so only the killer
   // and witnesses' quests see the death.
   storyActors: ReadonlySet<string> = new Set();
@@ -1231,8 +1236,9 @@ export class WorldState {
     const deaths = this.deathsOf(doc, nowH);
     if ((deaths[ref.key]?.deathNo ?? -Infinity) >= deathNo) return; // duplicate death event
     const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
-    const respawns = body.get('respawns') === true || (deadRecord !== undefined && this.storyActors.has(deadRecord)); // OT3-164
-    deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}) };
+    const story = deadRecord !== undefined && this.storyActors.has(deadRecord); // OT3-164
+    const respawns = body.get('respawns') === true || story;
+    deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(story ? { story: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
@@ -2209,7 +2215,7 @@ export class WorldState {
     const deaths = this.deathsOf(doc, nowH);
     for (const [key, d] of Object.entries(deaths)) {
       if (!key.startsWith('n:') && d.respawns !== true) continue; // content NPCs stay dead (OT3-10)
-      if (nowH - d.atH < CORPSE_RESPAWN_HOURS) continue;
+      if (nowH - d.atH < (d.story === true ? STORY_RESPAWN_HOURS : CORPSE_RESPAWN_HOURS)) continue;
       delete deaths[key];
       delete doc.placed[key];
       this.cells.markDirty(cellKey);
