@@ -1563,7 +1563,13 @@ function objects.onScriptNote(n)
         local on = n.on == true
         -- enableWatch is the echo mute: a network apply (MP_ObjectEnabled) writes the value
         -- before touching the object, so its own World::enable note reads as already known.
-        if enableWatch[obj.id] == on then return end
+        -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
+        -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
+        local muted = enableWatch[obj.id] == on
+        print(string.format('[mp] script enable note: %s id=%s on=%s script=%s cell=%s -> %s',
+            tostring(obj.recordId), tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
+            muted and 'muted (network apply echo)' or 'ObjectEnabled'))
+        if muted then return end
         enableWatch[obj.id] = on
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
         sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })

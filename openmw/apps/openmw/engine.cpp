@@ -19,6 +19,7 @@
 #include <chrono>
 #include <future>
 #include <system_error>
+#include <unordered_set>
 
 #include <osgDB/ReaderWriter>
 #include <osgDB/Registry>
@@ -244,6 +245,17 @@ void OMW::Engine::executeLocalScripts()
         // frame -- the same range that already freezes the actors there. False everywhere else.
         if (MWMechanics::skipSimScripts(script.second))
             continue;
+        // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
+        // every gate above and is handed to the interpreter, say so (once per ref and script,
+        // at most 512 lines). Settles "do quest scripts on puppeted NPCs run on a browser".
+        if (MWMP::isClient() && script.second.isInCell()
+            && MWMP::isPuppet(script.second.getCellRef().getRefNum()))
+        {
+            static std::unordered_set<std::string> seenPuppetScripts;
+            std::string key = script.second.getCellRef().getRefNum().toString() + " " + script.first.getRefIdString();
+            if (seenPuppetScripts.size() < 512 && seenPuppetScripts.insert(key).second)
+                Log(Debug::Info) << "[mp] puppet local script runs here: " << key;
+        }
         MWScript::InterpreterContext interpreterContext(&script.second.getRefData().getLocals(), script.second);
         // OT3-283: a local script run starts with no causer; an avatar's blow (OnPCHitMe set
         // since the last run) makes its player the causer for this one run.

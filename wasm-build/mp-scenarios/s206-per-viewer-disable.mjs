@@ -4,6 +4,11 @@
 // per-viewer cell state). Vodunius Nuccius stands in Seyda Neen; his local script (voduniusscript,
 // client-class) disables him once the player's journal reaches ms_nuccius 100 -- the ref is
 // "phase-relevant" (phase-refs.json lists c:128962:0 with op disable at ms_nuccius:100).
+// THE SCRIPT ONLY LOOKS ON A CELL CHANGE: it returns at once unless MWScript CellChanged reads 1,
+// which is true for the one frame after the player's cell changes (scene.cpp mCellChanged). In
+// the game he is gone the next time the player comes back to town, not while they watch. So A
+// steps into the next cell north and back (each crossing is a CellChanged frame; Seyda Neen stays
+// in A's active grid throughout) before the scenario waits for the script.
 //
 //   1. A and B both see him.
 //   2. A's journal reaches ms_nuccius 100; A's own engine disables him (the script, or, if the
@@ -46,6 +51,15 @@ export default async function run(ctx) {
   // --- 2. A's quest removes him.
   await a.cmd(`quest:${VODUNIUS.quest}:${VODUNIUS.stage}`);
   await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(VODUNIUS.quest)}&&v===${VODUNIUS.stage})`, STEP, 'A at ms_nuccius 100');
+  // The faithful trigger (header): a cell change after the stage. North of town is land.
+  const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  if (pa) {
+    await a.cmd(`snapto:${Math.round(pa.x)},${-65536 + 2048},${Math.round(pa.z + 8)}`);
+    try { await a.waitFor('String(window.omw.state.cell||"") === "-2,-8"', 30_000, 'A stepped into -2,-8'); } catch (e) { ctx.log(`cell-change trigger: ${e.message}`); }
+    await ctx.sleep(2_000);
+    await a.cmd(`snapto:${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
+    try { await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SEYDA)}`, 30_000, 'A is back in Seyda Neen'); } catch (e) { ctx.log(`cell-change trigger: ${e.message}`); }
+  } else ctx.log('cell-change trigger skipped: no pose for A');
   let byScript = true;
   try { await a.waitFor(goneExpr(V), 15_000, 'voduniusscript disabled him on A'); }
   catch {
@@ -63,6 +77,8 @@ export default async function run(ctx) {
   // Stricter than "absent": A's copy is DISABLED (actorProbeOff), not out of range or unloaded.
   await a.waitFor(disabledExpr(V), STEP, `${V} is disabled (not just absent) on A's screen`);
   ctx.log(`A no longer sees ${V} (${byScript ? 'his own script' : 'the hook'})`);
+  // Soft evidence (never pass/fail): which path made him disappear.
+  ctx.log(`DISABLE PATH: ${byScript ? 'real script' : 'hook'} (s206 disablePath real=${byScript ? 1 : 0} hook=${byScript ? 0 : 1})`);
 
   // --- 4. it is A's fact, not the world's.
   let fa = null;
@@ -92,5 +108,6 @@ export default async function run(ctx) {
   await ctx.sleep(5_000);
   assert.equal(await a.eval(disabledExpr(V)), true, `${V} is not disabled on A's screen after a relog: A's fact was not applied to A's cell state`);
   assert.equal(await b.eval(standingExpr(V)), true, `${V} is gone on B's screen after A's relog`);
+  ctx.log(`summary: disablePath=${byScript ? 'real-script' : 'hook'} realScriptCount=${byScript ? 1 : 0}`);
   ctx.log('PASS: a quest disable is the causer\'s fact: gone for A (across a relog), standing and talking for B');
 }
