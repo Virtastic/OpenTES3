@@ -89,6 +89,7 @@ local enableWatch = {}
 -- lockWatch only watches for 4 s after an activation, and a Lock with nobody touching the
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
 local scriptLockWatch = {}
+local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
 -- Same poll, on the PEER only, for doors its NPCs open: a guard walking through a door
 -- relays nothing (only the activating player does), so the puppet hit a shut door and
 -- snapped through (#289). obj.id -> open (boolean); doubles as the echo mute.
@@ -603,6 +604,16 @@ function objects.onActivate(object, actor)
         -- suppresses the native take). Nothing to announce here: the server relays the
         -- ObjectDelete itself when it grants the take.
         return
+    end
+
+    -- OT3-272: a key unlocks inside the activation itself, before this handler, so the watch
+    -- below starts from "unlocked" and reports nothing for seconds. The server judges the swing
+    -- and the ContainerOpen that follow by the lock it knows, so tell it first. A scripted
+    -- unlock (lockCauser) is the poll's to report, with its causer.
+    if types.Lockable.objectIsInstance(object) and scriptLockWatch[object.id]
+        and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
+        scriptLockWatch[object.id] = false
+        sendAddressed('ObjectLock', object, { lockLevel = nil })
     end
 
     if types.Door.objectIsInstance(object) and not types.Door.isTeleport(object) then
@@ -1522,7 +1533,6 @@ local function causerArg(by)
     if by == nil or by <= 0 then return nil end
     return math.floor(by)
 end
-local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
 
 -- WHAT A SCRIPT DID THAT THE OWN-CELL POLL CANNOT SEE (mp.takeScriptNotes, backlog 213/214/218).
 -- The engine records every Enable/Disable at its one choke point (World::enable), so a Startup
