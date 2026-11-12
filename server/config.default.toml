@@ -52,6 +52,11 @@ enforce = "names"
 # world's content hashes are the swap's, and a client reporting a different hash for that file
 # is refused with a message naming it (any `enforce` but "off").
 allowStockSwap = false
+# OT3-278 (tables): the code page of the game data, as the engine's encoding= setting: "win1252"
+# (English, French, German, ...), "win1250" (Polish, Czech, ...), "win1251" (Russian). The sim
+# peer's cfg and the table build use it; the tables' stamp records it, and a mismatch is logged.
+# The browser engine must be configured the same way for a non-Western edition.
+# encoding = "win1252"
 
 [engine]
 # engineHash check: "warn" logs mismatches, "refuse" disconnects with BAD_ENGINE, "off" skips.

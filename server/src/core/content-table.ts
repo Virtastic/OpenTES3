@@ -644,6 +644,8 @@ export class ContentTable {
   stampProblems: StampProblem[] = [];
   /** Lowercased name -> size of the server's own copy of each content file (server.ts). */
   worldSizes: (() => ReadonlyMap<string, number>) | undefined = undefined;
+  /** [content] encoding (server.ts); undefined = not compared. */
+  worldEncoding: string | undefined = undefined;
   private stampLogged = '';
   private setStampProblems(problems: StampProblem[], when: string): void {
     this.stampProblems = problems;
@@ -661,7 +663,7 @@ export class ContentTable {
   /** OT3-278 (tables): judge the set against the world's content list (names in contentFile order). */
   verifyStamp(world: readonly string[], when: string): StampProblem[] {
     if (!this.stamp) return [];
-    this.setStampProblems(checkStamp(this.stamp, world, { sizes: this.worldSizes?.() }), when);
+    this.setStampProblems(checkStamp(this.stamp, world, { sizes: this.worldSizes?.(), ...(this.worldEncoding ? { encoding: this.worldEncoding } : {}) }), when);
     return this.stampProblems;
   }
 

@@ -154,3 +154,16 @@ test('regenerateTables: builds into a new dir and swaps tables/current; a failed
   assert.equal(bad.ok, false);
   assert.deepEqual(readStamp(join(shared, 'tables', 'current')).stamp?.content.map((c) => c.name), ['Morrowind.esm', 'Mod.esp']);
 });
+
+test('esm-reader decodes with the engine\'s code page (win1252 default, win1250/win1251 selectable)', async () => {
+  const r = await import('../tools/esm-reader.mjs' as string) as { zstr(b: Buffer): string; setEncoding(e: string): void; currentEncoding(): string };
+  const b = Buffer.from([0xc0, 0xe9, 0x92, 0]);
+  try {
+    assert.equal(r.zstr(b), 'Àé’');
+    r.setEncoding('win1251');
+    assert.equal(r.zstr(b), 'Ай’');
+    r.setEncoding('win1250');
+    assert.equal(r.zstr(b), 'Ŕé’');
+    assert.throws(() => r.setEncoding('latin1'));
+  } finally { r.setEncoding('win1252'); }
+});

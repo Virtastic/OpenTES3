@@ -1528,7 +1528,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-278 (tables): the mods page's stamp warning and "Regenerate tables".
     tables: {
       status: () => tablesStatus(),
-      regenerate: () => regenerateTables({ sharedDir, dataDir: gameDataDir(sharedDir), list: tablesListNow(), buildId: `server-${VERSION}` }),
+      regenerate: () => regenerateTables({ sharedDir, dataDir: gameDataDir(sharedDir), list: tablesListNow(), buildId: `server-${VERSION}`, encoding: config.content.encoding }),
     },
     overview: async () => ({
       world: { id: worldId, mode: 'public' },
@@ -1773,6 +1773,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refusingPlayers: config.phases.requireMatchingTables && contentTable.stampProblems.length > 0,
   });
   contentTable.worldSizes = () => sizesOf(tablesList());
+  contentTable.worldEncoding = config.content.encoding;
   if (gameData.ok) contentTable.verifyStamp(tablesList().map((e) => e.name), 'boot');
 
   // THE SIM PEER IS NOT OPTIONAL. There is exactly one mode: the server runs its own headless
@@ -1886,7 +1887,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     writeFileSync(join(cfgDir, 'openmw.cfg'),
       buildPeerCfg(gameData, resources,
         resolveMods(presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
-          { allowStockSwap: config.content.allowStockSwap })));
+          { allowStockSwap: config.content.allowStockSwap }))
+        // OT3-278 (tables): a non-default code page is the engine's encoding= too (win1252 is its default).
+        + (config.content.encoding !== 'win1252' ? `encoding=${config.content.encoding}\n` : ''));
     // Pace the peer. Headless means nothing else will.
     writeFileSync(join(cfgDir, 'settings.cfg'), buildPeerSettings({ meshCleanup: config.engine.meshCleanup }));
     config.simPeer.configDir = cfgDir;
