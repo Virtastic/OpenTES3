@@ -243,6 +243,21 @@ function moveDocTo(doc: PlayerDoc, to: readonly string[], assumed: readonly stri
   return { touched: true, ...remapPlayerDocKeys(doc, contentIndexMap(from, to)) };
 }
 
+/** OT3-265: fact keys (`c:<refnum>:<file>`) whose file index names no content plugin of
+ *  `names` -- index 0 is builtin.omwscripts, which holds no refs. Such a key can only have been
+ *  written in the phase scanner's numbering (Morrowind.esm = 0) by the paths fixed in a1d0e331,
+ *  and never applies. tools/repair-fact-keys.ts rewrites them. */
+export function provablyMiskeyedFacts(doc: Pick<PlayerDoc, 'facts'>, names: readonly string[]): number {
+  let n = 0;
+  for (const refs of Object.values(doc.facts ?? {})) {
+    for (const k of Object.keys(refs)) {
+      const m = /^c:-?\d+:(-?\d+)$/.exec(k);
+      if (m && !/\.(esm|esp|omwaddon)$/i.test(names[Number(m[1])] ?? '')) n++;
+    }
+  }
+  return n;
+}
+
 export const MAX_CLAIMS = 256;
 
 type LivePosition = { cellKey: string; x: number; y: number; z: number };
@@ -433,6 +448,33 @@ export class PlayerStore {
     }
     this.content = [...names];
     return { chars: [...chars], changed, dropped };
+  }
+
+  /** OT3-265: says LOUDLY at boot when characters hold facts provably written in the scanner's
+   *  key space (provablyMiskeyedFacts). They survive only until the content list next changes:
+   *  a remap then moves the scanner's Tribunal/mod keys by the wrong file name, past repair. */
+  warnMiskeyedFacts(names: readonly string[]): { chars: number; facts: number } {
+    let chars = 0, facts = 0;
+    try {
+      const rows = this.db.prepare("SELECT key, json_extract(doc, '$.facts') AS f FROM players WHERE json_extract(doc, '$.facts') IS NOT NULL").all() as { key: string; f: string }[];
+      for (const row of rows) {
+        const cached = this.cache.get(row.key);
+        const n = provablyMiskeyedFacts(cached ?? { facts: JSON.parse(row.f) as PlayerDoc['facts'] }, names);
+        if (n) { chars++; facts += n; }
+      }
+    } catch (err) {
+      log('warn', 'players.miskeyed_facts_check_failed', { error: String(err) });
+      return { chars, facts };
+    }
+    if (facts) {
+      log('warn', 'players.facts_in_scanner_keyspace', {
+        chars, facts,
+        note: 'facts keyed c:<ref>:0 (builtin.omwscripts) were written in the phase scanner key space and never apply. '
+          + 'Stop the server and run tools/repair-fact-keys.ts (dry run, then --apply --backup-dir) BEFORE any '
+          + 'content-list / load-order change and before tools/migrate-quest-facts.ts (server/README.md, OT3-265 runbook).',
+      });
+    }
+    return { chars, facts };
   }
 
   setLivePositionProvider(fn: (key: string) => LivePosition | undefined): void {

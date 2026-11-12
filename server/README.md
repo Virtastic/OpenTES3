@@ -611,6 +611,10 @@ each such change onto the characters whose journal says they did it and restores
 It is offline only, and needs the phase tables of the content the world runs (`phase-tables/`
 from the image, or `tools/build-phase-tables.sh <Data Files> <dir>`). Run from `server/`:
 
+**First run `repair-fact-keys` (the next runbook) if this world ever ran a build before
+a1d0e331**: the migration writes new facts beside the old ones, and a scanner-keyed fact left in
+place can then shadow or conflict with them.
+
 1. **Stop the server** (and the gateway / every world sharing the data dir). The tool opens both
    databases with an exclusive lock and refuses (exit 3) while any process has them open.
 2. **Dry run** (the default; writes nothing):
@@ -655,6 +659,18 @@ facts under phase-refs.json's keys, which number files as the scanner does (Morr
 instead of the world's content list (builtin.omwscripts = 0, Morrowind.esm = 1). Those facts
 name the wrong ref and never apply. `tools/repair-fact-keys.ts` finds and rewrites them.
 Run it on a COPY of the data first, with the server stopped (players.db is opened exclusively).
+
+**ORDER MATTERS: run it before any content-list change and before `migrate-quest-facts`.** At the
+first boot of a build with OT3-265, every unstamped character doc is stamped with the world's
+CURRENT content list without changing its keys, so a legacy scanner-space key survives as it was
+and this tool can still map it. That holds only until the content list (plugins added, removed or
+reordered) next changes: the server then remaps every stamped doc by file name, and a scanner key
+such as `c:R:1` (the scanner's Tribunal.esm) is moved as if it were Morrowind.esm -- after that it
+can no longer be told apart or repaired. So, on any world that ran before a1d0e331:
+1. stop the server; 2. dry run; 3. `--apply --backup-dir`; 4. only then change the load order or
+run `migrate-quest-facts`. The server logs `players.facts_in_scanner_keyspace` (warn) at boot while
+any character still holds a fact keyed under index 0 (builtin.omwscripts, provably scanner space);
+an `ambiguous` key (below) is not counted, since it cannot be proven wrong.
 
 1. **Dry run** (the default, writes nothing):
    `node --import tsx tools/repair-fact-keys.ts --data /data [--shared <dir>] --tables phase-tables > report.txt`

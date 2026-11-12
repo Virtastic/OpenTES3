@@ -125,3 +125,28 @@ test('WorldState.adoptContentList remaps characters before the cell docs, from t
   assert.deepEqual(cells.contentList(), ['builtin.omwscripts', 'Morrowind.esm']);
   await cells.close();
 });
+
+// OT3-265: facts keyed under builtin.omwscripts (index 0) can only be the phase scanner's
+// numbering; the server says so loudly at boot, naming the repair tool.
+test('boot warns about facts provably in the scanner key space, and only those', async () => {
+  const { provablyMiskeyedFacts } = await import('../src/persist/playerstore');
+  assert.equal(provablyMiskeyedFacts({ facts: { a: { [K(1, 0)]: { t: 'dead' }, [K(2, 1)]: { t: 'dead' }, [K(3, 9)]: { t: 'dead' } } } }, OLD), 2,
+    'index 0 and an index past the list count; a Morrowind.esm key does not');
+  assert.equal(provablyMiskeyedFacts({}, OLD), 0);
+  const dir = tmpDataDir();
+  const s = new PlayerStore(dir);
+  s.adoptContentList(OLD);
+  s.update('clean', (d) => Object.assign(d, seedDoc()));
+  s.update('legacy', (d) => Object.assign(d, { facts: { cellA: { [K(10, 0)]: { t: 'dead' }, [K(11, 0)]: { t: 'dead' } } } }));
+  await s.close();
+  const lines: string[] = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  const s2 = new PlayerStore(dir);
+  (process.stdout as { write: unknown }).write = (c: string | Uint8Array, ...rest: unknown[]) => { lines.push(String(c)); return (orig as (...a: unknown[]) => boolean)(c, ...rest); };
+  let r;
+  try { r = s2.warnMiskeyedFacts(OLD); } finally { (process.stdout as { write: unknown }).write = orig; }
+  assert.deepEqual(r, { chars: 1, facts: 2 });
+  const warn = lines.find((l) => l.includes('players.facts_in_scanner_keyspace'));
+  assert.ok(warn && warn.includes('repair-fact-keys'), `no loud warning naming the tool: ${lines.join('')}`);
+  await s2.close();
+});
