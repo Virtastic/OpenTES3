@@ -5,7 +5,7 @@
 // server/README.md documents `node dist/tools/<tool>.mjs`. Text checks, so this costs no build.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainModule as migrateMain } from '../tools/migrate-quest-facts';
@@ -21,7 +21,8 @@ test('esbuild.mjs bundles every data tool into dist/tools/', () => {
   assert.match(src, /entryPoints: \[`tools\/\$\{tool\}\.ts`\]/);
 });
 
-test('the tier2 image ships dist/ (so dist/tools/ comes with it)', () => {
+// The image build runs this suite on a copy of server/ without the Dockerfiles: skip there.
+test('the tier2 image ships dist/ (so dist/tools/ comes with it)', { skip: !existsSync(join(root, 'Dockerfile.simpeer')) }, () => {
   const df = readFileSync(join(root, 'Dockerfile.simpeer'), 'utf8');
   assert.match(df, /COPY --from=server-build \/app\/dist \.\/dist/);
   assert.match(df, /COPY server\/tools \.\/tools\s*\nRUN npm run build/);
