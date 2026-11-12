@@ -175,7 +175,11 @@ end
 local function avatarDocTick()
     local ids = {}
     for id in pairs(avatarDocDirty) do ids[#ids + 1] = id end
-    avatarDocDirty = {}
+    -- CLEARED IN PLACE (OT3-278): global.lua marks M.avatarDocDirty, this same table.
+    -- Rebinding the local to a fresh table orphaned it after the first tick: every later
+    -- MP_AvatarState went into a table nobody read, so only the doc already held when the
+    -- body spawned ever landed (a mid-session setskill never reached the avatar's hit roll).
+    for _, id in ipairs(ids) do avatarDocDirty[id] = nil end
     for _, id in ipairs(ids) do applyAvatarDoc(id) end
 end
 

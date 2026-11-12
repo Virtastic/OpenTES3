@@ -8017,5 +8017,28 @@ do
   package.loaded['openmw.ui'] = nil
 end
 
+-- OT3-278: a doc marked dirty AFTER the first tick (a mid-session setskill) must still be applied.
+print('avatars.lua -- avatarDocTick keeps the table global.lua marks (OT3-278)')
+do
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.avatars'] = nil
+  local saved = {}
+  for _, m in ipairs({ 'objects', 'actors', 'world', 'quests' }) do -- heavy deps, unused by the tick
+    saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = {}
+  end
+  local okA, av = pcall(require, 'scripts.mp.avatars')
+  for m, v in pairs(saved) do package.loaded['scripts.mp.' .. m] = v end
+  for _, m in ipairs({ 'objects', 'actors', 'world', 'quests' }) do if saved[m] == nil then package.loaded['scripts.mp.' .. m] = nil end end
+  check('avatars.lua loads under the stubs', okA, tostring(av))
+  if okA then
+    local marked = av.avatarDocDirty
+    av.avatarDocTick() -- first frame: nothing dirty yet (the body spawned before any doc change)
+    marked[157] = true -- what global.lua MP_AvatarState does with av.avatarDocDirty
+    av.avatarDocTick() -- applyAvatarDoc(157) returns early (no puppet); the mark is consumed
+    check('the dirty table global.lua writes is the one the tick drains', av.avatarDocDirty == marked and marked[157] == nil)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
