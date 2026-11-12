@@ -1727,6 +1727,30 @@ window.omw = (function(){
        // The engine sees it via ENV; the Lua session driver (mp.omwscripts, appended to the
        // content chain below) does the rest. WITHOUT ?mp= nothing here runs — singleplayer
        // is byte-for-byte unaffected.
+       // OT3-322 (M4) SCRUB: BEGIN
+       // A SINGLE-PLAYER BOOT CARRIES NO ONLINE CREDENTIAL. Single player and online share this
+       // origin, and every Lua script (a single-player mod included) gets the openmw.mp package,
+       // whose getResumeToken() reads sessionStorage 'omwmp:resume'. An earlier online session in
+       // this tab left that token (and 'omwmp:bootfrag', which holds the locker Bearer token) for
+       // any mod to read. Removed here, in preRun: before main(), so before any Lua can run.
+       // The other online values (OPENMW_MP_PASS / OPENMW_MP_TICKET, read by mp.getPassword /
+       // mp.getLoginTicket) are ENV entries this page sets only on an online boot (below).
+       // NOT removed: the launcher's sign-in ('omw-mp-session', with its locker token) -- no
+       // binding reads it, and removing it would sign the player out of the launcher.
+       window.__omwScrubOnline = function(ss, ls){
+         var gone = [];
+         [ss, ls].forEach(function(st){
+           if (!st) return;
+           try {
+             var keys = [];
+             for (var i = 0; i < st.length; i++) { var k = st.key(i); if (k && /^omwmp:(resume|bootfrag|chatlog|switchAt)$/.test(k)) keys.push(k); }
+             keys.forEach(function(k){ st.removeItem(k); gone.push(k); });
+           } catch (e) {}
+         });
+         return gone;
+       };
+       // OT3-322 (M4) SCRUB: END
+       try { if (!bootParam('mp')) window.__omwScrubOnline(window.sessionStorage, window.localStorage); } catch (e) {}
        try {
          var mpRaw = bootParam('mp');
          if (mpRaw){
@@ -4813,7 +4837,9 @@ window.omw = (function(){
   // event is on the wire; four seconds is the cap either way.
   window.__omwExitToLauncher = function(dest){
     window.__omwAllowLeave = true;
-    try { sessionStorage.removeItem('omwmp:bootfrag'); sessionStorage.removeItem('omwmp:chatlog'); } catch (e) {}
+    // OT3-322 (M4): a deliberate exit ends the session (the server parks no resume ticket for it),
+    // so its token leaves this tab with it -- a single-player boot here next must find none.
+    try { sessionStorage.removeItem('omwmp:bootfrag'); sessionStorage.removeItem('omwmp:chatlog'); sessionStorage.removeItem('omwmp:resume'); localStorage.removeItem('omwmp:resume'); } catch (e) {}
     var go = function(){
       try { if (window.Module) Module.__omwRunning = false; } catch (e) {}
       location.href = dest || '/join#characters';

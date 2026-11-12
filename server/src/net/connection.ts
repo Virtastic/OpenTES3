@@ -311,6 +311,7 @@ export class Connection implements Peer {
   private authing = false;
   private sessionToken = ''; // M8: parked as a resume ticket when an in-world session drops
   private resumed?: ResumeTicket;
+  private leftDeliberately = false; // OT3-322 (M4): PlayerLeaving -- parks no resume ticket
   private readonly msgBucket: TokenBucket;
   private readonly byteBucket: TokenBucket;
   private readonly moveBucket: TokenBucket; // movement has its own budget (PROTOCOL.md M1)
@@ -615,7 +616,10 @@ export class Connection implements Peer {
       // M8: park a resume ticket BEFORE the roster slot goes, so a reconnect within
       // [login] resumeWindowSec can rejoin in place instead of paying argon2 again.
       // Only in-world sessions get one: there is nothing to resume mid-auth.
-      if (this.player.inWorld && !this.ctx.bans.isAccountBanned(this.player.accountKey)) {
+      // OT3-322 (M4): ...but not for a DELIBERATE exit (PlayerLeaving). Parked, the token the page
+      // holds stayed a live credential for resumeWindowSec after the player had left, readable
+      // by whatever ran in that tab next (a single-player mod: mp.getResumeToken).
+      if (this.player.inWorld && !this.leftDeliberately && !this.ctx.bans.isAccountBanned(this.player.accountKey)) {
         this.ctx.resume.park(this.sessionToken, {
           accountKey: this.player.accountKey,
           accountName: this.player.name,
@@ -999,6 +1003,7 @@ export class Connection implements Peer {
       // dropped socket (flush, leave the world, park the resume ticket), then close without a
       // disconnect frame: the page is already on its way out and has nothing to show.
       log('info', 'conn.leaving', { player: this.player.name });
+      this.leftDeliberately = true; // OT3-322 (M4): no resume ticket for a deliberate exit
       this.cleanup();
       this.ws.close(1000, 'leaving');
       return;

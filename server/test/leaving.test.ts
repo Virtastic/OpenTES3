@@ -26,3 +26,28 @@ test('PlayerLeaving takes the character out of the world at once, without waitin
   while (server.roster.get(playerId as number)?.inWorld && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
   assert.ok(!server.roster.get(playerId as number)?.inWorld, 'still in the world after saying it was leaving');
 });
+
+test('OT3-322 M4: a deliberate exit parks no resume ticket; a dropped socket still does', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    const { playerId } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, id: playerId as number };
+  };
+  const wait = async (f: () => boolean) => { const until = Date.now() + 3000; while (!f() && Date.now() < until) await new Promise((r) => setTimeout(r, 25)); };
+  const before = server.resume.size();
+  const a = await join('Quitter');
+  a.c.sendEvent('PlayerLeaving', {});
+  await wait(() => !server.roster.get(a.id)?.inWorld);
+  a.c.close();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(server.resume.size(), before, 'Exit: nothing to resume');
+  const b = await join('Dropper');
+  b.c.ws.terminate();
+  await wait(() => !server.roster.get(b.id)?.inWorld);
+  assert.equal(server.resume.size(), before + 1, 'a dropped connection can still resume in place');
+});

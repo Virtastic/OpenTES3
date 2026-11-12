@@ -45,6 +45,15 @@ const ISOLATION: Record<string, string> = {
   'cross-origin-resource-policy': 'cross-origin',
 };
 
+/** OT3-322 (M4): where a page may connect -- this origin and its own WebSocket, nothing else
+ *  (deploy/Caddyfile carries the same policy). A single-player Lua mod can call mp.connect(url);
+ *  this keeps it on the server that served the page. connect-src only: scripts, wasm and
+ *  workers are not restricted. The Host is echoed only when it is a plain host[:port]. */
+export function pageCsp(host: string | undefined): string {
+  const h = host && /^[A-Za-z0-9.-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/.test(host) ? host : undefined;
+  return `connect-src 'self'${h ? ` ws://${h} wss://${h}` : ''} blob: data:`;
+}
+
 /** Not part of the site. `mwdata/` is the operator's game folder in dev layouts: it is served,
  *  when at all, by mwdata-routes, behind the delivery answer. */
 function denied(segs: string[]): boolean {
@@ -135,6 +144,7 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, root: string
     etag,
   };
   if (encoding) head['content-encoding'] = encoding;
+  if (isPage) head['content-security-policy'] = pageCsp(req.headers.host);
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
 
   const size = sent.size;

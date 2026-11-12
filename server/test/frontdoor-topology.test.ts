@@ -176,3 +176,16 @@ const serverPy = join(repo, 'play', 'server.py');
 test('local dev (play/server.py): "/" is the launcher in chooser mode', { skip: !existsSync(serverPy) && 'play/ is not in this image' }, () => {
   assert.match(readFileSync(serverPy, 'utf8'), /if LAUNCHER and self\.path\.split\('\?', 1\)\[0\] == '\/':\n\s*self\.path = '\/launcher\.html'/);
 });
+
+test('OT3-322 M4: the engine page CSP (Caddy, dev server) lets it connect to its own origin only', { skip: !existsSync(caddyfile) && 'deploy/ is not in this image' }, () => {
+  const c = readFileSync(caddyfile, 'utf8');
+  const m = /Content-Security-Policy\s+"([^"]+)"/.exec(c);
+  assert.ok(m, 'the Caddy header block sets a CSP');
+  assert.equal(m![1], "connect-src 'self' wss://{http.request.hostport} blob: data:");
+  assert.doesNotMatch(m![1]!, /script-src|default-src|worker-src/, 'connect-src only: wasm, eval and blob workers keep working');
+  const py = join(repo, 'play', 'server.py');
+  if (existsSync(py)) {
+    const t = readFileSync(py, 'utf8');
+    assert.match(t, /Content-Security-Policy', "connect-src 'self' ws:\/\/127\.0\.0\.1:\* ws:\/\/localhost:\* "/);
+  }
+});

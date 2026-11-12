@@ -381,6 +381,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
+        # OT3-322 (M4): same policy as deploy/Caddyfile, plus any loopback port: the harness and a
+        # local dev world serve the page from one port and the world (ws + /auth, /locker) on another.
+        self.send_header('Content-Security-Policy', "connect-src 'self' ws://127.0.0.1:* ws://localhost:* "
+                         "http://127.0.0.1:* http://localhost:* blob: data:")
         super().end_headers()
 
 socketserver.TCPServer.allow_reuse_address = True

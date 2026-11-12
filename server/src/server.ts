@@ -185,6 +185,8 @@ export interface RunningServer {
    *  production; the test suite goes through the gate directly, as the dashboard does. */
   admin: Admin;
   roster: Roster;
+  /** OT3-322: the parked resume tickets (tests read size()). */
+  resume: ResumeStore;
   /** The world's cell state; its phase hooks (OT3-206/207) are wired from `phases` (OT3-263); tests may override them. */
   world: WorldState;
   /** What the content scan decided at boot, including the operator's saved load order. */
@@ -2913,6 +2915,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     accounts,
     admin,
     roster,
+    resume,
     world,
     gameData,
     phases,

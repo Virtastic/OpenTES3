@@ -31,6 +31,14 @@
 		# Defense-in-depth: a standalone game page, never meant to be framed or MIME-sniffed.
 		X-Frame-Options              "DENY"
 		X-Content-Type-Options       "nosniff"
+		# OT3-322 (M4): WHERE A PAGE MAY CONNECT. Single player and online share this origin, and
+		# every Lua script (a single-player mod included) can call mp.connect(url). The page talks
+		# only to this origin: the game data and asset pack (fetch + streamfs Range reads, also
+		# from its blob: worker), /auth, /locker, /worlds, /clientlog, mwdata-*.json, and the
+		# gateway WebSocket at wss://<this host>/ws (named as well as 'self': older engines do not
+		# match ws(s) to 'self'). blob:/data: for the engine's own in-memory loads. Scripts, wasm
+		# and workers are not restricted here (connect-src only), so nothing else changes.
+		Content-Security-Policy      "connect-src 'self' wss://{http.request.hostport} blob: data:"
 	}
 
 	# Correct MIME for WebAssembly (both the raw file and, transparently, its .br sibling).

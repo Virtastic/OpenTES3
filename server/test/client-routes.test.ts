@@ -138,3 +138,18 @@ test('defaultClientDir is /client unless OMW_CLIENT moves it', () => {
     if (was === undefined) delete process.env.OMW_CLIENT; else process.env.OMW_CLIENT = was;
   }
 });
+
+test('OT3-322 M4: the pages carry a connect-src CSP naming only this origin (and its WebSocket); engine files do not need one', async () => {
+  const { pageCsp } = await import('../src/net/client-routes');
+  const s = await serve(fixture());
+  try {
+    const page = await fetch(`${s.base}/index.html`);
+    const csp = page.headers.get('content-security-policy') ?? '';
+    assert.equal(csp, `connect-src 'self' ws://127.0.0.1:${s.port} wss://127.0.0.1:${s.port} blob: data:`);
+    assert.equal(page.headers.get('cross-origin-embedder-policy'), 'require-corp', 'isolation untouched');
+    const wasm = await fetch(`${s.base}/e/abc123/openmw.wasm`);
+    assert.equal(wasm.headers.get('content-security-policy'), null);
+  } finally { await s.stop(); }
+  assert.equal(pageCsp('evil.example"; script-src *'), "connect-src 'self' blob: data:", 'a hostile Host is not echoed');
+  assert.equal(pageCsp('[::1]:8080'), "connect-src 'self' ws://[::1]:8080 wss://[::1]:8080 blob: data:");
+});
