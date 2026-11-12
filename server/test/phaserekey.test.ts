@@ -82,7 +82,7 @@ test('e2e: a world without game data on disk (the harness testhost) re-keys its 
   }
 });
 
-test('OT3-265: a world nobody pins (tier 1, adopt-first) re-keys its tables by the first player\'s list', async () => {
+test('OT3-265: a world nobody pins (the peerless test host, adopt-first) re-keys its tables by the first player\'s list', async () => {
   const { startServer } = await import('../src/server');
   const { TestClient, tmpDataDir } = await import('./helpers');
   const { recentLogs } = await import('../src/log');
@@ -96,7 +96,7 @@ test('OT3-265: a world nobody pins (tier 1, adopt-first) re-keys its tables by t
       { name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Morrowind.esm', size: 79837557, idx: 1 },
     ]);
     const rekey = recentLogs(2000, 'content_table.phase_rekeyed').filter((e) => e.ts >= since).at(-1);
-    assert.ok(rekey, 'a tier-1 world never re-keyed its tables');
+    assert.ok(rekey, 'an unpinned world never re-keyed its tables');
     assert.deepEqual(rekey['map'], { 0: 1 });
     c.ws.close();
   } finally {

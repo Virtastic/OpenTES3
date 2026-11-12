@@ -1770,10 +1770,11 @@ export class Connection implements Peer {
       return;
     }
     this.contentHeld = true;
-    // OT3-265: a world nobody pins (tier 1: no sim peer, or a peerless world) defines its content
-    // list from the first player (adopt-first), and the phase tables were only ever re-keyed by a
-    // peer's hello or a list an earlier peer persisted: their keys stayed in the scanner's space
-    // and nothing was phase-relevant. Re-key them by the session's list (a no-op once it matches).
+    // OT3-265: an unpinned world here is the peerless test host (a deployment was refused above
+    // until its peer pins, OT3-278): it defines its content list from the first player
+    // (adopt-first), and the phase tables were only ever re-keyed by a peer's hello or a list an
+    // earlier peer persisted: their keys stayed in the scanner's space and nothing was
+    // phase-relevant. Re-key them by the session's list (a no-op once it matches).
     if (!this.isSystem && !this.ctx.content.isAuthoritative) {
       const list = this.ctx.content.sessionList;
       if (list?.length) this.ctx.world.adoptPhaseContentList([...list]);
