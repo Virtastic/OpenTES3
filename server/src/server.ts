@@ -3,6 +3,7 @@
 // Composition root: wires config, stores, gates, plugins, HTTP and WS into a running
 // server. main.ts is the CLI face; tests call startServer() directly.
 
+import { RestartCountdown } from './core/restart';
 import { Arrivals } from './core/arrivals';
 import { VERSION } from './version';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -359,6 +360,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let factAdmin: FactAdmin | undefined;
   let questEffects: QuestEffects | undefined; // OT3-295
   let afterRestore: ((charKey: string) => void) | undefined;
+  // OT3-323: /restart's countdown; the restart itself is the SIGTERM graceful path below.
+  const restartCountdown = new RestartCountdown({
+    now: () => Date.now(),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    broadcast: (text) => broadcastChat(roster, { channel: 'server', text }),
+    restart: (reason) => { log('warn', 'server.restart_requested', { reason }); process.kill(process.pid, 'SIGTERM'); },
+  });
   const admin = new Admin({
     get facts() { return factAdmin; },
     get questEffects() { return questEffects; },
@@ -372,6 +381,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
     // OT3-323: /handle. The account store is the shared one (a gateway's front door reads the
     // same rows), so the world writes it and announces it the way 'handleChanged' does.
+    restart: restartCountdown,
     handles: {
       lockMs: config.admin.handleLockDays * 86_400_000,
       set: async (accountKey, handle, lockUntil) => {
@@ -2531,6 +2541,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     for (const [r, h] of regionHealth) h.update(regionHasPeer(r) || (!regionNeeded.has(r) && !h.inOutage), simPeers.disabledState);
   };
   world.simOutage = (cellKey) => simHealth.inOutage || regionInOutage(regionMap.regionOf(cellKey));
+  ctx.restartRefusal = () => restartCountdown.refusal();
   ctx.simHealth = {
     refusal: (cellKey) => {
       feedSimHealth();
@@ -2961,6 +2972,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       devBots?.stop();
       clearInterval(presenceTick);
       schedule.stop();
+      restartCountdown.stop();
       clearInterval(pluginTick);
       clearInterval(itemSourceTick);
       unhookGauge();

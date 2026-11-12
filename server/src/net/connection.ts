@@ -175,6 +175,8 @@ export interface ServerCtx {
   /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
    *  detail to refuse a joiner with (undefined = admit), and the rate-limited refusal log. */
   simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
+  /** OT3-323: a staff /restart is under 30 s away: the SHUTDOWN detail to refuse a joiner with. */
+  restartRefusal?(): string | undefined;
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -1797,6 +1799,12 @@ export class Connection implements Peer {
     }
     // OT3-278: an ESTABLISHED world whose peer is dead (disabled, or gone past
     // [simPeer].refuseJoinsAfterSec) refuses joiners the same retryable way.
+    // OT3-323: the last 30 s of a staff /restart countdown refuses joiners the same retryable way.
+    const restarting = this.isSystem ? undefined : this.ctx.restartRefusal?.();
+    if (restarting !== undefined) {
+      this.disconnect('SHUTDOWN', restarting, { recovering: true });
+      return;
+    }
     const outage = this.isSystem ? undefined : this.ctx.simHealth?.refusal();
     if (outage !== undefined) {
       this.ctx.simHealth!.noteRefused(this.ip);

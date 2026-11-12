@@ -31,6 +31,7 @@ import { GOLD_ID, hintGold } from './economy';
 import { itemSources } from './itemsource';
 import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
 import { questEffectsSummary, type QuestEffects } from './quest-effects';
+import { MAX_RESTART_MINUTES, type RestartCountdown } from './restart';
 
 // OT3-191: 1 is the helper tier (kick, mute, reports); 2 adds bans, give and restore.
 // 4 is the platform itself (the gateway's erase-kick) and is never assignable.
@@ -59,6 +60,7 @@ const MAX_ARG = 256;
 const BAN_USAGE = '/ban <account> [30m|12h|7d|perm] <reason>';
 const IPBAN_USAGE = '/ipban <player|ip> [30m|12h|7d|perm] <reason>';
 const HANDLE_USAGE = '/handle <player|account> <newHandle|@reset> -- <reason>';
+const RESTART_USAGE = '/restart <minutes 0.5-120> -- <reason> | /restart cancel | /restart status';
 const SCHEDULE_USAGE = '/schedule <10m|2h|1d> [motd] <text> | /schedule list | /schedule cancel <id>';
 const MAX_SCHEDULE_MS = 30 * 86_400_000;
 const SPAN_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -150,6 +152,8 @@ interface AdminCtx {
     lockMs: number;
     set(accountKey: string, handle: string, lockUntil: number): Promise<{ ok: true; old?: string; announced: number; sessions: number } | { ok: false; why: string }>;
   };
+  // OT3-323: the warned restart (core/restart.ts).
+  restart?: Pick<RestartCountdown, 'start' | 'cancel' | 'pending'>;
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -1259,6 +1263,39 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       audit(rec, actor, 'live', { key, before, after: raw });
       return `Changed ${key} from ${String(before)} to ${raw} until the next restart (save it in Settings to keep it). Now: ${now()}.`
         + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.' : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
+    },
+  },
+  // OT3-323: restart with a warning. Broadcast countdown, joins refused in the last 30 s, then the
+  // SIGTERM graceful path (resume tickets and downs parked, stores flushed); cancellable.
+  restart: {
+    minRank: 3,
+    usage: RESTART_USAGE,
+    help: 'announce a restart countdown, then restart gracefully (players are reconnected in place); /restart cancel stops it (owner)',
+    run(ctx, actor, args, rec) {
+      const r = ctx.restart;
+      if (!r) return rec.no('unavailable', 'Restart is not available here.');
+      rec.targetKey = 'restart';
+      const when = (ts: number) => new Date(ts).toISOString().slice(11, 19);
+      if (args[0] === undefined || args[0] === 'status') {
+        const p = r.pending;
+        return p ? `Restart at ${when(p.at)} UTC (in ${Math.max(0, Math.round((p.at - Date.now()) / 1000))} s) by ${p.by}: ${p.reason}.` : 'No restart scheduled.';
+      }
+      if (args[0] === 'cancel') {
+        const was = r.cancel(actor.name);
+        if (!was) return rec.no('notfound', 'No restart is counting down.');
+        audit(rec, actor, 'restart', { cancel: true, wasAt: new Date(was.at).toISOString(), by: was.by });
+        return `Cancelled the restart ${was.by} set for ${when(was.at)} UTC; players were told.`;
+      }
+      const minutes = Number(args[0]);
+      const sep = args.indexOf('--');
+      const reason = sep === 1 ? args.slice(2).join(' ').trim().slice(0, MAX_ARG) : '';
+      if (!(minutes >= 0.5 && minutes <= MAX_RESTART_MINUTES) || !reason) return usage(rec, RESTART_USAGE);
+      rec.reason = reason;
+      const ms = Math.round(minutes * 60_000);
+      if (!r.start(ms, reason, actor.name)) return rec.no('invalid', `A restart is already counting down (${r.pending?.by}); /restart cancel first.`);
+      audit(rec, actor, 'restart', { minutes, at: new Date(Date.now() + ms).toISOString(), reason });
+      return `Restart in ${minutes} min (${when(Date.now() + ms)} UTC). Broadcast now and at 10/5/3/2/1 min, 30 s, 10 s; joins refused (retryable) in the last 30 s; `
+        + 'then the graceful path: players keep their place (resume tickets, downs saved) and redial automatically.';
     },
   },
   setrank: {
