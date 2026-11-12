@@ -1466,6 +1466,22 @@ local eventHandlers = {
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,
     MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end, -- OT3-114
     mpVoiceNote = function(data) pcall(actors.noteVoice, data) end, -- OT3-278 (peer only)
+    -- OT3-278: each player puppet's 10 s drift summary; merged into one key for the page's
+    -- telemetry line (drift.lua). Kept per id until the next merge, at most once a window.
+    mpPuppetDrift = function(data)
+        if mp.isSystem() or type(data) ~= 'table' or type(data.sum) ~= 'table' then return end
+        local D = require('scripts.mp.drift')
+        plateState.drift = plateState.drift or { byId = {}, at = core.getRealTime() }
+        local st = plateState.drift
+        st.byId[data.id or 0] = data.sum
+        local now = core.getRealTime()
+        if now - st.at >= D.WINDOW_S then
+            local list = {}
+            for _, s in pairs(st.byId) do list[#list + 1] = s end
+            pcall(mp.set, 'puppetDrift', D.merge(list))
+            st.byId, st.at = {}, now
+        end
+    end,
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,
     MP_PartyFinder = function(data) toPlayer('MP_PartyFinder', data) end,
     MP_PartyFollowPrompt = function(data) toPlayer('MP_PartyFollowPrompt', data) end,

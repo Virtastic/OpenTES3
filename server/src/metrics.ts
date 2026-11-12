@@ -576,6 +576,12 @@ export const metrics = {
   serverCrashes: reg(new Counter('omwmp_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
   accountsCreated: reg(new Counter('omwmp_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('omwmp_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
+  // OT3-278: other players' puppets on a client vs their newest received pose (drift.lua), one
+  // observation per client 10 s window and quantile; delay = the interpolation delay in use.
+  puppetDrift: reg(new Histogram('omwmp_client_puppet_drift_units', 'Per-client 10 s window: units between a drawn player puppet and its newest received pose (q = p50|p95|max).', ['q'], [4, 8, 16, 32, 64, 128, 256, 512, 1024])),
+  puppetDelay: reg(new Histogram('omwmp_client_puppet_interp_delay_seconds', 'Per-client 10 s window: mean interpolation delay of player puppets.', [], [0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5])),
+  puppetLate: reg(new Counter('omwmp_client_puppet_late_poses_total', 'Player poses that reached a client already behind its render time.', [])),
+  puppetResets: reg(new Counter('omwmp_client_puppet_buffer_resets_total', 'Player puppet pose buffers restarted on a far jump (teleport).', [])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
   phaseActive: reg(new LabeledGauge('omwmp_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
   phaseMaxPerCell: reg(new LabeledGauge('omwmp_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),

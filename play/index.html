@@ -812,6 +812,8 @@ window.omw = (function(){
        + (window.__omwMPSettling ? ' settling=1' : '') + (s.chargenDone !== '1' ? ' chargen=1' : '')
        + ' cell=' + (s.cell || '?') + ' holder=' + (s.authorityHolder || '?') + ' actors=' + (s.actorCount || '?')
        + ' puppeted=' + (s.puppetedActors || '?')
+       // OT3-278: other players' bodies on this screen vs their newest pose (drift.lua, 10 s window).
+       + (s.puppetDrift ? ' puppetDrift ' + s.puppetDrift : '')
        + ' npcGap p50=' + gq(0.5) + ' p95=' + gq(0.95) + ' n=' + npcGap.length
        + ' npcPath p50=' + pq(0.5) + ' p95=' + pq(0.95) + ' max=' + pq(1) + ' n=' + npcPath.length
        + (npcWorst.d2 >= 300 * 300 ? ' npcWorst=' + npcWorst.rec + ':' + Math.round(Math.sqrt(npcWorst.d2)) + ':' + npcWorst.p + ' npcLocalFar=' + npcLocalFar : '')

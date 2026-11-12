@@ -192,7 +192,7 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
     if (swings === 1 || swings % 10 === 0) {
       const moved = lastMark ? Math.round(flat(t, lastMark)) : 0;
       lastMark = { x: t.x, y: t.y };
-      ctx.log(`  swing ${swings}: ${Math.round(flat(t, me))} u from the mark (moved ${moved} u), its hp ${t.hp ?? '?'}, own avatar ${await c.eval('window.omw.state.selfDivergence')} u off, own fatigue ${await c.eval('window.omw.state.selfFt')}, uiMode ${await c.eval('window.omw.state.uiMode')}, bounty ${await c.eval('window.omw.state.bounty')}`);
+      ctx.log(`  swing ${swings}: ${Math.round(flat(t, me))} u from the mark (moved ${moved} u), its hp ${t.hp ?? '?'}, own avatar ${await c.eval('window.omw.state.selfDivergence')} u off, puppetDrift ${await c.eval('window.omw.state.puppetDrift || "-"')}, own fatigue ${await c.eval('window.omw.state.selfFt')}, uiMode ${await c.eval('window.omw.state.uiMode')}, bounty ${await c.eval('window.omw.state.bounty')}`);
     }
     // ARRESTED, NOT FIGHTING (#184 s120: bounty 40, a guard's arrest dialogue open, 5 of 51 swings reached
     // the avatar): a menu holds no use bit, so the rest of the budget is five minutes of nothing. Say what

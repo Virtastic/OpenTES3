@@ -16,6 +16,8 @@ local I = require('openmw.interfaces')
 local mp = require('openmw.mp')
 
 local Interp = require('scripts.mp.interp')
+local Drift = require('scripts.mp.drift') -- OT3-278: player puppets' drift telemetry
+local drift = nil -- created on the first player pose
 local shared = require('scripts.mp.shared')
 
 -- G2 render LOD. tier arrives stamped on each MP_Pose by global.lua (which knows where the
@@ -581,6 +583,16 @@ local function onUpdate(dt)
     jumpPrimed = true
 
     local pos = self.position
+    -- OT3-278: how far the drawn body is from the newest pose we hold (player puppets only).
+    if drift then
+        local nw = interp.buf[#interp.buf]
+        if nw and nw.x then
+            local ex, ey, ez = nw.x - pos.x, nw.y - pos.y, (nw.z or pos.z) - pos.z
+            Drift.sample(drift, now, math.sqrt(ex * ex + ey * ey + ez * ez), interp:delay())
+        end
+        local sum = Drift.flush(drift, now)
+        if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
+    end
     local dx, dy = target.x - pos.x, target.y - pos.y
     local dz = target.z - pos.z
     local dist2d = math.sqrt(dx * dx + dy * dy)
@@ -831,8 +843,16 @@ return {
             local far = SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]
             if last and e.x and ((e.x - last.x) ^ 2 + (e.y - last.y) ^ 2 + (e.z - last.z) ^ 2) > far * far then
                 interp:clear()
+                if drift then Drift.noteReset(drift) end
             end
             interp:push(e)
+            if playerId ~= nil then
+                local nowP = core.getRealTime()
+                drift = drift or Drift.new(nowP)
+                -- Late: by the time it arrived, render time had already passed it.
+                local s = interp.buf[#interp.buf]
+                if s and s.t < nowP - interp:delay() then Drift.noteLate(drift) end
+            end
             local u = bit(e.flags, 3)
             if u and not rxUse then pressLatch = true end
             if rxUse and not u then releaseLatch = true end

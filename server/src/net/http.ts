@@ -428,6 +428,25 @@ function clientLogAllowed(ip: string): boolean {
   return true;
 }
 
+// OT3-278: the page's telemetry line carries ` puppetDrift p50=.. p95=.. max=.. n=.. delayMs=..
+// late=.. resets=..` (drift.lua, one 10 s window); filed into histograms. Values are clamped:
+// the endpoint is unauthenticated, so one client may skew the histograms but never break them.
+const DRIFT_RE = /\bpuppetDrift p50=(\d+) p95=(\d+) max=(\d+) n=(\d+) delayMs=(\d+) late=(\d+) resets=(\d+)/;
+export function observePuppetDrift(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const m = DRIFT_RE.exec(text);
+  if (!m) return false;
+  const [p50, p95, max, n, delayMs, late, resets] = m.slice(1).map((v) => Math.min(Number(v), 1e6)) as number[];
+  if (!n) return false;
+  metrics.puppetDrift.observe({ q: 'p50' }, p50!);
+  metrics.puppetDrift.observe({ q: 'p95' }, p95!);
+  metrics.puppetDrift.observe({ q: 'max' }, max!);
+  metrics.puppetDelay.observe({}, Math.min(delayMs!, 10_000) / 1000);
+  metrics.puppetLate.inc({}, Math.min(late!, 1000));
+  metrics.puppetResets.inc({}, Math.min(resets!, 1000));
+  return true;
+}
+
 // The page's error reporter. Exported because it must answer on BOTH programs: a world's
 // port (where it began) and the gateway directory -- on the deployed site every /clientlog
 // the page sends arrives at the gateway, and while only the world knew the path the gateway
@@ -470,6 +489,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         const level = /\berror\b|\bABORT\b|\bfatal\b/i.test(text) ? 'error'
           : /\bwarn/i.test(text) ? 'warn' : 'info';
         if (level === 'error') metrics.clientErrors.inc();
+        observePuppetDrift(text); // OT3-278
         log(level, 'client.log', { ip, session, text });
       }
       res.writeHead(204);

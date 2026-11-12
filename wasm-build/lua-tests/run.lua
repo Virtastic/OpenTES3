@@ -5792,6 +5792,27 @@ do
   check('spawnPuppet waits (viewer only, bounded) for PlayerAppearance before creating the body',
     wait ~= nil and create ~= nil and wait < create and body:find('if not mp.isSystem() and not (remoteIdentity[id] and remoteIdentity[id].appearance) then', 1, true) ~= nil)
 end
+print('drift.lua -- puppet drift telemetry (OT3-278)')
+do
+  package.loaded['scripts.mp.drift'] = nil
+  local D = dofile('./openmw/files/data/scripts/mp/drift.lua')
+  local s = D.new(0)
+  for i = 1, 300 do D.sample(s, i * 0.033, i % 100, 0.1) end -- ~10 s of frames at 30 fps
+  check('sampled at SAMPLE_HZ, not per frame', #s.samples <= D.SAMPLE_HZ * D.WINDOW_S + 1, tostring(#s.samples))
+  D.noteLate(s); D.noteLate(s); D.noteReset(s)
+  check('no summary before the window ends', D.flush(s, 5) == nil)
+  local sum = D.flush(s, 10.5)
+  check('a window summary: quantiles, delay, late, resets', sum and sum.n > 0 and sum.p50 <= sum.p95 and sum.p95 <= sum.max and sum.delayMs == 100 and sum.late == 2 and sum.resets == 1)
+  check('the window restarts', #s.samples == 0 and s.late == 0)
+  local line = D.merge({ { samples = { 1, 2, 3, 100 }, delayMs = 100, late = 1, resets = 0 }, { samples = { 4 }, delayMs = 200, late = 2, resets = 1 } })
+  check('merged line for the page', line == 'p50=3 p95=100 max=100 n=5 delayMs=150 late=3 resets=1 puppets=2', line)
+  local pu = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('puppet.lua samples player puppets and sends the summary; global merges it into puppetDrift',
+    pu:find("core.sendGlobalEvent('mpPuppetDrift'", 1, true) ~= nil and gl:find("pcall(mp.set, 'puppetDrift', D.merge(list))", 1, true) ~= nil
+    and cm:find('scripts/mp/drift.lua', 1, true) ~= nil)
+end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')
 do
