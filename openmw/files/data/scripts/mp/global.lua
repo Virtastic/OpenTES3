@@ -1588,7 +1588,9 @@ local eventHandlers = {
                 pcall(function()
                     local rec = core.magic.spells.records[localId]
                     local T = core.magic.SPELL_TYPE
-                    if rec and (rec.type == T.Disease or rec.type == T.Blight) then
+                    -- quiet (OT3-322): the server refused our removal and gives it back; no
+                    -- "infected" line for a disease we already had.
+                    if rec and data.quiet ~= true and (rec.type == T.Disease or rec.type == T.Blight) then
                         notice((core.getGMST('sMagicContractDisease'):gsub('%%s', rec.name)))
                     end
                 end)

@@ -92,6 +92,8 @@ export interface StateCtx {
   isKnownItem?(id: string): boolean;
   // OT3-9: the content's spell records (ContentTable.isKnownSpell). Absent = every id passes.
   isKnownSpell?(id: string): boolean;
+  // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
+  spellType?(id: string): number | undefined;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
   // undefined = unchecked.
   chargenCeiling?(appearance: PlayerAppearanceDoc): { attributes: Record<string, number>; skills: Record<string, number> } | undefined;
@@ -719,20 +721,38 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   // OT3-300: A SPELL THE OWNER LOST IS CURED ON THE BODY TOO, explicitly. The avatar sheds only
   // what an earlier doc granted, so a disease the PEER gave the body (no doc granted it) and the
   // owner then cured without a relayed effect (a shrine, a temple's cure in dialogue, a script's
-  // RemoveSpell) stayed on the body that fights. Only ids the record held: the cure removes what
-  // the owner's own book already says is gone, nothing a client could not already drop.
-  const recordHad = new Set(ctx.store.getCached(player.charId)?.spells ?? []);
-  const cured = remove.filter((id) => recordHad.has(id));
+  // RemoveSpell) stayed on the body that fights.
+  // OT3-322 (H2): ...but a bare declaration no longer strips what the client did not add itself
+  // (spellRemovable). A refused removal stays in the record and on the avatar, and the client
+  // gets the spell back (SelfSpells quiet).
+  const had = ctx.store.getCached(player.charId);
+  const recordHad = new Set(had?.spells ?? []);
+  const keep: string[] = [];
+  const cured = remove.filter((id) => {
+    if (!recordHad.has(id)) return false;
+    if (ctx.harness || spellRemovable(ctx, player, id, had?.spellSrc?.[id])) return true;
+    keep.push(id);
+    return false;
+  });
   ctx.store.update(player.charId, (doc) => {
     const spells = new Set(doc.spells ?? []);
+    const src: Record<string, 'c' | 'p'> = Object.assign(Object.create(null), doc.spellSrc ?? {});
     // A LOCAL dynamic id ("$dynamic3", "Generated:0x1") is one engine's private name for a
     // record still registering; it means nothing to the next engine and never belongs in
     // the doc. The client re-declares the spell under its net id a tick later (global.lua
     // mpSpellbookOut).
-    for (const id of add) if (!(id.startsWith('$') || id.startsWith('Generated:'))) spells.add(id);
-    for (const id of remove) spells.delete(id);
+    for (const id of add) {
+      if (id.startsWith('$') || id.startsWith('Generated:') || spells.has(id)) continue;
+      spells.add(id);
+      src[id] = 'c';
+    }
+    for (const id of remove) if (!keep.includes(id)) { spells.delete(id); delete src[id]; }
     doc.spells = [...spells].slice(0, MAX_SPELLS);
+    const kept = new Set(doc.spells);
+    for (const id of Object.keys(src)) if (!kept.has(id)) delete src[id];
+    doc.spellSrc = { ...src };
   });
+  if (keep.length > 0) player.peer.sendEvent('SelfSpells', { add: keep, quiet: true });
   if (cured.length > 0) {
     const now = Date.now();
     const at = (player.spellCuredAt ??= new Map());
@@ -746,6 +766,31 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
 // A peer report of a spell the owner cured this recently was taken before the cure reached the
 // body (OT3-300): it is not a new catch, and taking it gave the disease straight back.
 export const CURE_RACE_MS = 5_000;
+
+// OT3-322 (H2): what a bare PlayerSpellbook removal may take out of the record. SPDT types
+// (gen-content-table.mjs): 0 spell, 1 ability, 2 blight, 3 disease, 4 curse, 5 power.
+// PROTECTED (abilities, curses, vampirism, lycanthropy, corprus): never by a bare declaration,
+// whoever added it -- only right after a journal write (the vampire/werewolf/corprus cures are
+// quest dialogue results that write the journal in the same exchange; curecheck 'quest').
+// Unknown type (no table, or a table without types): the id denylist below decides.
+// CURABLE (common disease, blight): what the client added itself, or with a cure cause
+// (curecheck.spell: observe lets an unmatched one through, enforce refuses it).
+// Anything else (an ordinary spell or power): the client's own book to manage.
+const PROTECTED_SPELL_ID = /^(vampire|werewolf|lycanthrop)|corprus|^bm_(wolf|were)/i;
+const SPELL_ABILITY = 1, SPELL_BLIGHT = 2, SPELL_DISEASE = 3, SPELL_CURSE = 4;
+export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined): boolean {
+  const t = ctx.spellType?.(id);
+  const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
+  if (isProtected) {
+    if (cureCheck.causes(player).includes('quest')) return true;
+    cureCheck.protectedSpell(player, id);
+    return false;
+  }
+  if (src === 'c') return true;
+  const curable = t !== undefined ? t === SPELL_DISEASE || t === SPELL_BLIGHT : src === 'p';
+  if (!curable) return true;
+  return cureCheck.spell(player, id).accept;
+}
 
 // Deliberately absurd-only thresholds, exactly like the movement envelope: Morrowind has
 // legitimate bulk (a merchant's stock bought out, 400 arrows, a hoard moved in one go), and a
@@ -1488,8 +1533,10 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     if (spellsAdd.length > 0) {
       ctx.store.update(p.charId, (doc) => {
         const have = new Set(doc.spells ?? []);
-        for (const sid of spellsAdd) have.add(sid);
+        const src: Record<string, 'c' | 'p'> = Object.assign(Object.create(null), doc.spellSrc ?? {});
+        for (const sid of spellsAdd) { have.add(sid); src[sid] = 'p'; } // OT3-322: the world gave it
         doc.spells = [...have].slice(0, MAX_SPELLS);
+        doc.spellSrc = src;
       }, 'now');
       p.peer.sendEvent('SelfSpells', { add: spellsAdd });
     }

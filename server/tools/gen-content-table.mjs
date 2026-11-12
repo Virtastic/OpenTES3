@@ -45,7 +45,11 @@ function scan(path) {
       // ENAM: effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
       let mag = 0, dur = 0;
       for (const [s, d] of rec.subs) if (s === 'ENAM') { dur = Math.max(dur, d.readInt32LE(12)); mag = Math.max(mag, d.readInt32LE(20)); }
-      spells[id] = { mag, dur };
+      // SPDT: type i32 (0 spell, 1 ability, 2 blight, 3 disease, 4 curse, 5 power), cost, flags.
+      // OT3-322: the type decides what a client may drop from its own book (playerstate.ts).
+      const spdt = sub(rec, 'SPDT');
+      const t = spdt && spdt.length >= 4 ? spdt.readInt32LE(0) : undefined;
+      spells[id] = t === undefined ? { mag, dur } : { mag, dur, t };
     } else if (type === 'RACE') {
       // RADT: 7 x (skill i32, bonus i32), 8 x (male i32, female i32), then height/weight/flags.
       const d = sub(rec, 'RADT');

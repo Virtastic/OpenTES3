@@ -37,7 +37,7 @@ interface ContentTableDoc {
   // OT3-9 (same tool): spell id -> its record's largest magnitude and duration; race base
   // attributes per sex and skill bonuses; class favoured attributes, specialization (0 combat,
   // 1 magic, 2 stealth) and skills. Keys are OpenMW Lua ids. Absent = unchecked, as items.
-  spells?: Record<string, { mag: number; dur: number }>;
+  spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
   races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number> }>;
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
@@ -359,6 +359,13 @@ export class ContentTable {
   // A content spell's bounds; undefined for an id the table does not have (or no table).
   spellBounds(id: string): { mag: number; dur: number } | undefined {
     return this.doc.spells?.[id.toLowerCase()];
+  }
+
+  // OT3-322: the SPEL record's type (0 spell, 1 ability, 2 blight, 3 disease, 4 curse, 5 power);
+  // undefined for an unknown id or a table built before the type was recorded.
+  spellType(id: string): number | undefined {
+    const t = this.doc.spells?.[id.toLowerCase()]?.t;
+    return typeof t === 'number' ? t : undefined;
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.

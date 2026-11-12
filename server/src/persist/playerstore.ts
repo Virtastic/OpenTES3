@@ -128,6 +128,10 @@ export interface PlayerDoc {
     levelProgress?: { progress: number; attributes?: Record<string, number>; specializations?: Record<string, number> };
   };
   spells?: string[];
+  // OT3-322 (H2): who put a spell in the book. 'c' = the client declared it (PlayerSpellbook),
+  // 'p' = the peer reported the world gave it (a disease from a bite: AvatarEffectsBatch). A
+  // spell with no entry predates the field. Only ids in `spells`; dropped with them.
+  spellSrc?: Record<string, 'c' | 'p'>;
   // The Mark spell's spot: the engine's serialized cell id and a position. Lives in NpcStats
   // only, so without this Recall did nothing after a relog. One per character, not per world:
   // a cell the current world lacks never resolves, which is vanilla's "no mark" answer.

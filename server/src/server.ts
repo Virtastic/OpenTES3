@@ -804,6 +804,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
     isKnownItem: (id) => contentTable.isKnownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused
+    spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
     // Chargen named the character: put that name on the slot, replacing the placeholder the
     // slot was auto-created with. Only ever an upgrade — a slot the player already named is
