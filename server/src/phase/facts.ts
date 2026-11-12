@@ -381,8 +381,9 @@ export class PhaseIndex {
 //   lock     -> `locks[ref]` = {} (level 0) | {lockLevel}; a shared open swing of a door it
 //               locks reads closed (OT3-272).
 //   invDelta -> OT3-272: laid over the ref's `containers` row, when the body has one
-//               (inventory.ts withInvDelta). No row: nothing to lay it over (the engine's own
-//               copy is the content file's; see inventory.ts for what that leaves).
+//               (inventory.ts withInvDelta). No row (nobody ever opened that NPC / chest): the
+//               delta itself, in `invDeltas[ref]` = {recordId: signed count}, which the client
+//               lays over its own content-file copy once per session (objects.lua).
 // ---------------------------------------------------------------------------------------
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -424,6 +425,7 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         const conts = body['containers'] as Record<string, { items: Item[]; stateSeq: number }> | undefined;
         const row = conts?.[r];
         if (row) conts![r] = { ...row, items: withInvDelta(row.items, f.items) };
+        else ((body['invDeltas'] ??= {}) as Record<string, Record<string, number>>)[r] = { ...f.items };
         break;
       }
       case 'forked': break; // OT3-269: the viewer sees their copy of the actor, puppeting the variant

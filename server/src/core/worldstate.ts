@@ -32,7 +32,7 @@ import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
-  refHiddenFor, variantInvDelta, type ContentLock } from '../phase/inventory';
+  refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -2680,6 +2680,18 @@ export class WorldState {
         system: player.system === true, fromId: player.id,
         ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
       });
+      // The peer seeded the row before this attributed report arrived: its seed held this effect.
+      const late = causerCharId !== undefined && verdict === 'captured'
+        ? this.invEcho.lateSeed(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count) : 0;
+      const row = late !== 0 ? this.cells.getCached(cellKey)?.containers[ref.key] : undefined; // seeded just now: cached
+      if (row) {
+        const fix = { [args.item]: -late };
+        row.items = withInvDelta(row.items, fix);
+        if (row.origin) row.origin = withInvDelta(row.origin, fix);
+        row.stateSeq += 1;
+        this.cells.markDirty(cellKey);
+        log('info', 'world.container_seed_corrected', { cellKey, key: ref.key, item: args.item, n: -late });
+      }
     }
     this.onScriptEffect?.(effect);
     // OT3-291: the client withheld it from its puppet; the holder must carry it out.
@@ -2768,7 +2780,8 @@ export class WorldState {
       let gold = finite(body.get('gold'));
       // OT3-272: the peer's copy already took in a quest's AddItem/RemoveItem that is someone's
       // fact: that amount is not the world's (phase/inventory.ts InvEcho.stripSeed).
-      let items = player.system === true && this.phaseCapture?.relevant(cellKey, ref.key) ? this.invEcho.stripSeed(cellKey, ref.key, contents) : contents;
+      const relevant = this.phaseCapture?.relevant(cellKey, ref.key) === true;
+      let items = player.system === true && relevant ? this.invEcho.stripSeed(cellKey, ref.key, contents) : contents;
       if (player.system !== true) {
         const goldIn = contents.filter((i) => i.id === 'gold_001').reduce((n, i) => n + i.n, 0);
         // #365: no levelled list or merchant stocks more than a few dozen of one thing; a
@@ -2782,6 +2795,11 @@ export class WorldState {
           gold = undefined;
         }
       }
+      // OT3-272: a human opener's client already shows its world's delta on its own copy
+      // (invDeltas, or its engine ran the AddItem): that part of its contents is not the world's.
+      const ownDelta = player.system === true ? undefined : invDeltaOf(this.factsFor(player, cellKey), ref.key);
+      if (ownDelta) items = withInvDelta(items, negateDelta(ownDelta));
+      if (player.system === true && relevant) this.invEcho.noteSeed(cellKey, ref.key);
       // An unseeded row opened empty again stays as it is. A re-seed climbs past stateSeq 1,
       // so from then on the row is canonical like any other.
       if (!cont || items.length > 0 || gold !== undefined) {

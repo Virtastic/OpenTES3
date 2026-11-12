@@ -97,6 +97,9 @@ local nextEnablePoll = 0
 local ENABLE_POLL = 1.0 -- seconds; a reveal appearing within a second reads as instant
 local containerWatch = {} -- obj.id -> {obj=, last={id->n}, nextPoll=, until_=}
 local containerData = {} -- refKey -> {items={id->n}, seq=number} (server truth mirror)
+-- OT3-272: obj.id -> true once this session's local copy holds our world's quest delta for a ref
+-- with no server row (applied from WorldCellState.invDeltas, or our own engine ran the AddItem).
+local invDeltaApplied = {}
 local lastMirror = 0
 
 -- ---------------------------------------------------------------- addressing helpers
@@ -1458,6 +1461,7 @@ handlers.MP_WorldCellState = function(data)
         local obj = resolveRefKey(refKey)
         if obj then setContainerContents(obj, cont.items or {}) end
     end
+    if type(data.invDeltas) == 'table' then objects.applyInvDeltas(data.invDeltas) end -- OT3-272
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
@@ -1627,9 +1631,52 @@ function objects.orderRepeated(kind, obj, args, now)
     return false
 end
 
+-- OT3-272: A QUEST GIFT ON A REF THE SERVER HAS NO ROW FOR (nobody opened that NPC / chest).
+-- The cell state then names our world's delta itself (invDeltas = {refKey = {recordId = signed
+-- count}}), and our engine's copy is the content file's: lay the delta over it ONCE per session
+-- per ref. A fresh engine (relog) starts from the content files again, so once per session is
+-- right; a later cell state never re-adds it, and a ref our own engine changed by script this
+-- session already holds its share (onScriptEffect marks it). A row arriving later replaces the
+-- local copy with row + delta (the server stops naming the ref here), so nothing doubles.
+function objects.applyInvDeltas(deltas)
+    if mp.isSystem() then return end
+    for refKey, delta in pairs(deltas) do
+        local obj = (type(refKey) == 'string' and type(delta) == 'table') and resolveRefKey(refKey) or nil
+        local store = obj and not invDeltaApplied[obj.id] and lootStore(obj, true)
+        if store then
+            invDeltaApplied[obj.id] = true
+            pcall(function()
+                for id, n in pairs(delta) do
+                    if type(id) == 'string' and type(n) == 'number' and n == math.floor(n) and n ~= 0 then
+                        local rid = worldmp.toLocal(id)
+                        if n > 0 then
+                            world.createObject(rid, n):moveInto(store)
+                        else
+                            local need = -n
+                            for _, item in ipairs(store:getAll()) do
+                                if need <= 0 then break end
+                                if string.lower(item.recordId) == string.lower(rid) then
+                                    local k = math.min(item.count, need)
+                                    item:remove(k)
+                                    need = need - k
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end
+
 function objects.onScriptEffect(n)
     if not EFFECT_KINDS[n.kind] then return false end
     local obj = n.ref
+    -- OT3-272: our engine just changed this ref's copy itself: a delta the cell state names for
+    -- it later already includes this, so it is never laid over again (applyInvDeltas).
+    if (n.kind == 'additem' or n.kind == 'removeitem') and obj and obj.id and not mp.isSystem() then
+        invDeltaApplied[obj.id] = true
+    end
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' or isChargenCell(n.cellKey) then return false end
     local by = causerArg(n.by)
     -- OT3-283: the lock poll reports the state a scripted Lock leaves; it carries the same causer.
@@ -1974,6 +2021,7 @@ function objects.reset()
     nextEnablePoll = 0
     containerWatch = {}
     containerData = {}
+    invDeltaApplied = {} -- OT3-272
 end
 
 function objects.init(d)

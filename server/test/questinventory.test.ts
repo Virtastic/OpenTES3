@@ -149,6 +149,32 @@ test('pure: InvEcho -- one gift per effect, swallowed once per engine, seeds cor
   assert.equal(e.humanEcho('A', CELL, NPC, 'k', 1), false, 'expired after two windows');
 });
 
+test('pure: InvEcho.lateSeed -- a peer seed that beat the attributed report is corrected once', () => {
+  let t = 0;
+  const e = new InvEcho(() => 300, () => t);
+  // The peer ran the AddItem (unattributed), then seeded the row, then A's report arrived.
+  e.note(CELL, NPC, 'quest_key', 1, { system: true, fromId: 9 });
+  e.noteSeed(CELL, NPC);
+  e.note(CELL, NPC, 'quest_key', 1, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.lateSeed(CELL, NPC, 'quest_key', 1), 1);
+  assert.equal(e.lateSeed(CELL, NPC, 'quest_key', 1), 0, 'once');
+  assert.equal(e.peerEcho(CELL, NPC, 'quest_key', 1), false, 'the correction spent the peer budget');
+  // A removal: restored.
+  e.note(CELL, NPC, 'gold_001', -3, { system: true, fromId: 9 });
+  e.note(CELL, NPC, 'gold_001', -3, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.lateSeed(CELL, NPC, 'gold_001', -3), -3);
+  // The peer never ran it (scriptClasses on): its seed is the world's.
+  e.noteSeed(CELL, CHEST);
+  e.note(CELL, CHEST, 'note', 1, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.lateSeed(CELL, CHEST, 'note', 1), 0);
+  // Too late: past two windows from the seed.
+  e.note(CELL, DOOR, 'k', 1, { system: true, fromId: 9 });
+  e.noteSeed(CELL, DOOR);
+  t = 700;
+  e.note(CELL, DOOR, 'k', 1, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.lateSeed(CELL, DOOR, 'k', 1), 0);
+});
+
 test('pure: cellStateBody lays the viewer\'s delta over a row; no facts = byte-identical', () => {
   const doc = (): CellDoc => {
     const d = emptyCellDoc();
@@ -163,6 +189,8 @@ test('pure: cellStateBody lays the viewer\'s delta over a row; no facts = byte-i
   const b = cellStateBody(CELL, doc(), [], false, 'A', undefined, facts) as Record<string, any>;
   assert.deepEqual(b['containers'][NPC], { items: [{ id: 'gold_001', n: 4 }, { id: 'quest_key', n: 1 }], stateSeq: 3 });
   assert.equal(b['containers']['c:999:0'], undefined);
+  assert.deepEqual(b['invDeltas'], { 'c:999:0': { x: 1 } }, 'no row: the delta itself, for the client to lay over its own copy');
+  assert.equal((cellStateBody(CELL, doc(), [], false, 'B') as Record<string, unknown>)['invDeltas'], undefined, 'nobody else gets it');
   assert.equal(b['doors'][DOOR], false, 'a door their quest locked reads closed');
   const raw: Record<string, unknown> = JSON.parse(plain);
   applyViewerFacts(CELL, raw, undefined);
@@ -488,4 +516,55 @@ test('wired: gap 1 -- A\'s quest UNLOCKS a content-locked chest and door: open f
   await until(() => doc.locks[LOCKED_CHEST] === null, 'the shared unlock');
   assert.deepEqual(await open(b.c, LOCKED_CHEST), [{ id: 'gold_001', n: 9 }], 'B\'s own copy (OT3-82): A took from A\'s');
   assert.equal((await op(b.c, LOCKED_CHEST, 'take', 'gold_001', 1)).ok, true);
+});
+
+test('wired: gap 2 -- a gift on a never-opened chest reaches its owner\'s cell state as invDeltas; a human seed does not double it; taken once', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  server.phaseFacts.set(a.charId, CELL, CHEST, { t: 'invDelta', items: { [GIFT]: 1, gold_001: -2 } });
+  const body = await cellBody(a.c);
+  assert.deepEqual(body['invDeltas'], { [CHEST]: { [GIFT]: 1, gold_001: -2 } });
+  assert.equal(CHEST in body['containers'], false);
+  // A's client laid it over its content copy (gold 5 -> 3, + the key); A opens it (first open):
+  // the row is the BASE, A sees base + delta.
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('ContainerOpen', { ref: R(refIdx(CHEST)), cellKey: CELL, contents: [{ id: 'gold_001', n: 3 }, { id: GIFT, n: 1 }] });
+  const st = ((await a.c.waitEvent('ContainerState')).value as { items: Items }).items;
+  const doc = await cellsOf(server).get(CELL);
+  assert.deepEqual(doc.containers[CHEST]!.items, [{ id: 'gold_001', n: 5 }], 'the seed is the world\'s: A\'s delta taken back out');
+  assert.deepEqual(st, [{ id: 'gold_001', n: 3 }, { id: GIFT, n: 1 }], 'shown once');
+  const after = await cellBody(a.c);
+  assert.equal(after['invDeltas'], undefined, 'a row now: the delta rides on it instead');
+  assert.deepEqual(after['containers'][CHEST].items, [{ id: 'gold_001', n: 3 }, { id: GIFT, n: 1 }]);
+  assert.equal((await op(a.c, CHEST, 'take', GIFT, 1)).ok, true);
+  assert.equal((await op(a.c, CHEST, 'take', GIFT, 1)).ok, false, 'once');
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL)?.[CHEST], { t: 'invDelta', items: { gold_001: -2 } });
+  assert.deepEqual(doc.containers[CHEST]!.items, [{ id: 'gold_001', n: 5 }]);
+  // A gift on a ref with no row, taken through the no-row path: the cell state stops naming it.
+  server.phaseFacts.set(a.charId, CELL, NOTE, { t: 'invDelta', items: { note_x: 1 } });
+  assert.deepEqual((await cellBody(a.c))['invDeltas'], { [NOTE]: { note_x: 1 } });
+  assert.equal((await op(a.c, NOTE, 'take', 'note_x', 1)).ok, true);
+  assert.equal((await cellBody(a.c))['invDeltas'], undefined);
+});
+
+test('wired: gap 2 -- the peer seeds a row before A\'s attributed report arrives: the seed is corrected', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  // The peer's copy ran the dialogue result's AddItem (unattributed) and its echo seeded the row.
+  giveEffect(peer);
+  await settle(50);
+  peer.sendEvent('ContainerOpen', { ref: R(refIdx(NPC)), cellKey: CELL, contents: [{ id: 'gold_001', n: 5 }, { id: GIFT, n: 1 }] });
+  await peer.waitEvent('ContainerState');
+  const doc = await cellsOf(server).get(CELL);
+  assert.deepEqual(doc.containers[NPC]!.items, [{ id: 'gold_001', n: 5 }, { id: GIFT, n: 1 }], 'the race: seeded with the gift');
+  giveEffect(a.c); // A's attributed report, late
+  await until(() => doc.containers[NPC]!.items.length === 1, 'the seed corrected');
+  assert.deepEqual(doc.containers[NPC]!.items, [{ id: 'gold_001', n: 5 }]);
+  assert.deepEqual(doc.containers[NPC]!.origin, [{ id: 'gold_001', n: 5 }]);
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL)?.[NPC], { t: 'invDelta', items: { [GIFT]: 1 } });
+  assert.deepEqual(await open(a.c, NPC), [{ id: 'gold_001', n: 5 }, { id: GIFT, n: 1 }], 'A sees it once');
 });

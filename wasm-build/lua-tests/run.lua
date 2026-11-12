@@ -7815,5 +7815,96 @@ do
   package.loaded['scripts.mp.partyworld'] = nil
 end
 
+print('OT3-272 objects.lua -- a quest gift on a ref with no server row (invDeltas) is laid over the local copy once per session')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local W = package.loaded['openmw.world']
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local store = { items = {} }
+  function store:getAll() return self.items end
+  local function addItem(rid, n)
+    local it = { recordId = rid, count = n }
+    function it:remove(k)
+      self.count = self.count - (k or self.count)
+      if self.count <= 0 then
+        for i, x in ipairs(store.items) do if x == self then table.remove(store.items, i); break end end
+      end
+    end
+    store.items[#store.items + 1] = it
+  end
+  addItem('gold_001', 5)
+  addItem('iron_dagger', 1)
+  local chest = { id = 'chest1', recordId = 'chest_small', contentFile = 'morrowind.esm', count = 1 }
+  function chest:isValid() return true end
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return index == 101 and chest or nil end
+  W.createObject = function(rid, n)
+    return { moveInto = function(_, inv) assert(inv == store); addItem(rid, n) end }
+  end
+  ty.Container = ty.Container or {}
+  ty.Container.objectIsInstance = function(o) return o == chest end
+  ty.Container.content = function(o) return o == chest and store or nil end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local function counts()
+    local c = {}
+    for _, it in ipairs(store.items) do c[it.recordId] = (c[it.recordId] or 0) + it.count end
+    return c
+  end
+  local cs = { cellKey = '0,0', invDeltas = { ['c:101:1'] = { quest_key = 1, Gold_001 = -2 } } }
+  objects.handlers.MP_WorldCellState(cs)
+  local c = counts()
+  check('the gift is added and the removal taken off (ids case-folded)', c.quest_key == 1 and c.gold_001 == 3 and c.iron_dagger == 1,
+    tostring(c.quest_key) .. '/' .. tostring(c.gold_001))
+  objects.handlers.MP_WorldCellState(cs)
+  objects.handlers.MP_WorldCellState(cs)
+  c = counts()
+  check('a repeated cell state (resync, re-entry) never adds it again', c.quest_key == 1 and c.gold_001 == 3)
+  -- A fresh session (relog / world switch): the engine starts from the content files again.
+  objects.reset()
+  store.items = {}
+  addItem('gold_001', 5)
+  objects.handlers.MP_WorldCellState(cs)
+  c = counts()
+  check('a new session applies it once more, to the fresh copy', c.quest_key == 1 and c.gold_001 == 3)
+  -- Our own engine changed the ref by script this session: its copy already holds that share.
+  objects.reset()
+  store.items = {}
+  addItem('gold_001', 5)
+  addItem('quest_key', 1) -- the AddItem our dialogue result just ran
+  objects.onScriptEffect({ kind = 'additem', ref = chest, cellKey = '0,0', args = { item = 'quest_key', count = 1 } })
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', invDeltas = { ['c:101:1'] = { quest_key = 1 } } })
+  c = counts()
+  check('a ref our engine changed itself is not laid over again', c.quest_key == 1, tostring(c.quest_key))
+  -- The peer never applies one (it is never sent one).
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local penv = stubs.install({ system = true })
+  local PW = package.loaded['openmw.world']
+  local pty = package.loaded['openmw.types']
+  pty.Weapon = pty.Weapon or {}
+  pty.Weapon.TYPE = pty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local PU = package.loaded['openmw.util']
+  PU.transform = PU.transform or { rotateZ = function(z) return { rotZ = z } end }
+  penv.core.getFormId = function(_, index) return index end
+  PW.getObjectByFormId = function(index) return index == 101 and chest or nil end
+  local created = 0
+  PW.createObject = function() created = created + 1; return { moveInto = function() end } end
+  pty.Container = pty.Container or {}
+  pty.Container.objectIsInstance = function(o) return o == chest end
+  pty.Container.content = function(o) return o == chest and store or nil end
+  local pobjects = require('scripts.mp.objects')
+  pobjects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  pobjects.handlers.MP_WorldCellState(cs)
+  check('the peer ignores invDeltas', created == 0)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

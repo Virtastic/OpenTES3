@@ -70,7 +70,7 @@ the player's own character. The facts map onto the frame like this:
 | `moved`, same cell | `moved[ref]` |
 | `moved`, to another cell | hidden here; the destination frame lists it in `foreign`, and the client moves its own content object there, keeping its identity for dialogue and scripts |
 | `lock` | `locks` |
-| `invDelta` | added into container contents on the paths that reach one human: the cell state, the `ContainerState` sent on open, and the take arithmetic |
+| `invDelta` | added into container contents on the paths that reach one human: the cell state, the `ContainerState` sent on open, and the take arithmetic. A ref with no `containers` row (nobody opened that NPC or chest) gets the delta itself in `invDeltas`, which the client adds to its content-file copy once per session |
 
 A fact that changes while the player can see the cell reaches only that player, as
 `ObjectEnabled` / `ObjectMove` / `ObjectLock` / `ObjectRelocate`.
@@ -147,6 +147,18 @@ A quest's AddItem/RemoveItem on a ref becomes the causer's `invDelta`. The viewe
 `max(0, base + delta)`. The owner's takes consume the delta first. Others in that world, such as
 a party follower, can only take what the base holds. So a gift leaves the world exactly once. A
 quest item's base copy never depletes (OT3-165), but the delta part is still consumed.
+
+A gift on an NPC or chest that nobody has opened has no row to lay it over. Then the owner's
+cell state carries the delta itself (`invDeltas`), and objects.lua `applyInvDeltas` adds it to
+the engine's content-file copy once per session per object. A fresh engine after a relog starts
+from the content files, so once per session is right. A repeated cell state does not add it
+again, and an object the player's own engine already changed by script that session is skipped.
+When a human first-opens such a ref, their declared contents include their delta, so the seed has
+it taken back out and the row stays the base. The row then carries base + delta, and
+`invDeltas` stops naming the ref, so the gift is never shown twice. Taking the gift is the
+"no row" path of the take arithmetic. If the peer seeds a row from its own run of the script
+before the causer's attributed report arrives, the seed is corrected when the report arrives
+(`InvEcho.lateSeed`, within the echo window, once).
 
 Lock state reaches the server only as `ObjectLock`, which a client sends for a change it saw (a
 pick, key or Open spell, or its 1 s script-lock poll; a ref's first sighting is a silent
@@ -272,7 +284,9 @@ reported, but no code comment states it.
 - Variants are runtime state: a server restart loses every fork and escort, and the fact sweep
   resets them as above.
 - A relocated NPC's return home needing a relog: **unverified**.
-- `invDelta` on an unseeded live NPC after a relog: **unverified**.
+- `invDelta` on an unseeded live NPC after a relog: shown through `invDeltas` (server and Lua
+  unit tests); **unverified** in a browser. An object whose cell state arrives before its cell
+  is loaded is not resolvable then, and gets the delta only from a later cell state.
 - The stale-cache window between a phase's admission and its cell state reaching the peer's lane
   (budget.ts, the OT3-267 note).
 - Movement is client-authoritative (`[limits] clientAuthority`). Phases do not change that.

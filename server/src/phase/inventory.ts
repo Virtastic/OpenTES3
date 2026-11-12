@@ -46,7 +46,20 @@
 //   - a peer op is held for the window and dropped if any attributed capture of the same (ref,
 //     item, direction) is (or becomes) known; otherwise applied as a world effect, late;
 //   - a peer's first-open seed has the amounts the peer itself reported for captured effects
-//     taken back out (a gift added, a removal restored).
+//     taken back out (a gift added, a removal restored);
+//   - and when the attributed report arrives only AFTER such a seed (the peer ran the script,
+//     reported it unattributed, and seeded the row first), the amounts are taken back out of the
+//     seeded row then (lateSeed), within the window and once.
+//   - a HUMAN first-open seed (the holder's) has the opener's own world delta taken back out: the
+//     opener's client already shows that delta on its local copy (the cell state's `invDeltas`,
+//     or the engine ran the AddItem itself), so its declared contents include it.
+//
+// A GIFT ON A REF WITH NO ROW. The cell state then carries the viewer's delta itself
+// (`invDeltas[ref]`, facts.ts applyViewerFacts), and the client adds it to its content-file copy
+// once per session per ref (objects.lua applyInvDeltas; a fresh engine starts from the content
+// files, so once per session is exactly right). Taking it from there is planTake's "no row"
+// path. When a row appears later, the row (base) + delta replaces the local copy and
+// `invDeltas` no longer names the ref, so the gift is never shown twice.
 //
 // LOCKS (effectiveLock). The lock a viewer's requests are judged by = their world's lock fact,
 // else the shared doc's level (null = unlocked), else the CONTENT DEFAULT from the build-time
@@ -237,6 +250,8 @@ export class InvEcho {
   private peerRan = new Map<string, number>();
   /** char|cell|ref|item|signed -> last reporter (a second reporter of the same effect is a copy). */
   private seen = new Map<string, { at: number; fromId: number }>();
+  /** cell|ref -> when the peer seeded that ref's row (first open). */
+  private seeded = new Map<string, number>();
   private static PRUNE_AT = 4096;
 
   constructor(private windowMs: () => number, private now: () => number = Date.now) {}
@@ -312,12 +327,35 @@ export class InvEcho {
     return Object.keys(delta).length ? withInvDelta(items, delta) : items.map((i) => ({ ...i }));
   }
 
+  /** The peer just seeded this ref's row (see lateSeed). */
+  noteSeed(cellKey: string, refKey: string): void {
+    this.seeded.set(`${lc(cellKey)}|${refKey}`, this.now());
+    this.prune();
+  }
+
+  /** Called right after an ATTRIBUTED, captured note() of `signed` `item` on the ref: the amount
+   *  (signed like the effect) that the peer's recent seed of the row took in from this same
+   *  effect and that must come back out of the row. Non-zero only when the peer seeded the row
+   *  and itself ran the effect, both within two windows; consumes the peer budget note() just
+   *  added (the seed was the peer's echo), so it is corrected once. */
+  lateSeed(cellKey: string, refKey: string, item: string, signed: number): number {
+    if (!Number.isInteger(signed) || signed === 0) return 0;
+    const seededAt = this.seeded.get(`${lc(cellKey)}|${refKey}`);
+    if (seededAt === undefined || this.now() - seededAt > 2 * this.windowMs()) return 0;
+    const at = `${lc(cellKey)}|${refKey}|${lc(item)}|${signed > 0 ? '+' : '-'}`;
+    const ran = this.peerRan.get(at);
+    if (ran === undefined || this.now() - ran > 2 * this.windowMs()) return 0;
+    const n = this.take(this.peer, at, Math.abs(signed));
+    return signed > 0 ? n : -n;
+  }
+
   private prune(): void {
-    if (this.own.size + this.peer.size + this.seen.size + this.peerRan.size < InvEcho.PRUNE_AT) return;
+    if (this.own.size + this.peer.size + this.seen.size + this.peerRan.size + this.seeded.size < InvEcho.PRUNE_AT) return;
     const cut = this.now() - 2 * this.windowMs();
     for (const m of [this.own, this.peer]) for (const [k, b] of m) if (b.at < cut) m.delete(k);
     for (const [k, s] of this.seen) if (s.at < cut) this.seen.delete(k);
     for (const [k, at] of this.peerRan) if (at < cut) this.peerRan.delete(k);
+    for (const [k, at] of this.seeded) if (at < cut) this.seeded.delete(k);
   }
 }
 
@@ -331,6 +369,13 @@ export function refHiddenFor(cellKey: string, docEnabled: boolean | undefined, f
     default: break;
   }
   return docEnabled === false;
+}
+
+/** A delta with every count negated (what takes it back out). */
+export function negateDelta(delta: InvDelta): InvDelta {
+  const out: InvDelta = {};
+  for (const [k, v] of Object.entries(delta)) if (Number.isInteger(v) && v !== 0) out[k] = -v;
+  return out;
 }
 
 /** The delta's count for one item (case-insensitive). */
