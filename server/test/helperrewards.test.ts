@@ -97,3 +97,18 @@ test('wiring: the server pays through AdminGive with a note and the Lua shows it
   const lua = readFileSync(luaUrl, 'utf8');
   assert.match(lua, /data\.note/);
 });
+
+test('helper caps, paid stages and revive pairs survive a restart (rebuilt from the ledger)', () => {
+  const r = rig({});
+  const sprout = pl(1, 'sprout'), helper = pl(2, 'helper');
+  let paid = 0;
+  for (let i = 0; i < 100 && paid + HELPER_GOLD <= HELPER_DAILY_CAP; i++) paid += r.hr.reward(sprout, helper, 'q', i);
+  r.hr.reviveReward(pl(3, 'other'), pl(4, 'medic'));
+  const again = new HelperRewards({
+    now: () => 1_000_000 + 1000, levelOf: () => 1, mentorOk: () => true,
+    give: () => {}, ledger: () => {}, history: () => r.ledger,
+  });
+  assert.equal(again.reward(sprout, helper, 'q', 999), 0, 'the daily cap is still spent after the restart');
+  assert.equal(again.reward(sprout, pl(5, 'fresh'), 'q', 0), HELPER_GOLD, 'another helper is unaffected');
+  assert.equal(again.reviveReward(pl(3, 'other'), pl(4, 'medic')), 0, 'the revive pair cooldown survives');
+});

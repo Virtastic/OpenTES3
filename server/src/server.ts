@@ -35,7 +35,7 @@ import { WorldState } from './core/worldstate';
 import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { KillEffects } from './core/killeffects';
-import { Social } from './core/social';
+import { Social, socialTuning } from './core/social';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
@@ -995,6 +995,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, note });
     },
     ledger: (e) => tradeLedger.write(e),
+    history: (ts) => tradeLedger.since(ts, 'server:helper'),
   });
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
@@ -1174,7 +1175,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // accusation and nothing to weigh it against. OT3-188: theirs, not the global ring.
       context: await moderation.chat.contextFor([doc.reporter.account, ...(doc.target.account ? [doc.target.account] : [])]),
     }),
-  });
+  }, { ...socialTuning, partyLeadGraceMs: config.limits.partyLeadGraceSec * 1000 });
   socialRef = social;
 
   const trades = new Trades({
@@ -2583,7 +2584,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.pushPartyUpdates(); social.sweepAwayLeads(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once

@@ -33,6 +33,10 @@ export interface HelperDeps {
   /** Put gold on the helper (AdminGive-style client add) with a line the player reads. */
   give(p: Player, gold: number, note: string): void;
   ledger(e: LedgerEntry): void;
+  /** Ledger rows of server:helper payouts since `ts`. The paid set, revive pairs and daily
+   *  caps were in memory only, so every restart reset the 600/day cap; they are rebuilt from
+   *  the ledger at construction. Absent = start empty (tests). */
+  history?(ts: number): LedgerEntry[];
 }
 
 export class HelperRewards {
@@ -41,7 +45,18 @@ export class HelperRewards {
   private readonly daily = new Map<string, { since: number; gold: number }>();
   private seq = 0;
 
-  constructor(private readonly d: HelperDeps) {}
+  constructor(private readonly d: HelperDeps) {
+    const now = d.now();
+    for (const e of d.history?.(now - DAY_MS) ?? []) {
+      if (e.a.char !== 'server:helper') continue;
+      const gold = e.a.gave.find((g) => g.id === GOLD_ID)?.n ?? 0;
+      const day = this.daily.get(e.b.char);
+      if (!day) this.daily.set(e.b.char, { since: e.ts, gold });
+      else day.gold += gold;
+      if (e.key?.startsWith('revive:')) this.revived.set(e.key.slice(7), e.ts);
+      else if (e.key) this.paid.add(e.key);
+    }
+  }
 
   /** Returns the gold paid (0 = nothing: repeat, capped). */
   reward(writer: Player, helper: Player, questId: string, idx: number): number {
@@ -60,7 +75,7 @@ export class HelperRewards {
     if (this.paid.size > 20_000) this.paid.clear();
     this.paid.add(key);
     this.d.ledger({
-      id: 0, ts: now, reason: `helper reward: ${questId}@${idx}${mentor ? ' +mentor' : ''}`,
+      id: 0, ts: now, reason: `helper reward: ${questId}@${idx}${mentor ? ' +mentor' : ''}`, key,
       a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: gold }] },
       b: { char: helper.charId, name: helper.name, gave: [] },
     });
@@ -85,7 +100,7 @@ export class HelperRewards {
     if (this.revived.size > 20_000) this.revived.clear();
     this.revived.set(key, now);
     this.d.ledger({
-      id: 0, ts: now, reason: `helper reward: revived ${rescued.name}`,
+      id: 0, ts: now, reason: `helper reward: revived ${rescued.name}`, key: `revive:${key}`,
       a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: REVIVE_GOLD }] },
       b: { char: helper.charId, name: helper.name, gave: [] },
     });

@@ -58,6 +58,8 @@ export interface LedgerEntry {
   b: { char: string; name: string; gave: Item[] };
   // OT3-181: a staff restoration (id 0, `a` is the staff member) says why.
   reason?: string;
+  // Helper rewards: the dedupe key of the payout, so caps can be rebuilt after a restart.
+  key?: string;
 }
 
 interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2 }
@@ -357,6 +359,11 @@ export class TradeLedger {
   }
   write(e: LedgerEntry): void {
     this.db.prepare('INSERT INTO trades (ts, doc) VALUES (?, ?)').run(e.ts, JSON.stringify(e));
+  }
+  /** Rows written at or after `ts` whose `a.char` is `char` (helper caps after a restart). */
+  since(ts: number, char: string): LedgerEntry[] {
+    return (this.db.prepare('SELECT doc FROM trades WHERE ts >= ? ORDER BY rowid').all(ts) as { doc: string }[])
+      .map((r) => JSON.parse(r.doc) as LedgerEntry).filter((e) => e.a.char === char);
   }
   recent(limit = 50): LedgerEntry[] {
     return (this.db.prepare('SELECT doc FROM trades ORDER BY rowid DESC LIMIT ?').all(limit) as { doc: string }[])

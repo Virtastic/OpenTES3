@@ -211,6 +211,12 @@ export class SocialStore {
         expires  INTEGER NOT NULL,
         PRIMARY KEY (fromAcct, toAcct)
       );
+      -- Looking-for-group flags (OT3-73). They used to live in one world's memory, so a
+      -- restart quietly took every player off the finder.
+      CREATE TABLE IF NOT EXISTS party_lfg (
+        account TEXT PRIMARY KEY,
+        since   INTEGER NOT NULL
+      );
     `);
 
     // COLUMNS ADDED TO AN EXISTING TABLE. `CREATE TABLE IF NOT EXISTS` above is a no-op on a
@@ -226,6 +232,9 @@ export class SocialStore {
       // OT3-185: timed moderator mutes. NULL until = permanent (every player mute).
       ['mute', 'until', 'INTEGER'],
       ['mute', 'reason', 'TEXT'],
+      // The member the leader synced the party's world to (OT3-84). NULL = the leader. It was
+      // in memory, so a restart snapped every party to the leader's world without a word.
+      ['party', 'anchor', 'TEXT'],
     ] as const) {
       const has = (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[])
         .some((c) => c.name === column);
@@ -533,15 +542,29 @@ export class SocialStore {
 
   // ------------------------------------------------------------------- parties (OT3-106)
 
-  partyOf(account: AccountKey): { id: number; leader: AccountKey; members: AccountKey[] } | undefined {
+  partyOf(account: AccountKey): { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey } | undefined {
     const row = this.db.prepare(
-      'SELECT p.id AS id, p.leader AS leader FROM party_member m JOIN party p ON p.id = m.party WHERE m.account = ?',
-    ).get(account) as { id: number; leader: string } | undefined;
+      'SELECT p.id AS id, p.leader AS leader, p.anchor AS anchor FROM party_member m JOIN party p ON p.id = m.party WHERE m.account = ?',
+    ).get(account) as { id: number; leader: string; anchor: string | null } | undefined;
     if (!row) return undefined;
     const members = (this.db
       .prepare('SELECT account FROM party_member WHERE party = ? ORDER BY joined, rowid')
       .all(row.id) as { account: string }[]).map((r) => r.account);
-    return { id: row.id, leader: row.leader, members };
+    return { id: row.id, leader: row.leader, members, ...(row.anchor !== null ? { anchor: row.anchor } : {}) };
+  }
+
+  /** The synced phase anchor (undefined = the leader). */
+  setPartyAnchor(party: number, anchor: AccountKey | undefined): void {
+    this.write('UPDATE party SET anchor = ? WHERE id = ?').run(anchor ?? null, party);
+  }
+
+  setLfg(account: AccountKey, on: boolean, now: number): void {
+    if (on) this.write('INSERT OR REPLACE INTO party_lfg (account, since) VALUES (?, ?)').run(account, now);
+    else this.write('DELETE FROM party_lfg WHERE account = ?').run(account);
+  }
+
+  isLfg(account: AccountKey): boolean {
+    return this.db.prepare('SELECT 1 FROM party_lfg WHERE account = ?').get(account) !== undefined;
   }
 
   createParty(leader: AccountKey, now: number): number {

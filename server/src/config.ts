@@ -402,6 +402,8 @@ export interface Config {
     // validates every move and relays it, and the sim peer places that player's avatar where
     // the client put it. false = the peer replays inputs and the client reconciles to it.
     clientAuthority: boolean;
+    /** A party leader / synced anchor offline this long hands over (core/social.ts sweepAwayLeads). 0 = never. */
+    partyLeadGraceSec: number;
   };
   // Cell actor authority (see core/authority.ts). The sim peer is the only eligible holder,
   // so what remains is the RTT probe cadence and a liveness check on the peer itself.
@@ -978,6 +980,7 @@ function validate(t: Tree): Config {
       relayCrowdThreshold: optCount(t, 'limits', 'relayCrowdThreshold', 12),
       actorCullRadius: optNonNeg(t, 'limits', 'actorCullRadius', 14336),
       clientAuthority: optBool(t, 'limits', 'clientAuthority', true),
+      partyLeadGraceSec: optNonNeg(t, 'limits', 'partyLeadGraceSec', 120),
     },
     authority: {
       rttProbeSec: reqNum(t, 'authority', 'rttProbeSec'),

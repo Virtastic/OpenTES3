@@ -525,6 +525,11 @@ actorCullRadius = 14336
 # false: the peer re-simulates each player from their inputs and the client is pulled back to
 # that copy (the rubber-banding this replaced). The kill switch, not a tuning knob.
 clientAuthority = true
+# AWAY PARTY LEADER. A leader offline this many seconds hands the lead to the longest-present
+# online member (it does not return by itself); a synced anchor offline as long is cleared, so
+# the party shares the leader's world. Members get a server line. 0 = a leader leads until
+# they leave (the old behaviour: an offline leader froze invites, kicks and following).
+partyLeadGraceSec = 120
 
 [time]
 # M7: the server owns the clock. Morrowind scale = 30 (30 game seconds per real second);

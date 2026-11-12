@@ -23,6 +23,9 @@ interface SocialTuning {
   // that drops and auto-reconnects (which A1 makes routine) flashes offline/online to
   // everyone who has friended them.
   presenceGraceMs: number;
+  // A party whose leader (or synced anchor) has been offline this long hands the lead (or the
+  // anchor) on to the longest-present online member. 0 = never (the pre-fix behaviour).
+  partyLeadGraceMs: number;
 }
 
 export const socialTuning: SocialTuning = {
@@ -30,6 +33,7 @@ export const socialTuning: SocialTuning = {
   maxOutstandingRequests: 50,
   inviteTtlMs: 2 * 60 * 1000,
   presenceGraceMs: 15_000,
+  partyLeadGraceMs: 2 * 60_000,
 };
 
 interface FriendView {
@@ -774,7 +778,7 @@ export class Social {
       case 'SetLfg': {
         // OT3-73: "looking for a group". In memory on purpose: it means "right now".
         const on = str('state') === 'on';
-        if (on) this.lfg.add(player.accountKey); else this.lfg.delete(player.accountKey);
+        this.d.store.setLfg(player.accountKey, on, this.d.now());
         this.reply(player, 'SetLfg', true, on ? 'on' : 'off');
         this.sendPartyFinder(player, false);
         return true;
@@ -896,8 +900,8 @@ export class Social {
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
     const id = party?.id ?? this.d.store.createParty(fromAcct, now);
     this.d.store.addPartyMember(id, me, now);
-    this.lfg.delete(me); // found one
-    if (this.d.store.partyOf(fromAcct)!.members.length >= PARTY_MAX) this.lfg.delete(fromAcct);
+    this.d.store.setLfg(me, false, now); // found one
+    if (this.d.store.partyOf(fromAcct)!.members.length >= PARTY_MAX) this.d.store.setLfg(fromAcct, false, now);
     this.d.store.removePartyInvite(fromAcct, me);
     this.pushParty(me);
     return 'ok';
@@ -934,15 +938,16 @@ export class Social {
     if (party.leader !== player.accountKey) return 'not_leader';
     if (!party.members.includes(targetAcct)) return 'not_in_party';
     this.d.store.setPartyLeader(party.id, targetAcct);
-    this.phaseAnchor.delete(party.id); // a new leader brings the party to their own phase
+    this.d.store.setPartyAnchor(party.id, undefined); // a new leader brings the party to their own phase
+    this.leadAway.delete(party.id);
     this.pushParty(targetAcct);
     return 'ok';
   }
 
   // ------------------------------------------------------------ party phase (OT3-84)
   // Whose progress the party is lined up on: the leader's, unless the leader synced to a
-  // member. In memory on purpose: it is a "right now" choice, and the leader re-picks it.
-  private phaseAnchor = new Map<number, AccountKey>();
+  // member. Persisted on the party row: a restart used to snap every party back to the
+  // leader's world without telling anyone.
 
   /** The leader lines the party up on `targetAcct`'s progress (their own acct resets it). */
   partySync(player: Player, targetAcct: AccountKey): SocialFailure | 'ok' {
@@ -950,15 +955,14 @@ export class Social {
     if (!party) return 'not_in_party';
     if (party.leader !== player.accountKey) return 'not_leader';
     if (!party.members.includes(targetAcct)) return 'not_in_party';
-    if (targetAcct === party.leader) this.phaseAnchor.delete(party.id);
-    else this.phaseAnchor.set(party.id, targetAcct);
+    this.d.store.setPartyAnchor(party.id, targetAcct === party.leader ? undefined : targetAcct);
     this.pushParty(targetAcct);
     return 'ok';
   }
 
   /** The party's phase anchor: the synced member while they are still in it, else the leader. */
-  phaseAnchorOf(party: { id: number; leader: AccountKey; members: AccountKey[] }): AccountKey {
-    const a = this.phaseAnchor.get(party.id);
+  phaseAnchorOf(party: { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey }): AccountKey {
+    const a = party.anchor ?? this.d.store.partyOf(party.leader)?.anchor;
     return a !== undefined && party.members.includes(a) ? a : party.leader;
   }
 
@@ -1004,8 +1008,69 @@ export class Social {
     return out.sort();
   }
 
+  // ------------------------------------------------------------ away leader / anchor
+  // A leader who went offline used to lead forever: only they could invite, kick or re-sync,
+  // and the party's world was theirs, so following stopped for everyone. After
+  // partyLeadGraceMs offline the lead passes to the longest-present ONLINE member (join
+  // order); it does not come back on its own when they return (they ask for it). A synced
+  // anchor who goes offline for as long is cleared, so the party shares the leader's world.
+  // The "since" is per world process: a restart restarts the grace, which only delays.
+  private readonly leadAway = new Map<number, number>(); // party id -> leader first seen offline
+  private readonly anchorAway = new Map<number, number>(); // party id -> anchor first seen offline
+
+  /** Run on the 2 s tick. Returns the number of parties changed. */
+  sweepAwayLeads(): number {
+    const grace = this.tuning.partyLeadGraceMs;
+    if (grace <= 0) return 0;
+    const now = this.d.now();
+    const seen = new Set<number>();
+    let changed = 0;
+    for (const p of this.d.roster.inWorld()) {
+      if (p.system || p.bot) continue;
+      const party = this.d.store.partyOf(p.accountKey);
+      if (!party || seen.has(party.id)) continue;
+      seen.add(party.id);
+      const online = (a: AccountKey): boolean => this.presenceOf(a).online;
+      const away = (map: Map<number, number>, who: AccountKey): boolean => {
+        if (online(who)) { map.delete(party.id); return false; }
+        const since = map.get(party.id);
+        if (since === undefined) { map.set(party.id, now); return false; }
+        return now - since >= grace;
+      };
+      const tell = (text: string): void => {
+        for (const m of party.members) this.onlinePlayer(m)?.peer.sendEvent('ChatMessage', { channel: 'server', text });
+      };
+      const name = (a: AccountKey): string => this.d.displayName(a) ?? a;
+      if (party.anchor !== undefined && party.anchor !== party.leader && away(this.anchorAway, party.anchor)) {
+        this.anchorAway.delete(party.id);
+        this.d.store.setPartyAnchor(party.id, undefined);
+        log('info', 'party.anchor_away', { party: party.id, anchor: party.anchor, leader: party.leader });
+        tell(`${name(party.anchor)} has been away for a while: your party now shares ${name(party.leader)}'s world.`);
+        this.pushParty(party.leader);
+        changed++;
+        continue; // the leader rule runs on the next tick against the fresh row
+      }
+      if (!away(this.leadAway, party.leader)) continue;
+      const next = party.members.find((m) => m !== party.leader && online(m));
+      if (next === undefined) continue; // nobody to hand it to; keep waiting
+      this.leadAway.delete(party.id);
+      this.d.store.setPartyLeader(party.id, next);
+      // The old leader's world went with them; an explicit online anchor is kept.
+      if (party.anchor === undefined || party.anchor === party.leader) this.d.store.setPartyAnchor(party.id, undefined);
+      log('info', 'party.lead_away', { party: party.id, from: party.leader, to: next });
+      const anchorNow = this.phaseAnchorOf(this.d.store.partyOf(next)!);
+      tell(`${name(party.leader)} has been away for a while: ${name(next)} now leads the party`
+        + ` and it shares ${name(anchorNow)}'s world.`);
+      this.pushParty(next);
+      changed++;
+    }
+    return changed;
+  }
+
   // ------------------------------------------------------------ party finder (OT3-73)
-  private lfg = new Set<AccountKey>();
+  private readonly lfg = {
+    has: (a: AccountKey): boolean => this.d.store.isLfg(a),
+  };
 
   /** Called on every cell change. A sprout (below the Novice level) stepping out of the
    *  chargen cells with no party gets the finder pushed once, flagged as a nudge so the

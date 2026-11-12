@@ -212,3 +212,98 @@ test('party phase: lined up on the leader; out-of-phase members get a hint; sync
   assert.equal(phase('a').anchor, 'b');
   w.stop(); w.store.close();
 });
+
+// OT3-278 (social audit F1): an offline leader no longer freezes the party.
+function timedWorld(graceMs = 120_000) {
+  const store = new SocialStore(':memory:');
+  let t = 1_700_000_000_000;
+  const players = new Map<string, Player>();
+  const sent = new Map<string, Sent[]>();
+  const add = (acct: string): Player => {
+    const box: Sent[] = [];
+    sent.set(acct, box);
+    const p = {
+      id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: '0,0',
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: b }) },
+    } as unknown as Player;
+    players.set(acct, p);
+    return p;
+  };
+  const roster = {
+    activeForAccount: (a: string) => players.get(a),
+    inWorld: () => [...players.values()].filter((p) => p.inWorld),
+    findByName: (n: string) => players.get(n),
+  } as unknown as Roster;
+  const social = new Social({
+    store, roster, displayName: (a) => a, resolveName: (n) => (players.has(n) ? n : undefined), now: () => t,
+  }, { requestTtlMs: 1e9, maxOutstandingRequests: 50, inviteTtlMs: 120_000, presenceGraceMs: 15_000, partyLeadGraceMs: graceMs });
+  const lines = (a: string) => (sent.get(a) ?? []).filter((e) => e.name === 'ChatMessage').map((e) => String(e.body.text));
+  return { store, social, add, players, lines, tick: (ms: number) => { t += ms; }, stop: () => { social.stop(); store.close(); } };
+}
+
+test('party: an offline leader hands the lead to the longest-present online member after the grace', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c'); const d = w.add('d');
+  for (const p of [b, c, d]) { assert.equal(w.social.partyInvite(a, p.accountKey), 'ok'); assert.equal(w.social.partyAccept(p, 'a'), 'ok'); }
+  a.inWorld = false; b.inWorld = false; // the leader and the next in line are both gone
+  assert.equal(w.social.sweepAwayLeads(), 0, 'first sight starts the clock');
+  w.tick(119_000);
+  assert.equal(w.social.sweepAwayLeads(), 0, 'inside the grace nothing changes');
+  assert.equal(w.store.partyOf('c')?.leader, 'a');
+  w.tick(2_000);
+  assert.equal(w.social.sweepAwayLeads(), 1);
+  assert.equal(w.store.partyOf('c')?.leader, 'c', 'the longest-present ONLINE member leads');
+  assert.ok(w.lines('d').some((l) => l.includes('c now leads')), 'members are told');
+  const e = w.add('e');
+  assert.equal(w.social.partyInvite(c, e.accountKey), 'ok', 'the new leader can invite');
+  // The old leader returns: the lead does not snap back.
+  a.inWorld = true;
+  w.tick(10_000); w.social.sweepAwayLeads();
+  assert.equal(w.store.partyOf('a')?.leader, 'c');
+  w.stop();
+});
+
+test('party: a leader back inside the grace keeps the lead; grace 0 never hands over', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b');
+  assert.equal(w.social.partyInvite(a, 'b'), 'ok'); assert.equal(w.social.partyAccept(b, 'a'), 'ok');
+  a.inWorld = false; w.social.sweepAwayLeads();
+  w.tick(60_000); a.inWorld = true; w.social.sweepAwayLeads();
+  w.tick(60_000); a.inWorld = false; w.social.sweepAwayLeads();
+  w.tick(60_000); w.social.sweepAwayLeads();
+  assert.equal(w.store.partyOf('b')?.leader, 'a', 'the clock restarts after a return');
+  w.stop();
+  const z = timedWorld(0);
+  const x = z.add('x'); const y = z.add('y');
+  z.social.partyInvite(x, 'y'); z.social.partyAccept(y, 'x');
+  x.inWorld = false; z.social.sweepAwayLeads(); z.tick(1e9);
+  assert.equal(z.social.sweepAwayLeads(), 0);
+  z.stop();
+});
+
+test('party: an offline synced anchor is cleared after the grace; the anchor survives a restart', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c');
+  for (const p of [b, c]) { w.social.partyInvite(a, p.accountKey); w.social.partyAccept(p, 'a'); }
+  assert.equal(w.social.partySync(a, 'b'), 'ok');
+  // Persisted: a second Social over the same store (a restart) sees the same anchor.
+  const again = new Social({ store: w.store, roster: { activeForAccount: () => undefined, inWorld: () => [], findByName: () => undefined } as unknown as Roster,
+    displayName: (x) => x, resolveName: () => undefined, now: () => 0 });
+  assert.equal(again.phaseAnchorOf(w.store.partyOf('a')!), 'b');
+  again.stop();
+  b.inWorld = false; w.social.sweepAwayLeads(); w.tick(121_000);
+  assert.equal(w.social.sweepAwayLeads(), 1);
+  assert.equal(w.social.phaseAnchorOf(w.store.partyOf('a')!), 'a');
+  assert.ok(w.lines('c').some((l) => l.includes("shares a's world")));
+  w.stop();
+});
+
+test('party: the looking-for-group flag is persisted', () => {
+  const w = timedWorld();
+  const a = w.add('a');
+  w.social.handleEvent(a, 'SetLfg', new Map([['state', 'on']]));
+  assert.equal(w.store.isLfg('a'), true);
+  w.social.handleEvent(a, 'SetLfg', new Map([['state', 'off']]));
+  assert.equal(w.store.isLfg('a'), false);
+  w.stop();
+});
