@@ -12116,7 +12116,8 @@ do
       stats = { Skill = { records = { longblade = { name = 'Long Blade' } } } },
     }
     local types = {
-      Actor = { inventory = function() return { countOf = function() return w.gold end } end, isDead = function() return false end },
+      Actor = { inventory = function() return { countOf = function() return w.gold end } end, isDead = function() return false end,
+        getBarterGold = function() return 800.0 end },
       NPC = { getDisposition = function() return 55 end,
         stats = { skills = { longblade = function() return setmetatable({}, { __index = function(_, k) if k == 'base' then return w.skill end end }) end } } },
     }
@@ -12167,6 +12168,7 @@ do
       and r.responses[1].type == 'greeting' and r.responses[1].actor == 'fargoth'
       and r.topics[1] == 'ring' and r.topics[2] == 'little secret', w.set.bot)
     local d = json.decode(w.set.botDialogue)
+    check('talk: the report carries the NPC\'s purse and disposition as this client sees them', r.purse == 800 and r.disposition == 55)
     check('the page mirror says who we talk to and what is offered', d.open == true and d.npc == 'fargoth' and d.mode == 'Dialogue' and d.topics[1] == 'ring')
     local r2 = w.cmd('talk:fargoth')
     check('talk: refused while a window is already open', r2.ok == false and r2.result == 'window-open:Dialogue')

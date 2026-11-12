@@ -28,7 +28,7 @@
 --   bot:close                         drop every window (a scenario's cleanup)
 -- One command at a time. Each ends with ONE report in window.omw.state.bot (JSON):
 --   { seq, cmd, ok, result, info, responses = [{type, topic, info, actor}], topics, choices,
---     inChoice, goodbye, mode, gold, goldDelta, ... }
+--     inChoice, goodbye, mode, gold, goldDelta, purse, disposition, ... }
 -- `seq` goes up by one per finished command; `info` is the id of the last INFO that answered.
 -- window.omw.state.botDialogue mirrors what the windows offer whenever it changes.
 local M = {}
@@ -154,6 +154,13 @@ function M.new(env)
             info = last and last.info or '', responses = said, topics = lowerList(s.topics),
             choices = copyList(s.choices), inChoice = s.inChoice == true, goodbye = s.goodbye == true,
             mode = uiMode() or 'none', gold = g, goldDelta = g - p.gold0 }
+        -- The NPC's side, as this client sees it: its purse and what it thinks of us.
+        pcall(function()
+            if bot.target and bot.target:isValid() then
+                rep.purse = math.floor(types.Actor.getBarterGold(bot.target))
+                rep.disposition = types.NPC.getDisposition(bot.target, self)
+            end
+        end)
         for k, v in pairs(extra or {}) do rep[k] = v end
         bot.pending = nil
         bot.cpp = nil
