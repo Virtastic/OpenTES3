@@ -1506,17 +1506,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     blockers.push('[server].password is empty — the sim peer authenticates with it, and an '
       + 'empty one refuses every peer');
   }
-  // SINGLE PLAYER DOES NOT SIMULATE ANYTHING HERE, so none of the above applies to it.
-  //
-  // The two modes are genuinely different products sharing a server. In multiplayer this
-  // process owns the world and runs a headless OpenMW to move every NPC, so no game data
-  // means no world and the blockers above are exactly right. Single player is the launcher's
-  // "cloud locker": the engine runs in the player's own browser against their own uploaded
-  // files, and this server holds accounts, that library and their saves. It has no world to
-  // simulate, so demanding a sim peer and a server-side copy of Morrowind put a perfectly
-  // healthy locker into setup mode, refusing the player it was set up for and reporting
-  // itself unhealthy for a job it was never asked to do.
-  //
+  // There is no other server mode to exempt: single player (OT3-293) runs in the browser and
+  // never reaches this process, so every blocker above always applies.
   const setupMode = blockers.length > 0 && opts.requireGameData !== false;
   if (setupMode) {
     log('error', 'server.setup_mode', {

@@ -120,9 +120,8 @@ export class SocialStore {
       CREATE INDEX IF NOT EXISTS invite_to ON invite(toAcct);
       -- Presence mode is a per-account PREFERENCE, so it persists.
       -- WHO IS ONLINE, SERVER-WIDE. Every world is its own PROCESS with its own roster, so a
-      -- world could only ever see its own occupants: a friend playing in their own solo world
-      -- read as OFFLINE, a party member elsewhere had no location, and the Players list showed
-      -- one world's population as if it were the server's. Presence is therefore shared state,
+      -- world could only ever see its own occupants (the front door and a restarting world
+      -- each have their own roster). Presence is therefore shared state,
       -- like friendships and parties, rather than something each process infers alone.
       -- Rows are refreshed on a heartbeat and read with a TTL, so a world that dies without
       -- cleaning up ages out instead of leaving ghosts online forever.
@@ -168,8 +167,8 @@ export class SocialStore {
         mode    TEXT NOT NULL
       );
       -- Availability (Online/Offline) is a SEPARATE axis from presence: presence is "who may
-      -- see my location", availability is "am I reachable + where am I routed". Offline peels
-      -- the player into their solo world and hides them from friends' online lists. Persists
+      -- see my location", availability is "am I reachable". Offline hides the player from
+      -- friends' online lists and refuses invites. Persists
       -- so a player who went Offline stays Offline across a reconnect until they choose Online.
       CREATE TABLE IF NOT EXISTS availability_pref (
         account TEXT PRIMARY KEY,

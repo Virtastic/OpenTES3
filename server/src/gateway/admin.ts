@@ -170,8 +170,8 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
     deleteAccount: async (key) => {
       // Same order as the single-world path (server.ts): cut the live sessions, drain the
       // write-behind, then erase. Here the sessions live in the WORLDS, so every running
-      // game is told to kick; and the character's solo world is retired, or its next flush
-      // wrote the character straight back (the row without a slot that #188 found).
+      // game is told to kick, or its next flush wrote the character straight back (the row
+      // without a slot that #188 found).
       const account = await deps.accounts.get(key);
       const h = GATEWAY_ACTOR_HEADERS;
       await Promise.all(deps.worlds.list().filter((w) => w.up).map((g) =>

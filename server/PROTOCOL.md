@@ -288,8 +288,6 @@ character is in it (OT3-31, OT3-58). Parties are a social layer on top of the on
 - **Rule floor.** `timeSkip` is `off` and PvP is on with `pvpZone = "wilderness"` unless the
   operator has stated otherwise.
 
-None of this applies to a standalone single-world server, which defaults to `public` but is
-that operator's real game.
 
 `SessionHello` carries an optional **`simulatesActors: true`** and an optional **`system: true`**
 (a headless sim peer, Phase H: exempt from the player list, `playerCount`/`maxPlayers`,
@@ -389,9 +387,10 @@ Server → client:
 
 Rules: one active session per account (later login supersedes, old socket gets
 `SUPERSEDED`); Hello timeout 10 s (disconnect code `BAD_PROTO`); auth attempts limited
-5/min/IP; failed auth = `AUTH_FAILED` + close (retry = reconnect). Engine-hash and content
-policies use adopt-first-canonical: the first player's Hello sets the reference until the
-server empties (`strict` content mode is an M0 stub behaving as `names`). Join semantics:
+5/min/IP; failed auth = `AUTH_FAILED` + close (retry = reconnect). The content list is
+pinned from the sim peer's own manifest (remembered across boots; a brand-new world turns
+players away with `SHUTDOWN` until its peer reports). The engine hash is adopt-first only
+while `[engine] pin` is empty. Join semantics:
 `PlayerJoinWorld` broadcasts to everyone in-world including the joiner; `PlayerList` goes to
 the joiner only; MOTD arrives both in Welcome and as a `channel:"server"` ChatMessage.
 Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omitted keys.

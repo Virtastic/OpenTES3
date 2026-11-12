@@ -241,11 +241,9 @@ export class WorldM7 {
     switch (name) {
       case 'WorldTimeRequest': {
         if (body.get('reason') === 'jail') { this.jail(player, body.get('advanceHours')); break; }
-        // Phase 2.5: sleeping advances the clock for EVERYONE, so who may do it is a
-        // world rule. Public worlds refuse outright (one stranger must not fast-forward a
-        // hundred people into the night); party worlds let the leader decide for the
-        // group; a solo world is unrestricted. Refusals are TOLD to the player — a Rest
-        // that silently does nothing gets pressed again and then reported as a bug.
+        // Phase 2.5: who may move the shared clock is a world rule ([rules] timeSkip; the one
+        // world has no owning player). Refusals are TOLD to the player — a Rest that silently
+        // does nothing gets pressed again and then reported as a bug.
         // OT3-108: REST AND WAIT ARE PERSONAL. 200 resting players skipped months of restocks,
         // respawns and schedules for everyone. A rest now heals and levels on the resting
         // client and moves only that character's clock offset; the shared sky never skips.

@@ -75,7 +75,7 @@ export class BanStore {
   // READ THROUGH TO THE DB, not the boot-time snapshot. bans.db is SHARED by every world
   // process the gateway spawns plus the front door, so an in-memory map is only ever correct
   // for bans that existed when THIS process started: ban someone from world A and they walk
-  // straight back into world B, or their own already-running solo world, because B's copy
+  // straight back into world B (any second process: a restarted world, the front door), because B's copy
   // predates the ban. (The map was written when a deployment was one process.) A prepared
   // statement against a WAL database is cheap enough for the accept path, and `load()` stays
   // as the warm cache for the list/report views.

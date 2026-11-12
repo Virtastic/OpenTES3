@@ -1,15 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// Tier detection: does this server have usable game data of its own?
+// Game data detection: does this server have usable game data of its own?
 //
-// THE RELAY SERVER NEEDS NO GAME DATA. Multiplayer — movement, chat, objects, quests, combat,
-// friends — works with an empty folder, and always has. Game data buys ONE thing: the sim
-// peer (Phase H), which simulates NPCs on the operator's machine instead of in a player's
-// browser. So an empty folder degrades to "NPCs simulated by a player's client", never to
-// "no multiplayer".
-//
-//   tier 1  no/invalid game data  -> full multiplayer, client-authority NPCs
-//   tier 2  valid game data       -> tier 1 + a sim peer holds the cells
+// The world needs it: the sim peer runs the server's own game data and is the only thing that
+// simulates NPCs. Without it (or without a peer binary) server.ts boots in SETUP MODE and
+// refuses players; there is no client-simulated fallback (the old "tier 1" is gone). Only the
+// test entry point (testhost.ts, requireGameData:false) runs a world without it.
 //
 // This module ONLY validates and reports. It deliberately does NOT build a content manifest:
 // a real client's list starts `builtin.omwscripts`, `openmw-template.omwgame` — both from the
@@ -55,7 +51,7 @@ const ARCHIVE_EXT = /\.(bsa|ba2)$/i;
 
 /**
  * Inspect `dir` and decide whether a sim peer could actually run against it.
- * Never throws: an unreadable or absent folder is simply tier 1.
+ * Never throws: an unreadable or absent folder is simply not ok.
  *
  * `order` is the operator's load order from the dashboard's mod manager (modlist.json),
  * already reconciled against the folder. Omitted, or empty, means the historical behaviour:

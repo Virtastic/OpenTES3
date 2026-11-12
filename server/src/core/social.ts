@@ -145,8 +145,8 @@ export class Social {
 
   /** PRESENCE IS SERVER-WIDE, not per-world. Every world is its own process with its own
    *  roster, so asking the local roster alone answered "is my friend online?" with "is my
-   *  friend in MY world?" — a friend in their own solo world read as offline, and a party
-   *  member elsewhere had no location. Local first (it is authoritative and current), then the
+   *  friend in MY process?" — the front door and a restarting world each hold their own
+   *  roster. Local first (it is authoritative and current), then the
    *  shared presence table for everyone else. */
   private presenceOf(acct: AccountKey): { online: boolean; cellKey?: string; world?: string; mode?: string } {
     const local = this.onlinePlayer(acct);
@@ -236,8 +236,8 @@ export class Social {
     // cellKey is gated by the SUBJECT's presence mode, not merely by friendship: a player
     // who set themselves to private stays hidden from friends too, which is
     // the entire point of choosing it.
-    // Availability is a hard gate over connectedness: an Offline player is CONNECTED (they
-    // are off in their own solo world) but must read as offline to friends — hidden, and
+    // Availability is a hard gate over connectedness: an Offline player is CONNECTED (in the
+    // one world, playing) but must read as offline to friends — hidden, and
     // with no location, exactly as if disconnected.
     // Server-wide: `p` is only this world's copy, and a friend elsewhere is still online.
     const where = this.presenceOf(subject);
@@ -560,8 +560,7 @@ export class Social {
 
   // ------------------------------------------------------------ availability
   // Online/Offline — a DIFFERENT axis from presence (see availability_pref). Offline hides
-  // the player from friends' online lists and refuses inbound invites/joins; the client
-  // pairs it with peeling into the solo world. Default Online.
+  // the player from friends' online lists and refuses inbound invites. Default Online.
 
   availability(acct: AccountKey): 'online' | 'offline' {
     return this.d.store.getAvailability(acct) === 'offline' ? 'offline' : 'online';

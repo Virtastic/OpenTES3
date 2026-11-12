@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// Content policy gate. M0 simplification (documented in PROTOCOL.md/README): the server
-// has no game data, so in "names" mode the FIRST player's manifest becomes the session's
-// canonical manifest (exact name+size+order); it is dropped once no session that passed
-// the check remains connected. "strict" (sha256) is stubbed and behaves like "names"
-// until M1; "off" skips the check entirely.
+// Content policy gate. The world's canonical manifest is pinned from the sim peer
+// (setAuthoritative). "names" compares name+order, "strict" adds per-file sha256 from the
+// server's own files, "off" skips the check. The adopt-first fallback in check() (first
+// player defines the list) is reached by the peerless test host (testhost.ts), and in a
+// deployment only by a BRAND-NEW world whose peer was disabled before it ever reported
+// (connection.ts admits players once simPeers.disabledReason is set).
 
 import type { ManifestEntry } from '../proto/session';
 import { log } from '../log';
@@ -90,8 +91,8 @@ export class ContentGate {
       if (hashMismatch) return { ok: false, detail: hashMismatch };
     }
     if (this.canonical === null) {
-      // Adopt-first (tier 1): the server has no data of its own, so the first player defines
-      // the session. Never reached once setAuthoritative has run.
+      // Adopt-first: the peerless test host, or a new world whose peer never reported.
+      // Never reached once setAuthoritative has run.
       this.canonical = manifest.map((e) => ({ ...e }));
       this.holders++;
       return { ok: true };
