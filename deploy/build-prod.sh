@@ -19,7 +19,7 @@
 # Rules (CLAUDE.md "Building on a shared machine"): one build at a time under the lock, a memory
 # check first, BUILD_JOBS=2 for the peer, TEST_HOOKS=0 for the engine (never 1 in production).
 #
-# Verification, after the builds:
+# Verification, after the builds (deploy/lib/verify-images.sh):
 #   engine: the versioned openmw.js exports no omw_debug_* (C++ hooks compiled out,
 #           configure-openmw.sh -DOMW_TEST_HOOKS), and openmw.data carries no
 #           scripts/mp/buildflags.lua ("testHooks = true", link-openmw.sh) while still carrying
@@ -46,7 +46,8 @@ PEER_TAG="${PEER_TAG:-openmw-mp:prod}"
 PHASE_TABLES="${PHASE_TABLES:-image}"
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
 LOCK="${LOCK:-/tmp/omw-build.lock}"
-TABLES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json"
+# shellcheck source=deploy/lib/verify-images.sh
+. "$REPO/deploy/lib/verify-images.sh"
 
 run() {
   echo "+ $*"
@@ -86,36 +87,10 @@ build_peer() {
     -t "$PEER_TAG" "$REPO"
 }
 
-verify_engine() {
-  echo "==> verify $ENGINE_TAG: test hooks compiled out"
-  # shellcheck disable=SC2016
-  run docker run --rm --entrypoint sh "$ENGINE_TAG" -c '
-    set -e
-    d=/srv/e/$(cat /srv/engine-version.txt)
-    [ -s "$d/openmw.js" ] && [ -s "$d/openmw.data" ] || { echo "FAIL no engine in $d"; exit 1; }
-    if grep -q omw_debug_ "$d/openmw.js"; then echo "FAIL openmw.js exports omw_debug_* (TEST_HOOKS=1 build)"; exit 1; fi
-    grep -q "scripts.mp.buildflags" "$d/openmw.data" || { echo "FAIL player.lua not found in openmw.data; the check cannot see the baked Lua"; exit 1; }
-    if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
-    echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua ($d)"'
-}
-
-verify_peer() {
-  if [ "$PHASE_TABLES" = host ]; then
-    echo "==> verify $PEER_TAG: phase tables skipped (PHASE_TABLES=host)"
-    return 0
-  fi
-  echo "==> verify $PEER_TAG: phase tables present and non-empty"
-  run docker run --rm --entrypoint sh "$PEER_TAG" -c "
-    set -e
-    for f in $TABLES; do
-      [ -s /app/phase-tables/\$f ] || { echo \"FAIL /app/phase-tables/\$f missing or empty\"; exit 1; }
-    done
-    # Not just present: the two core tables must hold more than an empty {} or [].
-    for f in phase-quests.json phase-cells.json; do
-      [ \$(wc -c < /app/phase-tables/\$f) -gt 64 ] || { echo \"FAIL /app/phase-tables/\$f is effectively empty\"; exit 1; }
-    done
-    echo 'ok   phase tables: $TABLES'"
-}
+# The checks themselves live in deploy/lib/verify-images.sh; deploy-compose.sh runs them again on
+# the tags it ships.
+verify_engine() { verify_engine_image "$ENGINE_TAG"; }
+verify_peer() { verify_peer_image "$PEER_TAG" "$PHASE_TABLES"; }
 
 # One lock for the whole run, taken BEFORE the memory check, so both builds run back to back
 # and nothing else on the machine builds in between or alongside.

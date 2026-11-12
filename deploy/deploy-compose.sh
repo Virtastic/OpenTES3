@@ -9,9 +9,11 @@
 #   deploy/deploy-compose.sh [--dry-run] [--host ALIAS] [--engine-dir DIR] [--peer-dir DIR]
 #                            [--engine-tag TAG] [--peer-tag TAG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR]
+#                            [--allow-test-env]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
-# GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE, HEALTH_TIMEOUT).
+# GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE, HEALTH_TIMEOUT,
+# PHASE_TABLES, ALLOW_TEST_ENV=1).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
@@ -22,6 +24,13 @@
 #               mode 700. Backups are never pruned by this script; delete old ones by hand.
 #   GATE_URL    public base URL the gates run against (https://<PUBLIC_HOST>)
 #   PUBLIC_HOST / APEX_HOST  for ci/jenkins/host-gate.sh (APEX_HOST optional)
+#   PHASE_TABLES  image (default) or host, as for build-prod.sh
+#
+# Pre-flight, before anything running is touched (OT3-322): the tags about to be shipped get the
+# same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
+# non-empty phase tables in the peer unless PHASE_TABLES=host), and `docker compose config` of
+# both projects on the host must not set any TEST_ONLY_ENV switch below; --allow-test-env skips
+# only the latter, for a deliberate test deployment.
 #
 # Steps: tag the running images :prev on the host -> stop both (grace period) -> back up the data
 # dir (tools/backup-sqlite.mjs in the previous peer image + a tarball; any failure stops the
@@ -50,6 +59,7 @@ while [ $# -gt 0 ]; do
     --public-host) PUBLIC_HOST="$2"; shift ;;
     --apex-host) APEX_HOST="$2"; shift ;;
     --data-dir) DATA_DIR="$2"; shift ;;
+    --allow-test-env) ALLOW_TEST_ENV=1 ;;
     -h|--help) sed -n '5,35p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -72,6 +82,22 @@ HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ENGINE_PREV="${ENGINE_TAG%:*}:prev"
 PEER_PREV="${PEER_TAG%:*}:prev"
+PHASE_TABLES="${PHASE_TABLES:-image}"
+ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
+case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
+
+# Environment switches that weaken production checks (server/src/config.ts, server/src/core/,
+# server/docker-entrypoint.sh). The deploy refuses a compose config that sets any of them to a
+# value other than empty or 0, unless --allow-test-env.
+TEST_ONLY_ENV=(
+  OMW_ALLOW_TEST_BUILDS   # config.ts: engine.refuseTestBuilds=false, serves a TEST_HOOKS=1 engine
+  OMW_ALLOW_HARNESS_AUTH  # config.ts: login.allowHarnessAuth (harness login) and probation 0
+  OMW_NO_PROBATION        # config.ts: probationHours 0 and global chat cooldown 0 (test suite)
+  OMW_DEV_BOTS            # config.ts: fake players holding real roster/friend/party rows
+  OMW_TRIAGE_DIAG         # core/triage.ts: harness-only per-swing diagnostic log lines
+)
+# docker-entrypoint.sh reads only OMW_DATA/CLIENT/RUN_AS/DEFAULT_MODE/HEAP_MB/PORT/BASE_PORT,
+# none of which disables a check.
 
 say() { echo "==> $*"; }
 # local command
@@ -84,6 +110,51 @@ remote() { echo "+ ssh $HOST '$1'"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes "$HOS
 remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST '$1'" >&2; echo "<$2>"; else ssh -o BatchMode=yes "$HOST" "$1"; fi; }
 
 compose() { remote "cd '$1' && docker compose $2"; }
+
+# Run a script (stdin) on the host with positional arguments; the script text is never
+# interpolated, every argument is %q-quoted for the remote shell.
+remote_script() {
+  local script args=() a
+  script="$(cat)"
+  for a in "$@"; do args+=("$(printf '%q' "$a")"); done
+  echo "+ ssh $HOST bash -s -- ${args[*]} <<'EOF'"; printf '%s\n' "$script" | sed 's/^/    | /'; echo "  EOF"
+  [ "$DRY" = 1 ] || ssh -o BatchMode=yes "$HOST" bash -s -- "${args[@]}" <<<"$script"
+}
+
+# ---------------------------------------------------------------- 0. pre-flight
+# shellcheck source=deploy/lib/verify-images.sh
+. "$REPO/deploy/lib/verify-images.sh"
+say "0/7 pre-flight: verify the images about to be shipped"
+verify_engine_image "$ENGINE_TAG" || { echo "FAILED: $ENGINE_TAG is not a production engine; refusing to deploy" >&2; exit 1; }
+verify_peer_image "$PEER_TAG" "$PHASE_TABLES" || { echo "FAILED: $PEER_TAG has no usable phase tables; refusing to deploy" >&2; exit 1; }
+
+say "0/7 pre-flight: effective compose config on $HOST sets no test-only switch (${TEST_ONLY_ENV[*]})"
+if [ "$ALLOW_TEST_ENV" = 1 ]; then
+  echo "    --allow-test-env: SKIPPED. This is a test deployment, not a production one."
+else
+  # Prints only the NAMES of offending variables: compose config also holds secrets.
+  # shellcheck disable=SC2016
+  if ! remote_script "$ENGINE_DIR" "$PEER_DIR" -- "${TEST_ONLY_ENV[@]}" <<'EOF'
+set -u
+dirs=(); while [ "$1" != -- ]; do dirs+=("$1"); shift; done; shift
+bad=0
+for d in "${dirs[@]}"; do
+  cfg="$(cd "$d" && docker compose config)" || { echo "FAIL docker compose config failed in $d" >&2; exit 1; }
+  for v in "$@"; do
+    # environment as a map (KEY: value) or a list (- KEY=value); value quotes stripped
+    val="$(printf '%s\n' "$cfg" | sed -nE "s/^[[:space:]]*(-[[:space:]]*)?[\"']?$v[[:space:]]*[:=][[:space:]]*//p" | head -n1 | tr -d "\"' \r")"
+    if [ -n "$val" ] && [ "$val" != 0 ] && [ "$val" != null ] && [ "$val" != "''" ]; then
+      echo "FAIL $d: compose config sets $v (test-only)" >&2; bad=1
+    fi
+  done
+done
+[ "$bad" = 0 ] && echo "ok   no test-only switch in the compose config"
+exit "$bad"
+EOF
+  then
+    echo "FAILED: a test-only environment switch is set; refusing to deploy (--allow-test-env to override)" >&2; exit 1
+  fi
+fi
 
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/7 tag the running images :prev on $HOST"
