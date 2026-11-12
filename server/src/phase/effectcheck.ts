@@ -28,7 +28,7 @@
 //   - content the scan did not see (a mod added after the image build) is all unexpected,
 //     until its ids go in questEffectAllow.
 import { log } from '../log';
-import { metrics } from '../metrics';
+import { census, metrics } from '../metrics';
 import type { CaptureEvent } from './capture';
 
 export type EffectCheckMode = 'off' | 'observe' | 'enforce';
@@ -139,6 +139,7 @@ export class EffectCheck {
     if (v !== 'unexpected') { count(v); return 'ok'; }
     const refuse = this.deps.mode === 'enforce';
     count(refuse ? 'unexpected_refused' : 'unexpected_observed');
+    census('effect_unexpected', { script: ev.script, cell: ev.cellKey, record: target }); // OT3-440
     log('warn', 'phase.effect_unexpected', {
       charId, kind: ev.kind, target, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null, mode: this.deps.mode,
     });
