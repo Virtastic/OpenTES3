@@ -8585,5 +8585,48 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('avatars.lua -- a spell add that did not take is retried, a bounded number of times (OT3-300)')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local C = package.loaded['openmw.core']
+    local now = 100
+    C.getRealTime = function() return now end
+    local book, refuse = {}, { ['fresh spell'] = 2, ['never'] = 99 } -- adds that fail this many times
+    local adds = {}
+    T.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = { id = sid } end
+      return setmetatable(t, { __index = {
+        add = function(_, sid)
+          adds[sid] = (adds[sid] or 0) + 1
+          if (refuse[sid] or 0) > 0 then refuse[sid] = refuse[sid] - 1 else book[sid] = true end
+        end,
+        remove = function(_, sid) book[sid] = nil end } })
+    end
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local body = { id = 'sp1', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [8] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.avatarDocs[8] = { spells = { 'fireball', 'fresh spell', 'never' } }
+    av.applyAvatarDoc(8)
+    check('the first adds: one took, two did not', book.fireball and not book['fresh spell'] and not book.never)
+    for _ = 1, 12 do now = now + 1; av.avatarDocTick() end
+    check('the failed add is retried until it takes', book['fresh spell'] == true and adds['fresh spell'] == 3, tostring(adds['fresh spell']))
+    check('...a spell that never takes is tried a bounded number of times', adds.never == 5, tostring(adds.never))
+    check('...and nothing is left pending', next(av.spellAddPending) == nil)
+    check('the spell that took the first time is added once', adds.fireball == 1)
+    -- A cure in the window is not undone by the retry.
+    refuse.ataxia = 1
+    av.avatarDocs[8] = { spells = { 'fireball', 'fresh spell', 'ataxia' } }
+    av.applyAvatarDoc(8)
+    av.applyRestore(8, { cure = { 'ataxia' } })
+    for _ = 1, 6 do now = now + 1; av.avatarDocTick() end
+    check('a cured spell is not re-added by the retry', book.ataxia == nil and adds.ataxia == 1, tostring(adds.ataxia))
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

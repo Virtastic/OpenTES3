@@ -177,6 +177,7 @@ local function applyAvatarDoc(id)
     for _, sid in ipairs(doc.spells or {}) do
         if prevGrant == nil or not prevGrant[sid] then
             pcall(function() types.Actor.spells(obj):add(sid) end)
+            M.noteSpellAdd(id, obj, sid)
         end
     end
     -- INVENTORY: the doc is the avatar's truth. reconcile.lua grants the shortfall and sheds the
@@ -324,6 +325,7 @@ function M.applyRestore(id, data)
             local sid = worldmp.toLocal(net)
             pcall(function() types.Actor.spells(obj):remove(sid) end)
             if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil end
+            M.forgetSpellAdd(id, net)
             -- Reportable again if the world gives it back later (avatarEffectsTick).
             local rep = M.avatarSpellsReported and M.avatarSpellsReported[id]
             if rep then rep[sid] = nil end
@@ -350,6 +352,58 @@ function M.carryBodyState(obj)
     return ok and out or nil
 end
 
+-- A SPELL ADD THAT DID NOT TAKE IS TRIED AGAIN, A FEW TIMES (OT3-300). Since OT3-278 a doc adds
+-- a spell only when it is new to the doc, so an add that failed (a record not registered on this
+-- engine yet, a body not ready) stayed missing until the body was rebuilt. Each add is checked
+-- once it can have landed (adds apply at the end of the frame, magicbindings.cpp); still absent,
+-- it is added again, up to SPELL_ADD_TRIES, then said once and dropped. Cleared when the body has
+-- it, when the doc stops listing it, on a cure (applyRestore) and on a new body.
+local SPELL_ADD_CHECK_S, SPELL_ADD_TRIES = 0.5, 5
+local spellAddPending = {} -- id -> { obj = body id, spells = { sid -> { tries, at } } }
+function M.noteSpellAdd(id, obj, sid)
+    local e = spellAddPending[id]
+    if not e or e.obj ~= obj.id then e = { obj = obj.id, spells = {} }; spellAddPending[id] = e end
+    if not e.spells[sid] then e.spells[sid] = { tries = 1, at = core.getRealTime() + SPELL_ADD_CHECK_S } end
+end
+function M.forgetSpellAdd(id, sid)
+    local e = spellAddPending[id]
+    if e then e.spells[sid] = nil end
+end
+local function spellAddRetryTick(now)
+    for id, e in pairs(spellAddPending) do
+        local p = puppets and puppets[id]
+        local obj = p and p.obj
+        if not (obj and obj:isValid() and obj.id == e.obj) then spellAddPending[id] = nil
+        else
+            local listed = {}
+            for _, sid in ipairs((avatarDocs[id] and avatarDocs[id].spells) or {}) do listed[sid] = true end
+            local present = {}
+            pcall(function()
+                for _, sp in pairs(types.Actor.spells(obj)) do
+                    local sid = type(sp) == 'table' and sp.id or sp
+                    if sid then present[sid] = true end
+                end
+            end)
+            local left = false
+            for sid, st in pairs(e.spells) do
+                if present[worldmp.toLocal(sid)] or present[sid] or not listed[sid] then e.spells[sid] = nil
+                elseif now >= st.at then
+                    if st.tries >= SPELL_ADD_TRIES then
+                        print(string.format('[mp] avatar #%s: spell %s did not take after %d adds; left off this body', tostring(id), tostring(sid), st.tries))
+                        e.spells[sid] = nil
+                    else
+                        pcall(function() types.Actor.spells(obj):add(sid) end)
+                        st.tries, st.at = st.tries + 1, now + SPELL_ADD_CHECK_S * st.tries
+                        left = true
+                    end
+                else left = true end
+            end
+            if not left then spellAddPending[id] = nil end
+        end
+    end
+end
+M.spellAddPending = spellAddPending
+
 -- One apply per avatar per frame, with the latest doc (MP_AvatarState only marks). Keys are
 -- collected first: a pass may mark its own avatar dirty again for the next frame.
 local function avatarDocTick()
@@ -361,6 +415,7 @@ local function avatarDocTick()
     -- body spawned ever landed (a mid-session setskill never reached the avatar's hit roll).
     for _, id in ipairs(ids) do avatarDocDirty[id] = nil end
     for _, id in ipairs(ids) do applyAvatarDoc(id) end
+    if next(spellAddPending) ~= nil then spellAddRetryTick(core.getRealTime()) end
 end
 
 -- Phase 3 (peer only): stream the authoritative avatar poses back. mp.sendAvatarMoveBatch
