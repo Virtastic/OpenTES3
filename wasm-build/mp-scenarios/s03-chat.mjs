@@ -26,9 +26,13 @@ export default async function run(ctx) {
     ctx.launchClient('bot-b'),
   ]);
 
-  // MOTD: harness stamps a per-run motd into the server config; it must be the last server
-  // chat line each client saw at this point (nothing else has been sent yet).
-  const motdExpr = `(window.omw.state.lastChat||"").includes(${JSON.stringify(ctx.motd)})`;
+  // MOTD: harness stamps a per-run motd into the server config; each client must hold it as a
+  // SERVER-channel line in its chat log (player.lua chatLog). Not lastChat: since OT3-32
+  // (c75e876a) the second joiner's demo character name "player" is already taken, so the server
+  // sends a server-channel rename notice right after the MOTD and that becomes the last server line.
+  const motdExpr = `(() => { try { return JSON.parse(window.omw.state.chatLog || "[]").some((m) =>
+    m && m.channel === "server" && String(m.text || "").includes(${JSON.stringify(ctx.motd)})); }
+    catch { return false; } })()`;
   await a.waitFor(motdExpr, 5000, `MOTD on ${a.name}`);
   await b.waitFor(motdExpr, 5000, `MOTD on ${b.name}`);
   ctx.log('ok: MOTD reached both clients');
