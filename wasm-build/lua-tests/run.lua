@@ -9079,6 +9079,9 @@ do
     and select(2, te:gsub('notePose%(ptr, moveEffectCell%(ptr%)%)', '')) == 2)
   check('a pose skips actors and a move into another cell',
     te:find('|| ptr.getClass().isActor()', 1, true) ~= nil and te:find('MWMP::cellKeyOf(*ptr.getCell()) != cellKeyBefore', 1, true) ~= nil)
+  check('PlaySound3D / loops / StopSound / 2D PlaySound are noted',
+    select(2, se:gsub('noteSound3D%(TLoop %? "soundloop" : "sound3d"', '')) == 2 and se:find('noteSound3D("soundstop"', 1, true) ~= nil
+    and select(2, se:gsub('noteSound2D%(sound, ', '')) == 2)
   check('scriptfx.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptfx.lua', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller settles poses before the meter and routes the fx kinds',

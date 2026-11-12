@@ -23,6 +23,37 @@ namespace MWScript
 {
     namespace Sound
     {
+        namespace
+        {
+            // OT3-307: a WORLD script's sound on the sim peer played to a headless engine. Noted
+            // with the sound id as mRecordId (puppets.hpp ScriptNote sound*); scripts/mp relays it
+            // as ScriptSound and every client that sees the object's cell plays it on its copy.
+            void noteSound3D(const char* kind, const MWWorld::Ptr& ptr, const ESM::RefId& sound, float volume, float pitch)
+            {
+                if (!MWMP::notesWorldEffect(ptr))
+                    return;
+                MWMP::ScriptNote note = MWMP::effectNote(kind, ptr);
+                note.mRecordId = sound.getRefIdString();
+                note.mValue = volume;
+                note.mPitch = pitch;
+                MWMP::recordScriptNote(std::move(note));
+            }
+
+            // ...and a 2D PlaySound (a crank's clunk in an OnActivate block): no object to play it
+            // on, so only the causing player's client plays it.
+            void noteSound2D(const ESM::RefId& sound, float volume, float pitch)
+            {
+                if (!MWMP::worldScriptRunning())
+                    return;
+                MWMP::ScriptNote note;
+                note.mKind = "sound2d";
+                note.mRecordId = sound.getRefIdString();
+                note.mValue = volume;
+                note.mPitch = pitch;
+                MWMP::recordScriptNote(std::move(note));
+            }
+        }
+
         template <class R>
         class OpSay : public Interpreter::Opcode0
         {
@@ -90,6 +121,7 @@ namespace MWScript
 
                 MWBase::Environment::get().getSoundManager()->playSound(
                     sound, 1.0, 1.0, MWSound::Type::Sfx, MWSound::PlayMode::NoEnv);
+                noteSound2D(sound, 1.f, 1.f); // OT3-307
             }
         };
 
@@ -109,6 +141,7 @@ namespace MWScript
 
                 MWBase::Environment::get().getSoundManager()->playSound(
                     sound, volume, pitch, MWSound::Type::Sfx, MWSound::PlayMode::NoEnv);
+                noteSound2D(sound, volume, pitch); // OT3-307
             }
         };
 
@@ -125,6 +158,7 @@ namespace MWScript
 
                 MWBase::Environment::get().getSoundManager()->playSound3D(ptr, sound, 1.0, 1.0, MWSound::Type::Sfx,
                     TLoop ? MWSound::PlayMode::LoopRemoveAtDistance : MWSound::PlayMode::Normal);
+                noteSound3D(TLoop ? "soundloop" : "sound3d", ptr, sound, 1.f, 1.f); // OT3-307
             }
         };
 
@@ -147,6 +181,7 @@ namespace MWScript
 
                 MWBase::Environment::get().getSoundManager()->playSound3D(ptr, sound, volume, pitch, MWSound::Type::Sfx,
                     TLoop ? MWSound::PlayMode::LoopRemoveAtDistance : MWSound::PlayMode::Normal);
+                noteSound3D(TLoop ? "soundloop" : "sound3d", ptr, sound, volume, pitch); // OT3-307
             }
         };
 
@@ -162,6 +197,7 @@ namespace MWScript
                 runtime.pop();
 
                 MWBase::Environment::get().getSoundManager()->stopSound3D(ptr, sound);
+                noteSound3D("soundstop", ptr, sound, 0.f, 1.f); // OT3-307
             }
         };
 
