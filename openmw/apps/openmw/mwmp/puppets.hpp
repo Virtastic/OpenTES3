@@ -368,6 +368,13 @@ namespace MWMP
      *  that does not send it) forwards every world script, the pre-OT3-290 behaviour. */
     void setScriptUsesOnActivate(std::string_view scriptId);
     bool scriptUsesOnActivate(std::string_view scriptId);
+    /** OT3-292: ONDEATH FOR CLIENT SCRIPTS. A puppet's death animation sets the engine's died
+     *  flag on every client that sees it, but only the characters the server credits with the
+     *  kill (ActorOnDeath) may run a client-class script's OnDeath. The grant waits on the ref
+     *  (60 s, bounded) and OnDeath consumes it once the actor is dead; a client-class script on
+     *  a client without a grant reads OnDeath as 0. */
+    void grantOnDeath(ESM::RefNum ref);
+    bool takeOnDeathGrant(ESM::RefNum ref);
 
     /** The wire's cell key (scripts/mp cellKeyOfObj): "x,y" for an exterior, the lower-cased
      *  name otherwise. */

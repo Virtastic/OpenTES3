@@ -208,6 +208,18 @@ namespace MWScript
                     note.mRecordId = name.getRefIdString();
                     MWMP::recordScriptNote(std::move(note));
                 }
+                // OT3-292: the mirror case. A world script on the peer starting a CLIENT script
+                // cannot run it here; the causing player's client must. recordScriptNote stamps
+                // the causer (mBy); Lua forwards it (PeerScriptStart) and the server starts it on
+                // that player's client only.
+                else if (MWMP::isSimPeer()
+                    && MWMP::scriptClassOf(name.getRefIdString()) == MWMP::ScriptClass::Client)
+                {
+                    MWMP::ScriptNote note;
+                    note.mKind = "clientstartscript";
+                    note.mRecordId = name.getRefIdString();
+                    MWMP::recordScriptNote(std::move(note));
+                }
             }
         };
 

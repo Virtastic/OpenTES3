@@ -748,6 +748,18 @@ namespace MWMP
             static std::unordered_set<std::string> v;
             return v;
         }
+        struct DeathGrant
+        {
+            ESM::RefNum mRef;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        constexpr std::size_t sMaxDeathGrants = 256;
+        constexpr int sDeathGrantTtlSeconds = 60;
+        std::vector<DeathGrant>& deathGrants()
+        {
+            static std::vector<DeathGrant> v;
+            return v;
+        }
     }
 
     void setScriptUsesOnActivate(std::string_view scriptId)
@@ -761,6 +773,38 @@ namespace MWMP
         // An empty set is a table without the list (an older server): forward every world
         // script, as before -- the peer bounces a default action back (defaultactivate).
         return set.empty() || set.count(Misc::StringUtils::lowerCase(scriptId)) > 0;
+    }
+
+    void grantOnDeath(ESM::RefNum ref)
+    {
+        if (!ref.isSet())
+            return;
+        auto& v = deathGrants();
+        const auto now = std::chrono::steady_clock::now();
+        v.erase(std::remove_if(v.begin(), v.end(),
+                    [&](const DeathGrant& g) {
+                        return g.mRef == ref || now - g.mAt > std::chrono::seconds(sDeathGrantTtlSeconds);
+                    }),
+            v.end());
+        if (v.size() >= sMaxDeathGrants)
+            v.erase(v.begin());
+        v.push_back(DeathGrant{ ref, now });
+    }
+
+    bool takeOnDeathGrant(ESM::RefNum ref)
+    {
+        auto& v = deathGrants();
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = v.begin(); it != v.end(); ++it)
+        {
+            if (it->mRef == ref)
+            {
+                const bool fresh = now - it->mAt <= std::chrono::seconds(sDeathGrantTtlSeconds);
+                v.erase(it);
+                return fresh;
+            }
+        }
+        return false;
     }
 
     void setScriptClass(std::string_view scriptId, ScriptClass cls)

@@ -1166,6 +1166,14 @@ function quests.noteDefaultActivate(n)
     mp.sendEvent('ScriptDefaultActivate', { ref = n.ref, cellKey = n.cellKey, by = causerArg(n.by) })
 end
 
+-- OT3-292 (ScriptNote 'clientstartscript', sim peer): a world script started a CLIENT-class
+-- global script; the causing player's client runs it (server: quests.ts peerScriptStart).
+function quests.notePeerStartScript(n)
+    if not mp.isSystem() then return end
+    if type(n.recordId) ~= 'string' or n.recordId == '' then return end
+    mp.sendEvent('PeerScriptStart', { script = n.recordId, by = causerArg(n.by) })
+end
+
 -- OT3-95 (ScriptNote 'startscript'): this client started a WORLD-class global script, which
 -- only the peer runs.
 function quests.noteStartScript(n)
@@ -1221,6 +1229,13 @@ handlers.MP_ScriptDefaultActivate = function(data)
     if not (okValid and valid) then return end
     local ok, err = pcall(mp.runDefaultActivation, obj)
     if not ok then print('[mp] default activation failed: ' .. tostring(err)) end
+end
+
+-- OT3-292: a client-class global script a world script on the peer started for this character.
+handlers.MP_ClientScriptStart = function(data)
+    if mp.isSystem() or type(data.script) ~= 'string' or data.script == '' then return end
+    local ok, err = pcall(mp.startGlobalScript, data.script)
+    if not ok then print('[mp] client script start "' .. data.script .. '" failed: ' .. tostring(err)) end
 end
 
 quests.handlers = handlers

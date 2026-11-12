@@ -572,6 +572,8 @@ export class WorldState {
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[] }) => void;
+  /** OT3-292: the same death and credited humans, with the actor's address, for OnDeath delivery. */
+  onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -1471,6 +1473,7 @@ export class WorldState {
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
+      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }

@@ -740,6 +740,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292
   world.storyActors = new Set(contentTable.storyActors.keys()); // OT3-164: a story actor's death respawns
   world.personalDisposition = (player, ref, cellKey, d) => quests.notePersonalDisposition(player, ref, cellKey, d);
 

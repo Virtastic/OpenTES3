@@ -1237,6 +1237,14 @@ actors.handlers.MP_ActorDeath = function(data)
     if obj and deps.actorDeathFn then pcall(deps.actorDeathFn, obj) end
 end
 
+-- OT3-292: this character is credited with that death (server: quests.ts sendOnDeath). Its
+-- client-class script may read OnDeath once; other clients' copies never do (OpOnDeath).
+actors.handlers.MP_ActorOnDeath = function(data)
+    if mp.isSystem() or not mp.grantOnDeath then return end
+    local obj = actorOf(data)
+    if obj then pcall(mp.grantOnDeath, obj) end
+end
+
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
 actors.handlers.MP_ActorRevive = function(data)

@@ -715,6 +715,13 @@ namespace MWMP
         api["currentCauser"] = []() { return currentCauser(); };
         // OT3-283: the player id an avatar belongs to (peer), so a kill or a hit by that body
         // hands its player to the victim's script (noteRefCause Death / Hit). 0 forgets it.
+        // OT3-292: the server credited this character with the death of `obj` (ActorOnDeath):
+        // its client-class script may read OnDeath once (statsextensions.cpp OpOnDeath).
+        api["grantOnDeath"] = [](const sol::object& obj) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            grantOnDeath(obj.as<MWLua::Object>().id());
+        };
         api["setAvatarPlayer"] = [](const sol::object& obj, int playerId) {
             if (!obj.is<MWLua::Object>())
                 return;

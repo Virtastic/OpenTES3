@@ -104,6 +104,7 @@ export const QUEST_EVENTS = new Set([
   'ScriptActivate',
   'ScriptStart',
   'ScriptDefaultActivate', // OT3-290: peer -> the activating player's client
+  'PeerScriptStart', // OT3-292: peer -> the causing player's client
 ]);
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
@@ -295,6 +296,7 @@ export class Quests {
       case 'ScriptActivate': this.scriptActivate(player, body); break;
       case 'ScriptStart': this.scriptStart(player, body); break;
       case 'ScriptDefaultActivate': this.defaultActivate(player, body); break;
+      case 'PeerScriptStart': this.peerScriptStart(player, body); break;
     }
     return true;
   }
@@ -349,6 +351,37 @@ export class Quests {
     if (!target || !target.inWorld) { this.drop(player, 'ScriptDefaultActivate', `no player (${c.source})`); return; }
     if (!cellsVisible(target.cellKey, cellKey)) { this.drop(player, 'ScriptDefaultActivate', 'player out of reach'); return; }
     target.peer.sendEvent('ScriptDefaultActivate', { ...objRefToJs(ref), cellKey });
+  }
+
+  // OT3-292: ONDEATH REACHES THE CREDITED CHARACTERS ONLY. An NPC dies on the peer, which (with
+  // the class table on) does not run its client-class script; every client that sees the puppet
+  // die plays the death, but a client-class script there reads OnDeath only with this grant
+  // (mwscript OpOnDeath, mp.grantOnDeath). `credited` is the kill-credit rule's set (worldstate
+  // actorDeath: the killer and every human who saw it), and actorDeath runs once per death.
+  sendOnDeath(cellKey: string, ref: Record<string, JsLike>, credited: number[]): void {
+    if (!this.ctx.scriptClasses?.()) return;
+    for (const id of new Set(credited)) {
+      const p = this.ctx.roster.get(id);
+      if (!p || p.system || p.bot || !p.inWorld) continue;
+      p.peer.sendEvent('ActorOnDeath', { ...ref, cellKey });
+    }
+  }
+
+  // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest
+  // drivers, the Great House councillor topics, the Dark Brotherhood attacks). Only the
+  // causing player's client runs it. No causer: logged, counted and started on no one.
+  private peerScriptStart(player: Player, body: LTable): void {
+    if (player.system !== true) { this.drop(player, 'PeerScriptStart', 'not a peer'); return; }
+    const script = str(body.get('script'), 64);
+    if (!script || !SCRIPT_ID.test(script)) { this.drop(player, 'PeerScriptStart', 'invalid shape'); return; }
+    const c = countedCauserOf(player, body, this.ctx.roster, 'PeerScriptStart');
+    const target = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
+    if (!target || !target.inWorld) {
+      log('warn', 'quest.peer_script_start_unattributed', { script, source: c.source });
+      return;
+    }
+    log('info', 'quest.peer_script_start', { script, to: target.name });
+    target.peer.sendEvent('ClientScriptStart', { script: script.toLowerCase() });
   }
 
   // OT3-95: a client's StartScript of a WORLD-class global script. Only a peer runs those, so it

@@ -6193,5 +6193,67 @@ do
   check('the peer never runs a default action from the server', #ran == 0)
 end
 
+-- OT3-292: OnDeath and peer-started client scripts reach the right character's client.
+print('OT3-292 OnDeath to the credited clients; peer-started client scripts to the causer')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local se, me, lb, pp = src('mwscript/statsextensions.cpp'), src('mwscript/miscextensions.cpp'), src('mwmp/luabindings.cpp'), src('mwmp/puppets.cpp')
+  local od = se:match('class OpOnDeath(.-)\n        };') or ''
+  check('a client-class script on a client reads OnDeath only with the server grant, once the actor is dead',
+    od:find('if (MWMP::isClient())', 1, true) ~= nil and od:find('MWMP::ScriptClass::Client', 1, true) ~= nil
+    and od:find('value = dead && MWMP::takeOnDeathGrant(ptr.getCellRef().getRefNum());', 1, true) ~= nil)
+  check('a grant is consumed once, expires and is bounded', pp:find('constexpr int sDeathGrantTtlSeconds = 60;', 1, true) ~= nil
+    and pp:find('if (v.size() >= sMaxDeathGrants)', 1, true) ~= nil and (pp:match('bool takeOnDeathGrant%(ESM::RefNum ref%)(.-)\n    }') or ''):find('v.erase(it);', 1, true) ~= nil)
+  check('mp.grantOnDeath exists', lb:find('api["grantOnDeath"]', 1, true) ~= nil)
+  local ss = me:match('class OpStartScript(.-)\n        };') or ''
+  check('the peer notes a StartScript of a client-class script (causer stamped by recordScriptNote)',
+    ss:find('MWMP::isSimPeer()', 1, true) ~= nil and ss:find('note.mKind = "clientstartscript";', 1, true) ~= nil)
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('the note poller routes clientstartscript and defaultactivate', av:find("n.kind == 'clientstartscript' then\n            quests.notePeerStartScript(n)", 1, true) ~= nil
+    and av:find("n.kind == 'defaultactivate' then\n            quests.noteDefaultActivate(n)", 1, true) ~= nil)
+
+  local function boot(system)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local env = stubs.install({ system = system })
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return nil end })
+    return env, q
+  end
+  local function evs(env, name)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
+    return out
+  end
+  local env, q = boot(true)
+  q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'councilortopicshlaalu', by = 3 })
+  local e = evs(env, 'PeerScriptStart')
+  check('the peer forwards the client script with its causer', #e == 1 and e[1].script == 'councilortopicshlaalu' and e[1].by == 3)
+  q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'dbattackscript' })
+  e = evs(env, 'PeerScriptStart')
+  check('with no causer it still goes out, unattributed (the server counts and drops it)', #e == 2 and e[2].by == nil)
+  env, q = boot(false)
+  q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'x', by = 3 })
+  check('a client never forwards one', #evs(env, 'PeerScriptStart') == 0)
+  local started = {}
+  env.mp.startGlobalScript = function(id) started[#started + 1] = id end
+  q.handlers.MP_ClientScriptStart({ script = 'councilortopicshlaalu' })
+  check('the causer\'s client starts it', #started == 1 and started[1] == 'councilortopicshlaalu')
+  env, q = boot(true)
+  started = {}
+  env.mp.startGlobalScript = function(id) started[#started + 1] = id end
+  q.handlers.MP_ClientScriptStart({ script = 'councilortopicshlaalu' })
+  check('the peer never starts one from ClientScriptStart', #started == 0)
+
+  -- actors.lua: the grant goes to the engine only on a client, only for an object that is here.
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local h = ac:match('actors%.handlers%.MP_ActorOnDeath = function%(data%)(.-)\nend') or ''
+  check('MP_ActorOnDeath grants OnDeath on a client for a loaded actor only', h:find('if mp.isSystem() or not mp.grantOnDeath then return end', 1, true) ~= nil
+    and h:find('local obj = actorOf(data)', 1, true) ~= nil and h:find('pcall(mp.grantOnDeath, obj)', 1, true) ~= nil)
+  local dh = ac:match('actors%.handlers%.MP_ActorDeath = function%(data%)(.-)\nend') or ''
+  check('the plain death relay grants nothing (bystanders never see OnDeath)', dh:find('grantOnDeath', 1, true) == nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

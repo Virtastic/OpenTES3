@@ -1130,6 +1130,23 @@ namespace MWScript
                     auto& stats = ptr.getClass().getCreatureStats(ptr);
                     value = stats.hasDied();
 
+                    // OT3-292: on a client, a CLIENT-class script's OnDeath is the server's
+                    // credit (ActorOnDeath -> grantOnDeath), not this engine's death animation,
+                    // which every client that sees the puppet die plays. Consumed once the actor
+                    // is dead here; until then (or with no grant) it reads 0.
+                    if (MWMP::isClient())
+                    {
+                        const ESM::RefId& script = ptr.getClass().getScript(ptr);
+                        if (!script.empty()
+                            && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
+                        {
+                            const bool dead = value || stats.isDead();
+                            value = dead && MWMP::takeOnDeathGrant(ptr.getCellRef().getRefNum());
+                            if (dead)
+                                stats.clearHasDied();
+                        }
+                    }
+
                     if (value)
                     {
                         stats.clearHasDied();
