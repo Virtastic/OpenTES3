@@ -86,9 +86,14 @@ export default async function run(ctx) {
   // stall on the caster's page; the other NPCs -- indrele, erene llenim, vodunius, fargoth, a mudcrab --
   // passed in #172-#187). She stands still, so "the one standing stillest" picks her every time, and the
   // harness retry re-picks her: an exclusion, not a re-roll.
-  const victims = Object.keys(pa).filter((r) => r !== 'player' && r !== 'darvame hleran' && pb[r] && !pa[r].guard
-    && pa[r].dead !== true && pb[r].dead !== true);
-  assert.ok(victims.length > 0, 'need at least one living NPC visible to both clients');
+  // THE MUDCRAB ONLY (OT3-270). A peaceful unique townsperson (Fight < 80: indrele, erene llenim,
+  // vodunius, fargoth) now FORKS on the caster's first harmful spell (combat.lua:470-473 ->
+  // forkrule.decide; server/src/phase/fork.ts:46-66): the caster fights a private copy and the
+  // watcher keeps seeing the original standing, so "both saw the spell kill" is no longer true of
+  // them. Seyda Neen's mudcrab is hostile by default (Fight 83) and dies in the SHARED world.
+  const victims = Object.keys(pa).filter((r) => r === 'mudcrab' && pb[r] && !pa[r].guard
+    && pa[r].dead !== true && pb[r].dead !== true && (pa[r].n ?? 1) === 1 && (pb[r].n ?? 1) === 1);
+  assert.ok(victims.length > 0, 'need the living, unique mudcrab visible to both clients');
   // THE ONE STANDING STILLEST. Fire Bite is a touch spell cast from beside the mark, and on a
   // client at 4.5 s a frame a wanderer is gone by the time the cast resolves: #139 landed 3 of
   // 28 casts, the fourth on a passer-by, then nothing for four minutes. Two reads 3 s apart.

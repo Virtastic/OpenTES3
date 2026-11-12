@@ -4,11 +4,12 @@
 // on the world's NPCs side by side, simulated by the world's own peer. Most fight scenarios run
 // in the harness's own world; this one goes through the real gateway (retail data, the world
 // spawns its own peer from the shared config via managedPeer) and both players hit the same
-// NPC, which must die once for both. (v1: a guest joined the host's party world; one world now.)
+// peaceful NPC, each killing their own copy (OT3-270). (v1: a guest joined the host's party world; one world now.)
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 import { startGatewayAndClient, addClient, grantLockerSession } from './_gateway.mjs';
 import { pickUntil } from './_probe.mjs';
+import { deadOrGoneExpr } from './_phase.mjs';
 
 // WHERE YOU FELL, not the harness's Example Suite village (26,25): that point is open sea in
 // retail, and a player the mark killed respawned among slaughterfish and swung at nothing for
@@ -57,7 +58,7 @@ export default async function run(ctx) {
     }
     ctx.log(`ok: the world's peer holds the cell (holder=${await host.client.eval('window.omw.state.authorityHolder')})`);
 
-    // Both hit the same NPC in the world; it dies once, for both.
+    // Both hit the same NPC in the world; each kills their own copy (below).
     let pa, pb, victim;
     ({ found: victim, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(host.client), probeOf(guest.client)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|fargoth/.test(r))));
     assert.ok(victim, `need a living NPC both see: host=${JSON.stringify(Object.keys(pa))} guest=${JSON.stringify(Object.keys(pb))}`);
@@ -69,7 +70,10 @@ export default async function run(ctx) {
     // blow forks the fight into their own phase and each kills their own copy. The claim kept is
     // the one this scenario exists for: the gateway world's own peer simulates the cell and BOTH
     // players' real blows reach it (s207 proves the privacy, s51 a shared death).
-    const isDeadOn = (c) => async () => (await c.eval(deadExpr)) === true;
+    // Dead on that screen, or already hidden there by the killer's own `dead` fact: the fork's
+    // end writes it and applyViewerFacts can take the body away before a probe tick sees the
+    // corpse (s157; _phase.mjs deadOrGoneExpr). The victim was in both probes when picked.
+    const isDeadOn = (c) => async () => (await c.eval(deadOrGoneExpr(victim))) === true;
     const fights = await Promise.all(pair.map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDeadOn(c), { budgetMs: 240_000, side: i * Math.PI })));
     ctx.log(`real swings: host ${fights[0].swings}, guest ${fights[1].swings}`);
     ctx.log(`hitFwd host=${await host.client.eval('window.omw.state.hitFwd')} guest=${await guest.client.eval('window.omw.state.hitFwd')}`);

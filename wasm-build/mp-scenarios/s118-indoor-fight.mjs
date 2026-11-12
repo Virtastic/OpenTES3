@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 import { pickUntil } from './_probe.mjs';
+import { deadOrGoneExpr } from './_phase.mjs';
 
 // WHERE YOU FELL, not the harness's Example Suite village (26,25): that point is open sea in
 // retail, and a player the mark killed respawned among slaughterfish and swung at nothing for
@@ -76,7 +77,10 @@ export default async function run(ctx) {
   // their own copy die -- "dies once, for both" is no longer the rule for townsfolk (s207 proves
   // the privacy; s51 the shared death of a hostile actor). What this scenario guards is unchanged:
   // the room is simulated by the peer as a ROOM anchor and both players' real blows reach it.
-  const isDeadOn = (c) => async () => (await c.eval(deadExpr)) === true;
+  // Dead on that screen, or already hidden there by the killer's own `dead` fact: the fork's
+  // end writes it and applyViewerFacts can take the body away before a probe tick sees the
+  // corpse (s157; _phase.mjs deadOrGoneExpr). The victim was in both probes when picked.
+  const isDeadOn = (c) => async () => (await c.eval(deadOrGoneExpr(victim))) === true;
   const fights = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDeadOn(c), { budgetMs: 240_000, side: i * Math.PI })));
   ctx.log(`real swings: A ${fights[0].swings}, B ${fights[1].swings}`);
   ctx.log(`hitFwd A=${await a.eval('window.omw.state.hitFwd')} B=${await b.eval('window.omw.state.hitFwd')}`);
