@@ -531,6 +531,10 @@ export const metrics = {
     new Counter('omwmp_trade_locked_total',
       'Puts/drops refused because the stack is offered in an open trade.', ['action']),
   ),
+  refused: reg(
+    new Counter('omwmp_refused_total',
+      'A client claim the server did not take (or held back), by check (core/refusals.ts).', ['check']),
+  ),
   containedActions: reg(
     new Counter('omwmp_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),

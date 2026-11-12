@@ -19,6 +19,7 @@ import { countInventory } from './economy';
 import { itemSources } from './itemsource';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
+import { refusals } from './refusals';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -57,13 +58,30 @@ const LEVEL_STEP_MS = 10_000;
 // #369: how much reputation may RISE per window (a few points per quest). Attributes and
 // skills use the refilling bucket below (STAT_BUCKET_CAP).
 const REP_RAISE_PER_WINDOW = 10;
-// #358: gold per PlayerInventory declaration. A merchant purse is <= 10k (Mudcrab), Creeper
-// pays 5k/day; no honest 2 s diff gains more than this.
-const GOLD_DELTA_MAX = 20_000;
-// P4: and per minute. 20k per 2 s declaration was ~600k/min for a client that just keeps
-// claiming; two full merchant purses a minute is already a fast honest seller.
-// ponytail: rolling cap, not a ledger -- a server-observed gold ledger replaces it.
-const GOLD_PER_MINUTE = 40_000;
+// OT3-278 (false-positives F3): INVENTORY GAINS SPEND A REFILLING BUDGET PER KEY. The old caps
+// (gold +20k per declaration, +40k per minute, a stack +9000, 250 new ids, any stack over 10,000)
+// refused the WHOLE snapshot, the stored copy stayed behind, every later snapshot carried the same
+// gap and was refused again: inventory saving froze until relog lost everything, and two of the
+// rules quarantined the account. Now: a gain the server itself saw arrive (itemSources.serverCredit:
+// a container / corpse take, a placed-object pickup, a trade, a staff give, a reward, a merchant
+// paying out) is taken as is; what is left spends from its key's bucket; only the surplus beyond
+// the bucket is HELD (that key keeps its stored count plus the grant, the rest of the snapshot
+// lands) and is paid out as the bucket refills (settleHeldInventory). Nothing is left diverged for
+// good. Honest cases checked (inventory-budget.test.ts): withdrawing 50k from one's own chest, a
+// dropped purse picked back up, five 10k merchant sales in a minute, a quest's 25k reward, 1,000
+// arrows bought, a 300-item collector's chest emptied, a trade. A declared million from nowhere
+// lands at most INV_BUDGET.gold.cap at once and then .perS -- counted, logged and flagged for staff.
+const INV_BUDGET = {
+  // Never stricter than the rules it replaces (+20k per declaration, +40k per minute, a stack +9000,
+  // 250 new ids): a burst up to the old per-minute total, refilling at the same rate.
+  gold: { cap: 40_000, perS: 40_000 / 60 },   // a merchant purse is <= 10k; four a minute is a fast seller
+  item: { cap: 9_000, perS: 9_000 / 60 },     // one stack's unexplained rise: 1,000 arrows bought fits
+  breadth: { cap: 250, perS: 250 / 60 },      // NEW ids with no server-seen source
+} as const;
+// A declaration this far beyond its bucket is staff-flagged (evidence, auto-expiring; refusals.ts).
+const INV_FLAG_FACTOR = 5;
+// Non-gold shape bound for one declared stack (the engine has no cap; containers keep MAX_COUNT).
+const MAX_DECLARED_STACK = 1_000_000;
 const MAX_EQUIPMENT_SLOT = 20;
 
 export interface StateCtx {
@@ -1104,8 +1122,10 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
 // A single stack is already hard-capped at MAX_COUNT (10000) by the shape check above, so this
 // rule only catches a near-max jump appearing in one step; the breadth rule below is the one
 // doing real work. Kept under MAX_COUNT deliberately — a threshold above it can never fire.
-const IMPLAUSIBLE_STACK = 9000;   // one item id gaining this much in a single declaration
-const IMPLAUSIBLE_DISTINCT = 250; // this many NEW item ids appearing at once
+// OT3-278: one declaration gaining this much of one id with no server-seen source is COUNTED as
+// implausible (metric + log) -- a signal; what is stored is decided by INV_BUDGET above.
+const IMPLAUSIBLE_STACK = 9000;
+const IMPLAUSIBLE_DISTINCT = 250;
 // Morrowind levels one at a time (#369: exactly one -- a jump of two is a declaration).
 const LEVEL_JUMP_LIMIT = 2;
 
@@ -1113,6 +1133,125 @@ function noteGain(ctx: StateCtx, player: Player, kind: string, detail: Record<st
   metrics.implausibleGains.inc({ kind });
   ctx.noteAnomaly?.(player.accountKey, kind);
   log('warn', 'state.implausible_gain', { kind, player: player.name, account: player.accountKey, ...detail });
+}
+
+function invRule(key: string): { cap: number; perS: number } {
+  return key === 'gold' ? INV_BUDGET.gold : key === 'breadth' ? INV_BUDGET.breadth : INV_BUDGET.item;
+}
+
+function invKey(id: string): string { return id === GOLD ? 'gold' : `i:${id}`; }
+
+/** Grants up to `want` from `key`'s refilling bucket; returns what was granted. */
+function invSpend(player: Player, key: string, want: number, nowMs: number): number {
+  if (want <= 0) return 0;
+  const { cap, perS } = invRule(key);
+  const b = (player.invBucket ??= {});
+  const cur = b[key];
+  const have = cur ? Math.min(cap, cur.tokens + ((nowMs - cur.at) / 1000) * perS) : cap;
+  const grant = Math.min(want, Math.floor(have));
+  if (have - grant >= cap) delete b[key];
+  else b[key] = { tokens: have - grant, at: nowMs };
+  if (Object.keys(b).length > 2048) player.invBucket = {}; // bounded: a reset only ever grants more
+  return grant;
+}
+
+const HELD_TELL = 'Some of your items are being verified; they will be saved in a moment. Nothing is lost.';
+
+// Applies INV_BUDGET to one declaration: returns the snapshot to store (the surplus of each key
+// beyond its budget taken off) and records what is held in player.invHeld.
+function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<string, number>,
+  out: { id: string; n: number }[]): { id: string; n: number }[] {
+  const declared = new Map<string, number>();
+  for (const i of out) declared.set(i.id, (declared.get(i.id) ?? 0) + i.n);
+  const nowMs = Date.now();
+  const held = new Map<string, number>();
+  const allow = new Map<string, number>();
+  const evidence: Record<string, unknown>[] = [];
+  let flag = false;
+  let newHeld = 0;
+  for (const [id, n] of declared) {
+    const had = before.get(id) ?? 0;
+    const gain = n - had;
+    if (gain <= 0) continue;
+    const credit = itemSources.serverCredit(player, id, nowMs);
+    const unexplained = gain - credit;
+    if (unexplained <= 0) continue;
+    if (id === GOLD ? unexplained > 20_000 : unexplained >= IMPLAUSIBLE_STACK) {
+      noteGain(ctx, player, id === GOLD ? 'inventory_gold' : 'inventory_stack', { item: id, from: had, to: n, credit });
+    }
+    if (had === 0 && invSpend(player, 'breadth', 1, nowMs) < 1) {
+      allow.set(id, 0);
+      held.set(id, n);
+      newHeld++;
+      continue;
+    }
+    const key = invKey(id);
+    const grant = invSpend(player, key, unexplained, nowMs);
+    if (grant < unexplained) {
+      allow.set(id, had + credit + grant);
+      held.set(id, n);
+      evidence.push({ item: id, from: had, declared: n, credit, stored: had + credit + grant });
+      if (unexplained > invRule(key).cap * INV_FLAG_FACTOR) flag = true;
+    }
+  }
+  if (newHeld > 0) {
+    if (newHeld >= IMPLAUSIBLE_DISTINCT / 5) flag = true;
+    evidence.push({ newIdsHeld: newHeld });
+    if (newHeld + INV_BUDGET.breadth.cap >= IMPLAUSIBLE_DISTINCT) noteGain(ctx, player, 'inventory_breadth', { newItems: newHeld + INV_BUDGET.breadth.cap, total: out.length });
+  }
+  if (held.size === 0) { delete player.invHeld; return out; }
+  // The newest snapshot is the truth about what the client has: the held set is replaced, never merged.
+  player.invHeld = held;
+  refusals.refuse(player, 'inventory_budget', 'gain_without_server_seen_source', {
+    held: true, tell: HELD_TELL, flag, detail: { items: evidence.slice(0, 8), heldKeys: held.size },
+  });
+  log('info', 'state.inventory_held', { from: player.name, account: player.accountKey, held: held.size, flagged: flag, items: JSON.stringify(evidence.slice(0, 8)) });
+  // Cut each held id down to its allowance, keeping the entries' shape (stacks) from the front.
+  const result: { id: string; n: number }[] = [];
+  const left = new Map(allow);
+  for (const i of out) {
+    const a = left.get(i.id);
+    if (a === undefined) { result.push(i); continue; }
+    const take = Math.min(i.n, a);
+    if (take > 0) result.push({ id: i.id, n: take });
+    left.set(i.id, a - take);
+  }
+  return result;
+}
+
+// OT3-278 (F3): pay out what INV_BUDGET held back, as it refills. The client will not declare
+// these counts again until something else changes, so the server converges on its own: on every
+// later state event of this player and at the logout flush. Returns whether the doc changed.
+export function settleHeldInventory(ctx: StateCtx, player: Player): boolean {
+  const held = player.invHeld;
+  if (!held || held.size === 0) { delete player.invHeld; return false; }
+  const inv = ctx.store.getCached(player.charId)?.inventory;
+  if (!inv) { delete player.invHeld; return false; }
+  const nowMs = Date.now();
+  const adds: { id: string; n: number }[] = [];
+  for (const [id, want] of held) {
+    let have = 0;
+    for (const i of inv) if (i.id === id) have += i.n;
+    if (want <= have) { held.delete(id); continue; }
+    if (have === 0 && invSpend(player, 'breadth', 1, nowMs) < 1) continue;
+    const grant = invSpend(player, invKey(id), want - have, nowMs);
+    if (grant > 0) adds.push({ id, n: grant });
+    if (have + grant >= want) held.delete(id);
+  }
+  if (held.size === 0) delete player.invHeld;
+  if (adds.length === 0) return false;
+  ctx.store.update(player.charId, (doc) => {
+    const list = doc.inventory ?? [];
+    for (const a of adds) {
+      let last = -1;
+      for (let k = 0; k < list.length; k++) if (list[k]!.id === a.id) last = k;
+      if (last >= 0) list[last] = { ...list[last]!, n: list[last]!.n + a.n };
+      else list.push({ id: a.id, n: a.n });
+    }
+    doc.inventory = list;
+  });
+  log('info', 'state.inventory_settled', { from: player.name, paid: JSON.stringify(adds), stillHeld: player.invHeld?.size ?? 0 });
+  return true;
 }
 
 function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
@@ -1133,12 +1272,24 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     });
     return false;
   }
-  const out: { id: string; n: number }[] = [];
+  // Compare against what this character last declared, before overwriting it. Summed per id:
+  // one record may come as several stacks (#234).
+  const prev = ctx.store.getCached(player.charId)?.inventory ?? [];
+  const before = new Map<string, number>();
+  for (const i of prev) before.set(i.id, (before.get(i.id) ?? 0) + i.n);
+  let out: { id: string; n: number }[] = [];
+  const malformed: string[] = [];
   for (const [, entry] of items) {
     const t = tbl(entry);
     const id = t ? recordId(t.get('id')) : undefined;
     const n = t ? finite(t.get('n')) : undefined;
-    if (!id || n === undefined || !Number.isInteger(n) || n < 1 || n > (id === GOLD ? MAX_GOLD : MAX_COUNT)) return false;
+    if (!id) return false; // not an inventory entry at all: a malformed body
+    // OT3-278 (F3): a bad COUNT costs that entry, never the snapshot. The stored count of that
+    // id stands (re-added below), so nothing the server held is lost by one odd stack.
+    if (n === undefined || !Number.isInteger(n) || n < 1 || n > (id === GOLD ? MAX_GOLD : MAX_DECLARED_STACK)) {
+      malformed.push(id);
+      continue;
+    }
     // P4: an id no content file defines is an invented item. Drop that entry only: a stale
     // whitelist then costs one modded item, never the whole inventory sync.
     if (ctx.isKnownItem && !ctx.isKnownItem(id)) {
@@ -1147,9 +1298,12 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     }
     out.push({ id, n });
   }
-  // Compare against what this character last declared, before overwriting it.
-  const prev = ctx.store.getCached(player.charId)?.inventory ?? [];
-  const before = new Map(prev.map((i) => [i.id, i.n]));
+  for (const id of new Set(malformed)) {
+    out = out.filter((i) => i.id !== id);
+    const had = prev.filter((i) => i.id === id);
+    out.push(...had.map((i) => ({ ...i })));
+    refusals.refuse(player, 'inventory_shape', 'count_out_of_range', { detail: { item: id } });
+  }
   // #359: ids leaving the inventory now, kept a moment for handleActiveSpells' source check.
   const nowIds = new Set(out.map((i) => i.id));
   if ((player.recentlyUsed?.size ?? 0) > 512) player.recentlyUsed!.clear(); // bounded; entries expire in 10 s anyway
@@ -1159,40 +1313,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const nowN = new Map(out.map((i) => [i.id, i.n]));
   const usedUp = [...before].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
   if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
-  let newIds = 0;
-  for (const { id, n } of out) {
-    const had = before.get(id);
-    if (had === undefined) newIds++;
-    // #358: gold is no longer exempt. Selling one expensive thing to a 10k-purse merchant is
-    // +10k in one declaration; a modified client's `{gold_001: 100000000}` is refused whole
-    // (the doc stands, the connection lives). Invented ids are dropped above (isKnownItem).
-    if (id === GOLD && n - (had ?? 0) > GOLD_DELTA_MAX) {
-      noteGain(ctx, player, 'inventory_gold', { from: had ?? 0, to: n });
-      return false;
-    }
-    if (id !== GOLD && n - (had ?? 0) >= IMPLAUSIBLE_STACK) {
-      // REFUSED now, not merely counted. The declaration is dropped whole and the server's
-      // copy stands, so the client's next pass is measured against what the server believes
-      // rather than against the hoard it just claimed.
-      noteGain(ctx, player, 'inventory_stack', { item: id, from: had ?? 0, to: n });
-      return false;
-    }
-  }
-  if (newIds >= IMPLAUSIBLE_DISTINCT) {
-    noteGain(ctx, player, 'inventory_breadth', { newItems: newIds, total: out.length });
-    return false;
-  }
-  const goldGain = (out.find((i) => i.id === GOLD)?.n ?? 0) - (before.get(GOLD) ?? 0);
-  if (goldGain > 0) {
-    const now = Date.now();
-    const w = player.goldWindow && now - player.goldWindow.at < 60_000 ? player.goldWindow : { at: now, gained: 0 };
-    if (w.gained + goldGain > GOLD_PER_MINUTE) {
-      noteGain(ctx, player, 'inventory_gold_rate', { gained: w.gained, more: goldGain });
-      return false;
-    }
-    w.gained += goldGain;
-    player.goldWindow = w;
-  }
+  out = budgetInventory(ctx, player, before, out); // OT3-278 (false-positives F3) replaces the whole-snapshot caps
   // PER-ITEM STATE, carried alongside rather than folded into the counts. `out` keeps its exact
   // shape because the client's restore grants the SHORTFALL between it and countOf(); changing
   // how entries aggregate would make that subtraction duplicate or destroy real items. States
@@ -2099,7 +2220,11 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
 };
 
 export function handleStateEvent(ctx: StateCtx, player: Player, name: string, value: LValue | undefined): boolean {
-  if (player.statPending && settlePendingStats(ctx, player)) {
+  // OT3-278: what the raise bucket (progression) and the inventory budget (false-positives F3)
+  // held back is paid out as each refills; one AvatarState covers both.
+  const statsSettled = !!player.statPending && settlePendingStats(ctx, player);
+  const invSettled = !!player.invHeld && name !== 'PlayerInventory' && settleHeldInventory(ctx, player);
+  if (statsSettled || invSettled) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
     if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));

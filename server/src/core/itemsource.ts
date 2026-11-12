@@ -46,6 +46,7 @@ import type { Player } from './players';
 
 export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
+  | 'sale' // OT3-278: a merchant purse fell (the player was paid) -- carries the gold amount
   | 'barter' | 'grant' | 'harvest' | 'alchemy'; // OT3-314: client-reported (reportCredits)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
 /** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
@@ -66,7 +67,7 @@ const LAST_CREDITS = 5;
 export const REPORT_ENTRIES_PER_MIN = 60;
 export const REPORT_MAX_N = 1000;
 
-interface Credit { kind: CreditKind; id: string | undefined; n: number; at: number; cellKey: string | undefined }
+interface Credit { kind: CreditKind; id: string | undefined; n: number; at: number; cellKey: string | undefined; client?: boolean }
 interface Pending { id: string; n: number; at: number; cellKey: string | undefined; value: number | undefined }
 interface CharState {
   ring: (Credit | undefined)[];
@@ -114,7 +115,7 @@ export class ItemSources {
   }
 
   /** A server-seen event that can raise `p`'s count of `id` (undefined id = any record). */
-  credit(p: Player, kind: CreditKind, id: string | undefined, n: number, cellKey?: string, now = Date.now()): void {
+  credit(p: Player, kind: CreditKind, id: string | undefined, n: number, cellKey?: string, now = Date.now(), client = false): void {
     if (this.mode === 'off' || p.system === true || !p.charId) return;
     const s = this.state(p.charId, p.accountKey);
     const lid = id?.toLowerCase();
@@ -135,8 +136,8 @@ export class ItemSources {
     }
     if (left <= 0) return;
     const slot = s.ring[s.head];
-    if (slot) { slot.kind = kind; slot.id = lid; slot.n = left; slot.at = now; slot.cellKey = cellKey; }
-    else s.ring[s.head] = { kind, id: lid, n: left, at: now, cellKey };
+    if (slot) { slot.kind = kind; slot.id = lid; slot.n = left; slot.at = now; slot.cellKey = cellKey; slot.client = client; }
+    else s.ring[s.head] = { kind, id: lid, n: left, at: now, cellKey, client };
     s.head = (s.head + 1) % RING;
   }
 
@@ -164,7 +165,7 @@ export class ItemSources {
       s.budget.n++;
       taken++;
       metrics.itemCreditReports.inc({ kind, result: 'accepted' });
-      this.credit(p, kind, it.id, Math.min(it.n, REPORT_MAX_N), cellKey, now);
+      this.credit(p, kind, it.id, Math.min(it.n, REPORT_MAX_N), cellKey, now, true);
     }
     return taken;
   }
@@ -208,6 +209,26 @@ export class ItemSources {
       if (s.pending.length >= MAX_PENDING) this.unexplained(p.charId, s, { id, n: left, at: now, cellKey: p.cellKey, value: this.valueOf?.(id) }, now);
       else s.pending.push({ id, n: left, at: now, cellKey: p.cellKey, value: this.valueOf?.(id) });
     }
+  }
+
+  /**
+   * OT3-278 (false-positives F3): how much of `id` the SERVER itself saw arrive for `p` in the last
+   * CREDIT_BACK_MS (a container / corpse take, a pickup of a placed object, a trade, a staff give,
+   * a reward, a merchant paying out). Read-only: the accepted declaration's observe() spends the
+   * same credits. Client-reported credits, wildcards and purchases never count here, so this
+   * widens no cap a client can talk itself into (THE INVARIANT above still holds for those).
+   */
+  serverCredit(p: Player, id: string, now = Date.now()): number {
+    const s = p.charId ? this.chars.get(p.charId) : undefined;
+    if (!s) return 0;
+    const lid = id.toLowerCase();
+    let n = 0;
+    for (const c of s.ring) {
+      if (!c || c.client || c.id !== lid || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
+      if (c.kind === 'purchase' || c.kind === 'quest') continue;
+      n += c.n;
+    }
+    return n;
   }
 
   /** Expire what waited PENDING_MS: unexplained. Called on each observe and by a periodic sweep. */

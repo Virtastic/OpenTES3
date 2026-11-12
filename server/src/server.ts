@@ -51,6 +51,7 @@ import { respawnDowned } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
+import { refusals } from './core/refusals';
 import { itemSources } from './core/itemsource';
 import { cureCheck, customEffects } from './core/curecheck';
 import { castCheck } from './core/castcheck';
@@ -804,7 +805,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // signal is worth recording but it is NOT evidence of a declared-state cheat, and using it
   // here would quarantine honest players through the same false positive that forced the
   // earlier drop-enforcement backout. Re-add it once the protocol distinguishes the two.
-  const DECLARED_STATE_ANOMALIES = ['inventory_stack', 'inventory_breadth', 'level_jump'];
+  // OT3-278 (false-positives F3/F10): the inventory rules no longer quarantine. They tripped on
+  // honest play (a chest withdrawal, a big take-all) and the quarantine lasted until a restart
+  // with no way to clear it. They now hold back the surplus and raise an auto-expiring staff
+  // flag (core/refusals.ts, /flags). level_jump stays: no honest path found.
+  const DECLARED_STATE_ANOMALIES = ['level_jump'];
   const isQuarantined = (accountKey: string): boolean => {
     const seen = moderation.anomaliesFor(accountKey);
     return DECLARED_STATE_ANOMALIES.some((k) => (seen[k] ?? 0) > 0);
@@ -1557,6 +1562,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         cellKey: p.cellKey ?? null,
         rank: p.rank,
         anomalies: moderation.anomaliesFor(p.accountKey),
+        // OT3-278: staff flags (auto-expiring evidence) and the last 20 refusals (core/refusals.ts).
+        flags: refusals.flags(p.accountKey),
+        refusals: refusals.recent(p.accountKey),
         // The roster's mute/unmute buttons were the only way to mute, and nothing showed
         // whether someone WAS muted.
         muted: socialRef?.isMuted(SocialStore.SERVER_MUTER, p.accountKey) ?? false,

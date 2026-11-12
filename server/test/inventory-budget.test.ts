@@ -1,0 +1,106 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278 (false-positives F3): inventory gains spend a refilling per-key budget; a server-seen
+// source (container take, pickup, trade, staff give, reward, merchant sale) is taken as is; only
+// the surplus beyond the budget is held and paid out later. Never the whole snapshot.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleStateEvent, settleHeldInventory } from '../src/core/playerstate';
+import { jsToL } from '../src/proto/lser';
+import { itemSources } from '../src/core/itemsource';
+import { refusals } from '../src/core/refusals';
+
+type Inv = { id: string; n: number }[];
+let seq = 0;
+function rig(start: Inv) {
+  const doc: { inventory?: Inv } = { inventory: start.map((i) => ({ ...i })) };
+  const sent: { name: string; body: unknown }[] = [];
+  const id = ++seq;
+  const player = { id, charId: `c${id}`, name: `P${id}`, accountKey: `a${id}`, cellKey: '0,0',
+    peer: { sendEvent: (name: string, body: unknown) => sent.push({ name, body }) } } as never as Record<string, unknown>;
+  const ctx = {
+    store: { getCached: () => doc, update: (_c: string, fn: (d: typeof doc) => void) => fn(doc) },
+    roster: { inWorld: () => [] }, peerFor: () => undefined, isPeer: () => false, worldPeer: () => undefined,
+  } as never;
+  const declare = (items: Inv) => handleStateEvent(ctx, player as never, 'PlayerInventory', jsToL({ items }));
+  const count = (rid: string) => (doc.inventory ?? []).filter((i) => i.id === rid).reduce((a, i) => a + i.n, 0);
+  return { doc, sent, player, ctx, declare, count };
+}
+
+test('withdrawing 50k stored gold from a chest lands whole (server-seen container credit)', () => {
+  const r = rig([{ id: 'gold_001', n: 100 }]);
+  itemSources.credit(r.player as never, 'container', 'gold_001', 50_000, '0,0');
+  assert.equal(r.declare([{ id: 'gold_001', n: 50_100 }]), true);
+  assert.equal(r.count('gold_001'), 50_100);
+  assert.equal(r.sent.filter((e) => e.name === 'Refused').length, 0, 'nothing held, nothing told');
+});
+
+test('a dropped purse picked back up, a quest reward, a trade, a staff give', () => {
+  for (const kind of ['pickup', 'reward', 'trade', 'staff'] as const) {
+    const r = rig([{ id: 'gold_001', n: 10 }]);
+    itemSources.credit(r.player as never, kind, 'gold_001', 25_000, '0,0');
+    r.declare([{ id: 'gold_001', n: 25_010 }]);
+    assert.equal(r.count('gold_001'), 25_010, kind);
+  }
+});
+
+test('selling to five 10k merchants in a minute: every sale lands', () => {
+  const r = rig([{ id: 'gold_001', n: 0 }, { id: 'daedric_cuirass', n: 5 }]);
+  let gold = 0;
+  for (let i = 0; i < 5; i++) {
+    gold += 10_000;
+    itemSources.credit(r.player as never, 'sale', 'gold_001', 10_000, '0,0');
+    r.declare([{ id: 'gold_001', n: gold }, { id: 'daedric_cuirass', n: 4 - i }]);
+  }
+  assert.equal(r.count('gold_001'), 50_000);
+});
+
+test('an unexplained 45k quest gold (client-side script reward) is mostly stored, the rest settles', () => {
+  const r = rig([{ id: 'gold_001', n: 0 }]);
+  r.declare([{ id: 'gold_001', n: 45_000 }]);
+  assert.equal(r.count('gold_001'), 40_000, 'the budget at once');
+  assert.ok(r.sent.some((e) => e.name === 'Refused' && (e.body as { held?: boolean }).held), 'client told, held');
+  assert.equal(r.sent.filter((e) => e.name === 'ChatMessage').length, 1, 'told once in plain words');
+  const p = r.player as { invBucket: Record<string, { tokens: number; at: number }> };
+  p.invBucket['gold']!.at -= 10_000; // ten seconds later
+  assert.equal(settleHeldInventory(r.ctx, r.player as never), true);
+  assert.equal(r.count('gold_001'), 45_000, 'converged without a new declaration');
+  assert.equal((r.player as { invHeld?: unknown }).invHeld, undefined);
+});
+
+test('1,000 arrows bought, and a stack over 10,000, never refuse the snapshot', () => {
+  const r = rig([{ id: 'gold_001', n: 5000 }]);
+  r.declare([{ id: 'gold_001', n: 4000 }, { id: 'iron arrow', n: 1000 }]);
+  assert.equal(r.count('iron arrow'), 1000);
+  const r2 = rig([{ id: 'iron arrow', n: 10_000 }]);
+  itemSources.credit(r2.player as never, 'container', 'iron arrow', 500, '0,0');
+  assert.equal(r2.declare([{ id: 'iron arrow', n: 10_500 }, { id: 'gold_001', n: 7 }]), true);
+  assert.equal(r2.count('iron arrow'), 10_500);
+  assert.equal(r2.count('gold_001'), 7, 'the rest of the snapshot lands');
+});
+
+test('looting a 300-item chest: no snapshot refused, no quarantine kind, all converges', () => {
+  const r = rig([{ id: 'gold_001', n: 1 }]);
+  const loot = Array.from({ length: 300 }, (_, i) => ({ id: `item_${i}`, n: 1 }));
+  for (const it of loot) itemSources.credit(r.player as never, 'container', it.id, 1, '0,0'); // ring keeps 32
+  assert.equal(r.declare([{ id: 'gold_001', n: 1 }, ...loot]), true);
+  assert.ok((r.doc.inventory ?? []).length >= 251, 'all but the over-breadth tail stored');
+  const p = r.player as { invBucket: Record<string, { tokens: number; at: number }> };
+  p.invBucket['breadth']!.at -= 60_000;
+  settleHeldInventory(r.ctx, r.player as never);
+  assert.equal((r.doc.inventory ?? []).length, 301, 'held ids paid out');
+});
+
+test('a declared 1,000,000 gold from nowhere is held back, counted and flagged', () => {
+  const r = rig([{ id: 'gold_001', n: 100 }]);
+  r.declare([{ id: 'gold_001', n: 1_000_100 }, { id: 'iron_dagger', n: 1 }]);
+  assert.equal(r.count('gold_001'), 40_100, 'only the budget landed');
+  assert.equal(r.count('iron_dagger'), 1, 'the rest of the snapshot landed');
+  const acct = (r.player as { accountKey: string }).accountKey;
+  assert.equal(refusals.flags(acct).length, 1, 'flagged for staff');
+  assert.ok(refusals.recent(acct).some((e) => e.check === 'inventory_budget'));
+  assert.equal(refusals.clearFlags(acct), 1);
+  // a re-declaration does not grant more than the refill
+  r.declare([{ id: 'gold_001', n: 1_000_100 }, { id: 'iron_dagger', n: 1 }]);
+  assert.ok(r.count('gold_001') < 41_000, `refill only: ${r.count('gold_001')}`);
+});

@@ -25,6 +25,7 @@ import type { AccountStore, DashboardRole } from './accounts';
 import type { BanStore } from '../persist/banstore';
 import type { ResumeStore } from './resume';
 import type { Moderation } from './moderation';
+import { refusals } from './refusals';
 import { broadcastChat } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
@@ -576,6 +577,39 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (r !== 'ok') return rec.no('invalid', `/mentor failed: ${r}`);
       audit(rec, actor, 'mentor', { sub });
       return sub === 'revoke' ? `${t.name} can no longer mentor.` : `${t.name} may opt in as a mentor again.`;
+    },
+  },
+  // OT3-278 (false-positives F10/F13): what the server held back or refused for a player, and the
+  // staff flags those raised (auto-expiring evidence, never a punishment). `clear` removes the
+  // flags and the account's anomaly tallies (which is also what lifts a quarantine).
+  flags: {
+    minRank: 1,
+    usage: '/flags <account> [clear]',
+    help: 'show (or clear) a player\'s refusal flags and last refusals (moderator)',
+    async run(ctx, actor, args, rec) {
+      const name = arg(args, 0);
+      const sub = args[1];
+      if (!name || (sub !== undefined && sub !== 'clear')) return usage(rec, '/flags <account> [clear]');
+      const t = await resolveTarget(ctx, actor, name, 'account');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const key = t.accountKey!;
+      if (sub === 'clear') {
+        const n = refusals.clearFlags(key);
+        ctx.moderation.forgetAnomalies(key);
+        audit(rec, actor, 'flags_clear', { flags: n });
+        return `Cleared ${n} flag(s) and the anomaly tallies of ${t.name}.`;
+      }
+      const ago = (at: number) => `${Math.round((Date.now() - at) / 1000)}s ago`;
+      const flags = refusals.flags(key);
+      const recent = refusals.recent(key);
+      const anomalies = ctx.moderation.anomaliesFor(key);
+      const lines = [
+        `${t.name}: ${flags.length} flag(s); anomalies ${JSON.stringify(anomalies)}`,
+        ...flags.map((f) => `FLAG ${ago(f.at)} ${f.check}: ${f.why} ${f.detail ? JSON.stringify(f.detail).slice(0, 300) : ''}`),
+        ...recent.slice(-10).map((f) => `  ${ago(f.at)} ${f.check}: ${f.why}${f.held ? ' (held)' : ''}`),
+      ];
+      return lines.join('\n');
     },
   },
   mute: {

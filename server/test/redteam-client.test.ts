@@ -58,11 +58,13 @@ test('#358 a gold delta past a merchant purse is refused; a real sale is not', a
   await settle();
   c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 10400 }] }); // Mudcrab's whole purse
   await settle();
-  const refused = c.waitEvent('StateRefused');
+  // OT3-278 (F3): held back past the gold budget (not refused whole), and the client is told.
+  const refused = c.waitEvent('Refused');
   c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 100_000_000 }] });
-  assert.equal(((await refused).value as { kind?: string }).kind, 'PlayerInventory');
+  assert.equal(((await refused).value as { held?: boolean }).held, true);
   await server.flush();
-  assert.deepEqual(readPlayerDoc(dataDir, charId)?.['inventory'], [{ id: 'gold_001', n: 10400 }], 'the hoard landed');
+  const g = (readPlayerDoc(dataDir, charId)?.['inventory'] as { n: number }[])[0]!.n;
+  assert.ok(g <= 10400 + 40_000 + 1000, `the hoard landed: ${g}`);
 });
 
 test('#359 an active effect needs a source the player has, and adds are budgeted by magnitude', async (t) => {

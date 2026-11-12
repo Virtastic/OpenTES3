@@ -277,6 +277,10 @@ export interface Player {
   serverCredited?: Map<string, number>;
   // P4: gold accepted from inventory declarations in the current minute (playerstate.ts).
   goldWindow?: { at: number; gained: number };
+  // OT3-278 (false-positives F3): per-key refilling budgets for inventory gains the server saw no
+  // source for, and what the client declared beyond them (held back, paid out as they refill).
+  invBucket?: Record<string, { tokens: number; at: number }>;
+  invHeld?: Map<string, number>;
   // OT3-189: the last server-seen event that explains a gold change (economy.ts).
   goldHint?: { source: import('./economy').GoldSource; at: number };
   // OT3-314: this client reports its item sources itself (PlayerInventory `isrc`): the record id

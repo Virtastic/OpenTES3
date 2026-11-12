@@ -3662,6 +3662,10 @@ export class WorldState {
     // A DELTA, not an absolute: deltas from two players at one shared purse commute.
     const purse = this.purseOf(player, cont, cellKey);
     const before = purse.gold ?? 0;
+    // OT3-278 (false-positives F3): the purse FELL = the merchant paid the player that much (a
+    // sale): a server-seen gold credit for the inventory budget. From the purse this character
+    // sees (economy's per-character view), never more than it holds.
+    if (goldDelta < 0 && before > 0) itemSources.credit(player, 'sale', GOLD, Math.min(-goldDelta, before), cellKey);
     const after = Math.max(0, before + goldDelta);
     // A single trade moving more than the merchant's whole starting purse is not a trade the
     // window can make; noted on the moderation ledger (backlog 166).

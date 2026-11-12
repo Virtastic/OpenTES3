@@ -267,7 +267,8 @@ test('OT3-314 INVARIANT through the server: a reported credit does not let a ref
   c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id: 'daedric_katana', n: 9500 }] });
   await new Promise((r) => setTimeout(r, 300));
   await server.flush();
-  assert.deepEqual(readPlayerDoc(dataDir, charId)?.['inventory'], [{ id: 'iron_dagger', n: 1 }], 'refused exactly as without the credit');
+  // OT3-278 (F3): held to the item budget exactly as without the credit (client credits never widen it).
+  assert.deepEqual(readPlayerDoc(dataDir, charId)?.['inventory'], [{ id: 'iron_dagger', n: 1 }, { id: 'daedric_katana', n: 9000 }], 'held exactly as without the credit');
   itemSources.reset();
 });
 

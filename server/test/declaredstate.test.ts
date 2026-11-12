@@ -62,7 +62,8 @@ test('an absurd declared hoard is recorded and refused', async (t) => {
   // REFUSED: the server keeps the last thing it believed, not the claim.
   await server.flush();
   const doc = readPlayerDoc(dataDir, charId);
-  assert.deepEqual(doc?.['inventory'], [{ id: 'gold_001', n: 5000 }],
+  // OT3-278 (F3): held back, not refused whole: only the item budget lands, the rest waits.
+  assert.deepEqual(doc?.['inventory'], [{ id: 'gold_001', n: 5000 }, { id: 'diamond', n: 9000 }],
     'the absurd declaration overwrote the server copy anyway');
   c.close();
 });
@@ -74,7 +75,8 @@ test('an absurd declared hoard is recorded and refused', async (t) => {
 test('in your OWN world an unowned drop is counted, not refused', async (t) => {
   const dataDir = tmpDataDir();
   // worldMode 'private' -> noDrop off: your own campaign, where a bad drop harms nobody.
-  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+
     configOverride: { metrics: { enabled: true, token: 'tok' } } });
   t.after(() => server.close());
 
@@ -178,9 +180,19 @@ test('a quarantined account cannot put anything into the shared world', async (t
   assert.ok(await c.waitEvent('ObjectSpawnAck', (v) => (v as { tempId?: number }).tempId === 1, 6000),
     'a clean account must be able to play normally');
 
-  // Declare something impossible -> quarantined from here on.
-  // (Not gold: a 10k gold jump is one sale to Creeper and is no longer a trip.)
-  c.sendEvent('PlayerInventory', { items: [{ id: 'diamond', n: 9500 }] });
+  // OT3-278 (F3): an inventory rule no longer quarantines (it tripped on honest play); a big
+  // unexplained stack is held back and flagged for staff, and drops still work.
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id: 'diamond', n: 9500 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  c.sendEvent('ObjectSpawnRequest', {
+    tempId: 3, recordId: 'iron_dagger', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1 });
+  assert.ok(await c.waitEvent('ObjectSpawnAck', (v) => (v as { tempId?: number }).tempId === 3, 6000),
+    'an inventory trip must not quarantine');
+
+  // Declare something impossible -> quarantined from here on: a level jump of two.
+  c.sendEvent('PlayerLevel', { level: 1 });
+  await new Promise((r) => setTimeout(r, 150));
+  c.sendEvent('PlayerLevel', { level: 5 });
   await new Promise((r) => setTimeout(r, 300));
 
   c.sendEvent('ObjectSpawnRequest', {
@@ -244,11 +256,11 @@ test('a rich player keeps their inventory: big gold passes, and a refusal is ann
   assert.deepEqual(doc?.['inventory'], [{ id: 'gold_001', n: 25000 }, { id: 'misc_com_bottle_01', n: 1 }, { id: 'ingred_kwama_egg_01', n: 3 }],
     'a rich inventory was refused (gold past 10k, or +10k in one declaration)');
 
-  // A genuinely bad shape is still refused -- and the client is told which kind.
-  const refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerInventory', { items: [{ id: 'diamond', n: 999999 }] });
+  // A genuinely bad shape costs that entry (OT3-278 F3: never the snapshot) and the client is told.
+  const refused = c.waitEvent('Refused');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 25000 }, { id: 'diamond', n: 2_000_000 }] });
   const ev = await refused;
-  assert.equal((ev.value as { kind?: string }).kind, 'PlayerInventory', 'the refusal must name the declaration so the client can re-send');
+  assert.equal((ev.value as { what?: string }).what, 'inventory_shape', 'the refusal must name the check');
   c.close();
 });
 
@@ -321,8 +333,10 @@ test('invented record ids are dropped and gold per minute is capped', async (t) 
     [{ id: 'Iron Dagger', n: 1 }, { id: 'Generated:0x3', n: 1 }], 'only the invented id is dropped');
   assert.deepEqual(await send([{ id: 'gold_001', n: 19_000 }]), [{ id: 'gold_001', n: 19_000 }]);
   assert.deepEqual(await send([{ id: 'gold_001', n: 38_000 }]), [{ id: 'gold_001', n: 38_000 }]);
-  assert.deepEqual(await send([{ id: 'gold_001', n: 57_000 }]), [{ id: 'gold_001', n: 38_000 }],
-    'a third 19k inside the same minute must be refused');
+  // OT3-278 (F3): unexplained gold spends a refilling budget (40k, +40k/min): a third 19k in
+  // the same second is held back past the budget, not refused whole, and settles as it refills.
+  const third = (await send([{ id: 'gold_001', n: 57_000 }])) as { n: number }[];
+  assert.ok(third[0]!.n >= 38_000 && third[0]!.n < 57_000, `held past the budget: ${third[0]!.n}`);
   c.close();
 });
 
