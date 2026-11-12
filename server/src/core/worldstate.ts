@@ -1350,8 +1350,12 @@ export class WorldState {
    *  While true, a cell with no holder is NOT a peerless cell whose humans decide: client
    *  claims that would stand in for the simulation (spawns, reveal toggles, loot seeds) wait. */
   simOutage: (cellKey: string) => boolean = () => false; // OT3-301: per region with [[simPeer.regions]]
-  private outageHolds(cellKey: string): boolean {
-    return this.simOutage(cellKey) && !isChargenCell(cellKey) && !this.hasPlayerInChargen(cellKey);
+  // OT3-322 (L2): the hold is lifted in a real chargen room, and for the claim of a player who is
+  // itself still in chargen (the walk through the Seyda Neen exterior between the two rooms) --
+  // no longer for the WHOLE cell whenever anyone there is in chargen: one character parked in
+  // creation lifted the outage holds for everybody standing near it.
+  private outageHolds(cellKey: string, by: Player): boolean {
+    return this.simOutage(cellKey) && !isChargenCell(cellKey) && by.inChargen !== true;
   }
 
   hasPlayerInChargen(cellKey: string): boolean {
@@ -2185,7 +2189,7 @@ export class WorldState {
       }
       this.recentScriptSpawns.set(dupKey, first ?? { at: now, by: player.id });
       const holder = this.authority.holderOf(cellKey);
-      if (holder === undefined && this.outageHolds(cellKey)) { // OT3-278: the peer spawns it once it is back
+      if (holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: the peer spawns it once it is back
         player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });
         return;
       }
@@ -2717,7 +2721,7 @@ export class WorldState {
       // last-writer-wins between humans (a far quest cell's Startup disables, 213/218).
       const holder = ref.kind === 'ref' ? this.authority.holderOf(cellKey) : undefined;
       if ((holder !== undefined && this.roster.get(holder)?.system === true)
-          || (ref.kind === 'ref' && holder === undefined && this.outageHolds(cellKey))) { // OT3-278: nor while it is down
+          || (ref.kind === 'ref' && holder === undefined && this.outageHolds(cellKey, player))) { // OT3-278: nor while it is down
         log('debug', 'world.enabled_peer_only', { key: ref.key, cellKey, from: player.name });
         return;
       }
@@ -2929,7 +2933,7 @@ export class WorldState {
       // credited -- the cell stays unseeded until the holder (or peer) opens it.
       const holder = this.authority.holderOf(cellKey);
       if (player.system !== true && ((holder !== undefined && holder !== player.id)
-          || (holder === undefined && this.outageHolds(cellKey)))) { // OT3-278: unseeded until simulated
+          || (holder === undefined && this.outageHolds(cellKey, player)))) { // OT3-278: unseeded until simulated
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
         return;
       }
