@@ -3317,7 +3317,11 @@ export class WorldState {
       // needs to find one, and TES3MP's answer (it is simply gone) is the single most
       // reported co-op quest break. The taker gets their copy, the container keeps its
       // own, and no ContainerUpdate is relayed — nothing changed for anyone else.
-      if (this.questItems.has(itemId.toLowerCase())) {
+      // OT3-278: only a SHARED row (a merchant, the peer) keeps it. A character's own copy
+      // (OT3-82 per-character loot) loses it like any item: the shared row and everyone else's
+      // copies are untouched anyway, and keeping it there let the same character take it again
+      // and again (a sellable dupe).
+      if (shared && this.questItems.has(itemId.toLowerCase())) {
         reply(true, undefined, view.stateSeq);
         log('debug', 'world.quest_item_kept', { itemId, by: player.name, cellKey });
         return;

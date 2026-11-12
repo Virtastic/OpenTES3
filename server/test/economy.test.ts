@@ -74,6 +74,14 @@ test('quest items never deplete: two players can each take the Puzzle Box', asyn
   assert.equal((r2.value as { ok: boolean }).ok, true,
     'a quest item must still be there for the next eligible player (the TES3MP break)');
 
+  // OT3-278: but not again for the same character -- their own copy lost it.
+  a.sendEvent('ContainerOpRequest', {
+    ref: { __refnum: { index: 77, contentFile: 0 } }, cellKey: '0,0',
+    opId: 5, op: 'take', itemId: 'dwemer puzzle box', n: 1,
+  });
+  const r5 = await a.waitEvent('ContainerOpResult');
+  assert.equal((r5.value as { ok: boolean }).ok, false, 'the same character took the quest item twice');
+
   // An ORDINARY item still depletes -- for its taker (OT3-82: each character loots its own
   // copy): the rule is narrow, not "containers are infinite".
   a.sendEvent('ContainerOpRequest', {
