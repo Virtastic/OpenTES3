@@ -25,6 +25,7 @@ interface RegionSeries {
   lastBatchAt?: number;
   lastBurstAt?: number;
   intervals: number[]; // ring of the last WINDOW frame intervals
+  at: number[]; // when each interval ended (same ring slots), for recent()
   next: number;
   actors: number; // actors in the most recent batch burst, summed across cells
   burstActors: number;
@@ -38,13 +39,13 @@ export class PeerLoad {
   /** One ActorMoveBatch arrived from the region's peer, carrying `actorCount` actors. */
   noteBatch(region: string, nowMs: number, actorCount: number): void {
     let s = this.regions.get(region);
-    if (!s) { s = { intervals: [], next: 0, actors: 0, burstActors: 0 }; this.regions.set(region, s); }
+    if (!s) { s = { intervals: [], at: [], next: 0, actors: 0, burstActors: 0 }; this.regions.set(region, s); }
     const newBurst = s.lastBatchAt === undefined || nowMs - s.lastBatchAt >= BURST_GAP_MS;
     if (newBurst) {
       if (s.lastBurstAt !== undefined) {
         const iv = nowMs - s.lastBurstAt;
-        if (s.intervals.length < WINDOW) s.intervals.push(iv);
-        else { s.intervals[s.next] = iv; s.next = (s.next + 1) % WINDOW; }
+        if (s.intervals.length < WINDOW) { s.intervals.push(iv); s.at.push(nowMs); }
+        else { s.intervals[s.next] = iv; s.at[s.next] = nowMs; s.next = (s.next + 1) % WINDOW; }
       }
       s.lastBurstAt = nowMs;
       s.actors = s.burstActors; // the burst that just finished
@@ -70,6 +71,25 @@ export class PeerLoad {
       simReal: Math.min(1, PEER_STEP_MS / Math.max(mean, quiet || mean, 1)),
       frames: s.intervals.length,
       actors: s.actors,
+    };
+  }
+
+  /**
+   * OT3-301: the frames that ENDED in the last `windowMs` only, with no "quiet" folded in (a
+   * silent peer is the silent-peer restart's business, not slowness). For the slow-peer policy,
+   * which must not judge a peer by frames from before a spike or a cell load it has recovered from.
+   */
+  recent(region: string, nowMs: number, windowMs: number): { frames: number; simReal: number; p99Ms: number; lastBatchAgeMs: number } | undefined {
+    const s = this.regions.get(region);
+    if (!s || s.lastBatchAt === undefined) return undefined;
+    const ivs = s.intervals.filter((_, i) => nowMs - s.at[i]! <= windowMs).sort((a, b) => a - b);
+    if (ivs.length === 0) return undefined;
+    const mean = ivs.reduce((a, b) => a + b, 0) / ivs.length;
+    return {
+      frames: ivs.length,
+      simReal: Math.min(1, PEER_STEP_MS / Math.max(mean, 1)),
+      p99Ms: ivs[Math.min(ivs.length - 1, Math.floor(0.99 * ivs.length))]!,
+      lastBatchAgeMs: nowMs - s.lastBatchAt,
     };
   }
 

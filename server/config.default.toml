@@ -774,6 +774,22 @@ exitAfterUnsimulatedSec = 3600
 # "evict" sends them to the reconnect screen after the grace (they rejoin in place once its peer
 # is back); "keep" leaves them in with frozen NPCs. One region down never exits the process.
 # regionOutageAction = "evict"
+# OT3-301: ALIVE BUT FAR TOO SLOW. Opt-in (off by default): restart a region's peer whose frame
+# cadence has collapsed for a long, continuous window (omwmp_peer_sim_real_ratio below
+# slowRestartSimRealBelow AND frame p99 above slowRestartFrameP99Ms, judged every 2 s over the
+# last 30 s, needing at least 10 frames). The ratio is a server-side proxy from pose-batch
+# cadence (actors.lua sends poses at about 10 Hz, so even a healthy peer may read well under 1);
+# 0.1 = a mean frame interval over 500 ms. Check the healthy value on your box before enabling.
+# Never inside slowRestartStartGraceSec of the peer joining, never during an outage, at most once
+# per slowRestartMinGapSec per region (a second trip inside that logs simpeer.slow_restart_capped
+# once). One simpeer.restart_slow line per restart; omwmp_simpeer_slow_restarts_total{region}.
+# A region with a warm spare swaps in seconds; without one its players see the restart banner.
+# slowRestart = false
+# slowRestartSimRealBelow = 0.1
+# slowRestartFrameP99Ms = 2000
+# slowRestartAfterSec = 180
+# slowRestartStartGraceSec = 300
+# slowRestartMinGapSec = 1800
 # MEASUREMENT ONLY: a path the peer writes per-frame engine timings to (Script, Mechanics,
 # Physics, World ...; passed as OPENMW_OSG_STATS_FILE). Empty = off. The file is appended every
 # frame and GROWS FOR THE PEER'S WHOLE LIFETIME (20 frames/s, never rotated): set it for a

@@ -73,6 +73,13 @@ export interface Config {
      *  down past outageGraceSec. 'evict' (default) = the reconnect screen, as for the world;
      *  'keep' = they stay, with frozen NPCs, until the region's peer is back. */
     regionOutageAction?: 'evict' | 'keep';
+    /** OT3-301: restart a region's peer that is alive but far too slow (core/slowpeer.ts). Opt-in. */
+    slowRestart?: boolean;
+    slowRestartSimRealBelow?: number;
+    slowRestartFrameP99Ms?: number;
+    slowRestartAfterSec?: number;
+    slowRestartStartGraceSec?: number;
+    slowRestartMinGapSec?: number;
     /** E1 measurement: path for OPENMW_OSG_STATS_FILE on the peer (resource-cache counts).
      *  Empty = off. Set it for a measurement run, read the file, turn it back off. */
     osgStatsFile: string;
@@ -708,6 +715,12 @@ function validate(t: Tree): Config {
       refuseJoinsAfterSec: optNum(t, 'simPeer', 'refuseJoinsAfterSec', 120),
       outageGraceSec: optNum(t, 'simPeer', 'outageGraceSec', 300),
       exitAfterUnsimulatedSec: optNum(t, 'simPeer', 'exitAfterUnsimulatedSec', 3600),
+      slowRestart: optBool(t, 'simPeer', 'slowRestart', false),
+      slowRestartSimRealBelow: optNum(t, 'simPeer', 'slowRestartSimRealBelow', 0.1),
+      slowRestartFrameP99Ms: optNum(t, 'simPeer', 'slowRestartFrameP99Ms', 2000),
+      slowRestartAfterSec: optNum(t, 'simPeer', 'slowRestartAfterSec', 180),
+      slowRestartStartGraceSec: optNum(t, 'simPeer', 'slowRestartStartGraceSec', 300),
+      slowRestartMinGapSec: optNum(t, 'simPeer', 'slowRestartMinGapSec', 1800),
       regionOutageAction: ((v: string) => (v === 'evict' || v === 'keep' ? v : fail('[simPeer] regionOutageAction', '"evict" or "keep"')))(optStr(t, 'simPeer', 'regionOutageAction', 'evict')),
       osgStatsFile: optStr(t, 'simPeer', 'osgStatsFile', ''),
       idleReapMs: reqNum(t, 'simPeer', 'idleReapMs'),

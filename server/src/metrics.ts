@@ -316,6 +316,7 @@ export const metrics = {
   simPeerDisabled: reg(new Gauge('omwmp_simpeer_disabled', '1 while the sim peer supervisor is disabled and retrying on its slow recovery backoff.')),
   simOutageRefused: reg(new Counter('omwmp_sim_outage_refused_total', 'Joins refused because nothing simulates the world.', [])),
   // OT3-301: the same, per region of a [[simPeer.regions]] world (a region nobody stands in is 0).
+  simPeerSlowRestarts: reg(new Counter('omwmp_simpeer_slow_restarts_total', 'Region peers restarted for running far below real time ([simPeer] slowRestart).', ['region'])),
   regionUnsimulatedSec: reg(new LabeledGauge('omwmp_region_unsimulated_seconds', 'Seconds the region has been needed (players in it) with no sim peer (0 while simulated or unoccupied).', ['region'])),
 
   // GATEWAY-ONLY (these render on the gateway process, which supervises worlds; a world

@@ -90,6 +90,7 @@ import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { SimHealth } from './core/simhealth';
+import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
@@ -2470,9 +2471,40 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     noteRefused: (ip) => { metrics.simOutageRefused.inc({}); simHealth.noteRefused(ip); },
   };
+  // OT3-301: ALIVE BUT FAR TOO SLOW (opt-in, [simPeer] slowRestart; core/slowpeer.ts). Only a
+  // peer this supervisor runs for a region is judged (the harness's or an operator's own is not
+  // ours to kill), and never during an outage or a disabled supervisor: then the peer is the
+  // recovery, not the problem. The stop is the silent-peer restart's clean stop: a spare is
+  // promoted at once if one is ready, otherwise the region cold-starts after the usual backoff.
+  const slowPeers = new SlowPeerPolicy({
+    enabled: config.simPeer.slowRestart === true,
+    simRealBelow: config.simPeer.slowRestartSimRealBelow ?? 0.1,
+    frameP99AboveMs: config.simPeer.slowRestartFrameP99Ms ?? 2000,
+    forMs: Math.max(0, config.simPeer.slowRestartAfterSec ?? 180) * 1000,
+    startGraceMs: Math.max(0, config.simPeer.slowRestartStartGraceSec ?? 300) * 1000,
+    minGapMs: Math.max(0, config.simPeer.slowRestartMinGapSec ?? 1800) * 1000,
+  });
+  const checkSlowPeers = (): void => {
+    if (config.simPeer.slowRestart !== true) return;
+    const judged = !simHealth.inOutage && simPeers.disabledState === undefined;
+    for (const r of regionMap.ids) {
+      const mine = judged && simPeers.has(r)
+        ? roster.inWorld().find((p) => p.system === true && simPeers.keyOfAccount(p.name) === r) : undefined;
+      const v = slowPeers.observe(r, mine?.id, mine ? peerLoad.recent(r, Date.now(), SLOW_RECENT_MS) : undefined);
+      if (v.act === 'none') continue;
+      const fields = { region: r, simReal: Math.round(v.load.simReal * 1000) / 1000, frameP99Ms: v.load.p99Ms,
+        frames: v.load.frames, slowForMs: v.slowForMs };
+      if (v.act === 'capped') { log('warn', 'simpeer.slow_restart_capped', { ...fields, nextInMs: v.nextInMs }); continue; }
+      log('error', 'simpeer.restart_slow', fields);
+      metrics.simPeerSlowRestarts.inc({ region: r });
+      peerLoad.reset(r);
+      simPeers.stop(r);
+    }
+  };
   const simHealthTick = setInterval(() => {
     feedSimHealth();
     feedRegionHealth();
+    checkSlowPeers();
     for (const [r, h] of regionHealth) {
       if (!h.takeEviction()) continue;
       const inside = roster.humansInWorld().filter((p) => p.cellKey !== undefined && regionMap.regionOf(p.cellKey) === r);

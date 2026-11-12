@@ -646,6 +646,7 @@ by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.
 | Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
 | Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
 | Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |
+| Alive but far too slow (`omwmp_peer_sim_real_ratio` collapsed, huge frame p99) | Only with `slowRestart = true` (off by default): restarted after `slowRestartAfterSec` (180) of continuous collapse, never in its first `slowRestartStartGraceSec` (300), at most once per `slowRestartMinGapSec` (1800) per region (`simpeer.restart_slow`, `omwmp_simpeer_slow_restarts_total`). |
 | One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into it at once (the default region included, unless another system peer already serves it). If none is ready, the region is in its own outage (below). |
 
 Every recovery attempt is the full start + hello handshake. The first one that completes logs
