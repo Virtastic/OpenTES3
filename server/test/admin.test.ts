@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir, MANIFEST } from './helpers';
+import { refusals } from '../src/core/refusals';
 
 async function boot(t: { after(fn: () => unknown): void }, override?: DeepPartial<Config>, dataDir = tmpDataDir()) {
   const configOverride: DeepPartial<Config> = {
@@ -499,4 +500,26 @@ test('the teleport commands move the player they name', async (t) => {
 
   owner.close();
   victim.close();
+});
+
+// OT3-278 (false-positives F2): a staff move inside ONE cell over 1024 u was refused as a
+// declared teleport and logged as the target's cheating. The server ordered it: it is accepted.
+test('a staff /tp inside the same cell lands and is not an anomaly', async (t) => {
+  const { server } = await boot(t, { admin: { owners: ['Owner'] } });
+  const { c: owner } = await join(server, 'Owner');
+  await server.api.world.promoteOwner('Owner');
+  const { c: victim, playerId } = await join(server, 'Victim');
+  owner.sendCellChange('5,5', 100, 200, 300);
+  await owner.waitEvent('PlayerCellChange');
+  victim.sendCellChange('5,5', 4000, 4000, 300);
+  await victim.waitEvent('PlayerCellChange');
+  const me = server.roster.get(playerId)!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  me.lastDeclared = { x: 4000, y: 4000, z: 300, at: Date.now() - 60_000 };
+  assert.match(await slash(owner, '/tp Victim'), /Teleported Victim/);
+  const pulled = (await victim.waitEvent('AdminTeleport')).value as { cellKey: string; x: number; y: number; z: number };
+  victim.sendCellChange(pulled.cellKey, pulled.x, pulled.y, pulled.z);
+  await owner.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === playerId && (v as { x?: number }).x === 100);
+  assert.equal(refusals.recent('victim').filter((e) => e.check === 'same_cell_jump').length, 0, 'the moved player was logged as cheating');
+  owner.close(); victim.close();
 });

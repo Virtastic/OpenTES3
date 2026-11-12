@@ -1494,6 +1494,8 @@ function looksLikeIp(s: string): boolean {
 }
 
 function sendTeleport(player: Player, cellKey: string, pose: { x: number; y: number; z: number }): void {
+  // OT3-278 (F2): the server ordered this move: connection.ts takes a same-cell jump that lands here.
+  player.serverMove = { cellKey, x: pose.x, y: pose.y, z: pose.z, at: Date.now() };
   player.peer.sendEvent('AdminTeleport', { cellKey, x: pose.x, y: pose.y, z: pose.z });
 }
 
