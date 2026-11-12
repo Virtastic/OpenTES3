@@ -1006,6 +1006,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       world.engageGhost(p, kind, cellKey, refKey, { ...(vphase !== undefined ? { vphase } : {}), ...(kind === 'use' ? { pulse: true } : {}) }),
     ghostRelease: (id, refKey) => world.ghosts.release(id, 'talk', refKey),
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
+    partyCreditRule: () => config.rules.partyCredit ?? 'adjacent', // OT3-278
+    questStages: (q) => contentTable.effectTables?.questStages.get(q),
     roster,
     cells: cellStore,
     players: playerStore,

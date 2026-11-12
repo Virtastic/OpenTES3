@@ -13,7 +13,7 @@ import { tmpDataDir } from './helpers';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[] } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]> } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -51,6 +51,8 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.worldGlobals ? { worldGlobals: opts.worldGlobals } : {}),
     ...(opts.busy ? { busyOf: (p: Player) => opts.busy!.includes(p.accountKey) } : {}),
     helperReward: (_w: Player, h: Player) => void helped.push(h.accountKey),
+    ...(opts.rule ? { partyCreditRule: () => opts.rule! } : {}),
+    ...(opts.stages ? { questStages: (q: string) => opts.stages![q] } : {}),
   });
 
   return {
@@ -196,4 +198,29 @@ test('a party member in a menu or a dialogue still gets party credit and helper 
   assert.equal(w.journalOf('gone').MQ, 10, 'a member silent for 10 min is still AFK');
   assert.deepEqual(w.helped, ['helper'], 'helper gold reaches the busy helper, not the AFK one');
   await w.close();
+});
+
+// OT3-278: skipped stages. 'adjacent' credits only the member one stage behind.
+test("party credit 'adjacent': a member one stage behind is moved up; two behind is told to catch up and paid as a helper", async () => {
+  const w = harness({ party: ['alice', 'bob', 'carol'], rule: 'adjacent', stages: { mq: [10, 20, 30, 40] } });
+  const alice = w.add('alice');
+  for (const p of [w.add('bob'), w.add('carol')]) (p as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('alice', 'MQ', 20); w.setJournal('bob', 'MQ', 20); w.setJournal('carol', 'MQ', 10);
+  w.quests.handleEvent(alice, 'JournalEntry', entry('MQ', 30));
+  assert.equal(w.journalOf('bob').MQ, 30, 'one stage behind: credited');
+  assert.equal(w.journalOf('carol').MQ, 10, 'stage 20 would be skipped: not credited');
+  assert.deepEqual(w.helped, ['carol']);
+  assert.ok(w.events('carol', 'ChatMessage').some((e) => String(e.body.text).includes('Catch up')));
+  await w.close();
+});
+
+test("party credit 'any' (or no stage table) keeps the old copy-forward", async () => {
+  for (const opts of [{ rule: 'any' as const, stages: { mq: [10, 20, 30] } }, { rule: 'adjacent' as const }]) {
+    const w = harness({ party: ['alice', 'carol'], ...opts });
+    const alice = w.add('alice'); (w.add('carol') as { lastInputAt?: number }).lastInputAt = Date.now();
+    w.setJournal('alice', 'MQ', 20); w.setJournal('carol', 'MQ', 10);
+    w.quests.handleEvent(alice, 'JournalEntry', entry('MQ', 30));
+    assert.equal(w.journalOf('carol').MQ, 30);
+    await w.close();
+  }
 });

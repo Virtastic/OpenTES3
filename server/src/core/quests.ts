@@ -154,6 +154,10 @@ export interface QuestCtx {
   busyOf?(player: Player): boolean;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
   partyMembers?(accountKey: string): string[];
+  // OT3-278: 'adjacent' (default) | 'any'; see creditParty. Absent = 'any'.
+  partyCreditRule?(): 'adjacent' | 'any';
+  // OT3-278: the quest's journal stage indices, ascending (effectcheck questStages); undefined = no table.
+  questStages?(questId: string): readonly number[] | undefined;
   // OT3-91: pay a co-present party member the quest credit gave nothing (see helperrewards.ts).
   helperReward?(writer: Player, helper: Player, questId: string, idx: number): void;
   // OT3-102: run a cell-doc mutation in the world's serial queue (worldstate.inQueue).
@@ -689,8 +693,24 @@ export class Quests {
   // ever forward: a member at or past the stage keeps theirs, so a branch they already took
   // is never overwritten. Each write is to the member's OWN journal (OT3-51), and their
   // client hears it as the peer-credit path does; its echo then matches and writes nothing.
-  // ponytail: "behind on the same quest id" stands in for exclusive-branch detection and the
-  // skipped stages' catch-up effects, which need the quest tables (OT3 step 3).
+  //
+  // OT3-278 SKIPPED STAGES. Copying a stage number does not copy what the stages in between
+  // did: their additem/removeitem, their globals, their topics and the NPC facts they wrote
+  // (disable, move, kill). A member three stages behind used to land on the newest stage with
+  // none of that, so the quest giver did not react the way the journal says and later stage
+  // checks could fail. Rule 'adjacent' (the default, [rules] partyCredit): only a member at the
+  // stage immediately before `idx` in the quest's scanned stage list (or below the first) is
+  // moved up; anyone further behind is told to catch up, paid as a helper, and logged
+  // (quest.party_credit_gap). Nothing can be skipped, so nothing can be missing.
+  // NOT DONE (the other option, for a decision): replay the skipped stages' per-character
+  // consequences from the tables (phase-ref-effects.json by stage): facts (disable/enable,
+  // move, lock) through the member's own fact writer, topics, and the globals those stages
+  // set, but NEVER items or gold (inventory is client-declared; a replayed additem is a
+  // duplication path), logging the skipped item effects for staff. Blockers: the effect table
+  // lists ops by target but not their arguments for every op (a SetPos/Position destination,
+  // the value a global is set to), stages reached by dialogue result scripts are listed
+  // without the condition that picked the branch, and exclusive branches (a stage that only
+  // one of two routes sets) are indistinguishable from "skipped" without per-quest data.
   /** OT3-82/90, factored for OT3-273: may party member `m` share what `from` just did? Online
    *  in the world, co-present (partyNear: the same cell or one visible from it) and at the
    *  keyboard. The quest part (on the quest and behind / at a stage the effect applies to) is
@@ -709,6 +729,14 @@ export class Quests {
       if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
       if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      const gap = this.creditGap(questId, have, idx);
+      if (gap.length > 0) {
+        log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        m.peer.sendEvent('ChatMessage', { channel: 'server',
+          text: `Your party moved further along a quest you are behind on (${questId}). Catch up on your own to share the next step.` });
+        continue;
+      }
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
         this.logEntry(doc, questId, idx);
@@ -716,6 +744,15 @@ export class Quests {
       m.peer.sendEvent('JournalEntry', { questId, index: idx });
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** OT3-278: the stages strictly between `have` and `idx` the 'adjacent' rule would skip
+   *  (empty = may be credited). 'any', or no stage table for the quest, skips nothing. */
+  private creditGap(questId: string, have: number, idx: number): number[] {
+    if ((this.ctx.partyCreditRule?.() ?? 'any') !== 'adjacent') return [];
+    const stages = this.ctx.questStages?.(questId.toLowerCase());
+    if (!stages || stages.length === 0) return [];
+    return stages.filter((s) => s > have && s < idx);
   }
 
   // The join-time replay window: JournalSync was sent this long ago at most. Echoes of its

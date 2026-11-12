@@ -249,6 +249,9 @@ export interface Config {
     // stranger's body is intangible to you while world PvP is off (party members stay solid);
     // 'on' = every body collides, as before.
     playerCollision?: 'on' | 'off';
+    // Party quest credit (core/quests.ts creditParty): 'adjacent' = only a member at the stage
+    // just before (or on the first stage) is moved up; 'any' = every member behind (pre-fix).
+    partyCredit?: 'adjacent' | 'any';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -862,6 +865,7 @@ function validate(t: Tree): Config {
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
+      partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),
     },
     engine: {

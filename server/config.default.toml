@@ -146,6 +146,14 @@ playerCollision = "off"
 downed = false
 # true = downed even with nobody around (they can only bleed out or give up).
 downedWhenAlone = false
+# PARTY QUEST CREDIT for a member who is behind on the quest the party just advanced.
+# "adjacent": only a member at the stage right before (by the scanned stage list,
+# phase-quests.json / phase-ref-effects.json) is moved up; a member further behind is told to
+# catch up, paid as a helper, and logged (quest.party_credit_gap). Nothing they skipped can go
+# missing this way. Without the stage tables the rule cannot tell and credits as "any".
+# "any": every member behind gets the stage number (the old rule), but NOT what the stages in
+# between did (items, globals, NPC facts): the journal then disagrees with their world.
+partyCredit = "adjacent"
 # Who may revive: "anyone" or "party". Restore Health (spell/scroll) still revives instantly.
 reviveBy = "anyone"
 # Seconds the reviver holds the button, within reviveRange units (server poses).
