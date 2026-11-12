@@ -369,6 +369,8 @@ export interface Config {
   moderation: { chatLog: boolean; retentionDays: number; contextLines: number };
   limits: {
     msgsPerSec: number;
+    /** OT3-278: the message bucket's burst (default 5 s of msgsPerSec); a kick needs a 3 s sustained overrun. */
+    msgsBurst: number;
     moveMsgsPerSec: number;
     actorMoveMsgsPerSec: number;
     bytesPerSec: number;
@@ -1030,12 +1032,13 @@ function validate(t: Tree): Config {
     },
     limits: {
       msgsPerSec: reqNum(t, 'limits', 'msgsPerSec'),
+      msgsBurst: optNum(t, 'limits', 'msgsBurst', reqNum(t, 'limits', 'msgsPerSec') * 5),
       moveMsgsPerSec: reqNum(t, 'limits', 'moveMsgsPerSec'),
       actorMoveMsgsPerSec: reqNum(t, 'limits', 'actorMoveMsgsPerSec'),
       bytesPerSec: reqNum(t, 'limits', 'bytesPerSec'),
       // Optional: absorbs a legitimate spike (entering a dense cell) without raising the
       // sustained cap. Defaults to 4x the rate so configs written before it keep working.
-      bytesBurst: optNum(t, 'limits', 'bytesBurst', reqNum(t, 'limits', 'bytesPerSec') * 4),
+      bytesBurst: optNum(t, 'limits', 'bytesBurst', reqNum(t, 'limits', 'bytesPerSec') * 5),
       maxBufferedBytes: reqNum(t, 'limits', 'maxBufferedBytes'),
       maxBufferedBytesHard: reqNum(t, 'limits', 'maxBufferedBytesHard'),
       maxConnsPerIp: reqNum(t, 'limits', 'maxConnsPerIp'),

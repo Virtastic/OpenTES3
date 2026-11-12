@@ -113,14 +113,15 @@ test('the message budget still disconnects', async (t) => {
     dataDir: tmpDataDir(),
     port: 0,
     host: '127.0.0.1',
-    configOverride: { limits: { ...ROOMY, msgsPerSec: 10 }, server: { password: PEER_PASS } },
+    configOverride: { limits: { ...ROOMY, msgsPerSec: 10, msgsBurst: 10 }, server: { password: PEER_PASS } },
   });
   t.after(() => server.close());
 
   const c = await TestClient.connect(server.port);
   await c.joinAsNew('msg_flooder');
   await c.waitEvent('PlayerList');
-  for (let i = 0; i < 50 && !c.isClosed; i++) c.sendEvent('ChatSend', { text: `spam ${i}` });
+  // OT3-278 (false-positives F5): one burst is handled; an overrun SUSTAINED for 3 s kicks.
+  for (let i = 0; i < 400 && !c.isClosed; i++) { c.sendEvent('ChatSend', { text: `spam ${i}` }); await new Promise((r) => setTimeout(r, 10)); }
   const msg = await c.waitDisconnect('RATE');
   assert.match(String(msg['detail']), /message rate limit/);
   await c.closed;
@@ -145,7 +146,8 @@ test('the byte budget still disconnects, even on a movement frame', async (t) =>
   const c = await TestClient.connect(server.port);
   await c.joinAsNew('byte_flooder');
   await c.waitEvent('PlayerList');
-  for (let i = 0; i < 400 && !c.isClosed; i++) c.sendMove({ x: i });
+  // OT3-278 (F5): sustained for 3 s, not one spike.
+  for (let i = 0; i < 6000 && !c.isClosed; i++) { c.sendMove({ x: i }); if (i % 20 === 0) await new Promise((r) => setTimeout(r, 30)); }
   const msg = await c.waitDisconnect('RATE');
   assert.match(String(msg['detail']), /byte rate limit/);
   await c.closed;

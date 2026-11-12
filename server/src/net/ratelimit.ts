@@ -24,6 +24,33 @@ export class TokenBucket {
   }
 }
 
+/**
+ * OT3-278 (false-positives F5): a bucket whose overrun is a KICK only when it is SUSTAINED. A
+ * network stall delivers seconds of queued reliable events at once; with burst == rate that
+ * disconnected an honest player mid-fight. Over the bucket, take() answers 'over' (the caller
+ * still handles the message and counts it) until the overrun has lasted `sustainMs` without the
+ * bucket recovering, then 'kick'.
+ */
+export class SustainedBucket {
+  private tokens: number;
+  private last: number | undefined;
+  private overSince: number | undefined;
+  constructor(private readonly ratePerSec: number, private readonly burst: number, private readonly sustainMs = 3_000) {
+    this.tokens = burst;
+  }
+  take(n: number, now = Date.now()): 'ok' | 'over' | 'kick' {
+    this.tokens = Math.min(this.burst, this.tokens + ((now - (this.last ?? now)) / 1000) * this.ratePerSec);
+    this.last = now;
+    // An overrun ends only when the bucket has refilled to half its burst: a client that keeps
+    // the bucket scraped empty (one message per refilled token) is still overrunning.
+    if (this.overSince !== undefined && this.tokens >= this.burst / 2) this.overSince = undefined;
+    if (this.tokens >= n && this.overSince === undefined) { this.tokens -= n; return 'ok'; }
+    this.tokens = Math.max(0, this.tokens - n);
+    this.overSince ??= now;
+    return now - this.overSince >= this.sustainMs ? 'kick' : 'over';
+  }
+}
+
 export class IpConnTracker {
   private counts = new Map<string, number>();
 

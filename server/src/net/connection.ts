@@ -23,7 +23,7 @@ import type { Trades } from '../core/trade';
 import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
-import { TokenBucket, IpRateLimiter } from './ratelimit';
+import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
 import { socketRttMs } from './ws';
 import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
@@ -42,6 +42,17 @@ const SAME_CELL_JUMP = 1024;
 // Units/second no honest client exceeds: vanilla sprint is ~600, Icarian Flight (Jump 1000)
 // measured ~8000 on prod 2026-10-20; beyond this is console speed. Shared by the move envelope.
 const MAX_PLAUSIBLE_SPEED = 12000;
+// OT3-278 (false-positives F8): Icarian Flight measured ~8000 u/s STRAIGHT UP, 1.45x under the
+// cap; a scroll plus a custom Fortify Acrobatics passes 12000. The vertical part of a move has
+// its own, wider bound (jump take-off and free fall); the horizontal stays at 12000.
+const MAX_PLAUSIBLE_VSPEED = 25000;
+// OT3-278 (F4): frames arriving closer together than this (a normal stream is ~66 ms apart)
+// are a post-stall BURST: the anchor stays put and the whole burst is judged against the pose
+// before the stall over the real (server-measured) time since it, as the one long move it is.
+const BURST_GAP_MS = 25;
+const STALL_GAP_MS = 400;
+// A refused move counts toward moderation only when refusals repeat this often in 10 s.
+const MOVE_ANOMALY_RUN = 3;
 // The door-snap rebase (handleAvatarMoveBatch): the client's hard-snap distance
 // (player.lua SNAP_DIST), and how far past a door a player can have walked while the peer
 // loaded the cell -- a sprint with room to spare, capped at a large interior's span.
@@ -351,8 +362,8 @@ export class Connection implements Peer {
   private sessionToken = ''; // M8: parked as a resume ticket when an in-world session drops
   private resumed?: ResumeTicket;
   private leftDeliberately = false; // OT3-322 (M4): PlayerLeaving -- parks no resume ticket
-  private readonly msgBucket: TokenBucket;
-  private readonly byteBucket: TokenBucket;
+  private readonly msgBucket: SustainedBucket;
+  private readonly byteBucket: SustainedBucket;
   private readonly moveBucket: TokenBucket; // movement has its own budget (PROTOCOL.md M1)
   // The cell's actor-authority holder streams NPC batches on top of its own pose, so it
   // must not spend the same budget as everyone else's movement.
@@ -386,13 +397,13 @@ export class Connection implements Peer {
     private readonly ctx: ServerCtx,
     private readonly onClosed: () => void,
   ) {
-    this.msgBucket = new TokenBucket(ctx.config.limits.msgsPerSec);
+    this.msgBucket = new SustainedBucket(ctx.config.limits.msgsPerSec, ctx.config.limits.msgsBurst);
     // Byte budget gets a BURST allowance above the sustained rate. Entering a dense cell is
     // legitimately bursty (the cell's container/object state goes up in one go), and with
     // burst == rate a single such moment disconnected a real player mid-tutorial with
     // "byte rate limit exceeded". Sustained throughput is still capped at bytesPerSec — the
     // burst only absorbs a short spike, which is what a token bucket is for.
-    this.byteBucket = new TokenBucket(ctx.config.limits.bytesPerSec, ctx.config.limits.bytesBurst);
+    this.byteBucket = new SustainedBucket(ctx.config.limits.bytesPerSec, ctx.config.limits.bytesBurst);
     this.moveBucket = new TokenBucket(ctx.config.limits.moveMsgsPerSec);
     this.actorMoveBucket = new TokenBucket(ctx.config.limits.actorMoveMsgsPerSec);
     this.helloTimer = setTimeout(() => {
@@ -732,7 +743,9 @@ export class Connection implements Peer {
     // died with RATE, the supervisor restarted it, every cell froze, and it happened again.
     // Post-auth `system` (the Hello claim alone is no exemption, see the internal-error path).
     const authedPeerIn = this.player?.system === true;
-    if (!authedPeerIn && !this.byteBucket.take(data.byteLength)) {
+    const bytesVerdict = authedPeerIn ? 'ok' : this.byteBucket.take(data.byteLength);
+    if (bytesVerdict === 'over') metrics.rateLimited.inc({ budget: 'bytes_over' }); // OT3-278: handled, counted
+    if (bytesVerdict === 'kick') {
       metrics.rateLimited.inc({ budget: 'bytes' });
       log('warn', 'conn.byte_budget_exceeded', {
         ip: this.ip,
@@ -759,10 +772,16 @@ export class Connection implements Peer {
         metrics.rateLimited.inc({ budget: binType === MSG_ACTOR_MOVE_BATCH ? 'actor_shed' : binType === MSG_PLAYER_INPUT ? 'input_shed' : 'move_shed' });
         return;
       }
-    } else if (!authedPeerIn && !this.msgBucket.take(1)) {
-      metrics.rateLimited.inc({ budget: 'msgs' });
-      this.disconnect('RATE', 'message rate limit exceeded');
-      return;
+    } else if (!authedPeerIn) {
+      // OT3-278 (F5): over the burst a message is still handled (a post-stall backlog is honest);
+      // only a sustained overrun disconnects.
+      const v = this.msgBucket.take(1);
+      if (v === 'over') metrics.rateLimited.inc({ budget: 'msgs_over' });
+      if (v === 'kick') {
+        metrics.rateLimited.inc({ budget: 'msgs' });
+        this.disconnect('RATE', 'message rate limit exceeded');
+        return;
+      }
     }
     // OT3-278: what this frame makes the server send the peer is recorded under this session.
     const prevInbound = inbound.current;
@@ -1437,13 +1456,23 @@ export class Connection implements Peer {
     // ponytail: one generous speed bound (12000 u/s, past Icarian Flight); per-stat speed,
     // jump height and the peer-side wall ray when a cheat makes them worth the false positives
     // they would cost honest players.
+    // OT3-278 (F4): a post-stall burst holds the anchor (see BURST_GAP_MS) so dt is real time.
+    const gap = player.lastPoseAt === undefined ? Infinity : now - player.lastPoseAt;
+    const inBurst = anchor !== undefined && now - anchor.at < 4_000 && (gap < BURST_GAP_MS || gap > STALL_GAP_MS);
     if (this.ctx.config.limits.clientAuthority && anchor !== undefined && !this.isSystem) {
       const el = Math.max(now - anchor.at, MOVE_WINDOW_MS) / 1000;
-      const dist = Math.hypot(pose.x - anchor.x, pose.y - anchor.y, pose.z - anchor.z);
-      if (el < 5 && dist > MAX_PLAUSIBLE_SPEED * el) {
+      const horiz = Math.hypot(pose.x - anchor.x, pose.y - anchor.y);
+      const vert = Math.abs(pose.z - anchor.z);
+      const dist = Math.hypot(horiz, vert);
+      if (el < 5 && (horiz > MAX_PLAUSIBLE_SPEED * el || vert > MAX_PLAUSIBLE_VSPEED * el)) {
         player.moveSeq = seq;
         metrics.implausibleMoves.inc();
-        this.ctx.moderation.noteAnomaly(player.accountKey, 'move');
+        // OT3-278: a correction with a reason; an anomaly only when it repeats.
+        const r = player.moveRefusals && now - player.moveRefusals.at < 10_000 ? player.moveRefusals : { at: now, n: 0 };
+        r.n++;
+        player.moveRefusals = r;
+        if (r.n >= MOVE_ANOMALY_RUN) this.ctx.moderation.noteAnomaly(player.accountKey, 'move');
+        refusals.refuse(player, 'move_speed', 'faster_than_the_engine_moves', { client: r.n === 1, detail: { speed: Math.round(dist / el) } });
         log('warn', 'conn.move_refused', { player: player.name, speed: Math.round(dist / el), dt: Math.round(el * 1000) });
         player.peer.sendBinaryFrame(MSG_PLAYER_STATE_BATCH, packEnvelope(MSG_PLAYER_STATE_BATCH, nextBroadcastSeq(),
           packPlayerStateBatch([{ id: player.id, lastInputSeq: player.inputSeq ?? 0,
@@ -1451,10 +1480,11 @@ export class Connection implements Peer {
         return;
       }
     }
-    if (anchor !== undefined && !this.isSystem && now - anchor.at >= MOVE_WINDOW_MS) {
+    if (anchor !== undefined && !this.isSystem && now - anchor.at >= MOVE_WINDOW_MS && !inBurst) {
       const dt = (now - anchor.at) / 1000;
       const dist = Math.hypot(pose.x - anchor.x, pose.y - anchor.y, pose.z - anchor.z);
-      const speed = dist / dt;
+      const speed = Math.max(Math.hypot(pose.x - anchor.x, pose.y - anchor.y) / dt,
+        Math.abs(pose.z - anchor.z) / dt * (MAX_PLAUSIBLE_SPEED / MAX_PLAUSIBLE_VSPEED));
       // Units/second. Vanilla sprint is ~600; levitate + fortify speed reaches a few
       // thousand. 12000 is beyond anything the engine produces without console commands.
       // dt < 5: a longer gap is a load screen or an AFK, where displacement says nothing.

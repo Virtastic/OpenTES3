@@ -421,7 +421,11 @@ containTrade = true
 progressFlushMs = 1500
 
 [limits]
-msgsPerSec = 60                   # per-session message token bucket (burst = rate)
+msgsPerSec = 60                   # per-session message token bucket
+# OT3-278: burst for msgsPerSec (default 5x the rate: a network stall delivers seconds of queued
+# events at once). Over it messages are still handled and counted; the kick (RATE) needs the
+# overrun to last 3 s. The byte bucket below follows the same sustained-overrun rule.
+msgsBurst = 300
 moveMsgsPerSec = 40               # separate budget for the player's OWN PlayerMove frames; bypasses msgsPerSec
 # Cell actor authority: the holder simulates every NPC in its cell and streams ActorMoveBatch
 # for everyone else. Since 1.1.0 the holder is the sim peer (a session too, so this budget
