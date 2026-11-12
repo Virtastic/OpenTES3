@@ -263,6 +263,10 @@ export interface Player {
    *  a real scenario — which is why unowned drops were only ever COUNTED. Credit arrives per
    *  event instead, and is cleared by the next snapshot (which now includes it). */
   pendingAcquired?: Map<string, number>;
+  /** OT3-278: items the SERVER already put in the doc (a container take, a pickup), by record
+   *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
+   *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
+  serverCredited?: Map<string, number>;
   // P4: gold accepted from inventory declarations in the current minute (playerstate.ts).
   goldWindow?: { at: number; gained: number };
   // OT3-189: the last server-seen event that explains a gold change (economy.ts).

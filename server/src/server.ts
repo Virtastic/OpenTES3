@@ -27,6 +27,7 @@ import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
 import { MAX_CLAIMS, PlayerStore } from './persist/playerstore';
 import { CellStore } from './persist/cellstore';
+import { Atomic } from './persist/atomic';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
 import { pushAvatarsToPeer } from './core/playerstate';
@@ -249,8 +250,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     void p.catch(() => undefined).finally(() => inFlight.delete(p));
   };
   const playerStore = new PlayerStore(sharedDir, worldId);
+  playerStore.setProgressFlushMs(config.persist.progressFlushMs);
   const cellStore = new CellStore(opts.dataDir, true);
   cellStore.setCharacterGone((charId) => playerStore.isErased(charId)); // OT3-278: an erased character's pickups and copies go
+  // OT3-278: cell + character writes that must land together; a crash's leftovers replay first.
+  const atomic = new Atomic(playerStore, cellStore);
+  { const n = atomic.replay(); if (n) log('warn', 'persist.intents_replayed', { intents: n }); }
   // SHARED, not per world (backlog 315): the player doc carries custom-record ids across
   // worlds, so the registry that mints them must be one per deployment.
   const recordStore = new RecordStore(sharedDir);
@@ -803,7 +808,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // to look like a drop of something you never had.
     return declared + (player.pendingAcquired?.get(recordId) ?? 0);
   });
-  world.setInventoryDebit((player, recordId, count) => {
+  const debitInventory = (player: Player, recordId: string, count: number): void => {
     const led = player.pendingAcquired;
     const have = led?.get(recordId) ?? 0;
     const fromCredit = Math.min(have, count);
@@ -838,7 +843,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
       if (bucket.length === 0) delete doc.itemStates![recordId];
     });
-  });
+  };
+  world.setInventoryDebit(debitInventory);
   world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
   world.creditBack = (player, recordId, count) => {
@@ -847,6 +853,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const hit = inv.find((i) => i.id === recordId);
       if (hit) hit.n += count; else inv.push({ id: recordId, n: count });
     });
+  };
+  // OT3-278: an item moved between a cell and a character. The server-known side lands in the
+  // character's doc now (a take/pickup credits it, a put debits it; a drop was debited by
+  // setInventoryDebit above), and both docs reach disk together through the intent journal --
+  // a crash in between used to dupe the item (chest restocked, pack kept it) or lose it.
+  world.valueMoved = (player, cellKey, credit) => {
+    if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
+    if (credit && credit.n < 0) debitInventory(player, credit.id, -credit.n);
+    else if (credit && credit.n > 0) {
+      playerStore.update(player.charId, (doc) => {
+        const inv = (doc.inventory ??= []);
+        const lc = credit.id.toLowerCase();
+        const at = inv.find((i) => i.id.toLowerCase() === lc);
+        if (at) at.n += credit.n; else inv.push({ id: credit.id, n: credit.n });
+      }, 'sweep');
+      // The client's own report of this take may already be in the ledger (it takes
+      // optimistically) or still on its way: either way it must not count a second time.
+      const led = player.pendingAcquired;
+      const had = led?.get(credit.id) ?? 0;
+      const fromLed = Math.min(had, credit.n);
+      if (led && fromLed > 0) { if (had > fromLed) led.set(credit.id, had - fromLed); else led.delete(credit.id); }
+      if (credit.n > fromLed) { const sc = (player.serverCredited ??= new Map()); sc.set(credit.id, (sc.get(credit.id) ?? 0) + credit.n - fromLed); }
+    }
+    atomic.commitTogether({ players: [player.charId], cells: [cellKey], why: 'item_move' });
   };
 
   // THE world peer, one resolver for every caller (input, avatar batches, bar/item reports,
@@ -1209,6 +1239,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     findByName: (name) => roster.findByName(name),
     inventoryOf: (charId) => playerStore.getCached(charId)?.inventory ?? [],
     setInventory: (charId, inv) => playerStore.update(charId, (doc) => { doc.inventory = inv; }, 'now'),
+    atomically: (fn) => playerStore.batch(fn), // OT3-278
     send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
     ledger: (e) => tradeLedger.write(e),
     noteAnomaly: (acct, kind) => moderation.noteAnomaly(acct, kind),

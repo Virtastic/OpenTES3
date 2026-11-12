@@ -686,6 +686,9 @@ export class WorldState {
   onHolderGained?: (cellKey: string) => void;
   /** OT3-113: a character's own NPC locals in one cell (refKey -> name -> value). */
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
+  /** OT3-278: an item moved between this cell and the character (signed `credit` to the
+   *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
+  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number }) => void;
   /** OT3-206: the cell's ACTIVE phase overlays (phase key -> refs it turns on/off against the
    *  base). Unset, or nothing active: the peer gets exactly today's body. Server phases (step
    *  18) wire it; the peer then holds every phase side by side, refs tagged (phase/peertags.ts). */
@@ -2633,6 +2636,7 @@ export class WorldState {
       this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now() });
       metrics.privateSpawns.inc({ result: 'placed' });
     }
+    if (fromInventory && !player.system) this.valueMoved?.(player, cellKey); // OT3-278: debited above
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
     player.peer.sendEvent('ObjectSpawnAck', { tempId, netId });
@@ -2853,6 +2857,7 @@ export class WorldState {
       }
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
+      this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
       reply(true); // the client runs the real take; nothing to relay
@@ -2871,6 +2876,7 @@ export class WorldState {
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     this.cells.markDirty(cellKey);
+    if (!player.system) this.valueMoved?.(player, cellKey, placedObj ? { id: placedObj.recordId, n: placedObj.count } : undefined); // OT3-278
     if (!player.system) player.questTriggerAt = Date.now(); // a pickup runs OnPCAdd (quests.ts guestWriteUnbacked)
     reply(true);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
@@ -3774,6 +3780,7 @@ export class WorldState {
     }
     view.stateSeq++;
     this.cells.markDirty(cellKey);
+    if (!player.system) this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -n }); // OT3-278
     // Result to the requester first (FIFO: it resolves opId before its own Update),
     // then one Update INCLUDING the requester — a single apply path. A per-character copy
     // changed for nobody else, so only the requester hears it.

@@ -33,6 +33,8 @@ export interface TradeDeps {
   findByName(name: string): Player | undefined;
   inventoryOf(charId: string): Item[];
   setInventory(charId: string, inv: Item[]): void;
+  /** OT3-278: both setInventory writes in one players.db transaction (PlayerStore.batch). */
+  atomically?<T>(fn: () => T): T;
   send(p: Player, event: string, body: Record<string, unknown>): void;
   ledger(entry: LedgerEntry): void;
   noteAnomaly?(accountKey: string, kind: string): void;
@@ -216,10 +218,14 @@ export class Trades {
    *  single call site that persists a swap (durability work hooks here). */
   private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[], statesA: States, statesB: States): void {
     this.d.ledger(entry);
-    this.d.setInventory(entry.a.char, nextA);
-    this.d.setInventory(entry.b.char, nextB);
-    this.d.setStates?.(entry.a.char, statesA);
-    this.d.setStates?.(entry.b.char, statesB);
+    // OT3-278 (durability): both characters' packs and item states land in one transaction.
+    const both = (): void => {
+      this.d.setInventory(entry.a.char, nextA);
+      this.d.setInventory(entry.b.char, nextB);
+      this.d.setStates?.(entry.a.char, statesA);
+      this.d.setStates?.(entry.b.char, statesB);
+    };
+    if (this.d.atomically) this.d.atomically(both); else both();
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */

@@ -376,6 +376,12 @@ refuseUnownedPuts = true
 # for the same reason it cannot drop or put: trade is how an item reaches someone else.
 containTrade = true
 
+[persist]
+# OT3-278: a character's one-shot progress (journal, globals, topics, factions, facts, kills,
+# skills, inventory) is written within this many ms, every doc touched meanwhile in one
+# transaction. 0 = wait for the 45 s sweep (the behaviour before; a world crash lost it).
+progressFlushMs = 1500
+
 [limits]
 msgsPerSec = 60                   # per-session message token bucket (burst = rate)
 moveMsgsPerSec = 40               # separate budget for the player's OWN PlayerMove frames; bypasses msgsPerSec

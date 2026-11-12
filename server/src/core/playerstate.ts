@@ -1138,6 +1138,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
   // double-counting: credit and snapshot are the same items seen twice.
   player.pendingAcquired?.clear();
+  player.serverCredited?.clear(); // OT3-278
   return true;
 }
 
@@ -1151,6 +1152,14 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   const n = finite(body.get('n'));
   const cap = id === GOLD ? MAX_GOLD : MAX_COUNT;
   if (!id || n === undefined || !Number.isInteger(n) || n < 1 || n > cap) return false;
+  // OT3-278: what the server already credited into the doc is not credited twice.
+  const pre = player.serverCredited?.get(id) ?? 0;
+  if (pre > 0) {
+    const use = Math.min(pre, n);
+    if (pre > use) player.serverCredited!.set(id, pre - use); else player.serverCredited!.delete(id);
+    if (n === use) return true;
+    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use]]) as LTable);
+  }
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.

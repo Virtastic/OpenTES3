@@ -41,9 +41,19 @@ const CELL_MIGRATIONS = [
         WHERE json_type(g.doc, '$.kills') = 'object' AND j.type = 'integer'`);
     },
   },
+  {
+    // OT3-278: the intent journal (persist/atomic.ts). A value moving between a cell doc (here)
+    // and a character doc (players.db, another file) is recorded with the character's staged
+    // write IN THE SAME TRANSACTION as the cell's, then applied to players.db, then deleted;
+    // a row still here at boot is replayed.
+    name: '003-intents',
+    up: (db: DatabaseSync) => {
+      db.exec('CREATE TABLE intent (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, why TEXT NOT NULL, players TEXT NOT NULL)');
+    },
+  },
 ];
 import { log } from '../log';
-import { timeFlush } from '../metrics';
+import { metrics, timeFlush } from '../metrics';
 
 interface PlacedObject {
   netId: number;
@@ -610,16 +620,52 @@ export class CellStore {
     await timeFlush('cells', async () => this.writeKey(cellKey));
   }
 
-  private writeKey(cellKey: string): void {
+  private writeKey(cellKey: string, rethrow = false): void {
     if (!this.dirty.delete(cellKey)) return;
     const doc = this.cache.get(cellKey);
     if (!doc) return;
     try {
-      this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, JSON.stringify(doc));
+      const json = JSON.stringify(doc);
+      metrics.persistDocBytes.observe({ store: 'cells' }, json.length);
+      this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, json);
+      metrics.persistRows.inc({ store: 'cells' });
     } catch (err) {
       this.dirty.add(cellKey);
       log('error', 'world.cell_flush_failed', { cellKey, error: String(err) });
+      if (rethrow) throw err;
     }
+  }
+
+  /** OT3-278 (persist/atomic.ts): writes the dirty cells among `cellKeys` AND an intent row
+   *  holding `players` (staged player writes, JSON) in ONE world.db transaction, synchronous
+   *  FULL so the commit is on the platter before players.db is touched. Returns the intent id
+   *  (undefined when there was no player side). Throws, with the cells dirty again, on failure. */
+  commitWithIntent(cellKeys: readonly string[], why: string, players: string | undefined): number | undefined {
+    const keys = cellKeys.filter((k) => this.dirty.has(k));
+    let id: number | undefined;
+    this.db.exec('PRAGMA synchronous = FULL');
+    try {
+      tx(this.db, () => {
+        for (const k of keys) this.writeKey(k, true);
+        if (players !== undefined) {
+          id = Number(this.db.prepare('INSERT INTO intent (at, why, players) VALUES (?, ?, ?)').run(Date.now(), why, players).lastInsertRowid);
+        }
+      });
+    } catch (err) {
+      for (const k of keys) this.dirty.add(k);
+      throw err;
+    } finally {
+      this.db.exec('PRAGMA synchronous = NORMAL');
+    }
+    return id;
+  }
+
+  deleteIntent(id: number): void {
+    this.db.prepare('DELETE FROM intent WHERE id = ?').run(id);
+  }
+
+  pendingIntents(): { id: number; why: string; players: string }[] {
+    return this.db.prepare('SELECT id, why, players FROM intent ORDER BY id').all() as { id: number; why: string; players: string }[];
   }
 
   async flushAll(): Promise<void> {
