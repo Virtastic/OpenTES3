@@ -780,6 +780,9 @@
      var m = /[?&]play=(sp|online)(?:&|$)/.exec(String(search || ''));
      return m ? m[1] : null;
    }
+   // /?play=sp&safe=1: the Morrowind step with "Play without my mods" already ticked, so a
+   // player locked out by a bad mod has a link that cannot load one (OT3-293).
+   function deepSafe(search){ return deepLink(search) === 'sp' && /[?&]safe=1(?:&|$)/.test(String(search || '')); }
    // Which hosted option the Morrowind step offers: a verified owner continues, a signed-in
    // player who has not proved ownership is offered the check, anyone else a quiet sign-in link.
    function hostedOption(signedIn, verified){
@@ -810,7 +813,7 @@
    }
    function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
    function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
-   return { singleUrl: singleUrl, deepLink: deepLink, hostedOption: hostedOption, worldStatus: worldStatus,
+   return { singleUrl: singleUrl, deepLink: deepLink, deepSafe: deepSafe, hostedOption: hostedOption, worldStatus: worldStatus,
             singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe };
  })();
 </script>
@@ -903,6 +906,7 @@
    // First paint: the deep link, a sign-in for the Morrowind card, or the two cards.
    const deep = C.deepLink(location.search);
    if (deep === 'online') { goOnline(); return; }
+   if (C.deepSafe(location.search)) { const sf = $('sp-safe'); if (sf) sf.checked = true; }
    if (deep === 'sp' || fromSignIn) showSource(); else showChooser();
 
    // Live status and the singlePlayer switch, from the one public listing. Neither blocks the

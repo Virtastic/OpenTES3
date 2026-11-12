@@ -188,3 +188,14 @@ test('safe mode rides in the query, beside any fragment, once (OT3-293 part 2)',
   assert.equal(C.withSafe('index.html?nomw&safe=1'), 'index.html?nomw&safe=1');
   assert.doesNotMatch(C.withSafe(C.singleUrl('local')!), MP_KEYS);
 });
+
+test('/?play=sp&safe=1 opens the Morrowind step with safe mode ticked; nothing else does', opts, () => {
+  const C = loadChooser() as Chooser & { deepSafe(s: string): boolean };
+  assert.equal(C.deepSafe('?play=sp&safe=1'), true);
+  assert.equal(C.deepSafe('?safe=1&play=sp'), true);
+  assert.equal(C.deepSafe('?play=sp'), false);
+  assert.equal(C.deepSafe('?play=online&safe=1'), false, 'online has no player mods to leave out');
+  assert.equal(C.deepSafe('?play=sp&safe=10'), false);
+  const html = readFileSync(join(import.meta.dirname, '..', '..', 'play', 'launcher.html'), 'utf8');
+  assert.match(html, /if \(C\.deepSafe\(location\.search\)\) \{ const sf = \$\('sp-safe'\); if \(sf\) sf\.checked = true; \}/);
+});
