@@ -1117,16 +1117,31 @@ the client back to the server's older state. Both sides now keep a sequence:
   at 1 s per tick: a long frame (a cell load) or a throttled hidden tab cannot add up to it. It
   then hangs up and redials ("Connection lost"); one-shots wait in the outbox meanwhile.
 
-Covered (stamped) client→server events: `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`,
-`CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `MemberVarUpdate`,
-`PlayerTalkedTo`, `PlayerBooksRead`, `PlayerDeath` (the edge; the 5 s re-send while dead is
-not stamped), `PlayerSpellbook`, `PlayerItemAcquired`, `ItemGain`, `ContainerOpRequest`,
-`BarterDone`, `ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose`, `WorldTimeRequest`
-(rest), `WorldMapExplored`. Not stamped: periodic declarations (`PlayerInventory`,
-`PlayerEquipment`, stats, progression), lossy/real-time streams, request/response pairs whose
-native action waits for the answer (`ObjectTakeRequest`, `ObjectSpawnRequest`, `RecordCreate`,
-`DialogueLock`), triggers (`ScriptActivate`, `ScriptDefaultActivate`, `ScriptStart`,
-`ObjectActivated`), everything a sim peer sends.
+Every client→server event the Lua client sends, by kind:
+
+| kind | events | outbox |
+|---|---|---|
+| one-shot, saved progress | `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`, `CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `MemberVarUpdate`, `PlayerTalkedTo`, `PlayerBooksRead`, `PlayerSpellbook`, `PlayerDeath` (the edge; the 5 s re-send while dead is plain), `WorldTimeRequest` (rest), `WorldMapExplored`, `WorldModRegion`, `ActorDisposition` from a conversation's end | stamped |
+| one-shot, items and cell state | `PlayerItemAcquired`, `ItemGain`, `ContainerOpRequest`, `BarterDone`, `ObjectSpawnRequest` (a drop; a script's placement or actor spawn), `ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose` | stamped; the ack covering a replayed one re-asks that cell (`ResyncRequest`) |
+| re-declared from state after every (re)join | `PlayerInventory`, `PlayerEquipment`, `PlayerSkills`, `PlayerAttributes`, `PlayerLevel`, `PlayerMark`, `PlayerStatsDynamic`, `PlayerActiveSpells`, `PlayerAppearance`, `PlayerCellChange`, `ChargenComplete`, `GlobalScriptsUpdate`, `RecordCreate` (re-registered on the next use), `WorldRegionChange`, `ClientVisibility`, `UiBusy`, `SetAvailability` | not stamped |
+| request whose native action waits for the answer | `ObjectTakeRequest` (a granted take whose answer was lost comes back through `invSrv`, below), `ContainerOpen`, `DialogueLock`, `ResyncRequest`, `ActorForkRequest`, `CharacterCreate`, `ProfileSetup`, the trade / party / friend / duel / report / downed-revive ops, `TradeApplied` (the trade is already written; `invSrv`) | not stamped |
+| trigger for the world peer | `ScriptActivate`, `ScriptDefaultActivate`, `ScriptStart`, `PeerScriptStart`, `ObjectActivated` | not stamped (a replay seconds later would run a script in a world that moved on) |
+| real-time / holder streams | movement, `CombatHit` / `CombatCast` / `CombatSpellHit`, `AvatarSkillUse`, `ChatSend`, `DoorState`, `ScriptSound`, `WorldWeather`, `WorldWeatherScript`, every `Actor*` a holder sends (`ActorDeath` is re-declared by the death edge when a holder tracks the corpse again; its epoch-checked claim could not be replayed), `ObjectDelete`, `Avatar*Batch` / `PlayerCrime` / `PlayerArrest` (sim peer only) | not stamped |
+
+- **The Ack follows the disk.** The server sends an Ack only when the character's doc (which holds
+  `oseq` and what the event wrote, one transaction with its fact rows) has no write pending: it
+  waits for the doc's own flush (`[persist] progressFlushMs`, 1.5 s) and writes it itself after
+  3 s. The Welcome's `flags.oseq` is written before it is sent. A crash therefore never loses an
+  event the client has already forgotten.
+- **A replayed conversation result.** `ActorDisposition` needs the sender to be talking to the
+  NPC, and the lock went with the dropped session. The server remembers, for 120 s and per
+  character, which NPCs a closing outbox session was talking to, and admits one
+  `ActorDisposition` for each on the next session.
+- **A replayed drop** keeps its `tempId`: the client holds the dropped object across the
+  reconnect, and the replay's `ObjectSpawnAck` adopts it instead of the `ObjectPlace` building
+  a second copy.
+- Not carried across a PAGE reload: the outbox lives in the engine's memory. A reload joins from
+  the server's state (the cold restore), as before.
 
 **Warm-resume inventory.** The Welcome's `playerRecord.invSrv` (outbox clients) lists the record
 ids whose count the SERVER changed since the character's last accepted `PlayerInventory` (a
