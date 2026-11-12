@@ -14,6 +14,7 @@ local json = require('scripts.mp.json')
 -- teleports refused while another is in flight land on a later frame (latest wins)
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 -- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
 local variants = require('scripts.mp.variants')
 local ghosts = require('scripts.mp.ghosts') -- OT3-274
@@ -1908,11 +1909,14 @@ function actors.cellKeyFor(key, obj)
     return cellKeyOf(obj.cell)
 end
 
+-- OT3-278: each part runs isolated (guard.step / guard.entry): one throwing cell stopped the
+-- broadcast for every later cell and the snapshot, and a throwing variants/ghosts tick took the
+-- attach sweep and the held-cell broadcast with it.
 function actors.tick(now)
-    actors.flushSettlingMoves(now)
-    if onDeathWatch[1] then onDeathWatchTick(now) end
-    variants.tick(now) -- OT3-268
-    ghosts.tick(now) -- OT3-274: ghost fades
+    guard.step('actors.flushSettlingMoves', actors.flushSettlingMoves, now)
+    if onDeathWatch[1] then guard.step('actors.onDeathWatchTick', onDeathWatchTick, now) end
+    guard.step('actors.variants.tick', variants.tick, now) -- OT3-268
+    guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -1926,7 +1930,7 @@ function actors.tick(now)
         local ownCell = deps.ownCellKeyFn()
         local holder = ownCell and holderOfCell[ownCell]
         if ownCell and holder and holder ~= deps.ownIdFn() and not held[ownCell] then
-            attachActorPuppets(ownCell)
+            guard.step('actors.attachActorPuppets', attachActorPuppets, ownCell)
         end
     end
 
@@ -1939,15 +1943,16 @@ function actors.tick(now)
     -- peer's 50ms frames only cleared every SECOND frame, so a "15 Hz" stream was really 10 Hz,
     -- and the interpolator's 100ms render delay had no jitter margin left at that spacing.
     -- One knob, on the server, instead of two that alias against each other.
-    local byCell = next(held) and actorsByCell() or nil
+    local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)
+    byCell = okB and byCell or {}
     for cellKey, cell in pairs(held) do
-        if cell.deathKeys then killRecorded(cell, now) end
-        broadcastCell(cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
+        if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
+        guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
     end
     if now - lastSnapshot >= SNAPSHOT_SECONDS then
         lastSnapshot = now
         for cellKey, cell in pairs(held) do
-            snapshotCell(cellKey, cell.epoch)
+            guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch)
         end
     end
 

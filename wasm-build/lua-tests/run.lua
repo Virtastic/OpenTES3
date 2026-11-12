@@ -1640,8 +1640,8 @@ do
   -- Backlog 267: the holder bucketed nothing and rescanned every active actor once per held
   -- cell per tick, with a fresh pcall closure per actor per read.
   check('actors.tick buckets activeActors by cell ONCE and hands each held cell its list',
-    ac:find('local byCell = next(held) and actorsByCell() or nil', 1, true) ~= nil
-    and ac:find('broadcastCell(cellKey, cell.epoch, cell, now, byCell[cellKey] or {})', 1, true) ~= nil
+    ac:find("guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)", 1, true) ~= nil
+    and ac:find("guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})", 1, true) ~= nil
     and ac:find('local function broadcastCell(cellKey, epoch, cell, now, live)', 1, true) ~= nil)
   check('actorPose pcalls module-level functions, not per-actor closures',
     ac:find('pcall(speedsOf, obj)', 1, true) ~= nil
@@ -2845,7 +2845,7 @@ do
   check('noteCellDeaths keeps a held cell death keys for a bounded retry',
     ac:find('h.cellKey, h.deathKeys, h.deathUntil = cellKey, keys, core.getRealTime() + DEATH_RETRY_SECONDS', 1, true) ~= nil)
   check('the holder tick retries them until they read dead, then says so if they never did',
-    ac:find('if cell.deathKeys then killRecorded(cell, now) end', 1, true) ~= nil
+    ac:find("if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end", 1, true) ~= nil
     and ac:find('[mp] recorded deaths never applied in ', 1, true) ~= nil)
 end
 
@@ -9012,7 +9012,7 @@ do
   local qu = io.open(MP .. 'quests.lua'):read('*a')
   check('actors.lua routes ghost-addressed entries to ghosts.pose', ac:find('if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end', 1, true) ~= nil)
   check('actors.lua never streams, names or re-puppets a ghost', ac:find('and not ghosts.isGhost(obj) then', 1, true) ~= nil)
-  check('actors.tick drives the fades', ac:find('ghosts.tick(now)', 1, true) ~= nil)
+  check('actors.tick drives the fades', ac:find("guard.step('actors.ghosts.tick', ghosts.tick, now)", 1, true) ~= nil)
   check('puppet.lua cancels a hit on a ghost and never forwards its magic',
     pu:find("if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return false end", 1, true) ~= nil
     and pu:find("if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return end", 1, true) ~= nil)
@@ -10826,6 +10826,27 @@ do
     end)
     check('a purse-only ContainerUpdate applies no item delta (it threw "table index is nil" in a barter); an item one still does',
       ok and #applied == 1 and applied[1] == 'iron dagger:-1', table.concat(applied, ','))
+  end
+end
+
+-- Finding 20: the holder tick had no per-cell isolation.
+do
+  local cells, done = { a = { epoch = 1 }, b = { epoch = 1 }, c = { epoch = 1 } }, {}
+  local names = { guard = freshGuard(), held = cells, frameNo = 0, actors = { flushSettlingMoves = function() end },
+    onDeathWatch = {}, variants = { tick = function() error('variants boom') end }, ghosts = { tick = function() end },
+    lastAttachSweep = 1e9, ATTACH_SWEEP_SECONDS = 1, actorsByCell = function() return {} end,
+    broadcastCell = function(k) if k == 'b' then error('Object is not available') end; done[#done + 1] = k end,
+    lastSnapshot = 0, SNAPSHOT_SECONDS = 1, snapshotCell = function(k) done[#done + 1] = 'snap:' .. k end,
+    lastMirror = 1e9 }
+  local fn, err = excerpt('./openmw/files/data/scripts/mp/actors.lua', 'function actors.tick(now)\n', '\n    if now - lastMirror >= 0.5 then',
+    nil, 'end\nreturn actors.tick', names)
+  check('actors.tick is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local logged, ok, e = captureLog(function() fn()(5) end)
+    table.sort(done)
+    check('a throwing cell does not stop the others or the snapshot; a throwing variants.tick does not stop the broadcast',
+      ok and table.concat(done, ',') == 'a,c,snap:a,snap:b,snap:c' and saidLine(logged, '[mp] entry actors.broadcastCell failed')
+        and saidLine(logged, '[mp] onUpdate tick actors.variants.tick failed'), tostring(e) .. ' ' .. table.concat(done, ','))
   end
 end
 
