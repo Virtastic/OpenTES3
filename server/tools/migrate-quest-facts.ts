@@ -60,6 +60,7 @@ import { RANK } from '../src/phase/capture';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
+import { sameContentList } from '../src/proto/ref';
 
 export type ChangeKind = 'disabled' | 'enabled' | 'deleted' | 'dead' | 'moved' | 'lock';
 type Cond = { quest?: string; global?: string; cmp?: string; value?: number };
@@ -96,6 +97,9 @@ export interface Report {
   /** The content list the tables' keys were re-keyed into (the cell docs' key space). */
   contentList: string[];
   changes: Change[];
+  /** OT3-305: characters whose doc is stamped with ANOTHER content list (PlayerDoc.keyspace): their
+   *  keys are not in the cell docs' space, so --apply refuses until the server has loaded them. */
+  skippedStamped: string[];
   atDefault: { cellKey: string; refKey: string; id: string }[];
   capHits: { charId: string; name?: string; cellKey: string; refKey: string }[];
   totals: Record<string, number>;
@@ -352,7 +356,7 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
   const report: Report = {
     mode: o.apply ? 'apply' : o.restoreDrill ? 'restore-drill' : 'dry-run',
     playersDb: playersPath, worldDb: worldPath, characters: 0, cellDocs: 0, phaseRefs: tables.count, contentList,
-    changes: [], atDefault: [], capHits: [], totals: {},
+    changes: [], skippedStamped: [], atDefault: [], capHits: [], totals: {},
   };
 
   if (o.apply || o.restoreDrill) {
@@ -369,9 +373,21 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
     ? players.prepare('SELECT key FROM erased').all() as { key: string }[] : []).map((r) => r.key));
   const docs = new Map<string, PlayerDoc>();
   for (const r of players.prepare('SELECT key, doc FROM players').all() as { key: string; doc: string }[]) {
-    if (!erased.has(r.key)) docs.set(r.key, JSON.parse(r.doc) as PlayerDoc);
+    if (erased.has(r.key)) continue;
+    const doc = JSON.parse(r.doc) as PlayerDoc;
+    // OT3-305: a doc stamped under another list holds keys of THAT list; a fact written here in the
+    // world's space would be remapped again when the server loads it (PlayerStore.moveDocTo), and
+    // leaving the doc out would restore the shared change from under a character who did the
+    // quest. Neither is safe: report it, and refuse --apply (below) until the server has loaded it.
+    if (doc.keyspace && !sameContentList(doc.keyspace, contentList)) { report.skippedStamped.push(r.key); continue; }
+    docs.set(r.key, doc);
   }
   report.characters = docs.size;
+  if (o.apply && report.skippedStamped.length) {
+    throw new Error(`${report.skippedStamped.length} character doc(s) are stamped with another content list than world.db's `
+      + `(${report.skippedStamped.slice(0, 5).join(', ')}${report.skippedStamped.length > 5 ? ', ...' : ''}): boot the server on this `
+      + 'world once (it brings every doc into the world\'s list), stop it, then run again. Nothing was migrated.');
+  }
   const names = accountNames(join(sharedDir, 'accounts.db'));
   const nameOf = (c: string) => docs.get(c)?.appearance?.name ?? names.get(c);
   const dirtyChars = new Set<string>();
@@ -536,6 +552,9 @@ export function formatReport(r: Report): string {
   if (r.capHits.length) {
     out.push('\nfact caps hit (shared change kept for these refs):');
     for (const h of r.capHits) out.push(`  ${h.charId}${h.name ? ` "${h.name}"` : ''}: ${h.cellKey} ${h.refKey}`);
+  }
+  if (r.skippedStamped.length) {
+    out.push(`\nNOT READ (stamped with another content list; --apply refuses until the server has loaded them): ${r.skippedStamped.join(', ')}`);
   }
   out.push(`\nphase-relevant refs in cell docs already at the content default (nothing to do): ${r.atDefault.length}`);
   out.push(`totals: ${Object.entries(r.totals).map(([k, v]) => `${k}=${v}`).join(' ')}`);

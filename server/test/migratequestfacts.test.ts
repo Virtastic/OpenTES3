@@ -360,3 +360,22 @@ test('OT3-265: table keys are re-keyed into the stamped content list; a world.db
   assert.deepEqual(migrate({ data: d3, tables: named, contentList: ['builtin.omwscripts', 'x.omwscripts', 'Test.esm'] })
     .changes.map((c) => c.refKey), ['c:10:2']);
 });
+
+// OT3-305 (upgrade rehearsal): a doc stamped with ANOTHER content list (a gateway world on a
+// different list wrote it last) holds keys of that list. Writing a world-space fact into it would
+// be remapped again on load; leaving it out would restore the shared change from under a
+// character who did the quest. Reported, and --apply refuses.
+test('OT3-305: a character doc stamped with another content list is reported and blocks --apply', () => {
+  const dir = tmpDataDir();
+  makeStores(dir, {
+    ann: char('Ann', { q1: 10 }, { keyspace: WORLD_LIST }),
+    eve: char('Eve', { q1: 10 }, { keyspace: ['builtin.omwscripts', 'Extra.esp', 'Test.esm'] }),
+  }, { [CELL]: base({ enabled: { 'c:10:1': false } }) });
+  const before = readAll(dir);
+  const r = migrate({ data: dir, tables: TABLES });
+  assert.deepEqual(r.skippedStamped, ['eve']);
+  assert.deepEqual(find(r.changes, 'c:10:1')!.attributed.map((a) => a.charId), ['ann']);
+  assert.match(formatReport(r), /NOT READ .*eve/);
+  assert.throws(() => migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(dir, 'bk') }), /stamped with another content list/);
+  assert.deepEqual(readAll(dir), before, 'nothing migrated');
+});
