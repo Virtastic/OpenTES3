@@ -1239,7 +1239,14 @@ handlers.MP_ScriptDefaultActivate = function(data)
     local obj = data.ref
     if data.net ~= nil and deps.objOfNet then obj = deps.objOfNet(data.net) end
     local okValid, valid = pcall(function() return obj:isValid() end)
-    if not (okValid and valid) then return end
+    -- One line per default action (rare): s211 could not tell "never arrived" from "arrived
+    -- for an object this client cannot resolve" from "ran and opened nothing".
+    if not (okValid and valid) then
+        print('[mp] default activation: object not here (' .. tostring(data.cellKey) .. ')')
+        return
+    end
+    local okL, locked = pcall(function() return types.Lockable.objectIsInstance(obj) and types.Lockable.isLocked(obj) end)
+    print(string.format('[mp] default activation: %s locked=%s', tostring(obj.recordId), okL and tostring(locked) or '?'))
     local ok, err = pcall(mp.runDefaultActivation, obj)
     if not ok then print('[mp] default activation failed: ' .. tostring(err)) end
 end

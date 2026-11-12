@@ -30,7 +30,7 @@
 // The activation is the activate: hook (obj:activateBy(player), the hand's own path: the engine
 // notes 'scriptactivate' and the client sends ScriptActivate). RETAIL DATA + the managed peer.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, STEP, peerLines, probeAll, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
+import { BOOT, NL, RETAIL, SCRIPT_CLASSES_RULES, STEP, probeAll, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 
 export const managedPeer = true;
 export const serverRules = SCRIPT_CLASSES_RULES;
@@ -63,14 +63,17 @@ export default async function run(ctx) {
   }
   assert.ok(held >= 1, `A was never given ${KEY}`);
   await ctx.sleep(3_000);
-  const peerBefore = peerLines(ctx).length;
+  // The peer's word since now, by the server's timestamps. NOT an index into peerLines: that is
+  // a sliding tail, so an index taken now points somewhere else once the log has grown.
+  const since = Date.now();
+  const peerSince = () => srvEvents(ctx, 'simpeer.output').filter((e) => Date.parse(e.ts) >= since).map((e) => String(e.text ?? ''));
 
   // --- 1. first activation: the script's body runs on the peer; no window anywhere.
   await a.cmd(`activate:${CHEST}`);
   await ctx.sleep(6_000);
   assert.notEqual(await uiOf(a), 'Container', 'the FIRST activation opened the chest on A: the script body (doOnce = 0) did not run where it should, or ran on A too');
   assert.notEqual(await uiOf(b), 'Container', 'the chest opened on B, who activated nothing');
-  const consumed = () => peerLines(ctx).slice(peerBefore).filter((l) => /\[mp\] script activate consumed: bill_gts_cursed_chest ref \d+ by [1-9]\d*/i.test(l));
+  const consumed = () => peerSince().filter((l) => /\[mp\] script activate consumed: bill_gts_cursed_chest ref \d+ by [1-9]\d*/i.test(l));
   let took = consumed();
   assert.equal(took.length, 1, `the peer's chest script must take the FIRST activation exactly once (OnActivate): ${took.join(' | ') || 'no "script activate consumed" line'}`);
   const skel = await probeAll(a);
@@ -78,14 +81,30 @@ export default async function run(ctx) {
 
   // --- 2. second activation: `Activate` -> the default action is A's alone.
   await a.cmd(`activate:${CHEST}`);
-  await a.waitFor('String(window.omw.state.uiMode||"") === "Container"', STEP, "the second activation opened the chest on A's screen (ScriptDefaultActivate)");
+  // Each hop in order, so a miss names its hop: the peer's script takes the click (consumed
+  // #2, then `Activate` -> ScriptDefaultActivate), the server routes it to A, A's
+  // Container::activate unlocks with the key and opens. One wait on the window alone said
+  // nothing about which of them did not happen.
+  for (const until = Date.now() + STEP; consumed().length < 2 && Date.now() < until;) await ctx.sleep(500);
+  const why = () => {
+    const routing = srvEvents(ctx, 'quest.dropped').filter((e) => /ScriptActivate|ScriptDefaultActivate/.test(String(e.name)));
+    const peer = peerSince().filter((l) => /script activate|default activation|mpTestActivate/i.test(l));
+    const own = a.logTail ? String(a.logTail(400)).split(NL).filter((l) => /default activation|mpTestActivate|ContainerOpen|locked|sKeyUsed/i.test(l)).slice(-8) : [];
+    return `peer: ${peer.join(' | ') || 'nothing'}; dropped: ${JSON.stringify(routing)}; A: ${own.join(' | ') || 'nothing'}`;
+  };
+  assert.ok(consumed().length >= 2, `the peer's chest script never took the SECOND activation: ${why()}`);
+  try {
+    await a.waitFor('String(window.omw.state.uiMode||"") === "Container"', STEP, "the second activation opened the chest on A's screen (ScriptDefaultActivate)");
+  } catch (e) {
+    throw new Error(`${e.message}${NL}--- the hops ---${NL}${why()}`);
+  }
   for (let i = 0; i < 5; i++) {
     assert.notEqual(await uiOf(b), 'Container', 'the default action of A\'s activation opened the chest on B');
     await ctx.sleep(1_000);
   }
   took = consumed();
   assert.equal(took.length, 2, `the peer's chest script must take each of the two activations exactly once: ${took.join(' | ')}`);
-  const failed = peerLines(ctx).slice(peerBefore).filter((l) => /script activate (failed|: object not here)|default activation failed/.test(l));
+  const failed = peerSince().filter((l) => /script activate (failed|: object not here)|default activation failed/.test(l));
   assert.equal(failed.length, 0, `the peer could not run the forwarded activation: ${failed.join(' | ')}`);
   const dropped = srvEvents(ctx, 'quest.dropped').filter((e) => e.name === 'ScriptActivate' || e.name === 'ScriptDefaultActivate');
   assert.equal(dropped.length, 0, `the server dropped the routing: ${JSON.stringify(dropped)}`);
