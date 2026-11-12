@@ -2538,6 +2538,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const ids = roster.humansInWorld().map((p) => p.id);
     const body = pvpPairs(ids, (a, v) => {
       const ap = roster.get(a);
+      // integration (OT3-278 x OT3-294): the relayed path (combat.ts) refuses a hit by or on a
+      // downed/revive-protected player; the peer's native blows obey the same rule through this table.
+      if (downed?.untouchable(a) || downed?.untouchable(v)) return false;
       return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
     });
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
