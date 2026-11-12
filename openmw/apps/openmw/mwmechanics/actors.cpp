@@ -1319,6 +1319,16 @@ namespace MWMechanics
                 // below); a fight with another, unpaid criminal goes on.
                 if (offender.empty())
                     stopCombat(ptr);
+                else
+                {
+                    // Paid by the shared mark (no settled list): end the fight with that
+                    // character's body here, and its grudge with it.
+                    MWMP::forgiveAvatarGrudge(ptr.getCellRef().getRefNum(), offender);
+                    const MWWorld::Ptr foe
+                        = MWBase::Environment::get().getWorldModel()->getPtr(MWMP::avatarBodyOf(offender));
+                    if (!foe.isEmpty())
+                        creatureStats.getAiSequence().stopCombat(std::vector<MWWorld::Ptr>{ foe });
+                }
 
                 // Reset factors to attack
                 creatureStats.setAttacked(false);

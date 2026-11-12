@@ -274,8 +274,36 @@ namespace MWMP
     {
         if (character.empty())
             return;
+        // Marks and grudges filed under the body's fallback key before the character was known
+        // move to the character, or its CrimeCleared would miss them.
+        const std::string old = keyOf(avatar);
         avatarKeys()[avatar] = character;
         keyBodies()[character] = avatar;
+        if (old == character)
+            return;
+        keyBodies().erase(old);
+        if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
+        {
+            const CrimeMarks moved = m->second;
+            crimeMarks().erase(m);
+            CrimeMarks& to = crimeMarks()[character];
+            to.mLast = std::max(to.mLast, moved.mLast);
+            to.mPaid = std::max(to.mPaid, moved.mPaid);
+        }
+        for (auto& entry : crimeOffenders())
+            if (entry.second == old)
+                entry.second = character;
+        if (const auto g = grudges().find(old); g != grudges().end())
+        {
+            const Grudges moved = std::move(g->second);
+            grudges().erase(g);
+            Grudges& to = grudges()[character];
+            for (const auto& [witness, fight] : moved)
+            {
+                int& f = to[witness];
+                f = std::max(f, fight);
+            }
+        }
     }
 
     ESM::RefNum avatarBodyOf(const std::string& character)
@@ -289,6 +317,7 @@ namespace MWMP
         // ponytail: one entry per witnessed crime, freed only on clearAvatars; ids are tiny
         // and a session sees hundreds, not millions.
         const std::string key = keyOf(offender);
+        keyBodies().try_emplace(key, offender); // a fallback key's body, for avatarBodyOf
         crimeOffenders()[crimeId] = key;
         CrimeMarks& m = crimeMarks()[key];
         m.mLast = std::max(m.mLast, crimeId);
@@ -328,8 +357,20 @@ namespace MWMP
 
     void addAvatarGrudge(ESM::RefNum witness, ESM::RefNum avatar, int fight)
     {
-        int& g = grudges()[keyOf(avatar)][witness];
+        const std::string key = keyOf(avatar);
+        keyBodies().try_emplace(key, avatar); // a fallback key's body, for avatarBodyOf
+        int& g = grudges()[key][witness];
         g = std::max(g, fight);
+    }
+
+    void forgiveAvatarGrudge(ESM::RefNum witness, const std::string& character)
+    {
+        const auto g = grudges().find(character);
+        if (g == grudges().end())
+            return;
+        g->second.erase(witness);
+        if (g->second.empty())
+            grudges().erase(g);
     }
 
     int avatarGrudge(ESM::RefNum witness, ESM::RefNum avatar)

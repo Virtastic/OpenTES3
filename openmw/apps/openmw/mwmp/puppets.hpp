@@ -127,6 +127,8 @@ namespace MWMP
      *  (and that fight stopped) when the character's crimes are paid. */
     void addAvatarGrudge(ESM::RefNum witness, ESM::RefNum avatar, int fight);
     int avatarGrudge(ESM::RefNum witness, ESM::RefNum avatar);
+    /** This witness's grudge against that character is settled (a shared, party-wide fine). */
+    void forgiveAvatarGrudge(ESM::RefNum witness, const std::string& character);
     /** The bodies this witness should stop fighting because their crimes were just paid. */
     std::vector<ESM::RefNum> takeSettledGrudges(ESM::RefNum witness);
 
