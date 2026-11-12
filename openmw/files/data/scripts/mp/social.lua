@@ -223,11 +223,13 @@ local SOCIAL_ACTION = input.ACTION and input.ACTION.Social
 local PARTY_SKILL_GAIN = 1.15
 pcall(function()
     if I.SkillProgression and I.SkillProgression.addSkillUsedHandler then
-        I.SkillProgression.addSkillUsedHandler(function(_, params)
+        -- OT3-278: guard.hook: a throw here (a party state or a gain that is not what it
+        -- should be) stopped the builtin's hook loop, and the skill use counted for nothing.
+        I.SkillProgression.addSkillUsedHandler(guard.hook('social.skillUsed', function(_, params)
             if party.id ~= 0 and #(party.members or {}) >= 2 and params and params.skillGain then
                 params.skillGain = params.skillGain * PARTY_SKILL_GAIN
             end
-        end)
+        end))
     end
 end)
 

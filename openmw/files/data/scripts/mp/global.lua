@@ -3653,7 +3653,9 @@ local function signalCellLoad()
     -- shortly after the arrival's PlayerCellChange (arrival grace, server/src/core/busy.ts).
     pcall(mp.sendEvent, 'UiBusy', { busy = true, kind = 'loading' })
 end
-I.Activation.addHandlerForType(types.Door, function(door, actor)
+-- OT3-278: guard.hook: this only raises the loading overlay; a throw in it stopped the builtin's
+-- handler loop, and the door did not open.
+I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)
     if actor ~= world.players[1] then return end
     local ok, isTeleport = pcall(function() return types.Door.isTeleport(door) end)
     if not (ok and isTeleport) then return end
@@ -3666,7 +3668,7 @@ I.Activation.addHandlerForType(types.Door, function(door, actor)
     end)
     if lockOk and locked then return end
     signalCellLoad()
-end)
+end))
 
 -- A SERVER EVENT WITH NO BODY IS AN EMPTY ONE. Every MP_ handler indexes its body, and one that
 -- throws takes its whole subsystem down silently (the engine logs it and carries on). OT3-278:

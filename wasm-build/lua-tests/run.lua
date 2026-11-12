@@ -11417,6 +11417,41 @@ do
   end
 end
 
+local hookLine = ''
+-- Interface hooks are outside the script's dispatcher: guard.hook for one whose failure must not
+-- veto (the party skill bonus); the vetoing ones (pickup, PvP hit, ghost) stay bare on purpose.
+do
+  local guard = freshGuard()
+  local h = guard.hook('t.hook', function(a, b) if a == 'boom' then error('x') end; return b end)
+  local r1, r2
+  local logged, ok = captureLog(function() r1 = h('fine', 7); r2 = h('boom', 7) end)
+  check('guard.hook passes arguments and the result through; a throw is said and answers nil (no veto)',
+    ok and r1 == 7 and r2 == nil and saidLine(logged, '[mp] handler t.hook failed'))
+  local so = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  check('the party skill-gain hook runs through guard.hook (a throw there cost the player the skill use)',
+    so:find("I.SkillProgression.addSkillUsedHandler(guard.hook('social.skillUsed', function(_, params)", 1, true) ~= nil)
+  -- The count of hooks handed to builtin interfaces, so a new one is looked at.
+  local n, sites = 0, {}
+  local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
+  for f in p:lines() do
+    local ln = 0
+    for line in io.open(f):read('*a'):gmatch('([^\n]*)\n') do
+      ln = ln + 1
+      if not line:match('^%s*%-%-') and line:find('I%.%w+%.add%w*Handler%w*[%(,]') then
+        n = n + 1; sites[#sites + 1] = f:match('[^/]+$') .. ':' .. ln
+      end
+    end
+  end
+  p:close()
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('the teleport-door overlay hook runs through guard.hook (a throw there kept the door shut)',
+    gl:find("I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)", 1, true) ~= nil)
+  check('interface hooks in mp/*.lua: 9 reviewed sites (3 guarded: skillUsed, companion onHit, door overlay; 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
+    n == 9, n .. ': ' .. table.concat(sites, ' '))
+  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 3 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 3)
+  package.loaded['scripts.mp.guard'] = nil
+end
+
 -- THE COUNT (OT3-278): every entry script of mp.omwscripts is LOADED here under permissive
 -- stubs and each function of its engineHandlers / eventHandlers is asked guard.isGuarded (a
 -- handler outside the dispatcher is a FAIL). The tick steps are counted from the source: a step
@@ -11583,6 +11618,6 @@ end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
-print('\n' .. guardSummary)
+print('\n' .. guardSummary .. hookLine)
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

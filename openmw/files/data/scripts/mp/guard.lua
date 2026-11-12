@@ -70,6 +70,20 @@ function guard.handlers(tbl, opts)
     return tbl
 end
 
+-- A hook handed to a builtin interface (I.SkillProgression, I.Combat...): those run their hooks
+-- in one loop inside their own handler, so a throw here skips every later hook AND the engine's
+-- default (the skill gain, the damage). Guarded, a failure is said and answers nil -- "no
+-- opinion": the chain goes on. NOT for a hook whose failure must veto (an item pickup, a PvP
+-- hit): there the throw, which stops the chain, is the safe answer.
+function guard.hook(name, fn)
+    return function(...)
+        local ok, r = pcall(fn, ...)
+        if ok then return r end
+        guard.log('handler', name, r)
+        return nil
+    end
+end
+
 -- An entry script's returned table: its engine and event handlers, guarded once.
 function guard.script(s, opts)
     if type(s) ~= 'table' then return s end
