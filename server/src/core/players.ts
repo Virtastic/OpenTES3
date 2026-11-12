@@ -170,7 +170,12 @@ export interface Player {
   lastOutside?: { x: number; y: number; cellKey?: string; z?: number };
   // OT3-177: a trade swap rewrote this character's doc; their inventory declarations are held
   // until the client says it applied it (trade.ts), so a stale one cannot undo the swap.
-  tradeHoldUntil?: number; // OT3-174: the last exterior spot they left, for "nearest shrine"
+  tradeHoldUntil?: number;
+  // Merchant purse check (worldstate.ts merchantGold): this player's last BarterDone (merchant
+  // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
+  // the purse-op rate window.
+  lastBarter?: { key: string; gold: number; at: number };
+  goldOpWindow?: { at: number; n: number }; // OT3-174: the last exterior spot they left, for "nearest shrine"
   // When the level last stepped up: one step per window (playerstate.ts handleLevel).
   levelStepAt?: number;
   // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.

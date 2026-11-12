@@ -183,6 +183,16 @@ export interface Config {
     containerSeedWaitMs: number;
     /** OT3-278: on no answer, the first opener's own roll seeds the row (else it stays unseeded). */
     containerSeedFallback: boolean;
+    /** OT3-278 economy fix: a merchant purse delta must come from that merchant's talker, by an
+     *  amount a barter could make, rate-limited. enforce = refuse the rest; observe = count+log. */
+    merchantGoldCheck: 'enforce' | 'observe' | 'off';
+    /** `character`: every character sees its own purse of each merchant (shared stock), refilled
+     *  on that character's clock; `shared`: one purse for the world (the pre-fix rule). */
+    merchantPurse: 'character' | 'shared';
+    /** Refuse a put into a shared row (merchant stock) of an item the sender does not hold. */
+    refuseUnownedPuts: boolean;
+    /** A contained (quarantined or probation) account may not trade (as for drops and puts). */
+    containTrade: boolean;
   };
   // Phase 3.5 storage locker, on this server's disk (CL9: v2 has no S3 backend; endpoint,
   // region, bucket and the keys are still parsed for the frozen dashboard, and ignored).
@@ -802,6 +812,10 @@ function validate(t: Tree): Config {
       refuseUnownedDrops: optBool(t, 'economy', 'refuseUnownedDrops', true),
       containerSeedWaitMs: optNonNeg(t, 'economy', 'containerSeedWaitMs', 2500),
       containerSeedFallback: optBool(t, 'economy', 'containerSeedFallback', true),
+      merchantGoldCheck: optEnum(t, 'economy', 'merchantGoldCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
+      merchantPurse: optEnum(t, 'economy', 'merchantPurse', ['character', 'shared'] as const, 'character'),
+      refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
+      containTrade: optBool(t, 'economy', 'containTrade', true),
     },
     locker: {
       // ON UNLESS SOMEBODY SAYS OTHERWISE. There was no off switch: "enabled" meant "storage

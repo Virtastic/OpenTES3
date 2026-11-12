@@ -496,6 +496,18 @@ export const metrics = {
     new Counter('omwmp_unowned_drops_total',
       'ObjectSpawnRequests placing more of an item than the sender is believed to hold.', []),
   ),
+  merchantGoldRefused: reg(
+    new Counter('omwmp_merchant_gold_refused_total',
+      'Merchant purse ops failing the barter check ([economy] merchantGoldCheck; refused only in enforce).', ['why', 'mode']),
+  ),
+  unownedPuts: reg(
+    new Counter('omwmp_unowned_puts_total',
+      'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),
+  ),
+  tradeLocked: reg(
+    new Counter('omwmp_trade_locked_total',
+      'Puts/drops refused because the stack is offered in an open trade.', ['action']),
+  ),
   containedActions: reg(
     new Counter('omwmp_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),

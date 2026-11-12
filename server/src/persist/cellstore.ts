@@ -121,6 +121,9 @@ export interface CellDoc {
   containers: Record<string, {
     items: ContainerItems; stateSeq: number; origin?: ContainerItems;
     gold?: number; goldOrigin?: number; goldRestockAt?: number;
+    // [economy] merchantPurse = character: each character's own purse (charId -> gold and the
+    // personal game hour it refills to goldOrigin). Absent = untouched (goldOrigin).
+    purses?: Record<string, { gold: number; restockAt: number }>;
     // OT3-126: a merchant's restocking entries (negative count in its record) at first-seen
     // counts; the 24h restock tops `items` back up to these and nothing else.
     restock?: ContainerItems;
@@ -482,6 +485,7 @@ export class CellStore {
           ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}),
           ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
           ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}),
+          ...(cont.purses ? { purses: Object.fromEntries(Object.entries(cont.purses).map(([c, v]) => [c, { ...v }])) } : {}),
           ...(cont.stash ? { stash: true as const } : {}),
           ...(cont.views ? { views: Object.fromEntries(Object.entries(cont.views).map(([c, v]) =>
             [c, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq + 1 }])) } : {}) };

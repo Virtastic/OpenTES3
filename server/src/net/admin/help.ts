@@ -103,6 +103,10 @@ export const HELP: Record<string, FieldHelp> = {
   // --- rules / economy ------------------------------------------------------------------
   'economy.noDrop': { text: 'Named and unique NPCs drop nothing when killed. Intended for public worlds, where otherwise the first player to reach a unique item takes it from everyone forever.' },
   'economy.refuseUnownedDrops': { text: 'Refuse an attempt to drop an item the server does not believe the player is holding. Off by default while the item-tracking path matures, expect occasional false refusals if you turn it on.' },
+  'economy.merchantGoldCheck': { text: 'Merchant purse changes are accepted only from a player talking to that merchant, by an amount a barter could make, at a bounded rate. "enforce" (default) refuses the rest, "observe" only counts and logs them, "off" accepts any change.' },
+  'economy.merchantPurse': { text: '"character" (default): each character has its own view of every merchant\'s purse, refilled every 24 game hours on that character\'s clock, so one player cannot drain a merchant for everyone. "shared": one purse per merchant for the whole world.' },
+  'economy.refuseUnownedPuts': { text: 'Refuse selling or putting into a merchant an item the server does not believe the player holds (or an unknown record). Off: count and log only.' },
+  'economy.containTrade': { text: 'Accounts that are quarantined or on probation cannot trade with other players, as they cannot drop or put items.' },
 
   // --- sharing --------------------------------------------------------------------------
   'sharing.map': { text: 'Share explored map territory.' },

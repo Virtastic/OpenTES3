@@ -775,6 +775,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
   world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
+  world.setMerchantRules({ goldCheck: config.economy.merchantGoldCheck, purse: config.economy.merchantPurse });
+  world.personalOffsetHours = (p) => playerStore.getCached(p.charId)?.timeOffsetHours ?? 0;
 
   world.setInventoryOracle((player, recordId) => {
     const inv = playerStore.getCached(player.charId)?.inventory;

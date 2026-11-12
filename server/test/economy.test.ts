@@ -12,6 +12,17 @@ import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import type { JsLike } from '../src/proto/lser';
+
+// THE HONEST BARTER FLOW (economy fix 1): the purse op comes from a player in conversation
+// with the merchant, and a fall of the purse follows that player's own BarterDone.
+async function talk(c: TestClient, ref: JsLike, cellKey = '0,0'): Promise<void> {
+  c.sendEvent('DialogueLock', { ref, cellKey, want: true });
+  await c.waitEvent('DialogueLockResult');
+}
+function sold(c: TestClient, ref: JsLike, gold: number, cellKey = '0,0'): void {
+  c.sendEvent('BarterDone', { ref, cellKey, got: [], gave: [{ id: 'iron_dagger', n: 1 }], gold });
+}
 
 test('content table: defaults classify, a file overrides, a missing file is permissive', async () => {
   const defaults = ContentTable.defaults();
@@ -168,7 +179,8 @@ test('public no-drop: a unique NPC corpse is stripped for the whole cell', async
 
 test("a merchant's purse is canonical and shared, and deltas from two traders both land", async (t) => {
   const dataDir = tmpDataDir();
-  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { economy: { merchantPurse: 'shared' } } });
   t.after(() => server.close());
 
   const a = await TestClient.connect(server.port);
@@ -202,6 +214,9 @@ test("a merchant's purse is canonical and shared, and deltas from two traders bo
     'the second opener is told the canonical purse rather than trusting his own');
 
   // Alice sells 200 worth: the purse drops for EVERYONE, not just her.
+  const M91 = { __refnum: { index: 91, contentFile: 0 } };
+  await talk(a, M91); await talk(b, M91);
+  sold(a, M91, 200);
   a.sendEvent('ContainerOpRequest', {
     ref: { __refnum: { index: 91, contentFile: 0 } }, cellKey: '0,0',
     opId: 1, op: 'gold', goldDelta: -200,
@@ -210,6 +225,7 @@ test("a merchant's purse is canonical and shared, and deltas from two traders bo
 
   // Bob sells 200 too. A client sending an ABSOLUTE would send 300 here from its stale
   // view and erase Alice's trade; a delta composes, so the purse lands on 100.
+  sold(b, M91, 200);
   b.sendEvent('ContainerOpRequest', {
     ref: { __refnum: { index: 91, contentFile: 0 } }, cellKey: '0,0',
     opId: 2, op: 'gold', goldDelta: -200,
@@ -245,6 +261,7 @@ test("a merchant's purse is canonical and shared, and deltas from two traders bo
     'both deltas landed (500 - 200 - 200) and the over-cap delta moved nothing');
 
   // And the purse floors at zero rather than going negative.
+  await talk(c, M91); sold(c, M91, 9999);
   c.sendEvent('ContainerOpRequest', {
     ref: { __refnum: { index: 91, contentFile: 0 } }, cellKey: '0,0',
     opId: 4, op: 'gold', goldDelta: -9999,
@@ -265,7 +282,7 @@ test("a merchant restocks on the 24-hour rule, including across a month boundary
   // Frozen scale: the only thing that may move the clock here is the explicit advance.
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 } },
+    configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 }, economy: { merchantPurse: 'shared' } },
   });
   t.after(() => server.close());
   const REF = { __refnum: { index: 92, contentFile: 0 } };
@@ -285,6 +302,7 @@ test("a merchant restocks on the 24-hour rule, including across a month boundary
   });
   assert.equal(((await a.waitEvent('ContainerState')).value as { gold?: number }).gold, 500);
 
+  await talk(a, REF); sold(a, REF, 200);
   a.sendEvent('ContainerOpRequest', {
     ref: REF, cellKey: '0,0', opId: 1, op: 'gold', goldDelta: -200,
   });
@@ -334,6 +352,7 @@ test("a travel fare lands on the caravaner's purse from the destination cell", a
   a.sendCellChange('0,0', 0, 0, 0);
   a.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [], gold: 100 });
   await a.waitEvent('ContainerState');
+  await talk(a, REF); // the travel window is a dialogue service; its lock is released as it moves
   a.sendCellChange('40,40', 0, 0, 0); // Balmora is far away
   await a.waitEvent('PlayerCellChange', (v) => (v as { cellKey: string }).cellKey === '40,40');
   a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: 7, op: 'gold', goldDelta: 30 });
@@ -368,6 +387,7 @@ test('a gold delta beyond the merchant\'s starting purse is counted as an anomal
     })).json() as { players: { account: string; anomalies: Record<string, number> }[] };
     return overview.players.find((p) => p.account === 'alice')?.anomalies ?? {};
   };
+  await talk(a, REF); sold(a, REF, 500);
   a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: 1, op: 'gold', goldDelta: -500 });
   assert.equal(((await a.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok, true);
   assert.deepEqual(await anomalies(), {}, 'selling the merchant out of his whole purse is a trade, not a flag');

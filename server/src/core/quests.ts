@@ -1391,6 +1391,9 @@ export class Quests {
       if (!mine) continue;
       if (onlyCellKey !== undefined && mine.cellKey !== onlyCellKey) continue;
       this.endTalk(key, playerId);
+      // The same grace as a Goodbye: a travel service moves the player (this release) and its
+      // fare lands a frame later (worldstate.ts merchantGold checks isDialogueHolder).
+      this.recentlyHeld.set(recentKey(key, playerId), { at: Date.now() });
     }
   }
 

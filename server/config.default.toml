@@ -304,6 +304,24 @@ containerSeedWaitMs = 2500
 # roll becomes the contents (bounded like any first open). false: the container stays unopened
 # for them ("still opening") until the holder answers a later open.
 containerSeedFallback = true
+# A merchant purse delta (ContainerOpRequest op=gold) is accepted only from a player talking to
+# that merchant (dialogue lock or its 5 s grace), a fall only paired with the same player's
+# BarterDone gold rise for that merchant (and never past it), at most 30 per minute. "observe"
+# applies everything and only counts/logs (omwmp_merchant_gold_refused_total); "off" = pre-fix.
+merchantGoldCheck = "enforce"
+# "character": each character has its own purse view of each merchant (the stock stays shared),
+# starting at the merchant's first-seen purse and refilled every 24 game hours on THAT
+# character's clock (world time + their personal rest offset). One player can no longer drain a
+# merchant for everyone. "shared": one world purse, refilled every 24 world game hours.
+merchantPurse = "character"
+# Refuse a put into a SHARED row (merchant stock) of an item the sender does not hold (the
+# server's copy of the pack plus per-event acquisitions), or an id no content file or custom
+# record defines. Private chests only count it, except right after a trade (a put of a traded-
+# away item is the trade dupe). false = count and log only.
+refuseUnownedPuts = true
+# A contained account (quarantined for impossible declarations, or on probation) cannot trade,
+# for the same reason it cannot drop or put: trade is how an item reaches someone else.
+containTrade = true
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket (burst = rate)

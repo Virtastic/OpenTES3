@@ -147,6 +147,11 @@ const MAX_BARTER_ENTRIES = 32; // OT3-314: per side of a BarterDone (the client 
 // (dialogue.cpp), and only the purse -- not their stock -- so this matches that exactly
 // rather than inventing a richer rule.
 const GOLD_RESTOCK_HOURS = 24;
+// Merchant purse check (merchantGold): one op per service/barter window close, so 30 a minute
+// is far past honest play; a BarterDone pairs with the purse op sent in the same close.
+const GOLD_OPS_PER_MIN = 30;
+const BARTER_PAIR_MS = 10_000;
+const MAX_PURSE_VIEWS = 2000; // per-character purse views per merchant (merchantPurse = character)
 // fCorpseRespawnDelay (vanilla 72): a peer-rolled levelled spawn (n:) or an actor whose record
 // carries the Respawn flag is forgotten after this many game hours, at which point the engine's
 // own CellStore::respawn stands a fresh one up. Every other content actor stays dead (OT3-10):
@@ -541,6 +546,16 @@ export class WorldState {
 
   setDropEnforcement(on: boolean): void {
     this.refuseUnownedDrops = on;
+  }
+
+  // Merchant purse rules ([economy] merchantGoldCheck / merchantPurse; worldstate merchantGold).
+  private goldCheck: 'enforce' | 'observe' | 'off' = 'enforce';
+  private purseMode: 'character' | 'shared' = 'shared';
+  /** This character's personal clock offset in game hours (m7.ts personalRest). */
+  personalOffsetHours?: (player: Player) => number;
+  setMerchantRules(opts: { goldCheck: 'enforce' | 'observe' | 'off'; purse: 'character' | 'shared' }): void {
+    this.goldCheck = opts.goldCheck;
+    this.purseMode = opts.purse;
   }
 
   setEconomyRules(opts: { uniqueActors: Iterable<string>; noDrop: boolean }): void {
@@ -2749,6 +2764,8 @@ export class WorldState {
       return;
     }
     const merchant = doc.containers[ref.key];
+    // The purse op that follows (same close, same lane) is checked against this (merchantGold).
+    player.lastBarter = { key: ref.key, gold, at: Date.now() };
     const why = merchant?.gold === undefined ? 'not_a_merchant'
       : (bought.length > 0 && sold.length === 0 && gold >= 0) ? 'free_goods' : undefined;
     if (why) {
@@ -3278,13 +3295,119 @@ export class WorldState {
       }
     }
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
+    const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
       items: player.system ? view.items.map((i) => ({ ...i })) : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key)),
       stateSeq: view.stateSeq,
-      ...(cont.gold !== undefined ? { gold: cont.gold } : {}),
-    });    if (player.system === true || mode === 'fallback') await this.seedAnswered(cellKey, ref.key);
+      ...(purse !== undefined ? { gold: purse.gold } : {}),
+    });
+    if (player.system === true || mode === 'fallback') await this.seedAnswered(cellKey, ref.key);
+  }
+
+  /** The purse this player trades against: their own view (merchantPurse = character; made
+   *  at the merchant's first-seen purse, refilled every GOLD_RESTOCK_HOURS on their personal
+   *  clock) or the world's row (shared, and always for the peer). Restocks a due view. */
+  private purseOf(player: Player, cont: CellDoc['containers'][string], cellKey: string): { gold: number } {
+    if (this.purseMode === 'shared' || player.system || !player.charId || cont.goldOrigin === undefined) {
+      return cont as { gold: number };
+    }
+    const nowH = absGameHours(this.cells.worldM7().time) + (this.personalOffsetHours?.(player) ?? 0);
+    const purses = (cont.purses ??= {});
+    let mine = purses[player.charId];
+    // Due, or the restock stamp is implausibly far ahead (a clock reset): a fresh purse.
+    if (mine && (nowH >= mine.restockAt || mine.restockAt - nowH > 2 * GOLD_RESTOCK_HOURS)) {
+      delete purses[player.charId];
+      mine = undefined;
+      this.cells.markDirty(cellKey);
+    }
+    return mine ?? { gold: cont.goldOrigin };
+  }
+
+  /** MERCHANT PURSE OP (economy finding 1). The delta is client-stated, so: only a player in
+   *  conversation with that merchant (dialogue lock or its grace -- every service window is
+   *  opened from dialogue, and the travel fare lands inside the grace); a FALL of the purse
+   *  only as the other half of this player's own BarterDone for this merchant (their gold rose
+   *  by at least as much), and never below 0; at most GOLD_OPS_PER_MIN. Refused ops change
+   *  nothing (the client's local figure is corrected by the next ContainerState). */
+  private merchantGold(player: Player, cont: CellDoc['containers'][string], ref: ObjRef, cellKey: string,
+    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void): void {
+    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta);
+    if (why) {
+      metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
+      log('warn', 'world.merchant_gold_refused', { by: player.name, account: player.accountKey, goldDelta, why, mode: this.goldCheck, cellKey });
+      if (this.goldCheck === 'enforce') {
+        if (why !== 'rate') this.moderationNote?.(player.accountKey, 'merchant_gold_refused');
+        reply(false, 'refused', cont.stateSeq);
+        return;
+      }
+    }
+    hintGold(player, 'merchant'); // OT3-189
+    // OT3-278: the purse rose = the player paid. The bought item may not have come as a take.
+    if (goldDelta > 0) itemSources.credit(player, 'purchase', undefined, 1, cellKey);
+    // A DELTA, not an absolute: deltas from two players at one shared purse commute.
+    const purse = this.purseOf(player, cont, cellKey);
+    const before = purse.gold ?? 0;
+    const after = Math.max(0, before + goldDelta);
+    // A single trade moving more than the merchant's whole starting purse is not a trade the
+    // window can make; noted on the moderation ledger (backlog 166).
+    if (cont.goldOrigin !== undefined && Math.abs(goldDelta) > cont.goldOrigin) {
+      this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
+      log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });
+    }
+    if (purse !== cont) {
+      // This character's own view: nobody else sees it, so nothing is relayed.
+      const nowH = absGameHours(this.cells.worldM7().time) + (this.personalOffsetHours?.(player) ?? 0);
+      const purses = (cont.purses ??= {});
+      const had = purses[player.charId];
+      if (!had && Object.keys(purses).length >= MAX_PURSE_VIEWS) {
+        // ponytail: bounded per merchant; past it the oldest view is forgotten (= restocked).
+        const oldest = Object.entries(purses).sort((x, y) => x[1].restockAt - y[1].restockAt)[0];
+        if (oldest) delete purses[oldest[0]];
+      }
+      purses[player.charId] = { gold: after, restockAt: had?.restockAt ?? nowH + GOLD_RESTOCK_HOURS };
+      this.cells.markDirty(cellKey);
+      reply(true, undefined, cont.stateSeq);
+      log('debug', 'world.merchant_gold', { by: player.name, before, after, cellKey, own: true });
+      return;
+    }
+    cont.gold = after;
+    cont.stateSeq += 1;
+    this.cells.markDirty(cellKey);
+    reply(true, undefined, cont.stateSeq);
+    this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', {
+      ...objRefToJs(ref), gold: after, stateSeq: cont.stateSeq,
+    });
+    log('debug', 'world.merchant_gold', { by: player.name, before, after, cellKey });
+  }
+
+  /** Why this purse op is not one a barter/service makes, or undefined. Off: never. */
+  private goldOpRefusal(player: Player, key: string, goldDelta: number): string | undefined {
+    if (this.goldCheck === 'off') return undefined;
+    const now = Date.now();
+    const w = player.goldOpWindow && now - player.goldOpWindow.at < 60_000 ? player.goldOpWindow : { at: now, n: 0 };
+    w.n += 1;
+    player.goldOpWindow = w;
+    if (w.n > GOLD_OPS_PER_MIN) return 'rate';
+    if (!this.talkingTo?.(key, player.id)) return 'not_talking';
+    const bd = player.lastBarter;
+    const paired = bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
+    if (goldDelta < 0) {
+      // The merchant paid out: only a sale does that, and a sale is a Barter window, which
+      // reports the player's own gold rise first (objects.lua onBarterClose).
+      delete player.lastBarter;
+      if (!paired) return 'no_barter';
+      if (-goldDelta > paired.gold) return 'exceeds_gain';
+      return undefined;
+    }
+    // The purse rose: a purchase (paired: by no more than the player paid) or a service fee
+    // (training, spells, travel, repair: no BarterDone, bounded by the op cap and the rate).
+    if (paired) {
+      delete player.lastBarter;
+      if (goldDelta > Math.max(0, -paired.gold)) return 'exceeds_paid';
+    }
+    return undefined;
   }
 
   private async containerOp(player: Player, body: LTable, held = false): Promise<void> {
@@ -3356,30 +3479,7 @@ export class WorldState {
       return;
     }
     if (isGold) {
-      hintGold(player, 'merchant'); // OT3-189
-      // OT3-278: the purse rose = the player paid. The bought item may not have come as a take.
-      if ((goldDelta ?? 0) > 0) itemSources.credit(player, 'purchase', undefined, 1, cellKey);
-      // A DELTA, not an absolute. Two players trading with the same merchant at once would
-      // each compute a different absolute from their own stale view and the later write would
-      // erase the earlier trade; deltas commute, so both land.
-      const before = cont.gold ?? 0;
-      const after = Math.max(0, before + (goldDelta ?? 0));
-      // A single trade moving more than the merchant's whole starting purse is not a trade the
-      // window can make (a sale pays out at most the purse; a buy pays in at most the stock's
-      // worth, which is the same order). Not refused -- the cap above stands -- but noted, so
-      // a client zeroing or filling a purse by hand shows up on the moderation ledger.
-      if (cont.goldOrigin !== undefined && Math.abs(goldDelta ?? 0) > cont.goldOrigin) {
-        this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
-        log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });
-      }
-      cont.gold = after;
-      cont.stateSeq += 1;
-      this.cells.markDirty(cellKey);
-      reply(true, undefined, cont.stateSeq);
-      this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', {
-        ...objRefToJs(ref), gold: after, stateSeq: cont.stateSeq,
-      });
-      log('debug', 'world.merchant_gold', { by: player.name, before, after, cellKey });
+      this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply);
       return;
     }
     // Past the gold branch this is take/put, so both are present -- but the validation above is
