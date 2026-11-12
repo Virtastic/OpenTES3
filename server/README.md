@@ -713,7 +713,7 @@ recovering world and counts the outage events. The peerless test host and a soak
 ## Backups
 
 Hourly cron on the host (installed manually, one-time). `tools/backup-sqlite.mjs` takes a
-`VACUUM INTO` snapshot of every `.db` under the data dir while the server keeps writing
+`VACUUM INTO` snapshot of every `.db` and `.sqlite` (social.sqlite) under the data dir while the server keeps writing
 (one transaction-consistent image per store, no SIGUSR1 needed), checks each copy with
 `PRAGMA integrity_check`, copies the other files (chat logs, JSON stores) as-is, skips
 `gamedata/`, and tars the set into `data/backups/sqlite-<time>.tar.gz`, keeping the newest
@@ -732,6 +732,9 @@ Off-box retention is the bucket's lifecycle rule. The server exports
 when it passes 7200.
 
 Restore: stop the container, untar the archive into `data/`, `docker compose up -d`.
+Before OT3-305 the tool copied `social.sqlite` (a WAL database) raw, with its `-wal`/`-shm` and
+no integrity check: an archive taken while the server ran could hold a torn friends/party store.
+Archives from a stopped server (deploy-compose.sh step 3) were consistent.
 
 ### Verifying the backup actually restores
 
@@ -788,6 +791,72 @@ docker compose up -d
 With `PHASE_TABLES=host` (deploy/build-prod.sh) the image has no tables: mount them and pass
 their path to `--tables`.
 
+### Upgrade checklist: a data dir written by an older v2 build (OT3-305, rehearsed)
+
+`test/upgraderehearsal.test.ts` runs this sequence on a data dir that OLDER BUILDS' OWN CODE wrote
+(`test/upgradefixture.ts` extracts `git archive <commit>` and runs its server and stores):
+250907dd (last build before the phase-table re-key: `/quest set ... effects` wrote scanner keys),
+0583a85f (2026-11-09, the week the test server was set up: no facts yet) and 5b4ae1cf (2026-10-27,
+oldest v2 schema). Synthetic data only. The order below is the one that has NO window in which a
+first boot can move a scanner key past repair: both tools run on the stopped OLD data, before the
+new build ever boots (rehearsed: the result is identical to boot-first, key for key).
+
+Paths are the gateway layout (`players.db` in `/data`, `world.db` in `/data/worlds/<worldId>/world/`;
+`ls <DATA_DIR>/worlds`). A single-world dir with `<DATA_DIR>/world/world.db` takes `--data /data`
+and no `--shared`. `<new>` = the NEW peer image (it ships `dist/tools/*.mjs` and
+`/app/phase-tables`, the tables its server loads: pass the same dir to `--tables`; an image built
+with `PHASE_TABLES=host` has none: mount the host's and point both `OMW_PHASE_TABLES` and `--tables` at it).
+
+1. **Stop and back up** (deploy-compose.sh steps 2-3 do this: cold `backup-sqlite.mjs` + tarball).
+   By hand: `docker compose stop -t 60`, then
+   `docker run --rm -v <DATA_DIR>:/data -v <BK>:/backups --entrypoint node <new> tools/backup-sqlite.mjs --data /data --out /backups --keep 1000`.
+   Check: `backup ok: <n> dbs` (n counts every `.db` and `social.sqlite`). Untar it into a
+   scratch dir once and open a db: the archive is the rollback.
+2. **Repair, dry run** (writes nothing):
+   `docker run --rm -v <DATA_DIR>:/data --entrypoint node <new> dist/tools/repair-fact-keys.mjs --data /data/worlds/<worldId> --shared /data --tables /app/phase-tables > repair.txt`.
+   Check the `totals:` line. Builds before 2026-11-11 have no facts: `rewrite 0 ...` everywhere is
+   right. `ambiguous` and `conflict` lines are for a human (runbook below); `unresolved` keys never
+   apply. Exit 3 = something still holds the dbs (a container is up).
+3. **Repair, apply**: the same plus `--apply --backup-dir /data/backups/repair-<date>`. Check
+   `applied: N keys rewritten, M duplicates dropped`; a re-run shows `rewrite 0, duplicate 0`.
+4. **Migrate, dry run**: `... dist/tools/migrate-quest-facts.mjs --data /data/worlds/<worldId> --shared /data --tables /app/phase-tables > migrate.txt`.
+   Read every `[cell]` block: `migrate` lines name who gets the fact and via which stage;
+   `unattributable-keep` stays shared unless you pass `--unattributable restore` or an override;
+   `cap-blocked` stays shared; no `NOT READ` line may be present.
+5. **Migrate, apply**: the same plus `--apply --backup-dir /data/backups/migrate-<date>`. Check
+   `restore drill: OK`, `applied: ... facts on ... characters, ... shared changes restored`, and that
+   a dry re-run has no `migrate=` in its `totals:` line.
+6. **Deploy and first boot** (`docker compose up -d` with the new image). In the log, once:
+   - `sqlite.migrated` for each schema step the old build lacked: from a 2026-11-09 build only
+     `002-admin-audit-outcome` (admin_audit.db); from 5b4ae1cf also `003-one-world-positions`,
+     `004-snapshots`, `002-kill-table`, `002-ban-until`, `002-report-status` and new stores;
+   - `content_table.phase_rekeyed` with `refs` > 0, and NO `content_table.phase_tables_missing`;
+   - NO `players.content_remapped` / `world.content_remapped` unless you meant to change the load
+     order (if they appear unplanned, stop: the peer's list is not the one the data was written in);
+   - `players.facts_in_scanner_keyspace` only for the `conflict` keys of step 2 (gone otherwise);
+     `players.facts_past_content_list` for the `unresolved` past-the-end keys (harmless).
+7. **Check two characters** in a cell the migration touched: one who did the quest sees its result,
+   one who did not sees the base world (rehearsed per viewer, `WorldCellState`).
+8. **Only now** change the load order, if planned. Every character doc is stamped (`keyspace`) and
+   is remapped by file name at that boot.
+
+If the first boot already happened before step 2 (the documented order, still valid): keep the load
+order unchanged until steps 2-5 are done. Rehearsed hazard: a boot with a file inserted before
+Morrowind.esm moved a scanner Tribunal key `c:200:1` to `c:200:2`, where repair can no longer see it.
+
+**Timings** (rehearsal, 3009 characters with snapshots, players.db 95 MB, a loaded laptop): backup
+1.1 s; repair `--apply` 0.7 s; migrate `--apply` (backup + drill + write) 1.8 s; first boot
+1.35 s to listening (stamp pass) + 0.2 s at the peer's hello; a boot WITH a content-list change
+2.0 s at the hello (every doc remapped in one transaction); a later boot 0.4 s.
+
+**Rollback.** Restore the step-1 archive (stop, empty the data dir, untar, start the old image): the
+rehearsal restores it logically identical, row for row. Running the OLD image on the UPGRADED data
+without restoring also works for 250907dd and 0583a85f (they ignore `keyspace`, open the stores,
+log characters in), but it is not a rollback: facts already moved stay moved, and a build from
+before 2026-10-28 (3b9b4399) reads every shared kill tally as 0 (the `kill` table replaced
+`world_global.kills`). Facts written after the upgrade are lost by a restore; decide before
+reopening the world.
+
 ### Runbook: migrating old quest effects into characters' facts (OT3-276)
 
 Worlds that ran before the per-character world hold quest-caused changes to phase-relevant refs
@@ -825,6 +894,10 @@ place can then shadow or conflict with them.
    restore command. Facts are committed first (players.db), then the shared restore (world.db):
    a crash in between leaves both (nobody loses the NPC) and re-running finishes the job.
    Re-running a migrated world reports nothing to do.
+   A character doc stamped with a content list other than world.db's (`keyspace`; in practice a
+   gateway world on another list wrote it last) is listed as `NOT READ` and `--apply` refuses:
+   its keys are in that other list, so a fact written here would be remapped again on load.
+   Boot the server on this world once (it brings every doc into its list), stop it, run again.
 6. **Start the server.** A character who had done the quest still sees its result; one who had
    not sees the base world again.
 7. **Roll back** (server stopped): `cp <backup>/players.db <shared>/players.db;
@@ -854,9 +927,13 @@ reordered) next changes: the server then remaps every stamped doc by file name, 
 such as `c:R:1` (the scanner's Tribunal.esm) is moved as if it were Morrowind.esm -- after that it
 can no longer be told apart or repaired. So, on any world that ran before a1d0e331:
 1. stop the server; 2. dry run; 3. `--apply --backup-dir`; 4. only then change the load order or
-run `migrate-quest-facts`. The server logs `players.facts_in_scanner_keyspace` (warn) at boot while
+run `migrate-quest-facts`. Safest of all: run it before the new build's first boot (both tools read the
+old build's data as it is; see the rehearsed upgrade checklist above). The server logs `players.facts_in_scanner_keyspace` (warn) at boot while
 any character still holds a fact keyed under index 0 (builtin.omwscripts, provably scanner space);
-an `ambiguous` key (below) is not counted, since it cannot be proven wrong.
+an `ambiguous` key (below) is not counted, since it cannot be proven wrong. After the repair it
+keeps firing only for `conflict` keys (decide those by hand). A key past the END of the list (a
+plugin removed while an older build ran) is not scanner space and the tool cannot place it: it is
+logged apart as `players.facts_past_content_list` and never applies; leave it or `/facts clear` it.
 
 1. **Dry run** (the default, writes nothing):
    `node --import tsx tools/repair-fact-keys.ts --data /data [--shared <dir>] --tables phase-tables > report.txt`
@@ -871,7 +948,9 @@ an `ambiguous` key (below) is not counted, since it cannot be proven wrong.
      on a Morrowind.esm ref the phase tables do not list. Never rewritten; check each by hand
      (legacy facts on Morrowind.esm refs are always index 0, so these are only ever refs of
      Tribunal/Bloodmoon/mods in the scanner's numbering).
-   - `conflict` - the character already has a fact under the mapped key: left alone.
+   - `duplicate` - the character already has the SAME fact under the mapped key (kill credit wrote
+     the right key, a later `/quest set ... effects` the scanner's): `--apply` drops the copy.
+   - `conflict` - the character already has a DIFFERENT fact under the mapped key: left alone.
    - `unresolved` - its file index names no content plugin (builtin.omwscripts, past the end)
      and the tables cannot place it: left alone, decide by hand.
    - `skipped` - a doc stamped with another content list; the server brings it into the
