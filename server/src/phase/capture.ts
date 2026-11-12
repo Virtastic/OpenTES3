@@ -107,7 +107,7 @@ const SLOT: Record<CaptureKind, Slot | undefined> = {
   enable: 'enabled', disable: 'disabled', setdelete: 'disabled', kill: 'dead', death: 'dead', move: 'moved',
   lock: 'lock', unlock: 'lock', additem: 'inv', removeitem: 'inv', ai: undefined, combat: undefined,
 };
-const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2 };
+export const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2 };
 
 export class PhaseCapture {
   /** cell|ref|slot -> when an attributed report of it was last captured, and for whom. */

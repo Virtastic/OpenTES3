@@ -517,6 +517,52 @@ server), the seeded character is verified too.
 Run it after any change to the persistence layer, the flush path, or the backup command
 itself. If it fails, the nightly cron is not a backup, it is a tarball.
 
+### Runbook: migrating old quest effects into characters' facts (OT3-276)
+
+Worlds that ran before the per-character world hold quest-caused changes to phase-relevant refs
+(disabled / enabled / killed / deleted / moved / locked by a quest script) in the SHARED cell docs,
+so an NPC one character's quest removed is gone for everyone. `tools/migrate-quest-facts.ts` moves
+each such change onto the characters whose journal says they did it and restores the base ref.
+It is offline only, and needs the phase tables of the content the world runs (`phase-tables/`
+from the image, or `tools/build-phase-tables.sh <Data Files> <dir>`). Run from `server/`:
+
+1. **Stop the server** (and the gateway / every world sharing the data dir). The tool opens both
+   databases with an exclusive lock and refuses (exit 3) while any process has them open.
+2. **Dry run** (the default; writes nothing):
+   `node --import tsx tools/migrate-quest-facts.ts --data /data [--shared <dir>] --tables phase-tables > report.txt`
+   (`--json` for the machine-readable report). `--shared` is only for a gateway setup where
+   `players.db` lives in a different dir from `world/world.db`.
+3. **Read the report.** Per cell and ref: the shared change, the candidate quest stages, the
+   characters attributed (id, name, which stage), or why not. Outcomes: `migrate` (facts written,
+   base restored), `unattributable-keep` (a quest effect nobody's journal proves: left shared),
+   `shared` (no quest effect in the tables names it: a combat death, a lockpick; never touched),
+   `cap-blocked` (a character is at a fact cap: left shared so they do not lose it). Decide the
+   unattributable rows: `--unattributable restore` restores all of them, or list single refs in an
+   overrides file `{"<cellKey>|<refKey>": "keep" | "restore" | {"chars": ["<charId>", ...]}}`
+   passed with `--overrides <file>`.
+4. **Backup + drill** (optional on its own; `--apply` does it again):
+   `node --import tsx tools/migrate-quest-facts.ts --data /data --tables phase-tables --restore-drill --backup-dir /data/backups`
+   takes a `VACUUM INTO` copy of `players.db` and `world/world.db`, integrity-checks it, restores
+   it into a scratch dir and compares every row with the originals (`drill.json` in the backup).
+5. **Apply**: the same command line as the dry run plus `--apply --backup-dir /data/backups`
+   (and the `--unattributable` / `--overrides` you chose). It takes a fresh backup and runs the
+   drill FIRST and migrates only if the drill passed. It prints the backup dir and the exact
+   restore command. Facts are committed first (players.db), then the shared restore (world.db):
+   a crash in between leaves both (nobody loses the NPC) and re-running finishes the job.
+   Re-running a migrated world reports nothing to do.
+6. **Start the server.** A character who had done the quest still sees its result; one who had
+   not sees the base world again.
+7. **Roll back** (server stopped): `cp <backup>/players.db <shared>/players.db;
+   cp <backup>/world/world.db /data/world/world.db; rm -f` the four `-wal`/`-shm` files next to
+   them (the tool prints this line with the real paths). Facts written by play after the
+   migration are lost with a rollback, so decide before reopening the world.
+
+Left shared on purpose: containers (inventories already have per-character views; restoring the
+first-seen roll would wipe deposits), doors, placed objects, member vars, follows, taken items,
+and every ref the tables do not list. Known blind spots: effects gated only by globals or by
+`lt` journal conditions cannot be pinned on anyone and come out unattributable; effects whose
+target the scanner could not resolve have no candidates (`shared`).
+
 ## Deploys and connected players
 
 A deploy drains before it swaps: the running container is stopped
