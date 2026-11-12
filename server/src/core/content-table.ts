@@ -50,6 +50,8 @@ interface ContentTableDoc {
   // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
   // enchantment charge (ch; only for a non-autocalc enchantment).
   itemMax?: Record<string, { h?: number; ch?: number }>;
+  // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
+  factions?: Record<string, number>;
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
   // operator override; the game data's own kill stages come from story-kills.json, see
   // StoryKills). A story actor takes no damage from a player unless THAT character's quest
@@ -420,6 +422,13 @@ export class ContentTable {
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);
+  }
+
+  // OT3-278: the faction's rank count, or undefined for an id no content defines. A table built
+  // before factions were recorded checks nothing (every id passes, with no rank bound).
+  factionRanks(id: string): number | undefined | 'unchecked' {
+    if (!this.doc.factions) return 'unchecked';
+    return this.doc.factions[id.toLowerCase()];
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.

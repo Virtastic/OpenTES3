@@ -823,7 +823,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // sites (that split brain sent input to one and authority to the other).
   let worldPeerImpl: () => Player | undefined = () => undefined;
   // OT3-99: faction titles for nameplates (PlayerTitles, on change).
-  const titles = new Titles({ roster, factionsOf: (p) => playerStore.getCached(p.charId)?.factions });
+  const titles = new Titles({ roster, factionsOf: (p) => playerStore.getCached(p.charId)?.factions,
+    unverifiedOf: (p) => playerStore.getCached(p.charId)?.factionsUnverified }); // OT3-278
   // OT3-105: busy players (menus, dialogue). The world peer is told every edge.
   const busy = new BusyFlags({
     now: () => Date.now(),
@@ -991,6 +992,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
+    factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
+    factionCheck: config.limits.factionCheck,
+    harness: config.limits.harness,
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
     killEffects,

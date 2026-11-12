@@ -367,6 +367,14 @@ itemSourceCheck = "observe"
 # vampirism/lycanthropy/corprus without a journal write (a curse: or a Remove Curse effect).
 # PLAYTEST: keep "observe" (see the OT3-322 cure-cause notes: not every honest path is matched).
 cureCheck = "observe"
+# OT3-278: faction rank is client-declared. A FactionUpdate is implausible when it names a
+# faction no content defines, a rank past that faction's ranks, a rise of more than one rank at
+# once, or a join / promotion / reinstatement with no dialogue or journal write by that player in
+# the last 20 s. "observe" = counted (omwmp_faction_checks_total), logged and stored, but the
+# rank is not shown to others as a nameplate title until a plausible update replaces it;
+# "enforce" = refused (a multi-step rise is clamped to one step). A demotion or an expulsion
+# is always accepted.
+factionCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

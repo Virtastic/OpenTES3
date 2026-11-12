@@ -152,6 +152,12 @@ export interface QuestCtx {
   helperReward?(writer: Player, helper: Player, questId: string, idx: number): void;
   // OT3-102: run a cell-doc mutation in the world's serial queue (worldstate.inQueue).
   inQueue?(fn: () => Promise<void> | void): Promise<void>;
+  // OT3-278: FactionUpdate plausibility. The faction's rank count (content table), undefined =
+  // no such faction, 'unchecked' = the table has no faction list. Mode from [limits] factionCheck.
+  factionRanks?(id: string): number | undefined | 'unchecked';
+  factionCheck?: 'observe' | 'enforce';
+  // [limits] harness: the scenarios set ranks directly (setFactionRank test hooks).
+  harness?: boolean;
   // OT3-282: the script-class table to ship at join; undefined = none (switch off or no table).
   scriptClasses?(): ScriptClassLists | undefined;
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
@@ -1115,11 +1121,72 @@ export class Quests {
     }
     // OT3-319: a bystander's engine ran the dead NPC's PCRaiseRank too: not their standing.
     if (this.ctx.killEffects && !this.ctx.killEffects.allowEffect(player, 'faction', factionId)) return;
-    const state = { rank, ...(reputation !== undefined ? { reputation } : {}), ...(expelled !== undefined ? { expelled } : {}) };
+    // OT3-278: PLAUSIBILITY. The rank is client-declared; a modified client could claim any rank
+    // of any faction and wear it as a nameplate title. Honest paths: PCJoinFaction / PCRaiseRank
+    // run from a dialogue result (talking, or just let go of the NPC) or a quest script that also
+    // writes the journal; a rank moves one step per PCRaiseRank (two in one result arrive as one
+    // +2 diff, hence observe by default). PCLowerRank and PCExpell (a crime against a member) need
+    // no cause: losing standing is never checked. A first update for a faction is a join (rank 1).
+    let rankOut = rank;
+    let unverified = false;
+    if (!this.ctx.harness) {
+      const had = this.ctx.players.getCached(player.charId)?.factions?.[factionId];
+      const hadRank = had?.rank ?? 0;
+      const why: string[] = [];
+      const ranks = this.ctx.factionRanks ? this.ctx.factionRanks(factionId) : 'unchecked';
+      if (ranks === undefined) why.push('unknown_faction');
+      // Some FACT records name no ranks (Sixth House, Talos Cult): a join there is still rank 1.
+      else if (ranks !== 'unchecked' && rank > Math.max(ranks, 1)) why.push('rank_bound');
+      const rises = rank > hadRank;
+      const reinstated = had?.expelled === true && expelled === false;
+      if (rank - hadRank > 1) why.push('multi_step');
+      if ((rises || reinstated) && !this.factionCause(player)) why.push('no_cause');
+      if (why.length > 0) {
+        const enforce = this.ctx.factionCheck === 'enforce';
+        // Enforce: a multi-step rise WITH a cause is clamped to one step; anything else refused.
+        const clamp = enforce && why.length === 1 && why[0] === 'multi_step';
+        const result = !enforce ? 'observed' : clamp ? 'clamped' : 'refused';
+        for (const w of why) metrics.factionChecks.inc({ why: w, result });
+        this.ctx.noteAnomaly?.(player.accountKey, 'faction_' + why[0]);
+        if (this.factionLogBudget(player)) {
+          log('warn', 'quest.faction_implausible', { player: player.name, faction: factionId, from: hadRank, to: rank, why: why.join(','), result });
+        }
+        if (enforce && !clamp) return;
+        if (clamp) rankOut = hadRank + 1;
+        else unverified = true;
+      }
+    }
+    const state = { rank: rankOut, ...(reputation !== undefined ? { reputation } : {}), ...(expelled !== undefined ? { expelled } : {}) };
     // The character's own standing (OT3-51): nobody else's rank moves with it.
     this.ctx.players.update(player.charId, (doc) => {
+      const hadRank = doc.factions?.[factionId]?.rank ?? 0;
       (doc.factions ??= {})[factionId] = state;
+      // The mark holds the last VERIFIED rank: an implausible update sets it (keeping an older
+      // mark), and the nameplate title shows at most that rank. It clears once the stored rank
+      // is back within one plausible step of it.
+      const marks = doc.factionsUnverified;
+      if (unverified) (doc.factionsUnverified ??= {})[factionId] = Math.min(marks?.[factionId] ?? hadRank, hadRank);
+      else if (marks && marks[factionId] !== undefined && state.rank <= marks[factionId]! + 1) {
+        delete marks[factionId];
+        if (Object.keys(marks).length === 0) delete doc.factionsUnverified;
+      }
     });
+  }
+
+  // OT3-278: a dialogue (held now or just released), or a journal/dialogue cause in the curecheck
+  // window (a quest script that writes the journal beside its PCRaiseRank).
+  private factionCause(player: Player): boolean {
+    if (this.talkingOrJustTalked(player.id)) return true;
+    const causes = cureCheck.causes(player);
+    return causes.includes('quest') || causes.includes('dialogue');
+  }
+  private readonly factionLogAt = new WeakMap<Player, number>();
+  private factionLogBudget(player: Player): boolean {
+    const now = Date.now();
+    const at = this.factionLogAt.get(player);
+    if (at !== undefined && now - at < 10_000) return false;
+    this.factionLogAt.set(player, now);
+    return true;
   }
 
   // OT3-115: a crime the PEER saw raises the criminal's bounty server-side, so a client that

@@ -445,6 +445,10 @@ export const metrics = {
   // condition_over_max | charge_over_max: a declared value above the record maximum, clamped.
   itemRestoreUnexplained: reg(
     new Counter('omwmp_item_restore_unexplained_total', 'Client-declared item condition/charge rises with no cause in the same report.', ['kind'])),
+  // OT3-278: FactionUpdate plausibility (core/quests.ts). why: unknown_faction | rank_bound |
+  // multi_step | no_cause; result: observed | refused | clamped.
+  factionChecks: reg(
+    new Counter('omwmp_faction_checks_total', 'Client-declared faction changes that failed a plausibility check.', ['why', 'result'])),
   cureRefused: reg(
     new Counter('omwmp_cure_refused_total', 'Client-declared cures refused or observed without a cause.', ['kind'])),
   actorBatchRejected: reg(

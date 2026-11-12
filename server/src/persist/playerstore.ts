@@ -173,6 +173,10 @@ export interface PlayerDoc {
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
   factions?: Record<string, { rank: number; reputation?: number; expelled?: boolean }>;
+  // OT3-278: faction id -> the last VERIFIED rank, for a faction whose stored rank came from an
+  // update that failed the plausibility check under [limits] factionCheck = "observe". The
+  // stored rank is kept for the owner; the nameplate title shows at most the verified one.
+  factionsUnverified?: Record<string, number>;
   bounty?: number;
   // OT3-51: this character's GetDeadCount, per base recordId (worldstate.ts ActorDeath).
   kills?: Record<string, number>;

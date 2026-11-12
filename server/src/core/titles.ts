@@ -13,12 +13,16 @@ import type { PlayerDoc } from '../persist/playerstore';
 export interface TitleRow { id: number; faction: string; rank: number }
 
 /** The highest non-expelled rank in a doc's factions, or undefined. Ties go to the faction id order. */
-export function topFaction(factions: PlayerDoc['factions']): { faction: string; rank: number } | undefined {
+// OT3-278: `unverified` (PlayerDoc.factionsUnverified) caps a faction at its last VERIFIED rank:
+// a rank the server would not accept under [limits] factionCheck = "enforce" is not broadcast.
+export function topFaction(factions: PlayerDoc['factions'], unverified?: PlayerDoc['factionsUnverified']): { faction: string; rank: number } | undefined {
   let best: { faction: string; rank: number } | undefined;
   for (const id of Object.keys(factions ?? {}).sort()) {
     const f = factions![id]!;
-    if (f.expelled === true || !Number.isFinite(f.rank) || f.rank < 1) continue; // 1-based: 0 is "not a member"
-    if (!best || f.rank > best.rank) best = { faction: id, rank: Math.floor(f.rank) };
+    const cap = unverified?.[id];
+    const r = cap !== undefined ? Math.min(f.rank, cap) : f.rank;
+    if (f.expelled === true || !Number.isFinite(r) || r < 1) continue; // 1-based: 0 is "not a member"
+    if (!best || r > best.rank) best = { faction: id, rank: Math.floor(r) };
   }
   return best;
 }
@@ -29,6 +33,7 @@ export class Titles {
   constructor(private readonly d: {
     roster: Roster;
     factionsOf(p: Player): PlayerDoc['factions'];
+    unverifiedOf?(p: Player): PlayerDoc['factionsUnverified'];
   }) {}
 
   /** Called from the 2 s tick. */
@@ -36,7 +41,7 @@ export class Titles {
     const humans = this.d.roster.inWorld().filter((p) => !p.system);
     const rows: TitleRow[] = [];
     for (const p of humans) {
-      const top = topFaction(this.d.factionsOf(p));
+      const top = topFaction(this.d.factionsOf(p), this.d.unverifiedOf?.(p));
       if (top) rows.push({ id: p.id, ...top });
     }
     const sig = JSON.stringify(rows);

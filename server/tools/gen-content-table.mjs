@@ -7,6 +7,7 @@
 //
 // OT3-9 also writes `spells` (id -> the record's largest magnitude and duration: the server
 // refuses unknown spellbook ids and caps a CombatSpellHit at its record), `races` and `classes`
+// (OT3-278: and `factions`, id -> rank count, for the FactionUpdate plausibility check)
 // (the chargen ceiling the server clamps a finished character to). A later file's record
 // replaces an earlier one's, as the engine's load order does.
 //
@@ -63,6 +64,7 @@ const mergeMagic = (into, m) => { for (const k of ['cast', 'remove']) for (const
 const enamEffects = (rec) => rec.subs.filter(([s, d]) => s === 'ENAM' && d.length >= 24).map(([, d]) => [d.readInt16LE(0), d.readInt8(3)]);
 const races = {};
 const classes = {};
+const factions = {};
 
 // OT3-322: an item record's magic and maxima. A later record replaces an earlier one's facts.
 function itemFacts(type, id, rec) {
@@ -122,7 +124,7 @@ function scan(path) {
       n++;
       continue;
     }
-    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS')) continue;
+    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS' || type === 'FACT')) continue;
     const id = zstr(sub(rec, 'NAME')).toLowerCase();
     if (!id) continue;
     n++;
@@ -133,6 +135,9 @@ function scan(path) {
     if (ITEM_TYPES.has(type)) {
       items.add(id);
       itemFacts(type, id, rec);
+    } else if (type === 'FACT') {
+      // OT3-278: the rank count (one RNAM per rank name), so the server can bound a declared rank.
+      factions[id] = rec.subs.filter(([s]) => s === 'RNAM').length;
     } else if (SCRIPTED.has(type)) {
       // an activator, container, door or actor: only its script mattered
     } else if (type === 'SPEL') {
@@ -203,7 +208,7 @@ for (const [speaker, m] of Object.entries(dialogueMagic)) {
   if (e.length > 0) dialogueEffects[speaker] = e;
 }
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, effects, objectEffects, dialogueEffects, itemMax });
+Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
-console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
+console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
   `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima`);
