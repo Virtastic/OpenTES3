@@ -163,7 +163,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       try { modsAt = String((await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs); } catch { /* none */ }
       const allowSwap = deps.allowStockSwap?.() === true;
       const key = `${allowSwap ? 1 : 0}|${meshCleanup === undefined ? '-' : meshCleanup ? 1 : 0}|${modsAt}|${disabled.join(',')}|${doc.mods.map((m) => (m.replaces ?? []).join('+')).join(',')}|${doc.mods.map((m) => `${m.slug}:${m.enabled ? 1 : 0}`
-        + `:${m.plugins.filter((p) => p.enabled).map((p) => p.file).join(',')}`).join('|')}`;
+        + `:${m.plugins.filter((p) => p.enabled).map((p) => p.file + (p.groundcover === true ? '+g' : p.groundcover === false ? '-g' : '')).join(',')}`).join('|')}`;
       if (modCache && modCache.at === key) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': noCache });
         res.end(req.method === 'HEAD' ? undefined : modCache.body);

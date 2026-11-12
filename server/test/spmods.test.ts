@@ -129,13 +129,14 @@ test('boot cfg: every plugin kind, groundcover, archives and masters, through mo
     'data=./resources/vfs-mw', 'data=/gamedata', 'data-local=/userdata/data', 'fallback=X,1',
     'data=/omwspmods/kinds', 'data=/omwspmods/grass', 'data=/omwspmods/needy',
     'content=openmw-template.omwgame', 'content=Land.esp',
-    'content=Master.esm', 'content=Game.omwgame', 'content=Kinds.esp', 'content=Add.omwaddon', 'content=Lua.omwscripts',
+    // The mod's own plugin order (honourPluginOrder): nothing here declares a master.
+    'content=Kinds.esp', 'content=Master.esm', 'content=Game.omwgame', 'content=Add.omwaddon', 'content=Lua.omwscripts',
     'content=Lawn.esp', 'content=Ok.esp',
     'groundcover=Vurt Grass.esp',
     'fallback-archive=Kinds.bsa',
   ]);
-  // The groundcover override: "Lawn" is not grass by name; a "grass" file switched off as
-  // groundcover still loads, as content= (modlib alone would keep it groundcover=).
+  // The groundcover override, now modlib's own tri-state: "Lawn" is not grass by name; a
+  // "grass" file switched off as groundcover loads as content=.
   const over = M.buildCfg(modlib, lines, { base: { dataDir: '/gamedata', content: [], archives: [] }, pack: null, playerRoot: '/r',
     playerMods: [installed('g', [{ file: 'Not Grass.esp', groundcover: false }, 'Real Grass.esp'])] });
   assert.ok(over.lines.includes('content=Not Grass.esp'));
@@ -266,4 +267,58 @@ test('index.html: the mod store is read only by single player', { skip: existsSy
   // spsaves's gate is what sets __omwSpSource, and only without multiplayer.
   assert.match(page, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\) \{\s*window\.__omwSpSource =/);
   assert.equal((page.match(/window\.__omwSpSource = /g) ?? []).length, 1);
+});
+
+test('stored lists from before mod origins (profiles.json version 1) are migrated on load, nothing lost', opts, () => {
+  const M = load();
+  const v1 = { version: 1, active: 'p1', profiles: [
+    { id: 'vanilla', name: 'Vanilla', doc: { version: 2, entries: [], mods: [] }, operator: {} },
+    { id: 'p1', name: 'Heavy', operator: { tr: false, 'op-hd': true }, doc: { version: 2, entries: [], mods: [
+      { ...installed('b', [{ file: 'B2.esp', enabled: false } as Any, { file: 'B1.esp', groundcover: false }]), enabled: false },
+      installed('my-a', ['A.esp']),
+    ] } },
+  ] };
+  const ps = M.parseProfiles(modlib, J(v1));
+  assert.equal(ps.version, 2);
+  assert.equal(ps.active, 'p1');
+  const p1 = M.activeProfile(ps);
+  assert.equal(p1.name, 'Heavy');
+  assert.deepEqual(J(p1.operator), { tr: false, hd: true }, 'operator switches keyed by the bare slug');
+  assert.deepEqual(J(p1.doc.mods.map((m: Any) => [m.slug, m.origin, m.enabled])), [['b', 'player', false], ['my-a', 'player', true]]);
+  // Against what is installed: order, switches, per-plugin choices and plugin order survive;
+  // a boot-prefixed slug finds its mod.
+  const re = M.reconcile(p1, [installed('a', ['A.esp']), installed('b', ['B1.esp', 'B2.esp'])], null);
+  assert.deepEqual(J(re.doc.mods.map((m: Any) => [m.slug, m.origin, m.enabled])), [['b', 'player', false], ['a', 'player', true]]);
+  assert.deepEqual(J(re.doc.mods[0].plugins), [{ file: 'B2.esp', enabled: false }, { file: 'B1.esp', enabled: true, groundcover: false }]);
+  // Already version 2: read as is. Unknown versions start fresh, as before.
+  assert.deepEqual(J(M.parseProfiles(modlib, J(ps))), J(ps));
+  assert.deepEqual(J(M.parseProfiles(modlib, { version: 9, profiles: [] }).profiles.map((p: Any) => p.id)), ['vanilla', 'custom']);
+  // A real 'my-' slug that is installed as such is left alone.
+  assert.equal(M.reconcile(p1, [installed('my-a', ['A.esp'])], null).doc.mods[0].slug, 'my-a');
+});
+
+test('origins: operator and player mods with the same slug are two mods, each in mods/<origin>/<slug>', opts, () => {
+  const M = load();
+  const ops = [{ slug: 'x', name: 'Server X', root: '/mwmods/x', plugins: ['OpX.esp', 'Server Grass.esp'], archives: [], groundcover: [], masters: {} }];
+  const sd = M.stackDoc(modlib, { operatorMods: ops, operator: {}, playerMods: [installed('x', ['MyX.esp'])], playerRoot: '/omwspmods' });
+  assert.deepEqual(J(sd.doc.mods.map((m: Any) => [m.origin, m.slug])), [['operator', 'x'], ['player', 'x']]);
+  assert.deepEqual(J(sd.paths), { 'mods/operator/x': '/mwmods/x', 'mods/player/x': '/omwspmods/x' });
+  // The server said its "grass" plugin is not grass (not in its groundcover list): explicit false.
+  assert.equal(sd.doc.mods[0].plugins[1].groundcover, false);
+  const r = M.buildCfg(modlib, ['data=/gamedata'], { base: { dataDir: '/gamedata', content: [], archives: [] }, pack: null,
+    operatorMods: ops, operator: {}, playerMods: [installed('x', ['MyX.esp'])], playerRoot: '/omwspmods' });
+  assert.deepEqual(J(r.lines), ['data=/gamedata', 'data=/mwmods/x', 'data=/omwspmods/x', 'content=OpX.esp', 'content=Server Grass.esp', 'content=MyX.esp']);
+});
+
+test('plugin order inside a mod: kept from the install, moved by the player, honoured at boot', opts, () => {
+  const M = load();
+  const meta = M.describe(modlib, 's', 'S', '', [{ p: 'Zed.esp', s: 1 }, { p: 'Alpha.esm', s: 1 }, { p: 'Mid.esp', s: 1 }, { p: 'Sub/No.esp', s: 1 }]);
+  assert.deepEqual(J(meta.plugins.map((p: Any) => p.file)), ['Zed.esp', 'Alpha.esm', 'Mid.esp'], 'no alphabetical or .esm-first sort');
+  assert.equal(meta.origin, 'player');
+  let doc = { version: 2, entries: [], mods: [installed('s', ['Zed.esp', 'Mid.esp', { file: 'Dep.esp', masters: ['Late.esp'] }, 'Late.esp'])] };
+  doc = M.movePlugin(doc, 0, 1, 0);
+  assert.deepEqual(J(doc.mods[0].plugins.map((p: Any) => p.file)), ['Mid.esp', 'Zed.esp', 'Dep.esp', 'Late.esp']);
+  assert.equal(M.movePlugin(doc, 0, 9, 0), doc, 'out of range: unchanged');
+  const r = M.buildCfg(modlib, ['data=/gamedata'], { base: { dataDir: '/gamedata', content: [], archives: [] }, pack: null, playerMods: doc.mods, playerRoot: '/r' });
+  assert.deepEqual(J(r.stack.content), ['Mid.esp', 'Zed.esp', 'Late.esp', 'Dep.esp'], 'the player\'s order, a master still before its dependent');
 });

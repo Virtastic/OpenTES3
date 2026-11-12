@@ -18,6 +18,7 @@ import { commitInstall, uninstallMod, saveModOrder, scratchRoot, appendPart, par
 import { readBsaNames } from '../src/core/bsa-pack';
 import { crc32, listEntries } from '../src/core/zip';
 import { emptyDoc, readModDoc, writeModDoc } from '../src/core/mods';
+import { resolveMods } from '../src/modlib/index';
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
 
@@ -260,6 +261,26 @@ test('switches apply to the mod and to its individual plugins', () => {
   const mods = readModDoc(d).mods;
   assert.equal(mods.find((m) => m.slug === 'a')!.enabled, false);
   assert.equal(mods.find((m) => m.slug === 'b')!.plugins[0]!.enabled, false);
+});
+
+test('groundcover is tri-state from the dashboard: true, false (kept, not dropped), null = by name again', () => {
+  // OT3-293: an operator can say a "grass"-named plugin is NOT grass; modlib's isGroundcover
+  // then loads it as content=. Absent leaves the saved choice alone.
+  const d = tmp();
+  writeModDoc(d, { ...emptyDoc(), mods: [{ slug: 'a', name: 'A', archive: '', source: '', installedAt: '', enabled: true,
+    plugins: [{ file: 'Grass Hills.esp', enabled: true }], archives: [], files: 1, bytes: 1 }] });
+  const gc = () => readModDoc(d).mods[0]!.plugins[0]!.groundcover;
+  const file = 'Grass Hills.esp';
+  assert.deepEqual(resolveMods(readModDoc(d)).groundcover, [file], 'by its name at first');
+  assert.ok(saveModOrder(d, [{ slug: 'a', plugins: [{ file, groundcover: false }] }]).ok);
+  assert.equal(gc(), false);
+  assert.deepEqual(resolveMods(readModDoc(d)).content, [file], 'not grass: content=');
+  assert.ok(saveModOrder(d, [{ slug: 'a', plugins: [{ file }] }]).ok);
+  assert.equal(gc(), false, 'absent keeps what is saved');
+  assert.ok(saveModOrder(d, [{ slug: 'a', plugins: [{ file, groundcover: true }] }]).ok);
+  assert.equal(gc(), true);
+  assert.ok(saveModOrder(d, [{ slug: 'a', plugins: [{ file, groundcover: null }] }]).ok);
+  assert.equal(gc(), undefined, 'null hands it back to the name rule');
 });
 
 test('naming a mod that does not exist is refused, not ignored', () => {

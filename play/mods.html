@@ -121,6 +121,7 @@
     <ol class="mods" id="mods" aria-label="Your mods"></ol>
     <p class="note" id="mods-empty" hidden>No mods yet.</p>
     <div id="checks"></div>
+    <p class="note" id="fix-note" role="status"></p>
     <p class="sr" id="live" aria-live="assertive"></p>
   </section>
 
@@ -138,54 +139,51 @@
  window.OmwModsUi = (function(){
    var BASES = { goty: ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'], mw: ['Morrowind.esm'],
                  demo: ['openmw-template.omwgame', 'Land.esp', 'ExampleSuite.omwaddon'] };
-   // The flat plugin order a profile loads (enabled mods, enabled non-groundcover plugins).
-   function flatOrder(modlib, doc){
-     var out = [];
-     doc.mods.forEach(function(m){
-       m.plugins.forEach(function(p){
-         if (modlib.isGroundcover(p) || !/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file)) return;
-         out.push({ file: p.file, masters: p.masters || [], enabled: m.enabled && p.enabled, mod: m.slug });
-       });
-     });
-     return out;
-   }
-   // modlib's report, per plugin: missing masters block that plugin only; misordered ones can
-   // be fixed. resolveMods also orders masters first at boot, so "misordered" is a warning.
+   // modlib's report over the doc, keyed by mod (modKey: 'player:<slug>') then plugin file:
+   // missing masters block that plugin only; misordered ones can be fixed. resolveMods also
+   // orders masters first at boot, so "misordered" is a warning.
    function checks(modlib, doc, game){
-     var order = flatOrder(modlib, doc), base = BASES[game] || BASES.goty;
-     var rep = modlib.checkMasters(order, base);
-     var byPlugin = {};
-     rep.missing.forEach(function(x){ (byPlugin[x.plugin.toLowerCase()] = byPlugin[x.plugin.toLowerCase()] || { missing: [], misordered: [] }).missing.push(x.master); });
-     rep.misordered.forEach(function(x){ (byPlugin[x.plugin.toLowerCase()] = byPlugin[x.plugin.toLowerCase()] || { missing: [], misordered: [] }).misordered.push(x.master); });
-     return { report: rep, byPlugin: byPlugin, order: order, base: base };
+     var base = BASES[game] || BASES.goty;
+     return { report: modlib.checkDoc(doc, base), base: base };
    }
-   // "Fix order": modlib's fixOrder is per PLUGIN; the list here orders MODS. Each mod moves to
-   // where its first plugin lands in the fixed order (mods without plugins keep their place).
-   function fixModOrder(modlib, doc, game){
-     var c = checks(modlib, doc, game);
-     var r = modlib.fixOrder(c.order, c.base);
-     if (!r.ok) return r;
-     var rank = {};
-     r.order.forEach(function(f, i){ var p = c.order.filter(function(x){ return x.file === f; })[0]; if (p && rank[p.mod] === undefined) rank[p.mod] = i; });
-     var keyed = doc.mods.map(function(m, i){ return { m: m, k: rank[m.slug] !== undefined ? rank[m.slug] : null, i: i }; });
-     var withRank = keyed.filter(function(x){ return x.k !== null; }).sort(function(a, b){ return a.k - b.k; });
-     var j = 0, mods = keyed.map(function(x){ return x.k === null ? x.m : withRank[j++].m; });
-     return { ok: true, doc: Object.assign({}, doc, { mods: mods }), moved: r.moved };
+   function names(doc){ var n = {}; doc.mods.forEach(function(m){ n[keyOf(m)] = m.name || m.slug; }); return n; }
+   function keyOf(m){ return (m.origin || 'player') + ':' + m.slug; }
+   function list(a){ return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+   // "Fix order": modlib's fixDocOrder (plugins inside a mod first, then whole mods, as little
+   // as possible). -> { ok, doc, message } with the message in plain words either way.
+   function fixOrder(modlib, doc, game){
+     var r = modlib.fixDocOrder(doc, BASES[game] || BASES.goty), n = names(doc);
+     var nm = function(k){ return n[k] || k; };
+     if (r.ok) {
+       var moved = r.movedMods.map(nm).concat(r.movedPlugins.map(function(x){ return x.plugin + ' (in ' + nm(x.mod) + ')'; }));
+       return { ok: true, doc: r.doc, message: moved.length ? 'Order fixed: moved ' + list(moved) + '.' : 'Order fixed: nothing needed to move.' };
+     }
+     if (r.reason === 'missing-master')
+       return { ok: false, reason: r.reason, message: 'A master is missing, so no order can fix it: ' + list(r.missing.map(function(x){ return x.plugin + ' needs ' + x.master; })) + '.' };
+     if (r.reason === 'cycle')
+       return { ok: false, reason: r.reason, message: 'These plugins each need the other to load first, so no order works: ' + list(r.cycle) + '.' };
+     var why = r.edges.map(function(e){ return nm(e.mod) + ' has ' + e.plugin + ', which needs ' + e.master + ' from ' + nm(e.masterMod); });
+     return { ok: false, reason: 'split', mods: r.mods.map(nm),
+       message: list(r.mods.map(nm)) + ' each need a plugin from the other (' + why.join('; ') + '). A mod loads as one block, so no order of '
+         + 'these mods works. Switch off one of those plugins, or ask the mods\' authors for a combined version.' };
    }
-   // Conflicts, from modlib.fileWinners over the enabled mods' file lists.
+   // Conflicts, from modlib.fileWinners over the enabled mods' file lists, named for people.
    function conflicts(modlib, mods){
+     var n = {};
+     mods.forEach(function(m){ n[keyOf(m)] = m.name || m.slug; });
      return modlib.fileWinners(mods.filter(function(m){ return m.enabled; }).map(function(m){
-       return { slug: m.name || m.slug, files: (m.fileList || []).map(function(f){ return f.p; }) };
-     }));
+       return { slug: m.slug, origin: m.origin || 'player', files: (m.fileList || []).map(function(f){ return f.p; }) };
+     })).map(function(c){
+       return { path: c.path, winner: n[c.winner] || c.winner, losers: c.losers.map(function(l){ return n[l] || l; }) };
+     });
    }
-   // A plugin is groundcover by an explicit switch, or by modlib's name rule ("grass" anywhere).
-   function groundcoverState(modlib, p){
-     if (p.groundcover === true) return { on: true, why: 'set' };
-     if (p.groundcover === false) return { on: false, why: 'set' };
-     return { on: modlib.isGroundcover({ file: p.file }), why: modlib.isGroundcover({ file: p.file }) ? 'name' : 'none' };
+   // Is a plugin grass, and why: modlib's tri-state (an explicit switch wins over the name).
+   function groundcover(modlib, p){
+     var why = modlib.groundcoverReason(p);
+     return { on: modlib.isGroundcover(p), why: why,
+              text: why === 'set' ? 'set by you' : why === 'name' ? 'because of its name' : '' };
    }
-   return { BASES: BASES, flatOrder: flatOrder, checks: checks, fixModOrder: fixModOrder, conflicts: conflicts,
-            groundcoverState: groundcoverState };
+   return { BASES: BASES, checks: checks, fixOrder: fixOrder, conflicts: conflicts, groundcover: groundcover, keyOf: keyOf };
  })();
 </script>
 <script>
@@ -278,19 +276,44 @@
        li.appendChild(hd);
        // Plugins: a switch each, the groundcover classification with its override, masters.
        const pl = el('ul', { className: 'plugins' });
+       const byMod = chk.report.byMod[U.keyOf(m)] || {};
        m.plugins.forEach((p, j) => {
          const pli = el('li'), pid = id + '-p' + j;
+         pli.dataset.p = j;
          const pcb = el('input', { type: 'checkbox', id: pid, checked: p.enabled, disabled: vanilla });
          pcb.addEventListener('change', async () => { p.enabled = pcb.checked; await save(); live(p.file + (pcb.checked ? ' on' : ' off')); });
          pli.append(pcb, el('label', { htmlFor: pid }, p.file));
-         if (/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file)) {
-           const g = U.groundcoverState(modlib, p), gid = pid + '-gc';
-           const gcb = el('input', { type: 'checkbox', id: gid, checked: g.on, disabled: vanilla });
-           gcb.addEventListener('change', async () => { p.groundcover = gcb.checked; await save(); live(p.file + (gcb.checked ? ' loads as groundcover' : ' loads as a normal plugin')); });
-           const gl = el('label', { htmlFor: gid, className: 'gc' }, ' groundcover' + (g.why === 'name' ? ' (from its name)' : ''));
-           pli.append(el('span', { className: 'gc' }, ''), gcb, gl);
+         // Order inside the mod: the boot loads this mod's plugins in this order (masters first).
+         if (m.plugins.length > 1) {
+           const pup = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || j === 0 }, 'Up');
+           pup.setAttribute('aria-label', 'Move ' + p.file + ' up');
+           const pdn = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || j === m.plugins.length - 1 }, 'Down');
+           pdn.setAttribute('aria-label', 'Move ' + p.file + ' down');
+           const pmove = async (to, label) => {
+             setActiveDoc(M.movePlugin(doc, i, j, to)); await save();
+             live(p.file + ' moved to position ' + (to + 1) + ' of ' + m.plugins.length + ' in ' + m.name);
+             const b = document.querySelector('#mods li[data-i="' + i + '"] li[data-p="' + to + '"] button[aria-label="' + label + '"]');
+             if (b && !b.disabled) b.focus(); else { const c = document.querySelector('#mods li[data-i="' + i + '"] li[data-p="' + to + '"] input'); if (c) c.focus(); }
+           };
+           pup.addEventListener('click', () => pmove(j - 1, 'Move ' + p.file.replace(/"/g, '') + ' up'));
+           pdn.addEventListener('click', () => pmove(j + 1, 'Move ' + p.file.replace(/"/g, '') + ' down'));
+           pli.append(pup, pdn);
          }
-         const bad = chk.byPlugin[p.file.toLowerCase()];
+         if (/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file)) {
+           // Grass or not, and why; the switch sets it explicitly, "Automatic" hands it back to the name.
+           const g = U.groundcover(modlib, p), gid = pid + '-gc';
+           const gcb = el('input', { type: 'checkbox', id: gid, checked: g.on, disabled: vanilla });
+           gcb.addEventListener('change', async () => { p.groundcover = gcb.checked; await save(); live(p.file + (gcb.checked ? ' loads as groundcover (set by you)' : ' loads as a normal plugin (set by you)')); });
+           const gl = el('label', { htmlFor: gid, className: 'gc' }, ' groundcover' + (g.text ? ' (' + g.text + ')' : ''));
+           pli.append(gcb, gl);
+           if (g.why === 'set') {
+             const auto = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla }, 'Automatic');
+             auto.setAttribute('aria-label', 'Decide groundcover for ' + p.file + ' from its name');
+             auto.addEventListener('click', async () => { delete p.groundcover; await save(); live(p.file + ': groundcover decided by its name again'); });
+             pli.append(auto);
+           }
+         }
+         const bad = byMod[p.file];
          if (bad && m.enabled && p.enabled) {
            if (bad.missing.length) pli.appendChild(el('span', { className: 'warn' }, 'Needs ' + bad.missing.join(', ') + ', which is not loaded: this plugin will be left out.'));
            if (bad.misordered.length) pli.appendChild(el('span', { className: 'warn' }, 'Loads before its master ' + bad.misordered.join(', ') + '.'));
@@ -320,9 +343,9 @@
        const p = el('p', { className: 'warn' }, chk.report.misordered.length + ' plugin(s) are listed before a master they need. ');
        const fix = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Fix order');
        fix.addEventListener('click', async () => {
-         const r = U.fixModOrder(modlib, doc, game());
-         if (!r.ok) { live(r.reason === 'cycle' ? 'These plugins need each other: ' + r.cycle.join(', ') : 'A master is missing, so no order can fix it.'); return; }
-         setActiveDoc(r.doc); await save(); live('Order fixed: ' + (r.moved.join(', ') || 'nothing moved'));
+         const r = U.fixOrder(modlib, doc, game());
+         if (!r.ok) { say('fix-note', r.message, 'err'); live(r.message); return; }
+         setActiveDoc(r.doc); await save(); say('fix-note', r.message, 'ok'); live(r.message);
        });
        p.appendChild(fix); box.appendChild(p);
      }

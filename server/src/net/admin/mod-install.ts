@@ -737,13 +737,16 @@ export function saveModOrder(
     if (seen.has(slug)) return fail(400, `listed twice: ${slug}`);
     seen.add(slug);
 
-    // Backlog 301: the dashboard may also flag a plugin `groundcover: true` (a grass plugin
-    // whose name does not say so); the flag rides the plugin record from then on.
+    // Backlog 301 / OT3-293: the dashboard may also set a plugin's groundcover explicitly:
+    // `true` (grass whose name does not say so), `false` (NOT grass although its name says
+    // "grass"), or `null` (back to deciding by the name: the flag is removed). Absent = keep
+    // what is saved. The flag rides the plugin record from then on (modlib's tri-state).
     const wanted = Array.isArray(row.plugins)
       ? new Map((row.plugins as { file?: unknown; enabled?: unknown; groundcover?: unknown }[])
         .filter((p) => typeof p.file === 'string')
         .map((p) => [(p.file as string).toLowerCase(),
-          { enabled: p.enabled !== false, groundcover: typeof p.groundcover === 'boolean' ? p.groundcover : undefined }]))
+          { enabled: p.enabled !== false,
+            groundcover: typeof p.groundcover === 'boolean' || p.groundcover === null ? p.groundcover as boolean | null : undefined }]))
       : null;
     // STOCK SWAPS: `replaces` names the stock files this mod's copy stands in for. Refused, not
     // trimmed, when the feature is off or the mod does not ship the file -- a tick that could not
@@ -775,8 +778,8 @@ export function saveModOrder(
       plugins: mod.plugins.map((p) => {
         const w = wanted?.get(p.file.toLowerCase());
         const { groundcover: was, ...rest } = p;
-        const groundcover = w?.groundcover ?? was;
-        return { ...rest, enabled: w?.enabled ?? p.enabled, ...(groundcover ? { groundcover: true } : {}) };
+        const groundcover = w?.groundcover === undefined ? was : w.groundcover;
+        return { ...rest, enabled: w?.enabled ?? p.enabled, ...(typeof groundcover === 'boolean' ? { groundcover } : {}) };
       }),
     });
   }

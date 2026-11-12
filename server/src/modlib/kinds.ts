@@ -26,9 +26,8 @@ export const pluginRank = (f: string): number => (/\.(esm|omwgame)$/i.test(f) ? 
 
 /** A grass plugin: emitted as `groundcover=`, never `content=` (backlog 301). TRI-STATE:
  *  `groundcover: true` = grass, `false` = NOT grass whatever the name says (the player's or
- *  operator's override), absent = the filename heuristic below. The server only ever stores
- *  `true` (mod-install.ts drops false), so an explicit false only arrives from the browser's
- *  manager or a hand-edited modlist.json. */
+ *  operator's override), absent = the filename heuristic below. The dashboard (mod-install.ts
+ *  saveModOrder) stores true or false, and the browser's manager its own. */
 export const GROUNDCOVER_RE = /grass|groundcover/i;
 export const isGroundcover = (p: { file: string; groundcover?: boolean }): boolean =>
   p.groundcover === true || (p.groundcover !== false && GROUNDCOVER_RE.test(p.file));

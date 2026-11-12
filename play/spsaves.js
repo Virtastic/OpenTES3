@@ -287,12 +287,49 @@
   async function readSave(source, key){
     return withDb(spPaths(source).db, async function(db){ var v = db && await get(db, key); return v && v.contents ? v.contents : null; }, true);
   }
-  // Import: validated, routed to the game it belongs to, never over an existing file.
-  async function importSave(bytes, fileName){
+  // ---- "single player running": a Web Lock per game -----------------------------------------
+  // A running game tab keeps the whole save tree in memory and writes it back on every save
+  // (IDBFS syncfs), deleting from IndexedDB whatever its memory copy lacks. A save imported
+  // from another tab while it runs would be erased by that tab's next save, and telling the
+  // tab to re-read first cannot close the gap (its sync may already be under way). So the game
+  // tab holds this lock from before it mounts the store until it closes, and an import into
+  // that game refuses while the lock is held, saying why. The import holds the lock itself
+  // while it writes, so a game starting meanwhile mounts only after the write.
+  function runningLock(source){ return 'omw-sp-running-' + source; }
+  function locksApi(){ return root.navigator && root.navigator.locks ? root.navigator.locks : null; }
+  // Game tab: resolves (true) once the lock is held, false where Web Locks do not exist. Held
+  // until the tab goes away.
+  function holdRunning(source, locks){
+    locks = locks || locksApi();
+    if (!locks) return Promise.resolve(false);
+    return new Promise(function(granted){
+      locks.request(runningLock(source), function(){ granted(true); return new Promise(function(){}); })
+        .catch(function(){ granted(false); });
+    });
+  }
+  // The decision, given whether the lock could be taken now (lock: null when a game holds it)
+  // and whether the browser has Web Locks at all (none: nothing can be checked; allowed).
+  function importDecision(supported, lock, source){
+    if (!supported || lock) return { ok: true };
+    return { ok: false, running: true, why: sourceLabel(source) + ' is running in another tab. Close that tab first, then import: '
+      + 'the running game keeps its own copy of your saves and would erase the imported one the next time it saves.' };
+  }
+  // Import: validated, routed to the game it belongs to, never over an existing file, never
+  // while that game runs in another tab (see above). `locks` is for tests (navigator.locks).
+  async function importSave(bytes, fileName, locks){
     var b = new Uint8Array(bytes);
     var info = parseSave(b);
     if (!info.ok) return { ok: false, why: info.why };
-    var source = sourceOfSave(info), p = spPaths(source);
+    var source = sourceOfSave(info);
+    locks = locks || locksApi();
+    if (!locks) { var d0 = importDecision(false, null, source); return d0.ok ? writeImport(b, info, fileName, source) : d0; }
+    return locks.request(runningLock(source), { ifAvailable: true }, function(lock){
+      var d = importDecision(true, lock, source);
+      return d.ok ? writeImport(b, info, fileName, source) : d;
+    });
+  }
+  async function writeImport(b, info, fileName, source){
+    var p = spPaths(source);
     var key = await withDb(p.db, async function(db){
       var k = importTarget(source, info, fileName, await keys(db));
       var ents = [];
@@ -379,5 +416,6 @@
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
     migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
     deleteSave: deleteSave, askPersist: askPersist, usage: usage,
+    runningLock: runningLock, holdRunning: holdRunning, importDecision: importDecision,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

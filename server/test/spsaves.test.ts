@@ -245,3 +245,58 @@ test('launcher.html: the saves panel reads storage directly and uploads nothing'
   assert.doesNotMatch(block, /fetch\(|XMLHttpRequest|sendBeacon/);
   assert.doesNotMatch(readFileSync(SRC, 'utf8'), /fetch\(|XMLHttpRequest|sendBeacon/);
 });
+
+// ---- import while that game runs in another tab: refused, by a Web Lock (OT3-293) ---------
+// The game tab holds 'omw-sp-running-<source>' from before it mounts the store; an import into
+// that game takes the same lock with ifAvailable and refuses when it cannot (the running tab
+// would erase the imported file on its next save). A fake navigator.locks stands in.
+function fakeLocks() {
+  const held = new Set<string>();
+  return {
+    held,
+    request(name: string, a: unknown, b?: unknown): Promise<unknown> {
+      const o = (typeof a === 'function' ? {} : a) as { ifAvailable?: boolean };
+      const cb = (typeof a === 'function' ? a : b) as (l: unknown) => unknown;
+      if (held.has(name)) {
+        if (o.ifAvailable) return Promise.resolve(cb(null));
+        return new Promise(() => {}); // queued (never granted in these tests)
+      }
+      held.add(name);
+      return Promise.resolve(cb({ name })).finally(() => held.delete(name));
+    },
+  };
+}
+function loadRaw(): Record<string, (...a: unknown[]) => unknown> {
+  const g: Record<string, unknown> = { TextEncoder, TextDecoder, Uint8Array, DataView, ArrayBuffer, Set, Map, Date, Promise };
+  g.globalThis = g;
+  vm.runInNewContext(readFileSync(SRC, 'utf8'), g);
+  return g.OmwSpSaves as Record<string, (...a: unknown[]) => unknown>;
+}
+
+test('import decision: allowed without Web Locks or with the lock free, refused (saying why) while the game runs', opts, () => {
+  const S = loadSpSaves() as unknown as { importDecision(s: boolean, l: unknown, src: string): { ok: boolean; why?: string; running?: boolean }; runningLock(s: string): string };
+  assert.equal(S.importDecision(false, null, 'mw').ok, true, 'no Web Locks: nothing to check');
+  assert.equal(S.importDecision(true, { name: 'x' }, 'mw').ok, true);
+  const no = S.importDecision(true, null, 'demo');
+  assert.equal(no.ok, false);
+  assert.equal(no.running, true);
+  assert.match(no.why!, /Free demo is running in another tab/);
+  assert.match(no.why!, /erase the imported one/);
+  assert.notEqual(S.runningLock('demo'), S.runningLock('mw'), 'one lock per game: the demo running never blocks a retail import');
+});
+
+test('import while that game holds the running lock writes nothing; the game tab holds it until it closes', opts, async () => {
+  const S = loadRaw();
+  const locks = fakeLocks();
+  // The game tab: granted, and still held afterwards.
+  assert.equal(await S.holdRunning!('mw', locks), true);
+  assert.ok(locks.held.has('omw-sp-running-mw'));
+  // No indexedDB in this VM: a write attempt would throw, so a clean refusal proves none happened.
+  const r = await S.importSave!(fakeSave({ masters: ['Morrowind.esm'] }), 'a.omwsave', locks) as { ok: boolean; running?: boolean };
+  assert.equal(r.ok, false);
+  assert.equal(r.running, true);
+  // A demo save is a different game: its lock is free, so the import goes ahead (to the write).
+  await assert.rejects(() => S.importSave!(fakeSave({ masters: ['openmw-template.omwgame', 'Land.esp', 'ExampleSuite.omwaddon'] }), 'b.omwsave', locks) as Promise<unknown>,
+    'proceeds to the IndexedDB write (absent here)');
+  assert.equal(await S.holdRunning!('mw', null as unknown as undefined), false, 'no Web Locks in this VM: the game boots anyway');
+});

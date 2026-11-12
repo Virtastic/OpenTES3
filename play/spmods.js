@@ -9,9 +9,12 @@
 // STORE (Origin Private File System, single player only; online never opens it):
 //   omw-sp-mods/<slug>/meta.json    the InstalledMod record + its file list [{p, s}]
 //   omw-sp-mods/<slug>/data/...     the mod's data folder, as the engine will see it
-//   omw-sp-mods/profiles.json       { version: 1, active, profiles: [{ id, name, doc, operator }] }
+//   omw-sp-mods/profiles.json       { version: 2, active, profiles: [{ id, name, doc, operator }] }
 //                                   doc = a modlib ModDoc (version 2): this profile's order and
-//                                   switches; operator = { slug: on/off } for the server's mods
+//                                   switches, every mod tagged origin 'player'; operator =
+//                                   { slug: on/off } for the server's mods
+//                                   (version 1, before mod origins: untagged mods; read and
+//                                   migrated by parseProfiles, see migrateProfiles)
 //   (omw-sp-mods/.tmp-<slug>/ while a copy is in progress; removed on cancel or failure)
 //
 // Plain script, no DOM: window.OmwSpMods for index.html and mods.html; run in a VM by
@@ -81,7 +84,7 @@
   // findDataFolders. More than one candidate (e.g. "00 Core" + "01 Options") -> all returned,
   // most likely first; the manager installs the first and says what else was there.
   function pickRoot(modlib, listing){
-    var cands = modlib.findDataFolders(listing.map(function(e){ return { path: e.path, size: e.size || 0, isDir: !!e.isDir }; }));
+    var cands = modlib.findDataFolders(listing.map(function(e){ return { path: e.path, size: e.size || 0, isDir: !!e.isDir }; }), { deterministic: true });
     listing = listing.filter(function(e){ return !e.isDir; });
     if (!cands.length) return { ok: false, why: 'no game data found inside (no plugin, archive, or Meshes/Textures-style folder)' };
     var c = cands[0], prefix = c.path === '' ? '' : c.path + '/';
@@ -92,6 +95,8 @@
              bytes: files.reduce(function(n, f){ return n + (f.src.size || 0); }, 0) };
   }
   // Top-level plugins and archives of the installed folder (the engine only sees those).
+  // Plugins keep the order they were found in: the player orders them in the manager, and the
+  // boot honours that order (resolveMods honourPluginOrder; masters still load first).
   function describe(modlib, slug, name, archiveName, files){
     var plugins = [], archives = [];
     files.forEach(function(f){
@@ -100,9 +105,8 @@
       if (k === 'archive') archives.push(f.p);
       else if (k) plugins.push({ file: f.p, enabled: true });
     });
-    plugins.sort(function(a, b){ return modlib.pluginRank(a.file) - modlib.pluginRank(b.file) || (a.file.toLowerCase() < b.file.toLowerCase() ? -1 : 1); });
     archives.sort();
-    return { slug: slug, name: name, archive: archiveName || '', source: '', installedAt: new Date().toISOString(), enabled: true,
+    return { slug: slug, origin: 'player', name: name, archive: archiveName || '', source: '', installedAt: new Date().toISOString(), enabled: true,
              plugins: plugins, archives: archives, files: files.length,
              bytes: files.reduce(function(n, f){ return n + f.s; }, 0) };
   }
@@ -120,18 +124,42 @@
   }
 
   // ---- profiles ----------------------------------------------------------------------------
+  var PROFILES_VERSION = 2;
   function emptyProfiles(){
-    return { version: 1, active: 'custom', profiles: [
+    return { version: PROFILES_VERSION, active: 'custom', profiles: [
       { id: VANILLA, name: 'Vanilla', doc: { version: 2, entries: [], mods: [] }, operator: {} },
       { id: 'custom', name: 'My mods', doc: { version: 2, entries: [], mods: [] }, operator: {} },
     ] };
   }
+  // THE STORED-LIST MIGRATION. Version 1 (before mod origins) stored the player's mods
+  // untagged; the boot alone prefixed them 'my-' and the operator's 'op-'. Version 2 tags each
+  // stored mod origin 'player' and keys operator switches by the bare slug. A version-1 file is
+  // migrated on load (and written back by state()); nothing in it is dropped: a mod keeps its
+  // place, switch and per-plugin choices. Slugs carrying a boot-time prefix (a hand-copied or
+  // debug-dumped list) are put right by reconcile, which knows what is installed.
+  function migrateProfiles(raw){
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.profiles)) return null;
+    if (raw.version === PROFILES_VERSION) return raw;
+    if (raw.version !== 1) return null;
+    return Object.assign({}, raw, { version: PROFILES_VERSION, profiles: raw.profiles.map(function(x){
+      if (!x || typeof x !== 'object') return x;
+      var doc = x.doc && typeof x.doc === 'object' ? x.doc : { version: 2 };
+      var op = {};
+      Object.keys(x.operator && typeof x.operator === 'object' ? x.operator : {}).forEach(function(k){
+        op[k.indexOf('op-') === 0 ? k.slice(3) : k] = x.operator[k];
+      });
+      return Object.assign({}, x, { operator: op, doc: Object.assign({}, doc, {
+        mods: (Array.isArray(doc.mods) ? doc.mods : []).map(function(m){ return m && typeof m === 'object' ? Object.assign({}, m, { origin: 'player' }) : m; }) }) });
+    }) });
+  }
   function parseProfiles(modlib, raw){
-    var p = raw && typeof raw === 'object' && raw.version === 1 && Array.isArray(raw.profiles) ? raw : emptyProfiles();
-    var out = { version: 1, active: String(p.active || 'custom'), profiles: [] };
+    var p = migrateProfiles(raw) || emptyProfiles();
+    var out = { version: PROFILES_VERSION, active: String(p.active || 'custom'), profiles: [] };
     p.profiles.forEach(function(x){
       if (!x || typeof x.id !== 'string') return;
-      out.profiles.push({ id: x.id, name: String(x.name || x.id), doc: modlib.parseModDoc(x.doc || { version: 2 }),
+      var doc = modlib.parseModDoc(x.doc || { version: 2 });
+      doc.mods = doc.mods.map(function(m){ return Object.assign({}, m, { origin: 'player' }); });
+      out.profiles.push({ id: x.id, name: String(x.name || x.id), doc: doc,
                           operator: x.operator && typeof x.operator === 'object' ? x.operator : {} });
     });
     if (!out.profiles.some(function(x){ return x.id === VANILLA; })) out.profiles.unshift(emptyProfiles().profiles[0]);
@@ -144,10 +172,17 @@
   // plugin lists follow the install while each plugin keeps its switch and groundcover choice.
   function reconcile(profile, installed, addedTo){
     var have = new Map(installed.map(function(m){ return [m.slug, m]; }));
-    var mods = profile.doc.mods.filter(function(m){ return have.has(m.slug); }).map(function(m){
+    // A slug saved with the old boot-time prefix ('my-x') whose bare form is installed and not
+    // listed on its own is that mod (see migrateProfiles).
+    var named = new Set(profile.doc.mods.map(function(m){ return m.slug; }));
+    var mods = profile.doc.mods.map(function(m){
+      if (have.has(m.slug) || m.slug.indexOf('my-') !== 0) return m;
+      var bare = m.slug.slice(3);
+      return have.has(bare) && !named.has(bare) ? Object.assign({}, m, { slug: bare }) : m;
+    }).filter(function(m){ return have.has(m.slug); }).map(function(m){
       var cur = have.get(m.slug), prev = new Map(m.plugins.map(function(p){ return [p.file.toLowerCase(), p]; }));
-      return Object.assign({}, cur, { name: cur.name, enabled: profile.id === VANILLA ? false : m.enabled,
-        plugins: cur.plugins.map(function(p){
+      return Object.assign({}, cur, { origin: 'player', name: cur.name, enabled: profile.id === VANILLA ? false : m.enabled,
+        plugins: inPlayerOrder(cur.plugins, m.plugins).map(function(p){
           var o = prev.get(p.file.toLowerCase());
           var q = Object.assign({}, p, { enabled: o ? o.enabled : true });
           if (o && o.groundcover !== undefined) q.groundcover = o.groundcover; else delete q.groundcover;
@@ -157,9 +192,16 @@
     var listed = new Set(mods.map(function(m){ return m.slug; }));
     installed.forEach(function(m){
       if (listed.has(m.slug)) return;
-      mods.push(Object.assign({}, m, { enabled: profile.id !== VANILLA && addedTo === profile.id }));
+      mods.push(Object.assign({}, m, { origin: 'player', enabled: profile.id !== VANILLA && addedTo === profile.id }));
     });
     return Object.assign({}, profile, { doc: { version: 2, entries: profile.doc.entries || [], mods: mods } });
+  }
+  // The installed plugin list in the order the profile put them (new ones at the end).
+  function inPlayerOrder(installed, listed){
+    var rank = new Map(listed.map(function(p, i){ return [p.file.toLowerCase(), i]; }));
+    var known = installed.filter(function(p){ return rank.has(p.file.toLowerCase()); })
+      .sort(function(a, b){ return rank.get(a.file.toLowerCase()) - rank.get(b.file.toLowerCase()); });
+    return known.concat(installed.filter(function(p){ return !rank.has(p.file.toLowerCase()); }));
   }
   function newProfileId(ps){ var i = 1; while (ps.profiles.some(function(x){ return x.id === 'p' + i; })) i++; return 'p' + i; }
   function duplicateProfile(ps, id, name){
@@ -187,6 +229,17 @@
     mods.splice(to, 0, m);
     return Object.assign({}, doc, { mods: mods });
   }
+  // Move plugin `from` to `to` inside the mod at index `mi` (the per-plugin Up/Down buttons).
+  function movePlugin(doc, mi, from, to){
+    var m = doc.mods[mi];
+    if (!m || from < 0 || from >= m.plugins.length) return doc;
+    to = Math.max(0, Math.min(m.plugins.length - 1, to));
+    var plugins = m.plugins.slice(), p = plugins.splice(from, 1)[0];
+    plugins.splice(to, 0, p);
+    var mods = doc.mods.slice();
+    mods[mi] = Object.assign({}, m, { plugins: plugins });
+    return Object.assign({}, doc, { mods: mods });
+  }
 
   // ---- the boot: which mods load, and the cfg lines ----------------------------------------
   // operatorMods: the server's mods as mounted (index.html mountServerMods perMod):
@@ -194,28 +247,29 @@
   //      archives: [names], singlePlayerDefault }]
   // playerMods: the active profile's doc.mods (InstalledMod, in order).
   // safe: Play without mods: no player mod, the operator's defaults.
-  function stackDoc(o){
-    var mods = [], paths = {};
-    (o.operatorMods || []).forEach(function(m){
-      var on = o.safe ? m.singlePlayerDefault !== false
-        : (o.operator && typeof o.operator[m.slug] === 'boolean' ? o.operator[m.slug] : m.singlePlayerDefault !== false);
+  // Two docs merged by modlib (mergeDocs): every mod carries its origin, so the same slug from
+  // the server and from the player are two mods, and each loads from defaultModDir
+  // (mods/operator/<slug>, mods/player/<slug>), which `paths` maps to where it is mounted.
+  function stackDoc(modlib, o){
+    var opDoc = { version: 2, entries: [], mods: (o.operatorMods || []).map(function(m){
+      // The server already decided which of its plugins are grass (its own groundcover flags,
+      // true or false, else the name): that answer rides along explicitly.
       var gc = new Set((m.groundcover || []).map(function(g){ return g.toLowerCase(); }));
-      var key = 'op-' + m.slug;
-      paths['mods/' + key] = m.root;
-      mods.push({ slug: key, name: m.name, archive: '', source: '', installedAt: '', enabled: on, archives: m.archives || [],
-        files: 0, bytes: 0,
+      return { slug: m.slug, name: m.name, archive: '', source: '', installedAt: '', enabled: m.singlePlayerDefault !== false,
+        archives: m.archives || [], files: 0, bytes: 0,
         plugins: (m.plugins || []).map(function(f){
-          var p = { file: f, enabled: true, masters: (m.masters && m.masters[f.toLowerCase()]) || [] };
-          if (gc.has(f.toLowerCase())) p.groundcover = true;
-          return p;
-        }) });
+          return { file: f, enabled: true, masters: (m.masters && m.masters[f.toLowerCase()]) || [], groundcover: gc.has(f.toLowerCase()) };
+        }) };
+    }) };
+    var playerDoc = { version: 2, entries: (o.baseContent || []).map(function(f){ return { file: f, enabled: true }; }),
+                      mods: o.safe ? [] : (o.playerMods || []) };
+    var r = modlib.mergeDocs(opDoc, playerDoc, { operatorEnabled: o.safe ? {} : (o.operator || {}) });
+    var roots = new Map((o.operatorMods || []).map(function(m){ return [m.slug, m.root]; }));
+    var paths = {};
+    r.doc.mods.forEach(function(m){
+      paths[modlib.defaultModDir(m)] = m.origin === 'operator' ? roots.get(m.slug) : o.playerRoot + '/' + m.slug;
     });
-    if (!o.safe) (o.playerMods || []).forEach(function(m){
-      var key = 'my-' + m.slug;
-      paths['mods/' + key] = o.playerRoot + '/' + m.slug;
-      mods.push(Object.assign({}, m, { slug: key }));
-    });
-    return { doc: { version: 2, entries: (o.baseContent || []).map(function(f){ return { file: f, enabled: true }; }), mods: mods }, paths: paths };
+    return { doc: r.doc, paths: paths };
   }
   // The lines single player appends for its mods, through modlib (resolveMods + cfgLines).
   // `lines` = the cfg as the data path wrote it. Everything mod-shaped in it (content=,
@@ -223,20 +277,11 @@
   // rebuilt from modlib; every other line is kept where it was.
   //   o.base = { dataDir, content: [...], archives: [...] }, o.pack = asset pack name or null
   function buildCfg(modlib, lines, o){
-    var sd = stackDoc(o);
+    var sd = stackDoc(modlib, o);
     var warn = o.warn || function(){};
-    var stack = modlib.resolveMods(sd.doc, {}, warn);
-    // THE GROUNDCOVER OVERRIDE. modlib's isGroundcover is `groundcover === true || /grass/`, so
-    // a plugin the player marked "not groundcover" whose name happens to contain "grass" still
-    // comes back as groundcover=. Honour the switch here: such a plugin loads as content=,
-    // after the others (its masters are checked by the manager, not by this move).
-    var forced = new Set();
-    sd.doc.mods.forEach(function(m){ if (m.enabled) m.plugins.forEach(function(p){ if (p.enabled && p.groundcover === false) forced.add(p.file.toLowerCase()); }); });
-    if (forced.size) {
-      var moved = stack.groundcover.filter(function(g){ return forced.has(g.toLowerCase()); });
-      stack = Object.assign({}, stack, { groundcover: stack.groundcover.filter(function(g){ return !forced.has(g.toLowerCase()); }),
-                                         content: stack.content.concat(moved) });
-    }
+    // Groundcover is modlib's own tri-state (an explicit false wins over a "grass" name), and
+    // each mod's plugins load in the order the player gave them (masters still first).
+    var stack = modlib.resolveMods(sd.doc, { honourPluginOrder: true }, warn);
     var paths = Object.assign({ __pack: '/mods' }, sd.paths);
     var dirs = (o.pack ? ['__pack'] : []).concat(stack.dataDirs);
     var cfg = modlib.cfgLines({ dataDirs: dirs, content: stack.content, groundcover: stack.groundcover, archives: stack.archives },
@@ -519,7 +564,8 @@
     safeRel: safeRel, zipEntries: zipEntries, zipStream: zipStream, pickRoot: pickRoot, describe: describe,
     uniqueSlug: uniqueSlug, fits: fits, emptyProfiles: emptyProfiles, parseProfiles: parseProfiles,
     activeProfile: activeProfile, reconcile: reconcile, duplicateProfile: duplicateProfile, deleteProfile: deleteProfile,
-    switchProfile: switchProfile, moveMod: moveMod, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
+    switchProfile: switchProfile, moveMod: moveMod, movePlugin: movePlugin, migrateProfiles: migrateProfiles,
+    PROFILES_VERSION: PROFILES_VERSION, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
     listHash: listHash, bootRecord: bootRecord, safeModeDecision: safeModeDecision, recordSaves: recordSaves,
     saveMismatch: saveMismatch, sizeWarning: sizeWarning,
     listInstalled: listInstalled, loadProfiles: loadProfiles, saveProfiles: saveProfiles, state: state,

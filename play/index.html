@@ -2384,6 +2384,12 @@ window.omw = (function(){
          }).then(function(seeded){
            if (seeded && seeded.length) append('[sp] carried over ' + seeded.map(function(k){ return k.slice(k.lastIndexOf('/') + 1); }).join(', '));
          }).catch(function(e){ append('[sp] save store preparation failed (continuing): ' + (e && e.message || e), 'err'); })
+           // The "single player running" lock before the mount: an import from the front page
+           // refuses while it is held (spsaves.js holdRunning), and one already writing
+           // finishes before this tab reads the store.
+           .then(function(){ return window.OmwSpSaves.holdRunning(window.__omwSpSource); })
+           .then(function(held){ if (held === false) append('[sp] no Web Locks here: an import in another tab is not blocked while this game runs'); },
+                 function(){})
            .then(function(){ __mountUserStore(); removeRunDependency('sp-store'); });
        } else __mountUserStore();
        if (window.__omwSpSource) {

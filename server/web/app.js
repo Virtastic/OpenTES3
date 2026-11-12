@@ -1207,6 +1207,23 @@ async function stepClient() {
 }
 
 /** A mod is Tamriel Rebuilt if it brought TR's own files, whatever the operator named it. */
+// OT3-293: a plugin's groundcover (grass) setting, modlib's tri-state: grass, not grass, or
+// decided by the name (/grass|groundcover/, the same rule as modlib's isGroundcover). The
+// label says why the plugin is treated as it is.
+const GROUNDCOVER_NAME = /grass|groundcover/i;
+const gcControl = (p, editable) => {
+  const set = typeof p.groundcover === 'boolean';
+  const byName = GROUNDCOVER_NAME.test(p.file);
+  const now = set ? p.groundcover : byName;
+  const why = set ? 'set here' : byName ? 'because of its name' : 'by its name';
+  return html`<label class="small text-secondary me-3">Groundcover:
+    <select class="form-select form-select-sm d-inline-block w-auto ms-1" data-gc="${p.file}"
+      aria-label="Groundcover for ${p.file}" ${raw(editable ? '' : 'disabled')}>
+      <option value="auto" ${raw(set ? '' : 'selected')}>Automatic (${byName ? 'grass' : 'not grass'}, from the name)</option>
+      <option value="yes" ${raw(p.groundcover === true ? 'selected' : '')}>Grass</option>
+      <option value="no" ${raw(p.groundcover === false ? 'selected' : '')}>Not grass</option>
+    </select> <span>${now ? 'loads as grass' : 'loads as a normal plugin'} (${why})</span></label>`;
+};
 const isTamrielRebuilt = (mod) => (mod.plugins || []).some((pl) => /^TR_/i.test(pl.file))
   || (mod.archives || []).some((a) => /^TR_/i.test(a));
 
@@ -3476,7 +3493,12 @@ function wireMods(m) {
         slug: el.dataset.slug,
         enabled: el.querySelector('[data-modon]').checked,
         plugins: [...el.querySelectorAll('[data-plug]')]
-          .map((p) => ({ file: p.dataset.plug, enabled: p.checked })),
+          .map((p) => {
+            // OT3-293: groundcover is tri-state; 'auto' sends null (decide by the name).
+            const gc = [...el.querySelectorAll('[data-gc]')].find((g) => g.dataset.gc === p.dataset.plug);
+            return { file: p.dataset.plug, enabled: p.checked,
+              ...(gc ? { groundcover: gc.value === 'yes' ? true : gc.value === 'no' ? false : null } : {}) };
+          }),
         // Only cards that offer a swap send one; the rest leave the saved choice alone.
         ...(el.querySelector('[data-replaces]') ? { replaces: [...el.querySelectorAll('[data-replaces]')]
           .filter((r) => r.checked).map((r) => r.dataset.replaces) } : {}),
@@ -3672,7 +3694,7 @@ function modsCard(m, editable) {
               ${raw(mod.plugins.map((p) => html`
                 <label class="me-3"><input type="checkbox" class="form-check-input me-1" data-plug="${p.file}"
                   ${raw(p.enabled ? 'checked' : '')} ${raw(editable ? '' : 'disabled')}>
-                  <span class="vt-mono">${p.file}</span></label>`).join(''))}
+                  <span class="vt-mono">${p.file}</span></label>${raw(/\.(esm|esp|omwaddon|omwgame)$/i.test(p.file) ? gcControl(p, editable) : '')}`).join(''))}
               ${raw(mod.archives.length ? html`<div class="small text-secondary mt-2">Asset archives:
                 <span class="vt-mono">${mod.archives.join(', ')}</span></div>` : '')}` : '')}
           </div>
