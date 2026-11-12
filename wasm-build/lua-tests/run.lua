@@ -2731,7 +2731,7 @@ do
     g:find('if p and data.obj ~= nil and p.obj ~= data.obj then return end', 1, true) ~= nil)
   check('despawnPuppet retries a remove() refused mid-teleport instead of forgetting the body',
     g:find('    retry.remove(p.obj)\n', 1, true) ~= nil
-    and g:find('retry.tick(now) -- a teleport that threw last frame lands now; a refused remove too (480)', 1, true) ~= nil)
+    and g:find('retry.tick(now) end) -- a teleport that threw last frame lands now; a refused remove too (480)', 1, true) ~= nil)
   check('spawnPuppet skips a pose outside the loaded neighbourhood (a lagging avatar two cells back)',
     g:find('if not poseInView(pose) then return end', 1, true) ~= nil
     and g:find("visibleFrom(ownCellKeyCache, math.floor(pose.x / 8192) .. ',' .. math.floor(pose.y / 8192))", 1, true) ~= nil)
@@ -8702,6 +8702,93 @@ do
     check('a cured spell is not re-added by the retry', book.ataxia == nil and adds.ataxia == 1, tostring(adds.ataxia))
   end
   package.loaded['scripts.mp.avatars'] = nil
+end
+
+
+print('OT3-278 a stale object cannot abort the mp onUpdate (Object is not available)')
+do
+  -- A ref the engine noted (a Startup script's Disable in an unloaded cell) that does not
+  -- resolve here: id/contentFile read fine, anything needing the live object throws.
+  local function staleRef(id)
+    return setmetatable({ id = id, contentFile = 'tribunal.esm' }, { __index = function(_, k)
+      if k == 'isValid' then return function() return false end end
+      error('Object is not available: ' .. id) end })
+  end
+  for _, system in ipairs({ true, false }) do
+    fresh()
+    package.loaded['scripts.mp.objects'] = nil
+    package.loaded['scripts.mp.world'] = nil
+    local env = stubs.install({ system = system })
+    local ty = package.loaded['openmw.types']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+    local ref = staleRef('0x300656d')
+    local ok, err = pcall(objects.onScriptNote, { kind = 'enable', ref = ref, cellKey = 'mournhold', on = false, script = 'x' })
+    local sent = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'ObjectEnabled' then sent = sent + 1 end end
+    check('an enable note on an unloaded ref does not throw and is forwarded (' .. (system and 'peer' or 'client') .. ')', ok and sent == 1, tostring(err))
+    pcall(objects.onScriptNote, { kind = 'enable', ref = ref, cellKey = 'mournhold', on = false, script = 'x' })
+    sent = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'ObjectEnabled' then sent = sent + 1 end end
+    check('...and the repeat is muted, not resent every second', sent == 1, tostring(sent))
+  end
+
+  -- The OnDeath watch on a body that has since left the scene ends on its marks.
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = false })
+  env.mp.grantOnDeath = function() end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return 42 end, playerIdOf = function() return nil end,
+    ownCellKeyFn = function() return '0,0' end })
+  local alive = true
+  local body = setmetatable({ id = '0x2006131' }, { __index = function(_, k)
+    if k == 'isValid' then return function() return alive end end
+    if alive and k == 'recordId' then return 'ra gruulia' end
+    error('Object is not available: 0x2006131') end })
+  actors.handlers.MP_ActorOnDeath({ ref = body })
+  alive = false
+  local okAll, err = true, nil
+  for _ = 1, 12 do
+    env.advance(1)
+    local ok, e = pcall(actors.tick, env.now())
+    if not ok then okAll, err = false, e end
+  end
+  check('the OnDeath watch on a body gone from the scene never throws from actors.tick', okAll, tostring(err))
+
+  -- avatars.lua: one note that throws does not drop the rest of the batch.
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.avatars'] = nil
+  local seen = {}
+  local fake = { actors = {}, quests = { reportUnclassifiedScripts = function() end },
+    objects = { onScriptNote = function(n) if n.bad then error('Object is not available: 0x3007abf') end; seen[#seen + 1] = n.i end },
+    world = { toLocal = function(x) return x end, toNet = function(x) return x end } }
+  local saved = {}
+  for m, v in pairs(fake) do saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = v end
+  local ok, av = pcall(require, 'scripts.mp.avatars')
+  for m in pairs(fake) do package.loaded['scripts.mp.' .. m] = saved[m] end
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    av.queueNote({ kind = 'enable', bad = true, i = 1 })
+    av.queueNote({ kind = 'enable', i = 2 })
+    av.queueNote({ kind = 'enable', i = 3 })
+    local tok, terr = pcall(av.scriptNotesTick)
+    check('a throwing note does not abort scriptNotesTick or the notes after it', tok and #seen == 2 and seen[2] == 3, tostring(terr) .. ' seen=' .. #seen)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local body2 = g:match('onUpdate = function%(%)(.-)reconcile%.nextFrame%(%)') or ''
+  local bare = 0
+  for line in body2:gmatch('[^\n]+') do
+    if line:match('^%s+[%w_.]+%(.*%)%s*$') or line:match('^%s+[%w_.]+%(.*%)%s*%-%-') then
+      if not line:find('tickStep', 1, true) and not line:find('net.start', 1, true) then bare = bare + 1 end
+    end
+  end
+  check('global.lua onUpdate runs every sub-tick through tickStep (xpcall + traceback, rate-limited log)',
+    g:find('local ok, err = xpcall(fn, debug.traceback)', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

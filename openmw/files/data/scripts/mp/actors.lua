@@ -1278,7 +1278,7 @@ actors.handlers.MP_ActorOnDeath = function(data)
     -- seconds; the engine says "[mp] OnDeath taken" when the script consumed it.
     if obj then
         local t = core.getRealTime()
-        onDeathWatch[#onDeathWatch + 1] = { obj = obj, at = t, marks = { 0, 1, 3, 8 }, next = 1 }
+        onDeathWatch[#onDeathWatch + 1] = { obj = obj, recordId = tostring(obj.recordId), at = t, marks = { 0, 1, 3, 8 }, next = 1 }
     end
 end
 
@@ -1312,10 +1312,14 @@ local function onDeathWatchTick(now)
             local okH, hp = pcall(function() return types.Actor.stats.dynamic.health(o).current end)
             local okS, script = pcall(function() return o.type.record(o).mwscript end)
             local okC, cell = pcall(function() return cellKeyOf(o.cell) end)
+            -- OT3-278: the body may have left the scene (Object is not available): never let a
+            -- stale watch throw here, or w.next never advances and it throws every frame.
+            local okR, rid = pcall(function() return o.recordId end)
+            local okP, isPuppet = pcall(function() return puppetActors[refKeyOf(o)] ~= nil end)
             print(string.format('[mp] OnDeath watch +%ds %s: valid=%s enabled=%s dead=%s hp=%s script=%s cell=%s puppet=%s mwscript=%s',
-                m, tostring(o.recordId), tostring(okV and isValid), tostring(okE and enabled), tostring(okD and dead),
+                m, tostring(okR and rid or w.recordId or '?'), tostring(okV and isValid), tostring(okE and enabled), tostring(okD and dead),
                 tostring(okH and hp), tostring(okS and script), tostring(okC and cell),
-                tostring(puppetActors[refKeyOf(o)] ~= nil), actors.mwscriptState(o)))
+                tostring(okP and isPuppet), actors.mwscriptState(o)))
             -- The engine's side of the same body (mwmp/luabindings.cpp onDeathState).
             if mp.onDeathState then pcall(mp.onDeathState, o, '+' .. m .. 's') end
             w.next = w.next + 1

@@ -3437,6 +3437,20 @@ end)
     end
 end)()
 
+-- OT3-278: one sub-tick of onUpdate that throws (a stale object: "Object is not available")
+-- must not abort every tick after it in the frame, frame after frame. Each runs guarded; a
+-- failure is logged with WHICH tick and a traceback, at most once per tick per 5 s.
+local tickStepSaid = {}
+local function tickStep(name, fn)
+    local ok, err = xpcall(fn, debug.traceback)
+    if ok then return end
+    local t = core.getRealTime()
+    if (tickStepSaid[name] or -1e9) + 5 <= t then
+        tickStepSaid[name] = t
+        print(string.format('[mp] onUpdate tick %s failed: %s', name, tostring(err)))
+    end
+end
+
 return {
     engineHandlers = {
         onInit = start,
@@ -3474,40 +3488,40 @@ return {
                 dialPending = false
                 if net.state == 'Offline' or net.state == 'Failed' then net.start() end
             end
-            net.tick()
-            flushNotices()
-            restoreTick()
-            restorePositionTick(core.getRealTime())
-            puppetTick()
-            chargenTick()
+            tickStep('net.tick', net.tick)
+            tickStep('flushNotices', flushNotices)
+            tickStep('restoreTick', restoreTick)
+            tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
+            tickStep('puppetTick', puppetTick)
+            tickStep('chargenTick', chargenTick)
             if net.state == 'Joined' then
                 local now = core.getRealTime()
-                droppedInboundTick(now)
-                av.scriptNotesTick() -- backlog 213/214/216: what player-gated scripts did here
-                objects.tick(now)
-                actors.tick(now)
-                quests.tick(now)
-                av.localSummonsTick() -- summons spawn on the peer while it holds our cell
-                worldmp.tick(now)
-                mirrorDoor(now)
-                retry.tick(now) -- a teleport that threw last frame lands now; a refused remove too (480)
-                av.avatarStreamTick(now) -- Phase 3: peer streams authoritative avatar poses
+                tickStep('droppedInboundTick', function() droppedInboundTick(now) end)
+                tickStep('av.scriptNotesTick', av.scriptNotesTick) -- backlog 213/214/216: what player-gated scripts did here
+                tickStep('objects.tick', function() objects.tick(now) end)
+                tickStep('actors.tick', function() actors.tick(now) end)
+                tickStep('quests.tick', function() quests.tick(now) end)
+                tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell
+                tickStep('worldmp.tick', function() worldmp.tick(now) end)
+                tickStep('mirrorDoor', function() mirrorDoor(now) end)
+                tickStep('retry.tick', function() retry.tick(now) end) -- a teleport that threw last frame lands now; a refused remove too (480)
+                tickStep('av.avatarStreamTick', function() av.avatarStreamTick(now) end) -- Phase 3: peer streams authoritative avatar poses
                 -- Re-pushed on a cadence, not only on change: the veto FAILS OPEN (an empty
                 -- avatar set vetoes nothing), so a single dropped event would silently permit
                 -- player-vs-player damage on a pvp-off world until the next spawn.
                 if av.pushAvatarPolicyQueued or now - av.pushAvatarPolicyAt >= av.AVATAR_POLICY_EVERY then
                     av.pushAvatarPolicyQueued = false
                     av.pushAvatarPolicyAt = now
-                    av.pushAvatarPolicy()
+                    tickStep('av.pushAvatarPolicy', av.pushAvatarPolicy)
                 end
-                av.avatarStatsTick(now) -- Phase 4A: peer reports avatar bars to the server
-                av.avatarItemStatesTick(now) -- Phase 4D: peer reports avatar wear/charge/soul
-                av.avatarArrestTick() -- a guard reached a wanted avatar: tell its owner
-                av.downedTick(now) -- OT3-294: downed corpses, revive protection, the safety net
-                av.avatarEffectsTick(now) -- disease, paralysis: what the world did to the avatar
-                av.avatarDocTick() -- one doc apply per avatar per frame (backlog 507)
+                tickStep('av.avatarStatsTick', function() av.avatarStatsTick(now) end) -- Phase 4A: peer reports avatar bars to the server
+                tickStep('av.avatarItemStatesTick', function() av.avatarItemStatesTick(now) end) -- Phase 4D: peer reports avatar wear/charge/soul
+                tickStep('av.avatarArrestTick', av.avatarArrestTick) -- a guard reached a wanted avatar: tell its owner
+                tickStep('av.downedTick', function() av.downedTick(now) end) -- OT3-294: downed corpses, revive protection, the safety net
+                tickStep('av.avatarEffectsTick', function() av.avatarEffectsTick(now) end) -- disease, paralysis: what the world did to the avatar
+                tickStep('av.avatarDocTick', av.avatarDocTick) -- one doc apply per avatar per frame (backlog 507)
             end
-            selfStatesTick() -- a restore's item states, once its grant has landed
+            tickStep('selfStatesTick', selfStatesTick) -- a restore's item states, once its grant has landed
             -- LAST: every event handler and onUpdate of this frame has run; the adds they
             -- queued land in applyDelayedActions right after (luamanagerimp.cpp).
             reconcile.nextFrame()

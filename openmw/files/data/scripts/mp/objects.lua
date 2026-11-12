@@ -1566,8 +1566,11 @@ function objects.onScriptNote(n)
         -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
         -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
         local muted = enableWatch[obj.id] == on
+        -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
+        -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
+        local okR, rid = pcall(function() return obj.recordId end)
         print(string.format('[mp] script enable note: %s id=%s on=%s script=%s cell=%s -> %s',
-            tostring(obj.recordId), tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
+            okR and tostring(rid) or '(not loaded)', tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
             muted and 'muted (network apply echo)' or 'ObjectEnabled'))
         if muted then return end
         enableWatch[obj.id] = on
