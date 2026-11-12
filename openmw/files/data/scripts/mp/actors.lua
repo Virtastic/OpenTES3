@@ -1175,6 +1175,24 @@ function actors.noteAiDone(n)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
+-- crime-law F4: playerId -> { refKey -> witness } fighting that thief over a client claim.
+actors.crimeWitnesses = {}
+-- That player's crimes are paid: each witness stops fighting THAT body (a fight with anyone
+-- else goes on: companion.lua MP_ScriptOrderSelf stopcombat). Returns how many were told.
+function actors.calmCrimeWitnesses(playerId, body)
+    local list = actors.crimeWitnesses[playerId]
+    actors.crimeWitnesses[playerId] = nil
+    if not (list and body) then return 0 end
+    local n = 0
+    for _, w in pairs(list) do
+        local ok = pcall(function()
+            if w:isValid() then w:sendEvent('MP_ScriptOrderSelf', { kind = 'stopcombat', target = body }) end
+        end)
+        if ok then n = n + 1 end
+    end
+    return n
+end
+
 -- A WITNESS PICKED A FIGHT OVER A CRIME (backlog 146). Theft and trespass are judged on the
 -- thief's client, where the victim is an AI-off puppet: commitCrime started combat on a body
 -- that never executes it, so a Fight-70 NPC that would attack a thief just barked. Claimed to
@@ -1417,6 +1435,14 @@ actors.handlers.MP_ActorAI = function(data)
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
             local pursue = data.pursue == true
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
+            -- crime-law F4: a witness's fight over a client-judged theft carries no crime id
+            -- here, so the engine's calm-down on a paid fine never ran. Remembered per thief;
+            -- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses).
+            if data.crime == true and not pursue and mp.isSystem() then
+                local list = actors.crimeWitnesses[data.combat] or {}
+                actors.crimeWitnesses[data.combat] = list
+                list[refKeyOf(obj)] = obj
+            end
             -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
             -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every
             -- viewer plays the same relayed line instead. Known = a relayed combat voice reached

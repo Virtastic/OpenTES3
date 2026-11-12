@@ -1313,6 +1313,7 @@ local function start()
             if p and p.obj and p.obj:isValid() then return p.obj end
             return nil
         end,
+        crimeCalmFn = function(id, body) actors.calmCrimeWitnesses(id, body) end, -- crime-law F4
         allAvatarsFn = function()
             local out = {}
             for _, p in pairs(puppets) do

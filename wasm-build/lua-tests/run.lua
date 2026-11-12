@@ -4930,6 +4930,31 @@ do
     check('...and pays nothing when the body is not here', #paid == 2)
     package.loaded['scripts.mp.quests'] = nil
   end
+  do -- crime-law F4: a theft witness's claimed fight ends with the thief's fine, nobody else's
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local env = stubs.install({})
+    env.mp.isSystem = function() return true end
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    local actors = require('scripts.mp.actors')
+    local thief, other = { id = 'thief' }, { id = 'other' }
+    actors.init({ ownIdFn = function() return nil end, netIdOf = function() return 42 end,
+      playerObjOf = function(id) return id == 7 and thief or id == 8 and other or nil end })
+    local sent = {}
+    local shop = { id = 'shop', isValid = function() return true end, cell = { isExterior = true, gridX = -2, gridY = -7 },
+      sendEvent = function(_, name, data) sent[#sent + 1] = { name, data } end }
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true })
+    local started = false
+    for _, e in ipairs(sent) do if e[1] == 'StartAIPackage' and e[2].target == thief then started = true end end
+    check('the claimed crime fight starts on the holder', started)
+    sent = {}
+    check('another player\'s fine calms nobody here', actors.calmCrimeWitnesses(8, other) == 0 and #sent == 0)
+    check('the thief\'s fine stops that witness fighting the thief', actors.calmCrimeWitnesses(7, thief) == 1
+      and sent[1] and sent[1][1] == 'MP_ScriptOrderSelf' and sent[1][2].kind == 'stopcombat' and sent[1][2].target == thief)
+    check('...once', actors.calmCrimeWitnesses(7, thief) == 0)
+    package.loaded['scripts.mp.quests'] = nil
+    package.loaded['scripts.mp.actors'] = nil
+  end
   do -- crime-law F1/F2/F7: the engine keeps crime hostility per CHARACTER (source checks; C++)
     local cb = src(ENG .. 'mwmechanics/combat.cpp')
     check('getFightTerm adds the per-character grudge toward that avatar only',
