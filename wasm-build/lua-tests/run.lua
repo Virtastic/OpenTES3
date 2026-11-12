@@ -1882,8 +1882,9 @@ do
   -- #227: the provoking shout on the puppet, through the new binding.
   -- OT3-278: ...replaced: viewers no longer roll it; the holder relays its engine's own pick.
   local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
-  check('combat voices: no per-viewer roll; the peer relays the line its AI picked as ActorSay',
-    ac:find("mp.say(obj, 'attack')", 1, true) == nil and ac:find('function actors.noteVoice(d)', 1, true) ~= nil
+  check('combat voices: the viewer roll stays, gated; the peer relays the line its AI picked as ActorSay (voice = true)',
+    ac:find("actors.mayRollVoice(obj, core.getRealTime()) then", 1, true) ~= nil and ac:find("mp.say(obj, 'attack')", 1, true) ~= nil
+    and ac:find("voice = true }, obj)", 1, true) ~= nil and ac:find('function actors.noteVoice(d)', 1, true) ~= nil
     and ac:find("if body then mp.sendEvent('ActorSay', body) end", 1, true) ~= nil
     and plsrc:find("if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end", 1, true) ~= nil
     and plsrc:find("core.sendGlobalEvent('mpVoiceNote'", 1, true) ~= nil)
@@ -5812,6 +5813,21 @@ do
   check('puppet.lua samples player puppets and sends the summary; global merges it into puppetDrift',
     pu:find("core.sendGlobalEvent('mpPuppetDrift'", 1, true) ~= nil and gl:find("pcall(mp.set, 'puppetDrift', D.merge(list))", 1, true) ~= nil
     and cm:find('scripts/mp/drift.lua', 1, true) ~= nil)
+end
+print('actors.lua -- combat voice gate (OT3-278)')
+do
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({})
+  local ok, A = pcall(require, 'scripts.mp.actors')
+  if ok and A.mayRollVoice then
+    local a, b = { id = 'a' }, { id = 'b' }
+    check('no relayed voice yet: every viewer rolls (today\'s behaviour)', A.mayRollVoice(a, 0) and A.mayRollVoice(b, 0))
+    A.noteRelayedVoice(a, 100)
+    check('a relayed combat voice switches this client to the relay: no own roll, no double', not A.mayRollVoice(a, 101) and not A.mayRollVoice(b, 101) and not A.mayRollVoice(a, 200))
+  else
+    check('actors.lua loads under the stubs', false, tostring(A))
+  end
+  package.loaded['scripts.mp.actors'] = nil
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')

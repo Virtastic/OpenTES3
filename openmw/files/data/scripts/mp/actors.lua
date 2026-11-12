@@ -1197,13 +1197,28 @@ function actors.noteVoice(d)
     if voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
     voiceAt[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
-        text = type(d.text) == 'string' and d.text or nil }, obj)
+        text = type(d.text) == 'string' and d.text or nil, voice = true }, obj)
     if body then mp.sendEvent('ActorSay', body) end
+end
+
+-- Viewer side of the gate above: relayed combat voices seen (session) and per NPC (last time).
+local VOICE_HOLD_S = 10
+local relayedVoices = false
+local relayedAt = {}
+function actors.mayRollVoice(obj, now)
+    if relayedVoices then return false end
+    local at = relayedAt[refKeyOf(obj)]
+    return not (at and now - at < VOICE_HOLD_S)
+end
+function actors.noteRelayedVoice(obj, now)
+    relayedVoices = true
+    relayedAt[refKeyOf(obj)] = now
 end
 
 actors.handlers.MP_ActorSay = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] or type(data.file) ~= 'string' then return end
+    if data.voice == true then actors.noteRelayedVoice(obj, core.getRealTime()) end
     pcall(core.sound.say, data.file, obj, (type(data.text) == 'string' and data.text ~= '') and data.text or nil)
 end
 
@@ -1393,9 +1408,16 @@ actors.handlers.MP_ActorAI = function(data)
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
             local pursue = data.pursue == true
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
-            -- The provoking shout (#227) is no longer rolled here (OT3-278): each viewer rolled
-            -- its own, so viewers heard different things. The holder relays the line its own AI
-            -- picked (actors.noteVoice -> ActorSay), and every viewer plays that one.
+            -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
+            -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every
+            -- viewer plays the same relayed line instead. Known = a relayed combat voice reached
+            -- this client this session; and never within VOICE_HOLD_S of a relayed line for this
+            -- NPC (no double voice). A peer that relays nothing leaves today's roll in place.
+            if not pursue and puppetActors[refKeyOf(obj)] and actors.mayRollVoice(obj, core.getRealTime()) then
+                pcall(function()
+                    if math.random(0, 99) < (tonumber(core.getGMST('iVoiceAttackOdds')) or 0) then mp.say(obj, 'attack') end
+                end)
+            end
         else
             pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
         end

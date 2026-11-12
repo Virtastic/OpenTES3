@@ -2096,6 +2096,9 @@ export class WorldState {
       const clip = (v: LValue | undefined, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
       out['file'] = clip(body.get('file'), 128);
       out['text'] = clip(body.get('text'), 256);
+      // OT3-278: a combat voice the peer's own AI picked (not a scripted Say); viewers seeing
+      // one stop rolling their own (actors.lua mayRollVoice). Only ever true or absent.
+      if (body.get('voice') === true) out['voice'] = true; else delete out['voice'];
     }
     this.relayActor(cellKey, player.id, name, out, ref.key);
   }

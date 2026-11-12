@@ -636,6 +636,13 @@ test('#146 crime combat claims are rate-bounded; ActorSay is the peer\'s alone',
   const says = w.inbox.events.filter((e) => e.name === 'ActorSay').map((e) => e.value as { text: string });
   assert.equal(says.length, 1, "a human's ActorSay was relayed");
   assert.equal(says[0]!.text.length, 256, 'the subtitle was not bounded');
+  // OT3-278: the relayed combat voice's marker reaches viewers, as a boolean only.
+  w.inbox.events.length = 0;
+  peer.sendEvent('ActorSay', { ref: NPC_REF, cellKey: '0,0', epoch, file: 'vo/a.mp3', text: 'z', voice: true });
+  peer.sendEvent('ActorSay', { ref: NPC_REF, cellKey: '0,0', epoch, file: 'vo/b.mp3', text: 'z', voice: 'yes' });
+  await fence(c, w);
+  const v = w.inbox.events.filter((e) => e.name === 'ActorSay').map((e) => (e.value as { voice?: unknown }).voice);
+  assert.deepEqual(v, [true, undefined], 'the voice marker was not relayed as a boolean');
 });
 
 // A human may make an NPC follow them only out of a conversation with it (#363): a recruit is a
