@@ -1,0 +1,210 @@
+# The quest bot: playing quests through real dialogue (OT3-404)
+
+Until this ticket every quest scenario set journal stages with the `quest:` hook. No scenario
+clicked a dialogue topic, a choice or a trade window, so result scripts, topic unlocks, service
+refusals and the trade window's own bookkeeping never ran in the harness. The quest bot lets a
+scenario do what a player does at an NPC, and read what happened from the game.
+
+**Status: written, not yet run.** The Lua is covered by the local runner
+(`LUA=$(command -v lua5.1) bash wasm-build/lua-tests/run.sh`, section "questbot.lua"). The C++
+binding has not been compiled, and no scenario here has run in a browser. See
+[What the first real run must confirm](#what-the-first-real-run-must-confirm).
+
+## How it works
+
+| layer | file | what it does |
+|---|---|---|
+| engine binding (test builds only) | `openmw/apps/openmw/mwmp/luabindings.cpp` (`mp.testDialogue`, `mp.testDialogueState`) | runs ONE step on the main thread and publishes what the windows offer afterwards |
+| window forwarders (test builds only) | `mwgui/dialogue.hpp`, `tradewindow.hpp`, `inventorywindow.hpp`, `windowmanagerimp.hpp` | expose the windows' own click handlers to the binding |
+| client script (test-hook region) | `openmw/files/data/scripts/mp/questbot.lua`, hooked from `player.lua` | `bot:` page commands, the step machine, the reports |
+| scenario helper | `wasm-build/mp-scenarios/_dialogue.mjs` | `talkTo`, `pickTopic`, `choose`, ... with waits and failure messages |
+
+The engine's Lua API has no dialogue-window calls: it only tells scripts which INFO answered
+(the `DialogueResponse` event). So a step calls the handler the window's widget calls on a
+click: the topic list's `onSelectListItem`, a choice link's `onChoiceActivated`, the Goodbye
+button's `onByeClicked`, the trade window's item click and Offer button, a travel or training
+row's `eventMouseButtonClick`. Everything from that handler down is the game's own code: filter
+evaluation, the result script, the service refusal check, the count dialog, the haggle, the
+window closing. Only the mouse hit-test is skipped (see the limits below).
+
+The conversation itself starts with the hand's Activate (`obj:activateBy(player)`, the existing
+`dlg:` path), so the server's conversation grant and every activation handler run as in play.
+
+All of it compiles only with `OMW_TEST_HOOKS` (C++) and sits in `-- @testhook` regions (Lua):
+a release bake has no `bot:` command, an empty `questbot.lua` and no binding.
+
+## Page commands
+
+Sent with `c.cmd('bot:...')`. One at a time per client. Each ends with one report in
+`window.omw.state.bot`; `window.omw.state.botDialogue` mirrors what the windows offer.
+
+| command | does | fails with |
+|---|---|---|
+| `bot:talk:<npc record id>` | Activate the nearest living NPC of that record (within 220 u) | `no-npc`, `too-far:<u>`, `window-open:<mode>`, `timeout:...` |
+| `bot:topics` | re-read the offered topics | `no-dialogue` |
+| `bot:topic:<topic id>` | ask about an OFFERED topic | `not-offered`, `in-choice`, `goodbye-only`, `no-response` |
+| `bot:choice:<n>` | answer the choice menu; `n` is the choice's value in the result script | `no-such-choice` |
+| `bot:bye` | the Goodbye button (or the goodbye line) | `in-choice` |
+| `bot:service:<Mode>` | click a service row: `Barter`, `Travel`, `Training`, `SpellBuying`, `SpellCreation`, `Enchanting`, `MerchantRepair` | `not-offered`, `refused` (with the refusal's INFO) |
+| `bot:barter:buy:<item id>[:<n>]` | click n of the merchant's item into the offer | `no-barter`, `no-item`, `not-enough:<have>`, `not-accepted` |
+| `bot:barter:sell:<item id>[:<n>]` | click n of our item into the offer | same |
+| `bot:barter:offer` (`accept`) | the Offer button at the shown price | `refused` (nothing offered, cannot afford) |
+| `bot:train:<skill id>` | the Training window's row for the skill | `no-training`, `not-offered`, `not-trained` |
+| `bot:travel:<n \| cell name>` | the Travel window's nth row, or the row of that name | `no-destination`, `cannot-afford` |
+| `bot:disp:<npc record id>` | disposition toward us (and the purse, in any window) | `no-npc` |
+| `bot:close` | drop every window (cleanup) | |
+
+Also possible on any command: `busy:<running command>`, `bad-command`, `no-binding` (the
+engine was built without `mp.testDialogue`).
+
+The report:
+
+```
+{ seq, cmd, ok, result,
+  info,                      // id of the last INFO that answered during this command
+  responses: [{ type, topic, info, actor }],   // every DialogueResponse heard, in order
+  topics, choices, inChoice, goodbye, mode,    // the windows after the step
+  gold, goldDelta,           // our gold now, and how it moved during the command
+  purse, disposition,        // the NPC's barter gold and disposition on THIS client
+  ...command extras }        // price/balance (barter), offered, from/to (train), cell (travel)
+```
+
+`seq` rises by one per finished command. `_dialogue.mjs` waits for a report with a higher
+`seq` and the same `cmd`.
+
+## Scripting a quest line
+
+```js
+import { RETAIL, BOOT, STEP } from './_phase.mjs';
+import { talkTo, pickTopic, choose, goodbye, stageExpr, countOf, changeCellAndBack } from './_dialogue.mjs';
+
+const a = await ctx.launchClient('q-a', '', BOOT);            // retail data
+const hello = await talkTo(ctx, a, '<npc id>');                // approach + Activate
+assert.ok(hello.topics.includes('<topic id>'));                // the topic is OFFERED
+const r = await pickTopic(a, '<topic id>', { expectInfo: '<info id>' });
+await a.waitFor(stageExpr('<quest id>', 10), STEP, 'journal 10');
+await choose(a, 2, { expectInfo: '<info id>' });               // when r.inChoice
+await goodbye(a);
+await changeCellAndBack(ctx, a);                               // a script waits for CellChanged
+```
+
+1. **Find the ids**, never the text. `server/tools/scan-quests.mjs` `load([...esm])` gives
+   `dials` (topic id -> INFOs with `id`, `actor`, `conds`, `result`); the quest-solvability
+   tool's `quests.json` names, per quest stage, the setter (`info:<topic>:<info id>` or
+   `script:<id>`). s440 lists its five INFO ids that way. Do not paste dialogue or journal text
+   into the repo.
+2. **Assert the INFO id** (`expectInfo`). The stage alone does not tell which response
+   answered; the INFO id does, and a wrong one names the filter that failed.
+3. **Assert the offer before the pick.** `not-offered` usually means the topic was never
+   taught to this character (a greeting or an earlier response adds it).
+4. **Read results where the game put them**: `stageExpr`/`stageOf` (the engine journal),
+   `countOf`, `goldOf`, the report's `disposition` and `purse`, server facts through
+   `_phase.mjs`.
+5. **Two players**: give each a different `side` in `talkTo(ctx, c, npc, { side })` so they do
+   not stand in each other; a conversation is not a lock (OT3-155), so both can talk at once.
+6. **Scripts that react on the frame after a cell change**: `changeCellAndBack(ctx, c)` (out
+   through the nearest load door and back).
+
+Examples: `s440` (one player, a whole quest), `s441` (two players at different stages at the
+same NPC), `s442` (two players at one merchant, with the race for a single item).
+
+## What the bot cannot do yet
+
+- **Persuasion** (admire, intimidate, taunt, bribe): the persuasion dialog is not driven. A
+  quest gated on a disposition the character does not have needs it.
+- **Haggling**: `barter:offer` settles at the price shown (always accepted). The +/- buttons,
+  Max Sale and typed offers are not driven.
+- **Inside the other service windows**: `service:` opens spell buying, spellmaking, enchanting
+  and repair, but nothing clicks inside them. Companion share is not opened at all.
+- **Script message boxes with buttons** (`MessageBox "..." "Yes" "No"`): not driven; several
+  quest scripts ask this way. Plain message boxes that pause the world (the tutorial boxes near
+  the census office) are not closed by the bot either (`_realfight.mjs` shows the Space key way).
+- **The mouse itself**: the hit-test is skipped. A topic row scrolled out of view, a row under
+  another window or a widget MyGUI would not deliver a click to is still "clicked". The
+  hyperlinks inside response text are not clicked (the topic list reaches the same handler).
+- **Choices by text**: a choice is picked by value. Two choices with one value cannot be told
+  apart (the game cannot either).
+- **Getting there and getting the items**: `moveNear` snaps beside the NPC (it does not path).
+  Quest items are still handed over with `give:` or taken with the existing `loot:` / `takeref:`
+  hooks; a container's real loot window is not driven.
+- **Forced greetings**: a window a script opened works with `topic`/`choice`/`bye`, but the bot
+  does not know the NPC (no `purse`/`disposition`, and `service:` answers `no-npc`).
+- **Fights, kills, waiting, resting**: other hooks (`_realfight.mjs`, `sleep:`).
+- **Travel names**: a destination is matched by the cell name the window shows (or by row).
+- **Release builds**: none of it exists there, by design.
+
+## What the first real run must confirm
+
+Needs an engine bake with `TEST_HOOKS=1` (C++ and Lua changed) and retail data. Run
+`SCENARIOS="s440 s441 s442"`.
+
+1. **The C++ compiles** (it never has). Touched: `mwmp/luabindings.cpp` and four `mwgui`
+   headers, all under `#ifdef OMW_TEST_HOOKS`. A release configure (`TEST_HOOKS=0`) must be
+   unaffected.
+2. **A step answers before the next Lua frame.** `questbot.lua` assumes an action queued with
+   `LuaManager::addAction` has run by the next `onFrame`; if not, steps still finish but one
+   frame later. `timeout:the engine to run <op>` in a report means the action never ran.
+3. **`DialogueResponse` reaches the player script for topics and choices** (it is known to for
+   voices). `no-response` on a pick that visibly answered means it does not.
+4. **The topic id of the ring quest is `ring`** and Fargoth's greeting teaches it to a
+   `?start=` character (s440 step 2 prints the offered list if not).
+5. **A message box near Fargoth** (the tutorial boxes within 300 u of the census office) may
+   hold the world while the bot talks; if `talk` times out with no lock answer, close it first.
+6. **The count dialog path**: buying one of a stack of five must open the count dialog and
+   take the bot's number (`no-count-dialog` says it did not open).
+7. **`give:gold_100` becomes 100 gold** in the pack (s442 fails early and says so if not).
+8. **The nearest door at the Seyda Neen start is Arrille's Tradehouse** (s442 asserts the cell).
+9. **s441 step 3 and s442 steps 2 and 4 are product assertions**, not bot checks: a failure
+   there with clean bot reports is a finding about per-character variables, purses or refunds.
+
+## Plan: a data-driven "play every quest's dialogue path" generator
+
+Goal: one runner scenario that takes a generated plan per quest and plays its dialogue path
+with the helper, alone and with a second player one stage behind, and prints a matrix of
+quests against verdicts. Nothing below is built.
+
+**Inputs** (read at generation time from the operator's own data; nothing copied into the repo):
+
+- The quest-solvability tool's output (`quests.json`, written by `solv.mjs` in the audit
+  scratchpad, outside the repo). Shape: `{ rules, quests: [{ id, exp, line, stages, itemDeps,
+  stageList: [{ i, fin?, setters: [{ src, rules, off, on, ids }] }], off, on, blockersOff,
+  blockersOn }] }`. `src` is `info:<topic id>:<info id>` for a dialogue result or
+  `script:<script id>` for a script; `rules` classes the setter (R01 = set by a dialogue result
+  only), `off`/`on` are its verdicts with script classes off and on.
+- `server/tools/scan-quests.mjs` `load()`: for each INFO its speaker (`actor`, or the race,
+  class, faction and cell filters), its conditions (`conds`: journal, item, dead, choice,
+  globals, locals, PC stats) and its result script; plus where each NPC is placed.
+
+**Generation** (a Node tool beside `scan-quests.mjs`, output to a temp dir like `realTables()`):
+
+1. Pick the quests whose every stage has an `info:` setter. Start with those whose setters
+   are all R01 and `ok` in both columns: they need nothing but talking.
+2. For each stage, in journal order, resolve one setter into a step:
+   `{ cell, npc, topic, choices: [n...], expectInfo, expectStage, seams: [...] }`.
+   - speaker: the INFO's `actor`; without one, any placed NPC that satisfies its filters;
+   - `choices`: when the INFO has a Choice condition, walk back to the INFO of the same topic
+     whose result opens that choice, and emit pick + choose; chains repeat;
+   - `seams`: every condition the bot cannot satisfy by talking becomes an explicit, logged
+     seam (an item -> `give:`, a kill -> `killnpc:`, a global or a rank -> its hook). A plan
+     says how much of a quest was really played.
+3. Compute topic unlocks: a topic is offered only once known. The tool may scan response text
+   and `AddTopic` results while generating to order the teaching responses first; it writes ids
+   only into the plan.
+4. Mark between steps where the next setter is a `script:` source: the runner then calls
+   `changeCellAndBack` (or waits) and expects the stage without a dialogue step.
+
+**Running** (one generic scenario, plans chosen with an environment variable):
+
+- per step: go to the cell, `talkTo`, `pickTopic` with `expectInfo`, `choose`, wait for
+  `expectStage`, `goodbye`;
+- per quest: `played` (no seam), `played with seams`, or `blocked at stage N: <bot result>`
+  with the report (the winning INFO id tells which filter decided);
+- second pass with two clients: B replays the same plan one stage behind A at the same NPCs;
+  assert A's steps never move B's journal, offered topics, items or disposition (s441's shape);
+- batch quests by region so one browser boot plays many; keep it out of the default sweep (a
+  soak run with its own budget), and write the matrix as JSON for the audit to diff between
+  builds.
+
+**Order of work**: (1) run s440-s442 and fix what the first run shows; (2) the generator for
+R01-only quests and the solo runner; (3) seams for items and kills; (4) the two-player pass;
+(5) persuasion and script message boxes in the bot, which unlocks the quests they gate.
