@@ -23,9 +23,10 @@ import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
-import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
+import { VariantRegistry, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import type { ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
+import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
@@ -286,7 +287,8 @@ function takenBy(doc: CellDoc, charId: string | undefined): string[] {
 }
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
-  charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts): Record<string, JsLike> {
+  charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
+  arrivals?: readonly ArrivalRow[]): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   const body: Record<string, JsLike> = {
@@ -318,7 +320,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     body['memberVars'] = mv;
   }
   // OT3-266: the viewer's own facts over the shared base (phase/facts.ts). None: untouched.
-  applyViewerFacts(cellKey, body, facts);
+  applyViewerFacts(cellKey, body, facts, arrivals); // OT3-271: + refs moved in from other cells
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -605,6 +607,15 @@ export class WorldState {
   partyWorld?: (player: Player, cellKey: string) => string | undefined;
   /** OT3-266: one character's facts for one cell (PlayerDoc.facts). Unset/undefined = none. */
   viewerFacts?: (charId: string, cellKey: string) => CellFacts | undefined;
+  /** OT3-271: the character's refs of other cells moved INTO this one (phase/relocate.ts
+   *  MovedIndex). Unset/undefined = none. */
+  viewerArrivals?: (charId: string, cellKey: string) => readonly ArrivalRow[] | undefined;
+  /** OT3-271: the arrival row behind an active peer key's `arrived` ref in a cell (the pose its
+   *  at-rest variant stands at). */
+  arrivalFor?: (cellKey: string, phase: string, refKey: string) => ArrivalRow | undefined;
+  /** OT3-271: a variant walked into another cell (escort.ts). True = it keeps going there. */
+  onVariantCellChange?: (from: Player, cellKey: string, refKey: string, phase: string, toCellKey: string,
+    pose: { x: number; y: number; z: number; rotZ: number }) => boolean;
   /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
    *  Unset (tests, no phase table) = every object event takes the shared path, as before. */
   phaseCapture?: PhaseCapture;
@@ -619,6 +630,10 @@ export class WorldState {
     applyWorld?: () => void): boolean {
     if (!this.phaseCapture) return false;
     const { causerCharId } = causerOf(player, body, this.roster);
+    // OT3-271: an effect on a ref that, for this viewer, stands here although it belongs to
+    // another cell (a relocated NPC) is about the ref of its HOME cell, where its fact lives.
+    const home = this.refHome(player, ev.cellKey, ev.refKey);
+    if (home !== undefined) ev = { ...ev, cellKey: home };
     const v = this.phaseCapture.capture({ ...ev, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}) }, applyWorld);
     return v !== 'world';
@@ -628,6 +643,13 @@ export class WorldState {
    *  party follower: the anchor's). The same order as partyphase.ts worldOf. */
   private viewerOf(p: Player, cellKey: string): string | undefined {
     return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? this.partyWorld?.(p, cellKey) ?? p.charId);
+  }
+  /** OT3-271: `refKey`'s home cell when, in the world `p` sees, it stands in `cellKey` although it
+   *  belongs to another cell; undefined otherwise (the usual case, one lookup). */
+  refHome(p: Player, cellKey: string, refKey: string): string | undefined {
+    if (!this.viewerArrivals) return undefined;
+    const c = this.viewerOf(p, cellKey);
+    return c === undefined ? undefined : this.viewerArrivals(c, cellKey)?.find((r) => r.refKey === refKey)?.from;
   }
   private factsFor(p: Player, cellKey: string): CellFacts | undefined {
     const c = this.viewerOf(p, cellKey);
@@ -647,6 +669,18 @@ export class WorldState {
       if (!ref) return;
       // OT3-265: skipPlayerId = the session that reported the effect and already shows it.
       const viewers = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
+      // OT3-271: a move to another cell. The viewers of the home cell AND of the destination are
+      // told to move their own object there (objects.lua MP_ObjectRelocate); nobody is told to
+      // hide it (the hide would find the object wherever it stands and switch it off there).
+      if (crossCell(cellKey, after)) {
+        const to = after.cell;
+        const more = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && !viewers.includes(p)
+          && cellsVisible(p.cellKey, to) && this.viewerOf(p, to) === charId);
+        const ev = { ...objRefToJs(ref), refKey, cellKey: to, from: cellKey, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] };
+        for (const p of [...viewers, ...more]) p.peer.sendEvent('ObjectRelocate', ev);
+        return;
+      }
+      if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
@@ -841,7 +875,16 @@ export class WorldState {
     player: (id) => this.roster.get(id),
     phaseRefused: (p, name, cellKey, refKey) => this.phaseRefused(p, name, cellKey, refKey),
     claimFollow: (p, ref, cellKey, escort) => this.claimFollowByOrder(p, ref, cellKey, escort),
+    // OT3-271: escorts of phase-relevant NPCs fork (phase/escort.ts); a copy is what an order reaches.
+    escort: (p, ref, cellKey, escort) => this.onEscortOrder?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant',
+    variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
+    escortOrderEnd: (p, refKey) => this.onEscortOrderEnd?.(p, refKey) === true,
   });
+  /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,
+   *  standing in `cellKey` for the player), and a non-follow order on an escorted one. */
+  onEscortOrder?: (p: Player, home: string, cellKey: string, refKey: string,
+    escort?: { x: number; y: number; z: number; duration: number }) => 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
+  onEscortOrderEnd?: (p: Player, refKey: string) => boolean;
 
   /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
    *  undefined = base. A system peer has none (it holds every phase). */
@@ -908,8 +951,36 @@ export class WorldState {
   private withPeerView(cellKey: string, body: Record<string, JsLike>,
     overlays: Record<string, PhaseOverlay> | undefined = this.phaseOverlays?.(cellKey)): void {
     withPeerPhases(body, overlays);
+    this.syncArrivalVariants(cellKey, overlays);
     if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}),
       (refKey, phase) => this.variantInv(cellKey, refKey, phase));
+  }
+
+  /** OT3-271: every active key whose overlay holds a ref moved in from another cell gets an
+   *  at-rest variant of it here (at the fact's pose); an at-rest variant no active key asks for
+   *  any more (the fact changed) goes. Escort variants (escort.ts) are left alone. Runs while
+   *  the peer's body is built, so the rows below already reflect it. */
+  private syncArrivalVariants(cellKey: string, overlays: Record<string, PhaseOverlay> | undefined): void {
+    const want = new Set<string>();
+    for (const [k, o] of Object.entries(overlays ?? {})) {
+      for (const r of o.arrived ?? []) {
+        const row = this.arrivalFor?.(cellKey, k, r);
+        if (!row || row.id !== undefined) continue; // an escort still walking it owns its variant
+        want.add(`${r}|${k}`);
+        const pose = { x: row.pos[0], y: row.pos[1], z: row.pos[2], rotZ: row.rot[2] };
+        const have = this.variants.get(cellKey, r, k);
+        if (have?.kind === 'escort') continue;
+        const res = this.variants.request(cellKey, r, k, { from: row.from, pose, kind: 'rest' });
+        if (!res.ok) log('warn', 'phase.variant_refused', { cellKey, key: r, phase: k, reason: res.reason, why: 'relocated' });
+        else if (res.created) log('info', 'phase.relocated_variant', { cellKey, key: r, phase: k, from: row.from });
+      }
+    }
+    for (const v of this.variants.inCell(cellKey)) {
+      if (v.kind === 'rest' && !want.has(`${v.refKey}|${v.phase}`)) {
+        this.variants.retire(cellKey, v.refKey, v.phase);
+        log('info', 'phase.variant_retire', { cellKey, key: v.refKey, phase: v.phase, why: 'relocation_gone', state: v.state });
+      }
+    }
   }
 
   /** OT3-272: the invDelta a variant of `refKey` for `phase` carries: what its members (humans
@@ -959,9 +1030,20 @@ export class WorldState {
         this.variants.noteRevive(cellKey, ref.key, vphase);
         this.relayActor(cellKey, player.id, name, out, ref.key);
         return true;
-      case 'ActorCellChange': // TODO(P9): a variant that walks out of its cell
-        log('warn', 'phase.variant_left_cell', { cellKey, key: ref.key, phase: vphase, to: str(body.get('toCellKey'), MAX_CELL_KEY) ?? null });
+      case 'ActorCellChange': { // OT3-271: an escort walking its player through a door / border
+        const to = str(body.get('toCellKey'), MAX_CELL_KEY);
+        const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
+        if (!to || x === undefined || y === undefined || z === undefined) { this.invalid(player, name); return true; }
+        // Relayed BEFORE the re-home: both relays judge the phase by the cell it left, where the
+        // escorting viewers still hold K; their client carries its one object across.
+        this.relayActor(cellKey, player.id, name, out, ref.key);
+        if (to !== cellKey) this.relayActor(to, player.id, name, out, ref.key, cellKey);
+        const rotZ = finite(body.get('rotZ')) ?? 0;
+        if (!this.onVariantCellChange?.(player, cellKey, ref.key, vphase, to, { x, y, z, rotZ })) {
+          log('warn', 'phase.variant_left_cell', { cellKey, key: ref.key, phase: vphase, to });
+        }
         return true;
+      }
       case 'ActorStatsDynamic': {
         const bar = (k: string): { c: number; b: number } | undefined => {
           const t = out[k] as { c?: unknown; b?: unknown } | undefined;
@@ -1021,13 +1103,29 @@ export class WorldState {
 
   /** OT3-268 API: stand up a variant of content actor `refKey` in phase `phase` of `cellKey`
    *  (P7's story-fight fork calls this; `combat` = the player it starts fighting). */
-  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } = {}): { ok: boolean; reason?: string } {
-    const r = this.variants.request(cellKey, refKey, phase, opts.combat !== undefined ? { combat: opts.combat } : {});
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & ForeignOpts = {}): { ok: boolean; reason?: string } {
+    const { seed: _seed, ...rest } = opts; // OT3-271: from / pose / follow / escortTo / kind ride along
+    const r = this.variants.request(cellKey, refKey, phase, rest);
     if (!r.ok) { log('warn', 'phase.variant_refused', { cellKey, key: refKey, phase, reason: r.reason }); return { ok: false, reason: r.reason }; }
     if (opts.seed && r.created) this.variants.noteStats(cellKey, refKey, phase, opts.seed); // OT3-269: the withheld first blow
     log('info', 'phase.variant_request', { cellKey, key: refKey, phase, created: r.created });
     this.resendPeerCell(cellKey);
     return { ok: true };
+  }
+
+  /** OT3-271 API: a variant crossed from `fromCell` into `toCell` and is in `toPhase` there. The
+   *  peer that reported it re-files its body (VariantRehome) BEFORE the new cell's state reaches
+   *  it, so the row there matches the body it already has; both cells are re-sent. */
+  rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string,
+    pose: { x: number; y: number; z: number; rotZ: number }): boolean {
+    const v = this.variants.rehome(fromCell, refKey, phase, toCell, toPhase, pose);
+    if (!v) return false;
+    const peer = this.roster.get(peerId);
+    if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
+    log('info', 'phase.variant_rehome', { from: fromCell, to: toCell, key: refKey, phase, toPhase });
+    this.resendPeerCell(toCell);
+    if (toCell !== fromCell) this.resendPeerCell(fromCell);
+    return true;
   }
 
   /** OT3-268 API: tear a variant down; the original goes back to its phases. */
@@ -1046,6 +1144,7 @@ export class WorldState {
     let n = 0;
     for (const cellKey of this.variants.cellKeys()) {
       for (const v of this.variants.inCell(cellKey)) {
+        if (v.kind === 'escort') continue; // OT3-271: escort.ts keeps it through a grace (abandonment)
         if (!this.phaseHasMembers(cellKey, v.phase) && this.retireVariant(cellKey, v.refKey, v.phase, 'phase_empty')) n++;
       }
     }
@@ -1516,6 +1615,14 @@ export class WorldState {
         // OnActivate, CellChanged) with no conversation to hold a lock on -- but rate-bounded
         // per player, same shape as actor spawns: a script fires once, a loop does not.
         if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
+        // OT3-271: a phase-relevant NPC moved by a quest is the CAUSER's move (the ScriptEffect
+        // `move` capture writes their fact); the shared actor stays where it is for everyone else.
+        // Same-cell moves still reach the holder (a same-cell `moved` fact does not project to the peer).
+        if (typeof cell === 'string' && cell !== '' && cell !== cellKey
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) {
+          log('info', 'actor.dropped', { from: player.name, name, cellKey, why: 'position claim on a phase ref (a fact)', key: ref.key });
+          return;
+        }
         const holder = this.authority.holderOf(cellKey);
         const to = holder === undefined ? undefined : this.roster.get(holder);
         if (!to) return; // nobody simulates it: the client's own move stands
@@ -2905,7 +3012,8 @@ export class WorldState {
       const viewer = this.viewerOf(player, cellKey);
       const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, viewer,
         player.system ? undefined : this.charMemberVars?.(player.charId, cellKey),
-        viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey));
+        viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey),
+        viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey));
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', body);
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267

@@ -7478,5 +7478,134 @@ do
     and chain > gl:find("require('scripts.mp.scriptorders') })", 1, true))
 end
 
+
+-- OT3-271: an NPC a quest moved to another cell, for this character (client), and the peer's
+-- copy of it there, and an escort's copy crossing cells (peer).
+print('OT3-271 objects.lua -- a relocated content ref is moved (its home cell loaded first), not copied')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local W = package.loaded['openmw.world']
+  local loaded, teleports = {}, {}
+  local mehra = { id = 'mehra', enabled = false, isValid = function() return true end, count = 1 }
+  function mehra:teleport(cellArg, pos, opts) teleports[#teleports + 1] = { cellArg = cellArg, pos = pos, opts = opts } end
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return (index == 812 and loaded['Vivec, Arena']) and mehra or nil end
+  W.getCellByName = function(name) return { getAll = function() loaded[name] = true; return {} end } end
+  W.getExteriorCell = function(x, y) return { getAll = function() loaded[x .. ',' .. y] = true; return {} end } end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '2,-9' end, noticeFn = function() end })
+  objects.handlers.MP_WorldCellState({ cellKey = '2,-9',
+    foreign = { ['c:812:1'] = { from = 'Vivec, Arena', x = 100, y = 200, z = 300, rotZ = 1.5 } } })
+  check('the home cell store is loaded to find the ref', loaded['Vivec, Arena'] == true)
+  check('the client\'s own object is teleported into the destination (exterior: empty cell arg) and shown',
+    #teleports == 1 and teleports[1].cellArg == '' and teleports[1].pos.x == 100 and mehra.enabled == true)
+  -- The home cell's state still hides it there: not applied to it where it stands now.
+  objects.handlers.MP_WorldCellState({ cellKey = 'Vivec, Arena', disabled = { 'c:812:1' } })
+  check('a home-cell hide does not switch off the relocated object', mehra.enabled == true)
+  -- Live: another device's quest moved it (ObjectRelocate).
+  objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', from = 'Vivec, Arena', cellKey = 'Ebonheart', x = 1, y = 2, z = 3, rotZ = 0 })
+  check('ObjectRelocate moves it to the named interior', #teleports == 2 and teleports[2].cellArg == 'Ebonheart')
+  objects.handlers.MP_ObjectRelocate({ refKey = 'c:812:1', cellKey = 'x' })
+  check('a malformed relocation is ignored', #teleports == 2)
+  objects.handlers.MP_WorldCellState({ cellKey = 'Vivec, Arena', disabled = { 'c:812:1' } })
+  check('still not hidden from the home cell after a second relocation', mehra.enabled == true)
+  objects.reset()
+  objects.handlers.MP_WorldCellState({ cellKey = 'Vivec, Arena', disabled = { 'c:812:1' } })
+  check('a fresh session (no relocation yet) hides it at home', mehra.enabled == false)
+  local gl = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('VariantRehome reaches variants.lua', gl:find('handlers.MP_VariantRehome = function(data) variants.rehome(data) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
+print('OT3-271 variants.lua -- a copy in another cell (from/pose), an escort that follows and crosses cells')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local W = package.loaded['openmw.world']
+  local tags, teleports, sent, follows, loaded = {}, {}, {}, {}, {}
+  env.mp.setRefPhases = function(obj, keys) tags[obj.id] = (#keys > 0) and table.concat(keys, '+') or nil end
+  env.mp.sendEvent = function(name, data) sent[#sent + 1] = { name = name, data = data } end
+  local function mkObj(id, recordId, extra)
+    local o = { id = id, recordId = recordId, count = 1, position = { x = 10, y = 20, z = 30 }, rotation = 'R' }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return true end
+    function o:sendEvent() end
+    function o:teleport(cellArg, pos, opts) teleports[#teleports + 1] = { id = self.id, cellArg = cellArg, pos = pos, opts = opts } end
+    function o:remove() end
+    return o
+  end
+  local homeCell = { isExterior = false, name = 'Vivec, Arena' }
+  local orig = mkObj('orig', 'mehra milo', { cell = homeCell })
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return (index == 812 and loaded['Vivec, Arena']) and orig or nil end
+  W.getCellByName = function(name) return { getAll = function() loaded[name] = true; return {} end } end
+  W.getExteriorCell = function(x, y) return { getAll = function() return {} end } end
+  local n = 0
+  W.createObject = function(rid) n = n + 1; return mkObj('v' .. n, rid) end
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.isDead = function() return false end
+  env.types.Actor.inventory = function() return { getAll = function() return {} end } end
+  env.types.Actor.getEquipment = function() return {} end
+  env.types.NPC.objectIsInstance = function() return false end
+  local variants = require('scripts.mp.variants')
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return true end,
+    playerObjOf = function() return nil end, aiSettings = function() return {} end,
+    follow = function(obj, playerId, escort) follows[#follows + 1] = { id = obj.id, player = playerId, escort = escort } end })
+  variants.applyCellState('2,-9', { { ref = 'c:812:1', phase = 'K', from = 'Vivec, Arena', pose = { x = 100, y = 200, z = 300, rotZ = 1.5 } } })
+  variants.tick(1)
+  local t = teleports[#teleports]
+  check('the home cell is loaded to find the original; the copy stands at the pose in the destination, tagged [K]',
+    loaded['Vivec, Arena'] == true and t and t.id == 'v1' and t.cellArg == '' and t.pos.x == 100 and tags.v1 == 'K')
+  variants.reset()
+  -- An escort: stood up in the home cell, follows player 5 as an AiEscort.
+  teleports, sent, follows = {}, {}, {}
+  variants.applyCellState('Vivec, Arena', { { ref = 'c:812:1', phase = 'E', follow = 5, escort = { x = 1, y = 2, z = 3, duration = 0 } } })
+  variants.tick(1)
+  local vobj = nil
+  for _, tt in ipairs(teleports) do if tt.id ~= 'orig' then vobj = tt.id end end
+  check('the escort copy stands up at the original\'s pose', vobj ~= nil and teleports[#teleports].pos == orig.position)
+  local v = variants.resolve({ ref = orig, vphase = 'E' })
+  v.cell = homeCell
+  variants.tick(2); variants.tick(2.5)
+  check('ready: it follows its player (escort destination kept)', #follows == 1 and follows[1].player == 5 and follows[1].escort.x == 1)
+  -- The avatar went through a door: the copy is in another cell now.
+  v.cell = { isExterior = true, gridX = 2, gridY = -9 }
+  v.rotation = { getYaw = function() return 0.5 end }
+  variants.broadcast('Vivec, Arena', 3, 3, nil, true, function() return {} end, function() return 1 end, nil)
+  local cc = nil
+  for _, s in ipairs(sent) do if s.name == 'ActorCellChange' then cc = s.data end end
+  check('it is reported as ActorCellChange naming the original + vphase, with the crossing pose',
+    cc ~= nil and cc.ref == orig and cc.vphase == 'E' and cc.toCellKey == '2,-9' and cc.cellKey == 'Vivec, Arena' and cc.rotZ == 0.5)
+  check('and re-filed under the new cell, not dropped', variants.dump('2,-9') == '2,-9: c:812:1|E=ready'
+    and variants.dump('Vivec, Arena') == 'Vivec, Arena: ')
+  local nsent = #sent
+  variants.broadcast('2,-9', 3, 3.1, nil, true, function() return {} end, function() return 1 end, nil)
+  local again = 0
+  for i = nsent + 1, #sent do if sent[i].name == 'ActorCellChange' then again = again + 1 end end
+  check('said once per crossing', again == 0)
+  variants.rehome({ ref = 'c:812:1', phase = 'E', toCellKey = '2,-9', toPhase = 'E2' })
+  check('VariantRehome: new slot, retagged body', variants.dump('2,-9') == '2,-9: c:812:1|E2=ready' and tags[v.id] == 'E2')
+  variants.applyCellState('2,-9', { { ref = 'c:812:1', phase = 'E2', from = 'Vivec, Arena', follow = 5 } })
+  check('the new cell\'s row matches the body it already has (kept, not respawned)',
+    variants.dump('2,-9') == '2,-9: c:812:1|E2=ready' and variants.resolve({ ref = orig, vphase = 'E2' }) == v)
+  variants.reset()
+  local sl = io.open('./openmw/files/data/scripts/mp/scriptorders.lua'):read('*a')
+  check('scriptorders.lua: an order routed to a copy keeps its vphase', sl:find('vphase = data.vphase }', 1, true) ~= nil)
+  local al = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('actors.lua: an escort copy joins its player\'s followers (carried through doors)',
+    al:find('follow = followVariant, -- OT3-271', 1, true) ~= nil and al:find("followersOf[playerId][key] = { obj = obj, escort = escort }", 1, true) ~= nil)
+  package.loaded['scripts.mp.variants'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

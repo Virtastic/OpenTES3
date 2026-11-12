@@ -1,0 +1,286 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-271 (P9): escorts and follows of a phase-relevant NPC fork per character (phase/escort.ts)
+// over the real fact index, destination index and variant registry. The ticket's acceptance at
+// the routing level: two characters escort the same NPC concurrently, each with their own copy
+// in their own phase, while a third still reaches the original at home; crossing cells keeps
+// the copy (re-homed, not dropped); arrival, abandonment, death, the cap, the party, restart and
+// relog; a non-phase-relevant follower keeps the shared one-owner claim.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PhaseIndex, type CellFacts, type Fact } from '../src/phase/facts';
+import { MovedIndex, touchedDestinations } from '../src/phase/relocate';
+import { VariantRegistry, withPeerVariants } from '../src/phase/variants';
+import { EscortForks, ESCORT_GRACE_MS, ESCORT_REFUSED_TEXT, type EscortDeps } from '../src/phase/escort';
+import { PhaseForks } from '../src/phase/fork';
+import { ScriptOrders, type ScriptOrderDeps } from '../src/core/scriptorders';
+import type { Player } from '../src/core/players';
+import type { ObjRef } from '../src/proto/ref';
+import type { JsLike } from '../src/proto/lser';
+
+const HOME = '-3,-2';
+const NEXT = '-3,-1';
+const INSIDE = 'Balmora, Eight Plates';
+const NPC = 'c:777:0';
+const MERC = 'c:778:0'; // not phase-relevant
+
+interface P { id: number; charId: string; cellKey: string; system?: boolean; bot?: boolean }
+
+function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = {}) {
+  const facts = new Map<string, Record<string, CellFacts>>();
+  const players = new Map<number, P>();
+  let clock = 1_000_000;
+  const moved = new MovedIndex((c) => facts.get(c));
+  const members = () => [...players.values()];
+  const index = new PhaseIndex({ facts: (c) => facts.get(c), members, visible: (at, c) => at === c,
+    arrivals: (c, cell) => moved.into(c, cell), arrivalCells: (c) => moved.cells(c) });
+  const variants = new VariantRegistry();
+  const told: [number, string][] = [];
+  const rehomes: unknown[] = [];
+  const quietWrites: boolean[] = [];
+  const write = (c: string, cell: string, ref: string, f: Fact | undefined) => {
+    const all = facts.get(c) ?? {};
+    const before = all[cell]?.[ref];
+    if (f) (all[cell] ??= {})[ref] = f;
+    else if (all[cell]) { delete all[cell][ref]; if (!Object.keys(all[cell]).length) delete all[cell]; }
+    facts.set(c, all);
+    index.invalidate(c, cell);
+    if (touchedDestinations(cell, before, f).length) { moved.invalidate(c); index.forget(c); }
+  };
+  const deps: EscortDeps = {
+    player: (id) => players.get(id),
+    online: () => members(),
+    facts: (c, cell) => facts.get(c)?.[cell],
+    allFacts: (c) => facts.get(c),
+    writeFacts: (cs, cell, ref, f, quiet) => { quietWrites.push(quiet); for (const c of cs) write(c, cell, ref, f); return true; },
+    keyOf: (c, cell) => index.keyOf(c, cell),
+    wantedKeyOf: (c, cell) => index.wantedKeyOf(c, cell),
+    hasRoom: () => opts.room?.() ?? true,
+    isPhaseRef: (_home, ref) => ref === NPC,
+    requestVariant: (cell, ref, phase, o) => { const r = variants.request(cell, ref, phase, o); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
+    retireVariant: (cell, ref, phase) => variants.retire(cell, ref, phase) !== undefined,
+    rehomeVariant: (peer, from, ref, phase, to, toPhase, pose) => { rehomes.push({ peer, from, to, toPhase }); return variants.rehome(from, ref, phase, to, toPhase, pose) !== undefined; },
+    variantState: (cell, ref, phase) => variants.get(cell, ref, phase)?.state,
+    sharers: (p) => [p.charId, ...(opts.party?.[p.charId] ?? [])],
+    near: (c, cell) => members().some((p) => p.charId === c && p.cellKey === cell),
+    tell: (id, text) => told.push([id, text]),
+    now: () => clock,
+  };
+  const escorts = new EscortForks(deps);
+  const add = (id: number, charId: string, cellKey = HOME) => { const p = { id, charId, cellKey }; players.set(id, p); return p; };
+  /** The phase a viewer's request about NPC in `cell` reaches: the variant's key, or undefined = the original. */
+  const route = (charId: string, cell: string) => variants.route(cell, NPC, index.keyOf(charId, cell));
+  return { facts, players, escorts, variants, index, moved, add, route, told, rehomes, quietWrites, tick: (ms: number) => { clock += ms; }, fact: (c: string) => facts.get(c)?.[HOME]?.[NPC] };
+}
+
+test('acceptance (routing): two characters escort the same NPC concurrently, a third finds the original', () => {
+  const r = rig();
+  r.add(1, 'a'); r.add(2, 'b'); r.add(3, 'c');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  assert.equal(r.escorts.start(2, HOME, HOME, NPC), 'forked', 'the second player is not refused: they get their own');
+  const ka = r.index.keyOf('a', HOME), kb = r.index.keyOf('b', HOME);
+  assert.ok(ka && kb && ka !== kb, 'two forks, two phases');
+  assert.equal(r.route('a', HOME), ka, 'a reaches their copy');
+  assert.equal(r.route('b', HOME), kb, 'b reaches theirs');
+  assert.equal(r.route('c', HOME), undefined, 'c reaches the original at home');
+  assert.equal(r.variants.inCell(HOME).length, 2);
+  assert.deepEqual(r.variants.inCell(HOME).map((v) => v.follow).sort(), [1, 2], 'each copy follows its own player');
+  // The peer body: the original present only in the base phase; two escort rows carrying the order.
+  const body: Record<string, unknown> = { cellKey: HOME, enabled: [], disabled: [], deaths: [] };
+  withPeerVariants(body, r.variants.inCell(HOME), [ka!, kb!]);
+  assert.deepEqual(body['phaseRefs'], { [NPC]: ['base'] });
+  assert.equal((body['variants'] as { follow: number }[]).length, 2);
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'already', 'a re-issued order is the same escort');
+  assert.equal(r.variants.size, 2);
+});
+
+test('crossing cells: re-homed under the key there (not dropped), quiet facts, others unaffected; relog keeps the destination', () => {
+  const r = rig();
+  const a = r.add(1, 'a'); r.add(2, 'b'); r.add(3, 'c');
+  r.escorts.start(1, HOME, HOME, NPC);
+  r.escorts.start(2, HOME, HOME, NPC);
+  const ka = r.index.keyOf('a', HOME)!;
+  a.cellKey = INSIDE; // the player goes through the door first
+  assert.equal(r.escorts.onCellChange(9, HOME, NPC, ka, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0.25 }), true);
+  const kIn = r.index.keyOf('a', INSIDE)!;
+  assert.ok(kIn, 'a now holds a key inside');
+  assert.deepEqual(r.rehomes, [{ peer: 9, from: HOME, to: INSIDE, toPhase: kIn }]);
+  const v = r.variants.get(INSIDE, NPC, kIn)!;
+  assert.ok(v && v.kind === 'escort' && v.from === HOME && v.follow === 1, 'same escort copy, filed inside');
+  assert.equal(r.route('a', INSIDE), kIn);
+  assert.equal(r.route('b', HOME), r.index.keyOf('b', HOME), "b's escort still at home");
+  assert.equal(r.route('c', HOME), undefined);
+  assert.deepEqual(r.fact('a'), { t: 'moved', cell: INSIDE, pos: [1, 2, 3], rot: [0, 0, 0.25], id: r.escorts.of('a', NPC)!.id });
+  assert.ok(r.quietWrites.every((q) => q), 'the escort bookkeeping never pushes screen deltas');
+  // Not swept by the fight forks' stale pass: an escort's forked id is owned.
+  const forks = new PhaseForks({ player: () => undefined, online: () => r.players.values(), facts: () => undefined,
+    allFacts: (c) => r.facts.get(c), writeFacts: () => { throw new Error('swept an escort'); }, keyOf: () => undefined,
+    wantedKeyOf: () => undefined, requestVariant: () => ({ ok: true }), retireVariant: () => true, variantState: () => undefined,
+    isStory: () => false, licensed: () => false, ownsId: (id) => r.escorts.owns(id) });
+  assert.equal(forks.sweep(), 0);
+});
+
+test('arrival: the quest positions the NPC -> the escort ends, the copy goes, the at-rest fact stays (relog/restart safe)', () => {
+  const r = rig();
+  const a = r.add(1, 'a');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const k = r.index.keyOf('a', HOME)!;
+  a.cellKey = NEXT;
+  r.escorts.onCellChange(9, HOME, NPC, k, NEXT, { x: 5, y: 5, z: 0, rotZ: 0 });
+  // The capture of PositionCell writes the at-rest fact (no id) for the causer.
+  r.facts.get('a')![HOME]![NPC] = { t: 'moved', cell: '0,0', pos: [7, 7, 7], rot: [0, 0, 0] };
+  r.moved.invalidate('a'); r.index.forget('a');
+  r.escorts.sweep();
+  assert.equal(r.escorts.size, 0);
+  assert.equal(r.variants.size, 0, 'the escort copy is retired; the destination stands its at-rest copy');
+  assert.deepEqual(r.moved.into('a', '0,0')?.map((x) => x.refKey), [NPC]);
+  const fresh = new MovedIndex((c) => r.facts.get(c)); // a restart rebuilds the same answer
+  assert.equal(fresh.homeOf('a', '0,0', NPC), HOME);
+});
+
+test('arrival by order: "AiWander" from the escorting script ends it where the escort was going', () => {
+  const r = rig();
+  const a = r.add(1, 'a');
+  r.escorts.start(1, HOME, HOME, NPC, { x: 9000, y: 100, z: 0, duration: 0 });
+  a.cellKey = NEXT;
+  r.escorts.onCellChange(9, HOME, NPC, r.index.keyOf('a', HOME)!, NEXT, { x: 5, y: 5, z: 0, rotZ: 0.1 });
+  assert.equal(r.escorts.orderOnEscorted('a', NPC), true);
+  assert.deepEqual(r.fact('a'), { t: 'moved', cell: NEXT, pos: [9000, 100, 0], rot: [0, 0, 0.1] });
+  assert.equal(r.variants.size, 0);
+  assert.equal(r.escorts.orderOnEscorted('a', NPC), false);
+});
+
+test('abandonment: away past the grace -> it stays at the last crossing point; never left home -> back home', () => {
+  const r = rig();
+  const a = r.add(1, 'a'); const b = r.add(2, 'b');
+  r.escorts.start(1, HOME, HOME, NPC);
+  r.escorts.start(2, HOME, HOME, NPC);
+  a.cellKey = NEXT;
+  r.escorts.onCellChange(9, HOME, NPC, r.index.keyOf('a', HOME)!, NEXT, { x: 5, y: 6, z: 7, rotZ: 0 });
+  a.cellKey = 'far'; b.cellKey = 'far';
+  r.escorts.sweep();
+  r.tick(ESCORT_GRACE_MS - 1);
+  r.escorts.sweep();
+  assert.equal(r.escorts.size, 2, 'inside the grace');
+  r.tick(2);
+  r.escorts.sweep();
+  assert.equal(r.escorts.size, 0);
+  assert.deepEqual(r.fact('a'), { t: 'moved', cell: NEXT, pos: [5, 6, 7], rot: [0, 0, 0] }, 'a: where it was left');
+  assert.equal(r.fact('b'), undefined, 'b: never left home -> the fork is dropped, home again');
+  assert.equal(r.variants.size, 0);
+  // Coming back within the grace resets it.
+  const r2 = rig(); const c = r2.add(1, 'c');
+  r2.escorts.start(1, HOME, HOME, NPC);
+  c.cellKey = 'far'; r2.escorts.sweep(); r2.tick(ESCORT_GRACE_MS / 2);
+  c.cellKey = HOME; r2.escorts.sweep(); r2.tick(ESCORT_GRACE_MS);
+  r2.escorts.sweep();
+  assert.equal(r2.escorts.size, 1);
+});
+
+test('restart: escorts are gone; a stale escort id on a moved fact is dropped (stays there), a stale forked is the fork sweep\'s', () => {
+  const r = rig();
+  r.add(1, 'a');
+  r.facts.set('a', { [HOME]: { [NPC]: { t: 'moved', cell: NEXT, pos: [1, 1, 1], rot: [0, 0, 0], id: 'deadbeef' } } });
+  r.escorts.sweep();
+  assert.deepEqual(r.fact('a'), { t: 'moved', cell: NEXT, pos: [1, 1, 1], rot: [0, 0, 0] });
+  // The player talks to it there: the script re-orders the follow -> a new escort from there.
+  r.moved.invalidate('a'); r.index.forget('a');
+  r.players.get(1)!.cellKey = NEXT;
+  assert.equal(r.escorts.start(1, HOME, NEXT, NPC), 'forked');
+  const k = r.index.keyOf('a', NEXT)!;
+  const v = r.variants.get(NEXT, NPC, k)!;
+  assert.ok(v.from === HOME && v.pose!.x === 1 && v.kind === 'escort', 'stood up where it was left, escorting');
+});
+
+test('death of the copy: dead for the escort only', () => {
+  const r = rig();
+  r.add(1, 'a'); r.add(2, 'b');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const k = r.index.keyOf('a', HOME)!;
+  assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase: k, witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(r.fact('a'), { t: 'dead' });
+  assert.equal(r.fact('b'), undefined);
+  assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase: 'x', witnesses: [], deathNo: 1 }), false);
+});
+
+test('cap: no slot -> refused, nothing written, told once, retry works once there is room', () => {
+  let room = false;
+  const r = rig({ room: () => room });
+  r.add(1, 'a');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'capped');
+  assert.equal(r.fact('a'), undefined);
+  assert.equal(r.variants.size, 0);
+  assert.deepEqual(r.told, [[1, ESCORT_REFUSED_TEXT]]);
+  r.escorts.start(1, HOME, HOME, NPC);
+  assert.equal(r.told.length, 1, 'told once per 10 s');
+  room = true;
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked', 'the script\'s next order succeeds');
+});
+
+test('party: the sharers escort one copy together; a member who holds a different fact stays out', () => {
+  const r = rig({ party: { a: ['b', 'c'] } });
+  r.add(1, 'a'); r.add(2, 'b'); r.add(3, 'c');
+  r.facts.set('c', { [HOME]: { [NPC]: { t: 'dead' } } });
+  r.index.forget('c');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  assert.equal(r.index.keyOf('a', HOME), r.index.keyOf('b', HOME), 'one fork, one phase for the party');
+  assert.equal(r.variants.size, 1);
+  assert.equal(r.escorts.start(2, HOME, HOME, NPC), 'already', "b's script re-ordering is the same escort");
+  assert.deepEqual(r.fact('c'), { t: 'dead' });
+});
+
+test('not phase-relevant: no fork (the shared one-owner follower claim decides)', () => {
+  const r = rig();
+  r.add(1, 'a');
+  assert.equal(r.escorts.start(1, HOME, HOME, MERC), 'not_relevant');
+  assert.equal(r.escorts.start(1, HOME, HOME, 'n:5'), 'not_relevant');
+  assert.equal(r.variants.size, 0);
+});
+
+// ---------------------------------------------------------------- ScriptOrders wiring
+
+interface Sent { name: string; body: Record<string, JsLike> }
+function fp(id: number, name: string, system = false): Player & { sent: Sent[] } {
+  const sent: Sent[] = [];
+  return { id, name, charId: `char-${name}`, cellKey: HOME, system, sent,
+    peer: { sendEvent: (n: string, b: Record<string, JsLike>) => { sent.push({ name: n, body: b }); } } } as unknown as Player & { sent: Sent[] };
+}
+const ref = (key: string): ObjRef => ({ kind: 'ref', index: Number(key.split(':')[1]), contentFile: 0, key });
+
+test('ScriptOrders: a phase-relevant follow forks (never claimed, never forwarded); capped is refused and told; others claim as before', async () => {
+  const peer = fp(100, 'peer', true);
+  const players = new Map<number, Player & { sent: Sent[] }>([[100, peer]]);
+  const claims: string[] = [];
+  let outcome: 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant' = 'forked';
+  const ended = new Set<string>();
+  const deps: ScriptOrderDeps = {
+    holderOf: () => 100, player: (id) => players.get(id), phaseRefused: () => true, // the original is absent for an escorter
+    claimFollow: async (p, r) => { claims.push(`${p.charId}|${r.key}`); return 'ok'; },
+    escort: (_p, r) => (r.key === NPC ? outcome : 'not_relevant'),
+    variantRoute: (_p, _c, refKey) => (refKey === NPC ? 'K' : undefined),
+    escortOrderEnd: (p, refKey) => { if (refKey !== NPC) return false; ended.add(p.charId); return true; },
+  };
+  const orders = new ScriptOrders(deps);
+  const a = fp(1, 'a'); players.set(1, a);
+  const follow = (key: string) => ({ kind: 'ai', cellKey: HOME, ref: ref(key), args: { package: 'follow', target: 'player', order: true } as Record<string, JsLike> });
+  assert.equal(await orders.handle(a, follow(NPC)), 'escort_forked');
+  assert.equal(peer.sent.length, 0, 'nothing reaches the shared original');
+  assert.deepEqual(claims, []);
+  const b = fp(2, 'b'); players.set(2, b);
+  outcome = 'capped';
+  assert.equal(await orders.handle(b, follow(NPC)), 'escort_capped');
+  assert.deepEqual(b.sent.map((s) => s.body['why']), ['escort_capped']);
+  // A non-follow order on the escorted NPC ends the escort and is not forwarded.
+  assert.equal(await orders.handle(a, { kind: 'ai', cellKey: HOME, ref: ref(NPC), args: { package: 'wander', range: 0, duration: 0, order: true } }), 'escort_ended');
+  assert.ok(ended.has('char-a'));
+  // Any other order on their copy carries vphase to the holder.
+  deps.escortOrderEnd = () => false;
+  assert.equal(await orders.handle(a, { kind: 'aisetting', cellKey: HOME, ref: ref(NPC), args: { op: 'set', setting: 'hello', value: 0, order: true } }), 'forwarded');
+  assert.equal(peer.sent.at(-1)!.body['vphase'], 'K');
+  // A non-phase-relevant follower: today's shared claim (phaseRefused true would refuse it first,
+  // so give it a present ref).
+  deps.phaseRefused = () => false;
+  assert.equal(await orders.handle(a, follow(MERC)), 'forwarded');
+  assert.deepEqual(claims, [`char-a|${MERC}`]);
+  assert.equal(peer.sent.at(-1)!.body['vphase'], undefined);
+});

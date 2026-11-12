@@ -41,13 +41,17 @@ import type { PlayerDoc } from '../persist/playerstore';
 import type { PhaseOverlay } from './peertags';
 import type { PhaseBudget, Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
+import { arrivalViewerFacts, foreignOf, type ArrivalRow } from './relocate';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`. */
 export type Fact =
   | { t: 'dead' }
   | { t: 'disabled' }
   | { t: 'enabled' }
-  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number] }
+  // OT3-271: `id` = the escort fork (phase/escort.ts) still walking the NPC: while it is set the
+  // destination side is unique to that fork (two escorts of one NPC never share a copy); it is
+  // dropped when the escort ends, and the NPC then lives at `cell`/`pos` for the character.
+  | { t: 'moved'; cell: string; pos: [number, number, number]; rot: [number, number, number]; id?: string }
   | { t: 'invDelta'; items: Record<string, number> } // recordId -> count added (+) / removed (-)
   | { t: 'lock'; level: number } // 0 = unlocked
   // OT3-269: this character fights its own copy (a phase-only variant, variants.ts) of the actor.
@@ -74,7 +78,8 @@ export function validFact(f: unknown): f is Fact {
   const o = f as Record<string, unknown>;
   switch (o['t']) {
     case 'dead': case 'disabled': case 'enabled': return true;
-    case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot']);
+    case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
+      && (o['id'] === undefined || (typeof o['id'] === 'string' && o['id'].length > 0 && o['id'].length <= 64));
     case 'invDelta': {
       const items = o['items'];
       if (!items || typeof items !== 'object') return false;
@@ -114,7 +119,7 @@ export const viewerKeyOf = phaseKeyOf;
  *  to the fork, and the variant in that phase (withPeerVariants) then takes the original's place.
  *  OT3-270: the IDS are projected, not the refs, so a second actor joining a running fork (same
  *  id) leaves the key -- and the variants already fighting in it -- where they are. */
-export function overlayOf(facts: CellFacts | undefined, cellKey?: string): PhaseOverlay {
+export function overlayOf(facts: CellFacts | undefined, cellKey?: string, arrivals?: readonly ArrivalRow[]): PhaseOverlay {
   const enabled: string[] = [];
   const disabled: string[] = [];
   let forked: Set<string> | undefined;
@@ -125,10 +130,18 @@ export function overlayOf(facts: CellFacts | undefined, cellKey?: string): Phase
     else if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) disabled.push(r);
     else if (f.t === 'forked') (forked ??= new Set()).add(f.id);
   }
+  // OT3-271: refs of other cells moved INTO this one (relocate.ts): the key says "R stands here",
+  // and an escort still walking R makes it unique to that escort (its fork id).
+  let arrived: string[] | undefined;
+  for (const a of arrivals ?? []) {
+    (arrived ??= []).push(a.refKey);
+    if (a.id !== undefined) (forked ??= new Set()).add(a.id);
+  }
   const o: PhaseOverlay = {};
   if (enabled.length) o.enabled = enabled;
   if (disabled.length) o.disabled = disabled;
   if (forked) o.forked = [...forked].sort();
+  if (arrived) o.arrived = [...new Set(arrived)].sort();
   return o;
 }
 
@@ -138,7 +151,7 @@ export function peerKeyOf(facts: CellFacts | undefined, cellKey?: string): strin
   return peerKeyOfOverlay(overlayOf(facts, cellKey));
 }
 export function peerKeyOfOverlay(o: PhaseOverlay): string | undefined {
-  if (!o.enabled && !o.disabled && !o.forked) return undefined;
+  if (!o.enabled && !o.disabled && !o.forked && !o.arrived) return undefined;
   return 'f' + createHash('sha256').update(canonical(o)).digest('hex').slice(0, 16);
 }
 
@@ -197,6 +210,10 @@ export interface PhaseIndexDeps {
    *  host, a party anchor, else themselves). Unset = themselves. A member seeing someone
    *  else's world demands THAT key, not their own: a party sharing one phase is one phase. */
   worldOf?: (m: PhaseMember, cellKey: string) => string | undefined;
+  /** OT3-271: the character's refs moved INTO `cellKey` from other cells (relocate.ts
+   *  MovedIndex), and the cells they stand in. Unset = none. */
+  arrivals?: (charId: string, cellKey: string) => readonly ArrivalRow[] | undefined;
+  arrivalCells?: (charId: string) => Iterable<string>;
 }
 
 /** One derived (character, cell): the viewer key (all facts), the peer key (overlay only, see
@@ -227,8 +244,9 @@ export class PhaseIndex {
     if (!e) {
       this.recomputes++;
       const f = this.deps.facts(charId)?.[cellKey];
-      const overlay = overlayOf(f, cellKey);
-      e = { viewerKey: phaseKeyOf(f), key: peerKeyOfOverlay(overlay), overlay };
+      const arr = this.deps.arrivals?.(charId, cellKey);
+      const overlay = overlayOf(f, cellKey, arr);
+      e = { viewerKey: phaseKeyOf(arr?.length ? arrivalViewerFacts(f, arr) : f), key: peerKeyOfOverlay(overlay), overlay };
       per.set(cellKey, e);
     }
     return e;
@@ -289,12 +307,16 @@ export class PhaseIndex {
       const borrowed = eff !== undefined && eff !== m.charId ? this.deps.facts(eff) : undefined;
       let n = 0;
       const demands: [string, string][] = [];
-      for (const cellKey of Object.keys(all ?? {})) {
-        n += Object.keys(all![cellKey] ?? {}).length;
+      const own = new Set(Object.keys(all ?? {}));
+      for (const cellKey of Object.keys(all ?? {})) n += Object.keys(all![cellKey] ?? {}).length;
+      for (const c of this.deps.arrivalCells?.(m.charId) ?? []) own.add(c); // OT3-271
+      for (const cellKey of own) {
         if (this.deps.worldOf && (this.deps.worldOf(m, cellKey) ?? m.charId) !== m.charId) continue;
         demands.push([m.charId, cellKey]);
       }
-      for (const cellKey of Object.keys(borrowed ?? {})) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
+      const theirs = new Set(Object.keys(borrowed ?? {}));
+      if (eff !== undefined && eff !== m.charId) for (const c of this.deps.arrivalCells?.(eff) ?? []) theirs.add(c);
+      for (const cellKey of theirs) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
       for (const [charId, cellKey] of demands) {
         const e = this.entry(charId, cellKey);
         if (e.key === undefined) continue;
@@ -331,6 +353,9 @@ export class PhaseIndex {
    *  characters x cells ever visited. */
   forget(charId: string): void { this.cache.delete(charId); }
 
+  /** OT3-271: one derived entry is stale (a moved fact changed the refs standing in `cellKey`). */
+  invalidate(charId: string, cellKey: string): void { this.cache.get(charId)?.delete(cellKey); }
+
   /** Tests: how many characters have derived entries. */
   get cachedCharacters(): number { return this.cache.size; }
 }
@@ -350,10 +375,9 @@ export class PhaseIndex {
 //               corpse. A ref already dead in the base stays in `deaths` untouched.
 //   disabled -> `disabled`, removed from `enabled`.   enabled -> the reverse.
 //   moved    -> same cell (fact.cell === cellKey): `moved[ref]` = {x,y,z,rotZ: rot[2]} (the
-//               wire carries yaw only). To another cell: hidden here (`disabled`). The
-//               destination side is not expressed: the client resolves a content ref only
-//               while its ORIGIN cell is loaded, so a `moved` row in the destination's body
-//               would not find it (needs a client-side spawn-a-copy path, later ticket).
+//               wire carries yaw only). To another cell: hidden here (`disabled`), and
+//               OT3-271 the destination's body lists it in `foreign` (relocate.ts): the client
+//               loads the home cell's store and moves its own object there.
 //   lock     -> `locks[ref]` = {} (level 0) | {lockLevel}; a shared open swing of a door it
 //               locks reads closed (OT3-272).
 //   invDelta -> OT3-272: laid over the ref's `containers` row, when the body has one
@@ -366,7 +390,10 @@ type Body = Record<string, unknown>;
 
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
-export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined): void {
+export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[]): void {
+  // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
+  const foreign = foreignOf(arrivals);
+  if (foreign) body['foreign'] = foreign;
   if (!facts) return;
   const refs = Object.keys(facts);
   if (refs.length === 0) return;

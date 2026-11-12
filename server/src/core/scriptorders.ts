@@ -29,6 +29,11 @@
 //     order that does not depend on who issued it (AiTravel to a spot, SetFight 90) and that
 //     another character already sent within that window is dropped too (one walk, not two).
 //   - rate: per character per ref per kind, and per character overall.
+//   - OT3-271: a follow / escort of a PHASE-RELEVANT NPC is not claimed on the shared actor: it
+//     forks the NPC for the character (phase/escort.ts) and the copy follows them; a second
+//     character gets their own. Any other order from a viewer whose world has a copy of the NPC
+//     (an escort, a relocated NPC) reaches that copy (`vphase`), and a non-follow AI order on an
+//     escorted NPC ends the escort (the NPC stays) instead of reaching anything.
 
 import { str, type JsLike } from '../proto/lser';
 import { objRefToJs, type ObjRef } from '../proto/ref';
@@ -82,7 +87,8 @@ function namesPlayerBody(target: string): boolean {
 
 export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
-  | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap';
+  | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
+  | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended';
 
 export interface OrderInput {
   kind: string;
@@ -101,6 +107,13 @@ export interface ScriptOrderDeps {
    *  follower / escort? Stores the claim when it may. */
   claimFollow(p: Player, ref: ObjRef, cellKey: string, escort?: Record<string, number>): Promise<'ok' | 'owned' | 'cap'>;
   now?(): number;
+  /** OT3-271: fork a phase-relevant NPC for an escort / follow of `p` (escort.ts). Unset or
+   *  'not_relevant' = the shared follower claim above. */
+  escort?(p: Player, ref: ObjRef, cellKey: string, escort?: { x: number; y: number; z: number; duration: number }): 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
+  /** OT3-271: the variant `p`'s request about the ref reaches (worldstate.ts variantRouteFor). */
+  variantRoute?(p: Player, cellKey: string, refKey: string): string | undefined;
+  /** OT3-271: a non-follow AI order from `p` on an NPC they escort ends that escort. True = ended. */
+  escortOrderEnd?(p: Player, refKey: string): boolean;
 }
 
 export class ScriptOrders {
@@ -164,7 +177,9 @@ export class ScriptOrders {
     // for a non-puppet) -- an order here raced a release. The reporter holding it: same.
     if (!holder) return drop('no_holder');
     if (holder.id === player.id) return drop('own_holder');
-    if (this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
+    // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
+    const vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+    if (vphase === undefined && this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
 
     // Targets: "player" is the reporter, always; a player's body is never nameable.
     const target = typeof args.target === 'string' ? args.target.toLowerCase() : undefined;
@@ -211,6 +226,17 @@ export class ScriptOrders {
       const escort = args.package === 'escort'
         ? { x: Number(args.x ?? 0), y: Number(args.y ?? 0), z: Number(args.z ?? 0), duration: Number(args.duration ?? 0) }
         : undefined;
+      // OT3-271: a phase-relevant NPC forks for this character; its copy carries the order.
+      const forked = this.deps.escort?.(player, ref, cellKey, escort);
+      if (forked === 'forked' || forked === 'already') {
+        log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, escort: forked });
+        return this.count(kind, forked === 'forked' ? 'escort_forked' : 'escort_already');
+      }
+      if (forked === 'capped') {
+        player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind, why: 'escort_capped' });
+        return drop('escort_capped');
+      }
+      if (forked === 'refused') return drop('escort_refused');
       const claim = await this.deps.claimFollow(player, ref, cellKey, escort);
       if (claim !== 'ok') {
         player.peer.sendEvent('ScriptOrderRefused', {
@@ -220,9 +246,13 @@ export class ScriptOrders {
       }
     }
 
+    // OT3-271: "stay here" / "walk there" for an NPC they escort: the escort is over, it stays.
+    if (kind === 'ai' && !(toPlayer && (args.package === 'follow' || args.package === 'escort'))
+      && this.deps.escortOrderEnd?.(player, ref.key) === true) return this.count(kind, 'escort_ended');
     const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
     holder.peer.sendEvent('ScriptOrder', {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
+      ...(vphase !== undefined ? { vphase } : {}),
     });
     log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
       from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,

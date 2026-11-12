@@ -190,6 +190,50 @@ local function inWorld(obj)
     return not (ok and parent ~= nil)
 end
 
+-- OT3-271: A CONTENT REF THAT, FOR THIS CHARACTER, STANDS IN ANOTHER CELL (a quest moved it:
+-- server/src/phase/relocate.ts). The engine resolves a content ref only while its HOME cell's
+-- store is loaded; a global script's cell:getAll loads it (and registers its refs), so the ref
+-- is found wherever the player is, then moved with the engine's own cross-cell teleport. The
+-- client's ONE object for that NPC moves and keeps its identity (dialogue, quest scripts).
+-- refKey -> the cell it was relocated to this session (a home-cell `disabled` for it is then
+-- about a cell it is no longer in, and is not applied to it where it stands now).
+local relocated = {}
+
+local function loadCellStore(cellKey)
+    if type(cellKey) ~= 'string' then return end
+    pcall(function()
+        local x, y = cellKey:match('^(%-?%d+),(%-?%d+)$')
+        local cell
+        if x then cell = world.getExteriorCell(tonumber(x), tonumber(y)) else cell = world.getCellByName(cellKey) end
+        if cell then cell:getAll() end
+    end)
+end
+
+local function resolveRelocated(refKey, fromCellKey)
+    local obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    loadCellStore(fromCellKey)
+    obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    return nil
+end
+
+-- Moves the client's own object for `refKey` (home cell `from`) to `cellKey` at the pose, and
+-- shows it (a home-cell state may have hidden it before the relocation was known).
+local function relocate(refKey, from, cellKey, m)
+    if type(refKey) ~= 'string' or type(cellKey) ~= 'string' or type(m) ~= 'table'
+        or type(m.x) ~= 'number' or type(m.y) ~= 'number' or type(m.z) ~= 'number' then return false end
+    local obj = resolveRelocated(refKey, from)
+    if not obj or not inWorld(obj) then return false end
+    relocated[refKey] = cellKey
+    enableWatch[obj.id] = true
+    pcall(function() obj.enabled = true end)
+    retry.teleport(obj, cellArgFor(cellKey), util.vector3(m.x, m.y, m.z), nil,
+        { rotation = util.transform.rotateZ(m.rotZ or 0) })
+    return true
+end
+objects.relocate = relocate
+
 local function cellKeyOfObj(obj)
     local cell = obj.cell
     if not cell then return deps.ownCellKeyFn() end
@@ -1076,6 +1120,15 @@ handlers.MP_ObjectTakeResult = function(data)
     pcall(function() world._runStandardActivationAction(obj, player) end)
 end
 
+-- OT3-271: a quest moved this NPC to another cell for our character (live; the cell state's
+-- `foreign` says the same on every load).
+handlers.MP_ObjectRelocate = function(data)
+    relocate(data.refKey, data.from, data.cellKey, data)
+end
+
+-- OT3-271: the server re-filed an escort's variant under the cell it walked into (peer only).
+handlers.MP_VariantRehome = function(data) variants.rehome(data) end
+
 handlers.MP_ObjectMove = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
@@ -1393,8 +1446,14 @@ handlers.MP_WorldCellState = function(data)
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
+    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below.
+    if type(data.foreign) == 'table' then
+        for refKey, m in pairs(data.foreign) do relocate(refKey, type(m) == 'table' and m.from or nil, data.cellKey, m) end
+    end
     for _, refKey in ipairs(data.disabled or {}) do
         local obj = resolveRefKey(refKey)
+        -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
+        if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
         if obj and obj:isValid() then
             enableWatch[obj.id] = false
             sayActorEnabled(obj, false, 'cell state')
@@ -1880,6 +1939,7 @@ function objects.forgetCell(cellKey)
 end
 
 function objects.reset()
+    relocated = {} -- OT3-271
     netToObj = {}
     objIdToNet = {}
     netSpawned = {}

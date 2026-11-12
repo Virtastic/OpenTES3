@@ -1,0 +1,310 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-271 (P9): AN ESCORT OR FOLLOW QUEST FORKS THE NPC FOR THE CHARACTER WHO STARTED IT.
+//
+// THE TRIGGER. A client-class quest script orders a PHASE-RELEVANT NPC (phase-refs.json lists it
+// in its home cell) to AiFollow / AiEscort "player" (OT3-291 ScriptOrder). Instead of the one
+// shared actor following the first claimant (worldstate.ts claimFollowByOrder, first wins), the
+// NPC forks for that character and the party members who share their world here
+// (PartyPhase.sharers), exactly as a fight forks (fork.ts):
+//   - a fact gives them a peer phase nobody else holds: `forked{id}` on the ref in its home cell
+//     while the copy is still there; `moved{cell, pos, rot, id}` once it walked into another cell
+//     (relocate.ts: the home hides it, the cell it is in holds it, unique to the escort by `id`);
+//   - a VARIANT of the NPC stands in that phase (variants.ts, kind 'escort'), its row carrying
+//     `follow` = the player and AiEscort's destination: whichever peer stands it up (a region
+//     handoff, a peer restart) re-applies the order, so the order is never forwarded to the
+//     shared original. A second player starting the same escort gets their own fork and copy;
+//     everyone else still finds the original where it always stood.
+// Non-phase-relevant followers (a hired mercenary, companions) keep the shared one-owner rule.
+//
+// CROSSING CELLS. The variant follows its player's avatar through doors (actors.lua follower
+// list). The peer reports ActorCellChange for it (original ref + vphase); onCellChange writes the
+// members' fact to the new cell (quietly: the screens already follow the copy's stream), re-files
+// the variant under the members' key there (VariantRegistry.rehome + VariantRehome to the peer)
+// and the new cell's state carries the row. A border to another peer's region: that peer stands
+// the copy up from the row at the crossing point, still escorting; the old peer drops its body.
+//
+// ARRIVAL. The escort ends for a member when their fact on the ref stops being this escort's:
+//   - the quest script positions the NPC (PositionCell / MoveWorld): the `move` capture writes
+//     an at-rest `moved` fact (no id) for the causer and sharers -> the variant is retired and the
+//     at-rest variant of the destination (worldstate.ts syncArrivalVariants) stands there;
+//   - the quest script gives the NPC a non-follow order (AiWander, AiTravel: "the escort is
+//     over, stay here") -> orderOnEscorted converts the escort at the escort's destination (or
+//     the last crossing point) into an at-rest `moved` fact;
+//   - the copy dies -> `dead` for the members (the escort failed, as in vanilla).
+// No engine signal for "AiEscort completed" reaches the server: only the client's quest script
+// knows, and what it does next (a position or an order) is the signal above.
+//
+// ABANDONMENT. Nobody of the escort online in or beside the copy's cell for ESCORT_GRACE_MS (the
+// player ran off, logged out, died and respawned elsewhere): the escort ends where the copy
+// stands (its last crossing point, the only pose the server holds) as an at-rest `moved` fact --
+// vanilla leaves an abandoned NPC standing where it was left, and a fact is the one thing that
+// survives relog -- unless it never left its home cell, in which case the fork is simply dropped
+// and the NPC is back at its place for them (a same-cell `moved` cannot be held by the peer).
+// Talking to it again lets the quest script re-issue the order: a new escort from there.
+//
+// RESTART. Variants are runtime state: on a restart every escort is gone. The fact sweep then
+//   - clears a `forked` fact no live fork owns (fork.ts sweep, ownsId): the NPC is home again;
+//   - drops the `id` from a `moved` fact no live escort owns: the NPC stays at the last
+//     crossing point for that character (consistent with abandonment).
+//
+// THE BUDGET. An escort needs a new peer phase in the cell like a fight. No slot: the escort is
+// refused (ScriptOrderRefused escort_capped, the player is told, counted), nothing is written,
+// the shared NPC is untouched; the script's next order (talking to the NPC again) retries.
+import { randomBytes } from 'node:crypto';
+import { log } from '../log';
+import { metrics } from '../metrics';
+import type { CellFacts, Fact } from './facts';
+import type { ForeignOpts, VariantDeath } from './variants';
+import type { ForkPlayer } from './fork';
+
+export const ESCORT_REFUSED_TEXT = 'Too many stories are unfolding here; try asking again shortly.';
+export const ESCORT_GRACE_MS = 120_000;
+const CONTENT_REF = /^c:\d+:\d+$/;
+
+export type Pose = { x: number; y: number; z: number; rotZ: number };
+export type EscortOutcome = 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
+
+export interface EscortOrder { x: number; y: number; z: number; duration: number }
+
+export interface Escort {
+  id: string;
+  /** The NPC's home cell (where its fact lives) and its refKey. */
+  home: string;
+  refKey: string;
+  /** Where the copy is now, and its phase there. */
+  cellKey: string;
+  phase: string;
+  members: string[];
+  /** The player whose avatar it follows. */
+  playerId: number;
+  escortTo?: EscortOrder;
+  /** The last pose the server holds for it (the last crossing point; the start of a relocation). */
+  pose?: Pose;
+  since: number;
+  awaySince?: number;
+}
+
+export interface EscortDeps {
+  player(id: number): ForkPlayer | undefined;
+  online(): Iterable<ForkPlayer>;
+  facts(charId: string, cellKey: string): CellFacts | undefined;
+  allFacts(charId: string): Record<string, CellFacts> | undefined;
+  /** Writes / clears one ref's fact for every listed character. quiet: no screen deltas. */
+  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, quiet: boolean): boolean;
+  keyOf(charId: string, cellKey: string): string | undefined;
+  wantedKeyOf(charId: string, cellKey: string): string | undefined;
+  hasRoom?(cellKey: string): boolean;
+  isPhaseRef(home: string, refKey: string): boolean;
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: ForeignOpts): { ok: boolean; reason?: string };
+  retireVariant(cellKey: string, refKey: string, phase: string, why: string): boolean;
+  /** Re-files a variant under (toCell, toPhase), tells `peerId` (VariantRehome), re-sends both cells. */
+  rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string, pose: Pose): boolean;
+  variantState(cellKey: string, refKey: string, phase: string): 'live' | 'dead' | undefined;
+  /** Who escorts with `p` (PartyPhase.sharers): starts with p.charId. */
+  sharers?(p: ForkPlayer): string[];
+  /** Is any online session of this character in or beside `cellKey`? */
+  near(charId: string, cellKey: string): boolean;
+  tell?(playerId: number, text: string): void;
+  now?(): number;
+}
+
+export class EscortForks {
+  private escorts = new Map<string, Escort>();
+  private told = new Map<number, number>();
+
+  constructor(private deps: EscortDeps) {}
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+  get size(): number { return this.escorts.size; }
+  all(): Escort[] { return [...this.escorts.values()]; }
+  /** fork.ts sweep: a `forked` fact with this id belongs to a live escort, not a stale fight. */
+  owns(id: string): boolean { return this.escorts.has(id); }
+
+  private count(result: string): void { metrics.phaseForks.inc({ result: `escort_${result}` }); }
+
+  /** The escort `charId` runs on `refKey`, if any. */
+  of(charId: string, refKey: string): Escort | undefined {
+    for (const e of this.escorts.values()) if (e.refKey === refKey && e.members.includes(charId)) return e;
+    return undefined;
+  }
+
+  /** A quest script of `playerId` ordered `refKey` (home cell `home`, standing in `cellKey` for
+   *  them) to follow / escort them. */
+  start(playerId: number, home: string, cellKey: string, refKey: string, escortTo?: EscortOrder): EscortOutcome {
+    const p = this.deps.player(playerId);
+    if (!p || p.system === true || p.bot === true || !CONTENT_REF.test(refKey) || !this.deps.isPhaseRef(home, refKey)) return 'not_relevant';
+    const running = this.of(p.charId, refKey);
+    if (running) {
+      // The leader's script re-ordering (a relog gives them a new player id): the copy follows them.
+      if (running.members[0] === p.charId && (running.playerId !== p.id || escortTo)) {
+        running.playerId = p.id;
+        if (escortTo) running.escortTo = escortTo;
+        this.deps.requestVariant(running.cellKey, refKey, running.phase, { follow: p.id, ...(escortTo ? { escortTo } : {}) });
+      }
+      this.count('already');
+      return 'already';
+    }
+    const cur = this.deps.facts(p.charId, home)?.[refKey];
+    let fact: Fact;
+    let pose: Pose | undefined;
+    const id = randomBytes(6).toString('hex');
+    if (cur === undefined) {
+      if (cellKey !== home) { this.count('refused'); return 'refused'; } // nothing stands there for them
+      fact = { t: 'forked', id };
+    } else if (cur.t === 'moved' && cur.id === undefined && cur.cell === cellKey && cur.cell !== home) {
+      // Relocated earlier (or left there by an abandoned escort / a restart): it walks on from there.
+      fact = { ...cur, id };
+      pose = { x: cur.pos[0], y: cur.pos[1], z: cur.pos[2], rotZ: cur.rot[2] };
+    } else {
+      this.count('refused'); // dead, disabled, in a fight, or escorted by another fork of theirs
+      log('info', 'phase.escort_refused', { charId: p.charId, home, refKey, has: cur.t });
+      return 'refused';
+    }
+    if (this.deps.hasRoom && !this.deps.hasRoom(cellKey)) return this.capped(p, home, refKey, 'budget');
+    const mine = this.deps.wantedKeyOf(p.charId, cellKey);
+    const listed = this.deps.sharers?.(p) ?? [p.charId];
+    const members = [...new Set([p.charId, ...listed.filter((c) => c !== p.charId && !this.of(c, refKey)
+      && this.deps.wantedKeyOf(c, cellKey) === mine
+      && JSON.stringify(this.deps.facts(c, home)?.[refKey] ?? null) === JSON.stringify(cur ?? null))])];
+    if (!this.deps.writeFacts(members, home, refKey, fact, true)) {
+      this.restore(members, home, refKey, id, cur);
+      this.count('refused_write');
+      return 'refused';
+    }
+    const phase = this.deps.keyOf(p.charId, cellKey);
+    if (phase === undefined) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, 'not_admitted'); }
+    const v = this.deps.requestVariant(cellKey, refKey, phase, { kind: 'escort', follow: p.id,
+      ...(escortTo ? { escortTo } : {}), ...(cellKey !== home ? { from: home } : {}), ...(pose ? { pose } : {}) });
+    if (!v.ok) { this.restore(members, home, refKey, id, cur); return this.capped(p, home, refKey, v.reason ?? 'variant_refused'); }
+    this.escorts.set(id, { id, home, refKey, cellKey, phase, members, playerId: p.id, since: this.now(),
+      ...(escortTo ? { escortTo } : {}), ...(pose ? { pose } : {}) });
+    this.count('forked');
+    log('info', 'phase.escort', { id, home, cellKey, refKey, phase, player: p.id, members: members.length, escort: escortTo !== undefined });
+    return 'forked';
+  }
+
+  private capped(p: ForkPlayer, home: string, refKey: string, why: string): EscortOutcome {
+    this.count('capped');
+    log('warn', 'phase.escort_capped', { home, refKey, player: p.id, why, effect: 'no escort started; the shared NPC is untouched; the script may order again' });
+    const now = this.now();
+    if ((this.told.get(p.id) ?? -Infinity) <= now - 10_000) { this.told.set(p.id, now); this.deps.tell?.(p.id, ESCORT_REFUSED_TEXT); }
+    return 'capped';
+  }
+
+  /** Puts back `prior` wherever the escort's fact `id` was written. */
+  private restore(charIds: string[], home: string, refKey: string, id: string, prior: Fact | undefined): void {
+    const holding = charIds.filter((c) => this.holds(c, home, refKey, id));
+    if (holding.length) this.deps.writeFacts(holding, home, refKey, prior, true);
+  }
+
+  private holds(charId: string, home: string, refKey: string, id: string): boolean {
+    const f = this.deps.facts(charId, home)?.[refKey];
+    return (f?.t === 'forked' && f.id === id) || (f?.t === 'moved' && f.id === id);
+  }
+
+  /** The peer says the escort's copy walked from `cellKey` into `toCell`. True = ours. */
+  onCellChange(peerId: number, cellKey: string, refKey: string, phase: string, toCell: string, pose: Pose): boolean {
+    const e = [...this.escorts.values()].find((x) => x.cellKey === cellKey && x.refKey === refKey && x.phase === phase);
+    if (!e) return false;
+    if (toCell === cellKey) return true;
+    const holding = e.members.filter((c) => this.holds(c, e.home, refKey, e.id));
+    const fact: Fact = toCell === e.home ? { t: 'forked', id: e.id }
+      : { t: 'moved', cell: toCell, pos: [pose.x, pose.y, pose.z], rot: [0, 0, pose.rotZ], id: e.id };
+    this.deps.writeFacts(holding, e.home, refKey, fact, true);
+    const toPhase = this.deps.keyOf(e.members[0]!, toCell);
+    if (toPhase === undefined) {
+      // No slot for them in the new cell: the escort stops at the door, where it stands now.
+      log('warn', 'phase.escort_capped', { id: e.id, refKey, toCell, why: 'no phase slot in the new cell' });
+      this.deps.retireVariant(cellKey, refKey, phase, 'escort_capped_cell');
+      e.cellKey = toCell; e.pose = pose;
+      this.end(e, 'capped_cell', true);
+      return true;
+    }
+    this.deps.rehomeVariant(peerId, cellKey, refKey, phase, toCell, toPhase, pose);
+    e.cellKey = toCell; e.phase = toPhase; e.pose = pose;
+    this.count('crossed');
+    log('info', 'phase.escort_crossed', { id: e.id, refKey, from: cellKey, to: toCell, phase: toPhase });
+    return true;
+  }
+
+  /** A member's quest script gave the escorted NPC a non-follow order (the escort is over). */
+  orderOnEscorted(charId: string, refKey: string): boolean {
+    const e = this.of(charId, refKey);
+    if (!e) return false;
+    if (e.escortTo && e.cellKey !== e.home) e.pose = { x: e.escortTo.x, y: e.escortTo.y, z: e.escortTo.z, rotZ: e.pose?.rotZ ?? 0 };
+    this.deps.retireVariant(e.cellKey, refKey, e.phase, 'escort_order_end');
+    this.end(e, 'order_end', true);
+    return true;
+  }
+
+  /** world.onVariantDeath: the escorted copy died: `dead` for the members. True = ours. */
+  onDeath(d: VariantDeath): boolean {
+    const e = [...this.escorts.values()].find((x) => x.cellKey === d.cellKey && x.refKey === d.refKey && x.phase === d.phase);
+    if (!e) return false;
+    this.escorts.delete(e.id);
+    const holding = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
+    if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, { t: 'dead' }, false);
+    this.count('killed');
+    log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why: 'killed' });
+    return true;
+  }
+
+  /** The escort ends: `keep` = the NPC stays where it stands (an at-rest `moved` fact when that is
+   *  another cell), else / at home the fork is dropped (the NPC is back at its place). */
+  private end(e: Escort, why: string, keep: boolean): void {
+    this.escorts.delete(e.id);
+    const holding = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
+    const fact: Fact | undefined = keep && e.cellKey !== e.home && e.pose
+      ? { t: 'moved', cell: e.cellKey, pos: [e.pose.x, e.pose.y, e.pose.z], rot: [0, 0, e.pose.rotZ] }
+      : undefined;
+    if (holding.length) this.deps.writeFacts(holding, e.home, e.refKey, fact, false);
+    this.count(why);
+    log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why, at: fact ? e.cellKey : 'home', members: holding.length });
+  }
+
+  /** The 2 s pass (after world.sweepVariants, before fork.ts sweep). */
+  sweep(): number {
+    const now = this.now();
+    let n = 0;
+    for (const e of [...this.escorts.values()]) {
+      // A member whose fact moved on (the quest positioned the NPC, a staff reset) is out of it.
+      e.members = e.members.filter((c) => this.holds(c, e.home, e.refKey, e.id));
+      if (e.members.length === 0) {
+        this.escorts.delete(e.id);
+        this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'escort_arrived');
+        this.count('arrived');
+        log('info', 'phase.escort_end', { id: e.id, refKey: e.refKey, why: 'arrived' });
+        n++;
+        continue;
+      }
+      const st = this.deps.variantState(e.cellKey, e.refKey, e.phase);
+      if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
+      if (e.members.some((c) => this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
+      e.awaySince ??= now;
+      if (now - e.awaySince >= ESCORT_GRACE_MS) {
+        this.deps.retireVariant(e.cellKey, e.refKey, e.phase, 'escort_abandoned');
+        this.end(e, 'abandoned', true);
+        n++;
+      }
+    }
+    // A restart (or a write that outlived its escort): a `moved` fact still naming an escort that
+    // no longer exists drops its id -- the NPC stays at the last place the server recorded.
+    for (const p of this.deps.online()) {
+      if (p.system === true || p.bot === true) continue;
+      for (const [home, cell] of Object.entries(this.deps.allFacts(p.charId) ?? {})) {
+        for (const [refKey, f] of Object.entries(cell)) {
+          if (f.t !== 'moved' || f.id === undefined || this.escorts.has(f.id)) continue;
+          const { id: _drop, ...rest } = f;
+          this.deps.writeFacts([p.charId], home, refKey, rest, false);
+          this.count('stale');
+          log('info', 'phase.escort_stale', { charId: p.charId, home, refKey, at: f.cell });
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  clear(): void { this.escorts.clear(); }
+}

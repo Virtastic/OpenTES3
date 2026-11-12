@@ -138,6 +138,8 @@ export interface ForkDeps {
   sharers?(attacker: ForkPlayer, ctx: { cellKey: string; refKey: string; recordId?: string }): string[];
   tell?(playerId: number, text: string): void;
   now?(): number;
+  /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
+  ownsId?(id: string): boolean;
 }
 
 export class PhaseForks {
@@ -175,6 +177,7 @@ export class PhaseForks {
     if (this.deps.forkable && !this.deps.forkable(req, story)) { count('refused_not_forkable'); return 'not_forkable'; }
     const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {
+      if (this.deps.ownsId?.(cur.id) === true) { count('refused_has_fact'); return 'refused'; } // OT3-271: escorting it
       // A blow from a member whose variant is still standing: the peer's original did not see the
       // retag yet. Keep the variant fighting them; nothing else to do.
       const f = this.forks.get(cur.id);
@@ -314,7 +317,7 @@ export class PhaseForks {
       if (!all) continue;
       for (const [cellKey, cell] of Object.entries(all)) {
         for (const [refKey, fact] of Object.entries(cell)) {
-          if (fact.t !== 'forked' || this.forks.has(fact.id)) continue;
+          if (fact.t !== 'forked' || this.forks.has(fact.id) || this.deps.ownsId?.(fact.id) === true) continue;
           this.deps.writeFacts([p.charId], cellKey, refKey, undefined);
           metrics.phaseForks.inc({ result: 'stale' });
           log('info', 'phase.fork_stale', { charId: p.charId, cellKey, refKey });

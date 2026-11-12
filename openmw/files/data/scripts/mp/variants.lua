@@ -13,10 +13,22 @@
 --     resolves here to the variant (resolve), never to the original.
 -- A row the next cell state no longer lists is torn down. Runtime only: a restarted peer gets the
 -- rows again from the server. Player clients never act on any of this (mp.isSystem()).
+--
+-- OT3-271 (P9): A VARIANT IN ANOTHER CELL. A row with `from` stands in this cell although its
+-- original belongs to `from` (a relocated NPC at rest, an escort that crossed a door): the
+-- original is resolved by loading its home cell's store (cell:getAll registers its refs) and the
+-- copy is stood up at the row's `pose` here. A row with `follow` (an escort in progress) follows
+-- that player's avatar (deps.follow: actors.lua's follower list, which carries it through doors
+-- with the avatar), as an AiEscort to `escort` when given. When the copy walks into another cell
+-- it is NOT dropped: it is re-filed under the new cell (same body) and reported as
+-- ActorCellChange naming the original + vphase; the server answers with VariantRehome (its phase
+-- there) and the new cell's state lists it. If another peer holds the new cell, this body goes
+-- (not held here) and that peer stands it up from the row, at the crossing point, still escorting.
 local core = require('openmw.core')
 local types = require('openmw.types')
 local world = require('openmw.world')
 local mp = require('openmw.mp')
+local util = require('openmw.util')
 
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
@@ -50,6 +62,21 @@ local function resolveContentRef(refKey)
         if okv and valid then return obj end
     end
     return nil
+end
+
+-- OT3-271: load a cell's store so its content refs resolve (global scripts only).
+local function loadCellStore(cellKey)
+    if type(cellKey) ~= 'string' then return end
+    pcall(function()
+        local x, y = cellKey:match('^(%-?%d+),(%-?%d+)$')
+        local cell
+        if x then cell = world.getExteriorCell(tonumber(x), tonumber(y)) else cell = world.getCellByName(cellKey) end
+        if cell then cell:getAll() end
+    end)
+end
+
+local function cellArgForKey(cellKey)
+    return tostring(cellKey):match('^%-?%d+,%-?%d+$') and '' or cellKey
 end
 
 local function valid(obj)
@@ -95,6 +122,10 @@ local function trySpawn(v, now)
     v.nextTry = now + RETRY_SECONDS
     if deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then return end -- another peer holds it
     local orig = resolveContentRef(v.refKey)
+    if not (orig and valid(orig)) and v.from then -- OT3-271: its home is another cell
+        loadCellStore(v.from)
+        orig = resolveContentRef(v.refKey)
+    end
     if not (orig and valid(orig) and orig.cell) then return end -- not loaded here yet: next tick
     if not types.Actor.objectIsInstance(orig) then
         print('[mp] variant refused: ' .. v.refKey .. ' is not an actor')
@@ -112,7 +143,12 @@ local function trySpawn(v, now)
     pcall(mp.setRefPhases, obj, { v.phase })
     v.obj, v.orig, v.state, v.tracked = obj, orig, 'placed', {}
     byObj[obj.id] = v
-    retry.teleport(obj, cellArgOf(orig.cell), orig.position, nil, { rotation = orig.rotation })
+    if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271: where the server says
+        retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(v.pose.x, v.pose.y or 0, v.pose.z or 0), nil,
+            { rotation = util.transform.rotateZ(tonumber(v.pose.rotZ) or 0) })
+    else
+        retry.teleport(obj, cellArgOf(orig.cell), orig.position, nil, { rotation = orig.rotation })
+    end
     print(string.format('[mp] variant %s|%s of %s standing up', v.refKey, v.phase, tostring(orig.recordId)))
 end
 
@@ -185,6 +221,9 @@ local function copyState(v)
             types.NPC.setBaseDisposition(v.obj, ownPlayer, types.NPC.getBaseDisposition(v.orig, ownPlayer))
         end)
     end
+    if v.follow ~= nil and deps and deps.follow then -- OT3-271: an escort in progress
+        pcall(deps.follow, v.obj, v.follow, v.escort)
+    end
     if v.combat ~= nil and deps and deps.playerObjOf then
         local foe = deps.playerObjOf(v.combat)
         if foe and foe:isValid() then
@@ -219,7 +258,38 @@ function variants.applyCellState(cellKey, rows)
         v.combat = tonumber(r.combat)
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
+        -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)
+        v.from = type(r.from) == 'string' and r.from or nil
+        v.pose = type(r.pose) == 'table' and r.pose or nil
+        local follow = tonumber(r.follow)
+        if v.state == 'ready' and follow ~= nil and follow ~= v.follow and deps and deps.follow then
+            pcall(deps.follow, v.obj, follow, type(r.escort) == 'table' and r.escort or nil)
+        end
+        v.follow = follow
+        v.escort = type(r.escort) == 'table' and r.escort or nil
     end
+end
+
+-- OT3-271: the server re-filed a variant that crossed into `toCell` under its phase there.
+-- The body stays; only its slot and its tag change. Unknown variant: nothing (the new cell's
+-- state stands one up from the row).
+function variants.rehome(data)
+    if not mp.isSystem() or type(data) ~= 'table' or type(data.ref) ~= 'string' or type(data.phase) ~= 'string'
+        or type(data.toCellKey) ~= 'string' or type(data.toPhase) ~= 'string' or #data.toPhase > MAX_KEY then return end
+    local v = nil
+    for _, cell in pairs(byCell) do
+        local x = cell[slotOf(data.ref, data.phase)]
+        if x then v = x; break end
+    end
+    if not v then return end
+    forget(v)
+    if v.obj then byObj[v.obj.id] = v end
+    v.cellKey, v.phase = data.toCellKey, data.toPhase
+    byCell[v.cellKey] = byCell[v.cellKey] or {}
+    byCell[v.cellKey][slotOf(v.refKey, v.phase)] = v
+    if valid(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
+    v.tracked = {}
+    print(string.format('[mp] variant %s re-homed to %s as %s', v.refKey, v.cellKey, v.phase))
 end
 
 -- ------------------------------------------------------------------ lookups
@@ -279,12 +349,25 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
         if (v.state == 'ready' or v.state == 'dead') and valid(v.obj) and valid(v.orig) then
             local here = shared.cellKeyOf(v.obj.cell)
             if here ~= cellKey then
-                -- TODO(P9): a variant that walks out of its cell (escorts, chases through a door).
-                if not v.leftLogged then
-                    v.leftLogged = true
-                    print(string.format('[mp] variant %s|%s left %s for %s: not streamed', v.refKey, v.phase, cellKey, tostring(here)))
+                -- OT3-271: it walked out (an escort through a door or over a border). Said once per
+                -- crossing; re-filed under the new cell at once (same slot until VariantRehome).
+                if here and v.leftTo ~= here then
+                    v.leftTo = here
+                    local pos = v.obj.position
+                    local okR, rz = pcall(function() return v.obj.rotation:getYaw() end)
+                    mp.sendEvent('ActorCellChange', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
+                        toCellKey = here, x = pos.x, y = pos.y, z = pos.z, rotZ = okR and rz or 0 })
+                    print(string.format('[mp] variant %s|%s left %s for %s', v.refKey, v.phase, cellKey, tostring(here)))
+                    local slot = slotOf(v.refKey, v.phase)
+                    cell[slot] = nil
+                    if next(cell) == nil then byCell[cellKey] = nil end
+                    v.cellKey = here
+                    v.from = v.from or cellKey
+                    byCell[here] = byCell[here] or {}
+                    byCell[here][slot] = v
                 end
             else
+                v.leftTo = nil
                 local t = v.tracked
                 if ps then
                     local tagId = tagIdFn(ps, t, v.obj, now)

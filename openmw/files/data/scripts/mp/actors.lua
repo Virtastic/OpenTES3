@@ -1096,6 +1096,18 @@ function actors.followersOf(playerId)
     return followersOf[playerId] or {}
 end
 
+-- OT3-271: an escort's variant follows its player like a recruit (carried through doors with the
+-- avatar by the list above). Keyed by the copy's own object id: the original keeps its entry.
+local function followVariant(obj, playerId, escort)
+    if not (obj and obj:isValid()) or playerId == nil then return end
+    local key = 'v:' .. tostring(obj.id)
+    for _, list in pairs(followersOf) do list[key] = nil end
+    followersOf[playerId] = followersOf[playerId] or {}
+    followersOf[playerId][key] = { obj = obj, escort = escort }
+    local target = deps and deps.playerObjOf and deps.playerObjOf(playerId) or nil
+    if target then aimAt(obj, target, escort) end
+end
+
 -- The avatar body is REPLACED on a resurrect or an appearance change, and removed when the
 -- player leaves; a Follow package aimed at the old object never finishes and the follower
 -- stands still for good. Re-aim it at the new body, or release it when there is none.
@@ -1621,6 +1633,7 @@ function actors.init(d)
         isHolderOf = function(cellKey) return actors.isHolderOf(cellKey) end,
         playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end,
         aiSettings = actors.aiSettings,
+        follow = followVariant, -- OT3-271
     })
 end
 

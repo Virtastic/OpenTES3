@@ -95,6 +95,8 @@ import { EffectCheck } from './phase/effectcheck';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
+import { MovedIndex, touchedDestinations } from './phase/relocate';
+import { EscortForks } from './phase/escort';
 import { soakFactsSource } from './phase/soakfacts';
 
 export interface PhaseFacts {
@@ -189,6 +191,8 @@ export interface RunningServer {
   partyPhase: PartyPhase;
   /** OT3-269: fights forked into the attacker's phase. */
   forks: PhaseForks;
+  /** OT3-271: escorts of phase-relevant NPCs forked into the escort's phase. */
+  escorts: EscortForks;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -1682,12 +1686,29 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   partyPhaseRef = partyPhase;
   world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);
   const worldCharOf = (p: Player, cellKey: string): string => partyPhase.worldOf(p, cellKey) ?? p.charId;
+  // OT3-271: each character's moved facts by DESTINATION cell (phase/relocate.ts), dropped per
+  // character on any fact change of theirs (changeFact), rebuilt on the next read.
+  const movedIndex = new MovedIndex(factsOf);
   const phases = new PhaseIndex({
     facts: factsOf,
     members: () => roster.inWorld(),
     visible: cellsVisible,
     worldOf: (m, cellKey) => partyPhase.worldOf(m as Player, cellKey),
+    arrivals: (charId, cellKey) => movedIndex.into(charId, cellKey),
+    arrivalCells: (charId) => movedIndex.cells(charId),
   }, phaseBudget);
+  world.viewerArrivals = (charId, cellKey) => movedIndex.into(charId, cellKey);
+  // The row behind an active key's arrival: any online character whose world in the cell has
+  // that key (members of one key agree on what stands there: it is in the key).
+  world.arrivalFor = (cellKey, phase, refKey) => {
+    for (const p of roster.inWorld()) {
+      if (p.system === true) continue;
+      const c = worldCharOf(p, cellKey);
+      const row = movedIndex.into(c, cellKey)?.find((r) => r.refKey === refKey);
+      if (row && phases.keyOf(c, cellKey) === phase) return row;
+    }
+    return undefined;
+  };
   world.phaseOverlays = (cellKey) => phases.overlays(cellKey);
   world.playerPhaseKey = (charId, cellKey) => phases.keyOf(charId, cellKey);
   // A cell whose admitted phases changed: its avatars are retagged (their key may have gone to
@@ -1702,7 +1723,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   /** OT3-275: recount demand, apply the budget, push what changed. On fact changes, cell changes
    *  (ctx.onPeerJoined) and the 2 s peer tick; also forgets offline characters' entries. */
-  const syncPhases = (): void => { for (const ck of phases.reconcile()) retagCell(ck); };
+  const syncPhases = (): void => {
+    for (const ck of phases.reconcile()) retagCell(ck);
+    movedIndex.retain(new Set(roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId))); // OT3-271
+  };
   // A fact write: re-derive that one (character, cell); when the key moved, the peer holding the
   // cell retags the avatar standing in it (AvatarPhase) and gets the cell state again, so the
   // overlay set it holds matches the members. A cell the peer does not hold needs nothing: its
@@ -1710,14 +1734,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
   // who sees their world) as live object events: world.pushFactDelta, nobody else.
   world.viewerFacts = (charId, cellKey) => factsOf(charId)?.[cellKey];
-  const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number): boolean => {
+  const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number, quiet = false): boolean => {
     const was = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
     const tagBefore = phases.keyOf(charId, cellKey);
     const r = phases.change(charId, cellKey, write);
     const now = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
-    if (r.ok && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
+    // OT3-271: a move to (or from) another cell changes what stands in the destination too.
+    const dests = r.ok ? touchedDestinations(cellKey, was, now) : [];
+    if (dests.length) { movedIndex.invalidate(charId); for (const d of dests) phases.invalidate(charId, d); }
+    // quiet: an escort's own bookkeeping (escort.ts): the screens already follow the variant.
+    if (r.ok && !quiet && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
     if (!r.ok) return false;
     const changed = phases.reconcile();
+    for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)
     for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
     // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
@@ -1783,7 +1812,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // OT3-184 restore replaces the whole doc (facts included) behind phaseFacts' back: drop the
   // derived phase entries and recount, so the index, budget and peer follow the restored facts.
-  afterRestore = (charKey) => { phases.forget(charKey); syncPhases(); };
+  afterRestore = (charKey) => { phases.forget(charKey); movedIndex.invalidate(charKey); syncPhases(); };
   // OT3-272: the world's own fact writes (a recovered quest gift, a hand unlock of a quest lock).
   world.writeFact = (charId, cellKey, refKey, fact) => (fact ? phaseFacts.set(charId, cellKey, refKey, fact) : phaseFacts.clear(charId, cellKey, refKey));
   // OT3-265: gameplay's writer. Object events and ScriptEffects on a ref phase-refs.json lists
@@ -1875,9 +1904,33 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       present: (m) => { const h = roster.get(m.id); return h !== undefined && presentForCredit(h, Date.now(), { busy: busy.isBusy(h.id), talking: quests.holdsDialogue(h.id) }); },
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
+    ownsId: (id) => escorts.owns(id), // OT3-271
   });
+  // OT3-271: a quest script's follow / escort of a phase-relevant NPC forks it (phase/escort.ts).
+  const escorts = new EscortForks({
+    player: (id) => roster.get(id),
+    online: () => roster.inWorld(),
+    facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
+    allFacts: (charId) => playerStore.getCached(charId)?.facts,
+    writeFacts: (charIds, cellKey, refKey, fact, quiet) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), undefined, quiet)).every(Boolean),
+    keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
+    wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
+    hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
+    isPhaseRef: (home, refKey) => contentTable.isPhaseRef(home, refKey),
+    requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
+    retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
+    rehomeVariant: (peerId, from, refKey, phase, to, toPhase, pose) => world.rehomeVariant(peerId, from, refKey, phase, to, toPhase, pose),
+    variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    sharers: (p) => partyPhase.sharers(p.charId),
+    near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
+    tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
+  });
+  world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
+  world.onEscortOrderEnd = (p, refKey) => escorts.orderOnEscorted(p.charId, refKey);
+  world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => { forks.request(req); };
-  world.onVariantDeath = (d) => { forks.onDeath(d); };
+  world.onVariantDeath = (d) => { if (!forks.onDeath(d)) escorts.onDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited) => { forks.sharedDeath(cellKey, refKey, credited); }; // OT3-270
   // OT3-270: no phase tables -> isPhaseRef is false everywhere -> only story actors count.
   world.storyRelevant = (cellKey, refKey, recordId) => contentTable.isPhaseRef(cellKey, refKey)
@@ -2250,7 +2303,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
@@ -2594,6 +2647,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     social,
     partyPhase: partyPhaseRef!,
     forks,
+    escorts,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.

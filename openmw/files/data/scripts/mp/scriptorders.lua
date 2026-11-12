@@ -57,7 +57,7 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
     local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
     if not obj then mirror(tostring(kind) .. ':no-actor'); return end
     local avatar = by ~= nil and actors.playerObjOf(by) or nil
-    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey }
+    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey, vphase = data.vphase } -- OT3-271: a variant's
     local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
     local rid = tostring(obj.recordId)
     print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))

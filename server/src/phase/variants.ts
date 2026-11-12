@@ -31,8 +31,9 @@
 // (original refKey, phase K) and is NOT written to the shared cell doc.
 //
 // Not here, by ticket: P7 decides WHEN to fork a story fight (and removes the respawn stopgap);
-// P8 records the per-character death fact from onVariantDeath; P9 moved/escort variants in other
-// cells (a variant that leaves its cell is dropped); P10 (OT3-272) gives a live variant's row
+// P8 records the per-character death fact from onVariantDeath; P9 (OT3-271) variants in other
+// cells (`from`/`pose`: a relocated NPC at rest) and escort variants that cross cells (rehome,
+// relocate.ts / escort.ts); P10 (OT3-272) gives a live variant's row
 // the inventory delta its phase's quests made (`inv`), but a dead variant's corpse still cannot
 // be looted: container requests on the original stay phase-checked;
 // P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
@@ -63,6 +64,16 @@ export interface Variant {
   stats?: VariantStats;
   deathNo?: number;
   since: number;
+  /** OT3-271: the ORIGINAL's home cell when the variant stands in another one (`cellKey`): a
+   *  relocated NPC at rest, or an escort that crossed a cell. Unset = the original's own cell. */
+  from?: string;
+  /** OT3-271: where a foreign variant is stood up (the moved fact's pose / the crossing point). */
+  pose?: { x: number; y: number; z: number; rotZ: number };
+  /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
+   *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
+  follow?: number;
+  escortTo?: { x: number; y: number; z: number; duration: number };
+  kind?: 'rest' | 'escort';
 }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
@@ -86,7 +97,7 @@ export class VariantRegistry {
   get size(): number { return this.total; }
 
   /** Stand a variant up (or keep the one there: a repeat request refreshes `combat`). */
-  request(cellKey: string, refKey: string, phase: string, opts: { combat?: number; now?: number } = {}):
+  request(cellKey: string, refKey: string, phase: string, opts: { combat?: number; now?: number } & ForeignOpts = {}):
     { ok: true; variant: Variant; created: boolean } | { ok: false; reason: VariantRefusal } {
     if (!/^c:\d+:\d+$/.test(refKey)) return { ok: false, reason: 'not_content_ref' };
     if (typeof phase !== 'string' || phase.length === 0 || phase.length > MAX_KEY || phase === NO_PHASE || phase.includes('+')) {
@@ -96,6 +107,7 @@ export class VariantRegistry {
     const have = cell?.get(slot(refKey, phase));
     if (have) {
       if (opts.combat !== undefined) have.combat = opts.combat;
+      applyForeign(have, opts);
       return { ok: true, variant: have, created: false };
     }
     if ((cell?.size ?? 0) >= MAX_VARIANTS_PER_CELL) return { ok: false, reason: 'cell_full' };
@@ -103,6 +115,7 @@ export class VariantRegistry {
     if (!cell) this.cells.set(cellKey, (cell = new Map()));
     const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
       ...(opts.combat !== undefined ? { combat: opts.combat } : {}) };
+    applyForeign(v, opts);
     cell.set(slot(refKey, phase), v);
     this.total++;
     return { ok: true, variant: v, created: true };
@@ -165,13 +178,61 @@ export class VariantRegistry {
   }
 
   clear(): void { this.cells.clear(); this.total = 0; }
+
+  /** OT3-271: a variant walked from `fromCell` into `toCell` (an escort crossing a door or a
+   *  border) and is now in phase `toPhase` there. Same (original, phase) identity, new home:
+   *  the row moves, `from` keeps naming the ORIGINAL's home cell, the body is not recreated.
+   *  A variant already standing in the target slot (an at-rest copy) is replaced by it. */
+  rehome(fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string,
+    pose?: { x: number; y: number; z: number; rotZ: number }): Variant | undefined {
+    const v = this.get(fromCell, refKey, phase);
+    if (!v) return undefined;
+    if (fromCell === toCell && phase === toPhase) return v;
+    this.retire(fromCell, refKey, phase);
+    if (this.get(toCell, refKey, toPhase)) this.retire(toCell, refKey, toPhase);
+    const home = v.from ?? fromCell;
+    v.cellKey = toCell;
+    v.phase = toPhase;
+    if (home !== toCell) v.from = home; else delete v.from;
+    if (pose) v.pose = pose;
+    let cell = this.cells.get(toCell);
+    if (!cell) this.cells.set(toCell, (cell = new Map()));
+    cell.set(slot(refKey, toPhase), v);
+    this.total++;
+    return v;
+  }
+
+  /** Every variant (any cell). */
+  all(): Variant[] { return [...this.cells.values()].flatMap((c) => [...c.values()]); }
+}
+
+/** OT3-271: where and how a variant that does not stand in its original's cell is stood up. */
+export interface ForeignOpts {
+  from?: string;
+  pose?: { x: number; y: number; z: number; rotZ: number };
+  follow?: number;
+  escortTo?: { x: number; y: number; z: number; duration: number };
+  kind?: 'rest' | 'escort';
+}
+
+function applyForeign(v: Variant, o: ForeignOpts): void {
+  if (o.from !== undefined && o.from !== v.cellKey) v.from = o.from;
+  if (o.pose) v.pose = o.pose;
+  if (o.follow !== undefined) v.follow = o.follow;
+  if (o.escortTo) v.escortTo = o.escortTo;
+  if (o.kind) v.kind = o.kind;
 }
 
 /** The peer's WorldCellState row for one live variant. */
 export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
   /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
    *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
-  inv?: Record<string, number> }
+  inv?: Record<string, number>;
+  /** OT3-271: the original's home cell (the variant stands in another one) and the pose to stand
+   *  it up at; an escort's player and AiEscort destination (re-applied by any peer that stands
+   *  it up: a region handoff or a peer restart keeps the escort going). */
+  from?: string; pose?: { x: number; y: number; z: number; rotZ: number };
+  follow?: number; escort?: { x: number; y: number; z: number; duration: number } }
 
 /**
  * Lays the cell's variants over the PEER's body, after withPeerPhases. `activeKeys` are the cell's
@@ -197,6 +258,17 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
   const rows: PeerVariantRow[] = [];
   for (const v of variants) {
     if (!active.includes(v.phase)) continue; // nobody in K here: the sweep retires it
+    if (v.from !== undefined) {
+      // OT3-271: the original lives in another cell (its tag there is that cell's business):
+      // only the copy is stood up here, at its pose, tagged [K].
+      inForce.push(v);
+      if (v.state === 'live') {
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(v.pose ? { pose: v.pose } : {}),
+          ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
+          ...(v.stats ? { seed: v.stats } : {}) });
+      }
+      continue;
+    }
     const tagged = phaseRefs[v.refKey];
     // An untagged original disabled or dead in the shared cell is absent from every phase.
     if (!tagged && (disabled.has(v.refKey) || deaths.has(v.refKey))) continue;
@@ -208,11 +280,12 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     if (v.state === 'live') {
       const inv = invOf?.(v.refKey, v.phase);
       rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
-        ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}) });
+        ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}),
+        ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }
   }
   if (inForce.length === 0) return [];
-  body['phaseRefs'] = phaseRefs;
+  if (Object.keys(phaseRefs).length > 0 || 'phaseRefs' in body) body['phaseRefs'] = phaseRefs;
   if (rows.length > 0) body['variants'] = rows;
   return inForce;
 }

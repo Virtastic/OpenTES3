@@ -25,6 +25,10 @@ export interface PhaseOverlay {
   disabled?: string[];
   /** OT3-269/270: the fork ids held here. Only distinguishes the peer key; peerPhaseView ignores it. */
   forked?: string[];
+  /** OT3-271: content refs of OTHER cells this phase holds here (a quest moved them in: a moved
+   *  fact's destination, relocate.ts). Only distinguishes the peer key; peerPhaseView ignores
+   *  it -- the copy standing here is a variant (variants.ts, foreign row). */
+  arrived?: string[];
 }
 
 export interface PeerPhaseView {

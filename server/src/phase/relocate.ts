@@ -1,0 +1,123 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-271 (P9): A QUEST MOVED AN NPC TO ANOTHER CELL -- FOR THE CHARACTER WHO MOVED IT.
+//
+// The fact is filed under the ref's HOME cell (facts.ts setFact: facts live with the ref they
+// are about): facts[home][R] = moved{cell: D, pos, rot}. In the home cell that hides R (viewer
+// body `disabled`, peer overlay `disabled`). This module is the DESTINATION side:
+//
+// THE INDEX. MovedIndex: charId -> destination cell -> the rows moved into it. Built once per
+// character from their facts the first time it is asked and dropped whenever one of that
+// character's facts changes (server.ts changeFact) or the character goes offline -- never per
+// request: a cell-state build reads one Map lookup.
+//
+// THE VIEWER. A body built for a viewer whose world has rows moved into the cell carries
+//   foreign: { [R]: { from: home, x, y, z, rotZ } }
+// (facts.ts applyViewerFacts). No rows: no key, the body is byte-identical to before.
+// The client (objects.lua) MOVES ITS OWN content object R there -- the engine's cross-cell
+// teleport of a content ref -- loading R's home cell store first when it is not loaded (a
+// global script's cell:getAll loads it), so R keeps its identity for dialogue and quest scripts.
+// A live fact change reaches viewers of both cells as ObjectRelocate (worldstate.ts).
+//
+// THE PEER. The destination's overlay for that character lists R in `arrived` (facts.ts
+// overlayOf), so the character has a non-base peer key K in D, and a VARIANT of R stands in D
+// tagged [K] (variants.ts foreign row: `from` names the home cell, `pose` where it stands),
+// streamed under R to the K viewers. Everyone else keeps the original at home.
+//
+// REQUESTS. A K viewer's client addresses R with cellKey = D (where its object now is): the
+// variant registry is keyed by (D, R, K), so routing, dialogue holds, hits and orders reach the
+// copy. A quest effect on R reported from D is filed under R's home cell (homeOf), where the
+// phase tables and the fact live.
+import type { CellFacts, Fact } from './facts';
+
+/** One ref moved into a cell from its home. `id`: an escort still walking it (escort.ts). */
+export interface ArrivalRow {
+  refKey: string;
+  from: string;
+  pos: [number, number, number];
+  rot: [number, number, number];
+  id?: string;
+}
+
+/** destination cell -> rows, from a character's facts. Pure. */
+export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<string, ArrivalRow[]> {
+  const out = new Map<string, ArrivalRow[]>();
+  for (const [home, cell] of Object.entries(facts ?? {})) {
+    for (const [refKey, f] of Object.entries(cell)) {
+      if (f.t !== 'moved' || f.cell === home) continue;
+      let rows = out.get(f.cell);
+      if (!rows) out.set(f.cell, (rows = []));
+      rows.push({ refKey, from: home, pos: f.pos, rot: f.rot, ...(f.id !== undefined ? { id: f.id } : {}) });
+    }
+  }
+  for (const rows of out.values()) rows.sort((a, b) => (a.refKey < b.refKey ? -1 : a.refKey > b.refKey ? 1 : 0));
+  return out;
+}
+
+/** Is this fact a move to a cell other than `home`? */
+export function crossCell(home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> {
+  return f?.t === 'moved' && f.cell !== home;
+}
+
+/** The viewer-body section for the rows moved into a cell; undefined when none. */
+export function foreignOf(rows: readonly ArrivalRow[] | undefined): Record<string, { from: string; x: number; y: number; z: number; rotZ: number }> | undefined {
+  if (!rows || rows.length === 0) return undefined;
+  const out: Record<string, { from: string; x: number; y: number; z: number; rotZ: number }> = {};
+  for (const r of rows) out[r.refKey] = { from: r.from, x: r.pos[0], y: r.pos[1], z: r.pos[2], rotZ: r.rot[2] };
+  return out;
+}
+
+/** The facts the VIEWER key of the destination hashes: the cell's own facts plus the arrivals
+ *  (under a key no ref can have), so a viewer frame built with a `foreign` row never shares a
+ *  key with one built without it. */
+export function arrivalViewerFacts(facts: CellFacts | undefined, rows: readonly ArrivalRow[]): CellFacts {
+  const out: CellFacts = { ...(facts ?? {}) };
+  for (const r of rows) out[`>${r.refKey}`] = { t: 'moved', cell: r.from, pos: r.pos, rot: r.rot, ...(r.id !== undefined ? { id: r.id } : {}) };
+  return out;
+}
+
+/** charId -> destination -> rows, rebuilt lazily after `invalidate`. */
+export class MovedIndex {
+  private cache = new Map<string, Map<string, ArrivalRow[]>>();
+  /** How many character rebuilds ran (tests: no work per request). */
+  rebuilds = 0;
+
+  constructor(private facts: (charId: string) => Record<string, CellFacts> | undefined) {}
+
+  private of(charId: string): Map<string, ArrivalRow[]> {
+    let m = this.cache.get(charId);
+    if (!m) {
+      this.rebuilds++;
+      m = arrivalsOf(this.facts(charId));
+      this.cache.set(charId, m);
+    }
+    return m;
+  }
+
+  /** The rows moved into `cellKey` for this character (undefined = none). */
+  into(charId: string, cellKey: string): readonly ArrivalRow[] | undefined { return this.of(charId).get(cellKey); }
+
+  /** The destination cells this character has rows in. */
+  cells(charId: string): string[] { return [...this.of(charId).keys()]; }
+
+  /** R's home cell when, for this character, it stands in `cellKey` although it belongs elsewhere. */
+  homeOf(charId: string, cellKey: string, refKey: string): string | undefined {
+    return this.of(charId).get(cellKey)?.find((r) => r.refKey === refKey)?.from;
+  }
+
+  /** One of the character's facts changed (or they went offline). */
+  invalidate(charId: string): void { this.cache.delete(charId); }
+
+  /** Forget everyone not in `online` (memory follows the online characters). */
+  retain(online: Set<string>): void { for (const c of [...this.cache.keys()]) if (!online.has(c)) this.cache.delete(c); }
+
+  get cachedCharacters(): number { return this.cache.size; }
+}
+
+/** The destination cells a fact change touches: the old and new destination of a cross-cell move. */
+export function touchedDestinations(home: string, before: Fact | undefined, after: Fact | undefined): string[] {
+  const out = new Set<string>();
+  if (crossCell(home, before)) out.add(before.cell);
+  if (crossCell(home, after)) out.add(after.cell);
+  return [...out];
+}
