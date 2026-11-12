@@ -703,13 +703,23 @@ local function openContainerNow(object, now, live, packAtOpen)
     -- Rescheduling rather than arming regardless: the watch's baseline snapshot is only
     -- meaningful once the server can be told about it, and an armed watch on an unaddressable
     -- object would diff into requests that go nowhere.
+    -- OT3-278: a harvest in the activation itself is reported as the plant before it, then takes.
+    local harvested = harvestTaken[object.id]
+    harvestTaken[object.id] = nil
+    local sent = snapshot
+    if harvested and snapshot then
+        sent = {}
+        for id, n in pairs(snapshot) do sent[id] = n end
+        for id, n in pairs(harvested) do sent[id] = (sent[id] or 0) + n end
+    end
     local armed = snapshot and sendAddressed('ContainerOpen', object,
-        { contents = countsToItems(snapshot), gold = gold, restocking = restocking })
+        { contents = countsToItems(sent), gold = gold, restocking = restocking })
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
             containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen }
+            harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
             -- Give up LOUDLY. The whole failure mode here is silence.
@@ -722,7 +732,9 @@ local function openContainerNow(object, now, live, packAtOpen)
         containerWatch[object.id] = {
             obj = object,
             last = snapshot,
-            pack = packAtOpen or packSnapshot(), -- what a take must show up in (diffContainer), from the open
+            -- What a take must show up in (diffContainer), from the open; after a harvest, now:
+            -- the harvest is reported below, not by the diff.
+            pack = (not harvested and packAtOpen) or packSnapshot(),
             live = live, -- a merchant stays alive while we watch it; a corpse does not
             gold = gold, -- baseline to diff the purse against when the window closes
             -- Poll on the NEXT tick, not a quarter second from now. A harvest can resolve and the
@@ -735,6 +747,7 @@ local function openContainerNow(object, now, live, packAtOpen)
             -- branch still ends a live watch whose merchant went away.
             until_ = live and math.huge or (now + CONTAINER_WATCH_SECONDS),
         }
+        for id, n in pairs(harvested or {}) do objects.sendContainerOp(object, 'take', id, n) end
         return
     end
     -- SELF-SILENCING DIAGNOSTIC. Reaching here means the container was activated but NO watch
@@ -837,6 +850,7 @@ local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 -- that passes it (a 6th _onItemTransferred argument); nil today.
 local packGains = {}  -- recordId -> { d=, why=, script= }
 local packCandidates = {} -- recordId -> n: engine-made pack adds this frame, a harvest if a plant lost them
+local harvestTaken = {} -- obj.id -> {recordId -> n}: OT3-278, a harvest the deferred open reports as takes
 local packGainAt = nil
 local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
 local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
@@ -895,6 +909,16 @@ local function notePlantTaken(container, recordId, count)
         packGains[recordId] = g
     end
     g.d = g.d + n
+    -- OT3-278: AND THE PLANT'S SERVER COPY LOSES IT. A harvest opens no window, so no watch saw
+    -- it: the server never heard, the plant regrew on every relog, and since the holder seeds a
+    -- first open the canonical (full) plant came straight back. The activation's deferred open
+    -- (openContainerNow) reports the plant as it was and then these as takes.
+    -- (Whichever runs first, this or the activation's own onActivate: the open is scheduled.)
+    containerOpenPending[container.id] = containerOpenPending[container.id]
+        or { obj = container, at = core.getRealTime() + CONTAINER_OPEN_DELAY }
+    local h = harvestTaken[container.id] or {}
+    h[recordId] = (h[recordId] or 0) + n
+    harvestTaken[container.id] = h
 end
 
 function objects.flushPackGains(now)
@@ -1508,8 +1532,34 @@ handlers.MP_ContainerState = function(data)
     local obj = resolveBody(data)
     local key = data.net and netKey(data.net) or (obj and refKeyOfObj(obj))
     if key then trackContainerData(key, data.items or {}, data.stateSeq) end
-    if obj then setContainerContents(obj, data.items or {}) end
+    if obj then setContainerContents(obj, objects.withPendingOps(key, data.items or {})) end
     applyMerchantGold(obj, data.gold)
+end
+
+-- OT3-278: A STATE DOES NOT YET HOLD OUR UNANSWERED OPS. The server answers an op after the
+-- open it followed (FIFO; an op waiting for the holder's seed is replayed after the openers are
+-- served), so a take still pending when the state lands is not in it -- and its Update is later
+-- consumed as our own echo. Applied raw, the state put the taken item (a harvested plant's
+-- yield) back into the store for good. (pure: key + items -> items)
+function objects.withPendingOps(key, items)
+    local adj = nil
+    for _, op in pairs(pendingOps) do
+        if not op.resolved and op.key == key and key ~= nil and type(op.itemId) == 'string' then
+            adj = adj or {}
+            adj[op.itemId] = (adj[op.itemId] or 0) + (op.op == 'take' and -(op.n or 0) or (op.n or 0))
+        end
+    end
+    if not adj then return items end
+    local out, seen = {}, {}
+    for _, e in ipairs(items) do
+        local n = (e.n or 0) + (adj[e.id] or 0)
+        seen[e.id] = true
+        if n > 0 then out[#out + 1] = { id = e.id, n = n } end
+    end
+    for id, d in pairs(adj) do
+        if not seen[id] and d > 0 then out[#out + 1] = { id = id, n = d } end
+    end
+    return out
 end
 
 -- OT3-278 (containers): THE SERVER ASKS THE HOLDER FOR A FIRST SEED. Only the holder's copy may
@@ -2365,6 +2415,7 @@ function objects.reset()
     barterOpen = {} -- OT3-278
     packGains = {}
     packCandidates = {}
+    harvestTaken = {} -- OT3-278
     packGainAt = nil
     uiState = { mode = nil, arg = nil }
     -- Retry counters go with the pending opens they belong to, or a world switch would

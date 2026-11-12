@@ -4182,6 +4182,15 @@ do
   check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
     and r:find('piece:moveInto(inv)', 1, true) ~= nil)
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  -- A take still unanswered when the container's state lands is not in that state yet.
+  local op = objects.sendContainerOpByNet(9, 'take', 'ingred_bread', 2, '0,0')
+  local adj = objects.withPendingOps('n:9', { { id = 'ingred_bread', n = 3 }, { id = 'gold_001', n = 5 } })
+  check('a state applies minus our unanswered take', #adj == 2 and adj[1].n == 1 and adj[2].n == 5)
+  objects.handlers.MP_ContainerOpResult({ opId = op, ok = true })
+  adj = objects.withPendingOps('n:9', { { id = 'ingred_bread', n = 3 } })
+  check('an answered take is already in the state', adj[1].n == 3)
+  check('a harvest is reported as the plant before it, then takes', o:find("for id, n in pairs(harvested or {}) do objects.sendContainerOp(object, 'take', id, n) end", 1, true) ~= nil
+    and o:find('for id, n in pairs(harvested) do sent[id] = (sent[id] or 0) + n end', 1, true) ~= nil)
   check('a no-drop strip leaves the quest items the server names', ac:find('if item:isValid() and not keep[string.lower(item.recordId)] then item:remove() end', 1, true) ~= nil)
   check('the purse delta waits for the trade\'s ops', o:find('objects.barterSettleCheck(watch)', 1, true) ~= nil
     and o:find('objects.sendGoldOp(watch.obj, math.floor(nowGold - watch.gold))', 1, true) == nil)
