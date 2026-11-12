@@ -141,7 +141,13 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // reads exactly like load flakiness, because whether it trips depends on how fast the
     // previous client's socket is reaped. s42/s43 had each already discovered this and
     // patched it locally; it belongs here, once, for every scenario.
-    ['limits', ['maxConnsPerIp = 64', 'loginPerMinPerIp = 100000']],
+    //
+    // probationHours = 0: every scenario makes FRESH accounts, and H2 probation (worldstate.ts
+    // contained()) refuses a new account's drops and container puts in the shared world for a
+    // day -- s108 died on `contain.drop_refused`. Gateway worlds already get this through
+    // OMW_ALLOW_HARNESS_AUTH (config.ts); this direct testhost reads only this file. A scenario
+    // that tests probation sets it back in its own [limits] (last writer wins).
+    ['limits', ['maxConnsPerIp = 64', 'loginPerMinPerIp = 100000', 'probationHours = 0']],
   ]);
   // THE SERVER'S OWN SIM PEER (`export const managedPeer = true`). Every other scenario
   // spawns a peer by hand at one cell; that never exercises the production lifecycle --
