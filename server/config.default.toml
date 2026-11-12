@@ -538,6 +538,14 @@ clientAuthority = true
 # the party shares the leader's world. Members get a server line. 0 = a leader leads until
 # they leave (the old behaviour: an offline leader froze invites, kicks and following).
 partyLeadGraceSec = 120
+# COMBAT LOGGING. A player whose avatar the sim peer reported losing health in the last
+# combatLogWindowSec seconds and who disconnects (tab closed, quit, dropped) leaves the body in
+# the world for combatLogLingerSec: the peer keeps simulating it and it can die, in which case
+# the character's next login arrives dead and takes the usual death and penalty. A clean exit
+# outside the window is instant; a downed player keeps the downed rule (parked, body leaves);
+# a reconnect during the linger ends it (the damage taken carries over). 0 = off.
+combatLogLingerSec = 15
+combatLogWindowSec = 10
 
 [time]
 # M7: the server owns the clock. Morrowind scale = 30 (30 game seconds per real second);

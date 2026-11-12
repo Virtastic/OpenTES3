@@ -95,6 +95,8 @@ export interface Player {
   // Wall-clock of the newest PlayerInput frame from this connection; the peer's avatar pose
   // only overrides the client-authored one while this is fresh (per-player degraded mode).
   lastInputAt?: number;
+  /** OT3-278: the peer last reported this player's avatar losing health (combatlinger.ts). */
+  lastHurtAt?: number;
   // OT3-90/105: wall-clock of the newest event that only a player at the keyboard sends -- a
   // menu or dialogue edge, a dialogue line, a container or pickup, chat (connection.ts
   // USER_ACTIVITY_EVENTS). A player reading a conversation or sorting a chest sends no
@@ -429,7 +431,9 @@ export class Roster {
     log('info', 'player.join_world', { id: player.id, name: player.name, system: player.system === true });
   }
 
-  remove(player: Player): void {
+  /** `deferLeave`: OT3-278 combat logging (combatlinger.ts) holds PlayerLeaveWorld back so
+   *  the body stays in the world; it calls announceLeave when the linger ends. */
+  remove(player: Player, deferLeave = false): void {
     if (!this.byId.delete(player.id)) return; // already removed (supersede + close race)
     this.inWorldCache = undefined;
     this.interest.remove(player);
@@ -440,9 +444,12 @@ export class Roster {
       player.inWorld = false;
       // Mirror joinWorld: no client ever spawned a puppet for a system peer, so no client
       // needs a leave for it. Announcing one would name an id they never knew.
-      if (!player.system)
-        for (const p of this.inWorld()) p.peer.sendEvent('PlayerLeaveWorld', { id: player.id });
-      log('info', 'player.leave_world', { id: player.id, name: player.name });
+      if (!player.system && !deferLeave) this.announceLeave(player.id);
+      log('info', 'player.leave_world', { id: player.id, name: player.name, ...(deferLeave ? { lingering: true } : {}) });
     }
+  }
+
+  announceLeave(id: number): void {
+    for (const p of this.inWorld()) p.peer.sendEvent('PlayerLeaveWorld', { id });
   }
 }

@@ -5,6 +5,7 @@
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;
 // attributes/skills/level/spellbook/inventory -> store only; death -> plugin hooks).
 
+import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
 import { INPUT_DRIVING_MS } from './players';
@@ -70,6 +71,8 @@ export interface StateCtx {
   killEffects?: import('./killeffects').KillEffects;
   /** OT3-105: the player took damage (the peer's hp report fell): ends their busy flag. */
   onDamaged?(player: Player): void;
+  // OT3-278: bodies left in the world by a combat logout (combatlinger.ts).
+  combatLinger?: CombatLinger;
   /** The region peer that simulates this cell (server.ts; one region = THE world peer). */
   peerFor(cellKey?: string): Player | undefined;
   /** Is this player one of the region peers? Only a region peer may report avatars. */
@@ -1196,7 +1199,8 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const ft = parseDynamicStat(e.get('ft'));
     if (id === undefined || !hp || !mp || !ft) continue;
     const p = ctx.roster.get(id);
-    if (!p || p.system === true || !p.inWorld) continue;
+    if (!p) { ctx.combatLinger?.onStats(id, { hp, mp, ft }); continue; } // OT3-278: a lingering body
+    if (p.system === true || !p.inWorld) continue;
     // Same rule as avatar poses: the peer's answer only rules a player who is actively
     // driving the input tier. An input-less client keeps asserting its own bars.
     // RESURRECT WINDOW. The avatar body is replaced on the peer after a respawn; until its
@@ -1249,7 +1253,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const transition = died && p.avatarDead !== true;
     p.avatarDead = died;
     const hpBefore = ctx.store.getCached(p.charId)?.stats?.dynamic?.hp?.c;
-    if (hpBefore !== undefined && hp.c < hpBefore) ctx.onDamaged?.(p);
+    if (hpBefore !== undefined && hp.c < hpBefore) { ctx.onDamaged?.(p); CombatLinger.noteHurt(p, now); }
     if (hpBefore !== undefined && hp.c < hpBefore) cureCheck.noteHit(p); // OT3-322: hurt on the peer (curecheck combat window)
     // #314: werewolf kills counted on the avatar. A count, never lowered by a report (a fresh
     // avatar body reports 0 until it restores), bounded like the other whole-number counts.

@@ -36,6 +36,7 @@ import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { KillEffects } from './core/killeffects';
 import { Social, socialTuning } from './core/social';
+import { CombatLinger } from './core/combatlinger';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
@@ -891,7 +892,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
+  // OT3-278: a body hurt by the peer just before its session closed stays a while (core/combatlinger.ts).
+  const combatLinger = new CombatLinger({
+    now: () => Date.now(),
+    windowMs: config.limits.combatLogWindowSec * 1000,
+    lingerMs: config.limits.combatLogLingerSec * 1000,
+    downed: (id) => downed?.isDowned(id) ?? false,
+    announceLeave: (id) => roster.announceLeave(id),
+    writeBars: (charId, bars, dead) => playerStore.update(charId, (doc) => {
+      doc.stats = { ...doc.stats, dynamic: { hp: bars.hp, mp: bars.mp, ft: bars.ft } };
+    }, dead ? 'now' : 'sweep'),
+    release: (charId) => void playerStore.releaseCached(charId),
+    online: (charId) => roster.inWorld().some((p) => p.charId === charId),
+  });
   const stateCtx: StateCtx = {
+    combatLinger,
     onDamaged: (p) => busy.damaged(p),
     killEffects, // OT3-319: a bystander's OnDeath AddItem is counted
     worldPeer: () => worldPeerImpl(),
@@ -1239,6 +1254,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pvpConsent,
     busy,
     downed, // OT3-294
+    combatLinger, // OT3-278
     m7,
     admin,
     bans,

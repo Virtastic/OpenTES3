@@ -4,6 +4,7 @@
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
+import type { CombatLinger } from '../core/combatlinger';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
@@ -205,6 +206,7 @@ export interface ServerCtx {
   pvpConsent?: PvpConsent; // OT3-163
   busy?: BusyFlags; // OT3-105
   downed?: Downed; // OT3-294
+  combatLinger?: CombatLinger; // OT3-278
   m7: WorldM7;
   // M8 ops.
   admin: Admin;
@@ -640,7 +642,9 @@ export class Connection implements Peer {
       this.ctx.trades?.end(this.player, 'left');
       this.ctx.pvpConsent?.end(this.player);
       this.ctx.busy?.forget(this.player);
-      this.ctx.roster.remove(this.player);
+      // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
+      const linger = !superseded && (this.ctx.combatLinger?.begin(this.player) ?? false);
+      this.ctx.roster.remove(this.player, linger);
       // M6: drop every conversation this player held (same teardown as authority).
       this.ctx.quests.releaseDialogueLocks(this.player.id);
       // M7: relinquish weather authority and settle any dialog we owed this player an
@@ -2435,6 +2439,7 @@ export class Connection implements Peer {
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
     this.ctx.quests.sendScriptClasses(this.player);
     metrics.joinLatency.observe({}, (Date.now() - this.openedAt) / 1000);
+    this.ctx.combatLinger?.onRejoin(this.player.charId); // OT3-278: the old body leaves first
     this.ctx.roster.joinWorld(this.player);
     this.ctx.onPlayerJoined?.(this.player);
     // OT3-294: a down this character left behind (the connection dropped while downed) goes on

@@ -430,6 +430,12 @@ Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omit
 | `ChargenComplete` | C→S | `{}` — the engine reports `CharGenState == -1`; the provisional character slot is adopted and named from the chargen `PlayerAppearance.name`, and saves are enabled. Idempotent; re-sent on every login |
 | `StateRefused` | S→C | `{kind=string}` — an M2 `Player*` declaration the server would not store (shape, cap, rate). The client forgets its diff cache for that kind and re-sends on its next tick, at most 3 times per unchanged value (backlog 336) |
 
+OT3-278 combat logging: for a player the sim peer reported hurt in the last
+`[limits] combatLogWindowSec` (10 s), `PlayerLeaveWorld` is sent up to `combatLogLingerSec`
+(15 s) after the socket closed, so the body stays in the world (the peer keeps simulating it and
+its `AvatarStatsBatch` rows for that id are written to the offline character). A rejoin of the
+same character sends it at once, before the new id's `PlayerJoinWorld`.
+
 ## Event-tier additions (M2)
 
 | name | dir | body |

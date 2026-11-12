@@ -407,6 +407,9 @@ export interface Config {
     clientAuthority: boolean;
     /** A party leader / synced anchor offline this long hands over (core/social.ts sweepAwayLeads). 0 = never. */
     partyLeadGraceSec: number;
+    /** OT3-278 combat logging (core/combatlinger.ts): hurt by the peer within the window = the body lingers. 0 = off. */
+    combatLogLingerSec: number;
+    combatLogWindowSec: number;
   };
   // Cell actor authority (see core/authority.ts). The sim peer is the only eligible holder,
   // so what remains is the RTT probe cadence and a liveness check on the peer itself.
@@ -985,6 +988,8 @@ function validate(t: Tree): Config {
       actorCullRadius: optNonNeg(t, 'limits', 'actorCullRadius', 14336),
       clientAuthority: optBool(t, 'limits', 'clientAuthority', true),
       partyLeadGraceSec: optNonNeg(t, 'limits', 'partyLeadGraceSec', 120),
+      combatLogLingerSec: optNonNeg(t, 'limits', 'combatLogLingerSec', 15),
+      combatLogWindowSec: optNonNeg(t, 'limits', 'combatLogWindowSec', 10),
     },
     authority: {
       rttProbeSec: reqNum(t, 'authority', 'rttProbeSec'),
