@@ -7,8 +7,8 @@
 // undeclared identifiers once killed chat (see the harness's jsErrors gate). So this drives the
 // real page against a real gateway with a real game and a real player in it:
 //
-//   sign in -> the Overview lists the player, labelled with whose game they are in
-//           -> clicking the game opens THAT game's console, proxied through the gateway
+//   sign in -> the Live page lists the player and the one world
+//           -> the Players page (#console) opens, proxied through the gateway
 //           -> kicking them there removes the row.
 //
 // Asserting the page throws nothing is worth more than the clicks, and the harness does that
@@ -56,48 +56,49 @@ export default async function run(ctx) {
     });
     await page.eval(`sessionStorage.setItem('omwmp_admin_token', ${JSON.stringify(token)}); location.reload(); 'reloading'`);
 
-    // PEOPLE FIRST: the bot, in its own game. On a miss, say what the page DID show.
+    // PEOPLE FIRST (one world, OT3-31/OT3-64): the Live page leads with who is playing and the one
+    // world's card (renderPlatformOverview). The v1 page ("in whose game", one row per game,
+    // #game=<id>, "back to all games") is gone. On a miss, say what the page DID show.
     // innerText is what a person SEES, CSS text-transform included: table headers render in
     // capitals, so every text match below is case-insensitive.
     const shown = async () => page.eval(
       `location.hash + ' | ' + (document.getElementById('pageTitle')||{}).textContent + ' | ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 400)`);
     try {
-      await page.waitFor(`/in whose game/i.test(document.body.innerText)`, 20_000,
-        'the people-first Overview rendered');
+      await page.waitFor(`/playing now/i.test(document.body.innerText) && !!document.getElementById('worldCard')`, 30_000,
+        'the people-first Live page rendered, with the world card');
     } catch (err) {
       throw new Error(`${err.message}\n--- page showed ---\n${await shown().catch((e) => String(e))}`);
     }
     const botName = (await bot.eval(`window.omw.state.name || ''`)) || '';
-    await page.waitFor(`document.body.innerText.includes(${JSON.stringify(ownId)})`, 15_000,
-      `the game ${ownId} is listed`);
-    const text = await page.eval('document.body.innerText');
-    assert.ok(/Playing now/.test(text), 'the Overview leads with who is playing');
-    assert.ok(!/Nobody is playing right now/.test(text.split('Games')[0] ?? text),
-      'the player in the game must be listed, not "nobody"');
-    ctx.log(`ok: overview lists a player in ${ownId}${botName ? ` (${botName})` : ''}`);
+    await page.waitFor(`(document.getElementById('worldCard')||{}).innerText.includes(${JSON.stringify(ownId)})`, 15_000,
+      `the world ${ownId} is shown`);
+    // The overview is read on a poll; the player can take a beat to appear in it.
+    await page.waitFor(`!/nobody is playing right now/i.test(document.body.innerText)`, 30_000,
+      'the player in the world is listed, not "nobody"').catch(async (err) => {
+      throw new Error(`${err.message}\n--- page showed ---\n${await shown().catch((e) => String(e))}`);
+    });
+    ctx.log(`ok: the Live page lists a player in ${ownId}${botName ? ` (${botName})` : ''}`);
 
-    // CLICK THROUGH: the game's own console, by proxy under the same sign-in.
-    await page.eval(`location.hash = '#game=' + ${JSON.stringify(ownId)}; 'go'`);
+    // CLICK THROUGH: the world's Players page, by proxy (/admin/api/world/*) under the same sign-in.
+    await page.eval(`location.hash = '#console'; 'go'`);
     await page.waitFor(`location.hash === '#console' && /in the world/i.test(document.body.innerText)`,
-      20_000, "the game's console opened through the proxy");
-    await page.waitFor(`!!document.querySelector('[data-act="kick"]')`, 10_000,
+      30_000, "the world's Players page opened through the proxy");
+    await page.waitFor(`!!document.querySelector('[data-act="kick"]')`, 15_000,
       'the roster has the player, with a kick button');
-    assert.ok(/back to all games/i.test(await page.eval(`document.body.innerText`)),
-      'the page says which game it is looking at');
-    ctx.log('ok: the game console opened by proxy');
+    ctx.log('ok: the Players page opened by proxy');
 
-    // ACT: kick from the game's page. The confirm modal is only for bans; kick is direct.
+    // ACT: kick from the Players page. The confirm modal is only for bans; kick is direct.
     await page.eval(`document.querySelector('[data-act="kick"]').click(); 'kicked'`);
-    await page.waitFor(`!document.querySelector('[data-act="kick"]')`, 20_000,
+    await page.waitFor(`!document.querySelector('[data-act="kick"]')`, 30_000,
       'the kicked player left the roster');
-    await bot.waitFor(`window.omw.state.state !== "Joined"`, 20_000,
+    await bot.waitFor(`window.omw.state.state !== "Joined"`, 30_000,
       'the bot was actually disconnected');
     ctx.log('ok: kicked through the proxy, and the row went');
 
-    // BACK: leaving the game returns to the people-first page.
-    await page.eval(`location.hash = '#games'; 'back'`);
-    await page.waitFor(`location.hash === '#overview' && /in whose game/i.test(document.body.innerText)`,
-      10_000, 'back to all games');
+    // BACK: the Live page again.
+    await page.eval(`location.hash = '#overview'; 'back'`);
+    await page.waitFor(`location.hash === '#overview' && /playing now/i.test(document.body.innerText)`,
+      15_000, 'back to the Live page');
     ctx.log('PASS: the multiplayer dashboard works in a browser');
   } finally {
     stop();
