@@ -401,3 +401,31 @@ test('a stack that moves (one ahead of it used up, a split, an equip) keeps its 
   assert.deepEqual(p.itemStateStamps!.get('dagger#0'), before.get('dagger#1'));
   assert.deepEqual(p.itemStateStamps!.get('dagger#1'), before.get('dagger#0'));
 });
+
+// OT3-322 (item 4): AN ARROW LODGED IN THE AVATAR IS NOT THE PLAYER'S. The engine adds a hit
+// projectile to the victim's pack (combat.cpp projectileHit) except when the victim is the
+// player, so in single player the player never gets the arrows shot into them. On the peer the
+// avatar is not the local player and does get one; the peer's report of that stack must credit
+// nothing: no count reaches the record or the owner, and the next AvatarState carries the
+// record's count (which takes the arrow back off the body).
+test('a lodged arrow on the avatar (a peer stack the record lacks) is never credited', async (t) => {
+  const { peer, a } = await world(t);
+  drive(t, a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron arrow', n: 10 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarItemStatesBatch', {
+    entries: [{ id: a.playerId, itemStates: { 'iron arrow': [{ n: 11 }], 'chitin arrow': [{ n: 1 }] } }],
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  const self = a.inbox.events.filter((e) => e.name === 'SelfItemStates')
+    .map((e) => (e.value as { itemStates?: Record<string, { n?: number }[]> }).itemStates ?? {});
+  assert.ok(!self.some((s) => s['iron arrow']), 'the 11-arrow layout never reaches the owner');
+  assert.ok(!a.inbox.events.some((e) => e.name === 'ItemGrant' || e.name === 'SelfInventory'), 'no count granted');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron arrow', n: 10 }, { id: 'gold_001', n: 1 }] });
+  const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  const inv = (st.value as { inventory?: { id: string; n: number }[] }).inventory ?? [];
+  assert.equal(inv.find((i) => i.id === 'iron arrow')?.n, 10, 'the record still holds 10');
+  assert.ok(!inv.some((i) => i.id === 'chitin arrow'), 'no lodged chitin arrow in the record');
+});
