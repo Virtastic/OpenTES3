@@ -1797,7 +1797,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       roster.interest.rephase(cellKey);
     }
     if (p.cellKey) peerOfRegion(regionMap.regionOf(p.cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
-    log('info', 'phase.party_shift', { name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own' });
+    log('info', 'phase.party_shift', { id: p.id, name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own', anchorName: hint?.anchorName ?? null });
   };
   refreshParty = (): void => {
     const shifts = partyPhase.refresh();

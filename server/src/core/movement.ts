@@ -510,6 +510,7 @@ export class MoveBroadcaster {
     const crowd = this.s.relayCrowd ?? 0;
     if (crowd > 0 && (sender.pose.flags & POSE_EDGE_BITS) === 0 && (this.nearWatchers.get(sender.id) ?? 0) > crowd) {
       this.crowdDeferred++;
+      metrics.moveCrowdDeferred.inc();
       return;
     }
     const now = Date.now();
@@ -518,6 +519,7 @@ export class MoveBroadcaster {
     let frame: Buffer | undefined;
     const watching = this.watchers.get(sender.id);
     if (!watching) return;
+    let relayed = false;
     for (const rid of watching) {
       this.relayExamined++;
       const view = this.perRecipient.get(rid)?.get(sender.id);
@@ -531,7 +533,9 @@ export class MoveBroadcaster {
       if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) continue;
       view.version = sender.poseVersion;
       view.sent = true;
+      relayed = true;
     }
+    if (relayed) metrics.moveRelayNow.inc();
   }
 
   // Forget senders that left the interest set so their return force-includes, and tell the
@@ -561,6 +565,7 @@ export class MoveBroadcaster {
     if (this.entries.length === 0) return;
     const frame = packEnvelope(MSG_PLAYER_MOVE_BATCH, seq, packMoveBatch(this.entries));
     if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) return;
+    metrics.moveBatchFrames.inc();
     for (let i = 0; i < this.stagedViews.length; i++) {
       const view = this.stagedViews[i]!;
       view.version = this.stagedVer[i]!;

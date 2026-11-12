@@ -36,10 +36,11 @@ export default async function run(ctx) {
   ctx.log(`the mark: "${X}" (peaceful, unique, no quest)`);
   const token = await ownerToken(ctx);
   const hpA0 = (await rowOf(a, X)).hp;
+  const fightA0 = (await rowOf(a, X)).fight; // OT3-278 probe: A's copy must never turn hostile
   const tallyA0 = await killTally(a);
 
   // A watches X over the whole of B's fight, every 500 ms, in its own page.
-  await a.eval(`(function(){ window.__s207 = []; window.__s207t = setInterval(function(){ var r = JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(X)}]; window.__s207.push(r ? (r.dead ? 'dead' : Math.round(r.hp)) : 'gone'); }, 500); return 'ok'; })()`);
+  await a.eval(`(function(){ window.__s207 = []; window.__s207t = setInterval(function(){ var r = JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(X)}]; window.__s207.push(r ? (r.dead ? 'dead' : Math.round(r.hp)) : 'gone'); window.__s207f = (window.__s207f||[]).concat(r && r.fight !== undefined ? [r.fight] : []); }, 500); return 'ok'; })()`);
 
   // --- 1 + 3. B's fight.
   const n = await hitUntil(ctx, b, X, deadOrGoneExpr(X), { dmg: 60, budgetMs: 120_000 });
@@ -57,6 +58,9 @@ export default async function run(ctx) {
   assert.ok(seen.length > 4 && seen.every((s) => typeof s === 'number'), `"${X}" died or vanished on the bystander's screen: ${seen.join(' ')}`);
   assert.ok(seen.every((hp) => hp >= hpA0 - 0.5), `"${X}" lost health on A's screen (${hpA0} -> min ${Math.min(...seen)}): the fight was not private`);
   assert.deepEqual(await killTally(a), tallyA0, "A's kill tally moved for B's private kill");
+  const fights = JSON.parse(await a.eval('JSON.stringify(window.__s207f||[])'));
+  assert.ok(typeof fightA0 === 'number' && fights.length > 4 && fights.every((f) => f === fightA0),
+    `"${X}"'s Fight changed on the bystander's screen during B's private fight (start ${fightA0}): ${fights.join(' ')}`);
   assert.equal(srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === X).length, 0, `the SHARED world recorded a kill of "${X}" (world.kill): the death was not private`);
   ctx.log('ok: A saw no fight, no wound, no death, no tally');
 

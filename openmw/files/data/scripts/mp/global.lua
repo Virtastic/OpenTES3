@@ -2618,6 +2618,19 @@ local eventHandlers = {
         print(string.format('[mp] mpTestActivate: %s id=%s', tostring(best.recordId), tostring(best.id)))
         best:activateBy(player)
     end,
+    -- OT3-278: mwscript:<recordId>:<line> -- ONE MWScript line run with the nearest enabled
+    -- content ref of that record as its implicit ref, the way a dialogue result runs with its
+    -- speaker (mp.testRunResult, compiled only into OMW_TEST_HOOKS engines): AddItem / RemoveItem
+    -- / Lock / Unlock then record their real ScriptEffect notes ("@dialogue:<record>"), which the
+    -- server captures as this player's fact like any of their quest effects (s209).
+    mpTestRunScript = function(data)
+        if not mp.testRunResult then print('[mp] mpTestRunScript: engine built without OMW_TEST_HOOKS'); return end
+        local best = nearestContentRef(data.id, function(obj) return obj.enabled end)
+        if not best then print('[mp] mpTestRunScript: no ref of ' .. tostring(data.id)); return end
+        print(string.format('[mp] mpTestRunScript: %s id=%s line=%s', tostring(best.recordId), tostring(best.id), tostring(data.line)))
+        local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
+        if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
+    end,
 
     -- Toggle/lock/unlock the nearest content-file door (the real ref path).
     -- The nearest load door, activated by the player: the engine's own transition, with

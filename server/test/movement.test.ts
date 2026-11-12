@@ -22,6 +22,7 @@ import {
 import { cellsVisible, MoveBroadcaster, interestFromLimits, acceptPeerPose, type InterestSettings } from '../src/core/movement';
 import { ProtoError, unpackEnvelope, MSG_PLAYER_MOVE_BATCH } from '../src/proto/envelope';
 import { startServer } from '../src/server';
+import { metrics } from '../src/metrics';
 import type { Player, Roster } from '../src/core/players';
 import type { Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
@@ -814,4 +815,28 @@ test('OT3-280 config: relayCrowdThreshold / actorCullRadius defaults and validat
   assert.throws(() => loadConfig(dir, { limits: { actorCullRadius: -5 } } as never), /actorCullRadius/);
   const inside = loadConfig(dir, { limits: { actorCullRadius: 4000 } } as never).limits;
   assert.equal(interestFromLimits(inside).actorCullR2, inside.lodMidRadius ** 2, 'a cull inside the mid tier is raised to lodMidRadius');
+});
+
+test('OT3-278: the crowd rule is on /metrics -- deferred, relayed-now and batch-frame counters move with the broadcaster', () => {
+  const v = (c: { get(): number | undefined }) => c.get() ?? 0;
+  const d0 = v(metrics.moveCrowdDeferred), r0 = v(metrics.moveRelayNow), b0 = v(metrics.moveBatchFrames);
+  const h = crowd(20, 12);
+  const b1 = v(metrics.moveBatchFrames);
+  assert.ok(b1 > b0, 'the sighting tick sent batch frames');
+  const p = (h.bc as unknown as { roster: Roster }).roster.get(1)!;
+  h.moveTo(p, 555);
+  h.bc.relayNow(p);
+  assert.equal(v(metrics.moveCrowdDeferred), d0 + 1, 'a crowded pose counts as deferred');
+  assert.equal(v(metrics.moveRelayNow), r0, 'a deferred pose is not an immediate relay');
+  h.bc.tick();
+  assert.equal(v(metrics.moveBatchFrames), b1 + 19, 'one batch frame per watcher for the tick');
+  const s = crowd(13, 12);
+  const q = (s.bc as unknown as { roster: Roster }).roster.get(1)!;
+  s.moveTo(q, 777);
+  s.bc.relayNow(q);
+  assert.equal(v(metrics.moveRelayNow), r0 + 1, 'a sparse pose counts once as relayed now (not once per watcher)');
+  assert.equal(v(metrics.moveCrowdDeferred), d0 + 1, 'a sparse pose is never deferred');
+  const out: string[] = [];
+  metrics.moveCrowdDeferred.render(out);
+  assert.ok(out.some((l) => l.startsWith('omwmp_move_crowd_deferred_total ')), out.join(' | '));
 });

@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // s205 (OT3-294): NOBODY COMES, OR YOU GIVE UP. [rules] downed = true.
 //   (c) A is downed and B stays away: the bleed-out (30 s here) runs out and A respawns the
-//       usual way (PlayerDownedEnd bleedout, then the respawn teleport to the harness point).
+//       usual way (PlayerDownedEnd bleedout, then the respawn teleport to Seyda Neen).
 //   (d) A goes down again and holds G for 2 s: DownedGiveUp, an immediate respawn.
 // Written without a run (no client bake in the authoring session): see the ticket's checklist.
 import assert from 'node:assert/strict';
 import { DOWNED_RULES, G, STEP, twoPlayers, downA, downedOf } from './_downed.mjs';
 
-export const serverRules = DOWNED_RULES;
+// OT3-278: the harness default respawn (26,25) is the Example Suite village -- open sea in retail
+// data. Seyda Neen on land instead (s172's walk spot), where a probe can stand.
+export const serverRules = `${DOWNED_RULES}respawnCellKey = "-2,-9"\nrespawnX = -12288.0\nrespawnY = -69632.0\nrespawnZ = 87.0\n`;
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-const RESPAWN = { x: 216831, y: 204909, z: 513 }; // the harness [rules] respawn point
+const RESPAWN = { x: -12288, y: -69632, z: 87 }; // this scenario's [rules] respawn point (Seyda Neen)
 const near = (p) => p && Math.hypot(p.x - RESPAWN.x, p.y - RESPAWN.y) < 256;
 
 export default async function run(ctx) {

@@ -1314,6 +1314,14 @@ for (const file of files) {
     const unclassified = [...new Set([
       ...clients.flatMap((c) => c.logMatches?.(/UNCLASSIFIED SCRIPT /) ?? []),
       ...peerBufs.flatMap((b) => b.join('').split(NL).filter((l) => l.includes('UNCLASSIFIED SCRIPT '))),
+      // OT3-278: the SERVER-MANAGED peer's stdout reaches us only as the server's simpeer.output
+      // log lines (core/simpeer.ts forwards every "[mp]" line at info). Read them too, but only
+      // when this run turned script classes on (the scenario's serverRules or
+      // HARNESS_EXTRA_CONFIG names scriptClasses), so runs without the switch are unchanged.
+      ...(/scriptClasses\s*=\s*true/.test(`${serverRules ?? ''}\n${(process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n')}`) && server
+        ? String(server.logTail(400_000)).split(NL).filter((l) => l.includes('"simpeer.output"') && l.includes('UNCLASSIFIED SCRIPT '))
+          .map((l) => l.slice(l.indexOf('UNCLASSIFIED SCRIPT ')).replace(/\\?"[,}].*$/, ''))
+        : []),
     ].map((l) => l.replace(/^.*UNCLASSIFIED SCRIPT /, '').trim()))];
     if (!err && unclassified.length) {
       err = new Error(`${unclassified.length} script(s) ran that scripts/mp/scriptclasses.lua does not classify: `

@@ -1403,6 +1403,11 @@ local function dispatch(cmd)
         -- (a lever, a crank, a chest), through the engine's own activation (s211).
         local actRec = cmd:match('^activate:(.+)$')
         if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
+        -- mwscript:<recordId>:<line>: one MWScript line on the nearest content ref of that
+        -- record, run as that ref's dialogue result would run it (s209). The record id holds no
+        -- ':'; the line may.
+        local msRec, msLine = cmd:match('^mwscript:([^:]+):(.+)$')
+        if msRec then core.sendGlobalEvent('mpTestRunScript', { id = msRec, line = msLine }) end
         if cmd == 'door:toggle' then core.sendGlobalEvent('mpDoorToggle', {}) end
         -- door:enter: walk through the nearest LOAD door, the way a player does (s117).
         if cmd == 'door:enter' then core.sendGlobalEvent('mpDoorEnter', {}) end

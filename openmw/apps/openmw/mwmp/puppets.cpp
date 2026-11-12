@@ -719,6 +719,21 @@ namespace MWMP
                 if (!fresh)
                     return false;
                 sCauser = player; // until the enclosing ScriptRunScope ends
+                // OT3-278: one line per forwarded activation a script's OnActivate took (s211
+                // asserts it once). At most 4 a second, like the other [mp] narration.
+                if (trigger == CauseTrigger::Activate)
+                {
+                    static std::chrono::steady_clock::time_point lastLine{};
+                    static int burst = 0;
+                    if (now - lastLine > std::chrono::seconds(1))
+                    {
+                        lastLine = now;
+                        burst = 0;
+                    }
+                    if (++burst <= 4)
+                        Log(Debug::Info) << "[mp] script activate consumed: " << sRunningScript << " ref "
+                                         << ref.mIndex << " by " << player;
+                }
                 return true;
             }
         }

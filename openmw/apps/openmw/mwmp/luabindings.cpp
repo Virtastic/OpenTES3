@@ -27,6 +27,9 @@
 #include <components/lua/serialization.hpp>
 
 #include "../mwbase/dialoguemanager.hpp"
+#ifdef OMW_TEST_HOOKS
+#include "../mwdialogue/dialoguemanagerimp.hpp" // OT3-278: mp.testRunResult
+#endif
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/journal.hpp"
@@ -723,6 +726,23 @@ namespace MWMP
                 },
                 "mpActivateForScript");
         };
+#ifdef OMW_TEST_HOOKS
+        // OT3-278 (test builds only; release builds compile this out like engine.cpp's omw_debug_*
+        // exports): mp.testRunResult(obj, line) runs ONE MWScript line with `obj` as the implicit
+        // ref, the same way a dialogue result with `obj` as the speaker runs (DialogueManager::
+        // executeScript: obj's locals, the "@dialogue:<record>" script scope), so AddItem /
+        // RemoveItem / Lock / Unlock record their real ScriptEffect notes (the mwscript: hook, s209).
+        api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line) {
+            std::string script(line);
+            luaManager->addAction(
+                [object, script] {
+                    auto* dm = static_cast<MWDialogue::DialogueManager*>(
+                        &*MWBase::Environment::get().getDialogueManager());
+                    dm->testRunResult(script, object.ptr());
+                },
+                "mpTestRunResult");
+        };
+#endif
         // OT3-283: the player whose action the running script serves (0 = none / not the peer).
         // Meaningful only DURING a script run -- the engine hooks that call into Lua
         // synchronously (_onGlobalVariableChanged, onQuestUpdate) read it there.

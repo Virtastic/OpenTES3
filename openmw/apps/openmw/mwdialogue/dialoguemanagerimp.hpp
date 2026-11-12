@@ -83,6 +83,13 @@ namespace MWDialogue
     public:
         DialogueManager(const Compiler::Extensions& extensions, Translation::Storage& translationDataStorage);
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-278 (test builds only, mp.testRunResult): one MWScript line run exactly as `actor`'s
+        /// dialogue result (its locals, the "@dialogue:<record>" script scope), so the opcodes record
+        /// their real script-effect notes. Release builds do not have it.
+        void testRunResult(const std::string& script, const MWWorld::Ptr& actor) { executeScript(script, actor); }
+#endif
+
         void clear() override;
 
         bool isInChoice() const override;

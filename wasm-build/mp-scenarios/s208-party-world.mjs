@@ -12,8 +12,10 @@
 //      never a whole-cell CellSnapshotReplace (no world.cell_snapshot_replace for the cell),
 //      and the page's #loading stays hidden. phase.party_shift for A, reason left_party.
 //
-// The client receives PhaseShift but keeps no mirror of it, so the shift is asserted on the
-// server's phase.party_shift log line. RETAIL DATA + a simulating sim peer required.
+// Every shift is asserted twice: on the server's phase.party_shift line (it names the player:
+// id, name, reason, viewing, anchorName) and on THAT client's own mirror of the PhaseShift event
+// (player.lua -> window.omw.state.phaseShift = {viewing, anchorName, reason, at}).
+// RETAIL DATA + a simulating sim peer required.
 import assert from 'node:assert/strict';
 import { PEACEFUL, RETAIL, SEYDA, STEP, deadOrGoneExpr, deadExpr, goneExpr, hitUntil, partyUp, pickShared, seydaPair, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 
@@ -26,7 +28,13 @@ export default async function run(ctx) {
   const [a, b] = await seydaPair(ctx, ['pp-a', 'pp-b']);
   const X = await pickShared(ctx, [a, b], PEACEFUL);
   const nameA = `pp-a-${ctx.runId}`, nameB = `pp-b-${ctx.runId}`;
-  const shiftsOf = (name) => srvEvents(ctx, 'phase.party_shift').filter((e) => JSON.stringify(e).includes(name));
+  const shiftsOf = (name) => srvEvents(ctx, 'phase.party_shift').filter((e) => String(e.name).toLowerCase() === name.toLowerCase());
+  // The client's own record of its last PhaseShift: viewing / reason, and whose world (anchorName
+  // holds the anchor's display name, which contains their launch label).
+  const shiftOn = (c, viewing, reason, anchorLabel) => c.waitFor(`(function(){var s=JSON.parse(window.omw.state.phaseShift||'{}');`
+    + `return s.viewing===${JSON.stringify(viewing)}&&s.reason===${JSON.stringify(reason)}`
+    + (anchorLabel ? `&&String(s.anchorName||'').toLowerCase().indexOf(${JSON.stringify(anchorLabel)})>=0` : '')
+    + ';})()', STEP, `${c.name}'s page recorded PhaseShift ${viewing}/${reason}${anchorLabel ? ' anchored on ' + anchorLabel : ''}`);
 
   // --- 0. B's private kill: B holds dead:X, A does not.
   assert.ok(await hitUntil(ctx, b, X, deadOrGoneExpr(X), { budgetMs: 120_000 }) >= 0, `B never killed "${X}"`);
@@ -38,6 +46,7 @@ export default async function run(ctx) {
   // --- 1. A's party: A anchors, B follows A's world.
   await partyUp(ctx, a, [[b, 'pp-b']]);
   await waitSrv(ctx, 'phase.party_shift', () => shiftsOf(nameB).find((e) => e.reason === 'joined'), STEP, 'B started following A\'s world');
+  await shiftOn(b, 'party', 'joined', 'pp-a');
   await b.waitFor(standingExpr(X), STEP, `B, following A, sees "${X}" again`);
   assert.equal(await a.eval(standingExpr(X)), true, `"${X}" vanished on the anchor's screen`);
   ctx.log('ok: following A, B sees A\'s world (X stands)');
@@ -53,6 +62,7 @@ export default async function run(ctx) {
   const sync = JSON.parse(await a.eval('window.omw.state.socialResult'));
   assert.ok(sync.ok, `PartySync to B refused: ${sync.detail}`);
   await waitSrv(ctx, 'phase.party_shift', () => shiftsOf(nameA).find((e) => e.reason === 'anchor_changed'), STEP, 'A started following B\'s world');
+  await shiftOn(a, 'party', 'anchor_changed', 'pp-b');
   await a.waitFor(goneExpr(X), STEP, `A, following B, no longer sees "${X}"`);
   await b.waitFor(goneExpr(X), STEP, `B, the anchor, sees "${X}" gone (B's own world)`);
   ctx.log('ok: B anchors, both see B\'s world (X gone)');
@@ -67,7 +77,8 @@ export default async function run(ctx) {
   const load = JSON.parse(await a.eval('(function(){ clearInterval(window.__s208t); return JSON.stringify(window.__s208); })()')).load;
   ctx.log(`A saw X again ${took} ms after leaving; loading screen shown: ${load}`);
   assert.equal(load, false, 'a loading screen came up when A left the party (the shift must be per-ref deltas, not a reload)');
-  await waitSrv(ctx, 'phase.party_shift', () => shiftsOf(nameA).find((e) => e.reason === 'left_party'), STEP, 'A stopped following');
+  await waitSrv(ctx, 'phase.party_shift', () => shiftsOf(nameA).find((e) => e.reason === 'left_party' && e.viewing === 'own'), STEP, 'A stopped following');
+  await shiftOn(a, 'own', 'left_party');
   // The log line names the cell, not the viewer; nothing else changes anybody's view of Seyda Neen here.
   const replaces = srvEvents(ctx, 'world.cell_snapshot_replace').slice(replacesBefore).filter((e) => e.cellKey === SEYDA);
   assert.equal(replaces.length, 0, `leaving the party sent A a whole-cell CellSnapshotReplace for a one-ref difference: ${JSON.stringify(replaces)}`);

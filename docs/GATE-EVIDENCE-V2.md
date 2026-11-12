@@ -50,18 +50,25 @@ Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) 
 
 Scenarios written for OT3-263..294 (s206-s220) and the existing ones the new rules touch (s51,
 s118, s119, s120, s128, s157, s200), not run yet. Use the sweep command in CLAUDE.md with these
-`SCENARIOS` strings, in this order, on one bake of the branch head (engine with `TEST_HOOKS=1`:
-s206 and s211 use the new `setenabled:` / `activate:` hooks).
+`SCENARIOS` strings, in this order, on one bake of the branch head. The engine MUST be baked with
+`TEST_HOOKS=1` (and the tier2 peer rebuilt): s206 / s211 use the `setenabled:` / `activate:` hooks,
+s209 the `mwscript:` hook, whose engine half is the new test-build-only Lua binding
+`mp.testRunResult` (mwmp/luabindings.cpp, under `#ifdef OMW_TEST_HOOKS`, with
+`DialogueManager::testRunResult` in mwdialogue/dialoguemanagerimp.hpp); s206/s207/s220 read the
+probe's new `enabled` / `fight` fields and `actorProbeOff` (test builds); s211 reads the peer's new
+`[mp] script activate consumed` line (peer C++, so the tier2 rebuild is required).
 
 1. **Smoke, ~15 min** (boot, join, move, see each other, chat, a shared death under the new rules):
    `SCENARIOS="s01 s03 s10 s22 s51"`
 2. **Targeted, ~2.5 h** (the new work; s210-s215 switch `[sharing] scriptClasses` on themselves and
    generate the scanner tables from play/mwdata):
-   `SCENARIOS="s157 s200 s206 s207 s208 s220 s118 s119 s120 s128 s210 s211 s212 s213 s214 s215 s217 s218 s219 s204 s205 s300"`
+   `SCENARIOS="s157 s200 s206 s207 s208 s220 s118 s119 s120 s128 s209 s210 s211 s212 s213 s214 s215 s216 s217 s218 s219 s204 s205 s300"`
 3. **scriptClasses second pass, ~1.5 h** (existing quest scenarios with the switch on and the real
    tables, for every scenario of the run; `mp-harness.mjs` HARNESS_EXTRA_CONFIG / HARNESS_PHASE_TABLES):
    `HARNESS_DOCKER_ARGS='-e HARNESS_EXTRA_CONFIG=[sharing]\nscriptClasses=true -e HARNESS_PHASE_TABLES=auto' SCENARIOS="s62 s114 s123 s124 s184 s197 s200 s201 s202 s203 s206 s207"`
    (no spaces inside the value: run-harness.sh word-splits HARNESS_DOCKER_ARGS.)
 
-s209 (quest items and locks) and s216 (crowd batching) only SKIP until their missing hook / metric
-exists; leave them out of these runs (a SKIP makes the sweep exit 1 without `OMW_ALLOW_SKIP=1`).
+s209 (quest items and locks: `mwscript:` hook, real phase tables from play/mwdata) and s216 (crowd
+batching: reads `omwmp_move_crowd_deferred_total` / `omwmp_move_relay_now_total` /
+`omwmp_move_batch_frames_total` from /metrics, 20 soak bots) are in the targeted run. s209 passes
+on its gift half alone, and says so, if the tables list no Seyda Neen container/door with a lock op.

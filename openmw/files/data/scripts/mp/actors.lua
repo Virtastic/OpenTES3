@@ -1599,9 +1599,36 @@ function actors.tick(now)
                     guard = isGuard, hp = hp, n = probeN[rec] or 1, puppet = puppeted,
                     id = obj.id, net = deps.netIdOf and deps.netIdOf(obj) or nil,
                     far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                -- OT3-278: enabled (true for every row: a disabled actor leaves activeActors, see
+                -- actorProbeOff below) and fight (the AI Fight setting, modified value).
+                local row = probe[rec]
+                row.enabled = obj.enabled
+                pcall(function() row.fight = types.Actor.stats.ai.fight(obj).modified end)
+                -- @testhook end
             end
         end
         mp.set('actorProbe', json.encode(probe))
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- OT3-278: the DISABLED actors of the player's cell (a disabled ref is not in
+        -- activeActors, so actorProbe cannot tell "disabled" from "out of range"). Content
+        -- actors only, keyed by record: { enabled = false, fight = n }.
+        local off = {}
+        pcall(function()
+            local cell = me and me:isValid() and me.cell
+            if not cell then return end
+            for _, t in ipairs({ types.NPC, types.Creature }) do
+                for _, obj in ipairs(cell:getAll(t)) do
+                    if obj:isValid() and not obj.enabled and obj.contentFile and not probe[obj.recordId] then
+                        local f
+                        pcall(function() f = types.Actor.stats.ai.fight(obj).modified end)
+                        off[obj.recordId] = { enabled = false, fight = f }
+                    end
+                end
+            end
+        end)
+        mp.set('actorProbeOff', json.encode(off))
+        -- @testhook end
         if watchKillRecord then
             mp.set('killCountOf',
                 watchKillRecord .. '=' .. string.format('%.0f', mp.getDeadCount(watchKillRecord)))

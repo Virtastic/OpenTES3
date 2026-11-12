@@ -48,5 +48,10 @@ export default async function run(ctx) {
   assert.equal(String(await b.eval('window.omw.state.reconnectTotal||"0"')), reconnects0, 'B reconnected during the clear');
   assert.ok(!hasFact(await factsOf(ctx, token, nameB), SEYDA, ref), `B still holds a fact on ${ref} after the clear`);
   assert.equal(await a.eval(standingExpr(X)), true, `"${X}" is not standing on A's screen`);
+  // OT3-278 probe: the restored NPC is the content one, enabled and as peaceful as A's copy (not a
+  // hostile fork left behind).
+  const [rb, ra] = [JSON.parse(await b.eval('window.omw.state.actorProbe||"{}"'))[X], JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[X]];
+  assert.ok(rb && rb.enabled === true && typeof rb.fight === 'number' && rb.fight === ra?.fight,
+    `"${X}" came back on B's screen but not as A's peaceful copy: B=${JSON.stringify(rb)} A=${JSON.stringify(ra)}`);
   ctx.log('PASS: a staff /facts clear brought the NPC back on the online player\'s screen at once, without a disconnect');
 }

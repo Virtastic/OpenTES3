@@ -487,6 +487,11 @@ export const metrics = {
   opQueueWait: reg(new Histogram('omwmp_op_queue_wait_seconds', 'Time a world op waited in its lane before it ran.', [], SECONDS_FAST)),
   displayCapped: reg(new Counter('omwmp_display_capped_total', 'Player-views withheld by the per-client display cap (limits.maxVisiblePlayers).', [])),
   relayChecks: reg(new Counter('omwmp_relay_checks_total', 'Sender-candidates examined by the movement relay (rate() = checks/s).', [])),
+  // OT3-278 (OT3-280 crowd rule, core/movement.ts): what relayNow did with each client pose, and
+  // the tick's per-recipient batch frames. Deferred rises only past [limits] relayCrowdThreshold.
+  moveCrowdDeferred: reg(new Counter('omwmp_move_crowd_deferred_total', 'Player poses relayNow left to the next tick\'s batch because the sender had more than relayCrowdThreshold near watchers.', [])),
+  moveRelayNow: reg(new Counter('omwmp_move_relay_now_total', 'Player poses fanned out on arrival (relayNow) to at least one watcher.', [])),
+  moveBatchFrames: reg(new Counter('omwmp_move_batch_frames_total', 'Per-recipient movement batch frames sent by the 66 ms tick.', [])),
   bytesOut: reg(new Counter('omwmp_bytes_out_total', 'Bytes written to player sockets (divide rate() by omwmp_sessions_in_world for bytes/session).', [])),
   bytesIn: reg(new Counter('omwmp_bytes_in_total', 'Bytes read from player sockets.', [])),
   serverCrashes: reg(new Counter('omwmp_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),

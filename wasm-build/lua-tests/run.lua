@@ -5181,6 +5181,45 @@ do
   local gate, first = eng:find('#ifdef OMW_TEST_HOOKS', 1, true), eng:find('EMSCRIPTEN_KEEPALIVE void omw_debug_', 1, true)
   check('engine.cpp compiles the omw_debug_* exports only under OMW_TEST_HOOKS (OT3-13)', gate ~= nil and first ~= nil and gate < first)
 end
+-- ============================== OT3-278: test-hook additions (mwscript:, probe enabled/fight, PhaseShift mirror)
+print('OT3-278 -- the new hooks exist in test builds and are blanked out of release bakes')
+do
+  local function rd(f) return io.open(f):read('*a') end
+  local function strip(src)
+    -- strip-testhooks.awk, in Lua: blank every -- @testhook begin .. end region
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  local pl, gl, ac = rd('./openmw/files/data/scripts/mp/player.lua'), rd('./openmw/files/data/scripts/mp/global.lua'),
+    rd('./openmw/files/data/scripts/mp/actors.lua')
+  check('player.lua dispatches mwscript:<record>:<line> to mpTestRunScript',
+    pl:find("cmd:match('^mwscript:([^:]+):(.+)$')", 1, true) ~= nil and pl:find("core.sendGlobalEvent('mpTestRunScript'", 1, true) ~= nil)
+  check('global.lua mpTestRunScript runs the line through mp.testRunResult on the nearest content ref',
+    gl:find('mpTestRunScript = function(data)', 1, true) ~= nil and gl:find('pcall(mp.testRunResult, best', 1, true) ~= nil)
+  check('mpTestRunScript is blanked out of the release bake', not strip(gl):find('mpTestRunScript', 1, true))
+  check('mpTestSetEnabled / mpTestActivate are blanked out of the release bake',
+    not strip(gl):find('mpTestSetEnabled', 1, true) and not strip(gl):find('mpTestActivate', 1, true))
+  check('the actor probe carries enabled and fight (test builds)', ac:find('row.enabled = obj.enabled', 1, true) ~= nil
+    and ac:find('row.fight = types.Actor.stats.ai.fight(obj).modified', 1, true) ~= nil)
+  check('the probe fields and actorProbeOff are blanked out of the release bake',
+    not strip(ac):find('row.fight', 1, true) and not strip(ac):find('actorProbeOff', 1, true)
+    and strip(ac):find("mp.set('actorProbe', json.encode(probe))", 1, true) ~= nil)
+  check('player.lua mirrors MP_PhaseShift as phaseShift', pl:find('MP_PhaseShift = function(data)', 1, true) ~= nil
+    and pl:find("mp.set('phaseShift', json.encode({ viewing = ", 1, true) ~= nil)
+  local lb = rd('./openmw/apps/openmw/mwmp/luabindings.cpp')
+  local g, b = lb:find('#ifdef OMW_TEST_HOOKS\n        // OT3-278', 1, true), lb:find('api["testRunResult"]', 1, true)
+  local e = b and lb:find('#endif', b, true)
+  check('mp.testRunResult is compiled only under OMW_TEST_HOOKS', g ~= nil and b ~= nil and e ~= nil and g < b)
+  local dm = rd('./openmw/apps/openmw/mwdialogue/dialoguemanagerimp.hpp')
+  local g2, t2 = dm:find('#ifdef OMW_TEST_HOOKS', 1, true), dm:find('void testRunResult(', 1, true)
+  check('DialogueManager::testRunResult is compiled only under OMW_TEST_HOOKS', g2 ~= nil and t2 ~= nil and g2 < t2
+    and dm:find('#endif', t2, true) ~= nil)
+end
 -- ============================== OT3-103: emotes and /me (client side)
 print('chat -- action lines and emote animations')
 do

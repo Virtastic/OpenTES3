@@ -103,6 +103,9 @@ export const goneExpr = (rec) => `!JSON.parse(window.omw.state.actorProbe||"{}")
 /** Killed on this screen: a corpse, or already hidden by the viewer's `dead` fact (a fork's end
  *  writes it, and the fact delta can take the body away before a probe tick sees the corpse). */
 export const deadOrGoneExpr = (rec) => `((${deadExpr(rec)}) || (${goneExpr(rec)}))`;
+/** OT3-278: DISABLED on this screen (not merely absent): out of the active actors and listed as a
+ *  disabled content actor of the player's cell (actorProbeOff, test builds). */
+export const disabledExpr = (rec) => `(${goneExpr(rec)} && ((JSON.parse(window.omw.state.actorProbeOff||"{}")[${JSON.stringify(rec)}]||{}).enabled === false))`;
 export const standingExpr = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead!==true;})()`;
 export const killTally = async (c) => {
   const m = String(await c.eval('window.omw.state.killCountOf||""')).match(/^(.*)=(\d+)$/);
