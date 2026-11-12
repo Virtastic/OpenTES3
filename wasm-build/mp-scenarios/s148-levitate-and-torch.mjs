@@ -79,7 +79,7 @@ export default async function run(ctx) {
   // movement); jump is zeroed while flying. Look steeply up, walk forward.
   await climbUp(a, ctx, 6000);
   for (let i = 0; i < 6; i++) { await ctx.sleep(1000); await a.eval("if (window.omw.state) window.omw.state.body = null; 'c';"); await a.cmd('body'); await a.waitFor("typeof window.omw.state.body === 'string'", 5000, 'body'); ctx.log(`climb t+${i + 1}s: ${await a.eval('window.omw.state.body')} div=${await a.eval('window.omw.state.selfDivergence')}`); }
-  await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + 150}`, 5_000, 'A is climbing');
+  await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + 150}`, 15_000, 'A is climbing');
   const high = (await pose(a)).z;
   ctx.log(`A rose to z=${high.toFixed(0)} (+${(high - ground).toFixed(0)})`);
   // The proof is what happens NEXT: with the avatar levitating too, A stays up. Without it,

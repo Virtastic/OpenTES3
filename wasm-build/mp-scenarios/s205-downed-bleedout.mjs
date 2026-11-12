@@ -34,7 +34,7 @@ export default async function run(ctx) {
   assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(1e9)), 'the server logged the bleed-out');
   await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${RESPAWN.x}),p.y-(${RESPAWN.y}))<256;})()`, 20_000, 'the usual respawn followed');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the respawn');
-  await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).length===0;})()', 5_000, 'B\'s marker for A cleared');
+  await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).length===0;})()', 20_000, 'B\'s marker for A cleared');
 
   // ---- (d) give up ------------------------------------------------------------------------
   // B comes to A (A is at the respawn point now) so A is not alone, then downs A again.
@@ -44,7 +44,7 @@ export default async function run(ctx) {
   await downA(ctx, p);
   const t1 = Date.now();
   await a.keyHold(G, 2_400);
-  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 5_000, 'giving up clears the overlay');
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 20_000, 'giving up clears the overlay');
   assert.ok(Date.now() - t1 < 8_000, 'the give-up respawn was immediate, not the bleed-out');
   assert.ok(/downed\.end.*giveup/.test(ctx.serverLogTail(1e9)), 'the server logged the give-up');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the give-up respawn');

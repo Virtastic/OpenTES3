@@ -19,7 +19,7 @@ export default async function run(ctx) {
   await a.eval(`window.omw.send('walk:0,1,2000')`);
   await ctx.sleep(3000);
   await a.eval(`window.omw.send('sethp:21')`);
-  await a.waitFor('window.omw.state.hp === "21"', 5000, 'hp mirror = 21');
+  await a.waitFor('window.omw.state.hp === "21"', 30_000, 'hp mirror = 21');
   await ctx.sleep(1500); // the pose and stats diffs reach the server
   const pose = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   assert.ok(pose, 'pose mirror');

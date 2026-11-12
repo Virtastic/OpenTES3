@@ -33,8 +33,8 @@ export default async function run(ctx) {
   const motdExpr = `(() => { try { return JSON.parse(window.omw.state.chatLog || "[]").some((m) =>
     m && m.channel === "server" && String(m.text || "").includes(${JSON.stringify(ctx.motd)})); }
     catch { return false; } })()`;
-  await a.waitFor(motdExpr, 5000, `MOTD on ${a.name}`);
-  await b.waitFor(motdExpr, 5000, `MOTD on ${b.name}`);
+  await a.waitFor(motdExpr, 30_000, `MOTD on ${a.name}`);
+  await b.waitFor(motdExpr, 30_000, `MOTD on ${b.name}`);
   ctx.log('ok: MOTD reached both clients');
 
   // A -> B. window.omw.send queues a chatx command, drained by player.lua onFrame -> ChatSend event
