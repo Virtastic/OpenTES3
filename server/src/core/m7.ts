@@ -21,6 +21,7 @@ import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '.
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
+import { validateRecord } from './recordschema';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -92,29 +93,7 @@ const RESET_TICK_MS = 1_000;
 // effects, the strongest retail weapons (Daedric claymore, Chrysamere) top out near 50 per swing
 // type; armor rating, enchant charge, speed and reach get the same treatment. A record over the
 // line is a cheat, not a mod.
-const MAX_EFFECT_MAGNITUDE = 100;
-const MAX_EFFECT_DURATION = 1440;
-const MAX_EFFECTS = 8;
-const MAX_WEAPON_DAMAGE = 4 * 50;
-const MAX_ARMOR = 200;
-const MAX_CHARGE = 400;
-const MAX_SPEED = 2;
-const MAX_REACH = 2;
-const DAMAGE_FIELDS = ['chopMinDamage', 'chopMaxDamage', 'slashMinDamage', 'slashMaxDamage', 'thrustMinDamage', 'thrustMaxDamage'];
-// #360: a spell's cost is client-declared and the engine bills magicka from it. The vanilla
-// formula (spellmaker) is 0.1 x baseCost x avg(magnitude) x (1 + duration) per effect, and
-// the server does not know an effect's baseCost (the cheapest vanilla ones are a few tenths),
-// so the floor is Σ(magnitudeMax x max(duration,1)) / 100: below it the spell is free, above
-// it the engine's own figure decides. Clamped to >= 1. An autocalc spell carries no cost.
-function minSpellCost(effects: Record<string, unknown>[]): number {
-  let sum = 0;
-  for (const e of effects) {
-    const mag = typeof e['magnitudeMax'] === 'number' ? e['magnitudeMax'] : 0;
-    const dur = typeof e['duration'] === 'number' ? Math.max(1, e['duration']) : 1;
-    sum += (mag * dur) / 100;
-  }
-  return Math.max(1, Math.floor(sum));
-}
+// The bounds themselves live with the field schema (recordschema.ts, OT3-278 wire F1).
 // ECONOMY FIX 4: a player-made item's `value` (its price at every merchant) was uncapped. It is
 // CLAMPED rather than refused -- the author's own engine already made the item, and refusing
 // the record loses it -- to the retail ceilings: a potion is worth at most MAX_POTION_VALUE
@@ -129,21 +108,7 @@ export function clampRecordValue(data: unknown, kind?: string): void {
   if (typeof d['value'] === 'number') d['value'] = Math.max(0, Math.min(cap, Math.floor(d['value'])));
   if (typeof d['weight'] === 'number' && d['weight'] < 0) d['weight'] = 0;
 }
-function recordWithinCaps(data: unknown, kind?: string): boolean {
-  if (!data || typeof data !== 'object') return true;
-  const d = data as Record<string, unknown>;
-  const over = (v: unknown, cap: number) => typeof v === 'number' && (v > cap || v < 0);
-  if (DAMAGE_FIELDS.some((f) => over(d[f], MAX_WEAPON_DAMAGE))) return false;
-  if (over(d['baseArmor'], MAX_ARMOR) || over(d['charge'], MAX_CHARGE) || over(d['speed'], MAX_SPEED) || over(d['reach'], MAX_REACH)) return false;
-  const effects = Array.isArray(d['effects']) ? d['effects'] as Record<string, unknown>[] : [];
-  if (effects.length > MAX_EFFECTS) return false;
-  if (effects.some((e) => e && typeof e === 'object'
-    && (over(e['magnitudeMin'], MAX_EFFECT_MAGNITUDE) || over(e['magnitudeMax'], MAX_EFFECT_MAGNITUDE)
-      || over(e['duration'], MAX_EFFECT_DURATION)))) return false;
-  // Only a SPELL bills its cost from the record (an enchantment spends charge, a potion nothing).
-  if (kind === 'spell' && d['isAutocalc'] !== true && effects.length > 0 && typeof d['cost'] === 'number' && d['cost'] < minSpellCost(effects)) return false;
-  return true;
-}
+// (recordWithinCaps moved to recordschema.ts validateRecord; the value clamp above runs before it.)
 
 // OT3-108: one personal rest/wait; the engine's own wait dialog tops out at 24 h, travel ~a day.
 const MAX_PERSONAL_HOURS = 30 * 24;
@@ -314,7 +279,7 @@ export class WorldM7 {
     // join payload no longer grows with the records the world has ever made. An empty batch still
     // goes out: a client waiting on RecordsSync to know the set has arrived must not wait forever.
     player.knownRecords ??= new Set(); // (chat history may already have named some)
-    this.sendRecordsSync(player, this.ctx.records.authoredBy(player.accountKey));
+    this.sendRecordsSync(player, this.ctx.records.authoredBy(player.accountKey).filter((r) => !r.quarantined));
   }
 
   /** OT3-81: lazy delivery. Called before any event body goes to `player`: ships (ahead of that
@@ -324,12 +289,17 @@ export class WorldM7 {
     if (refs.length === 0) return;
     const known = (player.knownRecords ??= new Set());
     let missing: CustomRecord[] | undefined;
-    for (const id of refs) {
-      if (known.has(id)) continue;
+    const want = (id: string): void => {
+      if (known.has(id) || missing?.some((m) => m.recordNetId === id)) return;
       const rec = this.ctx.records.get(id);
-      if (!rec) continue; // not a record (or one this deployment never minted)
+      if (!rec || rec.quarantined) return; // not a record, or one no engine may build (OT3-278)
+      // An enchanted item's enchantment goes FIRST: the receiver resolves `enchant` against the
+      // records it has already built and drops one it has not (world.lua applyRecord).
+      const dep = (rec.data as { enchant?: unknown } | null)?.enchant;
+      if (typeof dep === 'string' && dep.startsWith('mp_enchantment_') && dep !== id) want(dep);
       (missing ??= []).push(rec);
-    }
+    };
+    for (const id of refs) want(id);
     if (missing) this.sendRecordsSync(player, missing);
   }
 
@@ -405,13 +375,19 @@ export class WorldM7 {
     const playerId = player.id;
     const accountKey = player.accountKey;
     const jsData = lToJs(data) as JsLike;
-    clampRecordValue(jsData, kind); // economy fix 4: a 1e6-gold potion sells for any purse
-    if (!recordWithinCaps(jsData, kind)) {
-      // Same refusal as a malformed body: logged, counted, no ack (the client treats an
-      // unacked tempId as a failed creation).
+    clampRecordValue(jsData, kind); // economy fix 4: a 1e6-gold potion sells for any purse Before the schema check: a clamped value is inside its bounds.
+    // OT3-278 (wire F1): the body is checked against the fields an honest client sends for this
+    // kind (recordschema.ts): no `mwscript`, `enchant` only a custom enchantment this player made
+    // or was given, finite numbers inside the vanilla caps, mesh/icon paths only.
+    const verdict = validateRecord(kind, jsData, (id) => {
+      const rec = this.ctx.records.get(id);
+      return !!rec && rec.kind === 'enchantment' && !rec.quarantined
+        && (rec.byAccount === accountKey || !!player.knownRecords?.has(id));
+    });
+    if (verdict) {
       metrics.recordsRefused.inc();
-      log('warn', 'records.dropped', { from: player.name, account: accountKey, kind, why: 'beyond caps' });
-      player.peer.sendEvent('RecordCreateRefused', { tempId, reason: 'beyond caps' });
+      log('warn', 'records.dropped', { from: player.name, account: accountKey, kind, why: verdict.why });
+      player.peer.sendEvent('RecordCreateRefused', { tempId, reason: verdict.beyondCaps ? 'beyond caps' : 'invalid field' });
       return;
     }
     const json = JSON.stringify(jsData);

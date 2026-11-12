@@ -1,0 +1,187 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278 (wire F1): THE SHAPE OF A PLAYER-MADE RECORD. A RecordCreate body is client-authored,
+// stored, and replayed to every viewer and to the sim peer, whose engine builds a real record
+// from it (world.lua applyRecord -> createRecordDraft). The engine honours every field a draft
+// carries -- `mwscript` attaches any retail script, `enchant` any retail enchantment -- so the
+// body is checked against what an HONEST client sends and nothing else:
+//
+//   world.lua recordData() copies RECORD_FIELDS (name model icon weight value type health
+//   baseArmor enchantCapacity isScroll skill *Damage speed reach text isAutocalc cost charge
+//   alwaysSucceedFlag starterSpellFlag) as far as the record has them, `enchant` mapped to the
+//   enchantment's SERVER id (an enchanted item waits for its enchantment's ack first), and
+//   `effects` (id affectedSkill affectedAttribute range area magnitudeMin magnitudeMax duration).
+//   Which of those a record has is fixed by its type (mwlua/types/*.cpp, magictypebindings.cpp),
+//   so the list per kind below is exactly that intersection. It never sends `mwscript`.
+//
+// Every number must be finite (NaN > cap is false, so the old caps let NaN through) and inside
+// the vanilla bounds (spellmaker/enchanter sliders: magnitude 100, duration 1440 s, area 50,
+// eight effects; retail weapon damage ~50 per swing type).
+
+const MAX_EFFECT_MAGNITUDE = 100;
+const MAX_EFFECT_DURATION = 1440;
+const MAX_EFFECT_AREA = 50;
+const MAX_EFFECTS = 8;
+const MAX_WEAPON_DAMAGE = 4 * 50;
+const MAX_ARMOR = 200;
+const MAX_CHARGE = 400;
+const MAX_SPEED = 2;
+const MAX_REACH = 2;
+const MAX_NAME = 128;
+const MAX_PATH = 256;
+const MAX_TEXT = 32 * 1024;
+const MAX_ID = 64;
+
+type Rule =
+  | { t: 'num'; min: number; max: number; int?: boolean }
+  | { t: 'bool'; only?: boolean }
+  | { t: 'str'; max: number }
+  | { t: 'model' } | { t: 'icon' } | { t: 'enchant' } | { t: 'effects' };
+
+const num = (min: number, max: number, int = false): Rule => ({ t: 'num', min, max, int });
+const NAME: Rule = { t: 'str', max: MAX_NAME };
+const ITEM: Record<string, Rule> = {
+  name: NAME, model: { t: 'model' }, icon: { t: 'icon' },
+  weight: num(0, 1000), value: num(0, 10_000_000),
+};
+const ENCHANTABLE: Record<string, Rule> = { ...ITEM, enchantCapacity: num(0, 100_000), enchant: { t: 'enchant' } };
+const DMG = num(0, MAX_WEAPON_DAMAGE);
+
+export const RECORD_SCHEMA: Record<string, Record<string, Rule>> = {
+  armor: { ...ENCHANTABLE, type: num(0, 10, true), health: num(0, 100_000), baseArmor: num(0, MAX_ARMOR) },
+  weapon: {
+    ...ENCHANTABLE, type: num(-1, 13, true), health: num(0, 100_000),
+    chopMinDamage: DMG, chopMaxDamage: DMG, slashMinDamage: DMG, slashMaxDamage: DMG,
+    thrustMinDamage: DMG, thrustMaxDamage: DMG, speed: num(0, MAX_SPEED), reach: num(0, MAX_REACH),
+  },
+  clothing: { ...ENCHANTABLE, type: num(0, 9, true) },
+  book: { ...ENCHANTABLE, text: { t: 'str', max: MAX_TEXT }, isScroll: { t: 'bool' }, skill: { t: 'str', max: MAX_ID } },
+  potion: { ...ITEM, effects: { t: 'effects' }, isAutocalc: { t: 'bool' } },
+  misc: { ...ITEM },
+  // The spellmaker makes type 0 (Spell) only, never an always-succeeding or starter spell.
+  spell: {
+    name: NAME, type: num(0, 0, true), cost: num(0, 100_000), isAutocalc: { t: 'bool' },
+    alwaysSucceedFlag: { t: 'bool', only: false }, starterSpellFlag: { t: 'bool', only: false },
+    effects: { t: 'effects' },
+  },
+  enchantment: {
+    name: NAME, type: num(0, 3, true), cost: num(0, 100_000), charge: num(0, MAX_CHARGE),
+    isAutocalc: { t: 'bool' }, effects: { t: 'effects' },
+  },
+};
+
+const EFFECT_RULES: Record<string, Rule> = {
+  id: { t: 'str', max: MAX_ID }, affectedSkill: { t: 'str', max: MAX_ID }, affectedAttribute: { t: 'str', max: MAX_ID },
+  range: num(0, 2, true), area: num(0, MAX_EFFECT_AREA),
+  magnitudeMin: num(0, MAX_EFFECT_MAGNITUDE), magnitudeMax: num(0, MAX_EFFECT_MAGNITUDE),
+  duration: num(0, MAX_EFFECT_DURATION),
+};
+
+// A VFS path as the engine reports one: relative, no parent hops, no drive or scheme, one of the
+// mesh / texture extensions the base items carry. '' is an icon the engine accepts (no icon).
+const PATH_CHARS = /^[A-Za-z0-9 _\-.'()\\/]+$/;
+function okPath(v: string, exts: RegExp): boolean {
+  if (v.length > MAX_PATH || !PATH_CHARS.test(v)) return false;
+  if (v.startsWith('/') || v.startsWith('\\') || /(^|[\\/])\.\.([\\/]|$)/.test(v)) return false;
+  return exts.test(v);
+}
+const MODEL_EXT = /\.(nif|osgt|dae)$/i;
+const ICON_EXT = /\.(dds|tga|bmp|png|jpg)$/i;
+const ENCHANT_ID = /^mp_enchantment_\d+$/;
+
+/** Who may an `enchant` id name: a custom enchantment this player authored or was given. */
+export type EnchantCheck = (id: string) => boolean;
+
+function check(rule: Rule, v: unknown, enchantOk: EnchantCheck | undefined): string | undefined {
+  switch (rule.t) {
+    case 'num':
+      if (typeof v !== 'number' || !Number.isFinite(v)) return 'not a finite number';
+      if (v < rule.min || v > rule.max) return 'out of bounds';
+      if (rule.int && !Number.isInteger(v)) return 'not an integer';
+      return undefined;
+    case 'bool':
+      if (typeof v !== 'boolean') return 'not a boolean';
+      if (rule.only !== undefined && v !== rule.only) return 'flag not settable by the game';
+      return undefined;
+    case 'str': return typeof v === 'string' && v.length <= rule.max ? undefined : 'bad string';
+    case 'model': return typeof v === 'string' && okPath(v, MODEL_EXT) ? undefined : 'bad model path';
+    case 'icon': return typeof v === 'string' && (v === '' || okPath(v, ICON_EXT)) ? undefined : 'bad icon path';
+    case 'enchant':
+      if (v === '') return undefined;
+      if (typeof v !== 'string' || !ENCHANT_ID.test(v)) return 'enchant is not a player-made enchantment';
+      if (enchantOk && !enchantOk(v)) return 'enchant is not one this player made or was given';
+      return undefined;
+    case 'effects': {
+      // LSER arrays arrive as JS arrays after lToJs; a stored body is JSON (an array too).
+      if (!Array.isArray(v)) return 'effects not a list';
+      if (v.length > MAX_EFFECTS) return 'too many effects';
+      for (const e of v) {
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return 'bad effect';
+        const ent = Object.entries(e as Record<string, unknown>);
+        if (!ent.some(([k]) => k === 'id')) return 'effect without id';
+        for (const [k, x] of ent) {
+          const r = EFFECT_RULES[k];
+          if (!r) return `unknown effect field ${k}`;
+          const why = check(r, x, enchantOk);
+          if (why) return `effect ${k}: ${why}`;
+        }
+      }
+      return undefined;
+    }
+  }
+}
+
+// The vanilla spellmaker floor (#360): Σ(magnitudeMax x max(duration,1)) / 100, at least 1.
+function minSpellCost(effects: Record<string, unknown>[]): number {
+  let sum = 0;
+  for (const e of effects) {
+    const mag = typeof e['magnitudeMax'] === 'number' ? e['magnitudeMax'] : 0;
+    const dur = typeof e['duration'] === 'number' ? Math.max(1, e['duration']) : 1;
+    sum += (mag * dur) / 100;
+  }
+  return Math.max(1, Math.floor(sum));
+}
+
+/** undefined = acceptable; otherwise why the body is refused. `beyondCaps` separates a number
+ *  over the vanilla line (the long-standing 'beyond caps' refusal) from a field that has no
+ *  business being there. */
+export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantCheck): { why: string; beyondCaps: boolean } | undefined {
+  const schema = RECORD_SCHEMA[kind];
+  if (!schema) return { why: 'unknown kind', beyondCaps: false };
+  if (Array.isArray(data) && data.length === 0) data = {}; // an empty LSER table decodes as []
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { why: 'not a table', beyondCaps: false };
+  const d = data as Record<string, unknown>;
+  for (const [k, v] of Object.entries(d)) {
+    const rule = schema[k];
+    if (!rule) return { why: `field ${k} not allowed on ${kind}`, beyondCaps: false };
+    const why = check(rule, v, enchantOk);
+    if (why) return { why: `${k}: ${why}`, beyondCaps: /out of bounds|too many effects/.test(why) };
+  }
+  if (kind === 'spell' && d['isAutocalc'] !== true && Array.isArray(d['effects']) && d['effects'].length > 0
+    && typeof d['cost'] === 'number' && d['cost'] < minSpellCost(d['effects'] as Record<string, unknown>[])) {
+    return { why: 'cost below the spellmaker floor', beyondCaps: true };
+  }
+  return undefined;
+}
+
+/** A record already in the store, written before the schema existed: drop every field the schema
+ *  does not allow for its kind (mwscript, a retail enchant, a bad path), and report whether what
+ *  is left is still a valid record. `quarantine` = a kept field is still out of bounds: the
+ *  record is not delivered to any engine. */
+export function sanitiseStoredRecord(kind: string, data: unknown): { data: Record<string, unknown>; dropped: string[]; quarantine: boolean } {
+  const schema = RECORD_SCHEMA[kind];
+  const out: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  if (!schema || !data || typeof data !== 'object' || Array.isArray(data)) return { data: out, dropped: ['*'], quarantine: true };
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+    const rule = schema[k];
+    if (!rule || v === null) { dropped.push(k); continue; }
+    const why = check(rule, v, undefined);
+    // A wrong field is dropped; a number over the line stays and quarantines the record (an item
+    // silently losing its damage is worse than a record that does not resolve).
+    if (why && (rule.t === 'num' || rule.t === 'effects')) { out[k] = v; continue; }
+    if (why) { dropped.push(k); continue; }
+    out[k] = v;
+  }
+  return { data: out, dropped, quarantine: validateRecord(kind, out) !== undefined };
+}

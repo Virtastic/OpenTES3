@@ -565,15 +565,38 @@ local function applyRecord(entry)
         print('[mp] RecordsSync: unsupported kind ' .. tostring(entry.kind))
         return
     end
+    -- OT3-278 (wire F1): only the fields recordData() sends, never `mwscript` or `template`,
+    -- and `enchant` only when it names a custom enchantment this engine has already built
+    -- from the server's registry (a retail enchantment id is dropped, not resolved). The
+    -- server checks the same thing; this is the second wall for a record stored before it.
+    local src = type(entry.data) == 'table' and entry.data or {}
     local data = {}
-    for k, v in pairs(entry.data or {}) do data[k] = v end
-    if type(data.enchant) == 'string' then
-        data.enchant = toLocalId(data.enchant)
+    for _, field in ipairs(RECORD_FIELDS) do
+        local v = src[field]
+        local tv = type(v)
+        if tv == 'string' or tv == 'boolean' or (tv == 'number' and v == v and v ~= math.huge and v ~= -math.huge) then
+            data[field] = v
+        end
     end
-    if type(data.effects) == 'table' then
+    if type(src.enchant) == 'string' and src.enchant ~= '' then
+        if netToLocal[src.enchant] then
+            data.enchant = netToLocal[src.enchant]
+        else
+            print('[mp] RecordsSync: ' .. netId .. ' names an enchantment that is not a shared record; dropped')
+        end
+    end
+    if type(src.effects) == 'table' then
         -- LSER arrays come back 1-based integer-keyed, which is what createRecordDraft wants.
         local effects = {}
-        for _, e in ipairs(data.effects) do effects[#effects + 1] = e end
+        for _, e in ipairs(src.effects) do
+            if type(e) == 'table' then
+                local copy = {}
+                for _, field in ipairs(EFFECT_FIELDS) do
+                    if e[field] ~= nil then copy[field] = e[field] end
+                end
+                effects[#effects + 1] = copy
+            end
+        end
         data.effects = effects
     end
     local ok, rec = pcall(function()

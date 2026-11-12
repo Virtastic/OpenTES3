@@ -701,7 +701,7 @@ test('a world full of custom records is still joinable, and stops accepting more
   const dataDir = tmpDataDir();
   const fill = new RecordStore(dataDir);
   await fill.ready();
-  for (let i = 0; i < 50_000; i++) await fill.create('potion', { n: i } as never, 'filler');
+  for (let i = 0; i < 50_000; i++) await fill.create('potion', { value: i } as never, 'filler');
   await fill.flush();
   assert.equal(fill.count(), 50_000, 'the fixture must actually reach the ceiling');
 

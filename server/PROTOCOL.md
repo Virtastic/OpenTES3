@@ -1264,7 +1264,7 @@ silently skipped every one of them.
 | `ActorStripLoot` | S→C cell-wide | `{ref|net, cellKey, reason="unique"}` — see §M4 `ActorDeath` |
 | `PlayerCrime` / `PlayerArrest` | S→C (owner) | see §M6 — the peer's crime and arrest reports, forwarded to the wanted player |
 | `StateRefused` | S→C | `{kind=string}` — see §M0 |
-| `RecordCreateRefused` | S→C | `{tempId, reason}` — an M7 record create beyond the caps (src/core/m7.ts) |
+| `RecordCreateRefused` | S→C | `{tempId, reason}` — an M7 record create refused: `beyond caps` (a number over the vanilla line), `invalid field` (a field the kind does not carry, `mwscript`, an `enchant` that is not a custom enchantment the player made or was shown, a non-finite number, a bad mesh/icon path: src/core/recordschema.ts), `record quota reached`, `record ceiling reached` |
 | `TimeOffset` | S→C | `{hours, sky?}` — this character's own clock offset at join (OT3-108: a Rest/Wait moves only the rester's clock). OT3-278: `sky` is the part the client's clock applies — whole days under `[rules] restSky = "shared"` (default), so every screen shows the shared sun the peer burns a vampire by; all of `hours` under `"personal"`. An older client reads `hours` |
 | `SelfTalkedTo` | S→C (owner, LSER) | `{list={ref, …}}` — the NPCs this character has talked to, at join (backlog 230) |
 | `PlayerTitles` | S→C | `{titles=[…]}` — faction titles for nameplates, on change (OT3-99, src/core/titles.ts) |

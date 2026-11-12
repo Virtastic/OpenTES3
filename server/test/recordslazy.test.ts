@@ -29,7 +29,7 @@ test('a player past the per-account record quota is refused, others are not', as
   const dataDir = tmpDataDir();
   const fill = new RecordStore(dataDir);
   await fill.ready();
-  for (let i = 0; i < 1000; i++) await fill.create('potion', { n: i } as never, 'greedy');
+  for (let i = 0; i < 1000; i++) await fill.create('potion', { value: i } as never, 'greedy');
   await fill.close();
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
@@ -38,7 +38,7 @@ test('a player past the per-account record quota is refused, others are not', as
   await c.joinAsNew('Greedy');
   c.sendEvent('RecordCreate', { tempId: 5, kind: 'potion', data: { name: 'one more' } });
   assert.deepEqual((await c.waitEvent('RecordCreateRefused')).value, { tempId: 5, reason: 'record quota reached' });
-  c.sendEvent('RecordCreate', { tempId: 6, kind: 'potion', data: { n: 7 } }); // identical to one it already has
+  c.sendEvent('RecordCreate', { tempId: 6, kind: 'potion', data: { value: 7 } }); // identical to one it already has
   assert.equal(((await c.waitEvent('RecordCreateAck')).value as { tempId: number }).tempId, 6);
   const d = await TestClient.connect(server.port);
   await d.joinAsNew('Modest');

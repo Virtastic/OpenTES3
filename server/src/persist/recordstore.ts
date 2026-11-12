@@ -26,6 +26,7 @@ import { checkpoint, openDb } from './sqlite';
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
 import { timeFlush } from '../metrics';
+import { sanitiseStoredRecord } from '../core/recordschema';
 
 export type RecordKind =
   | 'spell' | 'potion' | 'enchantment' | 'armor' | 'weapon' | 'clothing' | 'book' | 'misc';
@@ -39,6 +40,8 @@ export interface CustomRecord {
   kind: RecordKind;
   data: JsLike;
   byAccount?: string; // informational: who authored it
+  /** OT3-278: a stored body that is still out of bounds after sanitising; never delivered. */
+  quarantined?: boolean;
 }
 
 const MIGRATIONS = [
@@ -92,11 +95,19 @@ export class RecordStore {
     for (const r of rows) {
       this.lastSeq = r.seq;
       if (this.byId.has(r.recordNetId)) continue;
+      // OT3-278 (wire F1): a body stored before the field schema existed may carry a script, a
+      // retail enchantment or a field no honest client sends. Engines only ever get the cleaned
+      // body; the row itself (and so the dedupe key below) is left as written.
+      const clean = sanitiseStoredRecord(r.kind, JSON.parse(r.data));
+      if (clean.dropped.length > 0 || clean.quarantine) {
+        log('warn', 'records.sanitised', { recordNetId: r.recordNetId, kind: r.kind, dropped: clean.dropped.join(','), quarantine: clean.quarantine });
+      }
       const rec: CustomRecord = {
         recordNetId: r.recordNetId,
         kind: r.kind as RecordKind,
-        data: JSON.parse(r.data) as JsLike,
+        data: clean.data as JsLike,
         ...(r.byAccount ? { byAccount: r.byAccount } : {}),
+        ...(clean.quarantine ? { quarantined: true } : {}),
       };
       this.records.push(rec);
       this.byId.set(rec.recordNetId, rec);

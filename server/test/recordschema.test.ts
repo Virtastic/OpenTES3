@@ -1,0 +1,95 @@
+// OT3-278 (wire F1): a player-made record carries only the fields an honest client sends for its
+// kind. No script, no retail enchantment, no NaN; stored bodies from before are cleaned at load.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { RecordStore } from '../src/persist/recordstore';
+import { validateRecord, sanitiseStoredRecord } from '../src/core/recordschema';
+import { TestClient, tmpDataDir } from './helpers';
+
+const boot = (t: test.TestContext, dataDir = tmpDataDir()) => startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+  configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } })
+  .then((s) => { t.after(() => s.close()); return s; });
+
+// What world.lua recordData() produces for an enchanter's ring and a brewed potion.
+const HONEST_ENCH = { type: 3, charge: 0, cost: 12, isAutocalc: false,
+  effects: [{ id: 'fortifyattribute', affectedAttribute: 'strength', range: 0, area: 0, magnitudeMin: 5, magnitudeMax: 5, duration: 0 }] };
+const ring = (enchant: string) => ({ name: 'My Ring', model: 'meshes/c/c_ring_common01.nif', icon: 'icons/c/tx_ring_common01.dds',
+  weight: 0.1, value: 300, type: 8, enchantCapacity: 10, enchant });
+const HONEST_POTION = { name: 'Brew', model: 'meshes\\m\\misc_potion_bargain_01.nif', icon: 'm\\tx_potion_bargain_01.tga', weight: 0.5,
+  value: 12, isAutocalc: false, effects: [{ id: 'restorehealth', range: 0, area: 0, magnitudeMin: 8, magnitudeMax: 8, duration: 4 }] };
+
+test('schema: honest shapes pass, scripts / retail enchantments / NaN / bad paths do not', () => {
+  assert.equal(validateRecord('enchantment', HONEST_ENCH), undefined);
+  assert.equal(validateRecord('potion', HONEST_POTION), undefined);
+  assert.equal(validateRecord('clothing', ring('mp_enchantment_1')), undefined);
+  assert.equal(validateRecord('misc', {}), undefined);
+  assert.equal(validateRecord('misc', []), undefined, 'an empty LSER table decodes as []');
+  assert.match(validateRecord('misc', { name: 'x', mwscript: 'MainQuestScript' })!.why, /mwscript/);
+  assert.match(validateRecord('clothing', ring('ring_artifact_enchant'))!.why, /enchant/);
+  assert.match(validateRecord('weapon', { chopMaxDamage: NaN })!.why, /finite/);
+  assert.match(validateRecord('armor', { model: '../../etc/passwd.nif' })!.why, /model/);
+  assert.match(validateRecord('spell', { name: 's', alwaysSucceedFlag: true })!.why, /flag/);
+  assert.match(validateRecord('spell', { name: 's', type: 1 })!.why, /type/, 'an ability is not spellmaker output');
+  assert.match(validateRecord('potion', { effects: [{ id: 'x', script: 'y' }] })!.why, /unknown effect field/);
+  assert.equal(validateRecord('weapon', { chopMaxDamage: 9999 })!.beyondCaps, true);
+  const s = sanitiseStoredRecord('misc', { name: 'x', mwscript: 'evil', value: 3 });
+  assert.deepEqual(s, { data: { name: 'x', value: 3 }, dropped: ['mwscript'], quarantine: false });
+  assert.equal(sanitiseStoredRecord('weapon', { chopMaxDamage: 9999 }).quarantine, true);
+  assert.deepEqual(sanitiseStoredRecord('clothing', ring('ring_x')).dropped, ['enchant']);
+});
+
+test('RecordCreate over the wire: refused fields are said, own enchantment accepted, foreign one not', async (t) => {
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  await c.joinAsNew('Enchanter');
+  await c.waitEvent('RecordsSync');
+  c.sendEvent('RecordCreate', { tempId: 1, kind: 'misc', data: { name: 'trap', mwscript: 'evilscript' } });
+  assert.deepEqual((await c.waitEvent('RecordCreateRefused')).value, { tempId: 1, reason: 'invalid field' });
+  c.sendEvent('RecordCreate', { tempId: 2, kind: 'clothing', data: ring('blessed_ring_ench') });
+  assert.deepEqual((await c.waitEvent('RecordCreateRefused')).value, { tempId: 2, reason: 'invalid field' });
+  c.sendEvent('RecordCreate', { tempId: 3, kind: 'clothing', data: ring('mp_enchantment_999') });
+  assert.deepEqual((await c.waitEvent('RecordCreateRefused')).value, { tempId: 3, reason: 'invalid field' }, 'one that does not exist');
+  // The honest enchanter: the enchantment first, then the item naming its server id.
+  c.sendEvent('RecordCreate', { tempId: 4, kind: 'enchantment', data: HONEST_ENCH });
+  const ench = ((await c.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId;
+  c.sendEvent('RecordCreate', { tempId: 5, kind: 'clothing', data: ring(ench) });
+  const ringAck = (await c.waitEvent('RecordCreateAck')).value as { tempId: number; recordNetId: string };
+  assert.equal(ringAck.tempId, 5);
+  c.sendEvent('RecordCreate', { tempId: 6, kind: 'potion', data: HONEST_POTION });
+  assert.equal(((await c.waitEvent('RecordCreateAck')).value as { tempId: number }).tempId, 6);
+  // Another player cannot borrow an enchantment it was never shown.
+  const d = await TestClient.connect(server.port);
+  await d.joinAsNew('Borrower');
+  await d.waitEvent('RecordsSync');
+  d.sendEvent('RecordCreate', { tempId: 1, kind: 'clothing', data: { ...ring(ench), name: 'Copy' } });
+  assert.deepEqual((await d.waitEvent('RecordCreateRefused')).value, { tempId: 1, reason: 'invalid field' });
+  // Shown the ring, a viewer gets its enchantment first (the receiver drops an unresolved one).
+  const ringId = ringAck.recordNetId;
+  c.sendEvent('ChatSend', { channel: 'global', text: ringId });
+  const sync = (await d.waitEvent('RecordsSync', (v) => ((v as { records: unknown[] }).records ?? []).length > 0)).value as
+    { records: { recordNetId: string }[] };
+  assert.deepEqual(sync.records.map((r) => r.recordNetId), [ench, ringId]);
+  c.close(); d.close();
+  await c.closed; await d.closed;
+});
+
+test('a stored record from before the schema reaches engines without its script or retail enchantment', async (t) => {
+  const dataDir = tmpDataDir();
+  const fill = new RecordStore(dataDir);
+  await fill.ready();
+  await fill.create('misc', { name: 'old trap', mwscript: 'evilscript', value: 1 } as never, 'nobody');
+  await fill.create('weapon', { name: 'old godsword', chopMaxDamage: 9999 } as never, 'nobody');
+  await fill.close();
+  const server = await boot(t, dataDir);
+  const c = await TestClient.connect(server.port);
+  await c.joinAsNew('Viewer');
+  await c.waitEvent('RecordsSync');
+  c.sendEvent('ChatSend', { channel: 'global', text: 'mp_misc_1 mp_weapon_2' });
+  const sync = (await c.waitEvent('RecordsSync', (v) => ((v as { records: unknown[] }).records ?? []).length > 0)).value as
+    { records: { recordNetId: string; data: Record<string, unknown> }[] };
+  assert.deepEqual(sync.records.map((r) => r.recordNetId), ['mp_misc_1'], 'the out-of-bounds record is quarantined');
+  assert.deepEqual(sync.records[0]!.data, { name: 'old trap', value: 1 });
+  c.close();
+  await c.closed;
+});
