@@ -112,6 +112,9 @@ export interface DownedDeps {
    *  PlayerDowned / PlayerRevived / PlayerDownedEnd too; each keeps the set for whatever
    *  avatar body it holds or later spawns (region handoff, restart). */
   peers?(): Player[];
+  /** OT3-322 (L3): do these two see `cellKey` in the same phase (the per-character world)?
+   *  Absent = one view for everyone. */
+  sameView?(a: Player, b: Player, cellKey: string): boolean;
 }
 
 interface Hold { byId: number; timer: Timer; at: number; paused: boolean }
@@ -272,6 +275,8 @@ export class Downed {
     if (cd && this.d.now() < cd.until) return this.refuse(r, targetId, 'cooldown');
     if (this.d.isBusy(r.id)) return this.refuse(r, targetId, 'busy');
     if (!this.inRange(r, s)) return this.refuse(r, targetId, 'too_far');
+    // OT3-322 (L3): a body in another phase of this cell is not one the reviver can see.
+    if (this.d.sameView && !this.d.sameView(r, target, s.cellKey)) return this.refuse(r, targetId, 'not_allowed');
     if (!this.facing(r, s)) return this.refuse(r, targetId, 'not_facing');
     this.cancelHoldBy(r.id, 'replaced'); // one revive per reviver
     const paused = (s.pausedMs ?? 0) + this.rules.holdMs <= PAUSE_CAP_HOLDS * this.rules.holdMs;
@@ -326,6 +331,8 @@ export class Downed {
     const healer = this.d.byId(healerId);
     if (!s || !healer || healerId === victimId || this.downed.has(healerId)) return false;
     if (this.rules.reviveBy === 'party' && !this.isParty(victimId, healerId)) return false;
+    const victim = this.d.byId(victimId);
+    if (this.d.sameView && victim && !this.d.sameView(healer, victim, s.cellKey)) return false; // OT3-322 L3
     if (s.hold) {
       this.reviving.delete(s.hold.byId);
       this.d.clearTimer(s.hold.timer);

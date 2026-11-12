@@ -607,6 +607,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
     peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
     bodyDead: (p) => (playerStore.getCached(p.charId)?.stats?.dynamic?.hp?.c ?? 1) <= 0, // OT3-294 resume: the engine restores this body dead
+    sameView: (a, b, cellKey) => world.avatarPhaseKey(a, cellKey) === world.avatarPhaseKey(b, cellKey), // OT3-322 L3
   }) : undefined;
   // OT3-294 follow-up: downs survive a GRACEFUL restart (saved in close() next to the resume
   // tickets). No file = a crash or a first boot: the arrived-dead fallback (one plain respawn).

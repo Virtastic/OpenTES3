@@ -32,7 +32,7 @@ function mk(id: number, cellKey = '0,0', x = 0, y = 0, z = 0): P {
     pose: { x, y, z, yaw: 0, pitch: 128, flags: 0, animVel: 0, counter: 0 } } as unknown as P;
 }
 
-function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?: Set<number>; alive?: Set<string> } = {}) {
+function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?: Set<number>; alive?: Set<string>; phase?: Map<number, string> } = {}) {
   let now = 1_000_000;
   let seq = 0;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -61,6 +61,7 @@ function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?:
     onDown: (p) => void downs.push(p.id),
     // Every body joins dead unless its charId is in opts.alive (the doc's hp).
     bodyDead: (p) => !(opts.alive?.has(p.charId) ?? false),
+    ...(opts.phase ? { sameView: (a: P, b: P) => opts.phase!.get(a.id) === opts.phase!.get(b.id) } : {}),
   });
   const advance = (ms: number) => {
     const until = now + ms;
@@ -941,4 +942,17 @@ test('OT3-322 M3: a start/cancel loop cannot keep a victim down forever; the loo
   r2.advance(5_000);
   assert.equal(r2.d.isDowned(1), false, 'and completes the revive');
   void why;
+});
+
+test('OT3-322 L3: a reviver in another phase of the cell cannot revive (hold or spell)', () => {
+  const phase = new Map([[1, 'q:10'], [2, ''], [3, 'q:10']]);
+  const r = rig({}, { phase });
+  const a = mk(1), b = mk(2, '0,0', 50), c = mk(3, '0,0', 60);
+  r.add(a, b, c);
+  r.d.onDeath(a);
+  r.d.start(b, 1);
+  assert.equal(r.named('ReviveResult').filter((e) => e.to === 2).at(-1)?.body.reason, 'not_allowed');
+  assert.equal(r.d.spellRevive(2, 1), false);
+  r.d.start(c, 1);
+  assert.equal(r.d.reviverOf(1), 3, 'the same phase revives as before');
 });
