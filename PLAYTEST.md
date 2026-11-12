@@ -820,7 +820,7 @@ Install two mods that overlap (the Morrowind Optimization Patch and Weapon Sheat
 
 ## 14. Mixed-progress party on the v2 test server (per-character world, OT3-263..297)
 
-Server checklist and runbook: `docs/QA-PLAYTEST-V2.md` section 0. Before anyone joins, the world
+Server-side prerequisites: `docs/QA-PLAYTEST-V2.md` section 0. Before anyone joins, the world
 log must show `content_table.phase_refs` and `content_table.phase_ref_effects` with non-zero
 counts and **no** `content_table.phase_tables_missing`: without the tables nothing below is
 per-character and the session tests nothing new. Use accounts made a day ahead, or set
