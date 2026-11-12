@@ -6138,6 +6138,16 @@ window.omw = (function(){
     if (!h.fired && now - h.at >= ms){ h.fired = true; return 'fire'; }
     return h.fired ? 'done' : 'holding';
   }
+  // The same hold timed by the INPUT EVENTS, not by frames (OT3-278, s205): a press starts the
+  // clock when it happens (not at the next frame), and the release fires if the press lasted
+  // `ms`. With frames 0.6 s apart (two clients and a peer on one machine) a 2.4 s hold of G was
+  // sampled for about 1.8 s and never gave up; a player on a slow laptop would see the same.
+  function dnHoldPress(h, now){ if (!h.at){ h.at = now; h.fired = false; } }
+  function dnHoldRelease(h, now, ms){
+    var fire = !!h.at && !h.fired && now - h.at >= ms;
+    if (fire) h.fired = true;
+    return fire ? 'fire' : 'idle';
+  }
   /*END DOWNEDMATH*/
   var DN_GIVEUP_MS = 2000;
   var dn = { raw: null, snap: null, seenAt: 0, said: '', lastMsg: 0, give: { at: 0, fired: false },
@@ -6194,7 +6204,7 @@ window.omw = (function(){
       if (h && !dn.padH) dnHelp();
       dn.padH = h;
       var st = dnHoldStep(dn.give, dn.keyG || dn.btnG || dn.padG, now, DN_GIVEUP_MS);
-      if (st === 'fire'){ cmd('downed:giveup'); dnSay('Giving up.'); }
+      if (st === 'fire') dnGiveUp();
       var fill = dnEl('omw-dn-giveup').querySelector('.fill');
       fill.style.width = (dn.give.at ? Math.min(100, (now - dn.give.at) / DN_GIVEUP_MS * 100) : 0) + '%';
       var hb = dnEl('omw-dn-help'), cd = dnLeft(s.helpReadyMs, dn.seenAt, now, false);
@@ -6205,14 +6215,21 @@ window.omw = (function(){
   }
   requestAnimationFrame(dnFrame);
   function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay('You called for help.'); } }
+  function dnGiveUp(){ cmd('downed:giveup'); dnSay('Giving up.'); }
+  // A key or button let go: if it was held long enough by the event clock, that is the give-up
+  // (the frame loop may not have sampled it for the full time). Fires once, like the loop.
+  function dnGiveRelease(){
+    if (dnSelf() && dnHoldRelease(dn.give, performance.now(), DN_GIVEUP_MS) === 'fire') dnGiveUp();
+  }
   (function(){
     var gb = dnEl('omw-dn-giveup'), hb = dnEl('omw-dn-help');
     if (!gb || !hb) return;
     // Touch and mouse: press and hold the button. Keyboard focus: hold Space or Enter on it.
-    gb.addEventListener('pointerdown', function(e){ e.preventDefault(); dn.btnG = true; try { gb.setPointerCapture(e.pointerId); } catch (x) {} });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(t){ gb.addEventListener(t, function(){ dn.btnG = false; }); });
-    gb.addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); dn.btnG = true; } });
-    gb.addEventListener('keyup', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); dn.btnG = false; } });
+    gb.addEventListener('pointerdown', function(e){ e.preventDefault(); dn.btnG = true; dnHoldPress(dn.give, performance.now()); try { gb.setPointerCapture(e.pointerId); } catch (x) {} });
+    gb.addEventListener('pointerup', function(){ if (dn.btnG) dnGiveRelease(); dn.btnG = false; });
+    ['pointercancel', 'pointerleave'].forEach(function(t){ gb.addEventListener(t, function(){ dn.btnG = false; }); });
+    gb.addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); dn.btnG = true; dnHoldPress(dn.give, performance.now()); } });
+    gb.addEventListener('keyup', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); if (dn.btnG) dnGiveRelease(); dn.btnG = false; } });
     gb.addEventListener('click', function(e){ e.preventDefault(); });
     hb.addEventListener('click', function(){ dnHelp(); });
   })();
@@ -6221,10 +6238,10 @@ window.omw = (function(){
     if (!dnSelf() || e.ctrlKey || e.metaKey || e.altKey) return;
     var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     var k = (e.key || '').toLowerCase();
-    if (k === 'g'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; }
+    if (k === 'g'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; dnHoldPress(dn.give, performance.now()); }
     else if (k === 'h' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
   }, true);
-  window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g') dn.keyG = false; }, true);
+  window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g'){ if (dn.keyG) dnGiveRelease(); dn.keyG = false; } }, true);
   window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; });
 
   // ---- part 3: everyone else's view of a downed player ----

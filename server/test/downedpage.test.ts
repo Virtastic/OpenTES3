@@ -75,6 +75,41 @@ test('downed overlay math: timers animate from the snapshot, holds fire once', o
   assert.equal(dnHoldStep(h, true, 3800, 2000), 'done', 'fires once');
 });
 
+test('OT3-278 give-up hold: timed by the key/button events, not by how often a frame sampled it', opts, () => {
+  const m = /\/\*DOWNEDMATH\*\/([\s\S]*?)\/\*END DOWNEDMATH\*\//.exec(html)!;
+  const { dnHoldStep, dnHoldPress, dnHoldRelease } = new Function(`${m[1]}; return { dnHoldStep, dnHoldPress, dnHoldRelease };`)() as {
+    dnHoldStep(h: { at: number; fired: boolean }, held: boolean, now: number, ms: number): string;
+    dnHoldPress(h: { at: number; fired: boolean }, now: number): void;
+    dnHoldRelease(h: { at: number; fired: boolean }, now: number, ms: number): string;
+  };
+  // s205 (2026-11-12): frames ~600 ms apart, G held 2.4 s. Key down at 1000 (performance.now()
+  // is never 0), frames at 1550, 2150, 2750, key up at 3400 before the 3350 frame ran: the frame
+  // loop alone saw 1.2 s of it (1550..2750) and never fired.
+  const h = { at: 0, fired: false };
+  dnHoldPress(h, 1000);
+  for (const t of [1550, 2150, 2750]) assert.equal(dnHoldStep(h, true, t, 2000), 'holding', `frame at ${t}`);
+  assert.equal(dnHoldRelease(h, 3400, 2000), 'fire', 'the release after 2.4 s gives up');
+  assert.equal(dnHoldStep(h, false, 3950, 2000), 'idle', 'and the next frame resets the hold');
+  assert.equal(h.at, 0);
+  // a short press does not
+  dnHoldPress(h, 5000);
+  assert.equal(dnHoldRelease(h, 6500, 2000), 'idle', '1.5 s is not a give-up');
+  dnHoldStep(h, false, 6600, 2000);
+  // the frame loop got there first: the release does not fire a second time
+  dnHoldPress(h, 10000);
+  assert.equal(dnHoldStep(h, true, 12100, 2000), 'fire');
+  assert.equal(dnHoldRelease(h, 12500, 2000), 'idle', 'fires once');
+  // a repeat keydown (auto-repeat) does not restart the clock
+  dnHoldStep(h, false, 13000, 2000);
+  dnHoldPress(h, 14000);
+  dnHoldPress(h, 15000);
+  assert.equal(dnHoldRelease(h, 16000, 2000), 'fire', 'timed from the first press');
+  const js = block('JS');
+  assert.match(js, /dn\.keyG = true; dnHoldPress\(dn\.give, performance\.now\(\)\);/, 'G down starts the clock');
+  assert.match(js, /=== 'g'\)\{ if \(dn\.keyG\) dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
+  assert.match(js, /gb\.addEventListener\('pointerup', function\(\)\{ if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too');
+});
+
 test('revivers: prompt, centre ring from the server, markers, party frame, compass, settings', opts, () => {
   const js = block('JS');
   assert.match(js, /'Hold'\) \+ ' <kbd>Activate<\/kbd> to revive ' \+ esc\(pr\.name\)/, 'the prompt names the downed player');

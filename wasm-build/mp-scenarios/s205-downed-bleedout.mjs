@@ -44,7 +44,11 @@ export default async function run(ctx) {
   await downA(ctx, p);
   const t1 = Date.now();
   await a.keyHold(G, 2_400);
-  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 20_000, 'giving up clears the overlay');
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 20_000, 'giving up clears the overlay')
+    .catch(async (e) => { // OT3-278: did DownedGiveUp reach the server at all (downed.end giveup)?
+      const ends = (ctx.serverLogTail(1e9).match(/[^\n]*downed\.(end|down)[^\n]*/g) || []).slice(-3).join(' | ');
+      throw new Error(`${e.message}\nA: ${JSON.stringify((await downedOf(a)).self ?? null)}\nserver: ${ends}`);
+    });
   assert.ok(Date.now() - t1 < 8_000, 'the give-up respawn was immediate, not the bleed-out');
   assert.ok(/downed\.end.*giveup/.test(ctx.serverLogTail(1e9)), 'the server logged the give-up');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the give-up respawn');
