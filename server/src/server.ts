@@ -1685,7 +1685,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // grouping browser frames. [phases] soakVariantsPerCell (test only) adds synthetic facts.
   const soakFacts = config.phases.soakVariantsPerCell > 0
     ? soakFactsSource(config.phases.soakVariantsPerCell, (charId) => roster.inWorld().find((p) => p.charId === charId && p.system !== true)?.cellKey,
-      process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables'))
+      () => contentTable.phaseRefRows()) // OT3-265: re-keyed into the world's list, never the raw file
     : undefined;
   if (soakFacts) log('warn', 'phase.soak_facts_on', { variantsPerCell: config.phases.soakVariantsPerCell, why: 'TEST ONLY: every character gets a synthetic fact in its cell' });
   const factsOf = (charId: string) => {

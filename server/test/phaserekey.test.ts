@@ -81,3 +81,36 @@ test('e2e: a world without game data on disk (the harness testhost) re-keys its 
     if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
   }
 });
+
+test('OT3-265: a world nobody pins (tier 1, adopt-first) re-keys its tables by the first player\'s list', async () => {
+  const { startServer } = await import('../src/server');
+  const { TestClient, tmpDataDir } = await import('./helpers');
+  const { recentLogs } = await import('../src/log');
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables();
+  const since = new Date().toISOString();
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  try {
+    const c = await TestClient.connect(server.port);
+    await c.joinAsNew('tier_one', undefined, [
+      { name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Morrowind.esm', size: 79837557, idx: 1 },
+    ]);
+    const rekey = recentLogs(2000, 'content_table.phase_rekeyed').filter((e) => e.ts >= since).at(-1);
+    assert.ok(rekey, 'a tier-1 world never re-keyed its tables');
+    assert.deepEqual(rekey['map'], { 0: 1 });
+    c.ws.close();
+  } finally {
+    await server.close();
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+});
+
+test('phaseRefRows is the re-keyed table; contentListAdopted tracks the adoption', async () => {
+  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  assert.equal(t.contentListAdopted, false);
+  t.adoptContentList(WORLD);
+  assert.equal(t.contentListAdopted, true);
+  assert.deepEqual(Object.keys(t.phaseRefRows()['-2,-9']!), ['c:128964:1']);
+  t.setPhaseRefs({ 'x': { 'c:1:0': { id: 'a' } } }); // a later (re)load is keyed into the adopted list
+  assert.equal(t.isPhaseRef('x', 'c:1:1'), true);
+});

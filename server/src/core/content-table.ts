@@ -172,6 +172,7 @@ export class ContentTable {
   setPhaseRefs(table: Record<string, Record<string, { id?: unknown; stages?: unknown }>>): void {
     this.rawPhaseRefs = table;
     table = remapTableKeys(table, this.scanIdxMap);
+    this.phaseRefTable = table;
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
     this.phaseRefStages = new Map();
@@ -256,6 +257,12 @@ export class ContentTable {
   // tables into the world's list: by file name when the scan wrote phase-load-order.json, else
   // the i-th content plugin of the list (exact when the data dir held the world's plugins).
   private rawPhaseRefs: Record<string, Record<string, { id?: unknown; stages?: unknown }>> = {};
+  /** phase-refs.json in the world's key space (as scanned until a list is adopted). */
+  private phaseRefTable: Record<string, Record<string, { id?: unknown; stages?: unknown; ops?: unknown }>> = {};
+  /** OT3-265: the re-keyed phase-refs rows, for readers that need more than the key set (soakfacts). */
+  phaseRefRows(): Readonly<Record<string, Record<string, { id?: unknown; stages?: unknown; ops?: unknown }>>> { return this.phaseRefTable; }
+  /** True once a content list re-keyed the tables (false = keys still in the scanner's space). */
+  get contentListAdopted(): boolean { return this.scanIdxMap !== undefined; }
   private rawPhaseLocks: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>> = {};
   /** The scanner's content file names in its index order (phase-load-order.json); undefined = old tables. */
   scanOrder: string[] | undefined = undefined;
@@ -471,6 +478,16 @@ export function scanIndexMap(scanOrder: readonly string[] | undefined, world: re
   let i = 0;
   world.forEach((n, to) => { if (PLUGIN.test(n)) map.set(i++, to); });
   return map;
+}
+
+/** OT3-265: THE one re-key path for a {cellKey: {refKey: row}} scanner table (phase-refs.json,
+ *  phase-locks.json): from the scanner's file index into the world's content list `world`
+ *  (names in contentFile order), by `scanOrder` (phase-load-order.json) when given. Pure, from
+ *  the raw table every time, so it never shifts twice. Used by ContentTable and by the offline
+ *  tools (tools/migrate-quest-facts.ts), which have no server to adopt a list for them. */
+export function rekeyPhaseTable<T>(table: Record<string, Record<string, T>>, scanOrder: readonly string[] | undefined,
+  world: readonly string[]): Record<string, Record<string, T>> {
+  return remapTableKeys(table, scanIndexMap(scanOrder, world));
 }
 
 /** A {cellKey: {refKey: row}} table with every "c:" key re-indexed through `map` (undefined =

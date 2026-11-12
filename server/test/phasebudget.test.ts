@@ -227,7 +227,7 @@ test('stream: a tag-set id wrap is counted on the metric', () => {
 test('soak facts: one synthetic disabled fact in the current cell, real facts kept, nothing written', () => {
   const table = { 'seyda neen, x': { 'c:5:0': { ops: ['disable'] }, 'c:6:0': { ops: ['additem'] }, 'c:7:0': { ops: ['kill'] } } };
   assert.deepEqual(disabledRefsByCell(table).get('seyda neen, x'), ['c:5:0', 'c:7:0']);
-  const src = soakFactsSource(3, (c) => (c === 'nowhere' ? undefined : 'Seyda Neen, X'), '/nonexistent');
+  const src = soakFactsSource(3, (c) => (c === 'nowhere' ? undefined : 'Seyda Neen, X'), () => undefined);
   const real = { Other: { 'c:1:0': { t: 'dead' } as Fact } };
   const out = src('char1', real)!;
   assert.deepEqual(out['Other'], real['Other']);
@@ -398,3 +398,11 @@ const RETAIL_EXPECTED: Record<string, number[]> = {
   indep25: [2, 16, 16, 1, 4, 7, 25], indep50: [3, 31, 31, 1, 11, 19, 50], indep100: [5, 47, 48, 2, 20, 37, 100],
   corr25: [2, 11, 11, 1, 6, 9, 4], corr50: [3, 19, 19, 1, 12, 17, 6], corr100: [3, 28, 28, 2, 25, 37, 6],
 };
+
+test('soak facts follow the re-keyed table (OT3-265: wire keys, not the scanner\'s)', () => {
+  let table: Record<string, Record<string, { ops?: unknown }>> = { 'seyda neen, x': { 'c:5:0': { ops: ['disable'] } } };
+  const src = soakFactsSource(1, () => 'Seyda Neen, X', () => table);
+  assert.ok(src('c1', undefined)!['Seyda Neen, X']!['c:5:0'], 'before the re-key: as scanned');
+  table = { 'seyda neen, x': { 'c:5:1': { ops: ['disable'] } } };
+  assert.deepEqual(Object.keys(src('c1', undefined)!['Seyda Neen, X']!), ['c:5:1'], 'after: the wire key');
+});

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { migrate, formatReport, LiveStoreError, type Change } from '../tools/migrate-quest-facts';
@@ -55,9 +55,13 @@ function tablesDir(): string {
   return dir;
 }
 const TABLES = tablesDir();
+// OT3-265: the tables above are keyed as the scanner writes them (Test.esm = file 0); the cell
+// docs and facts below as the engine does (builtin.omwscripts = 0, Test.esm = 1), the list
+// world.db stamps. A fixture keying both the same way hid that the tool matched nothing.
+const WORLD_LIST = ['builtin.omwscripts', 'Test.esm'];
 
 type Doc = Record<string, unknown>;
-function makeStores(dir: string, chars: Record<string, Doc>, cells: Record<string, Doc>): void {
+function makeStores(dir: string, chars: Record<string, Doc>, cells: Record<string, Doc>, stamp = true): void {
   mkdirSync(join(dir, 'world'), { recursive: true });
   const p = new DatabaseSync(join(dir, 'players.db'));
   p.exec('PRAGMA journal_mode=WAL');
@@ -69,6 +73,7 @@ function makeStores(dir: string, chars: Record<string, Doc>, cells: Record<strin
   w.exec('PRAGMA journal_mode=WAL');
   w.exec('CREATE TABLE IF NOT EXISTS cells (cellKey TEXT PRIMARY KEY, doc TEXT NOT NULL)');
   w.exec('CREATE TABLE IF NOT EXISTS world_global (id INTEGER PRIMARY KEY CHECK (id = 1), doc TEXT NOT NULL)');
+  if (stamp) w.prepare('INSERT OR REPLACE INTO world_global VALUES (1, ?)').run(JSON.stringify({ nextNetIdCeiling: 0, content: WORLD_LIST }));
   for (const [k, d] of Object.entries(cells)) w.prepare('INSERT OR REPLACE INTO cells VALUES (?, ?)').run(k, JSON.stringify(d));
   w.close();
 }
@@ -94,12 +99,12 @@ function fullWorld(): string {
     cat: char('Cat', { q4: 10 }, { globals: { g_done: 1 } }),
   }, {
     [CELL]: base({
-      enabled: { 'c:10:0': false, 'c:14:0': false, 'c:15:0': false, 'c:18:0': false, 'c:19:0': false, 'c:99:0': false },
-      actorDeaths: { 'c:11:0': { deathNo: 1, atH: 5 }, 'c:17:0': { deathNo: 2, atH: 6, respawns: true, story: true } },
-      locks: { 'c:12:0': null, 'c:98:0': 40 },
-      moved: { 'c:13:0': { x: 1, y: 2, z: 3, rotZ: 0.5 }, 'c:97:0': { x: 0, y: 0, z: 0, rotZ: 0 } },
-      deleted: ['c:16:0', 'c:96:0'],
-      containers: { 'c:12:0': { items: [{ id: 'gold_001', n: 3 }], stateSeq: 1 } },
+      enabled: { 'c:10:1': false, 'c:14:1': false, 'c:15:1': false, 'c:18:1': false, 'c:19:1': false, 'c:99:1': false },
+      actorDeaths: { 'c:11:1': { deathNo: 1, atH: 5 }, 'c:17:1': { deathNo: 2, atH: 6, respawns: true, story: true } },
+      locks: { 'c:12:1': null, 'c:98:1': 40 },
+      moved: { 'c:13:1': { x: 1, y: 2, z: 3, rotZ: 0.5 }, 'c:97:1': { x: 0, y: 0, z: 0, rotZ: 0 } },
+      deleted: ['c:16:1', 'c:96:1'],
+      containers: { 'c:12:1': { items: [{ id: 'gold_001', n: 3 }], stateSeq: 1 } },
     }),
   });
   return dir;
@@ -112,19 +117,19 @@ test('dry run writes nothing and lists every change with its attribution', () =>
   assert.deepEqual(readAll(dir), before, 'nothing written');
   assert.equal(r.mode, 'dry-run');
   const kinds = r.changes.map((c) => `${c.refKey}:${c.kind}`).sort();
-  assert.deepEqual(kinds, ['c:10:0:disabled', 'c:11:0:dead', 'c:12:0:lock', 'c:13:0:moved', 'c:14:0:disabled', 'c:15:0:disabled',
-    'c:16:0:deleted', 'c:17:0:dead', 'c:18:0:disabled', 'c:19:0:disabled']);
+  assert.deepEqual(kinds, ['c:10:1:disabled', 'c:11:1:dead', 'c:12:1:lock', 'c:13:1:moved', 'c:14:1:disabled', 'c:15:1:disabled',
+    'c:16:1:deleted', 'c:17:1:dead', 'c:18:1:disabled', 'c:19:1:disabled']);
   // One character, two characters, nobody.
-  assert.deepEqual(find(r.changes, 'c:11:0')!.attributed.map((a) => a.charId), ['ann']);
-  assert.deepEqual(find(r.changes, 'c:10:0')!.attributed.map((a) => a.charId).sort(), ['ann', 'bob']);
-  assert.equal(find(r.changes, 'c:18:0')!.outcome, 'unattributable-keep');
-  assert.match(find(r.changes, 'c:18:0')!.reason!, /no character has reached/);
+  assert.deepEqual(find(r.changes, 'c:11:1')!.attributed.map((a) => a.charId), ['ann']);
+  assert.deepEqual(find(r.changes, 'c:10:1')!.attributed.map((a) => a.charId).sort(), ['ann', 'bob']);
+  assert.equal(find(r.changes, 'c:18:1')!.outcome, 'unattributable-keep');
+  assert.match(find(r.changes, 'c:18:1')!.reason!, /no character has reached/);
   // Stage order: Cat is at q4:10 (enable), so the disable at q4:50 is Ann's alone.
-  assert.deepEqual(find(r.changes, 'c:14:0')!.attributed.map((a) => a.charId), ['ann']);
+  assert.deepEqual(find(r.changes, 'c:14:1')!.attributed.map((a) => a.charId), ['ann']);
   // An `lt`-only gate proves nothing; a global gate does (Cat's globals).
-  assert.equal(find(r.changes, 'c:15:0')!.outcome, 'unattributable-keep');
-  assert.deepEqual(find(r.changes, 'c:19:0')!.attributed.map((a) => [a.charId, a.via]), [['cat', 'when g_done eq 1']]);
-  assert.match(find(r.changes, 'c:17:0')!.attributed[0]!.via, /story-kill q7:100/);
+  assert.equal(find(r.changes, 'c:15:1')!.outcome, 'unattributable-keep');
+  assert.deepEqual(find(r.changes, 'c:19:1')!.attributed.map((a) => [a.charId, a.via]), [['cat', 'when g_done eq 1']]);
+  assert.match(find(r.changes, 'c:17:1')!.attributed[0]!.via, /story-kill q7:100/);
   const text = formatReport(r);
   assert.match(text, /\[0,0\]/);
   assert.match(text, /"Ann"/);
@@ -141,22 +146,22 @@ test('apply: each change kind becomes the right fact, the base is restored, unat
   assert.equal(r.drill?.ok, true);
   const { players, cells } = readAll(dir);
   const af = (players['ann'] as { facts: Record<string, Record<string, unknown>> }).facts[CELL]!;
-  assert.deepEqual(af['c:10:0'], { t: 'disabled' });
-  assert.deepEqual(af['c:11:0'], { t: 'dead' });
-  assert.deepEqual(af['c:12:0'], { t: 'lock', level: 0 });
-  assert.deepEqual(af['c:13:0'], { t: 'moved', cell: CELL, pos: [1, 2, 3], rot: [0, 0, 0.5] });
-  assert.deepEqual(af['c:14:0'], { t: 'disabled' });
-  assert.deepEqual(af['c:16:0'], { t: 'disabled' });
-  assert.deepEqual(af['c:17:0'], { t: 'dead' });
-  assert.deepEqual((players['bob'] as { facts: Record<string, Record<string, unknown>> }).facts[CELL], { 'c:10:0': { t: 'disabled' } });
-  assert.deepEqual((players['cat'] as { facts: Record<string, Record<string, unknown>> }).facts[CELL], { 'c:19:0': { t: 'disabled' } });
+  assert.deepEqual(af['c:10:1'], { t: 'disabled' });
+  assert.deepEqual(af['c:11:1'], { t: 'dead' });
+  assert.deepEqual(af['c:12:1'], { t: 'lock', level: 0 });
+  assert.deepEqual(af['c:13:1'], { t: 'moved', cell: CELL, pos: [1, 2, 3], rot: [0, 0, 0.5] });
+  assert.deepEqual(af['c:14:1'], { t: 'disabled' });
+  assert.deepEqual(af['c:16:1'], { t: 'disabled' });
+  assert.deepEqual(af['c:17:1'], { t: 'dead' });
+  assert.deepEqual((players['bob'] as { facts: Record<string, Record<string, unknown>> }).facts[CELL], { 'c:10:1': { t: 'disabled' } });
+  assert.deepEqual((players['cat'] as { facts: Record<string, Record<string, unknown>> }).facts[CELL], { 'c:19:1': { t: 'disabled' } });
   const c = cells[CELL] as Record<string, Record<string, unknown> & unknown[]>;
-  assert.deepEqual(c['enabled'], { 'c:15:0': false, 'c:18:0': false, 'c:99:0': false }, 'unattributable and non-phase kept');
+  assert.deepEqual(c['enabled'], { 'c:15:1': false, 'c:18:1': false, 'c:99:1': false }, 'unattributable and non-phase kept');
   assert.deepEqual(c['actorDeaths'], {});
-  assert.deepEqual(c['locks'], { 'c:98:0': 40 });
-  assert.deepEqual(c['moved'], { 'c:97:0': { x: 0, y: 0, z: 0, rotZ: 0 } });
-  assert.deepEqual(c['deleted'], ['c:96:0']);
-  assert.deepEqual(c['containers'], { 'c:12:0': { items: [{ id: 'gold_001', n: 3 }], stateSeq: 1 } }, 'containers stay shared');
+  assert.deepEqual(c['locks'], { 'c:98:1': 40 });
+  assert.deepEqual(c['moved'], { 'c:97:1': { x: 0, y: 0, z: 0, rotZ: 0 } });
+  assert.deepEqual(c['deleted'], ['c:96:1']);
+  assert.deepEqual(c['containers'], { 'c:12:1': { items: [{ id: 'gold_001', n: 3 }], stateSeq: 1 } }, 'containers stay shared');
   assert.ok(existsSync(r.backup!.players) && existsSync(r.backup!.world));
   assert.ok(existsSync(join(r.backup!.dir, 'drill.json')));
 
@@ -172,27 +177,27 @@ test('apply: each change kind becomes the right fact, the base is restored, unat
 test('--unattributable=restore and per-ref overrides', () => {
   const dir = fullWorld();
   migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(tmpDataDir(), 'bk'), unattributable: 'restore' });
-  assert.deepEqual((readAll(dir).cells[CELL] as Doc)['enabled'], { 'c:99:0': false });
+  assert.deepEqual((readAll(dir).cells[CELL] as Doc)['enabled'], { 'c:99:1': false });
 
   const dir2 = fullWorld();
   const ovf = join(tmpDataDir(), 'ov.json');
-  writeFileSync(ovf, JSON.stringify({ [`${CELL}|c:18:0`]: { chars: ['bob'] }, [`${CELL}|c:10:0`]: 'keep', [`${CELL}|c:15:0`]: 'restore' }));
+  writeFileSync(ovf, JSON.stringify({ [`${CELL}|c:18:1`]: { chars: ['bob'] }, [`${CELL}|c:10:1`]: 'keep', [`${CELL}|c:15:1`]: 'restore' }));
   const r = migrate({ data: dir2, tables: TABLES, apply: true, backupDir: join(tmpDataDir(), 'bk'), overrides: ovf });
-  assert.equal(find(r.changes, 'c:10:0')!.outcome, 'override-keep');
+  assert.equal(find(r.changes, 'c:10:1')!.outcome, 'override-keep');
   const { players, cells } = readAll(dir2);
-  assert.deepEqual((players['bob'] as { facts: Record<string, unknown> }).facts[CELL], { 'c:18:0': { t: 'disabled' } });
-  assert.deepEqual((cells[CELL] as Doc)['enabled'], { 'c:10:0': false, 'c:99:0': false });
+  assert.deepEqual((players['bob'] as { facts: Record<string, unknown> }).facts[CELL], { 'c:18:1': { t: 'disabled' } });
+  assert.deepEqual((cells[CELL] as Doc)['enabled'], { 'c:10:1': false, 'c:99:1': false });
 });
 
 test('a fact cap is reported and the shared change kept, never silently trimmed', () => {
   const dir = tmpDataDir();
   const full: Record<string, unknown> = {};
   for (let i = 0; i < MAX_FACTS_PER_CELL; i++) full[`c:${1000 + i}:0`] = { t: 'disabled' };
-  makeStores(dir, { ann: char('Ann', { q1: 10 }, { facts: { [CELL]: full } }) }, { [CELL]: base({ enabled: { 'c:10:0': false } }) });
+  makeStores(dir, { ann: char('Ann', { q1: 10 }, { facts: { [CELL]: full } }) }, { [CELL]: base({ enabled: { 'c:10:1': false } }) });
   const r = migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(tmpDataDir(), 'bk') });
   assert.equal(r.capHits.length, 1);
-  assert.equal(find(r.changes, 'c:10:0')!.outcome, 'cap-blocked');
-  assert.deepEqual((readAll(dir).cells[CELL] as Doc)['enabled'], { 'c:10:0': false });
+  assert.equal(find(r.changes, 'c:10:1')!.outcome, 'cap-blocked');
+  assert.deepEqual((readAll(dir).cells[CELL] as Doc)['enabled'], { 'c:10:1': false });
   assert.match(formatReport(r), /fact caps hit/);
 });
 
@@ -230,7 +235,7 @@ test('a crash between the facts and the restore converges on re-run', () => {
   assert.throws(() => migrate({ data: dir, tables: TABLES, apply: true, backupDir: bk, crashAfterFacts: true }), /crashAfterFacts/);
   const mid = readAll(dir);
   assert.ok((mid.players['ann'] as { facts?: unknown }).facts, 'facts committed');
-  assert.deepEqual((mid.cells[CELL] as { enabled: Record<string, boolean> }).enabled['c:10:0'], false, 'shared change still there: nobody lost the NPC from both');
+  assert.deepEqual((mid.cells[CELL] as { enabled: Record<string, boolean> }).enabled['c:10:1'], false, 'shared change still there: nobody lost the NPC from both');
   const r = migrate({ data: dir, tables: TABLES, apply: true, backupDir: bk });
   assert.equal(r.applied!.factsWritten, 0, 'facts already present: noop');
   assert.ok(r.applied!.refsRestored > 0);
@@ -241,12 +246,12 @@ test('a crash between the facts and the restore converges on re-run', () => {
 
 test('an existing higher fact is kept; a story death with respawns migrates like any death', () => {
   const dir = tmpDataDir();
-  makeStores(dir, { ann: char('Ann', { q7: 100, q1: 10 }, { facts: { [CELL]: { 'c:10:0': { t: 'dead' } } } }) },
-    { [CELL]: base({ enabled: { 'c:10:0': false }, actorDeaths: { 'c:17:0': { deathNo: 3, atH: 1, respawns: true, story: true } } }) });
+  makeStores(dir, { ann: char('Ann', { q7: 100, q1: 10 }, { facts: { [CELL]: { 'c:10:1': { t: 'dead' } } } }) },
+    { [CELL]: base({ enabled: { 'c:10:1': false }, actorDeaths: { 'c:17:1': { deathNo: 3, atH: 1, respawns: true, story: true } } }) });
   const r = migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(tmpDataDir(), 'bk') });
-  assert.equal(find(r.changes, 'c:10:0')!.attributed[0]!.result, 'kept-existing');
+  assert.equal(find(r.changes, 'c:10:1')!.attributed[0]!.result, 'kept-existing');
   const { players, cells } = readAll(dir);
-  assert.deepEqual((players['ann'] as { facts: Record<string, unknown> }).facts[CELL], { 'c:10:0': { t: 'dead' }, 'c:17:0': { t: 'dead' } });
+  assert.deepEqual((players['ann'] as { facts: Record<string, unknown> }).facts[CELL], { 'c:10:1': { t: 'dead' }, 'c:17:1': { t: 'dead' } });
   assert.deepEqual((cells[CELL] as Doc)['actorDeaths'], {});
   assert.deepEqual((cells[CELL] as Doc)['enabled'], {});
 });
@@ -302,18 +307,18 @@ test('acceptance: after migration the real server shows the NPC to the one who d
   const w = new DatabaseSync(join(dir, 'world', 'world.db'));
   const cr = w.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(CELL) as { doc: string } | undefined;
   const cdoc = cr ? JSON.parse(cr.doc) : base();
-  cdoc.enabled = { ...(cdoc.enabled ?? {}), 'c:10:0': false };
-  cdoc.actorDeaths = { ...(cdoc.actorDeaths ?? {}), 'c:11:0': { deathNo: 1, atH: 0 } };
+  cdoc.enabled = { ...(cdoc.enabled ?? {}), 'c:10:1': false };
+  cdoc.actorDeaths = { ...(cdoc.actorDeaths ?? {}), 'c:11:1': { deathNo: 1, atH: 0 } };
   w.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(CELL, JSON.stringify(cdoc));
   w.close();
 
   // The CLI, as the runbook runs it.
   const cli = await runNode(['tools/migrate-quest-facts.ts', '--data', dir, '--tables', TABLES, '--apply',
-    '--backup-dir', join(tmpDataDir(), 'bk'), '--json']);
+    '--backup-dir', join(tmpDataDir(), 'bk'), '--json', '--content-list', WORLD_LIST.join(',')]);
   assert.equal(cli.code, 0, cli.err);
   const r = JSON.parse(cli.out) as { changes: Change[] };
   assert.deepEqual(r.changes.map((c) => [c.refKey, c.outcome, c.attributed.map((a) => a.charId)]).sort(),
-    [['c:10:0', 'migrate', [ids['Doer']]], ['c:11:0', 'migrate', [ids['Doer']]]]);
+    [['c:10:1', 'migrate', [ids['Doer']]], ['c:11:1', 'migrate', [ids['Doer']]]]);
 
   const server = await boot();
   try {
@@ -325,11 +330,33 @@ test('acceptance: after migration the real server shows the NPC to the one who d
       c.close();
     }
     const gone = (b: Body, ref: string) => b.disabled.includes(ref) || b.deaths.includes(ref);
-    assert.equal(gone(bodies['Other']!, 'c:10:0'), false, 'Other sees npc_a again');
-    assert.equal(gone(bodies['Other']!, 'c:11:0'), false, 'Other sees npc_b alive');
-    assert.equal(gone(bodies['Doer']!, 'c:10:0'), true, 'the Doer still does not');
-    assert.equal(gone(bodies['Doer']!, 'c:11:0'), true, 'npc_b is still dead for the Doer');
+    assert.equal(gone(bodies['Other']!, 'c:10:1'), false, 'Other sees npc_a again');
+    assert.equal(gone(bodies['Other']!, 'c:11:1'), false, 'Other sees npc_b alive');
+    assert.equal(gone(bodies['Doer']!, 'c:10:1'), true, 'the Doer still does not');
+    assert.equal(gone(bodies['Doer']!, 'c:11:1'), true, 'npc_b is still dead for the Doer');
   } finally {
     await server.close();
   }
+});
+
+test('OT3-265: table keys are re-keyed into the stamped content list; a world.db without one refuses', () => {
+  const dir = tmpDataDir();
+  // A scanner-space key in a cell doc names builtin.omwscripts' ref 10: not phase-relevant.
+  makeStores(dir, { ann: char('Ann', { q1: 10 }) }, { [CELL]: base({ enabled: { 'c:10:0': false, 'c:10:1': false } }) });
+  const r = migrate({ data: dir, tables: TABLES });
+  assert.deepEqual(r.contentList, WORLD_LIST);
+  assert.deepEqual(r.changes.map((c) => c.refKey), ['c:10:1'], 'the wire key matched, the scanner key did not');
+  const bare = tmpDataDir();
+  makeStores(bare, { ann: char('Ann', { q1: 10 }) }, { [CELL]: base({ enabled: { 'c:10:1': false } }) }, false);
+  assert.throws(() => migrate({ data: bare, tables: TABLES }), /no content list stamped/);
+  assert.deepEqual(migrate({ data: bare, tables: TABLES, contentList: WORLD_LIST }).changes.map((c) => c.refKey), ['c:10:1']);
+  // With phase-load-order.json the map is by name: the scan's file 0 sits at index 2 here.
+  const named = join(tmpDataDir(), 'named');
+  mkdirSync(named, { recursive: true });
+  for (const f of ['phase-refs.json', 'phase-ref-effects.json', 'story-kills.json']) writeFileSync(join(named, f), readFileSync(join(TABLES, f)));
+  writeFileSync(join(named, 'phase-load-order.json'), JSON.stringify(['Test.esm']));
+  const d3 = tmpDataDir();
+  makeStores(d3, { ann: char('Ann', { q1: 10 }) }, { [CELL]: base({ enabled: { 'c:10:2': false } }) }, false);
+  assert.deepEqual(migrate({ data: d3, tables: named, contentList: ['builtin.omwscripts', 'x.omwscripts', 'Test.esm'] })
+    .changes.map((c) => c.refKey), ['c:10:2']);
 });

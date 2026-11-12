@@ -43,6 +43,11 @@ export class ContentGate {
   // (core.contentFiles.list is content= only) and need no special-casing here. The gate
   // compares actual content plugins, which is the only thing two players can disagree
   // about that changes the simulation.
+  /** The session's canonical list (pinned, or tier-1 adopt-first); null = none (mode off, empty). */
+  get sessionList(): readonly ManifestEntry[] | null {
+    return this.canonical;
+  }
+
   get isAuthoritative(): boolean {
     return this.authoritative;
   }

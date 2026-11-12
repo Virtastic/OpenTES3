@@ -49,6 +49,7 @@
 // Usage (from server/, server stopped):
 //   node --import tsx tools/migrate-quest-facts.ts --data <worldDataDir> [--shared <sharedDir>]
 //        --tables <phaseTablesDir> [--json] [--unattributable keep|restore] [--overrides f.json]
+//        [--content-list builtin.omwscripts,Morrowind.esm,...]  (only for a world.db with no stamped list)
 //        [--restore-drill --backup-dir <dir>] [--apply --backup-dir <dir>]
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -58,6 +59,7 @@ import { setFact, type Fact, type FactStore } from '../src/phase/facts';
 import { RANK } from '../src/phase/capture';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
+import { rekeyPhaseTable } from '../src/core/content-table';
 
 export type ChangeKind = 'disabled' | 'enabled' | 'deleted' | 'dead' | 'moved' | 'lock';
 type Cond = { quest?: string; global?: string; cmp?: string; value?: number };
@@ -74,6 +76,9 @@ export interface MigrateOptions {
   unattributable?: 'keep' | 'restore';
   /** JSON file: { "<cellKey>|<refKey>": "keep" | "restore" | { "chars": [charId, ...] } } */
   overrides?: string;
+  /** The world's content list (names in contentFile order), for a world.db that never stamped
+   *  one (world_global.content). Otherwise the stamped list is used. */
+  contentList?: string[];
   /** Tests only: throw after the facts commit, before the shared restore. */
   crashAfterFacts?: boolean;
 }
@@ -88,6 +93,8 @@ export interface Change {
 export interface Report {
   mode: 'dry-run' | 'apply' | 'restore-drill';
   playersDb: string; worldDb: string; characters: number; cellDocs: number; phaseRefs: number;
+  /** The content list the tables' keys were re-keyed into (the cell docs' key space). */
+  contentList: string[];
   changes: Change[];
   atDefault: { cellKey: string; refKey: string; id: string }[];
   capHits: { charId: string; name?: string; cellKey: string; refKey: string }[];
@@ -131,9 +138,16 @@ interface Tables {
   count: number;
 }
 
-function loadTables(dir: string): Tables {
+// OT3-265: phase-refs.json keys a ref "c:<refnum>:<i>" with i the SCANNER's file index
+// (Morrowind.esm = 0); the cell docs key it by the world's content list (builtin.omwscripts = 0,
+// Morrowind.esm = 1). Looked up raw, no table ref ever matched a cell doc key and the tool found
+// nothing to migrate. The server re-keys at boot (ContentTable.adoptContentList); this tool runs
+// with no server, so it re-keys the same way, by the list stamped in world.db.
+function loadTables(dir: string, world: readonly string[]): Tables {
   const read = (f: string) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as unknown;
-  const pr = read('phase-refs.json') as Record<string, Record<string, { id?: string }>>;
+  const order = existsSync(join(dir, 'phase-load-order.json')) ? read('phase-load-order.json') : undefined;
+  const scanOrder = Array.isArray(order) && order.every((n) => typeof n === 'string') ? order as string[] : undefined;
+  const pr = rekeyPhaseTable(read('phase-refs.json') as Record<string, Record<string, { id?: string }>>, scanOrder, world);
   const eff = read('phase-ref-effects.json') as { stages?: Record<string, Eff[]>; unattributed?: Eff[] };
   const sk = existsSync(join(dir, 'story-kills.json'))
     ? read('story-kills.json') as Record<string, { quest: string; index: number; source?: string }[]> : {};
@@ -304,25 +318,40 @@ export function migrate(o: MigrateOptions): Report {
   const playersPath = join(shared, 'players.db');
   const worldPath = join(o.data, 'world', 'world.db');
   if ((o.apply || o.restoreDrill) && !o.backupDir) throw new Error('--apply and --restore-drill require --backup-dir <dir>');
-  const tables = loadTables(o.tables);
   const overrides = o.overrides
     ? JSON.parse(readFileSync(o.overrides, 'utf8')) as Record<string, 'keep' | 'restore' | { chars: string[] }> : {};
   const players = openExclusive(playersPath, 'players.db');
   let world: DatabaseSync;
   try { world = openExclusive(worldPath, 'world.db'); } catch (e) { players.close(); throw e; }
   try {
-    return run(o, tables, overrides, players, world, playersPath, worldPath, shared);
+    const contentList = stampedContentList(world) ?? o.contentList;
+    if (!contentList?.length) {
+      throw new Error('world.db has no content list stamped (world_global.content) and none was given (--content-list): '
+        + 'the phase tables\' keys cannot be mapped into the cell docs\' key space');
+    }
+    const tables = loadTables(o.tables, contentList);
+    return run(o, tables, contentList, overrides, players, world, playersPath, worldPath, shared);
   } finally {
     world.close();
     players.close();
   }
 }
 
-function run(o: MigrateOptions, tables: Tables, overrides: Record<string, 'keep' | 'restore' | { chars: string[] }>,
+/** The content list the world's cell docs were written under (CellStore.setContentList), if stamped. */
+function stampedContentList(world: DatabaseSync): string[] | undefined {
+  const has = world.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_global'`).get();
+  if (!has) return undefined;
+  const row = world.prepare('SELECT doc FROM world_global WHERE id = 1').get() as { doc: string } | undefined;
+  if (!row) return undefined;
+  const c = (JSON.parse(row.doc) as { content?: unknown }).content;
+  return Array.isArray(c) && c.length > 0 ? c.map(String) : undefined;
+}
+
+function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides: Record<string, 'keep' | 'restore' | { chars: string[] }>,
   players: DatabaseSync, world: DatabaseSync, playersPath: string, worldPath: string, sharedDir: string): Report {
   const report: Report = {
     mode: o.apply ? 'apply' : o.restoreDrill ? 'restore-drill' : 'dry-run',
-    playersDb: playersPath, worldDb: worldPath, characters: 0, cellDocs: 0, phaseRefs: tables.count,
+    playersDb: playersPath, worldDb: worldPath, characters: 0, cellDocs: 0, phaseRefs: tables.count, contentList,
     changes: [], atDefault: [], capHits: [], totals: {},
   };
 
@@ -490,7 +519,7 @@ function restoreBase(d: CellDoc, kind: ChangeKind, refKey: string): void {
 export function formatReport(r: Report): string {
   const out: string[] = [];
   out.push(`OT3-276 quest-fact migration: ${r.mode}${r.mode === 'dry-run' ? ' (nothing written)' : ''}`);
-  out.push(`players.db ${r.playersDb} (${r.characters} characters); world.db ${r.worldDb} (${r.cellDocs} cell docs); ${r.phaseRefs} phase-relevant refs in the tables`);
+  out.push(`players.db ${r.playersDb} (${r.characters} characters); world.db ${r.worldDb} (${r.cellDocs} cell docs); ${r.phaseRefs} phase-relevant refs in the tables (keyed into ${r.contentList.join(',')})`);
   if (r.backup) out.push(`backup: ${r.backup.dir}\n  restore: ${r.backup.restore}`);
   if (r.drill) out.push(`restore drill: ${r.drill.ok ? 'OK' : 'FAILED'} (${r.drill.rows} rows compared)${r.drill.mismatches.map((m) => `\n  ${m}`).join('')}`);
   if (r.mode === 'restore-drill') return out.join('\n');
@@ -521,7 +550,7 @@ function cli(argv: string[]): number {
   const data = opt('--data');
   if (!data || flag('--help')) {
     console.error('usage: node --import tsx tools/migrate-quest-facts.ts --data <dir> [--shared <dir>] --tables <dir> '
-      + '[--json] [--unattributable keep|restore] [--overrides <file>] [--restore-drill|--apply] [--backup-dir <dir>]');
+      + '[--json] [--unattributable keep|restore] [--overrides <file>] [--content-list <a,b,...>] [--restore-drill|--apply] [--backup-dir <dir>]');
     return 2;
   }
   const un = opt('--unattributable') ?? 'keep';
@@ -532,7 +561,8 @@ function cli(argv: string[]): number {
       tables: resolve(opt('--tables') ?? process.env.OMW_PHASE_TABLES ?? 'phase-tables'),
       apply: flag('--apply'), restoreDrill: flag('--restore-drill'),
       ...(opt('--backup-dir') ? { backupDir: opt('--backup-dir')! } : {}),
-      unattributable: un, ...(opt('--overrides') ? { overrides: opt('--overrides')! } : {}),
+      unattributable: un, ...(opt('--content-list') ? { contentList: opt('--content-list')!.split(',') } : {}),
+      ...(opt('--overrides') ? { overrides: opt('--overrides')! } : {}),
     });
     console.log(flag('--json') ? JSON.stringify(r, null, 2) : formatReport(r));
     return 0;
