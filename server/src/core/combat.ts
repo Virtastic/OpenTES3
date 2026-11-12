@@ -152,12 +152,25 @@ const HITS_BURST = 20;
 // target may be dead, fled, or someone else's problem. 64 per cell: enough for a party mid-fight,
 // far below what an attacker could use to make the server hold state on their behalf.
 const HOLD_MS = 6_000;
+
+// AREA SPELLS. The client sends one CombatSpellHit per target an area spell touches, and they
+// shared melee's 8/s (burst 20) bucket: a fireball into a crowd, or two casts inside 2 s, lost
+// targets silently. A spell's budget is per CAST instead: the first hit of a cast (its
+// CombatCast stamp; an item, which sends no cast, groups hits of the same id inside
+// ITEM_GROUP_MS) takes one token from a spell bucket of melee's size, and every further DISTINCT
+// target of that cast is free, up to MAX_TARGETS_PER_CAST. A repeat target in one cast takes a
+// token like a new cast. Bound: 8 casts/s x the targets a cast can really reach.
+const MAX_TARGETS_PER_CAST = 64;
+const ITEM_GROUP_MS = 1_500;
 const HOLD_MAX_PER_CELL = 64;
 
 export class Combat {
   // Keyed by the Player object, so a disconnected session's bucket is collected with it —
   // a Map keyed by id would grow for the life of the world.
   private readonly hitRate = new WeakMap<Player, TokenBucket>();
+  private readonly castRate = new WeakMap<Player, TokenBucket>();
+  // Per player: spellId -> the cast its hits are being counted against (see MAX_TARGETS_PER_CAST).
+  private readonly castHits = new WeakMap<Player, Map<string, { stamp: number; targets: Set<string> }>>();
   // cellKey -> swings waiting for that cell to get a simulator back.
   private readonly waiting = new Map<string, { player: Player; name: string; body: LTable; at: number }[]>();
   // The body currently being routed. resolveOwner needs it to park a swing, and threading it
@@ -179,6 +192,30 @@ export class Combat {
       this.hitRate.set(player, b);
     }
     return b.take(1);
+  }
+
+  /** False when this cast's hits exceed what an area spell can touch, or casts come too fast. */
+  private spellHitAllowed(player: Player, spellId: string, targetKey: string, now = Date.now()): boolean {
+    const id = spellId.toLowerCase();
+    const castAt = player.casts?.get(id);
+    let groups = this.castHits.get(player);
+    if (!groups) this.castHits.set(player, (groups = new Map()));
+    const g = groups.get(id);
+    // The cast this hit belongs to: its CombatCast stamp, or (an item) the open group.
+    const stamp = castAt !== undefined && now - castAt <= CAST_WINDOW_MS ? castAt
+      : g !== undefined && g.stamp < 0 && now + g.stamp <= ITEM_GROUP_MS ? g.stamp : -now;
+    if (g && g.stamp === stamp && !g.targets.has(targetKey) && g.targets.size < MAX_TARGETS_PER_CAST) {
+      g.targets.add(targetKey);
+      return true;
+    }
+    let b = this.castRate.get(player);
+    if (!b) this.castRate.set(player, (b = new TokenBucket(HITS_PER_SEC, HITS_BURST)));
+    if (!b.take(1)) return false;
+    if (!g || g.stamp !== stamp) {
+      if (groups.size >= 32) groups.clear();
+      groups.set(id, { stamp, targets: new Set([targetKey]) });
+    }
+    return true;
   }
 
   // Reasons the ATTACKER should be told about, because they are about the world rather than
@@ -439,16 +476,18 @@ export class Combat {
   }
 
   private spellHit(player: Player, body: LTable): void {
-    if (!this.hitAllowed(player)) {
-      this.drop(player, 'CombatSpellHit', 'hit rate above any real client');
-      return;
-    }
     const target = parseTarget(body.get('target'));
     const spellId = str(body.get('spellId'));
     const effects = tbl(body.get('effects'));
     const casterId = finite(body.get('casterId'));
     if (!target || !spellId || !effects || casterId === undefined || effects.size > MAX_EFFECTS) {
+      if (!this.hitAllowed(player)) { this.drop(player, 'CombatSpellHit', 'hit rate above any real client'); return; }
       this.drop(player, 'CombatSpellHit', 'invalid shape');
+      return;
+    }
+    const targetKey = target.kind === 'player' ? `p:${target.playerId}` : `a:${target.cellKey}|${target.ref.key}`;
+    if (!this.spellHitAllowed(player, spellId, targetKey)) {
+      this.drop(player, 'CombatSpellHit', 'hit rate above any real client');
       return;
     }
     const cap = this.ctx.maxHitDamage;

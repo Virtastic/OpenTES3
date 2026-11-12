@@ -77,3 +77,54 @@ test('hits are rate limited above anything a real client sends', () => {
   // The burst must still be generous enough that a real flurry is never clipped.
   assert.ok(landed >= 20, `only ${landed} hits allowed; a real attack sequence would be cut off`);
 });
+
+// AREA SPELLS: one CombatSpellHit per target, budgeted per CAST (combat.ts MAX_TARGETS_PER_CAST).
+function crowd(n: number) {
+  const attacker = fakePlayer(1, '0,0');
+  const victims = Array.from({ length: n }, (_, i) => fakePlayer(i + 2, '0,0'));
+  const roster = { get: (id: number) => victims.find((v) => v.id === id), inWorld: () => [attacker, ...victims] } as unknown as Roster;
+  const combat = new Combat({
+    roster, maxHitDamage: 1000, worldPeer: () => undefined,
+    holderOf: () => undefined, epochOf: () => 1,
+    allowPlayerHit: () => true,
+    knowsSource: () => 'spell' as const,
+  });
+  return { combat, attacker, victims };
+}
+const spellBody = (victimId: number): Map<string, unknown> => new Map<string, unknown>([
+  ['target', new Map<string, unknown>([['playerId', victimId]])],
+  ['spellId', 'fireball'],
+  ['casterId', 1],
+  ['effects', new Map<number, unknown>([[1, new Map<string, unknown>([['id', 'firedamage'], ['magnitude', 10], ['duration', 1]])]])],
+]);
+const spellHits = (vs: Player[]): number => vs.reduce((n, v) => n + sentOf(v).filter((e) => e.name === 'CombatSpellHit').length, 0);
+const cast = (c: ReturnType<typeof crowd>) =>
+  c.combat.handleEvent(c.attacker, 'CombatCast', new Map<string, unknown>([['spellId', 'fireball'], ['casterId', 1], ['kind', 'spell']]) as never);
+
+test('an area spell on 15 targets, three casts in a row: every hit lands (was cut at 20)', () => {
+  const c = crowd(15);
+  for (let k = 0; k < 3; k++) {
+    cast(c);
+    // a new cast stamp needs a new millisecond; the real gap between casts is ~1 s
+    c.attacker.casts!.set('fireball', Date.now() - 2000 + k);
+    for (const v of c.victims) c.combat.handleEvent(c.attacker, 'CombatSpellHit', spellBody(v.id) as never);
+  }
+  assert.equal(spellHits(c.victims), 45);
+});
+
+test('the spell budget still bounds spam: one target hit 200 times by one cast', () => {
+  const c = crowd(1);
+  cast(c);
+  for (let i = 0; i < 200; i++) c.combat.handleEvent(c.attacker, 'CombatSpellHit', spellBody(2) as never);
+  const landed = spellHits(c.victims);
+  assert.ok(landed <= 21, `${landed} repeat hits of one cast on one target were relayed`);
+  assert.ok(landed >= 1);
+});
+
+test('spell hits do not eat the melee budget, and melee does not eat theirs', () => {
+  const c = crowd(15);
+  cast(c);
+  for (let i = 0; i < 40; i++) c.combat.handleEvent(c.attacker, 'CombatHit', hitBody() as never);
+  for (const v of c.victims) c.combat.handleEvent(c.attacker, 'CombatSpellHit', spellBody(v.id) as never);
+  assert.equal(spellHits(c.victims), 15);
+});
