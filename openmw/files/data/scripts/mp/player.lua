@@ -1903,6 +1903,7 @@ local script = {
             downedState.flush()
         end,
         UiModeChanged = function(data)
+            core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
             -- OT3-105: in a menu or a conversation we are not playing: tell the server so the
             -- peer's AI leaves us be (cleared by damage and by the server's time cap).
             local busyNow = data.newMode ~= nil and BUSY_MODES[data.newMode] == true

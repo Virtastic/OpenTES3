@@ -3073,7 +3073,8 @@ local eventHandlers = {
         end
         local states = {}
         for id, bucket in pairs(data.itemStates or {}) do states[worldmp.toNet(id)] = bucket end
-        mp.sendEvent('PlayerInventory', { items = items, itemStates = states, statesSeen = tonumber(data.statesSeen) })
+        -- OT3-314: isrc = this client reports its item sources (pickup ids, BarterDone, ItemGain).
+        mp.sendEvent('PlayerInventory', { items = items, itemStates = states, statesSeen = tonumber(data.statesSeen), isrc = 1 })
         if pending then toPlayer('MP_ForgetDeclared', { kind = 'PlayerInventory' }) end
     end,
     -- Same pending rule as the inventory: a just-made item on the hand maps to itself this
@@ -3168,6 +3169,8 @@ local eventHandlers = {
         if data and data.merchant then objects.onBarterOpen(data.merchant, data.mode) end
     end,
     mpBarterClose = function() objects.onBarterClose() end,
+    -- OT3-314: the player's window, so a pack gain can say where it came from (ItemGain).
+    mpItemSourceMode = function(data) objects.setUiMode(data and data.mode, data and data.arg) end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     -- HARNESS ONLY (player.lua barter:sell:/barter:buy:): one item crosses between the pack and
     -- the merchant, and the merchant's purse moves by its value, as the trade window would.
@@ -3474,9 +3477,10 @@ return {
         -- same queue the 1 s diff poll uses, so the peer's quest advances go out the frame
         -- they happen.
         -- OT3-72: a script AddItem/RemoveItem on a non-player ref (script=true).
-        _onItemTransferred = function(container, recordId, count, added, script)
+        -- OT3-314: a 6th argument, the running script, from an engine that passes it.
+        _onItemTransferred = function(container, recordId, count, added, script, scriptId)
             if net.state == 'Joined' and script == true then
-                local ok, err = pcall(objects.onItemTransferred, container, recordId, count, added, script)
+                local ok, err = pcall(objects.onItemTransferred, container, recordId, count, added, script, scriptId)
                 if not ok then print('[mp] onItemTransferred hook error: ' .. tostring(err)) end
             end
         end,

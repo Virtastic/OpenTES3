@@ -841,6 +841,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // how entries aggregate would make that subtraction duplicate or destroy real items. States
   // are keyed by record id, one entry per stack (#234), and are advisory: a bad state costs
   // fidelity, never an item. Bounded by the same entry cap so it cannot grow unchecked.
+  if (body.get('isrc') === 1) player.itemSourceReports = true; // OT3-314: before observe, which may read it
   countInventory(player, before, out); // OT3-189
   itemSources.observe(player, before, out); // OT3-278: observe only, reads both maps
   const states = parseItemStatesL(tbl(body.get('itemStates')));
@@ -1479,6 +1480,43 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
   }
 }
 
+// OT3-314: WHAT THE CLIENT'S OWN ENGINE PUT INTO ITS PACK that no server-seen event explains:
+// a script's AddItem on the player (a dialogue result, a quest script; why="script"), and from
+// later clients a harvest or a brew. Item-source attribution ONLY (core/itemsource.ts THE
+// INVARIANT): credits are budgeted per character, an entry naming a record the content does not
+// define is dropped, and nothing is granted. Always answered true: a bad entry costs the
+// client its credit, never a StateRefused resend loop.
+const ITEM_GAIN_MAX = 16;
+const ITEM_GAIN_KIND: Record<string, import('./itemsource').CreditKind> = { script: 'grant', harvest: 'harvest', alchemy: 'alchemy' };
+function handleItemGain(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const items = tbl(body.get('items'));
+  if (!items || items.size > ITEM_GAIN_MAX) {
+    metrics.itemCreditReports.inc({ kind: 'grant', result: 'invalid' });
+    return true;
+  }
+  const byKind = new Map<import('./itemsource').CreditKind, { id: string; n: number }[]>();
+  for (const [, v] of items) {
+    const e = tbl(v);
+    const why = e?.get('why');
+    const kind = typeof why === 'string' ? ITEM_GAIN_KIND[why] : undefined;
+    const id = e ? recordId(e.get('id'))?.toLowerCase() : undefined;
+    const n = e ? finite(e.get('n')) : undefined;
+    if (!kind || !id || n === undefined || !Number.isInteger(n) || n < 1 || n > (id === GOLD ? MAX_GOLD : MAX_COUNT)) {
+      metrics.itemCreditReports.inc({ kind: kind ?? 'grant', result: 'invalid' });
+      continue;
+    }
+    if (ctx.isKnownItem && !ctx.isKnownItem(id)) {
+      metrics.itemCreditReports.inc({ kind, result: 'implausible' });
+      continue;
+    }
+    let list = byKind.get(kind);
+    if (!list) byKind.set(kind, (list = []));
+    list.push({ id, n });
+  }
+  for (const [kind, list] of byKind) itemSources.reportCredits(player, kind, list, player.cellKey);
+  return true;
+}
+
 const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => boolean> = {
   PlayerActiveSpells: handleActiveSpells,
   PlayerAppearance: handleAppearance,
@@ -1493,6 +1531,7 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerSpellbook: handleSpellbook,
   PlayerInventory: handleInventory,
   PlayerItemAcquired: handleItemAcquired,
+  ItemGain: handleItemGain, // OT3-314
 };
 
 export function handleStateEvent(ctx: StateCtx, player: Player, name: string, value: LValue | undefined): boolean {

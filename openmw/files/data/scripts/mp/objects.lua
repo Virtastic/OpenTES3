@@ -828,12 +828,74 @@ end
 local SCRIPT_OP_DELAY = 0.05
 local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 
-function objects.onItemTransferred(container, recordId, count, added, script)
-    if script ~= true then return end
+-- OT3-314: WHAT OUR OWN ENGINE PUT INTO THE PLAYER'S PACK that the server sees no event for:
+-- a script's AddItem on the player (a dialogue result, a quest script). The inventory sync
+-- reports the count; this says where it came from (ItemGain), for the server's item-source
+-- attributor only. Queued and netted per frame like the NPC ops (an AddItem undone by a
+-- RemoveItem in the same frame says nothing). `scriptId` is the running script, from an engine
+-- that passes it (a 6th _onItemTransferred argument); nil today.
+local packGains = {}  -- recordId -> { d=, why=, script= }
+local packGainAt = nil
+local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
+local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
+function objects.setUiMode(mode, arg)
+    uiState.mode = mode
+    uiState.arg = arg
+end
+-- Which script, as OT3-286's causer notes name it: the engine's id when it passes one, else a
+-- dialogue result's speaker ("@dialogue:<npc record>") while the Dialogue window is open.
+local function gainScript(scriptId)
+    if type(scriptId) == 'string' and scriptId ~= '' then return scriptId end
+    if uiState.mode == 'Dialogue' and uiState.arg then
+        local ok, rid = pcall(function() return uiState.arg.recordId end)
+        if ok and type(rid) == 'string' and rid ~= '' then return '@dialogue:' .. rid end
+    end
+    return nil
+end
+local function notePackChange(recordId, count, added, script, scriptId)
+    if mp.isSystem() then return end -- the peer's pack is a dummy's
+    local why = nil
+    if script == true then why = 'script' end
+    if not why then return end
+    local g = packGains[recordId]
+    if not g then
+        g = { d = 0 }
+        packGains[recordId] = g
+    end
+    g.d = g.d + (added and count or -count)
+    g.why = g.why or why
+    if why == 'script' then g.script = gainScript(scriptId) or g.script end
+    packGainAt = core.getRealTime() + SCRIPT_OP_DELAY
+end
+
+function objects.flushPackGains(now)
+    if not packGainAt or now < packGainAt then return end
+    packGainAt = nil
+    local items = {}
+    local ids = {}
+    for id in pairs(packGains) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local g = packGains[id]
+        if g.d > 0 then
+            if #items < ITEM_GAIN_MAX then
+                items[#items + 1] = { id = worldmp.toNet(id), n = g.d, why = g.why, script = g.script }
+            else
+                print(string.format('[mp] item gain: %d x %s (%s) over the %d-entry report, not said', g.d, id, tostring(g.why), ITEM_GAIN_MAX))
+            end
+        end
+    end
+    packGains = {}
+    if #items > 0 then mp.sendEvent('ItemGain', { items = items }) end
+end
+
+function objects.onItemTransferred(container, recordId, count, added, script, scriptId)
     if not (container and container:isValid()) then return end
     if type(recordId) ~= 'string' or type(count) ~= 'number' or count <= 0 then return end
     local okp, isPlayer = pcall(function() return types.Player.objectIsInstance(container) end)
-    if okp and isPlayer then return end -- the player's own pack is reported by identity / inventory sync
+    -- The player's own pack is reported by identity / inventory sync; OT3-314 says why it grew.
+    if okp and isPlayer then return notePackChange(recordId, count, added, script, scriptId) end
+    if script ~= true then return end
     local q = scriptItemOps[container.id]
     if not q then
         q = { obj = container, d = {} }
@@ -844,6 +906,7 @@ function objects.onItemTransferred(container, recordId, count, added, script)
 end
 
 function objects.flushScriptItemOps(now)
+    objects.flushPackGains(now) -- OT3-314
     for id, q in pairs(scriptItemOps) do
         if now >= q.at then
             scriptItemOps[id] = nil
@@ -2104,6 +2167,9 @@ function objects.reset()
     containerOpenPending = {}
     scriptItemOps = {}
     barterSession = nil -- OT3-314
+    packGains = {}
+    packGainAt = nil
+    uiState = { mode = nil, arg = nil }
     -- Retry counters go with the pending opens they belong to, or a world switch would
     -- carry a stale attempt count into the next world and give up early there.
     openRetries = {}

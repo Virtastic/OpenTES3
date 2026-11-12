@@ -5522,7 +5522,7 @@ do
     select(2, cx:gsub('ScriptItemOpScope scriptOp', '')) == 2 and cs:find('count, true, gScriptItemOp)', 1, true) ~= nil
     and cs:find('count - toRemove, false, gScriptItemOp)', 1, true) ~= nil)
   check('global.lua routes _onItemTransferred (script=true only) to objects',
-    gl:find('_onItemTransferred = function(container, recordId, count, added, script)', 1, true) ~= nil
+    gl:find('_onItemTransferred = function(container, recordId, count, added, script, scriptId)', 1, true) ~= nil
     and gl:find('objects.onItemTransferred', 1, true) ~= nil)
   check('the handler only queues; the flush runs from objects.tick a delay later (OT3-138)',
     ob:find('SCRIPT_OP_DELAY', 1, true) ~= nil and ob:find('objects.flushScriptItemOps(now)', 1, true) ~= nil)
@@ -8935,6 +8935,71 @@ do
   check('player.lua tells the global which window opened; global passes it on',
     pls:find("core.sendGlobalEvent('mpBarterOpen', { merchant = data.arg, mode = data.newMode })", 1, true) ~= nil
     and gl:find('objects.onBarterOpen(data.merchant, data.mode)', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
+-- OT3-314: a script's AddItem on the player says where the item came from (ItemGain).
+print('objects.lua -- ItemGain for script grants to the player (OT3-314)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local me = { id = 'me', isValid = function() return true end }
+  ty.Player.objectIsInstance = function(o) return o == me end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local function gains()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ItemGain' then out[#out + 1] = e.body end end
+    return out
+  end
+  objects.setUiMode('Dialogue', { recordId = 'caius cosades' })
+  objects.onItemTransferred(me, 'gold_001', 200, true, true)
+  objects.onItemTransferred(me, 'bk_a1_1_caiuspackage', 1, true, true)
+  objects.onItemTransferred(me, 'iron_dagger', 1, true, false) -- the engine's own move: not a grant
+  objects.onItemTransferred(me, 'misc_key', 1, true, true)
+  objects.onItemTransferred(me, 'misc_key', 1, false, true) -- undone in the same frame
+  objects.flushScriptItemOps(0)
+  check('nothing before the frame delay', #gains() == 0)
+  objects.flushScriptItemOps(math.huge)
+  local g = gains()
+  local byId = {}
+  for _, e in ipairs(g[1] and g[1].items or {}) do byId[e.id] = e end
+  check('one ItemGain with the netted script grants', #g == 1 and byId.gold_001 and byId.gold_001.n == 200
+    and byId.bk_a1_1_caiuspackage and byId.iron_dagger == nil and byId.misc_key == nil)
+  check('...named as the dialogue result of the speaker', byId.gold_001 and byId.gold_001.why == 'script'
+    and byId.gold_001.script == '@dialogue:caius cosades')
+  objects.setUiMode(nil, nil)
+  objects.onItemTransferred(me, 'ring', 1, true, true, 'GiveRingScript')
+  objects.flushScriptItemOps(math.huge)
+  g = gains()
+  check('an engine-passed script id is used as is', #g == 2 and g[2].items[1].script == 'GiveRingScript')
+  for i = 1, 20 do objects.onItemTransferred(me, 'it' .. i, 1, true, true) end
+  objects.flushScriptItemOps(math.huge)
+  check('an ItemGain is capped at 16 entries', #gains() == 3 and #gains()[3].items == 16)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('PlayerInventory says this client reports item sources (isrc)', gl:find('isrc = 1 })', 1, true) ~= nil)
+  check('the hook forwards an engine script id', gl:find('objects.onItemTransferred, container, recordId, count, added, script, scriptId)', 1, true) ~= nil)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua tells the global its window', pls:find("core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg })", 1, true) ~= nil
+    and gl:find('objects.setUiMode(data and data.mode, data and data.arg)', 1, true) ~= nil)
+  -- The peer never reports its dummy's pack.
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({ system = true })
+  ty = package.loaded['openmw.types']
+  ty.Weapon = { TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 } }
+  ty.Player.objectIsInstance = function(o) return o == me end
+  objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  objects.onItemTransferred(me, 'gold_001', 5, true, true)
+  objects.flushScriptItemOps(math.huge)
+  local any = false
+  for _, e in ipairs(env.calls.events) do if e.name == 'ItemGain' then any = true end end
+  check('the sim peer sends no ItemGain', not any)
   package.loaded['scripts.mp.objects'] = nil
 end
 

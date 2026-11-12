@@ -387,3 +387,51 @@ test('OT3-314 barter: an older client (no BarterDone) keeps the purchase heurist
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(metrics.itemIncrease.get({ result: 'unobservable-source-likely', source: 'purchase_gold_fell' }), 1);
 });
+
+// --------------------------------------------------- OT3-314 source 3: script / dialogue grants
+
+async function grantWorld(t: { after: (fn: () => unknown) => void }, isrc: boolean) {
+  const w = await pickupWorld(t);
+  const declare = async (items: Record<string, number>) => {
+    w.c.sendEvent('PlayerInventory', { items: inv({ iron_dagger: 1, ...items }), ...(isrc ? { isrc: 1 } : {}) });
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  await declare({}); // the flag rides the declaration
+  return { ...w, declare };
+}
+
+test('OT3-314 grant: an ItemGain credits the script reward exactly; the journal opens no wildcard', async (t) => {
+  const w = await grantWorld(t, true);
+  w.c.sendEvent('JournalEntry', { questId: 'a1_1_findspymaster', index: 1 });
+  w.c.sendEvent('ItemGain', { items: [{ id: 'bk_a1_1_caiuspackage', n: 1, why: 'script', script: '@dialogue:caius cosades' }] });
+  await new Promise((r) => setTimeout(r, 100));
+  await w.declare({ bk_a1_1_caiuspackage: 1, daedric_katana: 1 });
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  const tl = itemSources.tally(w.charId)!;
+  assert.equal(tl.explainedExact, 1, JSON.stringify(tl));
+  assert.equal(tl.explainedWildcard, 0);
+  assert.equal(tl.unexplained, 1, 'the katana: no journal wildcard for a reporting client');
+  assert.equal(metrics.itemIncrease.get({ result: 'explained', source: 'grant' }), 1);
+});
+
+test('OT3-314 grant: an older client keeps the journal wildcard', async (t) => {
+  const w = await grantWorld(t, false);
+  w.c.sendEvent('JournalEntry', { questId: 'a1_1_findspymaster', index: 1 });
+  await new Promise((r) => setTimeout(r, 100));
+  await w.declare({ daedric_katana: 1 });
+  assert.equal(itemSources.tally(w.charId)!.explainedWildcard, 1);
+});
+
+test('OT3-314 grant: unknown records, bad shapes and floods credit nothing', async (t) => {
+  const w = await grantWorld(t, true);
+  w.c.sendEvent('ItemGain', { items: [{ id: 'x', n: 0, why: 'script' }, { id: 'y', n: 1, why: 'cheat' }] });
+  w.c.sendEvent('ItemGain', { items: Array.from({ length: 17 }, (_, i) => ({ id: `z${i}`, n: 1, why: 'script' })) });
+  for (let k = 0; k < 5; k++) {
+    w.c.sendEvent('ItemGain', { items: Array.from({ length: 16 }, (_, i) => ({ id: `f${k}_${i}`, n: 1, why: 'script' })) });
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'invalid' }), 3);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'accepted' }), REPORT_ENTRIES_PER_MIN);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'over_budget' }), 80 - REPORT_ENTRIES_PER_MIN);
+  assert.ok(w.c.inbox.events.every((e) => (e as { name?: string }).name !== 'StateRefused'), 'never a resend loop');
+});
