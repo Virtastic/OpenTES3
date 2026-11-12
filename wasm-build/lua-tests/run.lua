@@ -10547,7 +10547,7 @@ local function excerpt(path, fromNeedle, toNeedle, prelude, epilogue, names)
     return anything
   end })
   setfenv(fn, env)
-  return fn
+  return fn, env
 end
 local function freshGuard() package.loaded['scripts.mp.guard'] = nil; return require('scripts.mp.guard') end
 
@@ -10706,6 +10706,46 @@ do
     if not mt:find("guard.step('movementTick." .. n .. "'", 1, true) then bare = bare + 1 end
   end
   check('movementTick runs each sub-tick through guard.step before PlayerCellChange and the pose', mt ~= '' and bare == 0, 'bare=' .. bare)
+end
+
+-- Finding 15: restoreTick cleared pendingRestore before applying it; one throwing step lost
+-- the whole rejoin restore (MP_ApplyRecord) for the session.
+do
+  local sent, standing = {}, 0
+  local player = { sendEvent = function(_, n, d) sent[#sent + 1] = { n = n, d = d } end }
+  local names = {
+    playerScript = function() return player end, guard = freshGuard(),
+    core = { getRealTime = function() return 100 end },
+    mp = { set = function() end }, json = { encode = function() return '{}' end },
+    worldmp = { isNetRecord = function() return true end, toLocal = function(x) return x end,
+      handlers = { MP_WorldMapExplored = function() error('explored boom') end } },
+    types = { Actor = { inventory = function() return {} end } },
+    reconcile = { reconcileInventory = function() return { added = 2 } end, generation = function() return 1 end },
+    cellExists = function() return true end, teleportPlayerTo = function() end, RESTORE_HOLD_SECONDS = 5,
+    quests = { restoreStanding = function() standing = standing + 1 end },
+    net = {}, notice = function() end, restoreWaitUntil = false,
+  }
+  local fn, env = excerpt('./openmw/files/data/scripts/mp/global.lua', 'local function restoreTick()\n',
+    '\n-- OT3-99: nameplates.', nil, 'return restoreTick', names)
+  check('restoreTick is where this test expects it', fn ~= nil, tostring(env))
+  if fn then
+    local restoreTick = fn()
+    env.pendingRestore = { inventory = { { id = 'gold_001', n = 5 } }, explored = { '0,0' }, spells = { 'fireball' } }
+    local logged, ok, e = captureLog(function() restoreTick() end)
+    check('a throwing restore step keeps the record pending (not lost) and runs the others once',
+      ok and rawget(env, 'pendingRestore') ~= nil and #sent == 0 and standing == 1 and saidLine(logged, '[mp] onUpdate tick restore.explored failed'),
+      tostring(e) .. ' sent=' .. #sent)
+    names.worldmp.handlers.MP_WorldMapExplored = function() end -- the next frame it works
+    local l2, ok2, e2 = captureLog(function() restoreTick() end)
+    check('...the next frame runs only the step still owed, forwards MP_ApplyRecord, then clears',
+      rawget(env, 'pendingRestore') == nil and #sent == 1 and sent[1].n == 'MP_ApplyRecord' and standing == 1
+        and sent[1].d._mpRestore == nil and sent[1].d.spells[1] == 'fireball', tostring(e2) .. ' ' .. table.concat(l2, ' | ') .. ' sent=' .. #sent)
+    names.worldmp.handlers.MP_WorldMapExplored = function() error('always') end
+    env.pendingRestore = { explored = { '1,1' } }
+    captureLog(function() for _ = 1, 3 do restoreTick() end end)
+    check('...and a step that keeps throwing is given up after 3 frames: the record is still forwarded',
+      rawget(env, 'pendingRestore') == nil and #sent == 2)
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

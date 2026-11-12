@@ -1037,8 +1037,19 @@ local function restoreTick()
     end
     restoreWaitUntil = nil
     mp.set('restoreFired', '1')
+    -- OT3-278: APPLY, THEN CLEAR. pendingRestore was cleared first, so a throw in any step below
+    -- (standing, the explored replay, the id maps) lost MP_ApplyRecord -- the whole rejoin
+    -- restore -- for the session. Each step runs isolated and is remembered once done; the
+    -- record stays pending until every step has run, and a step that keeps throwing is given
+    -- up after RESTORE_TRIES frames (the record is then forwarded with what did apply).
     local record = pendingRestore
-    pendingRestore = nil
+    local prog = record._mpRestore or { done = {}, tries = 0, granted = 0 }
+    record._mpRestore = prog
+    local function run(name, fn)
+        if prog.done[name] then return end
+        if guard.step('restore.' .. name, fn) then prog.done[name] = true end
+    end
+    run('inventory', function()
     local inventory = types.Actor.inventory(player)
     local granted = 0
     -- Server doc shape: inventory is a flat [{id,n},...] array (persist/playerstore.ts).
@@ -1074,6 +1085,9 @@ local function restoreTick()
         createObject = function(rid, n) return world.createObject(rid, n) end,
     })
     granted = r.added
+    prog.granted = granted
+    end)
+    run('itemStates', function()
     -- PER-ITEM STATE, after the grant has LANDED. Without it every rejoin handed back fully
     -- repaired gear, fully charged enchantments and empty soul gems (createObject builds a
     -- FRESH object; the doc keeps the state). Applied in the grant's own frame it wrote onto
@@ -1082,6 +1096,8 @@ local function restoreTick()
     if record.itemStates and next(record.itemStates) ~= nil then
         pendingSelfStates = { states = record.itemStates, gen = reconcile.generation() }
     end
+    end)
+    run('position', function()
 
     -- A position in a cell this load order no longer has: the Welcome's respawn point
     -- (flags.respawn, the world's [rules].respawn*) instead, and say so (backlog 317).
@@ -1106,16 +1122,22 @@ local function restoreTick()
             deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,
         }
     end
+    end)
+    run('standing', function()
     -- Standing, applied HERE because faction and crime setters are global-context only
     -- (mwlua gates local scripts to "self"). The doc has carried these all along and nothing
     -- ever read them back, so a guild rank or a bounty was recorded and then quietly lost on
     -- the next join.
     quests.restoreStanding(record)
+    end)
+    run('explored', function()
     -- Backlog 260: the world map the doc remembers (own discoveries, or the campaign's when
     -- the map is shared), replayed through the same handler a peer's discovery uses.
     if type(record.explored) == 'table' and #record.explored > 0 then
         worldmp.handlers.MP_WorldMapExplored({ cellKeys = record.explored })
     end
+    end)
+    run('mapIds', function()
     -- MAP THE RECORD IDS BEFORE IT LEAVES. equipment and spells are stored FLAT in the doc
     -- (not world-keyed), and they went out through toNet but came back raw — so a dynamic or
     -- enchanted item saved in world A was fed to world B as A's id, where that same string
@@ -1142,8 +1164,23 @@ local function restoreTick()
             if type(a) == 'table' and type(a.id) == 'string' then a.id = worldmp.toLocal(a.id) end
         end
     end
-    player:sendEvent('MP_ApplyRecord', record)
-    print('[mp] rejoin restore: ' .. granted .. ' item stack(s) granted, record forwarded')
+    end)
+    local all = true
+    for _, name in ipairs({ 'inventory', 'itemStates', 'position', 'standing', 'explored', 'mapIds' }) do
+        if not prog.done[name] then all = false end
+    end
+    prog.tries = prog.tries + 1
+    if not all and prog.tries < 3 then return end -- the steps still owed run again next frame
+    if not all then print('[mp] rejoin restore: a step kept failing, forwarding what applied') end
+    record._mpRestore = nil
+    local okS, errS = pcall(function() player:sendEvent('MP_ApplyRecord', record) end)
+    if not okS then
+        guard.log('onUpdate tick', 'restore.forward', errS)
+        if prog.tries < 10 then record._mpRestore = prog; return end -- the forward must land: kept, bounded
+    end
+    pendingRestore = nil
+    print('[mp] rejoin restore: ' .. prog.granted .. ' item stack(s) granted, record '
+        .. (okS and 'forwarded' or 'NOT forwarded (the send kept failing)'))
 end
 
 -- OT3-99: nameplates. The server's PlayerTitles ([{id, faction, rank}], 1-based rank) are kept
