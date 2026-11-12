@@ -835,6 +835,7 @@ local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 -- RemoveItem in the same frame says nothing). `scriptId` is the running script, from an engine
 -- that passes it (a 6th _onItemTransferred argument); nil today.
 local packGains = {}  -- recordId -> { d=, why=, script= }
+local packCandidates = {} -- recordId -> n: engine-made pack adds this frame, a harvest if a plant lost them
 local packGainAt = nil
 local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
 local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
@@ -855,7 +856,15 @@ end
 local function notePackChange(recordId, count, added, script, scriptId)
     if mp.isSystem() then return end -- the peer's pack is a dummy's
     local why = nil
-    if script == true then why = 'script' end
+    if script == true then why = 'script'
+    elseif added and uiState.mode == 'Alchemy' then why = 'alchemy' -- a brew (an existing record id)
+    elseif added then
+        -- Maybe a harvest: ActionHarvest adds to the pack, then removes from the plant, in one
+        -- frame and with no window. Held until the plant's half arrives (notePlantTaken).
+        packCandidates[recordId] = (packCandidates[recordId] or 0) + count
+        packGainAt = core.getRealTime() + SCRIPT_OP_DELAY
+        return
+    end
     if not why then return end
     local g = packGains[recordId]
     if not g then
@@ -868,9 +877,29 @@ local function notePackChange(recordId, count, added, script, scriptId)
     packGainAt = core.getRealTime() + SCRIPT_OP_DELAY
 end
 
+-- The plant's half of a harvest: an organic container with no open window lost `recordId`
+-- (engine-made, not a script) in the frame the pack gained it.
+local function notePlantTaken(container, recordId, count)
+    local have = packCandidates[recordId]
+    if not have or containerWatch[container.id] then return end
+    local okc, organic = pcall(function()
+        return types.Container.objectIsInstance(container) and types.Container.record(container).isOrganic == true
+    end)
+    if not (okc and organic) then return end
+    local n = math.min(have, count)
+    packCandidates[recordId] = have - n > 0 and (have - n) or nil
+    local g = packGains[recordId]
+    if not g then
+        g = { d = 0, why = 'harvest' }
+        packGains[recordId] = g
+    end
+    g.d = g.d + n
+end
+
 function objects.flushPackGains(now)
     if not packGainAt or now < packGainAt then return end
     packGainAt = nil
+    packCandidates = {} -- a pack add no plant matched is some other path's (a pickup, a take)
     local items = {}
     local ids = {}
     for id in pairs(packGains) do ids[#ids + 1] = id end
@@ -895,7 +924,10 @@ function objects.onItemTransferred(container, recordId, count, added, script, sc
     local okp, isPlayer = pcall(function() return types.Player.objectIsInstance(container) end)
     -- The player's own pack is reported by identity / inventory sync; OT3-314 says why it grew.
     if okp and isPlayer then return notePackChange(recordId, count, added, script, scriptId) end
-    if script ~= true then return end
+    if script ~= true then
+        if not added and not mp.isSystem() then notePlantTaken(container, recordId, count) end -- OT3-314
+        return
+    end
     local q = scriptItemOps[container.id]
     if not q then
         q = { obj = container, d = {} }
@@ -2168,6 +2200,7 @@ function objects.reset()
     scriptItemOps = {}
     barterSession = nil -- OT3-314
     packGains = {}
+    packCandidates = {}
     packGainAt = nil
     uiState = { mode = nil, arg = nil }
     -- Retry counters go with the pending opens they belong to, or a world switch would

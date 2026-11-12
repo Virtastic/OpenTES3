@@ -9003,5 +9003,55 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-314: a harvest and a brew say where the item came from (ItemGain why=harvest/alchemy).
+print('objects.lua -- ItemGain for harvests and brews (OT3-314)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local me = { id = 'me', isValid = function() return true end }
+  ty.Player.objectIsInstance = function(o) return o == me end
+  local plant = { id = 'p1', recordId = 'flora_marshmerrow_01', isValid = function() return true end, organic = true }
+  local chest = { id = 'c1', recordId = 'chest_small', isValid = function() return true end, organic = false }
+  ty.Container = { objectIsInstance = function(o) return o == plant or o == chest end,
+    record = function(o) return { isOrganic = o.organic } end }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local function gains()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ItemGain' then out[#out + 1] = e.body end end
+    return out
+  end
+  -- ActionHarvest: pack add, then the plant's remove, same frame, no window.
+  objects.onItemTransferred(me, 'ingred_marshmerrow_01', 2, true, false)
+  objects.onItemTransferred(plant, 'ingred_marshmerrow_01', 2, false, false)
+  -- A chest's engine move with no window is not a harvest.
+  objects.onItemTransferred(me, 'iron_dagger', 1, true, false)
+  objects.onItemTransferred(chest, 'iron_dagger', 1, false, false)
+  objects.flushScriptItemOps(math.huge)
+  local g = gains()
+  check('a harvest is one ItemGain why=harvest; a chest move is not', #g == 1 and #g[1].items == 1
+    and g[1].items[1].id == 'ingred_marshmerrow_01' and g[1].items[1].n == 2 and g[1].items[1].why == 'harvest')
+  objects.onItemTransferred(me, 'ingred_marshmerrow_01', 1, true, false) -- a pickup: no plant half
+  objects.flushScriptItemOps(math.huge)
+  objects.onItemTransferred(plant, 'ingred_marshmerrow_01', 1, false, false) -- a later frame
+  objects.flushScriptItemOps(math.huge)
+  check('an unmatched pack add, or a plant half a frame late, says nothing', #gains() == 1)
+  objects.setUiMode('Alchemy', nil)
+  objects.onItemTransferred(me, 'ingred_marshmerrow_01', 1, false, false) -- the ingredient used
+  objects.onItemTransferred(me, 'p_restore_health_c', 1, true, false)
+  objects.flushScriptItemOps(math.huge)
+  g = gains()
+  check('a brew in the Alchemy window is why=alchemy', #g == 2 and #g[2].items == 1
+    and g[2].items[1].id == 'p_restore_health_c' and g[2].items[1].why == 'alchemy')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('the hook forwards every transaction while Joined (objects.lua filters)',
+    gl:find("if net.state == 'Joined' then\n                local ok, err = pcall(objects.onItemTransferred", 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

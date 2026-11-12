@@ -3479,7 +3479,9 @@ return {
         -- OT3-72: a script AddItem/RemoveItem on a non-player ref (script=true).
         -- OT3-314: a 6th argument, the running script, from an engine that passes it.
         _onItemTransferred = function(container, recordId, count, added, script, scriptId)
-            if net.state == 'Joined' and script == true then
+            -- OT3-314: every transaction, not only script ones: objects.lua reads the engine's
+            -- own pack adds for harvests and brews (an NPC's engine-made move still returns there).
+            if net.state == 'Joined' then
                 local ok, err = pcall(objects.onItemTransferred, container, recordId, count, added, script, scriptId)
                 if not ok then print('[mp] onItemTransferred hook error: ' .. tostring(err)) end
             end

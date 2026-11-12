@@ -435,3 +435,16 @@ test('OT3-314 grant: unknown records, bad shapes and floods credit nothing', asy
   assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'over_budget' }), 80 - REPORT_ENTRIES_PER_MIN);
   assert.ok(w.c.inbox.events.every((e) => (e as { name?: string }).name !== 'StateRefused'), 'never a resend loop');
 });
+
+// ------------------------------------------------- OT3-314 source 4: harvests and brews
+
+test('OT3-314 harvest / alchemy: an ItemGain credits exactly; a different id stays unexplained', async (t) => {
+  const w = await grantWorld(t, true);
+  w.c.sendEvent('ItemGain', { items: [{ id: 'ingred_marshmerrow_01', n: 2, why: 'harvest' }, { id: 'p_restore_health_c', n: 1, why: 'alchemy' }] });
+  await new Promise((r) => setTimeout(r, 100));
+  await w.declare({ ingred_marshmerrow_01: 3, p_restore_health_c: 1 });
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  assert.equal(metrics.itemIncrease.get({ result: 'explained', source: 'alchemy' }), 1);
+  assert.equal(itemSources.tally(w.charId)!.unexplainedItems, 1, '3 marshmerrow, 2 harvested');
+  assert.equal(metrics.itemCreditReports.get({ kind: 'harvest', result: 'accepted' }), 1);
+});
