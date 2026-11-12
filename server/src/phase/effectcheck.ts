@@ -1,0 +1,136 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-287 (S7): IS THIS CLIENT'S QUEST EFFECT ONE THE GAME DATA KNOWS?
+//
+// Quest scripts run on the owning client, so a client could claim any effect on a phase-relevant
+// ref and have it written as its fact (phase/capture.ts). The quest scanner (tools/scan-quests.mjs)
+// lists every effect a quest script can have, keyed by the stage it runs under
+// (phase-ref-effects.json `stages["quest:idx"]`) or, when it is gated by quest globals the scanner
+// cannot pin to a stage, in `unattributed`. A HUMAN's attributed effect of op O on a ref of
+// record id T is:
+//   staged     a stage listing (O, T) is one the character's journal has reached;
+//   near       ...or is one step from (the journal is at the stage right before it, or the quest
+//              has not started and it is the first stage): a dialogue result applies its effect
+//              before the JournalEntry it writes reaches the server;
+//   ungated    (O, T) is in `unattributed` (gated by globals the server cannot evaluate): accepted,
+//              counted on its own;
+//   unexpected nothing in the tables names (O, T) for this character.
+// [sharing] questEffectCheck: off | observe (default: count + one log line, apply anyway) |
+// enforce (refuse: no fact; the client is corrected back through the fact-delta path).
+// questEffectAllow: record ids always accepted (mods the build-time scan never saw).
+//
+// FALSE POSITIVES ARE EXPECTED, which is why the default only observes:
+//   - only GetJournalIndex gates attribute an effect to a stage; anything gated otherwise lands
+//     in `unattributed` (accepted) or, if its gate is lost, under no stage at all;
+//   - a StartScript closure loses the inner gates of the script it starts;
+//   - 193 effect targets are unresolved (a variable or computed ref): those effects can never
+//     match a target and read as unexpected;
+//   - content the scan did not see (a mod added after the image build) is all unexpected,
+//     until its ids go in questEffectAllow.
+import { log } from '../log';
+import { metrics } from '../metrics';
+import type { CaptureEvent } from './capture';
+
+export type EffectCheckMode = 'off' | 'observe' | 'enforce';
+export const EFFECT_CHECK_MODES: readonly EffectCheckMode[] = ['off', 'observe', 'enforce'];
+
+interface Listing { quest?: string; index?: number }
+export interface EffectTables {
+  /** "op|target" -> where the tables list it (no quest = unattributed). */
+  byOpTarget: Map<string, Listing[]>;
+  /** quest -> its journal stage indices, ascending. */
+  questStages: Map<string, number[]>;
+}
+
+/** The scanner ops a capture kind may appear as. */
+const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
+  disable: ['disable'], enable: ['enable'], setdelete: ['delete', 'disable'], kill: ['kill'], move: ['move'],
+  lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
+};
+
+type Eff = { op?: unknown; target?: unknown };
+export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[] },
+  quests?: Record<string, { stages?: unknown }>): EffectTables {
+  const byOpTarget = new Map<string, Listing[]>();
+  const stagesSeen = new Map<string, Set<number>>();
+  const add = (e: Eff, l: Listing) => {
+    if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
+    const k = `${e.op.toLowerCase()}|${e.target.toLowerCase()}`;
+    let a = byOpTarget.get(k);
+    if (!a) byOpTarget.set(k, (a = []));
+    a.push(l);
+  };
+  for (const [key, list] of Object.entries(effects.stages ?? {})) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at).toLowerCase();
+    const index = Number(key.slice(at + 1));
+    if (at <= 0 || !Number.isFinite(index)) continue;
+    let s = stagesSeen.get(quest);
+    if (!s) stagesSeen.set(quest, (s = new Set()));
+    s.add(index);
+    for (const e of Array.isArray(list) ? list : []) add(e, { quest, index });
+  }
+  for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) add(e, {});
+  for (const [q, row] of Object.entries(quests ?? {})) {
+    if (!Array.isArray(row?.stages)) continue;
+    let s = stagesSeen.get(q.toLowerCase());
+    if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
+    for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
+  }
+  const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
+  return { byOpTarget, questStages };
+}
+
+export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
+
+/** Pure: what the tables say about (kind, target) for a character with this journal. */
+export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string,
+  journal: Record<string, number> | undefined): EffectVerdict {
+  const j = new Map(Object.entries(journal ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
+  let best: EffectVerdict = 'unexpected';
+  for (const op of KIND_OPS[kind] ?? []) {
+    for (const l of t.byOpTarget.get(`${op}|${target.toLowerCase()}`) ?? []) {
+      if (l.quest === undefined) { if (best === 'unexpected') best = 'ungated'; continue; }
+      const have = j.get(l.quest);
+      if (have !== undefined && have >= l.index!) return 'staged';
+      const stages = t.questStages.get(l.quest) ?? [];
+      const prev = stages.filter((s) => s < l.index!).pop();
+      if (prev === undefined ? true : have !== undefined && have >= prev) best = 'near';
+    }
+  }
+  return best;
+}
+
+export interface EffectCheckDeps {
+  mode: EffectCheckMode;
+  /** Record ids always accepted (lowercased here). */
+  allow: string[];
+  tables: () => EffectTables | undefined;
+  refId: (cellKey: string, refKey: string) => string | undefined;
+  journal: (charId: string) => Record<string, number> | undefined;
+}
+
+export class EffectCheck {
+  private allow: Set<string>;
+  constructor(private deps: EffectCheckDeps) {
+    this.allow = new Set(deps.allow.map((s) => s.toLowerCase()));
+  }
+
+  /** ok = write the fact; refuse = enforce mode and the tables do not know this effect. */
+  check(ev: CaptureEvent, charId: string): 'ok' | 'refuse' {
+    if (this.deps.mode === 'off' || ev.system || !KIND_OPS[ev.kind]) return 'ok';
+    const count = (result: string) => metrics.questEffectChecks.inc({ kind: ev.kind, result });
+    const t = this.deps.tables();
+    const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
+    if (!t || t.byOpTarget.size === 0 || target === undefined) { count('no_table'); return 'ok'; }
+    if (this.allow.has(target)) { count('override'); return 'ok'; }
+    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId));
+    if (v !== 'unexpected') { count(v); return 'ok'; }
+    const refuse = this.deps.mode === 'enforce';
+    count(refuse ? 'unexpected_refused' : 'unexpected_observed');
+    log('warn', 'phase.effect_unexpected', {
+      charId, kind: ev.kind, target, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null, mode: this.deps.mode,
+    });
+    return refuse ? 'refuse' : 'ok';
+  }
+}

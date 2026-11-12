@@ -22,6 +22,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { log } from '../log';
+import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -162,6 +163,8 @@ export class ContentTable {
     }
   }
   private phaseRefIds = new Map<string, string>();
+  /** OT3-287: phase-ref-effects.json indexed by (op, target); undefined = no table, nothing checked. */
+  effectTables: EffectTables | undefined = undefined;
 
   /** OT3-265: can some quest change this ref? (false for everything without a table) */
   isPhaseRef(cellKey: string, refKey: string): boolean {
@@ -285,6 +288,16 @@ export class ContentTable {
         log('info', 'content_table.phase_refs', { cells: table.phaseRefs.size, refs: table.phaseRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_refs', { error: String(err) });
+      }
+      // OT3-287: every quest effect the scan found, by stage (and the quests' stage lists, for "one step from").
+      try {
+        const effects = JSON.parse(await readFile(join(phaseDir, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+        let quests: Parameters<typeof buildEffectTables>[1];
+        try { quests = JSON.parse(await readFile(join(phaseDir, 'phase-quests.json'), 'utf8')) as typeof quests; } catch { quests = undefined; }
+        table.effectTables = buildEffectTables(effects, quests);
+        log('info', 'content_table.phase_ref_effects', { opTargets: table.effectTables.byOpTarget.size, quests: table.effectTables.questStages.size });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_ref_effects', { error: String(err) });
       }
     }
     return table;

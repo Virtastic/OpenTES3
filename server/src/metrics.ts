@@ -382,6 +382,11 @@ export const metrics = {
   // ScriptEffect nobody was named for) | transient (ai/combat: no fact).
   phaseCaptures: reg(
     new Counter('omwmp_phase_captures_total', 'Quest effects on phase-relevant refs, by what became of them.', ['kind', 'result'])),
+  // OT3-287 (S7): a human's quest effect on a phase-relevant ref against the stage tables.
+  // result: staged | near | ungated (gated by globals: accepted) | override | no_table |
+  // unexpected_observed | unexpected_refused.
+  questEffectChecks: reg(
+    new Counter('omwmp_quest_effect_checks_total', 'Client quest effects checked against the build-time stage tables.', ['kind', 'result'])),
   actorBatchRejected: reg(
     new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports

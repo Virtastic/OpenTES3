@@ -142,6 +142,18 @@ worldGlobals = []
 # safe are not done. With it off, or with no table in the image, every engine runs every script
 # as before.
 scriptClasses = false
+# OT3-287: a client's quest effect on a ref some quest can change (it becomes that character's
+# fact, OT3-265) is checked against the stage tables the image build writes
+# (phase-tables/phase-ref-effects.json): is there a quest effect of that kind on that record that
+# this character's journal has reached, or is one stage from? "observe" counts an unknown one
+# (omwmp_quest_effect_checks_total) and logs one line, then applies it anyway; "enforce" refuses
+# it and corrects the client back; "off" checks nothing. Observe by default: the scan misses
+# effects gated by anything but GetJournalIndex, inner gates of StartScript'd scripts, and ~193
+# targets it cannot resolve, so honest clients do trip it. No table in the image = nothing checked.
+questEffectCheck = "observe"
+# Record ids (NPCs, containers, doors) whose effects are always accepted: content a mod adds
+# after the image build, or a false positive you have confirmed.
+questEffectAllow = []
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

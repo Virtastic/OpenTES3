@@ -88,6 +88,7 @@ import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, type Fact } from './phase/facts';
 import { PhaseCapture } from './phase/capture';
+import { EffectCheck } from './phase/effectcheck';
 import { objRefToJs, parseRefKey } from './proto/ref';
 
 export interface PhaseFacts {
@@ -1606,7 +1607,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // become the causer's facts (phase/capture.ts); with no table nothing is phase-relevant and
   // every event is shared exactly as before.
   const peerFixedAt = new Map<string, number>();
+  // OT3-287 (S7): a client's claimed effect against the stage tables ([sharing] questEffectCheck).
+  const effectCheck = new EffectCheck({
+    mode: config.sharing.questEffectCheck,
+    allow: config.sharing.questEffectAllow,
+    tables: () => contentTable.effectTables,
+    refId: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey),
+    journal: (charId) => playerStore.getCached(charId)?.journal,
+  });
   const phaseCapture = new PhaseCapture({
+    check: (ev, charId) => effectCheck.check(ev, charId),
+    // Enforce: the client already shows what it claimed; the fact-delta path takes it from that
+    // claim back to the view it really has (base + its facts).
+    refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,
+      playerStore.getCached(charId)?.facts?.[ev.cellKey]?.[ev.refKey]),
     isPhaseRef: (cellKey, refKey) => contentTable.isPhaseRef(cellKey, refKey),
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
     // P11 (party sharing) passes the party as charIds; today it is the causer alone.

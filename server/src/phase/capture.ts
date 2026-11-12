@@ -90,6 +90,10 @@ export interface CaptureDeps {
   sharers?(charId: string): string[];
   /** The peer applied an enable/disable we did not take into the world: put its copy back. */
   correctPeer?(peerId: number, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): void;
+  /** OT3-287 (S7): may this HUMAN's effect be written? 'refuse' = enforce mode said no. */
+  check?(ev: CaptureEvent, charId: string): 'ok' | 'refuse';
+  /** A refused effect: correct the client from what it claims (`claimed`) back to its view. */
+  refused?(ev: CaptureEvent, charId: string, claimed: Fact | undefined): void;
   now?(): number;
   windowMs?: number;
 }
@@ -150,6 +154,15 @@ export class PhaseCapture {
     }
 
     if (ev.causerCharId !== undefined) {
+      // S7: a client's claim the stage tables do not know is refused in enforce mode. It does
+      // not enter the ledger, so a genuine peer copy of it still reaches the world.
+      if (!ev.system && this.deps.check?.(ev, ev.causerCharId) === 'refuse') {
+        count('refused');
+        const cur = this.deps.facts(ev.causerCharId, ev.cellKey)?.[ev.refKey];
+        const claimed = ev.kind === 'additem' || ev.kind === 'removeitem' ? undefined : this.nextFact(ev, ev.causerCharId, undefined);
+        this.deps.refused?.(ev, ev.causerCharId, typeof claimed === 'object' ? claimed : cur);
+        return 'refused';
+      }
       const ok = this.write(ev, ev.causerCharId);
       if (ok === 'conflict') { count('conflict'); return 'captured'; }
       this.ledger.set(key, { at: this.now(), charId: ev.causerCharId });

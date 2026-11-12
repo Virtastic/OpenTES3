@@ -102,6 +102,10 @@ export interface Config {
     worldGlobals: string[];
     /** OT3-282: ship the phase tables' script-class table to every engine at join (default off). */
     scriptClasses: boolean;
+    /** OT3-287: check a client's quest effects against phase-ref-effects.json (default observe). */
+    questEffectCheck: 'off' | 'observe' | 'enforce';
+    /** OT3-287: record ids whose effects are always accepted (mods the scan never saw). */
+    questEffectAllow: string[];
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -456,6 +460,10 @@ function reqEnum<T extends string>(t: Tree, sec: string, key: string, allowed: r
   return fail(`[${sec}].${key}`, `one of ${allowed.join('|')}`);
 }
 
+function optEnum<T extends string>(t: Tree, sec: string, key: string, allowed: readonly T[], dflt: T): T {
+  return (t[sec] as Tree | undefined)?.[key] === undefined ? dflt : reqEnum(t, sec, key, allowed);
+}
+
 function subtable(t: Tree, path: string): Tree {
   const v = t[path.split('.').pop()!];
   return isTree(v) ? v : fail(path, 'a table');
@@ -602,6 +610,8 @@ function validate(t: Tree): Config {
       regressAllowlist: reqStrArray(t, 'sharing', 'regressAllowlist'),
       worldGlobals: reqStrArray(t, 'sharing', 'worldGlobals'),
       scriptClasses: optBool(t, 'sharing', 'scriptClasses', false),
+      questEffectCheck: optEnum(t, 'sharing', 'questEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
+      questEffectAllow: optStrArray(t, 'sharing', 'questEffectAllow', []),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
