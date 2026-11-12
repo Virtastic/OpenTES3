@@ -963,6 +963,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
     killEffects,
+    peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292

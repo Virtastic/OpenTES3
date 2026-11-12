@@ -269,6 +269,12 @@ when the death names no killer. Anyone else is a bystander. `[sharing] killEffec
 to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report. The killer is
 whoever landed the last hit, so a co-fighter outside the killer's party counts as a bystander.
 A sim-peer journal entry with no causer at such a stage credits the killer only.
+A sim-peer journal entry with no causer at a stage no recent death reaches is dropped and counted
+(OT3-319, `[sharing] peerJournalFallback = "drop"`, the default). With script classes off every
+client runs the same local scripts in its active cells (the peer runs only those within some
+player's range) and its own character's globals, so the character a stage belongs to writes it
+from its own engine; the old fallback credited every online holder of the quest, map-wide
+(`"holders"` restores it).
 
 With script classes off the peer still runs every quest script, and its seed is still the union of
 every character's story globals. `[sharing] peerStoryIsolation` (default on) keeps that from

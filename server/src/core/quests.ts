@@ -163,6 +163,11 @@ export interface QuestCtx {
   peerStoryWrites?(): ReadonlySet<string> | undefined;
   // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
   killEffects?: KillEffects;
+  // OT3-319: a sim-peer journal entry naming no causer, at a stage no recent death reaches.
+  // 'drop' (default): counted and dropped -- with script classes off every client runs the same
+  // local scripts in its active cells and its own character's globals, so the character the
+  // stage belongs to writes it itself; 'holders': the old fallback, every online holder of the quest.
+  peerJournalFallback?(): 'drop' | 'holders';
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -591,6 +596,13 @@ export class Quests {
       // every holder of the quest across the map.
       const kill = body.get('charId') === undefined ? this.ctx.killEffects?.killerOfStage(questId, idx) : undefined;
       const hasQuest = (h: Player) => this.ctx.players.getCached(h.charId)?.journal?.[questId] !== undefined;
+      // OT3-319: no causer and no death: not the map's quest holders' (see peerJournalFallback).
+      if (kill?.found !== true && body.get('charId') === undefined && (this.ctx.peerJournalFallback?.() ?? 'holders') === 'drop') {
+        metrics.peerStoryDropped.inc({ kind: 'journal_fallback' });
+        log('info', 'quest.peer_journal_unattributed', { questId, index: idx, credited: 0, fallback: 'drop',
+          holders: this.ctx.roster.humansInWorld().filter((q) => !q.bot && hasQuest(q)).length });
+        return;
+      }
       const credited = kill?.found === true
         ? this.peerCredit(body, kill.killerId !== undefined
           ? (h) => h.id === kill.killerId

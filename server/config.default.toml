@@ -207,6 +207,13 @@ peerStoryIsolation = true
 # the peer runs the quest scripts that read those globals, and NPCs it simulates would act on a
 # fresh game's values. It also drops a peer journal entry that names no character.
 peerWorldSeedOnly = false
+# OT3-319: a sim-peer journal entry that names no causer and that no recent death reaches. With
+# scriptClasses off every client runs the same local scripts in its active cells (the peer runs
+# only those within some player's range) and its own character's global scripts (a global the
+# peer runs for a player it names), so the character a stage belongs to writes it from its own
+# engine. "drop" (default): counted in omwmp_peer_story_dropped_total{kind="journal_fallback"};
+# "holders": the old fallback, credited to every online player who has that quest, map-wide.
+peerJournalFallback = "drop"
 
 [locker]
 # Accept an upload whose sha256 is unknown but whose name and size match a known retail file

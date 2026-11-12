@@ -157,6 +157,9 @@ export interface Config {
     /** OT3-284: with scriptClasses off too, seed the peer with world globals only and relay no
      *  human story write to it (default off: with the table off the peer still runs quest scripts). */
     peerWorldSeedOnly: boolean;
+    /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
+     *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
+    peerJournalFallback: 'drop' | 'holders';
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -764,6 +767,7 @@ function validate(t: Tree): Config {
       killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
+      peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
