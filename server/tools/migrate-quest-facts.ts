@@ -109,7 +109,7 @@ export class LiveStoreError extends Error {}
 // ---------------------------------------------------------------------------------------------
 // Opening: exclusive, or refuse.
 
-function openExclusive(path: string, what: string): DatabaseSync {
+export function openExclusive(path: string, what: string): DatabaseSync {
   if (!existsSync(path)) throw new Error(`${what} not found at ${path}`);
   const db = new DatabaseSync(path);
   try {
@@ -338,7 +338,7 @@ export function migrate(o: MigrateOptions): Report {
 }
 
 /** The content list the world's cell docs were written under (CellStore.setContentList), if stamped. */
-function stampedContentList(world: DatabaseSync): string[] | undefined {
+export function stampedContentList(world: DatabaseSync): string[] | undefined {
   const has = world.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_global'`).get();
   if (!has) return undefined;
   const row = world.prepare('SELECT doc FROM world_global WHERE id = 1').get() as { doc: string } | undefined;

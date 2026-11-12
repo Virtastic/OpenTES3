@@ -643,6 +643,32 @@ and every ref the tables do not list. Known blind spots: effects gated only by g
 `lt` journal conditions cannot be pinned on anyone and come out unattributable; effects whose
 target the scanner could not resolve have no candidates (`shared`).
 
+### Runbook: repairing facts keyed in the scanner's key space (OT3-265)
+
+Before a1d0e331, `/quest set ... effects` and earlier runs of `migrate-quest-facts.ts` wrote
+facts under phase-refs.json's keys, which number files as the scanner does (Morrowind.esm = 0)
+instead of the world's content list (builtin.omwscripts = 0, Morrowind.esm = 1). Those facts
+name the wrong ref and never apply. `tools/repair-fact-keys.ts` finds and rewrites them.
+Run it on a COPY of the data first, with the server stopped (players.db is opened exclusively).
+
+1. **Dry run** (the default, writes nothing):
+   `node --import tsx tools/repair-fact-keys.ts --data /data [--shared <dir>] --tables phase-tables > report.txt`
+   (`--content-list builtin.omwscripts,Morrowind.esm,...` only for a world.db with no stamped list;
+   `--json` for a machine-readable report). Each line is one fact key:
+   - `rewrite` - not a phase ref of its cell in the world's key space, but a ref of the raw
+     (scanner) table that maps onto one: it will move to the printed key.
+   - `conflict` - the character already has a fact under the mapped key: left alone.
+   - `unresolved` - its file index names no content plugin (builtin.omwscripts, past the end)
+     and the tables cannot place it: left alone, decide by hand.
+   - `skipped` - a doc stamped with another content list; the server brings it into the
+     world's list when it loads it, then re-run.
+   A key that is valid as-is is never reported or touched, and a key the tables do not list is
+   not judged. Snapshots are not rewritten (a later restore can bring old keys back: re-run).
+2. **Apply**: the same command plus `--apply --backup-dir /data/backups`. It writes a
+   `VACUUM INTO` copy of players.db, checks it (integrity, character count), then rewrites every
+   `rewrite` key in one transaction and prints the restore command. Re-running reports nothing.
+3. **Roll back** (server stopped): `cp <backup> <shared>/players.db; rm -f` its `-wal`/`-shm`.
+
 ## Deploys and connected players
 
 A deploy drains before it swaps: the running container is stopped
