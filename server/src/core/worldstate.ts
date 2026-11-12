@@ -1475,13 +1475,45 @@ export class WorldState {
       case 'ResyncRequest': {
         const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
         // #370: a resync reads (and creates) a cell doc, so it is reach-gated like an edit.
-        if (cellKey && (player.system || cellsVisible(player.cellKey, cellKey))) this.sendCellState(player, cellKey);
+        if (cellKey && player.system) this.sendCellState(player, cellKey);
+        else if (cellKey && cellsVisible(player.cellKey, cellKey)) this.resyncBudgeted(player, cellKey);
         else if (cellKey) log('warn', 'object.out_of_reach', { from: player.name, name, at: player.cellKey ?? null, cellKey });
         else this.invalid(player, name);
         break;
       }
     }
     return true;
+  }
+
+  // OT3-278 (wire F6): A RESYNC BUILDS AND SENDS A WHOLE CELL STATE, so a human gets its own small
+  // budget per cell (one per RESYNC_EVERY_MS, a burst of RESYNC_BURST): a client recovering from a
+  // gap asks once or twice; a loop asking 60 times a second gets one answer every two seconds.
+  // Asks over the budget are coalesced into one pending answer, never dropped: the last ask
+  // always gets the state as it is when its turn comes.
+  static RESYNC_EVERY_MS = 2_000;
+  private static readonly RESYNC_BURST = 3;
+  private resyncBuckets = new Map<string, { tokens: number; at: number; pending?: NodeJS.Timeout }>();
+  private resyncBudgeted(player: Player, cellKey: string): void {
+    const key = `${player.id}|${cellKey}`;
+    const now = Date.now();
+    const b = this.resyncBuckets.get(key) ?? { tokens: WorldState.RESYNC_BURST, at: now };
+    b.tokens = Math.min(WorldState.RESYNC_BURST, b.tokens + (now - b.at) / WorldState.RESYNC_EVERY_MS);
+    b.at = now;
+    this.resyncBuckets.set(key, b);
+    if (b.tokens >= 1) { b.tokens -= 1; this.sendCellState(player, cellKey); return; }
+    metrics.wireChecks.inc({ check: 'resync', result: 'refused' });
+    if (b.pending) return; // already coalesced
+    b.pending = setTimeout(() => {
+      b.pending = undefined;
+      b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + (Date.now() - b.at) / WorldState.RESYNC_EVERY_MS) - 1);
+      b.at = Date.now();
+      const p = this.roster.get(player.id);
+      if (p && p === player && cellsVisible(p.cellKey, cellKey)) this.sendCellState(p, cellKey);
+    }, Math.ceil((1 - b.tokens) * WorldState.RESYNC_EVERY_MS));
+    b.pending.unref?.();
+    if (this.resyncBuckets.size > 10_000) { // bounded: drop idle buckets
+      for (const [k, v] of this.resyncBuckets) if (!v.pending && now - v.at > 60_000) this.resyncBuckets.delete(k);
+    }
   }
 
   // Authority accessors for the M5 combat router (actor targets are holder+epoch gated).
