@@ -56,12 +56,24 @@ export default async function run(ctx) {
 
     // 1. THE WORLD AND WHO IS IN IT. OT3-64 (3cf26250) removed GET /games: there is one world,
     // so the platform overview carries its health card plus the roster (people first).
-    const o = await (await fetch(`${base}/overview`, { headers: auth })).json();
+    // The gateway's roster is the world's /status as of its last poll (WorldSupervisor polls
+    // every 5 s), so the rename from the handle above reaches it on the next poll, not at
+    // once. Poll for the handle; a roster that keeps showing the account key past a few poll
+    // intervals is the leak this checks for.
+    let o; let roster = []; let row;
+    for (let i = 0; i < 20; i++) {
+      o = await (await fetch(`${base}/overview`, { headers: auth })).json();
+      roster = Array.isArray(o.players) ? o.players : [];
+      row = roster.find((p) => String(p.name ?? '').toLowerCase() === handle.toLowerCase());
+      if (row) break;
+      await ctx.sleep(1000);
+    }
     assert.equal(o.platform, true, `the platform answers its own overview: ${JSON.stringify(o).slice(0, 200)}`);
     assert.ok(o.world && o.world.id === host.ownId && o.world.up === true,
       `the running world must be reported up: ${JSON.stringify(o.world).slice(0, 300)}`);
-    // The ACCOUNT KEY must never leak onto an operator's screen as a player's name.
-    const roster = Array.isArray(o.players) ? o.players : [];
+    // The operator sees the player by the handle they took, and the ACCOUNT KEY (the login
+    // identifier) never appears as a player's name.
+    assert.ok(row, `the roster must show the player by their handle ${handle}: ${JSON.stringify(roster).slice(0, 300)}`);
     assert.ok(!roster.some((p) => String(p.name ?? '').toLowerCase() === String(host.account).toLowerCase()),
       `a player must never be labelled with their account key: ${JSON.stringify(roster).slice(0, 300)}`);
     ctx.log(`ok: the platform reports world ${o.world.id} up with ${roster.length} player(s), no account key shown`);
