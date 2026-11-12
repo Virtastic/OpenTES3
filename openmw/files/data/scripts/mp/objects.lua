@@ -1282,6 +1282,7 @@ handlers.MP_ObjectSpawnRefused = function(data)
             contained = 'Your account cannot place items in a shared world right now.',
             cell_full = 'This place is too cluttered to drop anything more here.',
             bound = 'That item is bound to you and cannot be dropped.',
+            trade_locked = 'That is on the table in your trade: take it off the offer first.',
             -- #399: a human ObjectSpawnRequest{actor} (a PlaceAtPC the engine declined) has tempId 0
             -- and no drop behind it; reach/rate are its refusals, not a drop's.
             reach = 'That summons was refused: too far away, or too many at once.',
@@ -1646,6 +1647,9 @@ handlers.MP_ContainerOpResult = function(data)
             guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
             locked = 'It is locked.', -- OT3-272: locked in your world by your quest
             absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
+            unowned = 'That was refused: the world does not think you are carrying it.',
+            trade_locked = 'That is on the table in your trade: take it off the offer first.',
+            refused = 'The merchant does not agree to that.',
         }
         deps.noticeFn(why[tostring(data.reason or '')]
             or (op.op == 'take' and 'You could not take that.' or 'That would not go in.'))
