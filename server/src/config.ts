@@ -186,6 +186,8 @@ export interface Config {
     downsWindowMin?: number;
     reviveHpFraction?: number;
     reviveProtectSec?: number;
+    /** Half-angle (degrees) of the cone a reviver must face the body within at ReviveStart; 0 = off. */
+    reviveFacingDeg?: number;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -451,6 +453,7 @@ function parseDowned(t: Tree) {
     downsWindowMin: ranged('downsWindowMin', 5, 0, 1440),
     reviveHpFraction: ranged('reviveHpFraction', 0.25, 0, 1, true),
     reviveProtectSec: ranged('reviveProtectSec', 3, 0, 60),
+    reviveFacingDeg: ranged('reviveFacingDeg', 75, 0, 180),
   };
 }
 

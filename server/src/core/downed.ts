@@ -18,7 +18,7 @@ import { cellsVisible } from './movement';
 import { log } from '../log';
 
 export type ReviveBy = 'anyone' | 'party';
-export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self';
+export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing';
 export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect';
 export type CancelReason = 'released' | 'too_far' | 'reviver_down' | 'reviver_moved_cell' | 'reviver_left' | 'busy' | 'replaced';
 
@@ -31,6 +31,10 @@ export interface DownedRules {
   windowMs: number;
   hpFraction: number;
   protectMs: number;
+  /** Half-angle (degrees) of the cone the reviver must face the body within at ReviveStart
+   *  (their pose yaw); 0 = no check. Generous on purpose: lag must never refuse an honest
+   *  player. Only the START is checked -- looking away during a hold is not a cancel. */
+  facingDeg?: number;
 }
 
 export const REVIVE_FATIGUE_FRACTION = 0.25;
@@ -40,6 +44,8 @@ export const FORFEIT_MS = 2 * 60_000;
 /** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend. */
 export const RESEND_GUARD_MS = 10_000;
 const HELP_BURST = 2;
+/** Closer than this (horizontal units) the facing check passes: crouched over the body. */
+export const FACING_NEAR = 40;
 const HELP_EVERY_MS = 5_000;
 
 type Timer = unknown;
@@ -60,7 +66,7 @@ export interface DownedDeps {
   respawn(p: Player, reason: EndReason): void;
   maxHealth(id: number): number | undefined;
   /** A completed hold revive (helper reward path, OT3-91). */
-  helperCredit?(rescuer: Player, rescued: Player): void;
+  helperCredit?(rescuer: Player, rescued: Player): number | void;
   /** Just went down (end their trade, etc.). */
   onDown?(p: Player): void;
   /** Part 4: every sim peer (all regions). The peer resolves most damage itself, so it hears
@@ -69,10 +75,14 @@ export interface DownedDeps {
   peers?(): Player[];
 }
 
-interface Hold { byId: number; timer: Timer }
+interface Hold { byId: number; timer: Timer; at: number }
 interface Down {
   id: number;
   charId: string;
+  /** The public in-world name (Player.name: what nameplates and chat show). */
+  name: string;
+  /** The full bleed-out this down started with (the ring's fixed size on the clients). */
+  total: number;
   cellKey: string;
   x: number; y: number; z: number;
   downs: number;
@@ -136,7 +146,7 @@ export class Downed {
 
     past.push(now);
     const s: Down = {
-      id: p.id, charId: p.charId, cellKey: p.cellKey,
+      id: p.id, charId: p.charId, name: p.name, total: this.rules.bleedMs[past.length - 1]!, cellKey: p.cellKey,
       x: Math.round(p.pose.x), y: Math.round(p.pose.y), z: Math.round(p.pose.z),
       downs: past.length, left: this.rules.bleedMs[past.length - 1]!, since: now,
     };
@@ -151,7 +161,8 @@ export class Downed {
       this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server',
         `${p.name} is down. Hold revive on them within ${secs} s to stand them up.`);
     }
-    this.d.chat(p, 'server', `You are down. Someone has ${secs} s to revive you, or give up to respawn now.`);
+    // OT3-294: the engine dismisses summons at death (vanilla); a revived player re-summons.
+    this.d.chat(p, 'server', `You are down. Someone has ${secs} s to revive you, or give up to respawn now. Your summons are gone: cast them again once you are up.`);
     log('info', 'downed.down', { id: p.id, name: p.name, downs: s.downs, bleedMs: s.left, cellKey: s.cellKey });
     this.checkWipe();
     return 'down';
@@ -194,11 +205,12 @@ export class Downed {
     }
     if (this.d.isBusy(r.id)) return this.refuse(r, targetId, 'busy');
     if (!this.inRange(r, s)) return this.refuse(r, targetId, 'too_far');
+    if (!this.facing(r, s)) return this.refuse(r, targetId, 'not_facing');
     this.cancelHoldBy(r.id, 'replaced'); // one revive per reviver
     this.pauseBleed(s);
-    s.hold = { byId: r.id, timer: this.d.setTimer(() => this.complete(targetId), this.rules.holdMs) };
+    s.hold = { byId: r.id, timer: this.d.setTimer(() => this.complete(targetId), this.rules.holdMs), at: this.d.now() };
     this.reviving.set(r.id, targetId);
-    this.tell(s, 'ReviveState', { id: targetId, byId: r.id, holdMs: this.rules.holdMs, bleedMs: s.left }, r);
+    this.tell(s, 'ReviveState', this.holdBody(s, r.name), r);
     log('info', 'downed.revive_start', { id: targetId, by: r.id });
   }
 
@@ -256,12 +268,17 @@ export class Downed {
       cellKey: s.cellKey, x: s.x, y: s.y, z: s.z, standUp: true, hp,
       fatigueFraction: REVIVE_FATIGUE_FRACTION, protectMs: this.rules.protectMs,
     });
-    this.tell(s, 'PlayerRevived', { id: p.id, byId: by.id, method, protectMs: this.rules.protectMs }, by);
-    this.toPeers('PlayerRevived', { id: p.id, byId: by.id, method, protectMs: this.rules.protectMs });
+    // The helper credit first, so the reviver's own copy can carry it (their toast shows it).
+    const credit = method === 'hold' ? this.d.helperCredit?.(by, p) : undefined;
+    const reward = typeof credit === 'number' && credit > 0 ? credit : undefined;
+    const body = { id: p.id, name: p.name, byId: by.id, byName: by.name, method, protectMs: this.rules.protectMs };
+    const to = this.audience(s);
+    if (!to.some((t) => t.id === by.id)) to.push(by);
+    for (const t of to) this.d.send(t, 'PlayerRevived', t.id === by.id && reward !== undefined ? { ...body, reward } : body);
+    this.toPeers('PlayerRevived', body);
     for (const t of this.audience(s)) {
       if (t.id !== p.id) this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', `${by.name} revived ${p.name}.`);
     }
-    if (method === 'hold') this.d.helperCredit?.(by, p);
     log('info', 'downed.revived', { id: p.id, by: by.id, method, hp });
     this.checkWipe();
   }
@@ -282,7 +299,7 @@ export class Downed {
     if (b.tokens < 1) return;
     b.tokens -= 1;
     for (const t of this.audience(s)) {
-      if (t.id !== p.id) this.d.send(t, 'DownedHelp', { id: p.id, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z });
+      if (t.id !== p.id) this.d.send(t, 'DownedHelp', { id: p.id, name: s.name, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z });
     }
   }
 
@@ -334,7 +351,7 @@ export class Downed {
       if (s.id === viewer.id) continue;
       if (!cellsVisible(viewer.cellKey, s.cellKey) && !this.isParty(s.id, viewer.id)) continue;
       this.d.send(viewer, 'PlayerDowned', this.downedBody(s));
-      if (s.hold) this.d.send(viewer, 'ReviveState', { id: s.id, byId: s.hold.byId, holdMs: this.rules.holdMs, bleedMs: s.left });
+      if (s.hold) this.d.send(viewer, 'ReviveState', this.holdBody(s, this.d.byId(s.hold.byId)?.name));
     }
   }
 
@@ -379,7 +396,28 @@ export class Downed {
   private resumeBleed(s: Down): void { this.runBleed(s); }
 
   private downedBody(s: Down): Record<string, unknown> {
-    return { id: s.id, bleedMs: this.left(s), downs: s.downs, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z };
+    return { id: s.id, name: s.name, bleedMs: this.left(s), bleedTotalMs: s.total, downs: s.downs, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z };
+  }
+
+  /** An active hold: holdMs is the full hold (old field), holdLeftMs what is left of it on the
+   *  server clock now (= holdMs on a fresh start), so a late joiner's ring is in step. */
+  private holdBody(s: Down, byName: string | undefined): Record<string, unknown> {
+    const h = s.hold!;
+    const holdLeftMs = Math.max(0, this.rules.holdMs - (this.d.now() - h.at));
+    return { id: s.id, byId: h.byId, ...(byName ? { byName } : {}), holdMs: this.rules.holdMs, holdLeftMs, bleedMs: s.left };
+  }
+
+  /** The reviver's pose yaw against the vector to the body. Yaw is the engine's (netmanager.cpp
+   *  appendPose): u16 over 0..2pi, 0 = +Y (north), clockwise, so forward = (sin, cos). Standing
+   *  on the body counts as facing it. */
+  private facing(r: Player, s: Down): boolean {
+    const deg = this.rules.facingDeg ?? 0;
+    if (!(deg > 0) || deg >= 180 || !r.pose) return true;
+    const dx = s.x - r.pose.x, dy = s.y - r.pose.y;
+    const h = Math.sqrt(dx * dx + dy * dy);
+    if (h < FACING_NEAR) return true;
+    const yaw = ((r.pose.yaw & 0xffff) / 65536) * 2 * Math.PI;
+    return (dx * Math.sin(yaw) + dy * Math.cos(yaw)) / h >= Math.cos((deg * Math.PI) / 180);
   }
 
   private inRange(r: Player, s: Down): boolean {

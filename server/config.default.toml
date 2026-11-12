@@ -134,6 +134,10 @@ downsWindowMin = 5
 # Health a revived player stands up with (fraction of base), and seconds they cannot be hurt.
 reviveHpFraction = 0.25
 reviveProtectSec = 3
+# Half-angle in degrees of the cone the reviver must face the body within when the hold starts
+# (server poses; generous so lag never refuses an honest player). 0 = no facing check. Looking
+# away during a hold never cancels it.
+reviveFacingDeg = 75
 
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and

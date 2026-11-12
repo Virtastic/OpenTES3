@@ -170,7 +170,7 @@ test('hold revive completes on the server clock at exactly holdSec, not before',
   r.advance(10_000);
   r.d.start(r.players.get(2)!, 1);
   const st = r.named('ReviveState').at(-1)!.body;
-  assert.deepEqual(st, { id: 1, byId: 2, holdMs: 5000, bleedMs: 35_000 });
+  assert.deepEqual(st, { id: 1, byId: 2, byName: 'P2', holdMs: 5000, holdLeftMs: 5000, bleedMs: 35_000 });
   r.advance(4999);
   assert.equal(r.d.isDowned(1), true);
   r.advance(1);
@@ -178,7 +178,7 @@ test('hold revive completes on the server clock at exactly holdSec, not before',
   const res = r.sent.find((e) => e.to === 1 && e.name === 'PlayerResurrect')!.body;
   assert.deepEqual(res, { cellKey: '0,0', x: 0, y: 0, z: 0, standUp: true, hp: 20, fatigueFraction: 0.25, protectMs: 3000 });
   assert.deepEqual(r.named('PlayerRevived').map((e) => e.to).sort(), [1, 2]);
-  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, byId: 2, method: 'hold', protectMs: 3000 });
+  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, name: 'P1', byId: 2, byName: 'P2', method: 'hold', protectMs: 3000 });
   assert.deepEqual(r.credits, [{ rescuer: 2, rescued: 1 }]);
   assert.equal(r.respawns.length, 0, 'a revive is never a respawn');
   // Protection window: announced, then over.
@@ -325,7 +325,8 @@ test('late joiner: entering the cell yields the downed states there (and the act
   r.sent.length = 0;
   r.d.syncTo(late);
   assert.deepEqual(r.sent.map((e) => [e.to, e.name]), [[9, 'PlayerDowned'], [9, 'ReviveState']]);
-  assert.deepEqual(r.sent[0]!.body, { id: 1, bleedMs: 42_000, downs: 1, cellKey: '0,0', x: 0, y: 0, z: 0 });
+  assert.deepEqual(r.sent[0]!.body, { id: 1, name: 'P1', bleedMs: 42_000, bleedTotalMs: 45_000, downs: 1, cellKey: '0,0', x: 0, y: 0, z: 0 });
+  assert.deepEqual(r.sent[1]!.body, { id: 1, byId: 2, byName: 'P2', holdMs: 5000, holdLeftMs: 5000, bleedMs: 42_000 }, 'joined the instant the hold began');
   const far = mk(10, 'balmora, temple');
   r.add(far);
   r.sent.length = 0;
@@ -364,7 +365,7 @@ test('spell revive is instant, counted as method spell, and ends an active hold'
   r.d.onDeath(r.players.get(1)!);
   r.d.start(r.players.get(2)!, 1);
   assert.equal(r.d.spellRevive(3, 1), true);
-  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, byId: 3, method: 'spell', protectMs: 3000 });
+  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, name: 'P1', byId: 3, byName: 'P3', method: 'spell', protectMs: 3000 });
   assert.equal(r.credits.length, 0, 'helper credit is for the hold');
   r.advance(10_000);
   assert.equal(r.named('PlayerRevived').length, 3, 'one per viewer (1, 2, 3): the cancelled hold never completes later');

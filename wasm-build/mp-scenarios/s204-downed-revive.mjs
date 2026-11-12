@@ -27,11 +27,15 @@ export default async function run(ctx) {
   await a.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.self&&d.self.held);})()`, 5_000, 'A sees "<B> is reviving you"');
   const held = (await downedOf(a)).self;
   assert.ok(held.paused, 'the bleed ring is frozen while held');
+  // OT3-294 follow-ups: the reviver is named by the server (byName) and the ring has a fixed size.
+  assert.ok(held.held && held.held.by && held.held.by !== 'Someone', `A's reviver is named (${held.held && held.held.by})`);
+  assert.ok(Number(held.bleedTotalMs) >= Number(held.bleedMs), `bleedTotalMs sizes the ring (${held.bleedTotalMs})`);
   await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.revive&&d.revive.state==="holding");})()', 3_000, 'B\'s centre ring runs (server accepted the hold)');
   await hold;
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 5_000, 'A is up: no overlay');
   assert.ok(/downed\.revived/.test(ctx.serverLogTail(4000)), 'the server logged downed.revived');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 5_000, 'A alive');
+  ctx.log(`B's revive-complete toast: ${JSON.stringify((await downedOf(b)).msg)}`); // "+20 gold" when the helper credit was granted
   const up = await bars(a) ?? { c: Number(await a.eval('window.omw.state.hp')), b: 0 };
   const hpNow = Number(await a.eval('window.omw.state.hp'));
   ctx.log(`A up at hp ${hpNow} (peer bars ${JSON.stringify(up)})`);

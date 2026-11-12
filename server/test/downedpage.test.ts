@@ -22,7 +22,7 @@ function block(kind: string): string {
 test('downed overlay: one markup, one CSS and one JS block, each delimited', opts, () => {
   for (const k of ['MARKUP', 'CSS', 'JS']) block(k);
   const mk = block('MARKUP');
-  for (const id of ['omw-dn-marks', 'omw-revive', 'omw-rv-ring', 'omw-rv-txt', 'omw-rv-msg', 'omw-downed', 'omw-dn-bleed', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why', 'omw-dn-giveup', 'omw-dn-help', 'omw-protect', 'omw-dn-live']) {
+  for (const id of ['omw-revive', 'omw-rv-ring', 'omw-rv-txt', 'omw-rv-msg', 'omw-downed', 'omw-dn-bleed', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why', 'omw-dn-giveup', 'omw-dn-help', 'omw-protect', 'omw-dn-live']) {
     assert.match(mk, new RegExp(`id="${id}"`), `#${id} present`);
   }
   assert.match(mk, /id="omw-dn-live" role="status" aria-live="polite"/, 'state changes are announced politely');
@@ -35,7 +35,7 @@ test('downed overlay: one markup, one CSS and one JS block, each delimited', opt
 
 test('downed overlay CSS: reduced motion, phone width, no colour-only cue', opts, () => {
   const css = block('CSS');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-protect, #omw-revive, #omw-revive \*, #omw-dn-marks \*\{ animation:none !important; transition:none !important; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-protect, #omw-revive, #omw-revive \*\{ animation:none !important; transition:none !important; \}/);
   assert.match(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'fits a phone with a 16px gutter');
   assert.match(css, /grayscale\(1\) brightness\(\.7\)/, 'edges are desaturated and darkened');
   assert.doesNotMatch(css, /@keyframes/, 'nothing pulses');
@@ -79,7 +79,8 @@ test('revivers: prompt, centre ring from the server, markers, party frame, compa
   const js = block('JS');
   assert.match(js, /'Hold'\) \+ ' <kbd>Activate<\/kbd> to revive ' \+ esc\(pr\.name\)/, 'the prompt names the downed player');
   assert.match(js, /if \(rv && rv\.state === 'holding'\)\{/, 'the centre ring runs only once the server said the hold started');
-  assert.match(js, /m\.downedMarks !== dnMarksRaw/, 'markers come from player.lua\'s projection');
+  // The body markers moved into the engine UI (nameplates.lua): no HTML marker layer, no bridge value.
+  assert.doesNotMatch(html, /omw-dn-marks|downedMarks/, 'no HTML body markers left on the page');
   assert.match(js, /localStorage\.getItem\('omw\.reviveMode'\)/);
   assert.match(js, /cmd\('revive:' \+ m\)/);
   // the hooks outside the block are one call each

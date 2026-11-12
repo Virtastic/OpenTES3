@@ -15,6 +15,7 @@ reviveBy = "anyone"
 reviveHoldSec = 5
 reviveRange = 150
 reviveProtectSec = 3
+reviveFacingDeg = 75
 reviveHpFraction = 0.25
 bleedOutSec = [30, 30, 30, 30]
 downsWindowMin = 1

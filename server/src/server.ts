@@ -551,6 +551,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holdMs: (dr.reviveHoldSec ?? 5) * 1000, range: dr.reviveRange ?? 150,
     bleedMs: (dr.bleedOutSec ?? [45, 30, 15]).map((sec) => sec * 1000), windowMs: (dr.downsWindowMin ?? 5) * 60_000,
     hpFraction: dr.reviveHpFraction ?? 0.25, protectMs: (dr.reviveProtectSec ?? 3) * 1000,
+    facingDeg: dr.reviveFacingDeg ?? 75,
   }, {
     now: () => Date.now(),
     setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
@@ -563,7 +564,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     chat: (p, channel, text) => p.peer.sendEvent('ChatMessage', { channel, text }),
     respawn: (p, reason) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, reason),
     maxHealth: (id) => api.maxHealthOf!(id),
-    helperCredit: (rescuer, rescued) => void helperRewards.reviveReward(rescued, rescuer),
+    helperCredit: (rescuer, rescued) => helperRewards.reviveReward(rescued, rescuer), // gold granted (0 = none), shown in the reviver's toast
     onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
     peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
   }) : undefined;

@@ -7003,7 +7003,7 @@ do
   local pl, gl = io.open(MP .. 'player.lua'):read('*a'), io.open(MP .. 'global.lua'):read('*a')
   for _, n in ipairs({ 'PlayerDowned', 'ReviveState', 'PlayerRevived', 'PlayerDownedEnd', 'DownedHelp', 'ReviveResult' }) do
     check('global.lua routes MP_' .. n .. ' to the player only with the flag',
-      gl:find('    MP_' .. n .. " = function(data)\n        local f = (net.flags or {}).downed\n        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_" .. n .. "', data) end", 1, true) ~= nil)
+      gl:find('    MP_' .. n .. " = function(data)\n        local f = not mp.isSystem() and (net.flags or {}).downed\n        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_" .. n .. "', data) end", 1, true) ~= nil)
     check('player.lua handles MP_' .. n, pl:find('        MP_' .. n .. ' = function(data) downedState.', 1, true) ~= nil)
   end
   check('PlayerResurrect forwards fatigueFraction and protectMs',
@@ -7136,14 +7136,7 @@ do
   s = mk()
   s.onReviveState(ev({ id = 8, byId = 7, holdMs = 5000, bleedMs = 9000 }))
   check('a ReviveState before any PlayerDowned still tracks them (no marker until placed)', s.others[8] and s.others[8].unplaced
-    and #D.marks(s.others, { screen = function() return 100, 100 end, project = function() return 50, 50 end }, { x = 0, y = 0, z = 0 }) == 0)
-  -- the marker projection
-  s.onDowned(ev({ id = 9, bleedMs = 9000, downs = 1, cellKey = '0,0', x = 100, y = 0, z = 0 }))
-  local mk2 = D.marks(s.others, { screen = function() return 800, 600 end, project = function() return 400, 150 end }, { x = 0, y = 0, z = 0 })
-  check('marks: normalised viewport position per downed body', #mk2 == 1 and mk2[1].id == 9 and mk2[1].x == 0.5 and mk2[1].y == 0.25)
-  check('marks: behind the camera / too far = none',
-    #D.marks(s.others, { screen = function() return 800, 600 end, project = function() return nil end }, { x = 0, y = 0, z = 0 }) == 0
-    and #D.marks(s.others, { screen = function() return 800, 600 end, project = function() return 1, 1 end }, { x = 9000, y = 0, z = 0 }) == 0)
+    and (function() for _, x in ipairs(s.snapshot().others) do if x.id == 8 then return x.cellKey == nil end end end)())
   -- a reviver who goes down stops holding (and the server cancels with reviver_down)
   s = mk()
   s.onDowned(ev({ id = 2, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
@@ -7174,7 +7167,20 @@ do
   check('player.lua hands it to the state machine', pls:find('MP_PuppetActivated = function(data)\n            downedState.activate(data.id)', 1, true) ~= nil)
   check('the reviver cannot attack or cast, and walks', pls:find('pcall(I.Controls.overrideCombatControls, reviving)', 1, true) ~= nil
     and pls:find('if reviving then self.controls.run = false end', 1, true) ~= nil)
-  check('release key state comes from the Activate action', pls:find("pcall(input.getBooleanActionValue, 'Activate')", 1, true) ~= nil)
+  check('release key state comes from the engine Activate action (a trigger has no boolean value)',
+    pls:find("pcall(function() return input.isActionPressed(input.ACTION.Activate) end)", 1, true) ~= nil
+    and pls:find("getBooleanActionValue, 'Activate'", 1, true) == nil)
+  local ab = io.open('./openmw/files/data/scripts/omw/input/actionbindings.lua')
+  if ab then
+    local abt = ab:read('*a'); ab:close()
+    check('engine: Activate is registered as a trigger (so it has no action value to read)',
+      abt:find('Activate = input.ACTION.Activate,', 1, true) ~= nil and abt:find('input.registerTrigger {', 1, true) ~= nil)
+  end
+  check('the downed camera: free orbit (Preview) while down, mode control held, the alive view back on stand-up',
+    pls:find('if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview) end', 1, true) ~= nil
+    and pls:find("pcall(I.Camera.disableModeControl, 'mpdowned')", 1, true) ~= nil
+    and pls:find("pcall(I.Camera.enableModeControl, 'mpdowned')", 1, true) ~= nil
+    and pls:find('    downedCamera(okD and dead == true)\n', 1, true) ~= nil)
   check('Settings > Revive reaches the engine', pls:find("local reviveMode = cmd:match('^revive:(%a+)$')", 1, true) ~= nil)
 
   -- the real quests handler: puppet -> reported + refused; NPC path unchanged
@@ -7197,6 +7203,279 @@ do
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.downed'] = nil
   package.loaded['scripts.mp.nameplates'] = nil
+end
+
+-- OT3-294 follow-ups: names on the events, the late joiner's hold ring, the bleed ring's fixed
+-- size, the reviver's reward, not_facing; then both halves of the chained global handlers.
+print('OT3-294 follow-ups (client)')
+do
+  package.loaded['scripts.mp.downed'] = nil
+  local D = require('scripts.mp.downed')
+  local t, sent = 100, {}
+  local s = D.new({ now = function() return t end, send = function(n, b) sent[#sent + 1] = { n = n, b = b } end })
+  local FLAG = { holdMs = 5000, range = 150, protectMs = 3000, reviveBy = 'anyone' }
+  local function ev(tbl) tbl.me = 1; tbl.flag = FLAG; return tbl end
+  -- names: the event's name wins over the body's; neither -> "Someone"
+  s.onDowned(ev({ id = 2, name = 'Ann', bleedMs = 20000, bleedTotalMs = 30000, downs = 2, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  local o = s.snapshot().others[1]
+  check('PlayerDowned name names a body we have never seen', o.name == 'Ann')
+  check('bleedTotalMs is the ring\'s full size, bleedMs what is left', o.bleedTotalMs == 30000 and o.bleedMs == 20000)
+  s.names[2] = 'ann (body)'
+  check('the server\'s name beats the body\'s', s.snapshot().others[1].name == 'Ann')
+  s.onDowned(ev({ id = 3, bleedMs = 20000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.names[3] = 'Body Name'
+  local byId = {}
+  for _, x in ipairs(s.snapshot().others) do byId[x.id] = x end
+  check('no name on the event: the body\'s name, no total (older server)', byId[3].name == 'Body Name' and byId[3].bleedTotalMs == nil)
+  s.onDowned(ev({ id = 4, bleedMs = 20000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  byId = {}
+  for _, x in ipairs(s.snapshot().others) do byId[x.id] = x end
+  check('neither: "Someone"', byId[4].name == 'Someone')
+  -- late joiner: holdLeftMs puts the ring in step
+  s.onReviveState(ev({ id = 2, byId = 7, byName = 'Cy', holdMs = 5000, holdLeftMs = 1800, bleedMs = 20000 }))
+  o = s.snapshot().others[1]
+  check('late joiner: the ring starts at holdMs - holdLeftMs (3.2 s in), the reviver named by byName',
+    o.held.elapsedMs == 3200 and o.held.by == 'Cy', tostring(o.held.elapsedMs) .. ' ' .. tostring(o.held.by))
+  s.onReviveState(ev({ id = 2, bleedMs = 20000, reason = 'released' }))
+  -- us downed: the reviver out of view is named; our ring's full size
+  s.onDowned(ev({ id = 1, name = 'Me', bleedMs = 40000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  check('our own ring: bleedTotalMs', s.snapshot().self.bleedTotalMs == 45000)
+  s.onReviveState(ev({ id = 1, byId = 9, byName = 'Far Friend', holdMs = 5000, holdLeftMs = 5000, bleedMs = 40000 }))
+  check('"<byName> is reviving you" for a reviver we cannot see', s.msg.text == 'Far Friend is reviving you.' and s.snapshot().self.held.elapsedMs == 0)
+  s.onRevived(ev({ id = 1, name = 'Me', byId = 9, byName = 'Far Friend', method = 'hold', protectMs = 3000 }))
+  check('...and "<byName> revived you."', s.msg.text == 'Far Friend revived you.')
+  -- the reviver's reward in the revive-complete toast
+  s.onDowned(ev({ id = 5, name = 'Dee', bleedMs = 20000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.activate(5)
+  s.onReviveState(ev({ id = 5, byId = 1, holdMs = 5000, holdLeftMs = 5000, bleedMs = 20000 }))
+  s.onRevived(ev({ id = 5, name = 'Dee', byId = 1, method = 'hold', protectMs = 3000, reward = 20 }))
+  check('PlayerRevived reward: shown in the toast', s.msg.text == 'You revived Dee. +20 gold', s.msg.text)
+  s.onDowned(ev({ id = 6, name = 'Eve', bleedMs = 20000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.onRevived(ev({ id = 6, name = 'Eve', byId = 1, method = 'hold', protectMs = 3000 }))
+  check('no reward field: no gold said', s.msg.text == 'You revived Eve.')
+  s.onDowned(ev({ id = 8, name = 'Fay', bleedMs = 20000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.activate(8)
+  s.onResult({ ok = false, id = 8, reason = 'not_facing', me = 1, flag = FLAG })
+  check('ReviveResult not_facing in plain words', s.msg.text == 'Face Fay to revive them.' and not s.reviving())
+  s.onDowned(ev({ id = 10, bleedMs = 20000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.onHelp(ev({ id = 10, name = 'Gil', cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  check('DownedHelp name', s.msg.text == 'Gil calls for help!')
+  package.loaded['scripts.mp.downed'] = nil
+
+  -- the page uses the fixed sizes
+  local html = io.open('./play/index.html')
+  if html then
+    local h = html:read('*a'); html:close()
+    check('page: our bleed ring is sized by bleedTotalMs', h:find('var total = s.bleedTotalMs || dn.bleedMax || 1;', 1, true) ~= nil)
+  end
+
+  -- Looting / pickpocketing a body (item 6): a player body is never addressable (no net id, no
+  -- content file), so no ContainerOpen / take names it; the engine opens a corpse for its own
+  -- player only (the peer's idle dummy), never for an avatar or an NPC.
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('objects.lua addresses only net ids and content refs (a spawned puppet has neither)',
+    ob:find('local function addrOf(obj)\n    local netId = objIdToNet[obj.id]\n    if netId then return { net = netId } end\n    if obj.contentFile then return { ref = obj } end\n    return nil\nend', 1, true) ~= nil)
+  local ao = io.open('./openmw/apps/openmw/mwworld/actionopen.cpp')
+  if ao then
+    local a = ao:read('*a'); ao:close()
+    check('engine: ActionOpen opens a container/corpse for the player only', a:find('if (actor != MWMechanics::getPlayer())', 1, true) ~= nil)
+  end
+  local qq = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  check('every NPC activation (pickpocket included) of a player body goes through the refusing handler',
+    qq:find('I.Activation.addHandlerForType(types.NPC, function(obj, actor)', 1, true) ~= nil)
+end
+
+print('OT3-294 item 11: the downed body marker in the engine UI (nameplates.lua)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  package.loaded['scripts.mp.downed'] = nil
+  local NP = require('scripts.mp.nameplates')
+  local D = require('scripts.mp.downed')
+  local t = 100
+  local shown = {}
+  local function env()
+    return { now = function() return t end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+      posOf = function(o) return o end, project = function() return 10, 20 end,
+      create = function()
+        local e = {}
+        e.show = function(txt, x, y, style) e.txt, e.style, e.vis = txt, style, true end
+        e.hide = function() e.vis = false end
+        e.destroy = function() end
+        shown[#shown + 1] = e
+        return e
+      end }
+  end
+  local function visible()
+    local o = {}
+    for _, e in ipairs(shown) do if e.vis then o[#o + 1] = e end end
+    return o
+  end
+  local pl = NP.new(env())
+  local ds = D.new({ now = function() return t end, send = function() end, publish = function(snap) pl.setMarkers(snap.others) end })
+  local FLAG = { holdMs = 5000, range = 150, protectMs = 3000, reviveBy = 'anyone' }
+  local function ev(tb) tb.me = 1; tb.flag = FLAG; return tb end
+  pl.setPlates({ { id = 2, name = 'Ann', title = 'Hireling', obj = { x = 100, y = 0, z = 0 } } })
+  -- no flag: the module refuses the event, nothing published, a plain plate
+  ds.onDowned({ id = 2, bleedMs = 30000, cellKey = '0,0', x = 100, y = 0, z = 0, me = 1 })
+  ds.flush(); pl.update(1)
+  check('no flags.downed: a plain plate, no marker', #visible() == 1 and visible()[1].txt == 'Ann\nHireling' and visible()[1].style == 'plate')
+  -- shown on PlayerDowned for a visible body
+  ds.onDowned(ev({ id = 2, name = 'Ann', bleedMs = 30000, bleedTotalMs = 30000, downs = 1, cellKey = '0,0', x = 100, y = 0, z = 0 }))
+  ds.flush(); pl.update(1)
+  local v = visible()
+  check('PlayerDowned: the plate becomes the marker (glyph, seconds, full bar)', #v == 1 and v[1].txt == 'Ann\n+ DOWN 30 s\n[##########]' and v[1].style == 'down', v[1] and v[1].txt)
+  t = t + 15
+  pl.update(1)
+  check('the countdown and bar run down on the engine clock', visible()[1].txt == 'Ann\n+ DOWN 15 s\n[#####-----]', visible()[1].txt)
+  -- updated on ReviveState
+  ds.onReviveState(ev({ id = 2, byId = 7, byName = 'Cy', holdMs = 5000, holdLeftMs = 5000, bleedMs = 15000 }))
+  ds.flush(); t = t + 3; pl.update(1)
+  check('ReviveState: "being revived by", the bleed frozen, gold', visible()[1].txt == 'Ann\n+ BEING REVIVED by Cy\n[#####-----] paused' and visible()[1].style == 'held', visible()[1].txt)
+  ds.onReviveState(ev({ id = 2, bleedMs = 15000, reason = 'released' }))
+  ds.flush(); pl.update(1)
+  check('...and a cancel puts the countdown back', visible()[1].txt == 'Ann\n+ DOWN 15 s\n[#####-----]')
+  -- the help ping pulse
+  ds.onHelp(ev({ id = 2, name = 'Ann', cellKey = '0,0', x = 100, y = 0, z = 0 }))
+  ds.flush(); pl.update(1)
+  local p1 = visible()[1].txt
+  t = t + 0.5; pl.update(1)
+  local p2 = visible()[1].txt
+  check('DownedHelp: a pulsing first line (text swaps, not only colour)', p1:find('!! HELP !!', 1, true) and p2:find('\nHELP\n', 1, true) and visible()[1].style == 'help', p1 .. ' / ' .. p2)
+  t = t + 7; pl.update(1)
+  check('the ping ends after HELP_S', not visible()[1].txt:find('HELP', 1, true))
+  -- removed on PlayerRevived / PlayerDownedEnd
+  ds.onRevived(ev({ id = 2, name = 'Ann', byId = 7, method = 'hold', protectMs = 3000 }))
+  ds.flush(); pl.update(1)
+  check('PlayerRevived: back to the plain plate', visible()[1].txt == 'Ann\nHireling')
+  ds.onDowned(ev({ id = 2, name = 'Ann', bleedMs = 30000, bleedTotalMs = 30000, downs = 1, cellKey = '0,0', x = 100, y = 0, z = 0 }))
+  ds.flush(); pl.update(1)
+  ds.onDownedEnd(ev({ id = 2, reason = 'giveup' }))
+  ds.flush(); pl.update(1)
+  check('PlayerDownedEnd: the marker goes', visible()[1].txt == 'Ann\nHireling')
+  -- late joiner: a body we do not puppet, mid-hold, placed where the server says
+  ds.onDowned(ev({ id = 9, name = 'Far', bleedMs = 12000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 500, y = 0, z = 0 }))
+  ds.onReviveState(ev({ id = 9, byId = 2, byName = 'Ann', holdMs = 5000, holdLeftMs = 1800, bleedMs = 12000 }))
+  ds.flush(); pl.update(1)
+  local far
+  for _, e in ipairs(visible()) do if e.txt:find('^Far') then far = e end end
+  check('late joiner: an unpuppeted downed player gets a marker at the server position, held state included',
+    far and far.txt == 'Far\n+ BEING REVIVED by Ann\n[###-------] paused', far and far.txt)
+  -- plates toggled off: markers stay, plain plates go
+  pl.setEnabled(false); pl.update(1)
+  v = visible()
+  check('plates off: only the downed markers are drawn', #v == 1 and v[1].txt:find('^Far'))
+  -- a ReviveState for someone never placed: no marker
+  ds.onReviveState(ev({ id = 11, byId = 2, holdMs = 5000, holdLeftMs = 5000, bleedMs = 9000 }))
+  ds.flush(); pl.update(1)
+  check('an unplaced downed player (no position yet) has no marker', #visible() == 1)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua feeds the markers from the downed snapshot and no longer writes downedMarks',
+    pls:find('plates.setMarkers(downedUi.others)', 1, true) ~= nil and pls:find('downedMarks', 1, true) == nil)
+  local npf = io.open('./openmw/files/data/scripts/mp/nameplates.lua'):read('*a')
+  check('engine positions are converted to UI units (the GUI scale)', npf:find('return v.x / kx, v.y / ky', 1, true) ~= nil)
+  package.loaded['scripts.mp.nameplates'] = nil
+  package.loaded['scripts.mp.downed'] = nil
+end
+
+print('OT3-294 follow-ups: the peer\'s no-harm switch and guards')
+do
+  local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('avatars.lua: unharmed on down, on revive (with protection), re-set on a rebuilt body',
+    avs:find("        if o then toBody(id, { kind = 'on', safetyS = d.deadline - now }) end\n        setUnharmed(id, true)", 1, true) ~= nil
+    and avs:find("        sweepFoes(o)\n    end\n    setUnharmed(id, true)", 1, true) ~= nil
+    and avs:find("setUnharmed(id, true) -- a rebuilt body is a new ref", 1, true) ~= nil)
+  check('avatars.lua: the switch drops only when neither down nor protection holds',
+    avs:find("    setUnharmed(id, downedSet[id] ~= nil)", 1, true) ~= nil and avs:find("        setUnharmed(id, protectSet[id] ~= nil)", 1, true) ~= nil)
+  local function rd(f) local h = io.open(f); if not h then return nil end; local x = h:read('*a'); h:close(); return x end
+  local se, ac, lb = rd('./openmw/apps/openmw/mwmechanics/spelleffects.cpp'), rd('./openmw/apps/openmw/mwmechanics/actors.cpp'), rd('./openmw/apps/openmw/mwmp/luabindings.cpp')
+  if se and ac and lb then
+    check('engine: harmful magic treats an unharmed avatar as god mode', se:find('|| MWMP::isAvatarUnharmed(target.getCellRef().getRefNum());', 1, true) ~= nil)
+    check('engine: no guard starts a pursuit of an unharmed avatar', ac:find('if (MWMP::isAvatarUnharmed(ref))\n                        continue;', 1, true) ~= nil)
+    check('engine: mp.setAvatarUnharmed is bound', lb:find('api["setAvatarUnharmed"]', 1, true) ~= nil)
+  end
+end
+
+print('OT3-294 follow-ups: the chained downed handlers run the right half in each role')
+do
+  local function load(system)
+    for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json', 'scripts.mp.objects', 'scripts.mp.actors',
+        'scripts.mp.combat', 'scripts.mp.quests', 'scripts.mp.world', 'scripts.mp.admin', 'scripts.mp.reconcile', 'scripts.mp.avatars' }) do
+      package.loaded[m] = nil
+    end
+    local env = stubs.install({ system = system })
+    local anything
+    local mt = {}
+    mt.__index = function() return anything end
+    mt.__call = function() return anything end
+    mt.__add = function() return 0 end; mt.__sub = mt.__add; mt.__mul = mt.__add; mt.__div = mt.__add
+    mt.__unm = function() return 0 end
+    mt.__concat = function(a, b) return tostring(type(a) == 'table' and '' or a) .. tostring(type(b) == 'table' and '' or b) end
+    mt.__len = function() return 0 end
+    mt.__lt = function() return false end; mt.__le = function() return false end
+    anything = setmetatable({}, mt)
+    local function permissive(tb)
+      local old = getmetatable(tb)
+      local oldIndex = old and old.__index
+      return setmetatable(tb, { __index = function(tbl, k)
+        if oldIndex then
+          local v = type(oldIndex) == 'function' and oldIndex(tbl, k) or oldIndex[k]
+          if v ~= nil then return v end
+        end
+        return anything
+      end })
+    end
+    setmetatable(package.loaded['openmw.mp'], nil)
+    for _, name in ipairs({ 'openmw.world', 'openmw.core', 'openmw.types', 'openmw.util', 'openmw.interfaces', 'openmw.mp' }) do
+      permissive(package.loaded[name])
+    end
+    for _, sub in ipairs({ 'Actor', 'NPC', 'Item', 'Player' }) do permissive(env.types[sub]) end
+    permissive(env.core.magic); permissive(env.world.mwscript)
+    package.loaded['openmw.mp'].isSystem = function() return system end
+    local ok, script = pcall(function() return assert(loadfile('./openmw/files/data/scripts/mp/global.lua'))() end)
+    if not ok then return nil, tostring(script) end
+    pcall(script.engineHandlers.onInit)
+    local got = {}
+    env.world.players[1] = { sendEvent = function(_, n, d) got[#got + 1] = n end }
+    local net = package.loaded['scripts.mp.net']
+    net.flags = { downed = { holdMs = 5000, range = 150, protectMs = 3000, reviveBy = 'anyone', bleedMaxMs = 45000 } }
+    net.playerId = 1
+    return script, nil, got, package.loaded['scripts.mp.avatars'], env
+  end
+  for _, role in ipairs({ 'client', 'peer' }) do
+    local script, err, got, av, env = load(role == 'peer')
+    check(role .. ': global.lua loads whole', script ~= nil, err)
+    if script then
+      local okD, errD = pcall(script.eventHandlers.MP_PlayerDowned, { id = 5, name = 'Ann', bleedMs = 30000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 })
+      local fwd = 0
+      for _, n in ipairs(got) do if n == 'MP_PlayerDowned' then fwd = fwd + 1 end end
+      local peerHalf = av and av.isDowned and av.isDowned(5)
+      if role == 'client' then
+        check('client: the client half forwards PlayerDowned to the player script, the peer half does nothing',
+          okD and fwd == 1 and not peerHalf, tostring(errD) .. ' fwd=' .. fwd .. ' peer=' .. tostring(peerHalf))
+      else
+        check('peer: the peer half marks the avatar downed, the client half forwards nothing',
+          okD and fwd == 0 and peerHalf == true, tostring(errD) .. ' fwd=' .. fwd .. ' peer=' .. tostring(peerHalf))
+      end
+      for _, n in ipairs({ 'MP_PlayerRevived', 'MP_PlayerDownedEnd' }) do
+        got[#got] = nil
+        local okE, errE = pcall(script.eventHandlers[n], { id = 5, name = 'Ann', byId = 2, reason = 'giveup', method = 'hold', protectMs = 3000 })
+        local f2 = 0
+        for _, x in ipairs(got) do if x == n then f2 = f2 + 1 end end
+        check(role .. ': ' .. n .. ' runs its half only', okE and ((role == 'client' and f2 == 1) or (role == 'peer' and f2 == 0)), tostring(errE) .. ' fwd=' .. f2)
+        if role == 'peer' then check('peer: ' .. n .. ' clears the down', av.isDowned(5) == false) end
+        got = {}
+        env.world.players[1] = { sendEvent = function(_, nn) got[#got + 1] = nn end }
+        if role == 'peer' then pcall(script.eventHandlers.MP_PlayerDowned, { id = 5, bleedMs = 30000 }) end
+      end
+      env.world.players[1] = nil
+    end
+  end
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local client = gl:find("    MP_PlayerDowned = function(data)\n        local f = not mp.isSystem()", 1, true)
+  local chain = gl:find('eventHandlers[name] = base and function(data) base(data); fn(data) end or fn\n    end\nend)(av.handlers)', 1, true)
+  check('the chain onto av.handlers comes AFTER the client handlers are defined (and after the module merge)',
+    client ~= nil and chain ~= nil and chain > client
+    and chain > gl:find("require('scripts.mp.scriptorders') })", 1, true))
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

@@ -836,6 +836,14 @@ local function toBody(id, ev)
     if o then pcall(function() o:sendEvent('mpAvatarDowned', ev) end) end
     return o
 end
+-- The engine switch (mwmp/puppets.hpp setAvatarUnharmed): harmful MAGIC does not touch a downed
+-- or protected body -- the one path the Lua hit veto cannot see (a spell that zeroes a
+-- just-revived body in one frame). pcall: an engine without the binding just lacks the switch.
+local function setUnharmed(id, on)
+    local o = bodyOf(id)
+    if o and mp.setAvatarUnharmed then pcall(mp.setAvatarUnharmed, o, on == true) end
+end
+M.setUnharmed = setUnharmed
 -- Running fights on this body end (companion.lua MP_ScriptOrderSelf stopcombat, on every NPC
 -- and creature); the busy flag keeps a new one from starting.
 local function sweepFoes(obj)
@@ -856,12 +864,14 @@ local function endProtect(id, why)
     protectSet[id] = nil
     local o = bodyOf(id)
     if o then pcall(mp.setAvatarBusy, o, M.busyOf(id) == true) end
+    setUnharmed(id, downedSet[id] ~= nil)
     print(string.format('[mp] downed: #%s protection over (%s)', tostring(id), why))
 end
 function M.downedClear(id, why)
     if downedSet[id] then
         downedSet[id] = nil
         toBody(id, { kind = 'off' })
+        setUnharmed(id, protectSet[id] ~= nil)
         print(string.format('[mp] downed: #%s cleared (%s)', tostring(id), why))
     end
 end
@@ -883,6 +893,7 @@ function M.downedRevive(id, data)
         pcall(mp.setAvatarBusy, o, true)
         sweepFoes(o)
     end
+    setUnharmed(id, true)
     print(string.format('[mp] downed: #%s revived, protected %.1f s', tostring(id), ms / 1000))
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
@@ -908,6 +919,7 @@ local function downedTick(now)
             if o and o.id ~= d.body then
                 d.body = o.id
                 toBody(id, { kind = 'on', safetyS = d.deadline - now })
+                setUnharmed(id, true)
             end
             followersPassive(id)
         end
@@ -919,6 +931,7 @@ local function downedTick(now)
         elseif now - pr.sweptAt >= 1 then
             pr.sweptAt = now
             pcall(mp.setAvatarBusy, o, true)
+            setUnharmed(id, true) -- a rebuilt body is a new ref
             sweepFoes(o)
         end
     end
@@ -936,6 +949,7 @@ M.handlers = {
         local o = bodyOf(id)
         d.body = o and o.id or nil
         if o then toBody(id, { kind = 'on', safetyS = d.deadline - now }) end
+        setUnharmed(id, true)
         followersPassive(id)
         print(string.format('[mp] downed: #%s down (bleed %.0f s, safety %.0f s, body=%s)', tostring(id),
             (tonumber(data.bleedMs) or 0) / 1000, d.deadline - now, tostring(o ~= nil)))

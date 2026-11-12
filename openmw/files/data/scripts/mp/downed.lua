@@ -44,6 +44,7 @@ M.REFUSE_TEXT = {
     not_downed = '%s is not down any more.',
     not_allowed = 'You cannot revive %s.',
     self = 'You cannot revive yourself.',
+    not_facing = 'Face %s to revive them.',
 }
 M.END_TEXT = {
     bleedout = 'You bled out.',
@@ -80,7 +81,8 @@ function M.new(deps)
         revive = nil,        -- { id, state = 'pending'|'holding', holdMs, at, pressedAt }
         protectUntil = 0,
         help = { tokens = M.HELP_BURST, at = nil },
-        names = {},
+        names = {},          -- id -> the body's name (player.lua, from the puppets)
+        evNames = {},        -- id -> the name the server put on an event (wins: out of view too)
         mode = 'hold',
         prompt = nil,
         msg = nil, msgSeq = 0,
@@ -89,8 +91,11 @@ function M.new(deps)
     }
 
     local function now() return deps.now() end
+    -- The server's name on the event, then the body's, then "Someone".
     local function nameOf(id)
-        local n = S.names[id]
+        local n = S.evNames[id]
+        if type(n) == 'string' and n ~= '' then return n end
+        n = S.names[id]
         if n and n ~= '' then return n end
         return 'Someone'
     end
@@ -110,6 +115,8 @@ function M.new(deps)
         if type(d) ~= 'table' then return false end
         if type(d.flag) == 'table' then S.flag = d.flag elseif d.flag == nil then return false end
         if type(d.me) == 'number' then S.me = d.me end
+        if type(d.id) == 'number' and type(d.name) == 'string' and d.name ~= '' then S.evNames[d.id] = d.name end
+        if type(d.byId) == 'number' and type(d.byName) == 'string' and d.byName ~= '' then S.evNames[d.byId] = d.byName end
         return type(d.id) == 'number'
     end
 
@@ -136,23 +143,28 @@ function M.new(deps)
     -- A new session: nothing the old one said is true any more; the server re-syncs on join.
     function S.reset()
         S.flag, S.self, S.others, S.revive, S.prompt = nil, nil, {}, nil, nil
+        S.evNames = {}
         S.protectUntil = 0
         S.dirty = true
     end
 
-    -- PlayerDowned {id, bleedMs, downs, cellKey, x, y, z} (bleedMs = remaining NOW)
+    -- PlayerDowned {id, name, bleedMs, bleedTotalMs, downs, cellKey, x, y, z} (bleedMs = remaining
+    -- NOW; bleedTotalMs = this down's full bleed, the ring's fixed size)
     function S.onDowned(d)
         if not take(d) then return end
         local bleed = math.max(0, num(d.bleedMs, 0))
+        local total = tonumber(d.bleedTotalMs)
+        total = (total and total > 0) and math.max(total, bleed) or nil
         if isMe(d.id) then
             local fresh = S.self == nil
-            S.self = { bleedMs = bleed, at = now(), downs = num(d.downs, 1), held = nil }
+            S.self = { bleedMs = bleed, total = total, at = now(), downs = num(d.downs, 1), held = nil }
             S.protectUntil = 0
             stopRevive(false) -- going down ends our own hold (the server cancels it too)
             if fresh then sound('down') end
         else
             local o = S.others[d.id] or {}
             o.id, o.bleedMs, o.at = d.id, bleed, now()
+            o.total = total or o.total
             o.cellKey, o.x, o.y, o.z = d.cellKey, num(d.x, 0), num(d.y, 0), num(d.z, 0)
             o.held = nil
             if not S.others[d.id] then sound('other_down') end
@@ -161,17 +173,27 @@ function M.new(deps)
         S.dirty = true
     end
 
-    -- ReviveState {id, byId?, holdMs?, bleedMs, reason?}
+    -- When the hold began, on our clock: holdLeftMs (what is left on the server's clock at
+    -- send time) puts a late joiner's ring in step; without it (an older server) the ring
+    -- runs from arrival.
+    local function holdAt(d, holdMs)
+        local left = tonumber(d.holdLeftMs)
+        if not left or left ~= left then return now() end
+        return now() - (holdMs - math.max(0, math.min(holdMs, left))) / 1000
+    end
+
+    -- ReviveState {id, byId?, byName?, holdMs?, holdLeftMs?, bleedMs, reason?}
     function S.onReviveState(d)
         if not take(d) then return end
         local bleed = math.max(0, num(d.bleedMs, 0))
         local by = type(d.byId) == 'number' and d.byId or nil
+        local holdMs = math.max(1, num(d.holdMs, 5000))
         if isMe(d.id) then
             -- The server says we are down: we are, whatever we thought.
             S.self = S.self or { downs = 1 }
             S.self.bleedMs, S.self.at = bleed, now()
             if by then
-                S.self.held = { byId = by, holdMs = math.max(1, num(d.holdMs, 5000)), at = now() }
+                S.self.held = { byId = by, holdMs = holdMs, at = holdAt(d, holdMs) }
                 say(nameOf(by) .. ' is reviving you.')
             else
                 local was = S.self.held
@@ -186,12 +208,12 @@ function M.new(deps)
                 S.others[d.id] = o
             end
             o.bleedMs, o.at = bleed, now()
-            o.held = by and { byId = by, holdMs = math.max(1, num(d.holdMs, 5000)), at = now() } or nil
+            o.held = by and { byId = by, holdMs = holdMs, at = holdAt(d, holdMs) } or nil
             local r = S.revive
             if r and r.id == d.id then
                 if by and isMe(by) then
                     if r.state ~= 'holding' then sound('loop_start') end
-                    r.state, r.holdMs, r.at = 'holding', math.max(1, num(d.holdMs, 5000)), now()
+                    r.state, r.holdMs, r.at = 'holding', holdMs, holdAt(d, holdMs)
                 elseif by then
                     stopRevive(false) -- someone else got there first
                     say(fmt(M.REFUSE_TEXT.already, nameOf(d.id)))
@@ -207,7 +229,8 @@ function M.new(deps)
         S.dirty = true
     end
 
-    -- PlayerRevived {id, byId, method, protectMs}
+    -- PlayerRevived {id, name, byId, byName, method, protectMs, reward?} (reward: the helper gold,
+    -- on the reviver's copy only, when it was granted)
     function S.onRevived(d)
         if not take(d) then return end
         if isMe(d.id) then
@@ -220,7 +243,8 @@ function M.new(deps)
             if S.revive and S.revive.id == d.id then stopRevive(false) end
             if isMe(d.byId) then
                 sound('complete')
-                say('You revived ' .. nameOf(d.id) .. '.')
+                local gold = tonumber(d.reward)
+                say('You revived ' .. nameOf(d.id) .. '.' .. ((gold and gold > 0) and string.format(' +%d gold', math.floor(gold)) or ''))
             end
         end
         S.dirty = true
@@ -240,7 +264,7 @@ function M.new(deps)
         S.dirty = true
     end
 
-    -- DownedHelp {id, cellKey, x, y, z} (never to the sender)
+    -- DownedHelp {id, name, cellKey, x, y, z} (never to the sender)
     function S.onHelp(d)
         if not take(d) or isMe(d.id) then return end
         local o = S.others[d.id]
@@ -412,13 +436,13 @@ function M.new(deps)
         local out = { on = on(), mode = S.mode, me = S.me }
         if not on() then return out end
         if S.self then
-            out.self = { bleedMs = bleedLeft(S.self, t), paused = S.self.held ~= nil, downs = S.self.downs,
+            out.self = { bleedMs = bleedLeft(S.self, t), bleedTotalMs = S.self.total, paused = S.self.held ~= nil, downs = S.self.downs,
                 held = heldView(S.self.held, t), helpReadyMs = math.floor(S.helpReadyIn() * 1000) }
         end
         if S.protectUntil > t then out.protectMs = math.floor((S.protectUntil - t) * 1000) end
         local list = {}
         for id, o in pairs(S.others) do
-            list[#list + 1] = { id = id, name = nameOf(id), bleedMs = bleedLeft(o, t), paused = o.held ~= nil,
+            list[#list + 1] = { id = id, name = nameOf(id), bleedMs = bleedLeft(o, t), bleedTotalMs = o.total, paused = o.held ~= nil,
                 held = heldView(o.held, t), cellKey = o.cellKey, x = o.x, y = o.y, z = o.z,
                 helpAgoMs = o.helpAt and math.floor((t - o.helpAt) * 1000) or nil }
         end
@@ -445,30 +469,5 @@ function M.new(deps)
     return S
 end
 
--- The 3D marker over each downed body, projected to the viewport for the page.
--- env = { project(x,y,z) -> sx, sy | nil, screen() -> w, h }. posOf(id) may return the body's
--- live position (the puppet) or nil (fall back to where the server says they fell).
-M.MARK_DIST = 3500
-function M.marks(others, env, cam, posOf)
-    local out = {}
-    local w, h = env.screen()
-    if not (w and h and w > 0 and h > 0) then return out end
-    for id, o in pairs(others) do
-        if not o.unplaced then
-            local p = posOf and posOf(id) or nil
-            local x, y, z = (p and p.x) or o.x, (p and p.y) or o.y, ((p and p.z) or o.z) + 60
-            local dx, dy, dz = x - cam.x, y - cam.y, z - cam.z
-            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if d <= M.MARK_DIST then
-                local sx, sy = env.project(x, y, z)
-                if sx then
-                    out[#out + 1] = { id = id, x = math.floor(sx / w * 1000) / 1000, y = math.floor(sy / h * 1000) / 1000, d = math.floor(d) }
-                end
-            end
-        end
-    end
-    table.sort(out, function(a, b) return a.id < b.id end)
-    return out
-end
-
+-- The marker over each downed body is the engine UI's (nameplates.lua markerText), not here.
 return M

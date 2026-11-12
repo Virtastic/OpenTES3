@@ -747,26 +747,66 @@ local downedState = require('scripts.mp.downed').new({
         local st = {}
         for _, o in ipairs(snap.others or {}) do st[o.id] = o.held and 'Downed - being revived' or 'Downed' end
         downedUi.status = st
-        if plates then plates.setStatus(st) end
+        downedUi.others = snap.others or {}
+        -- The marker over each downed body: drawn by the engine UI as part of that player's
+        -- nameplate (nameplates.lua markerText), anchored to the world there.
+        if not plates and next(downedUi.others) then
+            local ok, env = pcall(nameplates.engineEnv)
+            if ok then plates = nameplates.new(env); plates.setEnabled(platesOn) end
+        end
+        if plates then plates.setStatus(st); plates.setMarkers(downedUi.others) end
     end,
 })
 -- Part 3 state: the bodies in view (for the marker), the reviver's control override, the
 -- Activate edge (toggle mode), the marker mirror's last value and cadence.
-downedUi = { status = {}, bodies = {}, overridden = false, activateWas = false, marksSaid = nil, marksAt = 0, env = nil }
+downedUi = { status = {}, others = {}, overridden = false, activateWas = false }
 local downedJoined = false
+-- OT3-294: THE DOWNED PLAYER LOOKS AROUND. The engine's death camera is third person
+-- (worldimp.cpp useDeathCamera, from the death animation) and third person follows the body's
+-- facing (camera.cpp rotateCameraToTrackingPtr), which a corpse never turns: the view froze.
+-- Preview mode is the engine's free orbit (mousemanager.cpp: the look goes to
+-- World::vanityRotateCamera, not to the body), so it is set while the server says we are down,
+-- held there if the death animation's camera lands after us, with I.Camera's mode control off
+-- (TogglePOV / vanity cannot take it back); on the stand-up the view we had while alive comes back.
+local function downedCamera(dead)
+    local okC, camera = pcall(require, 'openmw.camera')
+    if not okC or not camera then return end
+    local down = downedState.isDowned()
+    local okM, mode = pcall(camera.getMode)
+    if not okM then return end
+    if not down and not dead and not downedUi.camOn and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
+        downedUi.camAlive = mode -- what to give back on the stand-up (the death camera is always 3rd)
+    end
+    if down then
+        if not downedUi.camOn then
+            downedUi.camOn = true
+            pcall(I.Camera.disableModeControl, 'mpdowned')
+        end
+        if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview) end
+    elseif downedUi.camOn then
+        downedUi.camOn = false
+        pcall(I.Camera.enableModeControl, 'mpdowned')
+        pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
+    end
+end
 local function downedTick()
     local joined = mp.status().state == 'Joined'
     -- A new session forgets the old one's downs; the server re-sends what is true on join.
     if joined ~= downedJoined then downedJoined = joined; if not joined then downedState.reset() end end
     if not downedState.isOn() then
         if downedUi.overridden then downedUi.overridden = false; pcall(I.Controls.overrideCombatControls, false) end
+        if downedUi.camOn then downedCamera(false) end -- a session reset while down gives the view back
         downedState.flush()
         return
     end
     local okD, dead = pcall(types.Actor.isDead, self)
     local pos = self.position
     local okY, yaw = pcall(function() return self.rotation:getYaw() end)
-    local okA, held = pcall(input.getBooleanActionValue, 'Activate')
+    -- Activate is a TRIGGER in this engine (omw/input/actionbindings.lua registers it with
+    -- registerTrigger), not an action: getBooleanActionValue('Activate') throws "unknown key",
+    -- which read as "let go" on the first frame of every hold. The raw engine action is what
+    -- says the key is down (inputbindings.cpp isActionPressed).
+    local okA, held = pcall(function() return input.isActionPressed(input.ACTION.Activate) end)
     held = okA and held == true
     local now = core.getRealTime()
     -- Toggle mode: a second press anywhere lets go (the module ignores the press that started it).
@@ -786,6 +826,7 @@ local function downedTick()
         combat = (okS and stance ~= downedUi.stance0 and stance ~= types.Actor.STANCE.Nothing) or ((self.controls.use or 0) ~= 0),
         knocked = now < knockedUntil,
     })
+    downedCamera(okD and dead == true)
     -- While we hold: no attack or cast, and walking speed at most.
     local reviving = downedState.reviving()
     if not reviving and okS then downedUi.stance0 = stance end
@@ -794,31 +835,6 @@ local function downedTick()
         pcall(I.Controls.overrideCombatControls, reviving)
     end
     if reviving then self.controls.run = false end
-    -- The marker over each downed body: projected here (the engine has the camera), drawn by
-    -- the page. 10 Hz, and only while somebody is down.
-    if now - downedUi.marksAt >= 0.1 then
-        downedUi.marksAt = now
-        local list = {}
-        if next(downedState.others) then
-            if not downedUi.env then
-                local okE, env = pcall(nameplates.engineEnv)
-                if okE then
-                    env.screen = function() local okZ, z = pcall(ui.screenSize); if okZ and z then return z.x, z.y end end
-                    downedUi.env = env
-                end
-            end
-            local env = downedUi.env
-            local cam = env and env.cameraPos()
-            if cam then
-                list = require('scripts.mp.downed').marks(downedState.others, env, { x = cam.x, y = cam.y, z = cam.z }, function(id)
-                    local b = downedUi.bodies[id]
-                    return b and env.posOf(b) or nil
-                end)
-            end
-        end
-        local said = json.encode(list)
-        if said ~= downedUi.marksSaid then downedUi.marksSaid = said; mp.set('downedMarks', said) end
-    end
     downedState.flush()
 end
 
@@ -1618,7 +1634,7 @@ local script = {
             end
         end,
         onFrame = function(dt) -- runs while paused too — the harness must not stall in menus
-            if plates and platesOn then pcall(plates.update, dt) end -- OT3-99
+            if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
             simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
             simFrameDt = dt or 0
             pollCommands()
@@ -1773,10 +1789,8 @@ local script = {
         MP_Nameplates = function(data)
             -- OT3-294: the downed events carry ids only; the bodies in view carry the names.
             local names = {}
-            local bodies = {}
-            for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name; bodies[p.id] = p.obj end end
+            for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name end end
             downedState.setNames(names)
-            downedUi.bodies = bodies
             if not plates then
                 local ok, env = pcall(nameplates.engineEnv)
                 if not ok then return end
@@ -1785,6 +1799,7 @@ local script = {
             end
             plates.setPlates(data.plates)
             plates.setStatus(downedUi.status)
+            plates.setMarkers(downedUi.others)
         end,
         -- OT3-294 part 3: Activate went down on a player's body (global.lua, flag-gated). On a
         -- downed player it starts (or, in toggle mode, ends) a hold; otherwise nothing, as before.

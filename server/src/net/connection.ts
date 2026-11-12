@@ -998,6 +998,13 @@ export class Connection implements Peer {
       const guard = body?.get('guard');
       const target = id !== undefined ? this.ctx.roster.get(id) : undefined;
       if (!target || target.system === true || !target.inWorld || guard === undefined) return;
+      // OT3-294: nobody is arrested while downed or inside a revive's protection window. The
+      // peer's guard keeps its pursuit (the engine skips a protected avatar for a NEW pursuit,
+      // actors.cpp) and reaches them again once the window is over: normal rules from there.
+      if (this.ctx.downed?.untouchable(target.id)) {
+        log('info', 'conn.arrest_dropped_downed', { id: target.id });
+        return;
+      }
       // #396: the arrest window sends no DialogueLock, and #366 admits a bounty drop only out
       // of a conversation -- so the fine paid there is one, or guards re-arrest forever.
       target.lastDialogueAt = Date.now();

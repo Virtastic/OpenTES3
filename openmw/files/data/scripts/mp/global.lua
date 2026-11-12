@@ -2194,29 +2194,30 @@ local eventHandlers = {
 
     -- OT3-294: downed and hold-to-revive (PROTOCOL.md). player.lua (scripts/mp/downed.lua) owns
     -- the client state; each event is stamped with our id and the session flag, and nothing is
-    -- forwarded at all without the flag ([rules] downed = false: today's behaviour).
+    -- forwarded at all without the flag ([rules] downed = false: today's behaviour), nor on the
+    -- sim peer (its half is avatars.lua's, chained onto these below; run.lua pins both halves).
     MP_PlayerDowned = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerDowned', data) end
     end,
     MP_ReviveState = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_ReviveState', data) end
     end,
     MP_PlayerRevived = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerRevived', data) end
     end,
     MP_PlayerDownedEnd = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerDownedEnd', data) end
     end,
     MP_DownedHelp = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_DownedHelp', data) end
     end,
     MP_ReviveResult = function(data)
-        local f = (net.flags or {}).downed
+        local f = not mp.isSystem() and (net.flags or {}).downed
         if f then data.me, data.flag = net.playerId, f; toPlayer('MP_ReviveResult', data) end
     end,
 

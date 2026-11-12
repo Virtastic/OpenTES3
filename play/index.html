@@ -4153,14 +4153,7 @@ window.omw = (function(){
 #omw-protect.on{ display:block; }
 .omw-sr{ position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 /* Part 3: everyone else -- the marker over a downed body, the revive prompt and centre ring. */
-#omw-dn-marks{ position:fixed; inset:0; z-index:39; pointer-events:none; overflow:hidden; }
-#omw-dn-marks .dm{ position:absolute; transform:translate(-50%,-100%); display:flex; flex-direction:column; align-items:center;
   color:#f4ecd9; font:600 11px/1.2 system-ui,sans-serif; text-shadow:0 1px 2px #000; white-space:nowrap; }
-#omw-dn-marks .dm svg{ width:30px; height:30px; transform:rotate(-90deg); }
-#omw-dn-marks .dm .bg{ fill:rgba(0,0,0,.45); stroke:rgba(255,255,255,.2); stroke-width:7; }
-#omw-dn-marks .dm .fg{ fill:none; stroke:#f4ecd9; stroke-width:7; }
-#omw-dn-marks .dm.held .fg{ stroke:#e8c86a; stroke-dasharray:6 4; }
-#omw-dn-marks .dm.help .lab{ outline:2px solid #e8c86a; outline-offset:2px; border-radius:3px; background:rgba(0,0,0,.55); padding:0 4px; }
 #omw-revive{ position:fixed; left:50%; top:58%; transform:translateX(-50%); z-index:44; pointer-events:none; text-align:center;
   color:#f4ecd9; font:600 14px/1.4 system-ui,sans-serif; text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
 #omw-revive .ring{ width:72px; height:72px; margin:0 auto 6px; }
@@ -4174,7 +4167,7 @@ window.omw = (function(){
 #omw-party .dn{ font-weight:700; letter-spacing:.04em; }
 @media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:18px; } }
 @media (prefers-reduced-motion: reduce){
-  #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *, #omw-dn-marks *{ animation:none !important; transition:none !important; }
+  #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *{ animation:none !important; transition:none !important; }
 }
 /* ==== OT3-294 DOWNED CSS: END ==== */
 </style>
@@ -4204,7 +4197,6 @@ window.omw = (function(){
 </div>
 <div id="omw-protect" aria-hidden="true">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
-<div id="omw-dn-marks" aria-hidden="true"></div>
 <div id="omw-revive" aria-hidden="true">
   <div class="ring" id="omw-rv-ring" style="display:none"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg></div>
   <div class="txt" id="omw-rv-txt"></div>
@@ -5758,9 +5750,10 @@ window.omw = (function(){
     if (pr){ pr.classList.toggle('on', pms > 0); if (pms > 0) pr.textContent = 'Protected ' + Math.ceil(pms / 1000) + ' s'; }
     if (s){
       var left = dnLeft(s.bleedMs, dn.seenAt, now, s.paused), b = dnEl('omw-dn-bleed');
-      // The ring is relative to the most this down has had left (the first PlayerDowned).
+      // The ring's full size is this down's whole bleed (bleedTotalMs); an older server sent
+      // none, so then it is the most this down has had left (the first PlayerDowned).
       if (left > (dn.bleedMax || 0)) dn.bleedMax = left;
-      var total = dn.bleedMax || 1;
+      var total = s.bleedTotalMs || dn.bleedMax || 1;
       b.querySelector('.fg').style.strokeDasharray = DN_CIRC;
       b.querySelector('.fg').style.strokeDashoffset = dnRing(left / total);
       b.querySelector('.num').textContent = Math.ceil(left / 1000);
@@ -5865,24 +5858,9 @@ window.omw = (function(){
     });
     return out;
   }
-  // Markers over the bodies (projected by player.lua, 10 Hz) and the prompt / centre ring.
-  var dnMarksRaw = null, dnMarks = [];
+  // The prompt / centre ring. (The markers over the bodies are the engine UI's: nameplates.lua.)
   function dnFrame3(){
-    var now = performance.now(), m = mpState() || {}, age = now - dn.seenAt;
-    if (m.downedMarks !== dnMarksRaw){ dnMarksRaw = m.downedMarks; dnMarks = pj(dnMarksRaw) || []; }
-    var layer = dnEl('omw-dn-marks');
-    if (layer){
-      var html = '', W = window.innerWidth, H = window.innerHeight;
-      (dn.snap && dn.snap.on ? dnMarks : []).forEach(function(k){
-        var o = dnOther(k.id); if (!o) return;
-        var left = dnLeft(o.bleedMs, dn.seenAt, now, o.paused), tot = dn['max' + o.id] = Math.max(dn['max' + o.id] || 0, left) || 1;
-        var help = (o.helpAgoMs || 1e9) + age < 6000;
-        html += '<div class="dm' + (o.held ? ' held' : '') + (help ? ' help' : '') + '" style="left:' + Math.round(k.x * W) + 'px;top:' + Math.round(k.y * H) + 'px">'
-          + '<svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26" style="stroke-dasharray:' + DN_CIRC + ';stroke-dashoffset:' + dnRing(left / tot) + '"/></svg>'
-          + '<span class="lab">' + esc(o.name) + ' \u00b7 ' + (o.held ? 'being revived' : (help ? 'HELP! ' : '') + Math.ceil(left / 1000) + ' s') + '</span></div>';
-      });
-      if (layer.innerHTML !== html) layer.innerHTML = html;
-    }
+    var now = performance.now(), age = now - dn.seenAt;
     var txt = dnEl('omw-rv-txt'), ring = dnEl('omw-rv-ring'), rv = dn.snap && dn.snap.on ? dn.snap.revive : null, pr = dn.snap && dn.snap.on ? dn.snap.prompt : null;
     if (txt && ring){
       var t = '';

@@ -71,7 +71,7 @@ test('peers hear PlayerDowned, PlayerRevived and PlayerDownedEnd (never ReviveSt
   r.advance(5000);
   const revived = r.toPeers().filter((e) => e.name === 'PlayerRevived');
   assert.equal(revived.length, 2);
-  assert.deepEqual(revived[0]!.body, { id: 1, byId: 2, method: 'hold', protectMs: 3000 });
+  assert.deepEqual(revived[0]!.body, { id: 1, name: 'P1', byId: 2, byName: 'P2', method: 'hold', protectMs: 3000 }, 'no reward to a peer');
   // the stand-up itself reaches the peer as AvatarResurrect via api.sendEvent (server.ts), not here
   assert.equal(r.toPeers().filter((e) => e.name === 'PlayerResurrect').length, 0);
   // down again, bleed out: the end goes to the peers too
