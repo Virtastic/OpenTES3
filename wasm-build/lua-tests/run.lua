@@ -9686,6 +9686,13 @@ do
     check('...and a test-engine-only binding (OMW_TEST_HOOKS) is named only inside @testhook', #hookOnly == 0, table.concat(hookOnly, ', '))
   end
 
+  -- OT3-278: the ghost key from a wire gid is 'g:7.0' under Lua 5.4 with tostring; the
+  -- snap lookup matches 'g:(%d+)', so on browsers no ghost snap ever resolved.
+  do
+    local gsrc = rd(MP .. 'ghosts.lua')
+    check('ghosts.lua builds g:<gid> keys with %.0f, never tostring (5.4 prints a float gid as 7.0)',
+      not gsrc:find("'g:' .. tostring", 1, true) and select(2, gsrc:gsub("string.format%('g:%%.0f', g.gid%)", '')) == 2)
+  end
   -- The checker catches what bit us, and the neighbours of it.
   local function kinds(src)
     local issues = sandbox.scan(src); local out = {}

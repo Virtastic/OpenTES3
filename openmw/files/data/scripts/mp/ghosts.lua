@@ -159,7 +159,7 @@ function ghosts.spawn(g, cell, pos, rot)
     byObj[obj.id] = g.gid
     local cellArg = (cell.isExterior == false) and cell.name or ''
     pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot } or nil) end)
-    pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = 'g:' .. tostring(g.gid) }) end)
+    pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = string.format('g:%.0f', g.gid) }) end)
     return obj
 end
 
@@ -178,11 +178,12 @@ function ghosts.pose(e, now)
     end
     if not valid(g.obj) then return end
     e.t = now
-    e.actorKey = 'g:' .. tostring(g.gid)
+    e.actorKey = string.format('g:%.0f', g.gid)
     pcall(function() g.obj:sendEvent('MP_Pose', e) end)
 end
 
--- A puppet's snap request names its key; 'g:<gid>' is ours (actors.snapActor).
+-- A puppet's snap request names its key; 'g:<gid>' is ours (actors.snapActor). Built with %.0f:
+-- the gid is a wire double, and tostring gives 'g:7.0' under Lua 5.4 (browser), 'g:7' on LuaJIT.
 function ghosts.objOfKey(key)
     local gid = type(key) == 'string' and tonumber(key:match('^g:(%d+)$')) or nil
     local g = gid and actorsG[gid]
