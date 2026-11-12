@@ -263,8 +263,42 @@ local function dynSnapshot(obj)
     return { hp = stat(d.health(obj)), mp = stat(d.magicka(obj)), ft = stat(d.fatigue(obj)) }
 end
 
+-- OT3-267: PHASE-TAGGED ACTORS GO OUT IN THEIR OWN BATCHES. The server sends the tag-set ids
+-- of a phased cell (ActorPhaseSets, right after its WorldCellState): 'k1+k2' (the sorted phase
+-- keys a ref is present in) -> a small id. A tagged actor rides the batch of its set, with the
+-- id in the epoch's high byte (PROTOCOL.md "Phase-tagged actor batches"), so the server relays
+-- it only to the viewers of those phases without decoding a pose. A cell the server never
+-- named (every unphased cell) pays nothing per frame: no lookup, one batch, as before.
+local phaseSets = {} -- cellKey -> { sets = { ['k1+k2'] = id }, gen = n }
+local phaseGen = 0
+local TAG_EPOCH_UNIT = 16777216 -- 2^24: the id sits in bits 24..31
+local PHASE_RECHECK = 1.0       -- s: re-read a tracked actor's tags (objects.lua may retag later)
+
+-- The tag-set id an actor streams under: 0 = untagged (every phase), false = tagged with a set
+-- the server has not named yet -- held back rather than sent untagged, which would show a
+-- phase-only actor to every phase. Cached per tracked actor until the mapping changes.
+local function actorTagId(ps, tracked, obj, now)
+    if tracked.phaseGen == ps.gen and tracked.phaseAt and now - tracked.phaseAt < PHASE_RECHECK then
+        return tracked.phaseId
+    end
+    local id = 0
+    local ok, keys = pcall(mp.refPhases, obj)
+    if ok and type(keys) == 'table' and #keys > 0 then
+        local sorted = {}
+        for i, k in ipairs(keys) do sorted[i] = k end
+        table.sort(sorted)
+        id = ps.sets[table.concat(sorted, '+')] or false
+    end
+    tracked.phaseGen, tracked.phaseAt, tracked.phaseId = ps.gen, now, id
+    return id
+end
+
 local function broadcastCell(cellKey, epoch, cell, now, live)
     local batch = {}
+    -- OT3-267: only a cell the server named phases for splits; an epoch past 2^24 cannot carry
+    -- the id, so its tagged actors are held back (never sent untagged).
+    local ps = mp.refPhases and phaseSets[cellKey] or nil
+    local tagged = nil -- id -> poses
     -- THE WORLD'S RECORD OF THIS CELL, once it is loaded here. The holder used to simulate
     -- from a vanilla load: a door the players opened stayed shut for its pathing, a smuggler
     -- they killed stood up again after every restart. The grant asks once too, but the
@@ -307,7 +341,19 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         tracked.seen = now
         tracked.netId = deps.netIdOf and deps.netIdOf(obj) or nil
 
-        batch[#batch + 1] = actorPose(obj)
+        if not ps then
+            batch[#batch + 1] = actorPose(obj)
+        else
+            local tagId = actorTagId(ps, tracked, obj, now)
+            if tagId == 0 then
+                batch[#batch + 1] = actorPose(obj)
+            elseif tagId and epoch < TAG_EPOCH_UNIT then
+                tagged = tagged or {}
+                local b = tagged[tagId] or {}
+                tagged[tagId] = b
+                b[#b + 1] = actorPose(obj)
+            end
+        end
 
         -- Stats diff (0.25 s min): hp/mp/ft change or death.
         -- NOT BEFORE THE RECORD (#431): a restarted peer loads the cell alive, and its first
@@ -464,6 +510,15 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     for i = 1, #batch, 255 do
         mp.sendActorMoveBatch(epoch, { table.unpack(batch, i, math.min(i + 254, #batch)) })
     end
+    -- OT3-267: one batch per tag set, the id in the epoch's high byte.
+    if tagged then
+        for tagId, b in pairs(tagged) do
+            local tagEpoch = epoch + tagId * TAG_EPOCH_UNIT
+            for i = 1, #b, 255 do
+                mp.sendActorMoveBatch(tagEpoch, { table.unpack(b, i, math.min(i + 254, #b)) })
+            end
+        end
+    end
 end
 
 local function snapshotCell(cellKey, epoch)
@@ -545,6 +600,17 @@ end
 -- --------------------------------------------------------------- appliers
 
 actors.handlers = {}
+
+-- OT3-267: the tag-set ids of a phased cell's batches (see broadcastCell); empty = unphased.
+actors.handlers.MP_ActorPhaseSets = function(data)
+    if type(data) ~= 'table' or type(data.cellKey) ~= 'string' then return end
+    phaseGen = phaseGen + 1
+    if type(data.sets) == 'table' and next(data.sets) ~= nil then
+        phaseSets[data.cellKey] = { sets = data.sets, gen = phaseGen }
+    else
+        phaseSets[data.cellKey] = nil
+    end
+end
 
 actors.handlers.MP_ActorAuthorityGrant = function(data)
     local cellKey = data.cellKey

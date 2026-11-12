@@ -593,6 +593,44 @@ as remote players, keyed by ref instead of playerId. On `Grant`, detach those pu
 apply the snapshot, re-enable AI, and simulate. On `Revoke`/handoff, reverse it. Death is
 authoritative from the holder; non-holders converge via the 5 s snapshot + stats stream.
 
+### Phase-tagged actor batches (OT3-267)
+
+A phased cell (one whose peer copy holds several phases side by side, `WorldCellState.phaseRefs`)
+streams the actors that differ between phases only to the viewers whose phase contains them.
+
+- **`ActorPhaseSets` (S→peer, event).** `{cellKey, sets={["k1+k2"]=id, …}}`: every distinct tag
+  list of the cell's `phaseRefs` (phase keys sorted, joined with `+`; `base` is the base phase)
+  and the small id (1..255) the server gave it. Sent right after each `WorldCellState` /
+  `CellSnapshotReplace` the peer gets for a phased cell, and once with `sets={}` when the cell
+  stops being phased. Never sent for a cell that was never phased. Ids are stable while the
+  cell stays phased (a set keeps its id; a new set takes the next; ids are not reused until
+  all 255 are spent, then the cell restarts at 1).
+- **Tagged `0x0200` (peer→S).** Same layout; the tag-set id rides in the HIGH BYTE of the
+  epoch: `epoch' = epoch + id × 2^24`. The peer (actors.lua) sends its untagged actors in the
+  ordinary batch and each tagged actor in the batch of its set. A tagged actor whose set has
+  no id yet is not sent at all (never as untagged); a cell whose epoch is ≥ 2^24 holds its
+  tagged actors back. A high byte of 0 is today's batch, so an old peer is untagged. The
+  server reads a high byte only when the full value names no live epoch but its low 24 bits
+  do, so a real epoch ≥ 2^24 still works untagged.
+- **Relay.** An untagged batch goes to everyone near the cell, exactly as before. A tagged one
+  goes only to near recipients whose phase key FOR THE STREAMED CELL (a player in a
+  neighbouring cell has one too) is in the set, plus near system peers; the same LOD stride
+  and `actorCullRadius` apply. Clients never see the tag: the server rewrites the epoch to
+  the plain value before relaying. An id the server never gave out for the cell is dropped
+  (`omwmp_actor_batch_rejected_total{reason="unknown_tag_set"}`).
+- **Discrete actor events** (`ActorStatsDynamic/Equip/AI/Disposition/CellChange/Effects/Say`,
+  `ActorDeath`, `ActorRevive`, `ActorStripLoot`) are not relayed to a viewer whose phase lacks
+  the actor (judged in the actor's own cell; `ActorCellChange` to the destination too).
+  `WorldKillCount` and kill credit (`onKill` witnesses) go only to in-phase humans.
+- **Refused requests** on an actor/object absent from the requester's phase, reason
+  `absent_in_phase` (log `phase.refused`, `omwmp_phase_refused_total{event}`):
+  `DialogueLock` (want=true) → `DialogueLockResult{granted=false, reason}`;
+  `ObjectTakeRequest` → `ObjectTakeResult{ok=false, reason}`; `ContainerOpRequest` →
+  `ContainerOpResult{ok=false, reason}`; `ContainerOpen`, `ObjectActivated`, `ScriptActivate`
+  and a human's actor claims (`ActorAI` follow/travel/combat/position, `ActorDisposition`) →
+  dropped; `CombatHit`/`CombatSpellHit` on such an actor → dropped
+  (`combat.dropped` reason `absent_in_phase`). No active phases in a cell: nothing changes.
+
 ## Combat & magic (M5)
 
 Authority model (TES3MP-equivalent): **the attacker's client detects the hit; the victim's

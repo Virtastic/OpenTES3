@@ -6026,5 +6026,73 @@ do
   end
 end
 
+-- OT3-267: the holder sends phase-tagged actors in their own batches, tag-set id in the epoch's
+-- high byte; an unphased cell sends exactly one untagged batch and never reads a tag.
+print('OT3-267 actors.lua splits a phased cell\'s batch by tag set; an unphased cell is unchanged')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack -- the engine's LuaJIT has it (5.2 compat); this runner may not
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local sent, reads, tags = {}, 0, {}
+  env.mp.sendActorMoveBatch = function(epoch, list)
+    local ids = {}
+    for _, e in ipairs(list) do ids[#ids + 1] = e.obj.id end
+    table.sort(ids)
+    sent[#sent + 1] = { epoch = epoch, ids = table.concat(ids, ',') }
+  end
+  env.mp.refPhases = function(obj) reads = reads + 1; return tags[obj.id] or {} end
+  local function npc(id)
+    local o = { id = id, recordId = 'guard', contentFile = 'morrowind.esm', count = 1,
+      cell = { isExterior = true, gridX = 3, gridY = 4 }, position = { x = 1, y = 2, z = 3 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    return o
+  end
+  package.loaded['openmw.world'].activeActors = { npc('a'), npc('b'), npc('c'), npc('d') }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '3,4' end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '3,4', epoch = 5 })
+  local function frame(t)
+    sent = {}
+    local ok, err = pcall(actors.tick, t)
+    if not ok then print('  tick error: ' .. tostring(err)) end
+    table.sort(sent, function(x, y) return x.epoch < y.epoch end)
+    local out = {}
+    for _, b in ipairs(sent) do out[#out + 1] = b.epoch .. ':' .. b.ids end
+    return table.concat(out, ' ')
+  end
+  check('unphased: one untagged batch with every actor', frame(10) == '5:a,b,c,d', frame(10.05))
+  check('unphased: no tag is read', reads == 0, tostring(reads))
+  -- c is only in phase K1; d is in base and K2 (dead for K1's viewers); a, b untagged.
+  tags.c = { 'K1' }
+  tags.d = { 'K2', 'base' }
+  actors.handlers.MP_ActorPhaseSets({ cellKey = '3,4', sets = { K1 = 1, ['K2+base'] = 2, ['base'] = 3 } })
+  local U = 16777216
+  check('phased: untagged batch, then one batch per tag set with the id in the high byte',
+    frame(11) == ('5:a,b ' .. (5 + U) .. ':c ' .. (5 + 2 * U) .. ':d'), frame(11.05))
+  tags.d = { 'base', 'Kx' } -- a set the server has not named
+  check('a tagged actor whose set has no id is held back, never sent untagged',
+    frame(13) == ('5:a,b ' .. (5 + U) .. ':c'), frame(13.05))
+  actors.handlers.MP_ActorPhaseSets({ cellKey = '3,4', sets = {} })
+  local before = reads
+  check('cleared: back to one batch and no tag reads', frame(14) == '5:a,b,c,d' and reads == before, frame(14.05))
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('an epoch past 2^24 holds tagged actors back', src:find('elseif tagId and epoch < TAG_EPOCH_UNIT then', 1, true) ~= nil)
+  table.unpack = hadUnpack
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

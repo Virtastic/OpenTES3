@@ -124,6 +124,9 @@ export interface QuestCtx {
   allPeers?(): Player[];
   // Who simulates a cell (worldstate.ts): the holder hears its cells wherever it stands.
   holderOf?(cellKey: string): number | undefined;
+  // OT3-267: is this ref in the player's phase of the cell (worldstate.ts phaseRefused, which
+  // logs and counts a refusal)? true = refused.
+  phaseRefused?(player: Player, name: string, cellKey: string, refKey: string): boolean;
   // #366: anomaly sink (moderation), same contract as movement/playerstate.
   noteAnomaly?(accountKey: string, kind: string): void;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
@@ -276,6 +279,7 @@ export class Quests {
       return true;
     }
     if (!player.system) this.touchDialogue(player.id, Date.now());
+    if (this.refusedAcrossPhase(player, name, body)) return true; // OT3-267
     if (CAUSED_QUEST_EVENTS.has(name)) this.stampCauser(player, name, body);
     switch (name) {
       case 'JournalEntry': this.journal(player, body); break;
@@ -1009,6 +1013,21 @@ export class Quests {
     // Parked while anyone talks; it turns to face the latest talker.
     this.holdForDialogue(ref, cellKey, true, player.id);
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
+  }
+
+  // OT3-267: talking to, or activating, an actor or object that is absent from the requester's
+  // phase of the cell is refused. A dialogue request gets the ordinary refusal; letting go of a
+  // conversation (want=false) always passes.
+  private refusedAcrossPhase(player: Player, name: string, body: LTable): boolean {
+    if (player.system || !this.ctx.phaseRefused) return false;
+    if (name !== 'DialogueLock' && name !== 'ObjectActivated' && name !== 'ScriptActivate') return false;
+    if (name === 'DialogueLock' && body.get('want') !== true) return false;
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || !cellKey || !this.ctx.phaseRefused(player, name, cellKey, ref.key)) return false;
+    this.drop(player, name, 'absent_in_phase');
+    if (name === 'DialogueLock') player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, reason: 'absent_in_phase' });
+    return true;
   }
 
   // #77: in single player the world stops for a conversation; here the holder kept the NPC

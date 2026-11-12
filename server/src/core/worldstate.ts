@@ -21,13 +21,17 @@ import { log } from '../log';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { hintGold } from './economy';
-import { peerPhaseView, type PhaseOverlay } from '../phase/peertags';
+import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
+import { PhaseStreamState } from '../phase/stream';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
 import { countedCauserOf } from './causer';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
 const MAX_CELL_KEY = 128;
+/** OT3-267: the reason every phase-gated request is refused with (an actor or object that is not
+ *  in the requester's phase of the cell). */
+export const PHASE_REFUSED = 'absent_in_phase';
 const MAX_CONTAINER_ENTRIES = 512;
 // A human's FIRST open of a container (the roll that becomes canonical): the richest purse
 // (Creeper, Mudcrab) is 5,000-10,000. Stacks are bounded by MAX_CONTAINER_ENTRIES only
@@ -593,6 +597,9 @@ export class WorldState {
    *  Everyone who sees the cell AS that character (themselves, or a stronghold guest of theirs)
    *  and can see it now gets the minimal live events; nobody else gets anything. */
   pushFactDelta(charId: string, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): Promise<void> {
+    // OT3-267: their key for this cell may have moved: regroup its tagged-actor recipients now
+    // (the peer's new tags follow with the cell state server.ts changeFact re-sends).
+    this.roster.interest.rephase(cellKey);
     return this.inCellQueue(cellKey, async () => {
       const ref = parseRefKey(refKey);
       if (!ref) return;
@@ -636,6 +643,8 @@ export class WorldState {
     // that may hold cell authority. Off (dev/test without SSO) keeps the legacy behaviour where
     // a capable client can hold, so the existing authority-mechanism tests still exercise it.
   ) {
+    // OT3-267: the interest index groups recipients of a phase-tagged cell by their key for it.
+    this.roster.interest.setPhaseKey((p, cellKey) => this.viewerPhaseKey(p, cellKey));
     this.authority = new Authority({
       grant: (playerId, cellKey, epoch, snapshot) => {
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot });
@@ -747,6 +756,56 @@ export class WorldState {
   private relayCellExcept(cellKey: string, exceptId: number, name: string, body: JsLike): void {
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id !== exceptId) p.peer.sendEvent(name, body);
+    });
+  }
+
+  // ------------------------------------------------- OT3-267: phases on the actor stream
+
+  /** What the peer was last sent as each cell's phaseRefs, and the tag-set ids of its batches. */
+  readonly phaseStream = new PhaseStreamState();
+
+  /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
+   *  undefined = base. A system peer has none (it holds every phase). */
+  private viewerPhaseKey(p: Player, cellKey: string): string | undefined {
+    const c = this.viewerOf(p, cellKey);
+    return c === undefined ? undefined : this.playerPhaseKey?.(c, cellKey);
+  }
+
+  /** Is `refKey` present in the phase `p` sees `cellKey` in? Untagged refs, unphased cells and
+   *  the system peer: always. One map lookup per call; no scan. */
+  refPresentFor(p: Player, cellKey: string, refKey: string): boolean {
+    if (p.system === true || !this.phaseStream.phased(cellKey)) return true;
+    return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+  }
+
+  /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
+   *  refused (the caller answers with its own refusal shape). */
+  phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean {
+    if (this.refPresentFor(p, cellKey, refKey)) return false;
+    metrics.phaseRefused.inc({ event: name });
+    log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: PHASE_REFUSED });
+    return true;
+  }
+
+  /** The peer was just sent this cell's state; `body.phaseRefs` is what it now holds tagged.
+   *  Records it, tells the peer the tag-set ids its batches must carry (ActorPhaseSets, only when
+   *  the cell is or was phased), and keeps the interest index's phase groups in step. */
+  private notePeerPhases(peer: Player, cellKey: string, body: Record<string, JsLike>): void {
+    const sets = this.phaseStream.peerState(cellKey, body['phaseRefs'] as Record<string, string[]> | undefined);
+    if (!sets) return;
+    peer.peer.sendEvent('ActorPhaseSets', sets as unknown as JsLike);
+    if (this.phaseStream.phased(cellKey)) this.roster.interest.trackPhases(cellKey);
+    else this.roster.interest.untrackPhases(cellKey);
+  }
+
+  /** An actor event about `refKey`: relayed like relayCellExcept, but not to a viewer whose
+   *  phase (for `tagCell`, the actor's own cell) lacks the actor. Discrete and low-rate, so the
+   *  per-recipient check is fine; an unphased cell takes the plain path. */
+  private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey): void {
+    if (!this.phaseStream.phased(tagCell)) { this.relayCellExcept(cellKey, exceptId, name, body); return; }
+    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      if (p.id === exceptId || !this.refPresentFor(p, tagCell, refKey)) return;
+      p.peer.sendEvent(name, body);
     });
   }
 
@@ -1130,7 +1189,14 @@ export class WorldState {
       this.authority.setSnapshot(cellKey, { actors: lToJs(actors) as JsLike });
       return;
     }
-    if (name === 'ActorAI' && this.authority.holderOf(str(body.get('cellKey'), MAX_CELL_KEY) ?? '') !== player.id) {
+    // OT3-267: a human's claim about an actor (follow, travel, combat, position, disposition)
+    // is refused when that actor is absent from their phase. The holder's own reports pass.
+    if (player.system !== true) {
+      const ck = str(body.get('cellKey'), MAX_CELL_KEY);
+      const r = ck ? parseObjRef(body) : undefined;
+      if (ck && r && this.authority.holderOf(ck) !== player.id && this.phaseRefused(player, name, ck, r.key)) return;
+    }
+    if (name === 'ActorAI' &&this.authority.holderOf(str(body.get('cellKey'), MAX_CELL_KEY) ?? '') !== player.id) {
       if (body.get('position') !== undefined) {
         // "THIS NPC IS NOW THERE" (backlog 216): a PositionCell/Position from a player-gated
         // script (GetDistance Player, OnActivate, a dialogue result) ran on one client, on an
@@ -1200,7 +1266,7 @@ export class WorldState {
           log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'travel destination beyond reach', x, y });
           return;
         }
-        this.relayCellExcept(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> });
+        this.relayActor(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> }, ref.key);
         return;
       }
       if (body.get('combat') !== undefined) {
@@ -1223,7 +1289,7 @@ export class WorldState {
         // A lock-less claim is rate-bounded like a position claim (#363's bucket): one crime
         // aggroes one witness; a loop aggroing every guard in town onto itself does not.
         if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim')) return;
-        this.relayCellExcept(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> });
+        this.relayActor(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> }, ref.key);
         return;
       }
       await this.followClaim(player, body);
@@ -1257,7 +1323,7 @@ export class WorldState {
       this.personalDisposition?.(player, ref, cellKey, disposition);
       if (ai !== undefined) {
         const { disposition: _mine, ...shared } = lToJs(body) as Record<string, JsLike>;
-        this.relayCellExcept(cellKey, player.id, name, shared);
+        this.relayActor(cellKey, player.id, name, shared, ref.key);
       }
       return;
     }
@@ -1274,7 +1340,7 @@ export class WorldState {
         delete doc.actorDeaths[ref.key];
         this.cells.markDirty(cellKey);
       }
-      this.relayCellExcept(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>);
+      this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key);
       return;
     }
     if (name === 'ActorCellChange') {
@@ -1288,8 +1354,10 @@ export class WorldState {
         return;
       }
       const payload = { ...lToJs(body) as Record<string, JsLike> };
-      this.relayCellExcept(cellKey, player.id, name, payload);
-      if (toCellKey !== cellKey) this.relayCellExcept(toCellKey, player.id, name, payload);
+      // OT3-267: both relays judge presence by the cell the actor LEFT (its tag lives there; the
+      // destination has no tag for it until a P6 variant exists there).
+      this.relayActor(cellKey, player.id, name, payload, ref.key);
+      if (toCellKey !== cellKey) this.relayActor(toCellKey, player.id, name, payload, ref.key, cellKey);
       this.handOffActor(player, ref, cellKey, toCellKey);
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -1317,7 +1385,7 @@ export class WorldState {
       out['file'] = clip(body.get('file'), 128);
       out['text'] = clip(body.get('text'), 256);
     }
-    this.relayCellExcept(cellKey, player.id, name, out);
+    this.relayActor(cellKey, player.id, name, out, ref.key);
   }
 
   // OT3-204: A BORDER CROSSING IS AN ACTOR HANDOFF BETWEEN PEERS. With region peers the cell an
@@ -1363,7 +1431,7 @@ export class WorldState {
     this.followedBy.delete(ref.key);
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];
-    this.relayCellExcept(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>);
+    this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
     // Shared kill tally. Counted for EVERY death that names a record, not only
     // player-attributed ones: vanilla `GetDeadCount` counts deaths of a record regardless
     // of cause, and quest gates depend on that. An NPC finished off by a guard, a trap, a
@@ -1377,7 +1445,7 @@ export class WorldState {
     // just not a payday. The corpse is stripped for EVERYONE in the cell (an event, not a
     // per-player view) so no client can opt out of the rule by ignoring it.
     if (this.noDrop && killedRecordId && this.uniqueActors.has(killedRecordId.toLowerCase())) {
-      this.relayCell(cellKey, 'ActorStripLoot', { ...objRefToJs(ref), cellKey, reason: 'unique' });
+      this.relayActor(cellKey, -1, 'ActorStripLoot', { ...objRefToJs(ref), cellKey, reason: 'unique' }, ref.key);
       // The canonical corpse is empty too. The holder snapshots the fresh corpse before its own
       // strip lands, and that first open became the contents: the next looter's ContainerState
       // recreated every unique the strip had removed.
@@ -1392,9 +1460,14 @@ export class WorldState {
       const count = this.cells.bumpKill(killedRecordId);
       const witnesses: number[] = [];
       for (const p of this.roster.inWorld()) {
-        if (!p.system && !p.bot && (p.id === killer || cellsVisible(p.cellKey, cellKey))) witnesses.push(p.id);
-        if (p.system || !this.charKills) { p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count }); continue; }
-        if (p.bot || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
+        // OT3-267: a human whose phase lacks the actor neither saw it die nor gets credit for it.
+        const inPhase = this.refPresentFor(p, cellKey, ref.key);
+        if (!p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey))) witnesses.push(p.id);
+        if (p.system || !this.charKills) {
+          if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count });
+          continue;
+        }
+        if (p.bot || !inPhase || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
@@ -1414,6 +1487,15 @@ export class WorldState {
       log('warn', 'actor.bad_batch', { from: player.name, error: String(err) });
       return;
     }
+    // OT3-267: a PHASE-TAGGED batch carries its tag-set id in the epoch's high byte (PROTOCOL.md
+    // "Phase-tagged actor batches"). Only read as such when the full value names no cell, so a
+    // live epoch of 2^24 or more still works untagged exactly as before.
+    let tagId = 0;
+    if ((epoch >>> 24) !== 0 && this.authority.cellOfEpoch(epoch) === undefined
+      && this.authority.cellOfEpoch(epoch & 0xffffff) !== undefined) {
+      tagId = epoch >>> 24;
+      epoch &= 0xffffff;
+    }
     // The epoch names the cell (authority.ts cellOfEpoch): the peer streams every cell it
     // anchors, not only the one its avatar stands in.
     const cellKey = this.authority.cellOfEpoch(epoch) ?? player.cellKey;
@@ -1430,12 +1512,30 @@ export class WorldState {
       this.noteRelay('rejected', `${cellKey}:stale_epoch`);
       return;
     }
+    // A tag-set id the server never gave out for this cell is never relayed: its recipients are
+    // unknown, and an untagged guess would show a phase-only actor to every phase.
+    let tagKeys: readonly string[] | undefined;
+    if (tagId !== 0) {
+      tagKeys = this.phaseStream.tagSet(cellKey, tagId);
+      if (!tagKeys) {
+        metrics.actorBatchRejected.inc({ reason: 'unknown_tag_set' });
+        this.noteRelay('rejected', `${cellKey}:unknown_tag_set`);
+        return;
+      }
+      // Clients never see the tag: the relayed payload carries the plain epoch. One copy per
+      // batch, still serialised once for the whole fan-out.
+      payload = Buffer.from(payload);
+      payload.writeUInt32LE(epoch >>> 0, 0);
+    }
     // Liveness: this holder is demonstrably doing the job. Recorded only for ACCEPTED
     // frames, so a stale-epoch sender cannot keep a dead cell looking alive.
     this.authority.noteActorFrame(cellKey);
     this.noteRelay('accepted', cellKey);
-    const batchNo = (this.actorBatchNo.get(cellKey) ?? 0) + 1;
-    this.actorBatchNo.set(cellKey, batchNo);
+    // Counted per (cell, tag set): the peer sends one batch of each per frame, so a shared
+    // counter would pin the 1-in-20 ref sample and the stride phase to one of them.
+    const batchKey = tagId === 0 ? cellKey : `${cellKey}#${tagId}`;
+    const batchNo = (this.actorBatchNo.get(batchKey) ?? 0) + 1;
+    this.actorBatchNo.set(batchKey, batchNo);
     // #364: remember WHICH refs the holder streams as actors (one frame in twenty: the set
     // changes on the minute, the stream runs at 20 Hz), so an object op on one is refused.
     // Only the 8-byte refs are read; the poses stay undecoded (#271).
@@ -1459,7 +1559,8 @@ export class WorldState {
     // per recipient), every peer gets byte-identical actor bytes, so re-enveloping per peer
     // was pure copying. Safe because the envelope seq is server-global, not per-connection.
     let frame: Buffer | undefined;
-    this.roster.interest.near(cellKey, (p) => {
+    const out = payload;
+    const deliver = (p: Player): void => {
       if (p.id === player.id) return;
       // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
       // cell is never strided or culled: those are the NPCs standing next to them.
@@ -1475,10 +1576,16 @@ export class WorldState {
         const st = lodStride(d2, this.interest!);
         if (st > 1 && (batchNo + p.id) % st !== 0) return;
       }
-      frame ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), payload);
+      frame ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), out);
       const ok = p.peer.sendBinaryFrame(MSG_ACTOR_MOVE_BATCH, frame);
       this.noteRelay(ok ? 'sent' : 'shed', `${p.name}@${p.cellKey}`);
-    });
+    };
+    // OT3-267: an untagged batch goes to everyone near, exactly as before. A tagged one goes only
+    // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
+    // peers): the interest index keeps them grouped, so no non-matching recipient is visited.
+    // TODO(P6, variant actors): a phase-only variant actor rides its tag set's batch unchanged.
+    if (tagKeys) this.roster.interest.inPhases(cellKey, tagKeys, deliver);
+    else this.roster.interest.near(cellKey, deliver);
   }
 
   // ---------------------------------------------------------------- objects
@@ -1826,6 +1933,7 @@ export class WorldState {
       return;
     }
     const { doc, ref, cellKey } = got;
+    if (this.phaseRefused(player, 'ObjectTakeRequest', cellKey, ref.key)) { reply(false, PHASE_REFUSED); return; } // OT3-267
     // A spawned object's truth is doc.placed (backlog 318): gone from there = gone, no
     // tombstone needed or written. Content refs are tombstoned, and when the cell cannot
     // hold another the take is REFUSED rather than answered ok and forgotten on reload --
@@ -2068,6 +2176,7 @@ export class WorldState {
     const got = await this.docAndRef(player, body, 'ContainerOpen');
     if (!got) return;
     const { doc, ref, cellKey } = got;
+    if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
     let cont = doc.containers[ref.key];
     // OT3-179: a stash starts empty whatever the opener declares; each character's first put
     // makes their own copy (containerView), so nobody sees anyone else's.
@@ -2183,6 +2292,10 @@ export class WorldState {
     if (!got) return;
     const { doc, ref, cellKey } = got;
     const opId = finite(body.get('opId'));
+    if (opId !== undefined && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267
+      player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
+      return;
+    }
     const op = body.get('op');
     const itemId = str(body.get('itemId'), MAX_RECORD_ID);
     const n = itemCount(body.get('n'), itemId);
@@ -2371,6 +2484,7 @@ export class WorldState {
         viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey));
       if (player.system) withPeerPhases(body, this.phaseOverlays?.(cellKey));
       player.peer.sendEvent('WorldCellState', body);
+      if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
     }
   }
 
@@ -2451,7 +2565,11 @@ export class WorldState {
       return b;
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => p.peer.sendEvent('CellSnapshotReplace', frameFor(p)));
+    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      const f = frameFor(p);
+      p.peer.sendEvent('CellSnapshotReplace', f);
+      if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
+    });
     log('info', 'world.cell_snapshot_replace', { cellKey, containers: Object.keys(doc.containers).length });
   }
 
@@ -2459,6 +2577,7 @@ export class WorldState {
   onCellVacated(cellKey: string): void {
     if (this.roster.interest.occupied(cellKey)) return;
     this.actorBatchNo.delete(cellKey); // no occupants -> no holder -> no stride phase to keep
+    for (const k of [...this.actorBatchNo.keys()]) if (k.startsWith(`${cellKey}#`)) this.actorBatchNo.delete(k); // OT3-267 tag sets
     this.actorRefs.delete(cellKey);
     this.enqueue(async () => {
       await this.cells.flushKey(cellKey);

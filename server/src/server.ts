@@ -683,6 +683,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     harness: config.limits.harness,
     holderOf: (cellKey) => world.holderOf(cellKey),
     epochOf: (cellKey) => world.epochOf(cellKey),
+    refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
     allowPlayerHit: (attacker, victimId, name) =>
       hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
     revive: (healer, victimId) =>
@@ -721,6 +722,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ledger: (e) => tradeLedger.write(e),
   });
   const quests = new Quests({
+    phaseRefused: (p, name, cellKey, refKey) => world.phaseRefused(p, name, cellKey, refKey), // OT3-267
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
     roster,
     cells: cellStore,

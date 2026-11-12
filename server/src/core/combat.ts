@@ -71,6 +71,8 @@ interface CombatCtx {
   // OT3-174: a Restore Health landed on a player. The respawn plugin decides whether it is
   // a party revive; a living target just gets the heal as before.
   revive?(healer: Player, victimId: number): boolean;
+  // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
+  refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
 }
 
 function coord(v: LValue | undefined): number | undefined {
@@ -277,6 +279,12 @@ export class Combat {
     // only checked when supplied.
     if (!cellsVisible(attacker.cellKey, target.cellKey)) {
       this.drop(attacker, name, 'attacker not near the target cell');
+      return null;
+    }
+    // OT3-267: an actor absent from the attacker's phase cannot be hit by them.
+    if (!attacker.system && this.ctx.refPresentFor && !this.ctx.refPresentFor(attacker, target.cellKey, target.ref.key)) {
+      metrics.phaseRefused.inc({ event: name });
+      this.drop(attacker, name, 'absent_in_phase');
       return null;
     }
     const holderId = this.ctx.holderOf(target.cellKey);

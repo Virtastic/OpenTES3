@@ -1,0 +1,98 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-267: THE PER-VIEWER ACTOR STREAM. A viewer never receives a puppet for an actor absent
+// from their phase.
+//
+// The peer simulates every active phase of a cell side by side (peertags.ts); each ref that
+// differs between phases is tagged with the phase keys it is present in, untagged refs are in
+// every phase. What the server sends the peer in WorldCellState.phaseRefs is recorded here per
+// cell, and answers the one predicate every phase-aware relay asks:
+//
+//   present(cell, ref, viewerKey) = ref untagged in that cell, or viewerKey ('base' when the
+//                                   viewer has no facts there) is in the ref's tag list.
+//
+// TAG-SET IDS. The pose stream is not decoded per entry (20 Hz, #271), so the peer splits a
+// cell's ActorMoveBatch by tag set and names the set in the batch header (PROTOCOL.md
+// "Phase-tagged actor batches"). The id is assigned HERE, sent to the peer as ActorPhaseSets
+// right after the cell state, and STABLE: a set keeps its id for as long as the cell has
+// phases, a new set takes the next id, and an id is not reused while the cell stays phased.
+// A batch the peer built just before it learnt a new mapping therefore still names the set it
+// meant (a reassigned id would deliver one phase's actors to another for a frame). Ids run
+// 1..255 (0 = untagged); on exhaustion the cell's ids restart at 1 (logged; one frame may
+// misroute in the window, harmless to anything but a stale pose).
+
+import { BASE_PHASE } from './peertags';
+
+export const MAX_TAG_SET_ID = 255;
+
+interface CellTags {
+  /** refKey -> sorted phase keys it is present in (only tagged refs). */
+  refTags: Map<string, readonly string[]>;
+  /** tag-set string ('k1+k2', sorted) -> id. Every id handed out while phased. */
+  ids: Map<string, number>;
+  /** id -> the phase keys of that set. */
+  byId: Map<number, readonly string[]>;
+  next: number;
+}
+
+/** What the server sends the peer after a cell state: tag-set string -> id. Empty = no phases. */
+export interface ActorPhaseSetsBody { cellKey: string; sets: Record<string, number> }
+
+export const tagSetString = (keys: readonly string[]): string => [...keys].sort().join('+');
+
+export class PhaseStreamState {
+  private cells = new Map<string, CellTags>();
+  /** Tests/diagnostics: how many times the ids of a cell ran out and restarted. */
+  idWraps = 0;
+
+  /** The peer was just sent this cell with `phaseRefs` (undefined: no active phases). Returns the
+   *  ActorPhaseSets body to send it, or undefined when there is nothing to say (it was not phased
+   *  before and is not now: an unphased cell costs no event). */
+  peerState(cellKey: string, phaseRefs: Record<string, readonly string[]> | undefined): ActorPhaseSetsBody | undefined {
+    const tagged = phaseRefs ? Object.entries(phaseRefs).filter(([, k]) => Array.isArray(k) && k.length > 0) : [];
+    if (tagged.length === 0) {
+      if (!this.cells.delete(cellKey)) return undefined;
+      return { cellKey, sets: {} };
+    }
+    let c = this.cells.get(cellKey);
+    if (!c) this.cells.set(cellKey, (c = { refTags: new Map(), ids: new Map(), byId: new Map(), next: 1 }));
+    c.refTags.clear();
+    const used = new Map<string, readonly string[]>();
+    for (const [ref, keys] of tagged) {
+      const sorted = [...keys].sort();
+      c.refTags.set(ref, sorted);
+      used.set(sorted.join('+'), sorted);
+    }
+    const fresh = [...used.keys()].filter((s) => !c!.ids.has(s)).sort();
+    if (c.next + fresh.length - 1 > MAX_TAG_SET_ID) {
+      this.idWraps++;
+      c.ids.clear();
+      c.byId.clear();
+      c.next = 1;
+    }
+    for (const s of [...used.keys()].sort()) {
+      if (c.ids.has(s)) continue;
+      const id = c.next++;
+      c.ids.set(s, id);
+      c.byId.set(id, used.get(s)!);
+    }
+    const sets: Record<string, number> = {};
+    for (const s of [...used.keys()].sort()) sets[s] = c.ids.get(s)!;
+    return { cellKey, sets };
+  }
+
+  /** Has the peer been sent active phases for this cell? */
+  phased(cellKey: string): boolean { return this.cells.has(cellKey); }
+
+  /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or
+   *  an untagged ref, is in every phase. */
+  present(cellKey: string, refKey: string, viewerKey: string | undefined): boolean {
+    const keys = this.cells.get(cellKey)?.refTags.get(refKey);
+    return keys === undefined || keys.includes(viewerKey ?? BASE_PHASE);
+  }
+
+  /** The phase keys tag-set `id` names in this cell; undefined = unknown (never relay it). */
+  tagSet(cellKey: string, id: number): readonly string[] | undefined {
+    return this.cells.get(cellKey)?.byId.get(id);
+  }
+}

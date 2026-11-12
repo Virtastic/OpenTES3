@@ -373,6 +373,9 @@ export const metrics = {
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(
     new Counter('omwmp_script_effects_total', 'Quest-script effects on world refs reported to the server (not applied yet).', ['kind', 'result'])),
+  // OT3-267: requests refused because their target is not in the requester's phase of the cell.
+  phaseRefused: reg(
+    new Counter('omwmp_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),
   actorBatchRejected: reg(
     new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports
