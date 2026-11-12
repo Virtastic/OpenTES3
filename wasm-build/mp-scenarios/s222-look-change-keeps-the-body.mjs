@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s221: A LOOK CHANGE MID-SESSION KEEPS THE BODY'S STATE (OT3-300). A changed race / head / hair
+// s222: A LOOK CHANGE MID-SESSION KEEPS THE BODY'S STATE (OT3-300). A changed race / head / hair
 // rebuilds the avatar on the peer (global.lua rebuildPuppet: records are immutable, so the body
 // is destroyed and spawned again from the new look). The peer owns the old body's current bars
 // and attribute damage, and the stored doc a rebuild re-applies carries neither, so OT3-278 hands
