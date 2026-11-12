@@ -21,6 +21,7 @@ import { cellMapFull, type CellStore, type FactionState } from '../persist/cells
 import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { daysPassed } from './worldtime';
 import { log } from '../log';
+import { cureCheck } from './curecheck';
 import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
@@ -557,6 +558,7 @@ export class Quests {
     // not theirs: observed, or refused before any reward hint under enforce.
     if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) return;
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
+    cureCheck.noteCause(player, 'quest'); // OT3-322: a quest/dialogue script ran (it may cure)
     // OT3-278: player->AddItem is never reported -- by an older client. OT3-314: a client that
     // reports its item sources sends the reward itself (ItemGain why="script"), exactly.
     if (player.itemSourceReports !== true) itemSources.credit(player, 'quest', undefined, 1, player.cellKey);

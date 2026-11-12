@@ -19,6 +19,7 @@ import type { CellStore, CellDoc } from '../persist/cellstore';
 import type { PlayerStore } from '../persist/playerstore';
 import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '../persist/recordstore';
 import { log } from '../log';
+import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 
 const MAX_CELL_KEY = 128;
@@ -249,6 +250,9 @@ export class WorldM7 {
         // client and moves only that character's clock offset; the shared sky never skips.
         // timeSkip="off" still refuses outright (restsPersonal false: no rest in that world).
         const reason = body.get('reason');
+        // OT3-322: a rest of an hour or more heals attribute damage on the engine: a cure cause.
+        const hrs = body.get('advanceHours');
+        if (reason === 'rest' && typeof hrs === 'number' && hrs >= 1) cureCheck.noteCause(player, 'rest');
         if ((reason === 'rest' || reason === 'wait') && this.ctx.restsPersonal?.()) {
           this.personalRest(player, body.get('advanceHours'));
           break;

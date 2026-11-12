@@ -329,6 +329,15 @@ probationHours = 24
 # item.unexplained_increase and adds to the character's tally on the admin Accounts list.
 # OBSERVE ONLY: nothing is refused and no record changes. "off" = no tracking at all.
 itemSourceCheck = "observe"
+# OT3-322: a client saying an attribute's damage fell, or a curable disease left its spellbook,
+# is a cure of its avatar on the peer. It needs a cause the server saw for that player in the
+# last 20 s (a potion/spell it used, an item used up, magicka spent, a rest, a level-up, a
+# journal write, a dialogue result). "observe" = an unmatched cure is counted
+# (omwmp_cure_refused_total{kind="*_observed"}), logged and applied; "enforce" = refused and
+# the client corrected back. ALWAYS refused in both: an attribute cure within 5 s of the player
+# being hurt on the peer with no potion/spell relayed, more than 4 cures of one attribute a
+# minute, and removing a curse/ability/vampirism/lycanthropy/corprus the client did not add.
+cureCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

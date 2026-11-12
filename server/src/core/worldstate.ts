@@ -18,6 +18,7 @@ import { Authority, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
 import { CellStore, cellMapFull, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
+import { cureCheck } from './curecheck';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { hintGold } from './economy';
@@ -2805,6 +2806,7 @@ export class WorldState {
     if (!kind || !SCRIPT_EFFECT_KINDS.has(kind)) return bad('kind');
     if (!ref || !cellKey || !args || (rawScript !== undefined && script === undefined)) return bad('shape');
     if (!scriptEffectArgsOk(kind, args)) return bad('args');
+    if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteCause(player, 'dialogue'); // OT3-322
     if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)) {
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });

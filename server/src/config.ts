@@ -323,6 +323,9 @@ export interface Config {
     // OT3-278: core/itemsource.ts. observe = count/log/tally where each inventory increase came
     // from (never refuses); off = do nothing.
     itemSourceCheck: 'observe' | 'off';
+    // OT3-322: core/curecheck.ts. observe = a client cure with no server-seen cause is counted,
+    // logged and applied; enforce = refused. The combat-window and budget rules apply in both.
+    cureCheck: 'observe' | 'enforce';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -894,6 +897,7 @@ function validate(t: Tree): Config {
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),
       probationHours: optNum(t, 'limits', 'probationHours', 24),
       itemSourceCheck: optEnum(t, 'limits', 'itemSourceCheck', ['observe', 'off'] as const, 'observe'),
+      cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

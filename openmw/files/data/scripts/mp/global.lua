@@ -1515,6 +1515,10 @@ local eventHandlers = {
     MP_SelfSkillUse = function(data)
         toPlayer('MP_SelfSkillUse', data)
     end,
+    -- OT3-322: a cure the server refused (no cause it saw): our sheet goes back to the record.
+    MP_SelfAttrDamage = function(data)
+        toPlayer('MP_SelfAttrDamage', data)
+    end,
 
     -- Phase 4D: our item states as the peer simulated them (weapon wear from 4C swings,
     -- charge spent, souls captured). Applied HERE, not forwarded: the applier splits stacks

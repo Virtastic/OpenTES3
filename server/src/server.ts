@@ -44,6 +44,7 @@ import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
 import { itemSources } from './core/itemsource';
+import { cureCheck } from './core/curecheck';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { AdminAudit, LoginLog } from './core/admin-audit';
@@ -787,6 +788,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let regionOfImpl: (cellKey: string) => string | null = () => null;
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
+  cureCheck.mode = config.limits.cureCheck; // OT3-322
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   const stateCtx: StateCtx = {

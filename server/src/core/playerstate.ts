@@ -16,6 +16,7 @@ import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources } from './itemsource';
+import { cureCheck } from './curecheck';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -330,6 +331,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const have = cur?.mp; if (have === undefined) return undefined;
       const b = newBase('mp', v) ?? have.b;
       const d = gainOf('mp'); // the net local change: a cast's cost and a restore alike
+      if (d !== undefined && d < -0.5) cureCheck.noteCause(player, 'cast'); // OT3-322
       const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
     };
@@ -490,12 +492,21 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // `to`": a relayed Restore that already healed the body is not counted twice, and damage the
   // body took since (not yet mirrored here) is not cured with it. Lowers only -- a rise is the
   // peer's Damage Attribute coming back through the owner -- and bounded by what the record held.
-  const cures: Record<string, { to: number; by: number }> = {};
+  // OT3-322 (H1): ...but only a cure the server saw a cause for (core/curecheck.ts). A refused
+  // fall keeps the record's damage, and the client is put back to it (SelfAttrDamage) so its
+  // sheet does not show a cure the world never had. A rise is recorded as that attribute being
+  // hit: the combat window refuses a cure right after it.
+  const cures: Record<string, { to: number; by: number }> = Object.create(null);
+  const refused: Record<string, number> = Object.create(null);
   if (field === 'attributes' && had) {
     for (const [k, v] of Object.entries(map)) {
       if (!k.endsWith('_damage')) continue;
+      const attr = k.slice(0, -'_damage'.length);
       const before = had[k] ?? 0;
-      if (v < before - 0.01) cures[k.slice(0, -'_damage'.length)] = { to: v, by: before - v };
+      if (v > before + 0.01) cureCheck.noteAttrHit(player, attr);
+      if (!(v < before - 0.01)) continue;
+      if (ctx.harness || cureCheck.attr(player, attr).accept) cures[attr] = { to: v, by: before - v };
+      else { refused[attr] = before; map[k] = before; }
     }
   }
   ctx.store.update(player.charId, (doc) => {
@@ -504,6 +515,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   if (Object.keys(cures).length > 0) {
     ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, ad: cures });
   }
+  if (Object.keys(refused).length > 0) player.peer.sendEvent('SelfAttrDamage', { damage: refused });
   return true;
 }
 
@@ -608,7 +620,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     }
     // #369: stamped only for an ACCEPTED step -- a refused jump used to start the window too,
     // so the honest +1 that followed it was refused as a rate trip.
-    if (level - had < LEVEL_JUMP_LIMIT) player.levelStepAt = nowMs;
+    if (level - had < LEVEL_JUMP_LIMIT) { player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level'); }
   }
   if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT) {
     // REFUSED, not merely counted. A level moves by one at a time in Morrowind: there is no
@@ -802,6 +814,8 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const nowIds = new Set(out.map((i) => i.id));
   if ((player.recentlyUsed?.size ?? 0) > 512) player.recentlyUsed!.clear(); // bounded; entries expire in 10 s anyway
   for (const id of before.keys()) if (!nowIds.has(id)) (player.recentlyUsed ??= new Map()).set(id, Date.now());
+  // OT3-322: something was used up (a potion drunk, a scroll read): a cure cause for a moment.
+  if (out.some((i) => (before.get(i.id) ?? 0) > i.n) || [...before.keys()].some((id) => !nowIds.has(id))) cureCheck.noteCause(player, 'item');
   let newIds = 0;
   for (const { id, n } of out) {
     const had = before.get(id);
@@ -1019,6 +1033,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     p.avatarDead = died;
     const hpBefore = ctx.store.getCached(p.charId)?.stats?.dynamic?.hp?.c;
     if (hpBefore !== undefined && hp.c < hpBefore) ctx.onDamaged?.(p);
+    if (hpBefore !== undefined && hp.c < hpBefore) cureCheck.noteHit(p); // OT3-322: hurt on the peer (curecheck combat window)
     // #314: werewolf kills counted on the avatar. A count, never lowered by a report (a fresh
     // avatar body reports 0 until it restores), bounded like the other whole-number counts.
     const wkRaw = finite(e.get('wk'));
@@ -1407,6 +1422,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     return true; // consumed, not forwarded
   }
   player.activeMagInWindow = (player.activeMagInWindow ?? 0) + mag;
+  if (add.length > 0) cureCheck.noteCause(player, 'effect'); // OT3-322: relayed to the peer below
   player.actives ??= new Map();
   for (const op of add) player.actives.set(op.key, op);
   for (const op of remove) player.actives.delete(op.key);
@@ -1459,6 +1475,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     };
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
+    if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
     // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
     const nowMs = Date.now();
     for (let i = spellsAdd.length - 1; i >= 0; i--) {

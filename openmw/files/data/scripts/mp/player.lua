@@ -1818,6 +1818,15 @@ local script = {
             if not (data and data.skill and I.SkillProgression) then return end
             pcall(I.SkillProgression.skillUsed, data.skill, { useType = data.useType or 0 })
         end,
+        -- OT3-322: the server refused a fall of attribute damage it saw no cause for (curecheck.ts);
+        -- put the damage back so the sheet shows what the world holds.
+        MP_SelfAttrDamage = function(data)
+            if type(data) ~= 'table' or type(data.damage) ~= 'table' then return end
+            for attr, v in pairs(data.damage) do
+                local st = type(attr) == 'string' and types.Actor.stats.attributes[attr]
+                if st and type(v) == 'number' and v >= 0 then pcall(function() st(self).damage = v end) end
+            end
+        end,
         MP_UiChatMessage = pushMessage,
         -- M2 rejoin restore: global.lua forwards SessionWelcome.playerRecord here (after
         -- granting the inventory and teleporting us to record.position).

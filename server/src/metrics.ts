@@ -426,6 +426,11 @@ export const metrics = {
   // unexpected_observed | unexpected_refused.
   questEffectChecks: reg(
     new Counter('omwmp_quest_effect_checks_total', 'Client quest effects checked against the build-time stage tables.', ['kind', 'result'])),
+  // OT3-322 (H1/H2): a client-declared cure (attribute damage falling, a spell leaving the book)
+  // with no server-seen cause. kind: attr_combat | attr_budget | attr_nocause | spell_nocause |
+  // spell_protected (refused), *_observed (cureCheck=observe: applied anyway, counted).
+  cureRefused: reg(
+    new Counter('omwmp_cure_refused_total', 'Client-declared cures refused or observed without a cause.', ['kind'])),
   actorBatchRejected: reg(
     new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports
