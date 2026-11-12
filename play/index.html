@@ -2364,29 +2364,103 @@ window.omw = (function(){
 
        // Persist saves/config across reloads: mount IndexedDB-backed IDBFS at /userdata
        // and load its contents before the engine starts (via a run dependency so boot waits).
+       // ---- OT3-293 SP STORAGE (begin) ----
+       // Single player mounts its OWN database, one per game (play/spsaves.js has the
+       // layout), never /userdata; online mounts /userdata exactly as before. Before the mount,
+       // the one-time move of old single-player saves out of /userdata and the one-time copy of
+       // key bindings and settings run against IndexedDB directly; a failure there never holds
+       // the boot (the player plays with what is there and the move retries next time).
+       var __userRoot = '/userdata';
+       if (!window.__omwMPEnabled && window.OmwSpSaves) {
+         window.__omwSpSource = window.OmwSpSaves.sourceOf(location.search);
+         __userRoot = window.OmwSpSaves.spPaths(window.__omwSpSource).root;
+         ENV.XDG_CONFIG_HOME = __userRoot + '/config';
+         ENV.XDG_DATA_HOME = __userRoot + '/data-home';
+         append('[sp] saves and settings in ' + __userRoot + ' (' + window.OmwSpSaves.sourceLabel(window.__omwSpSource) + ')');
+         addRunDependency('sp-store');
+         window.OmwSpSaves.migrate().then(function(r){
+           if (r.moved) append('[sp] moved ' + r.moved + ' earlier single-player save(s) into their own store');
+           return window.OmwSpSaves.seed(window.__omwSpSource);
+         }).then(function(seeded){
+           if (seeded && seeded.length) append('[sp] carried over ' + seeded.map(function(k){ return k.slice(k.lastIndexOf('/') + 1); }).join(', '));
+         }).catch(function(e){ append('[sp] save store preparation failed (continuing): ' + (e && e.message || e), 'err'); })
+           .then(function(){ __mountUserStore(); removeRunDependency('sp-store'); });
+       } else __mountUserStore();
+       if (window.__omwSpSource) {
+         // Every single-player cfg (the baked demo one and both retail rewrites) passes through
+         // here last: user-data= (saves), data-local= and config= move to the subtree.
+         window.__omwSpFinishCfg = function(lines){ return window.OmwSpSaves.rewriteCfg(lines, window.__omwSpSource); };
+         if (window.__omwSpSource === 'demo') {
+           addRunDependency('sp-cfg');
+           (function spDemoCfg(){
+             if (!FS.analyzePath('/openmw.cfg').exists) { setTimeout(spDemoCfg, 25); return; }
+             try {
+               var dl = FS.readFile('/openmw.cfg', {encoding:'utf8'}).split('\n');
+               FS.writeFile('/openmw.cfg', window.__omwSpFinishCfg(dl, { dataDir: '/gamedata', demo: true }).join('\n'));
+             } catch(e){ append('[sp] demo cfg: ' + e, 'err'); }
+             removeRunDependency('sp-cfg');
+           })();
+         }
+         // DURABLE STORAGE ON THE FIRST SAVE. The engine's save hook syncs through __omwSyncfs;
+         // the first sync that finds a save asks the browser to keep this site's storage, once,
+         // and says what it answered (a non-persistent store can be evicted under pressure).
+         var __spSync0 = window.__omwSyncfs, __spAsked = false;
+         try { __spAsked = !!localStorage.getItem('omw.sp.persistAsked'); } catch(e){}
+         window.__omwSyncfs = function(){
+           __spSync0.apply(this, arguments);
+           if (__spAsked) return;
+           try {
+             var sv = __userRoot + '/saves', any = FS.analyzePath(sv).exists && FS.readdir(sv).some(function(d){
+               return d !== '.' && d !== '..' && FS.isDir(FS.stat(sv + '/' + d).mode) && FS.readdir(sv + '/' + d).some(function(f){ return /\.omwsave$/i.test(f); });
+             });
+             if (!any) return;
+           } catch(e){ return; }
+           __spAsked = true;
+           try { localStorage.setItem('omw.sp.persistAsked', '1'); } catch(e){}
+           window.OmwSpSaves.askPersist().then(function(r){
+             append('[sp] durable storage ' + (r.persisted ? 'granted' : 'not granted'));
+             if (!r.persisted && r.warnOnce) __spToast('Your saves are kept in this browser, which may clear them when space runs low. Export them from the front page to keep a copy.');
+           });
+         };
+       }
+       function __spToast(msg){
+         try {
+           var t = document.createElement('div');
+           t.setAttribute('role', 'status');
+           t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9400;max-width:min(460px,calc(100vw - 32px));'
+             + 'padding:12px 16px;border-radius:6px;background:rgba(22,17,13,.94);border:1px solid rgba(138,104,56,.6);color:#ece0c6;'
+             + 'font:14px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.5)';
+           t.textContent = msg;
+           document.body.appendChild(t);
+           setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, 12000);
+         } catch(e){}
+       }
+       function __mountUserStore(){
+       // ---- OT3-293 SP STORAGE (end) ----
        try {
          var IDBFS = FS.filesystems.IDBFS;
          if (IDBFS) {
-           FS.mount(IDBFS, {}, '/userdata');
+           FS.mkdirTree(__userRoot);
+           FS.mount(IDBFS, {}, __userRoot);
            addRunDependency('idbfs-load');
            FS.syncfs(true, function(err){
              if (err) append('[idbfs load err] '+err,'err'); else append('[idbfs] loaded persistent /userdata');
              try {
                // Dirs must be created AFTER the mount+load (before = hidden by the mount).
-               FS.mkdirTree('/userdata/data');            // openmw.cfg data-local
-               FS.mkdirTree('/userdata/config/openmw');   // XDG user config (persistent)
-               FS.mkdirTree('/userdata/data-home/openmw'); // XDG user data: saves/screenshots
+               FS.mkdirTree(__userRoot + '/data');            // openmw.cfg data-local
+               FS.mkdirTree(__userRoot + '/config/openmw');   // XDG user config (persistent)
+               FS.mkdirTree(__userRoot + '/data-home/openmw'); // XDG user data: screenshots
                // Marker openmw.cfg: makes the user config dir an ACTIVE config path, so the
                // engine both READS user settings from and SAVES them to this IDBFS dir
                // (settings.cpp uses the last active config dir for the user settings file).
-               if (!FS.analyzePath('/userdata/config/openmw/openmw.cfg').exists)
-                 FS.writeFile('/userdata/config/openmw/openmw.cfg',
+               if (!FS.analyzePath(__userRoot + '/config/openmw/openmw.cfg').exists)
+                 FS.writeFile(__userRoot + '/config/openmw/openmw.cfg',
                    '# OpenMW user config dir (persistent, IndexedDB-backed)\n');
                // ?aa=N must beat the USER config too (the baseline write only covers first
                // runs — saved user settings override it). Rewrite the persisted setting so
                // e.g. ?aa=0 reliably disables MSAA. ?resetcfg=1 wipes all user settings.
                try {
-                 var ucfg = '/userdata/config/openmw/settings.cfg';
+                 var ucfg = __userRoot + '/config/openmw/settings.cfg';
                  if (/[?&]resetcfg=1/.test(location.search) && FS.analyzePath(ucfg).exists) {
                    FS.unlink(ucfg); append('[cfg] ?resetcfg=1 — user settings.cfg wiped');
                  } else if (/[?&]aa=(\d+)/.test(location.search) && FS.analyzePath(ucfg).exists) {
@@ -2415,6 +2489,7 @@ window.omw = (function(){
            try { window.__idbfsReadyResolve(); } catch(e){}
          }
        } catch(e){ append('[idbfs mount err] '+e,'err'); try { window.__idbfsReadyResolve(); } catch(_){} }
+       } // ---- OT3-293 SP STORAGE: end of __mountUserStore ----
 
        // --- Data source selection ---
        // One data path: the locker gate proves ownership with the three ESMs, then the page
@@ -3431,6 +3506,7 @@ window.omw = (function(){
                cfg.push('fallback=Movies_Company_Logo,bethesda logo.bik',
                         'fallback=Movies_Morrowind_Logo,mw_logo.bik',
                         'fallback=Movies_New_Game,mw_intro.bik');
+             if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: pack }); // OT3-293 SP
              FS.writeFile('/openmw.cfg', cfg.join('\n'));
              append('[local] READY -> ' + lo.content.join(' + ') + ' (your files)');
              removeRunDependency('mw-local');
@@ -3558,6 +3634,8 @@ window.omw = (function(){
                  cfg.push('fallback=Movies_Company_Logo,bethesda logo.bik',
                           'fallback=Movies_Morrowind_Logo,mw_logo.bik',
                           'fallback=Movies_New_Game,mw_intro.bik');
+               // OT3-293: single player only (never defined online): its own storage, its own mods.
+               if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: window.__assetPack });
                FS.writeFile('/openmw.cfg', cfg.join('\n'));
                // OT3-210: THE SERVER'S MESH CLEANUP WINS. The peer loads meshes with the world's
                // [engine] meshCleanup, so every browser does too, whatever ?meshcleanup= said.
@@ -3875,6 +3953,9 @@ window.omw = (function(){
  });
 </script>
 <script src="streamfs.js"></script>
+<!-- OT3-293: single player's own storage (spsaves.js) and mod store (spmods.js). Plain scripts,
+     no engine code; online boots never call into them. -->
+<script src="spsaves.js"></script>
 <script>
   // Load the version-stamped engine loader from the versioned dir; its wasm/data follow via
   // Module.locateFile. (streamfs.js above is unversioned + loaded first — StreamFS is used in preRun.)

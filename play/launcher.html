@@ -175,6 +175,22 @@
  .ch-link{display:inline-block; margin-top:18px; color:var(--muted); font-size:13.5px}
  .ch-link:hover{color:var(--gold-hi)}
  @media (max-width:520px){ .ch-page h1, .ch-step h2{font-size:27px} body{padding-left:16px; padding-right:16px} }
+ /* Saves (OT3-293): the Morrowind step's own saves, in the error modal's box and the option rows' look. */
+ .sp-tools{display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:18px}
+ #sv-bd{z-index:90} #sv-bd .modal{max-width:640px}
+ .sv-list{list-style:none; margin:8px 0 0; padding:0}
+ .sv-list li{display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 0; border-top:1px solid var(--line)}
+ .sv-list .sv-nm{flex:1 1 220px; min-width:0; color:var(--ink); font-size:14px; overflow-wrap:anywhere}
+ .sv-list .sv-meta{display:block; color:var(--faint); font-size:12.5px}
+ .sv-list .btn{padding:8px 12px; font-size:11px}
+ .sv-badge{display:inline-block; margin-left:6px; padding:1px 6px; border-radius:3px; border:1px solid var(--ember);
+   color:var(--err); font:600 10px/1.5 "Optima","Gill Sans",sans-serif; letter-spacing:.08em; text-transform:uppercase}
+ .sv-acts{display:flex; gap:10px; flex-wrap:wrap; margin-top:18px}
+ .sv-usage{margin-top:14px}
+ .sv-safe{margin:18px 0 0; padding:14px 16px; border:1px solid var(--ember); border-radius:8px; text-align:left;
+   background:rgba(198,90,46,.08); color:var(--muted); font-size:13.5px; line-height:1.55}
+ .sv-safe b{color:var(--ink)} .sv-safe .btn{margin-top:10px}
+ @media (max-width:520px){ #sv-bd .modal{padding:30px 18px 24px} }
 
  /* --- Entrance --- */
  @keyframes rise{from{opacity:0; transform:translateY(16px)} to{opacity:1; transform:none}}
@@ -242,6 +258,9 @@
     <button class="ch-opt" id="src-demo" type="button"><b>Try the free demo</b><span>A small example world. No account and no game files needed.</span></button>
   </div>
   <a class="ch-link" id="src-signin" href="/play" hidden>Sign in to play on any device</a>
+  <div class="sp-tools">
+    <button id="sp-saves" class="btn btn-ghost" type="button">Saves</button>
+  </div>
   <div class="cs-actions"><button id="sp-back" class="btn btn-ghost" type="button">‹ Back</button></div>
 </section>
 
@@ -250,6 +269,25 @@
   <div class="modal">
     <button class="m-close" id="modal-close" type="button" aria-label="Close">&times;</button>
     <div id="modal-body"></div>
+  </div>
+</div>
+
+<!-- Single-player saves (OT3-293): listed straight from this browser's storage, no game needed. -->
+<div class="modal-bd" id="sv-bd" role="dialog" aria-modal="true" aria-labelledby="sv-title">
+  <div class="modal">
+    <button class="m-close" id="sv-close" type="button" aria-label="Close">&times;</button>
+    <div class="m-kicker">Morrowind &middot; single player</div>
+    <h3 id="sv-title">Your saves</h3>
+    <p>Saves live in this browser only. Download them to keep a copy or move them to another browser.
+       Close any open game tab before importing.</p>
+    <div id="sv-groups"></div>
+    <div class="sv-acts">
+      <button id="sv-all" class="btn btn-ghost" type="button">Download all (.zip)</button>
+      <label class="btn btn-ghost" for="sv-file">Import a save</label>
+      <input id="sv-file" type="file" accept=".omwsave" multiple hidden>
+    </div>
+    <p class="note" id="sv-note" role="status" aria-live="polite"></p>
+    <p class="note muted sv-usage" id="sv-usage"></p>
   </div>
 </div>
 
@@ -696,6 +734,7 @@
    await bootGame({ gwHttp, gwUrl, account, lockerToken, username }, decodeURIComponent(tk[1]), chosenChar);
  })();
 </script>
+<script src="spsaves.js"></script>
 <script id="chooser-logic">
  // THE CHOOSER'S DECISIONS, as plain functions (OT3-293), so server/test/chooser.test.ts can run
  // them without a browser. No DOM in here.
@@ -841,6 +880,102 @@
    fetch('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(6000) })
      .then((r) => { verified = r.ok; }, () => { verified = false; })
      .then(() => { if (!step.hidden) renderSource(); });
+ })();
+</script>
+<script>
+ // SINGLE-PLAYER SAVES ON THE FRONT PAGE (OT3-293). Read from this browser's IndexedDB (the
+ // database the game's IDBFS mount uses; play/spsaves.js), so nothing boots and nothing is sent
+ // anywhere. Download one save, all of them as a zip, or import one; the first import asks the
+ // browser to keep this site's storage.
+ (function(){
+   if (!window.__omwChooserMode || !window.OmwSpSaves) return;
+   const S = window.OmwSpSaves, $ = (id) => document.getElementById(id);
+   const bd = $('sv-bd'), note = $('sv-note');
+   let opener = null;
+   function say(t, cls){ note.textContent = t; note.className = 'note' + (cls ? ' ' + cls : ''); }
+   function download(name, bytes, type){
+     const url = URL.createObjectURL(new Blob([bytes], { type: type || 'application/octet-stream' }));
+     const a = document.createElement('a'); a.href = url; a.download = name;
+     document.body.appendChild(a); a.click(); a.remove();
+     setTimeout(() => URL.revokeObjectURL(url), 10000);
+   }
+   async function showUsage(){
+     const u = await S.usage();
+     let persisted = null;
+     try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch(e){}
+     $('sv-usage').textContent = (u ? 'This site uses ' + S.fmtBytes(u.usage) + ' of ' + S.fmtBytes(u.quota) + ' the browser allows. ' : '')
+       + (persisted === true ? 'Storage is kept (persistent).' : persisted === false ? 'Storage is not persistent: the browser may clear it when space runs low.' : '');
+   }
+   let saves = [];
+   async function render(){
+     const box = $('sv-groups');
+     box.innerHTML = '<p class="note muted">Reading your saves…</p>';
+     try { await S.migrate(); } catch(e){ /* the move retries on the next visit or boot */ }
+     saves = [];
+     for (const src of S.SOURCES) { try { saves = saves.concat(await S.listSaves(src)); } catch(e){} }
+     box.innerHTML = '';
+     if (!saves.length) box.innerHTML = '<p class="note muted">No saves yet.</p>';
+     for (const src of S.SOURCES) {
+       const mine = saves.filter((v) => v.source === src);
+       if (!mine.length) continue;
+       const h = document.createElement('h4'); h.textContent = S.sourceLabel(src); box.appendChild(h);
+       const ul = document.createElement('ul'); ul.className = 'sv-list'; box.appendChild(ul);
+       mine.forEach((v) => {
+         const li = document.createElement('li');
+         const nm = document.createElement('span'); nm.className = 'sv-nm';
+         nm.textContent = (v.player || v.character) + ' · ' + v.file.replace(/\.omwsave$/i, '');
+         const meta = document.createElement('span'); meta.className = 'sv-meta';
+         meta.textContent = (v.level ? 'Level ' + v.level + ' · ' : '') + (v.cell ? v.cell + ' · ' : '')
+           + (v.time ? new Date(v.time).toLocaleString() + ' · ' : '') + S.fmtBytes(v.size);
+         nm.appendChild(meta);
+         if (window.__omwSaveBadge) window.__omwSaveBadge(v, nm);
+         const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'btn btn-ghost';
+         dl.textContent = 'Download'; dl.setAttribute('aria-label', 'Download ' + nm.firstChild.textContent);
+         dl.onclick = async () => {
+           const b = await S.readSave(v.source, v.key);
+           if (b) download(v.file, b); else say('That save could not be read.', 'err');
+         };
+         li.appendChild(nm); li.appendChild(dl); ul.appendChild(li);
+       });
+     }
+     $('sv-all').disabled = !saves.length;
+     showUsage();
+   }
+   function open(){ opener = document.activeElement; say(''); bd.classList.add('show'); $('sv-close').focus(); render(); }
+   function close(){ bd.classList.remove('show'); if (opener && opener.focus) opener.focus(); }
+   $('sp-saves').addEventListener('click', open);
+   $('sv-close').addEventListener('click', close);
+   bd.addEventListener('click', (e) => { if (e.target === bd) close(); });
+   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bd.classList.contains('show')) close(); });
+   $('sv-all').addEventListener('click', async () => {
+     const files = [];
+     for (const v of saves) {
+       const b = await S.readSave(v.source, v.key);
+       if (b) files.push({ name: v.source + '/' + v.character + '/' + v.file, data: new Uint8Array(b), time: v.time });
+     }
+     if (!files.length) return;
+     download('morrowind-saves-' + new Date().toISOString().slice(0, 10) + '.zip', S.zipStore(files), 'application/zip');
+     say(files.length + ' save' + (files.length === 1 ? '' : 's') + ' downloaded.', 'ok');
+   });
+   $('sv-file').addEventListener('change', async (e) => {
+     const list = Array.from(e.target.files || []);
+     e.target.value = '';
+     const done = [], bad = [];
+     for (const f of list) {
+       let r;
+       try { r = await S.importSave(await f.arrayBuffer(), f.name); } catch(err){ r = { ok: false, why: String(err && err.message || err) }; }
+       if (r.ok) done.push(f.name + ' → ' + S.sourceLabel(r.source) + (r.key.endsWith('/' + f.name) ? '' : ' (renamed: ' + r.key.slice(r.key.lastIndexOf('/') + 1) + ')'));
+       else bad.push(f.name + ': ' + r.why);
+     }
+     let msg = (done.length ? 'Imported ' + done.join('; ') + '. ' : '') + (bad.length ? 'Refused ' + bad.join('; ') + '.' : '');
+     if (done.length) {
+       const p = await S.askPersist();
+       if (p.persisted === true) msg += ' This browser will keep your saves.';
+       else if (p.persisted === false) msg += ' This browser may clear its storage when space runs low; keep a downloaded copy.';
+     }
+     say(msg, bad.length && !done.length ? 'err' : 'ok');
+     render();
+   });
  })();
 </script>
 </body></html>

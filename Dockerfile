@@ -81,7 +81,7 @@ FROM caddy:2-alpine AS runtime
 # Web root: the built engine artifacts (raw + .br — both needed; Range uses raw, full GET uses .br)
 # plus the tracked HTML/JS. The demo dataset, if any, is mounted at /srv/data.
 # Static web files straight from the build context.
-COPY play/index.html play/launcher.html play/streamfs.js /srv/
+COPY play/index.html play/launcher.html play/streamfs.js play/spsaves.js /srv/
 # Built engine artifacts from the builder stage (raw + .br).
 COPY --from=builder /build/play/openmw.js      /build/play/openmw.js.br      /srv/
 COPY --from=builder /build/play/openmw.wasm    /build/play/openmw.wasm.br    /srv/
