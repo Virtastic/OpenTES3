@@ -18,6 +18,7 @@ local json = require('scripts.mp.json')
 local identity = require('scripts.mp.identity')
 local restoregate = require('scripts.mp.restoregate') -- OT3-278 (state F9)
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
@@ -1777,15 +1778,9 @@ local script = {
         -- frame must not take movementTick -- cell changes, poses, input -- down with it. A
         -- failure is logged per step at most once per 5 s. (An IIFE: no new top-level local.)
         onFrame = (function()
-            local said = {}
             local function step(name, fn)
                 local ok, err = pcall(fn)
-                if ok then return end
-                local t = core.getRealTime()
-                if (said[name] or -1e9) + 5 <= t then
-                    said[name] = t
-                    print(string.format('[mp] onFrame step %s failed: %s', name, tostring(err)))
-                end
+                if not ok then guard.log('onFrame step', name, err) end -- '[mp] onFrame step <name> failed'
             end
             return function(dt) -- runs while paused too — the harness must not stall in menus
                 if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
@@ -2129,8 +2124,6 @@ local script = {
 }
 
 -- A server event with no body is an empty one (as in global.lua): a handler that throws goes
--- silent for the rest of the session. run.lua calls each MP_ handler here with none.
-for name, fn in pairs(script.eventHandlers) do
-    if name:sub(1, 3) == 'MP_' then script.eventHandlers[name] = function(data) return fn(data or {}) end end
-end
-return script
+-- silent for the rest of the session. run.lua calls each MP_ handler here with none. OT3-278:
+-- every engine and event handler runs guarded ("[mp] handler <name> failed", rate-limited).
+return guard.script(script, { mpBody = true })

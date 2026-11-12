@@ -152,6 +152,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/restoregate.lua
     scripts/mp/scriptfx.lua
     scripts/mp/retry.lua
+    scripts/mp/guard.lua
     scripts/mp/social.lua
     scripts/mp/viewdist.lua
     scripts/mp/viewdistctl.lua

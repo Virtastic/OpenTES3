@@ -14,6 +14,7 @@ local world = require('openmw.world')
 local json = require('scripts.mp.json')
 local net = require('scripts.mp.net')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278: isolated steps, handlers, batch entries
 
 -- Helpers that would each cost one of the main chunk's 200 locals (Lua's hard limit; global.lua
 -- sits at it), kept as fields of one table instead.
@@ -3587,30 +3588,18 @@ I.Activation.addHandlerForType(types.Door, function(door, actor)
 end)
 
 -- A SERVER EVENT WITH NO BODY IS AN EMPTY ONE. Every MP_ handler indexes its body, and one that
--- throws takes its whole subsystem down silently (the engine logs it and carries on). Normalised
--- once, here, after every handler is assigned -- run.lua calls each one with none.
-;(function() -- in a function for the same reason as the merge above (; as there)
-    for name, fn in pairs(eventHandlers) do
-        if name:sub(1, 3) == 'MP_' then eventHandlers[name] = function(data) return fn(data or {}) end end
-    end
-end)()
+-- throws takes its whole subsystem down silently (the engine logs it and carries on). OT3-278:
+-- and EVERY handler runs guarded (guard.lua): a malformed wire field is logged as
+-- "[mp] handler <name> failed" (rate-limited) instead of escaping half-applied. Once, here,
+-- after every handler is assigned -- run.lua calls each one with none.
+guard.handlers(eventHandlers, { mpBody = true })
 
 -- OT3-278: one sub-tick of onUpdate that throws (a stale object: "Object is not available")
 -- must not abort every tick after it in the frame, frame after frame. Each runs guarded; a
 -- failure is logged with WHICH tick and a traceback, at most once per tick per 5 s.
-local tickStepSaid = {}
-local function tickStep(name, fn)
-    -- The engine's Lua sandbox has no `debug` library: the handler keeps the message (it carries file:line).
-    local ok, err = xpcall(fn, tostring)
-    if ok then return end
-    local t = core.getRealTime()
-    if (tickStepSaid[name] or -1e9) + 5 <= t then
-        tickStepSaid[name] = t
-        print(string.format('[mp] onUpdate tick %s failed: %s', name, tostring(err)))
-    end
-end
+local tickStep = guard.step -- logs '[mp] onUpdate tick <name> failed: <msg>', rate-limited
 
-return {
+return guard.script({
     engineHandlers = {
         onInit = start,
         onLoad = start,
@@ -3690,4 +3679,4 @@ return {
         end,
     },
     eventHandlers = eventHandlers,
-}
+})

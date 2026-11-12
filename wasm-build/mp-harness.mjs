@@ -616,7 +616,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // symptom. That is exactly how a one-word scoping bug in MP_MoveBatch was chased through
     // two wrong hypotheses while the answer sat in the log the whole time. Surfaced per
     // client so it is never buried again.
-    luaErrors: () => logs.filter((l) => l.includes('Lua error') || l.includes('[mp] onUpdate tick ')),
+    // OT3-278: guard.lua's isolated failures are Lua errors too (a step, a handler, a batch entry).
+    luaErrors: () => logs.filter((l) => l.includes('Lua error') || /\[mp\] (onUpdate tick|onFrame step|handler|entry) \S+ failed: /.test(l)),
     // Every console line matching `re`, for scenarios that count engine prints (s172: snaps).
     logMatches: (re) => logs.filter((l) => re.test(l)),
     // UNCAUGHT JS EXCEPTIONS, promoted to a first-class signal for the same reason Lua errors
@@ -1357,7 +1358,7 @@ for (const file of files) {
     // THE PEER'S LUA ERRORS TOO. Only the browsers' consoles were scanned: a throwing
     // avatar.lua or actors.lua handler on the simulator -- the half of the game the client
     // cannot see -- left the suite green. Same rule as the client: reported, never silent.
-    const peerLuaErrs = [...new Set(peerBufs.flatMap((b) => b.join('').split(NL).filter((l) => /Lua error|lua]: .*error|stack traceback|\[mp\] onUpdate tick /i.test(l))))];
+    const peerLuaErrs = [...new Set(peerBufs.flatMap((b) => b.join('').split(NL).filter((l) => /Lua error|lua]: .*error|stack traceback|\[mp\] onUpdate tick |\[mp\] (onFrame step|handler|entry) \S+ failed: /i.test(l))))];
     if (peerLuaErrs.length) {
       console.error(`[harness] ${file}: ${peerLuaErrs.length} distinct LUA ERROR(s) on the SIM PEER during this scenario:`);
       for (const l of peerLuaErrs.slice(0, 5)) console.error('  ' + l.trim());

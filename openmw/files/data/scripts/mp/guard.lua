@@ -1,0 +1,102 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+--
+-- OT3-278: ONE WAY TO ISOLATE A STEP, A HANDLER OR A BATCH ENTRY (every context: global, player,
+-- local). The engine catches a throw from a handler and logs it, but the rest of that call is
+-- skipped: one stale object or one malformed wire entry aborted every later tick of the frame,
+-- every later entry of the batch, frame after frame. Each helper here runs its function in
+-- pcall (the sandbox has NO `debug` library: the message carries file:line, that is all there
+-- is) and logs a failure at most once per name per 5 s, in a form the harness counts as a Lua
+-- error (wasm-build/mp-harness.mjs luaErrors and the peer regex):
+--   [mp] onUpdate tick <name> failed: <msg>    (a tick step)
+--   [mp] handler <name> failed: <msg>          (an engine or event handler)
+--   [mp] entry <name> failed: <msg>            (one entry of a batch)
+-- Pure: no requires. require() caches per script instance, so each script has its own copy.
+local guard = {}
+
+local said = {}
+local RATE = 5
+
+function guard.log(kind, name, err)
+    local key = kind .. '\0' .. tostring(name)
+    local t = os.time()
+    if (said[key] or -1e9) + RATE <= t then
+        said[key] = t
+        print(string.format('[mp] %s %s failed: %s', kind, tostring(name), tostring(err)))
+    end
+end
+
+-- A tick step: fn(...) isolated. Returns true when it ran to the end.
+function guard.step(name, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then guard.log('onUpdate tick', name, err) end
+    return ok
+end
+
+-- One entry of a batch: fn(...) isolated, so the entries after it still apply. Returns ok, result.
+function guard.entry(name, fn, ...)
+    local ok, r = pcall(fn, ...)
+    if not ok then guard.log('entry', name, r); return false, nil end
+    return true, r
+end
+
+-- Marks the functions guard.handlers produced (weak keys), for the runner's count.
+local wrapped = setmetatable({}, { __mode = 'k' })
+function guard.isGuarded(fn) return wrapped[fn] == true end
+
+-- Wraps every function of a handler table in place. `opts.mpBody`: an MP_* event with no body is
+-- an empty one (data or {}). A failed handler returns nil: an event goes on to the next handler,
+-- as it would had this one not been registered.
+function guard.handlers(tbl, opts)
+    if type(tbl) ~= 'table' then return tbl end
+    local mpBody = opts and opts.mpBody
+    local names = {}
+    for name, fn in pairs(tbl) do
+        if type(fn) == 'function' and not wrapped[fn] then names[#names + 1] = name end
+    end
+    for _, name in ipairs(names) do
+        local fn = tbl[name]
+        local body = mpBody and type(name) == 'string' and name:sub(1, 3) == 'MP_'
+        local g = function(a, ...)
+            if body and a == nil then a = {} end
+            local ok, r = pcall(fn, a, ...)
+            if ok then return r end
+            guard.log('handler', name, r)
+            return nil
+        end
+        wrapped[g] = true
+        tbl[name] = g
+    end
+    return tbl
+end
+
+-- An entry script's returned table: its engine and event handlers, guarded once.
+function guard.script(s, opts)
+    if type(s) ~= 'table' then return s end
+    guard.handlers(s.engineHandlers, nil)
+    guard.handlers(s.eventHandlers, opts or { mpBody = true })
+    return s
+end
+
+-- A GameObject that is valid AND loaded enough to read through Object::ptr(): .recordId (or the
+-- field asked for) answers. A stored handle can be valid and still throw on every accessor once
+-- its cell unloaded, so isValid() alone is not the test. Never throws.
+function guard.live(obj, field)
+    if obj == nil then return false end
+    local ok, v = pcall(function()
+        if not obj:isValid() then return false end
+        local _ = obj[field or 'recordId']
+        return true
+    end)
+    return ok and v == true
+end
+
+-- string.format('%d', x) throws under Lua 5.4 (the browser) for a non-integer, an Inf or a NaN,
+-- and LuaJIT (the peer) prints a truncation: the same text on both, or '?'.
+function guard.int(x)
+    x = tonumber(x)
+    if not x or x ~= x or x == math.huge or x == -math.huge then return '?' end
+    return string.format('%.0f', x)
+end
+
+return guard

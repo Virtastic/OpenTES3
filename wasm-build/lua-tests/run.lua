@@ -9773,7 +9773,7 @@ do
     end
   end
   check('global.lua onUpdate runs every sub-tick through tickStep (xpcall + traceback, rate-limited log)',
-    g:find('local ok, err = xpcall(fn, tostring)', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
+    g:find('local tickStep = guard.step', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
   -- The engine sandbox exposes no `debug` library (components/lua/luastate.cpp safeFunctions):
   -- run 5 died on `debug.traceback` in every frame. No mp script may touch the global.
   do
@@ -10454,6 +10454,54 @@ do
   check('MP_SessionReset resets the gate', (pls:match('MP_SessionReset = function%(%).-\n        end,') or ''):find('restoregate.reset(core.getRealTime())', 1, true) ~= nil)
   package.loaded['openmw.debug'] = nil
   package.loaded['scripts.mp.restoregate'] = nil
+end
+
+-- ============================================================ OT3-278: isolation (guard.lua)
+-- One stale object or one malformed wire entry used to throw out of a tick or handler and take
+-- everything after it in the frame (or the batch) with it. These pin the isolation per finding.
+print('OT3-278 -- isolation: guard.lua and the findings it closes')
+local function captureLog(fn)
+  local logged, savedPrint = {}, _G.print
+  _G.print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end
+  local ok, err = pcall(fn)
+  _G.print = savedPrint
+  return logged, ok, err
+end
+local function saidLine(logged, needle)
+  for _, l in ipairs(logged) do if l:find(needle, 1, true) then return true end end
+  return false
+end
+do
+  package.loaded['scripts.mp.guard'] = nil
+  local guard = require('scripts.mp.guard')
+  local seen = {}
+  local t = guard.handlers({
+    MP_Bad = function(d) return d.x.y end,
+    MP_Good = function(d) seen[#seen + 1] = d; return 'r' end,
+    local1 = function() error('boom') end,
+  }, { mpBody = true })
+  local logged, ok = captureLog(function()
+    assert(t.MP_Bad({}) == nil); assert(t.MP_Good(nil) == 'r'); assert(t.local1() == nil); t.local1()
+  end)
+  check('guard.handlers: a throwing handler returns nil and logs "[mp] handler <name> failed" once per 5 s; MP_ gets {} for nil',
+    ok and saidLine(logged, '[mp] handler MP_Bad failed: ') and #logged == 2 and type(seen[1]) == 'table'
+      and guard.isGuarded(t.MP_Good), table.concat(logged, ' | '))
+  local after = false
+  logged, ok = captureLog(function()
+    guard.step('a.tick', function() error('x') end); after = true
+  end)
+  check('guard.step: a throwing step logs "[mp] onUpdate tick a.tick failed" and returns', ok and after
+    and saidLine(logged, '[mp] onUpdate tick a.tick failed: '))
+  check('guard.live: a stale object is not live, a live one is, nil is not',
+    not guard.live(sandbox.staleObject('0x1')) and guard.live({ isValid = function() return true end, recordId = 'r' })
+      and not guard.live(nil))
+  check('guard.int: integral text on both interpreters, ? for NaN/Inf/nil',
+    guard.int(3) == '3' and guard.int(3.0) == '3' and guard.int(0 / 0) == '?' and guard.int(math.huge) == '?' and guard.int(nil) == '?')
+  local h = io.open('./wasm-build/mp-harness.mjs'):read('*a')
+  check('mp-harness counts the guard lines as Lua errors (client and peer)',
+    h:find('(onUpdate tick|onFrame step|handler|entry) \\S+ failed: /.test(l)', 1, true) ~= nil
+      and h:find('\\[mp\\] (onFrame step|handler|entry) \\S+ failed: /i', 1, true) ~= nil)
+  package.loaded['scripts.mp.guard'] = nil
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))
