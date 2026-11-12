@@ -31,7 +31,13 @@ local quests = {}
 -- script runs. Nil-guarded: an engine baked before the binding runs everything, as before.
 -- OT3-282: the checked-in table (empty) is only the fallback; the server replaces it at join
 -- with the one built from the game data (MP_ScriptClasses below).
+-- OT3-285: worldScripts mirrors the table's world ids, so a client never reports one as its own.
+local worldScripts = {}
 local function applyScriptClasses(classes)
+    worldScripts = {}
+    for _, id in ipairs(type(classes.world) == 'table' and classes.world or {}) do
+        if type(id) == 'string' then worldScripts[string.lower(id)] = true end
+    end
     if mp.setScriptClasses then
         local ok, err = pcall(mp.setScriptClasses, classes)
         if not ok then print('[mp] setScriptClasses failed: ' .. tostring(err)) end
@@ -894,8 +900,14 @@ local function diffGlobalScripts()
         return
     end
     local now = {}
+    -- OT3-285: a client's StartScript of a world-class script still lists it as running here
+    -- (the engine adds it, then skips it), but it is the peer's: never put it on the character.
+    local client = not mp.isSystem()
     for _, id in ipairs(list) do
-        if type(id) == 'string' and scriptIsCampaign(id) then now[string.lower(id)] = true end
+        if type(id) == 'string' and scriptIsCampaign(id)
+            and not (client and worldScripts[string.lower(id)]) then
+            now[string.lower(id)] = true
+        end
     end
     local started, stopped = {}, {}
     for id in pairs(now) do

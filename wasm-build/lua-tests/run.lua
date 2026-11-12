@@ -1192,6 +1192,29 @@ env.mp.setScriptClasses = function() error('boom') end
 local okThrow = pcall(quests.handlers.MP_ScriptClasses, { world = { 'y' }, part = 1, parts = 1 })
 check('a failing engine binding is guarded, not raised', okThrow)
 
+-- ============================================================ quests.lua: world-class globals stay off the character (OT3-285)
+print('quests.lua -- a client never reports a world-class global script; the peer still does')
+for _, sys in ipairs({ false, true }) do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  env = stubs.install({ system = sys })
+  local runningNow = { 'Sleepers', 'DoorLockTimer' }
+  env.mp.runningGlobalScripts = function() return runningNow end
+  env.mp.setScriptClasses = function() end
+  quests = require('scripts.mp.quests')
+  quests.init({ playerFn = function() return nil end })
+  quests.handlers.MP_ScriptClasses({ world = { 'doorlocktimer' }, client = { 'sleepers' }, both = {}, part = 1, parts = 1 })
+  quests.tick(0)
+  local u = scriptUpdates(env.calls)
+  local got = {}
+  for _, id in ipairs(u[1] and u[1].started or {}) do got[id] = true end
+  if sys then
+    check('the peer reports a world-class script it runs', #u == 1 and got.doorlocktimer and got.sleepers)
+  else
+    check('a client reports its own scripts but not the world-class one', #u == 1 and got.sleepers and not got.doorlocktimer)
+  end
+end
+
 -- ============================================================ every mp script: declaration order
 -- A `handlers.X = function ... end` placed ABOVE `local handlers = {}` does not assign into that
 -- table. It indexes a GLOBAL called `handlers`, which is nil, and the whole module fails at LOAD

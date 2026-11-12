@@ -116,3 +116,49 @@ test('switch on but no table in the image: nothing is sent, the join is as befor
   assert.equal(a.inbox.events.filter((e) => e.name === 'ScriptClasses').length, 0);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ScriptClasses').length, 0);
 });
+
+// OT3-285: a client's StartScript of a world-class script still lists it as running there; the
+// character must not keep it, and a join must not start it on the client again.
+async function scriptsRoundTrip(t: { after(fn: () => unknown): void }, on: boolean): Promise<string[]> {
+  const server = await boot(t, on, phaseDir());
+  const a = await TestClient.connect(server.port);
+  await a.joinAsNew('Alice');
+  await a.waitEvent('JournalSync');
+  a.sendEvent('GlobalScriptsUpdate', { started: ['Sleepers', 'DoorLock'] });
+  a.sendEvent('GlobalScriptsUpdate', { started: ['doorlock', 'MoveMehra'] });
+  a.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
+  await a.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+  await server.flush();
+  a.close();
+  await a.closed;
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Alice');
+  const sync = (await again.waitEvent('GlobalScriptsSync')).value as { running: unknown };
+  return list(sync.running).sort();
+}
+
+test('a human\'s world-class global script is refused, so the next join does not restart it', async (t) => {
+  assert.deepEqual(await scriptsRoundTrip(t, true), ['movemehra', 'sleepers']);
+});
+
+test('no table shipped: a human\'s scripts are kept as today, world-class or not', async (t) => {
+  assert.deepEqual(await scriptsRoundTrip(t, false), ['doorlock', 'movemehra', 'sleepers']);
+});
+
+test('a character doc written before the table never sends its world-class ids; the peer still gets them', () => {
+  const sent: { to: string; name: string; body: { running: string[] } }[] = [];
+  const mk = (id: number, system: boolean) => ({ id, charId: `c${id}`, system, peer: { sendEvent: (name: string, body: never) => sent.push({ to: `c${id}`, name, body }) } }) as unknown as Player;
+  const human = mk(1, false), peer = mk(2, true);
+  const docs: Record<string, { scripts: string[] }> = { c1: { scripts: ['doorlock', 'sleepers'] } };
+  const q = new Quests({
+    scriptClasses: () => ({ world: ['doorlock'], client: ['sleepers'], both: [] }),
+    players: { getCached: (id: string) => docs[id] },
+    cells: { worldShared: () => ({ scripts: ['doorlock'] }) },
+    roster: { humansInWorld: () => [human] },
+  } as unknown as ConstructorParameters<typeof Quests>[0]);
+  q.sendScriptsSync(human);
+  q.sendScriptsSync(peer);
+  assert.deepEqual(sent.find((s) => s.to === 'c1')!.body.running, ['sleepers']);
+  assert.deepEqual([...sent.find((s) => s.to === 'c2')!.body.running].sort(), ['doorlock', 'sleepers']);
+});

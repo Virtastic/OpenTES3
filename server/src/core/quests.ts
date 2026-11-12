@@ -336,7 +336,29 @@ export class Quests {
       }
       return;
     }
+    // OT3-285: a world-class script is the peer's. A client's StartScript of one still lists it
+    // as running there (the engine adds it, then skips it), so it must not land on the character
+    // and be started on the client again at every join. Stopped ids still apply (that cleans up).
+    const world = this.worldScripts();
+    if (world.size > 0) {
+      const refused = started.filter((s) => world.has(s));
+      if (refused.length > 0) {
+        log('info', 'quest.world_scripts_refused', { from: player.name, scripts: refused.slice(0, 16) });
+        const keep = started.filter((s) => !world.has(s));
+        started.length = 0;
+        started.push(...keep);
+      }
+    }
     this.ctx.players.update(player.charId, (doc) => { doc.scripts = apply(doc.scripts); });
+  }
+
+  // OT3-285: the table's world ids (empty when no table is shipped). Rebuilt only when the table changes.
+  private worldScriptsOf?: { table: ScriptClassLists; set: Set<string> };
+  private worldScripts(): ReadonlySet<string> {
+    const table = this.ctx.scriptClasses?.();
+    if (!table) return new Set();
+    if (this.worldScriptsOf?.table !== table) this.worldScriptsOf = { table, set: new Set(table.world) };
+    return this.worldScriptsOf.set;
   }
 
   // OT3-282: WHERE EACH SCRIPT RUNS. Sent first at join to every engine, humans and peers alike
@@ -372,7 +394,9 @@ export class Quests {
       }
       running = [...set].slice(0, MAX_SCRIPTS);
     } else {
-      running = this.ctx.players.getCached(player.charId)?.scripts ?? [];
+      // OT3-285: never a world-class one (a doc written before the table may still hold some).
+      const world = this.worldScripts();
+      running = (this.ctx.players.getCached(player.charId)?.scripts ?? []).filter((s) => !world.has(s));
     }
     if (running.length === 0) return;
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running] });
