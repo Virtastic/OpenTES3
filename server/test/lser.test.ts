@@ -201,3 +201,13 @@ test('lToJs/jsToL: real userdata wrappers still pass through', () => {
   assert.equal(jsToL(vec as never), vec);
   assert.doesNotThrow(() => lserEncode(jsToL(vec as never)));
 });
+
+test('OT3-322 L7: an Object.prototype name as a table key is refused at decode', () => {
+  for (const k of ['__proto__', 'constructor', 'prototype']) {
+    const buf = lserEncode(new Map<LValue, LValue>([[k, 1]]) as LTable);
+    assert.throws(() => lserDecode(buf), (e: unknown) => e instanceof LserError && e.code === 'BAD_KEY', k);
+    const nested = lserEncode(new Map<LValue, LValue>([['a', new Map<LValue, LValue>([[k, 'x']])]]) as LTable);
+    assert.throws(() => lserDecode(nested), LserError, `nested ${k}`);
+  }
+  assert.deepEqual(lToJs(lserDecode(lserEncode(new Map<LValue, LValue>([['item', 'constructor']]) as LTable))), { item: 'constructor' }, 'as a VALUE it is fine');
+});

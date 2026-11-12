@@ -435,7 +435,7 @@ function parseNumberMap(body: LTable, player: Player, name: string): Record<stri
     return undefined;
   };
   if (body.size > MAX_STAT_ENTRIES) return refuse('too_many', body.size);
-  const out: Record<string, number> = {};
+  const out: Record<string, number> = Object.create(null); // OT3-322 (L7): client keys
   for (const [k, v] of body) {
     const n = finite(v);
     if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STAT_KEY || n === undefined) return refuse('shape', k, v);
@@ -449,7 +449,7 @@ function parseNumberMap(body: LTable, player: Player, name: string): Record<stri
     if (n > MAX_STAT_VALUE) return refuse('over_bound', k, v);
     out[k] = n;
   }
-  return out;
+  return { ...out };
 }
 
 // #369: a key may rise by at most `limit` per LEVEL_STEP_MS window, ACCUMULATED across

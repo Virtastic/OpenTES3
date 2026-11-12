@@ -352,3 +352,16 @@ test('wired: captured facts survive a relog', async (t) => {
   await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Avis' && p.cellKey === CELL), 'back');
   assert.deepEqual((await cellBody(c)).locks[PHASED], { lockLevel: 30 });
 });
+
+test('OT3-322 L7: an item named after an Object.prototype member is not a delta', () => {
+  const { cap, facts, ev } = rig();
+  cap.capture(ev('additem', { args: { item: 'gold_001', count: 5 } }));
+  for (const item of ['constructor', '__proto__', 'prototype', 'toString']) {
+    cap.capture(ev('additem', { args: { item, count: 3 } }));
+  }
+  const f = facts.get('A')?.[PHASED] as { items: Record<string, number> };
+  assert.equal(f.items.gold_001, 5);
+  assert.equal(Object.getPrototypeOf(f.items), Object.prototype, 'stored plain');
+  for (const v of Object.values(f.items)) assert.equal(typeof v, 'number');
+  assert.equal(Object.hasOwn(f.items, 'constructor'), false);
+});

@@ -32,6 +32,7 @@ const REFNUM_TYPENAME = 'o';
 
 export type LserErrorCode =
   | 'BAD_VERSION'
+  | 'BAD_KEY'
   | 'TRUNCATED'
   | 'TRAILING'
   | 'DEPTH'
@@ -263,6 +264,7 @@ function decodeUserdata(r: Reader, typeName: string, data: Buffer): LUserdata {
   throw new LserError('BAD_USERDATA', `unknown userdata type "${typeName}"`);
 }
 
+export const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 function decodeValue(r: Reader, depth: number): LValue {
   if (++r.nodes > LSER_MAX_NODES) throw new LserError('NODES', `more than ${LSER_MAX_NODES} nodes`);
   const tag = r.byte();
@@ -298,6 +300,10 @@ function decodeValue(r: Reader, depth: number): LValue {
       const table: LTable = new Map();
       while (r.peek() !== T_TABLE_END) {
         const key = decodeValue(r, depth + 1);
+        // OT3-322 (L7): handlers turn client tables into plain objects (lToJs, parseNumberMap,
+        // the phase facts); an Object.prototype name as a key reaches its prototype instead of a
+        // property. No game message uses these keys, so the frame is refused at the boundary.
+        if (typeof key === 'string' && PROTO_KEYS.has(key)) throw new LserError('BAD_KEY', `reserved table key "${key}"`);
         const value = decodeValue(r, depth + 1);
         table.set(key, value);
       }

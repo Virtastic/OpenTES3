@@ -51,6 +51,7 @@
 // the same fact twice: idempotent for every kind but invDelta, where a second report from a
 // DIFFERENT reporter of the same (item, count) within WINDOW_MS is ignored.
 import { log } from '../log';
+import { PROTO_KEYS } from '../proto/lser';
 import { metrics } from '../metrics';
 import { MAX_INV_DELTA_ITEMS, type CellFacts, type Fact } from './facts';
 
@@ -276,11 +277,14 @@ export class PhaseCapture {
         if (seen && seen.fromId !== ev.fromId && now - seen.at <= this.windowMs) { this.invSeen.delete(seenKey); return 'noop'; }
         this.invSeen.set(seenKey, { at: now, fromId: ev.fromId });
         if (cur && cur.t !== 'invDelta') return 'conflict';
-        const items = { ...(cur?.t === 'invDelta' ? cur.items : {}) };
-        if (!(item in items) && Object.keys(items).length >= MAX_INV_DELTA_ITEMS) return 'conflict';
-        const v = Math.max(-MAX_INV_COUNT, Math.min(MAX_INV_COUNT, (items[item] ?? 0) + signed));
+        // OT3-322 (L7): `item` is a client string ("constructor" read Object.prototype's): a
+        // null-prototype working copy and own-property tests only; the stored shape stays plain.
+        if (PROTO_KEYS.has(item)) return 'noop';
+        const items: Record<string, number> = Object.assign(Object.create(null), cur?.t === 'invDelta' ? cur.items : {});
+        if (!Object.hasOwn(items, item) && Object.keys(items).length >= MAX_INV_DELTA_ITEMS) return 'conflict';
+        const v = Math.max(-MAX_INV_COUNT, Math.min(MAX_INV_COUNT, (Object.hasOwn(items, item) ? items[item]! : 0) + signed));
         if (v === 0) delete items[item]; else items[item] = v;
-        return Object.keys(items).length ? { t: 'invDelta', items } : undefined;
+        return Object.keys(items).length ? { t: 'invDelta', items: { ...items } } : undefined;
       }
       default: return 'noop';
     }
