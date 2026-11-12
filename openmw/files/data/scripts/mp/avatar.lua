@@ -304,15 +304,21 @@ end
 -- items land a frame or more after the event.
 local pendingEquip = nil
 local equipRetryUntil = 0
--- THE QUIVER REFILLS ITSELF ON A PLAYER, NOT ON THIS BODY. The owner's copy only aims, so its
--- arrows never run down and the doc keeps granting the full count; this body spends its equipped
--- stack, the slot empties, and the reconciler's refill lands as a NEW stack nothing equips. The
--- engine re-equips ammo for the player character only, so an archer loosed one stack and then
--- dry-fired for good (s138: 41 releases, one arrow ever flew; probe: ammo=none at every press).
--- Thrown weapons are the same story in the right hand: the dart stack IS the weapon.
--- (OT3-278: weaponanimation.cpp releaseArrow is not MWMP-gated, so a real owner's engine does
--- spend its own copy and the record follows a diff later; a doc in between no longer re-grants
--- what this body loosed -- reconcile.spendableWant.)
+-- THE QUIVER REFILLS ITSELF ON A PLAYER, NOT ON THIS BODY. This body spends its equipped stack,
+-- the slot empties, and the engine re-equips ammo for the player character only, so an archer
+-- loosed one stack and then dry-fired for good (s138: 41 releases, one arrow ever flew; probe:
+-- ammo=none at every press). Thrown weapons are the same story in the right hand: the dart stack
+-- IS the weapon.
+-- WHO SPENDS WHAT (OT3-300, read from the code): BOTH bodies loose every shot and each removes
+-- its own arrow. The owner's engine plays its own draw/release (character.cpp "shoot release" ->
+-- weaponanimation.cpp releaseArrow, not MWMP-gated: inv.remove(ammo, 1)); its projectile is
+-- cosmetic -- a hit on a puppet is never forwarded (combat.lua) and a missed arrow it drops is
+-- deleted (objects.lua, peerRules + isAmmo). This body looses the REAL one. The record follows
+-- the owner's PlayerInventory diff, so after N shots the owner, the record and this body all
+-- hold N fewer; a doc built between this body's shot and that diff does not re-grant it
+-- (reconcile.spendableWant: rise only by what the doc gained), and when one body looses a shot
+-- the other did not, both settle on the lower count. (The old note here said the owner's arrows
+-- never ran down; that predates input authority and is not what the engine does.)
 local ammoCheckAt = 0
 local function rebindAmmo(now)
     if now < ammoCheckAt or next(ownerSlots) == nil then return end

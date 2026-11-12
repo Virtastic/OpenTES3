@@ -32,6 +32,31 @@ const SPOT = '-12500,-53100,512'; // inside -2,-7, where the peer names scrib / 
 const BOW = 'long bow', ARROW = 'iron arrow';
 
 const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
+// OT3-300: the owner's own count of a record (player.lua countof:), -1 when unreadable.
+const countOf = async (c, rec) => {
+  await c.eval("if (window.omw.state) window.omw.state.countOf = null; 'cleared';");
+  await c.cmd(`countof:${rec}`);
+  await c.waitFor(`String(window.omw.state.countOf||"").indexOf(${JSON.stringify(rec + '=')}) === 0`, 10_000, `the owner counted ${rec}`);
+  return Number(String(await c.eval('window.omw.state.countOf')).split('=').pop());
+};
+// The record's count of it (players.db; the sweep flushes it).
+const docCount = (ctx, rec) => {
+  try {
+    const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
+    const rows = db.prepare('SELECT doc FROM players').all();
+    db.close();
+    let n = -1;
+    for (const r of rows) { const d = JSON.parse(r.doc); for (const i of d.inventory || []) if (i.id === rec) n = Math.max(0, n) + (i.n || 0); }
+    return n;
+  } catch { return -1; }
+};
+// The avatar's pack count of it at each logged press ("[mp] avatar use press: ... ammo=<rec> x<k> of <total>").
+const peerPressCounts = (ctx, rec) => {
+  const NL = String.fromCharCode(10);
+  const lines = String(ctx.peerLogTail ? ctx.peerLogTail(400_000) : '').split(NL).filter((l) => /avatar use press:/.test(l));
+  const re = new RegExp(`ammo=(?:${rec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|none) x\\d+ of (\\d+)`);
+  return lines.map((l) => { const m = re.exec(l); return m ? Number(m[1]) : null; }).filter((n) => n !== null);
+};
 const probeOf = async (c, rec) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec];
 
 export default async function run(ctx) {
@@ -91,6 +116,8 @@ export default async function run(ctx) {
   await a.cmd(`equip:${ARROW}:18`);
   await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(ARROW)}) >= 0 && (window.omw.state.equippedIds||"").indexOf(${JSON.stringify(BOW)}) >= 0`, 15_000, 'bow and quiver both equipped');
   await a.cmd('setskill:marksman:100');
+  const arrows0 = await countOf(a, ARROW);
+  ctx.log(`the owner's quiver before the shoot: ${arrows0} x ${ARROW}`);
   await ctx.sleep(3_000); // equipment + skills diff out to the server and on to the avatar
   await a.cmd('stance:weapon');
   await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the bow is drawn');
@@ -156,6 +183,7 @@ export default async function run(ctx) {
   let shots = 0, died = (await a.eval(deadExpr)) === true;
   if (died) ctx.log(`the provoking arrow killed the ${victim}`);
   let skipped = 0;
+  let lastBefore = null;
   while (Date.now() < deadline && !died && shots < 40) {
     // The mark wanders. Aim at where it is NOW, and hold fire while it is out of a fair
     // shot's reach: a physical arrow into a walking scrib 1000 units off is a coin the
@@ -179,6 +207,7 @@ export default async function run(ctx) {
     // come back on the authoritative stream (s67's proof), or every later "miss" is really an
     // avatar that never raised the bow -- WATCHED WHILE HELD, as s67 does: the use bit is up only
     // during the draw, and a check after the release waited for a bit already gone (#172, 50 fps).
+    lastBefore = await countOf(a, ARROW); // the owner's count as this shot's press goes out
     const held = a.mouseHold(1500);
     if (shots === 0) {
       try {
@@ -221,5 +250,31 @@ export default async function run(ctx) {
   assert.ok(died, `the ${victim} never died after ${shots} shots: the avatar did not draw, did not release, missed every time, or its hits are not applied by the peer`);
   assert.equal(fwd, fwdBefore, `a real ranged hit went out under the OWNER's name (forwards ${fwdBefore} -> ${fwd}); the peer's avatar must be the one shooting`);
   await a.waitFor(deadExpr, STEP, "the creature is dead on the archer's screen");
-  ctx.log(`PASS: the peer's avatar drew, loosed and killed the ${victim} with ${shots} shot(s); the owner's copy only aimed`);
+  // OT3-300: ONE QUIVER, THREE COPIES, ONE COUNT. Both bodies loose every shot (the owner's
+  // engine removes its arrow in releaseArrow; the avatar removes its own), and the record
+  // follows the owner's inventory diff. After the shoot the owner's quiver must be down, the
+  // record must say the same, and the avatar's pack at the last press must match the owner's
+  // count as that press went out (both then held the same shots fired before it).
+  await ctx.sleep(3_000); // the owner's 2 s inventory diff
+  const arrowsEnd = await countOf(a, ARROW);
+  ctx.log(`the owner's quiver after ${shots} shot(s): ${arrows0} -> ${arrowsEnd}`);
+  assert.ok(arrowsEnd < arrows0 && arrowsEnd >= arrows0 - shots - 1,
+    `the owner's arrows did not run down with the shots (${arrows0} -> ${arrowsEnd} over ${shots} shot(s) and the provoking one)`);
+  {
+    let rec = docCount(ctx, ARROW);
+    const by = Date.now() + 40_000; // the sweep flush
+    while (rec !== arrowsEnd && Date.now() < by) { await ctx.sleep(2_000); rec = docCount(ctx, ARROW); }
+    ctx.log(`the record says ${rec} x ${ARROW}`);
+    assert.equal(rec, arrowsEnd, `the record (${rec}) does not match the owner's quiver (${arrowsEnd})`);
+  }
+  const presses = peerPressCounts(ctx, ARROW);
+  if (presses.length > 0 && lastBefore !== null) {
+    const peerLast = presses[presses.length - 1];
+    ctx.log(`the avatar's pack at its presses: ${presses.slice(-6).join(', ')}; the owner had ${lastBefore} at the last press`);
+    assert.ok(Math.abs(peerLast - lastBefore) <= 1,
+      `the avatar's pack (${peerLast}) and the owner's quiver (${lastBefore}) disagree at the last press: one body spends arrows the other does not`);
+  } else {
+    ctx.log(`no peer press lines to compare (peerLogTail ${ctx.peerLogTail ? 'present' : 'absent'}, ${presses.length} line(s))`);
+  }
+  ctx.log(`PASS: the peer's avatar drew, loosed and killed the ${victim} with ${shots} shot(s); its hits were the peer's, and the owner, the record and the avatar agree on the quiver`);
 }

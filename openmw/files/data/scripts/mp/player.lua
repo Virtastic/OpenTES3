@@ -1221,6 +1221,13 @@ local function dispatch(cmd)
             table.sort(ids)
             mp.set('actives', table.concat(ids, ','))
         end
+        -- countof:<record>: how many of it this body carries (OT3-300: s138 compares the owner's
+        -- quiver with the avatar's and the record's after N shots).
+        local countRec = cmd:match('^countof:(.+)$')
+        if countRec then
+            local ok, n = pcall(function() return types.Actor.inventory(self):countOf(countRec) end)
+            mp.set('countOf', countRec .. '=' .. tostring(ok and n or -1))
+        end
         if cmd == 'selected' then
             local ok, v = pcall(function()
                 local ei = types.Actor.getSelectedEnchantedItem(self)
