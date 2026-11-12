@@ -1712,19 +1712,34 @@ local script = {
             -- OT3-159: no chat key here. T is Rest/Wait (A_Rest) and must reach the game; the
             -- page opens chat on Enter itself, before the engine sees the key.
         end,
-        onFrame = function(dt) -- runs while paused too — the harness must not stall in menus
-            if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
-            simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
-            simFrameDt = dt or 0
-            pollCommands()
-            faceTick()
-            walkTick()
-            testEquipTick()
-            barterMirrorTick()
-            touchTick() -- OT3-296: after the commands, before the input is sent
-            movementTick()
-            downedTick() -- OT3-294
-        end,
+        -- OT3-278: each step runs isolated (as global.lua's tickStep): one that throws every
+        -- frame must not take movementTick -- cell changes, poses, input -- down with it. A
+        -- failure is logged per step at most once per 5 s. (An IIFE: no new top-level local.)
+        onFrame = (function()
+            local said = {}
+            local function step(name, fn)
+                local ok, err = pcall(fn)
+                if ok then return end
+                local t = core.getRealTime()
+                if (said[name] or -1e9) + 5 <= t then
+                    said[name] = t
+                    print(string.format('[mp] onFrame step %s failed: %s', name, tostring(err)))
+                end
+            end
+            return function(dt) -- runs while paused too — the harness must not stall in menus
+                if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
+                simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
+                simFrameDt = dt or 0
+                step('pollCommands', pollCommands)
+                step('faceTick', faceTick)
+                step('walkTick', walkTick)
+                step('testEquipTick', testEquipTick)
+                step('barterMirrorTick', barterMirrorTick)
+                step('touchTick', touchTick) -- OT3-296: after the commands, before the input is sent
+                step('movementTick', movementTick)
+                step('downedTick', downedTick) -- OT3-294
+            end
+        end)(),
     },
     eventHandlers = {
         -- OT3-294: DOWNED IS NOT DEAD. The engine holds a downed body dead, and when its death

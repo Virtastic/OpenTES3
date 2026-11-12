@@ -3962,7 +3962,7 @@ do
     package.loaded[name] = permissive({})
   end
   for _, sub in ipairs({ 'Actor', 'NPC', 'Item', 'Player' }) do permissive(env.types[sub]) end
-  local okLoad, script = pcall(function() return assert(loadfile('./openmw/files/data/scripts/mp/player.lua'))() end)
+  local okLoad, script = pcall(function() return dofile('./openmw/files/data/scripts/mp/player.lua') end) -- sandboxed
   check('player.lua loads whole under the stubs', okLoad and type(script) == 'table' and type(script.eventHandlers) == 'table', tostring(script))
   if okLoad and type(script) == 'table' and type(script.eventHandlers) == 'table' then
     pcall(script.engineHandlers.onInit)
@@ -3977,6 +3977,18 @@ do
     end
     check(string.format('every MP_ handler in player.lua survives an empty and a nil body (%d handlers)', #names),
       #failures == 0 and #names >= 10, #failures .. ' threw:\n        ' .. table.concat(failures, '\n        '))
+    -- OT3-278: a step of onFrame that throws is logged and the frame goes on (movementTick).
+    local mpm = package.loaded['openmw.mp']
+    local savedPoll, savedPrint = rawget(mpm, 'pollCommands'), _G.print
+    mpm.pollCommands = function() error('boom in pollCommands') end
+    local logged = {}
+    _G.print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end
+    local okF, errF = pcall(script.engineHandlers.onFrame, 0.016)
+    _G.print = savedPrint; mpm.pollCommands = savedPoll
+    local saidIt = false
+    for _, l in ipairs(logged) do if l:find('onFrame step pollCommands failed', 1, true) then saidIt = true end end
+    check('player.lua onFrame isolates each step: a throwing pollCommands is logged, the frame does not abort',
+      okF and saidIt, tostring(errF))
   end
 end
 
@@ -9159,7 +9171,7 @@ do
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua: touch is a page command', pl:find('touch = true }', 1, true) ~= nil)
   check('player.lua: touch:<arg> goes to touch.lua', pl:find("cmd:match('^touch:(.*)$')", 1, true) ~= nil)
-  local iT, iM = pl:find('touchTick() -- OT3-296', 1, true), pl:find('            movementTick()', 1, true)
+  local iT, iM = pl:find("step('touchTick', touchTick) -- OT3-296", 1, true), pl:find("step('movementTick', movementTick)", 1, true)
   check('player.lua: the touch tick runs before movementTick sends the input', iT and iM and iT < iM)
   check('player.lua: no touch while downed or in a menu', pl:find('and not downedState.isDowned()', 1, true) ~= nil and pl:find('mode == nil and not core.isWorldPaused()', 1, true) ~= nil)
 end
