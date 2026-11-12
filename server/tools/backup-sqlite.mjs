@@ -15,7 +15,7 @@
 // `{}` in --ship is replaced by the archive path. Exit nonzero = no good backup this hour.
 
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync } from 'node:fs';
+import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync, chmodSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 
@@ -41,6 +41,11 @@ function walk(dir) {
   return found;
 }
 
+// OT3-322: the backup holds accounts (TOTP secrets) and config.toml (the gateway token): owner-only.
+process.umask(0o077);
+mkdirSync(out, { recursive: true, mode: 0o700 });
+chmodSync(out, 0o700);
+
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const stage = join(out, `snap-${stamp}`);
 const archive = join(out, `sqlite-${stamp}.tar.gz`);
@@ -65,6 +70,7 @@ try {
   }
   // Relative paths: GNU tar reads "C:..." as a remote host.
   execFileSync('tar', ['czf', basename(archive), '-C', basename(stage), '.'], { cwd: out });
+  chmodSync(archive, 0o600);
   if (ship) execSync(ship.replaceAll('{}', JSON.stringify(archive)), { stdio: 'inherit' });
   writeFileSync(join(data, 'backup-status.json'), JSON.stringify({ at: new Date().toISOString(), archive, dbs: dbs.length, shipped: !!ship }) + '\n');
   console.log(`backup ok: ${dbs.length} dbs -> ${archive} (${statSync(archive).size} bytes)${ship ? ', shipped' : ''}`);

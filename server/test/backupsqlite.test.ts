@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -32,6 +32,9 @@ test('a live WAL social.sqlite is backed up as a consistent image, without its -
     const x = join(base, 'x');
     mkdirSync(x);
     const archive = readdirSync(out).find((f) => f.endsWith('.tar.gz'))!;
+    // OT3-322: accounts and the gateway token are in there: owner-only.
+    assert.equal(statSync(out).mode & 0o777, 0o700, 'backup dir is 700');
+    assert.equal(statSync(join(out, archive)).mode & 0o777, 0o600, 'archive is 600');
     assert.equal(spawnSync('tar', ['xzf', join(out, archive), '-C', x]).status, 0);
     assert.deepEqual(readdirSync(x).sort(), ['players.db', 'social.sqlite'], 'no -wal/-shm in the archive');
     for (const f of ['social.sqlite', 'players.db']) {

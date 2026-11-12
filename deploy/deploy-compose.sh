@@ -16,7 +16,10 @@
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
 #   DATA_DIR    remote host path mounted at /data in the peer container (default $PEER_DIR/data)
-#   BACKUP_DIR  remote directory for the pre-deploy backups (default $PEER_DIR/backups)
+#   BACKUP_DIR  remote directory for the pre-deploy backups (default $PEER_DIR/backups).
+#               PRIVATE: it holds players.db (accounts, TOTP secrets) and config.toml (the gateway
+#               server token), so every backup step runs under umask 077 and the directory is
+#               mode 700. Backups are never pruned by this script; delete old ones by hand.
 #   GATE_URL    public base URL the gates run against (https://<PUBLIC_HOST>)
 #   PUBLIC_HOST / APEX_HOST  for ci/jenkins/host-gate.sh (APEX_HOST optional)
 #
@@ -110,15 +113,18 @@ say "3/7 back up $DATA_DIR on $HOST (cold: the server is stopped)"
 if [ "$HAVE_PREV" = 1 ]; then
   # The previous peer image ships tools/backup-sqlite.mjs (WORKDIR /app); --volumes-from gives
   # it the stopped container's /data. Every .db must pass integrity_check or it exits non-zero.
-  if ! remote "mkdir -p '$BACKUP_DIR' && docker run --rm --volumes-from $PEER_CID -v '$BACKUP_DIR':/backups --entrypoint node $PEER_PREV tools/backup-sqlite.mjs --data /data --out /backups/sqlite-$STAMP --keep 1000"; then
+  if ! remote "umask 077 && mkdir -p -m 700 '$BACKUP_DIR' && chmod 700 '$BACKUP_DIR' && docker run --rm --volumes-from $PEER_CID -v '$BACKUP_DIR':/backups --entrypoint node $PEER_PREV tools/backup-sqlite.mjs --data /data --out /backups/sqlite-$STAMP --keep 1000 && chmod -R go-rwx '$BACKUP_DIR/sqlite-$STAMP'"; then
     echo "FAILED: the SQLite backup failed; refusing to deploy" >&2; restart_old; exit 1
   fi
 fi
 # A plain tarball of the whole data dir too (excluding the retail data and older backups).
-if ! remote "test -d '$DATA_DIR' && tar -C '$DATA_DIR' --exclude=./gamedata --exclude=./backups -czf '$BACKUP_DIR/data-$STAMP.tar.gz' . && test -s '$BACKUP_DIR/data-$STAMP.tar.gz'"; then
+if ! remote "umask 077 && mkdir -p -m 700 '$BACKUP_DIR' && chmod 700 '$BACKUP_DIR' && test -d '$DATA_DIR' && tar -C '$DATA_DIR' --exclude=./gamedata --exclude=./backups -czf '$BACKUP_DIR/data-$STAMP.tar.gz' . && test -s '$BACKUP_DIR/data-$STAMP.tar.gz' && chmod 600 '$BACKUP_DIR/data-$STAMP.tar.gz'"; then
   echo "FAILED: the data tarball failed; refusing to deploy" >&2; restart_old; exit 1
 fi
-echo "    backup: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
+echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
+echo "    PRIVATE (dir 700, files owner-only): accounts, TOTP secrets, the gateway token. Copy off-box"
+echo "    over an encrypted channel only. Retention: nothing is deleted automatically; prune old"
+echo "    $BACKUP_DIR/*-<stamp> by hand once a newer deploy has proven healthy."
 
 # ---------------------------------------------------------------- 4. ship
 say "4/7 ship $ENGINE_TAG and $PEER_TAG"
