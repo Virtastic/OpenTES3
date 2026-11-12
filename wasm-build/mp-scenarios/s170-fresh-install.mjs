@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { adminApi } from './_gateway.mjs';
 import { drown } from './_death.mjs';
 import { focus } from './_realfight.mjs';
+import { avatarRules } from './_probe.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GW_PORT = 18700; // below the 18860..19150 band the other gateway scenarios use
@@ -117,8 +118,7 @@ async function hopTo(ctx, c, x, y, z) {
     if (cellOf(at.x, at.y) !== cellOf(x, y)) {
       ctx.log(`  ${c.name} hop ${leg + 1}: into cell ${cellOf(x, y)} from ${cellOf(at.x, at.y)}, one snap (${Math.round(d)} u)`);
       await c.cmd(`snapto:${Math.round(x)},${Math.round(y)},${Math.round(z)}`);
-      await c.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-      await c.waitFor(`(function(){ var p = JSON.parse(window.omw.state.pose||"null"); var d = window.omw.state.selfDivergence; return !!p && Math.hypot(p.x - (${Math.round(x)}), p.y - (${Math.round(y)})) < 200 && typeof d === "string" && Number(d) < 100; })()`, 60_000, `${c.name} hop ${leg + 1}: the avatar came along (cell change)`);
+      await avatarRules(ctx, c, 60_000, `${c.name} hop ${leg + 1}: the avatar came along (cell change)`, { at: { x, y, r: 200 }, divergence: 100 });
       continue;
     }
     if (Math.hypot(dx, dy) < 40) return; // HORIZONTAL: the snap lands on the ground (482), whose z is not the interpolated target's, and a 3D 43 never got under 40 (fresh58: six overshoots at the same spot). 40, not 100: the fight wants <= 90 from the mark and hops aim 60 beside it, so 100 left a dead zone where nothing moved (fresh39: one swing, five idle minutes)
@@ -134,8 +134,7 @@ async function hopTo(ctx, c, x, y, z) {
       const bx = Math.round(x + (dx / h) * 300), by = Math.round(y + (dy / h) * 300);
       ctx.log(`  ${c.name} hop ${leg + 1}: only ${Math.round(d)} u to go, overshooting 300 past it first`);
       await c.cmd(`snapto:${bx},${by},${Math.round(z)}`);
-      await c.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-      await c.waitFor(`(function(){ var p = JSON.parse(window.omw.state.pose||"null"); var d = window.omw.state.selfDivergence; return !!p && Math.hypot(p.x - (${bx}), p.y - (${by})) < 120 && typeof d === "string" && Number(d) < 100; })()`, 30_000, `${c.name} hop ${leg + 1}: the avatar came along (overshoot)`);
+      await avatarRules(ctx, c, 30_000, `${c.name} hop ${leg + 1}: the avatar came along (overshoot)`, { at: { x: bx, y: by, r: 120 }, divergence: 100, settleMs: 3_000 });
       continue;
     }
     // 400 a leg (not 900: the server measures from ITS last pose for us, which can lag a walk by 100+ u; fresh8: 900 + 123 read as 1071), but the LAST leg goes all the way: a 300 step back left ~450, a 400 leg landed 50 short, and that stepped back again (fresh47: eleven legs, never arrived).
@@ -146,8 +145,7 @@ async function hopTo(ctx, c, x, y, z) {
     // Landed means the AVATAR came along, not the local body: the client teleports itself
     // whatever the server says, so a refused leg reads as landed on the local pose and the
     // next leg compounds from a spot the server never accepted (fresh9: 1115 u refused).
-    await c.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-    await c.waitFor(`(function(){ var p = JSON.parse(window.omw.state.pose||"null"); var d = window.omw.state.selfDivergence; return !!p && Math.hypot(p.x - (${tx}), p.y - (${ty})) < 120 && typeof d === "string" && Number(d) < 100; })()`, 30_000, `${c.name} hop ${leg + 1}: the avatar came along`);
+    await avatarRules(ctx, c, 30_000, `${c.name} hop ${leg + 1}: the avatar came along`, { at: { x: tx, y: ty, r: 120 }, divergence: 100, settleMs: 3_000 });
   }
 }
 const probeOf = async (c, rec) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec];
@@ -550,8 +548,7 @@ export default async function run(ctx) {
   // A standing mark, so the legal hop approach (an announced jump; the avatar follows in ~10 s)
   // is the reliable one; walking loses at this frame rate (fresh36: zero swings in five minutes).
   await hopTo(ctx, host, p0.x + 60, p0.y, p0.z + 8);
-  await host.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-  await host.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', 60_000, 'the avatar rules our pose beside the mark');
+  await avatarRules(ctx, host, 60_000, 'the avatar rules our pose beside the mark'); // _probe.mjs: WoW model aware
   // The sting (a relay hit, refused by a production-shaped server: combat_hit_refused) is the
   // only hit this client ever forwards; it goes out when the engine reaches it, which can be
   // after a page-side clear of the mirror (fresh62). Count forwards instead, like s164.
@@ -723,8 +720,15 @@ export default async function run(ctx) {
   // The friend has just rebooted: its first minute is cell streaming in frames that run for
   // tens of seconds, and a chat line broadcast into that reads late (fresh53: told nothing in
   // 30 s while its console showed the cells still loading). Let its frames flow first.
-  await guest.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-  await guest.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 100', 120_000, "the friend's frames flow again after the F5");
+  // Under the WoW model selfDivergence is never written (avatarRules, _probe.mjs); a re-written
+  // pose mirror (player.lua, every POSE_MIRROR_INTERVAL) is the friend's frames flowing.
+  if (String(await guest.eval("String(window.omw.state.clientAuthority||'')")) === 'true') {
+    await guest.eval("if (window.omw.state) window.omw.state.pose = null; 'cleared';");
+    await guest.waitFor('typeof window.omw.state.pose === "string"', 120_000, "the friend's frames flow again after the F5");
+  } else {
+    await guest.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
+    await guest.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 100', 120_000, "the friend's frames flow again after the F5");
+  }
   const dropped = Date.now();
   await host.cmd('netdrop');
   // Back inside the grace, by whichever road: the in-place redial on the parked resume token

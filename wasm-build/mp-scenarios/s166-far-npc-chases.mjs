@@ -11,7 +11,7 @@
 // here) and retreats 450 units; the creature must
 // close to melee reach within 15 s.
 import assert from 'node:assert/strict';
-import { pickUntil } from './_probe.mjs';
+import { pickUntil, avatarRules } from './_probe.mjs';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 
 export const managedPeer = true;
@@ -69,8 +69,7 @@ export default async function run(ctx) {
   // chase is what this scenario is about; the cast path is s59's and s166 need not re-prove it.
   p0 = await probeOf(b, victim);
   await b.cmd(`snapto:${Math.round(p0.x + 60)},${Math.round(p0.y)},${Math.round(p0.z + 8)}`);
-  await b.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-  await b.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', 60_000, 'the avatar rules our pose beside the mark');
+  await avatarRules(ctx, b, 60_000, 'the avatar rules our pose beside the mark'); // _probe.mjs: WoW model aware
   // Provoked FOR REAL and weakly (longblade 40): hurt, not killed, so it has a reason to chase.
   hurt = false;
   await focus(b); await armMelee(b, undefined, 40);

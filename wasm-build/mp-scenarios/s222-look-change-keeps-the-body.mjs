@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { avatarRules } from './_probe.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -129,7 +130,6 @@ export default async function run(ctx) {
     const off = Math.hypot(Number(pm[1]) - (pose0.x ?? 0), Number(pm[2]) - (pose0.y ?? 0));
     assert.ok(off < 150, `the new body was spawned ${off.toFixed(0)} u from where we stood`);
   }
-  await a.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
-  await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', STEP, 'the rebuilt avatar rules our pose again');
+  await avatarRules(ctx, a, STEP, 'the rebuilt avatar rules our pose again'); // _probe.mjs: WoW model aware
   ctx.log(`PASS: a look change rebuilt the avatar with the wound (${wounded.c}), Damage Strength ${DMG}, ${nAfter} x ${ITEM} and its place intact`);
 }
