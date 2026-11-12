@@ -812,6 +812,7 @@ namespace MWMP
         {
             ESM::RefNum mRef;
             std::chrono::steady_clock::time_point mAt;
+            unsigned mTraced = 0; // s214 diagnostics: which trace points already logged (onDeathTraceOnce)
         };
         constexpr std::size_t sMaxDeathGrants = 256;
         constexpr int sDeathGrantTtlSeconds = 60;
