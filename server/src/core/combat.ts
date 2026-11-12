@@ -19,6 +19,7 @@ import { TokenBucket } from '../net/ratelimit';
 import { metrics } from '../metrics';
 import { VARIANT_FIELD } from '../phase/variants';
 import { log } from '../log';
+import { castCheck } from './castcheck';
 
 const MAX_CELL_KEY = 128;
 const MAX_EFFECTS = 64;
@@ -588,6 +589,7 @@ export class Combat {
         for (const [id, at] of player.casts) if (now - at > CAST_WINDOW_MS) player.casts.delete(id);
       }
       player.casts.set(spellId.toLowerCase(), now);
+      if (kind === 'spell') castCheck.noteCast(player, spellId, now); // observe only
     }
     this.relayCosmetic(player, 'CombatCast', body);
   }

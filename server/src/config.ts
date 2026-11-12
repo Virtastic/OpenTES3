@@ -348,6 +348,9 @@ export interface Config {
     // no dialogue or journal write in the last 20 s) is counted, logged and stored, but never shown
     // as a title; enforce = refused (a multi-step rise is clamped to one step).
     factionCheck: 'observe' | 'enforce';
+    // core/castcheck.ts: observe = count/log casts with no magicka spent and implausible cast
+    // rates (never refuses); off = do nothing.
+    castCheck: 'observe' | 'off';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -929,6 +932,7 @@ function validate(t: Tree): Config {
       itemSourceCheck: optEnum(t, 'limits', 'itemSourceCheck', ['observe', 'off'] as const, 'observe'),
       cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
       factionCheck: optEnum(t, 'limits', 'factionCheck', ['observe', 'enforce'] as const, 'observe'),
+      castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

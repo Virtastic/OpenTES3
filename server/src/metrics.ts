@@ -408,6 +408,9 @@ export const metrics = {
     new Counter('omwmp_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
   // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander
   // (core/killeffects.ts; kind: journal | global | faction | topic | item (OT3-319), mode: observe | enforce).
+  // Combat fix: casting plausibility, observe only (core/castcheck.ts; kind: paid | unpaid | rate).
+  castCheck: reg(
+    new Counter('omwmp_cast_check_total', 'Declared spell casts judged against magicka spent and cast rate (observe only).', ['kind'])),
   killEffectBystander: reg(
     new Counter('omwmp_kill_effect_bystander_total', 'Kill-reached quest effects reported by a client that neither made nor shares the kill.', ['kind', 'mode'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete

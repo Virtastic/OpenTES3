@@ -48,6 +48,7 @@ import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
 import { itemSources } from './core/itemsource';
 import { cureCheck, customEffects } from './core/curecheck';
+import { castCheck } from './core/castcheck';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { AdminAudit, LoginLog } from './core/admin-audit';
@@ -867,6 +868,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }
   const cureTick = setInterval(() => cureCheck.sweep(), 500);
   (cureTick as { unref?: () => void }).unref?.();
+  castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
+  castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   const stateCtx: StateCtx = {
@@ -2539,7 +2542,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once

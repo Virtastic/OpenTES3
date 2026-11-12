@@ -17,6 +17,7 @@ import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources } from './itemsource';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
+import { castCheck } from './castcheck';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -349,6 +350,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         const now = Date.now();
         const pressed = [...(player.casts ?? [])].filter(([, at]) => now - at <= CAST_EFFECT_MS).map(([id]) => id);
         cureCheck.noteCause(player, 'cast', cureCheck.effectsOf ? cureCheck.effectsOfIds(pressed) : undefined);
+        castCheck.noteSpend(player);
       }
       const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;

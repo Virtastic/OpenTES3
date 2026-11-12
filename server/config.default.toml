@@ -395,6 +395,12 @@ cureCheck = "observe"
 # "enforce" = refused (a multi-step rise is clamped to one step). A demotion or an expulsion
 # is always accepted.
 factionCheck = "observe"
+# Casting is the client's word (cast chance and cost are rolled on the caster's engine). OBSERVE
+# ONLY: a CombatCast of a spell (not a power) with no magicka spent within 3 s, and more than 15
+# casts in 10 s, are counted on omwmp_cast_check_total{kind} and logged (combat.cast_implausible,
+# once per player per 10 s). Pressing cast with too little magicka also counts as unpaid, so
+# nothing is refused. "off" = no tracking.
+castCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10
