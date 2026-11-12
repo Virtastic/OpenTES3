@@ -1476,6 +1476,48 @@ window.omw = (function(){
    // --- Pointer-lock helper: cursor warping is impossible in browsers — pointer lock is the
    // only correct relative-mouse model. If the engine wants relative mode but the lock was
    // refused (request arrived before a user gesture), re-request it on the next click.
+   // OT3-159 ESC. The browser owns the first Esc while the mouse is captured: it releases the
+   // pointer lock and the game never sees the key (no browser lets a page veto that), so a
+   // player pressed Esc for the menu, got a free cursor, and pressed again. The page does NOT
+   // fake an Esc into the engine on unlock: the engine's own windows (inventory, dialogue)
+   // release the lock too, and an injected Esc would close the window just opened. Instead an
+   // unexpected unlock in the world says what happened and what each key does; the next Esc
+   // reaches the engine unchanged (no page handler takes Esc unless a page overlay is open)
+   // and opens the menu. In fullscreen on Chromium the Keyboard Lock API lets the FIRST Esc
+   // reach the game (the browser then wants Esc held to leave fullscreen); elsewhere a no-op.
+   /*LOCKHINT*/
+   function omwLockHint(s){
+     return !!(s.everLocked && !s.locked && !s.uiHold && s.focused && !s.fatal && s.uiMode === 'none');
+   }
+   /*END LOCKHINT*/
+   (function(){
+     var hint = document.createElement('div'), everLocked = false;
+     hint.id = 'omw-lock-hint'; hint.setAttribute('role', 'status'); hint.setAttribute('aria-live', 'polite');
+     hint.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:44;box-sizing:border-box;'
+       + 'max-width:calc(100vw - 32px);padding:8px 14px;border:1px solid #8a6838;border-radius:6px;'
+       + 'background:rgba(14,11,8,.88);color:#f4ecd9;font:600 13px/1.4 system-ui,sans-serif;text-align:center;'
+       + 'pointer-events:none;display:none';
+     hint.textContent = 'Mouse released. Click the game to continue, or press Esc for the menu.';
+     document.body.appendChild(hint);
+     function tick(){
+       if (document.pointerLockElement === canvas) everLocked = true;
+       var st = (window.omw && window.omw.state) || {};
+       var on = omwLockHint({ everLocked: everLocked, locked: !!document.pointerLockElement,
+         uiHold: !!window.__omwUiHold, focused: document.hasFocus(), uiMode: String(st.uiMode || ''),
+         fatal: !!(document.getElementById('omw-fatal') || document.getElementById('mp-error-modal')) });
+       if ((hint.style.display !== 'none') !== on) hint.style.display = on ? '' : 'none';
+     }
+     document.addEventListener('pointerlockchange', function(){ setTimeout(tick, 400); });
+     setInterval(tick, 500);
+     document.addEventListener('fullscreenchange', function(){
+       try {
+         var kb = navigator.keyboard;
+         if (!kb || typeof kb.lock !== 'function') return;
+         if (document.fullscreenElement) { var p = kb.lock(['Escape']); if (p && p.catch) p.catch(function(){}); }
+         else kb.unlock();
+       } catch (e) {}
+     });
+   })();
    canvas.addEventListener('pointerdown', function(){
      try {
        // __omwUiHold: an HTML overlay (chat/social) owns the mouse — never re-grab the lock

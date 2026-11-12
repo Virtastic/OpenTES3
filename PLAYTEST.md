@@ -13,8 +13,10 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
   later) or **Firefox** (134 or later). Safari, iPhone, iPad and Android phones/tablets cannot play:
   there are no touch controls, and the page tells you so. 8 GB of memory or more is best; a machine
   without a working graphics card (software rendering) will be too slow.
-- **Mouse:** click the game to capture the mouse. **Esc** lets it go (the browser shows a notice).
-  If the camera stops turning or the cursor is stuck outside, click inside the game once more. Do
+- **Mouse:** click the game to capture the mouse. The first **Esc** only lets the mouse go (the
+  browser keeps that key; the page then says "Mouse released"); press **Esc** again for the game
+  menu, or click the game to carry on. If the camera stops turning or the cursor is stuck
+  outside, click inside the game once more. Do
   not press F5 or Ctrl+R (blocked on purpose; use the in-game menu to leave).
 - **Chat:** **Enter** opens it, Enter sends, **Tab** switches channel, Esc closes it. **T** is
   Rest/Wait, as in Morrowind (it no longer opens chat). **O** opens the Social window (players,
