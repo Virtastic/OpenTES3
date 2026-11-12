@@ -7,10 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
-import { CLIENT_IP_HEADER } from '../src/net/http';
+import { CLIENT_IP_HEADER, clientIpStamp } from '../src/net/http';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PASS = 'peer-secret-1';
+// OT3-322 (L1): only a WORLD process honours the gateway's stamp; this suite models one.
+clientIpStamp.honour = true;
 const PUBLIC = { [CLIENT_IP_HEADER]: '203.0.113.5' };
 
 async function boot(t: { after(fn: () => unknown): void }, allowHarnessAuth = false) {
