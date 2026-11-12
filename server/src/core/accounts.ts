@@ -630,6 +630,15 @@ export class AccountStore {
     }) ?? `No character "${charId}" on any account.`;
   }
 
+  /** OT3-277: the account key that owns a character and the character's name, or undefined. */
+  characterOwner(charId: string): { key: string; name?: string } | undefined {
+    const row = this.db.prepare(
+      `SELECT accounts.key AS key, json_extract(c.value, '$.name') AS name FROM accounts, json_each(accounts.doc, '$.characters') c
+        WHERE json_extract(c.value, '$.id') = ? LIMIT 1`,
+    ).get(charId) as { key: string; name: string | null } | undefined;
+    return row ? { key: row.key, ...(row.name ? { name: row.name } : {}) } : undefined;
+  }
+
   touchCharacter(account: Account, charId: string): void {
     this.mutate(account, (doc) => {
       const char = doc.characters?.find((c) => c.id === charId);

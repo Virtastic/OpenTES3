@@ -21,6 +21,8 @@
 //   GET  /admin/api/reports            [moderator] (unchanged shape)
 //   POST /admin/api/action             [moderator] (unchanged shape)
 //   POST /admin/api/command            [moderator] the full ADMIN_COMMANDS console
+//   GET  /admin/api/facts?who=         [moderator] one character's world facts (OT3-277)
+//   POST /admin/api/facts              [moderator] clear facts: runs /facts through the command gate
 //   GET  /admin/api/settings           [viewer]    every section, values + help
 //   PUT  /admin/api/settings/:section  [owner]
 //   GET  /admin/api/mods               [viewer]
@@ -136,6 +138,11 @@ export interface AdminDeps {
   // --- new capability, supplied by server.ts so this module stays free of game types ---
   /** Run one ADMIN_COMMANDS entry as `actor`. Returns the same text the chat path returns. */
   runCommand(actor: { accountKey: string; name: string; rank: number }, line: string):
+    Promise<{ ok: boolean; message: string }>;
+  /** OT3-277: a character's world facts (the World facts panel). An `error` field = not found / off. */
+  factsList?(who: string): Promise<unknown>;
+  /** OT3-277: one /facts command with its args kept whole (cell keys contain spaces). */
+  factsAction?(actor: { accountKey: string; name: string; rank: number }, args: string[]):
     Promise<{ ok: boolean; message: string }>;
   /** Which commands exist, and what each needs, drives the console UI. */
   commandCatalog(): { name: string; usage: string; help: string; minRank: number; inGameOnly?: boolean }[];
@@ -662,6 +669,37 @@ export function adminRoutes(deps: AdminDeps) {
         { accountKey: ctx.accountKey, name: ctx.accountName, rank }, line,
       );
       json(res, 200, result);
+      return true;
+    }
+
+    // --- OT3-277: world facts ------------------------------------------------------------------
+    if (method === 'GET' && path === '/admin/api/facts' && deps.factsList) {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      const who = (url.searchParams.get('who') ?? '').trim();
+      if (!who || who.length > 256) { json(res, 400, { error: 'who is required' }); return true; }
+      const r = await deps.factsList(who) as { error?: string };
+      json(res, r?.error ? 404 : 200, r);
+      return true;
+    }
+    if (method === 'POST' && path === '/admin/api/facts' && deps.factsAction) {
+      const ctx = await gate(req, res, auth, 'moderator');
+      if (!ctx) return true;
+      const body = await readJson<{ who?: string; scope?: string; cellKey?: string; refKey?: string; questId?: string; reason?: string }>(req, res, 8192);
+      if (body === undefined) return true;
+      const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+      const who = str(body.who), reason = str(body.reason);
+      const cellKey = str(body.cellKey), refKey = str(body.refKey), questId = str(body.questId);
+      const head: Record<string, string[] | undefined> = {
+        one: cellKey && refKey ? ['clear', cellKey, refKey] : undefined,
+        cell: cellKey ? ['clearcell', cellKey] : undefined,
+        all: ['clearall'],
+        quest: questId && !/\s/.test(questId) ? ['clearquest', questId] : undefined,
+      };
+      const sub = Object.hasOwn(head, String(body.scope)) ? head[String(body.scope)] : undefined;
+      if (!who || !sub || !reason) { json(res, 400, { ok: false, message: 'who, scope (one|cell|all|quest) with its keys, and a reason are required' }); return true; }
+      // Same role -> rank mapping as /command: one privilege model.
+      const rank = ctx.role === 'owner' ? 3 : ctx.role === 'moderator' ? 2 : 0;
+      json(res, 200, await deps.factsAction({ accountKey: ctx.accountKey, name: ctx.accountName, rank }, [who, ...sub, '--', reason]));
       return true;
     }
 

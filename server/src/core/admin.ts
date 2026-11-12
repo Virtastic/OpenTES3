@@ -28,6 +28,7 @@ import type { Moderation } from './moderation';
 import { broadcastChat } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
+import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
 
 // OT3-191: 1 is the helper tier (kick, mute, reports); 2 adds bans, give and restore.
 // 4 is the platform itself (the gateway's erase-kick) and is never assignable.
@@ -127,7 +128,32 @@ interface AdminCtx {
     safePoint(): { cellKey: string; x: number; y: number; z: number };
     // OT3-194: returns the old name, or the refusal sentence.
     rename?(charKey: string, name: string): Promise<{ old: string } | string>;
+    /** OT3-277: the account that owns a character (outrank checks on an offline target). */
+    accountOf?(charKey: string): string | undefined;
   };
+  // OT3-277: the staff world-fact tools (phase/factadmin.ts). Absent = /facts reports it is off.
+  facts?: FactAdmin;
+}
+
+// OT3-277: resolve a character for a fact edit WITHOUT disconnecting it: fact writes go through
+// phaseFacts, so an online player's screen follows live. Outrank applies online and offline.
+async function factTarget(ctx: AdminCtx, actor: Player, who: string): Promise<{ charId: string; label: string } | string> {
+  const online = ctx.roster.findByName(who);
+  if (online) {
+    const refused = await refuseTarget(ctx, actor, online.name, online.rank, online.accountKey);
+    return refused ?? { charId: online.charId, label: online.name };
+  }
+  if (!ctx.chars) return 'Offline character tools are not available on this world.';
+  const charKey = await ctx.chars.resolve(who);
+  if (!charKey) return `No character "${who}".`;
+  const live = ctx.roster.activeForChar?.(charKey);
+  // The owning account: the live session's, the store's answer, else `who` named the account.
+  const acct = live?.accountKey ?? ctx.chars.accountOf?.(charKey);
+  if (acct || charKey !== who) {
+    const refused = await refuseTarget(ctx, actor, live?.name ?? who, live?.rank ?? 0, acct);
+    if (refused) return refused;
+  }
+  return { charId: charKey, label: live?.name ?? who };
 }
 
 // OT3-180..182: resolve a character for an offline edit. An online target is disconnected
@@ -296,10 +322,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         // Cooldowns go too: the usual reason a stage is forced is that an encounter never
         // appeared, and leaving the cooldown would block the retry.
         ctx.questRepair.clearSpawnCooldowns(got.charKey, actor.name);
-        audit(actor, 'quest', { sub, target: got.charKey, questId, ...(sub === 'set' ? { index } : {}) });
-        return sub === 'set'
+        // OT3-277: and the world facts the quest's later stages caused (the NPC it killed or
+        // moved comes back for this character), unless another reached quest also produces them.
+        const facts = ctx.facts ? await ctx.facts.clear(got.charKey, { scope: 'quest', questId, ...(sub === 'set' ? { indexAfter: index } : {}) }) : undefined;
+        audit(actor, 'quest', { sub, target: got.charKey, questId, ...(sub === 'set' ? { index } : {}),
+          ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}) });
+        const head = sub === 'set'
           ? `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
           : `Cleared ${got.label}'s ${questId} (applies on their next login).`;
+        return facts && (facts.removed.length || facts.kept.length || facts.failed.length)
+          ? `${head}\n${clearSummary(got.label, facts, `quest ${questId}`)}` : head;
       }
       const who = sub === '' ? actor.name : sub;
       if (sub !== '' && actor.rank < 1 && who.toLowerCase() !== actor.name.toLowerCase()) {
@@ -311,6 +343,23 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const entries = Object.entries(state.journal).sort(([a], [b]) => a.localeCompare(b));
       if (entries.length === 0) return `${target.name} has no journal entries.`;
       return entries.slice(0, 40).map(([q, i]) => `${q} = ${i}`).join('\n');
+    },
+  },
+  // OT3-277: a character's world facts (quest-caused changes to NPCs and objects that only
+  // they see). List, or clear one / a cell / all / what one quest can produce. Works online
+  // (live, no disconnect) and offline (on disk for the next login). A clear needs a reason.
+  facts: {
+    minRank: 1,
+    usage: FACTS_USAGE,
+    help: 'list or clear a character\'s world facts (an NPC gone or back only for them), online or offline',
+    async run(ctx, actor, args) {
+      const fa = ctx.facts;
+      if (!fa) return 'World facts are not available on this world.';
+      return runFactsCommand({
+        admin: fa,
+        target: (who) => factTarget(ctx, actor, who),
+        logCleared: (fields) => log('info', 'admin.facts_cleared', fields),
+      }, actor.name, args);
     },
   },
   chatlog: {
@@ -754,6 +803,11 @@ export class Admin {
 
   helpLines(rank: number): string[] {
     return adminHelpLines(rank);
+  }
+
+  /** OT3-277: a name / account / charKey -> charKey, as the offline tools resolve it. */
+  async resolveChar(who: string): Promise<string | undefined> {
+    return this.ctx.roster.findByName(who)?.charId ?? await this.ctx.chars?.resolve(who);
   }
 
   /** OT3-186: one login-history row per authed human session. Never throws. */

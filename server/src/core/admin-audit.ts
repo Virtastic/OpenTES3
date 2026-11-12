@@ -20,6 +20,8 @@ export interface AuditRow {
 }
 
 const CAP = 500;
+// OT3-277: the result keeps what a fact clear removed (enough to undo by hand), so it is longer.
+const RESULT_CAP = 8192;
 
 export class AdminAudit {
   private readonly db: DatabaseSync;
@@ -37,7 +39,7 @@ export class AdminAudit {
   write(r: AuditRow): void {
     this.db.prepare(`INSERT INTO admin_audit (ts, actor, actor_name, cmd, target, args, reason, outcome, result)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.ts, r.actor, r.actorName, r.cmd, r.target.slice(0, CAP),
-      r.args.slice(0, CAP), r.reason.slice(0, CAP), r.outcome, r.result.slice(0, CAP));
+      r.args.slice(0, CAP), r.reason.slice(0, CAP), r.outcome, r.result.slice(0, RESULT_CAP));
   }
 
   recent(limit = 100): AuditRow[] {

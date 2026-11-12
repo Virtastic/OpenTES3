@@ -2371,6 +2371,7 @@ async function pageConsole() {
             <tbody>${raw(rosterRows)}</tbody></table></div>
         </div>
 
+        ${raw(factsPanel())}
       </div>
 
       <div class="col-lg-5">
@@ -2544,6 +2545,141 @@ async function pageConsole() {
   const rawGo = () => { const l = $('#rawCmd').value.trim(); if (l) runCmd(l.replace(/^\//, '')); };
   $('#rawGo').onclick = rawGo;
   $('#rawCmd').onkeydown = (e) => { if (e.key === 'Enter') rawGo(); };
+  wireFacts();
+}
+
+// ---------------------------------------------------------------------------------------
+// WORLD FACTS (OT3-277). A quest-caused change to an NPC or object (dead, disabled, moved,
+// locked...) belongs to the character who caused it, so "the NPC is gone for me" is a fact on
+// that character. The list is a read (GET /facts); every clear is the /facts command through
+// the server's one gate (POST /facts: rank, outrank, admin_audit row with the reason and what
+// was removed). Online players see the change at once; offline ones on their next login.
+// ---------------------------------------------------------------------------------------
+function factsPanel() {
+  return html`
+    <div class="card card-outline card-secondary mb-3" id="factsCard"><div class="card-header">
+      <h3 class="card-title"><i class="bi bi-globe2 me-2"></i>World facts</h3></div>
+      <div class="card-body">
+        <p class="small text-secondary">What one character's world has changed: NPCs dead or
+          gone, objects moved or locked, only for them. Clear a fact to bring the base world back
+          for that character (and only them). Works whether they are online or not.</p>
+        <form class="input-group mb-2" id="factsForm">
+          <input class="form-control" id="factsWho" placeholder="player, account or character key"
+            aria-label="Character">
+          <button class="btn btn-outline-secondary" type="submit" id="factsGo">Look up</button>
+        </form>
+        <div id="factsBody"></div>
+        <div class="vt-out vt-mono mt-2" id="factsOut" role="status" aria-live="polite" hidden></div>
+      </div></div>`;
+}
+
+/** One fact, in words. */
+function factText(f) {
+  switch (f.t) {
+    case 'moved': return `moved to ${f.cell}`;
+    case 'lock': return f.level === 0 ? 'unlocked' : `locked (${f.level})`;
+    case 'invDelta': return `items ${Object.entries(f.items).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(', ')}`;
+    default: return f.t;
+  }
+}
+
+function renderFacts(l, cellF, questF) {
+  const who = l.name || l.charId;
+  const status = l.online ? '<span class="badge text-bg-success">online</span>' : '<span class="badge text-bg-secondary">offline</span>';
+  const viewing = l.viewing ? html`<div class="alert alert-info py-1 px-2 small mb-2">${who} is currently
+    viewing ${l.viewing.name || l.viewing.charId}'s world (party) in ${l.viewing.cellKey}. These are
+    ${who}'s own facts; a change shows for them when they are back in their own world.</div>` : '';
+  const qOf = (s) => s.slice(0, s.lastIndexOf(':'));
+  const rows = [];
+  for (const c of l.cells) {
+    if (cellF && c.cellKey !== cellF) continue;
+    for (const f of c.facts) {
+      if (questF && !f.stages.some((s) => qOf(s) === questF)) continue;
+      rows.push(html`<tr><td class="small">${c.cellName || c.cellKey}</td>
+        <td class="vt-mono small">${f.refKey}</td><td class="small">${f.name || f.id || '-'}</td>
+        <td class="small">${factText(f.fact)}</td>
+        <td class="vt-mono small text-secondary">${f.stages.join(', ') || '-'}</td>
+        <td class="text-end"><button class="btn btn-sm btn-outline-danger" data-fclear="one"
+          data-cell="${c.cellKey}" data-ref="${f.refKey}"
+          aria-label="Clear ${f.refKey} in ${c.cellKey}">clear</button></td></tr>`);
+    }
+  }
+  const opt = (v, label, sel) => html`<option value="${v}" ${raw(v === sel ? 'selected' : '')}>${label}</option>`;
+  return html`
+    <div class="small mb-2">${raw(status)} <b>${who}</b>: ${l.total} ${raw(l.total === 1 ? 'fact' : 'facts')}
+      in ${l.cellCount} of ${l.limits.cells} cells; fullest cell ${l.maxInCell} of ${l.limits.perCell}.</div>
+    ${raw(viewing)}
+    <div class="row g-2 mb-2">
+      <div class="col-sm-6"><label class="form-label small" for="factsCell">Cell</label>
+        <select class="form-select form-select-sm" id="factsCell">${raw(opt('', 'every cell', cellF))}
+          ${raw(l.cells.map((c) => opt(c.cellKey, `${c.cellName || c.cellKey} (${c.facts.length})`, cellF)).join(''))}</select></div>
+      <div class="col-sm-6"><label class="form-label small" for="factsQuest">Quest</label>
+        <select class="form-select form-select-sm" id="factsQuest">${raw(opt('', 'any quest', questF))}
+          ${raw(l.quests.map((q) => opt(q.id, q.name ? `${q.name} (${q.id})` : q.id, questF)).join(''))}</select></div>
+    </div>
+    <div class="table-responsive"><table class="table table-sm mb-2">
+      <thead><tr><th>Cell</th><th>Ref</th><th>Object</th><th>Fact</th><th>Quest stages</th><th></th></tr></thead>
+      <tbody>${raw(rows.join('') || html`<tr><td colspan="6" class="vt-empty">No facts${cellF || questF ? ' match' : ''}.</td></tr>`)}</tbody>
+    </table></div>
+    <div class="d-flex flex-wrap gap-1">
+      ${raw(cellF ? html`<button class="btn btn-sm btn-outline-danger" data-fclear="cell" data-cell="${cellF}">Clear this cell</button>` : '')}
+      ${raw(questF ? html`<button class="btn btn-sm btn-outline-danger" data-fclear="quest" data-quest="${questF}">Clear what ${questF} caused</button>` : '')}
+      ${raw(l.total ? html`<button class="btn btn-sm btn-outline-danger" data-fclear="all">Clear all</button>` : '')}
+    </div>`;
+}
+
+function wireFacts() {
+  const form = $('#factsForm');
+  if (!form) return;
+  let current = null; // { who, list }
+  const out = $('#factsOut');
+  const show = (text) => { out.hidden = false; out.textContent = text; };
+  const paint = () => {
+    const cellF = $('#factsCell')?.value || '', questF = $('#factsQuest')?.value || '';
+    $('#factsBody').innerHTML = renderFacts(current.list, cellF, questF);
+    $('#factsCell').onchange = paint;
+    $('#factsQuest').onchange = paint;
+    $('#factsBody').querySelectorAll('[data-fclear]').forEach((b) => { b.onclick = () => clearFacts(b); });
+  };
+  const load = async (who) => {
+    $('#factsBody').innerHTML = html`<div class="text-secondary small">Loading…</div>`;
+    try {
+      current = { who, list: await worldApi(`/facts?who=${encodeURIComponent(who)}`) };
+      paint();
+    } catch (e) {
+      current = null;
+      $('#factsBody').innerHTML = html`<div class="text-danger small">${e.message}</div>`;
+    }
+  };
+  const clearFacts = async (b) => {
+    const scope = b.dataset.fclear;
+    const what = scope === 'one' ? `${b.dataset.ref} in ${b.dataset.cell}`
+      : scope === 'cell' ? `every fact in ${b.dataset.cell}`
+        : scope === 'quest' ? `every fact ${b.dataset.quest} can cause` : 'every fact';
+    const who = current.list.name || current.who;
+    const ok = await confirmAction({
+      title: `Clear ${what} for ${who}?`,
+      body: html`<p>The base world comes back for ${who} only${current.list.online ? ', on their screen now'
+        : ', from their next login'}. The audit keeps what was removed.</p>
+        <label class="form-label small" for="factReason">Reason (required, kept in the audit)</label>
+        <input class="form-control" id="factReason" autocomplete="off">`,
+      danger: 'Clear',
+    });
+    if (!ok) return;
+    const reason = ($('#factReason')?.value || '').trim();
+    if (!reason) { toast('A reason is required.', 'danger'); return; }
+    try {
+      const r = await worldApi('/facts', { method: 'POST', body: { who: current.who, scope,
+        cellKey: b.dataset.cell, refKey: b.dataset.ref, questId: b.dataset.quest, reason } });
+      show(r.message || 'Done.');
+      await load(current.who);
+    } catch (e) { show(e.message); }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const who = $('#factsWho').value.trim();
+    if (who) load(who);
+  };
 }
 
 // ---------------------------------------------------------------------------------------

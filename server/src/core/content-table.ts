@@ -150,19 +150,42 @@ export class ContentTable {
 
   /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys
    *  matter here; the record id of each ref is kept for the S7 effect check. */
-  setPhaseRefs(table: Record<string, Record<string, { id?: unknown }>>): void {
+  setPhaseRefs(table: Record<string, Record<string, { id?: unknown; stages?: unknown }>>): void {
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
+    this.phaseRefStages = new Map();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
       this.phaseRefs.set(lc, new Set(Object.keys(refs)));
       for (const [r, row] of Object.entries(refs)) {
         if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
+        // OT3-277: the stages that can change the ref ("quest:idx"), for the staff fact tools.
+        if (Array.isArray(row?.stages)) {
+          const st = row.stages.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase());
+          if (st.length) this.phaseRefStages.set(`${lc}|${r}`, st);
+        }
       }
     }
   }
   private phaseRefIds = new Map<string, string>();
+  private phaseRefStages = new Map<string, string[]>();
+  /** OT3-277: display names from phase-quests.json / phase-cells.json (lowercased keys). */
+  private questNames = new Map<string, string>();
+  private cellNames = new Map<string, string>();
+
+  /** OT3-277: the "quest:idx" stages phase-refs.json lists for a ref (empty = none / no table). */
+  phaseRefStagesOf(cellKey: string, refKey: string): readonly string[] {
+    return this.phaseRefStages.get(`${cellKey.toLowerCase()}|${refKey}`) ?? [];
+  }
+  questName(questId: string): string | undefined { return this.questNames.get(questId.toLowerCase()); }
+  cellName(cellKey: string): string | undefined { return this.cellNames.get(cellKey.toLowerCase()); }
+  /** OT3-277: `{id: {name}}` tables (phase-quests.json, phase-cells.json) -> display names. */
+  setDisplayNames(kind: 'quest' | 'cell', table: Record<string, { name?: unknown }>): void {
+    const m = new Map<string, string>();
+    for (const [k, row] of Object.entries(table ?? {})) if (typeof row?.name === 'string' && row.name) m.set(k.toLowerCase(), row.name);
+    if (kind === 'quest') this.questNames = m; else this.cellNames = m;
+  }
   /** OT3-287: phase-ref-effects.json indexed by (op, target); undefined = no table, nothing checked. */
   effectTables: EffectTables | undefined = undefined;
 
@@ -295,10 +318,15 @@ export class ContentTable {
         let quests: Parameters<typeof buildEffectTables>[1];
         try { quests = JSON.parse(await readFile(join(phaseDir, 'phase-quests.json'), 'utf8')) as typeof quests; } catch { quests = undefined; }
         table.effectTables = buildEffectTables(effects, quests);
+        if (quests) table.setDisplayNames('quest', quests as Record<string, { name?: unknown }>);
         log('info', 'content_table.phase_ref_effects', { opTargets: table.effectTables.byOpTarget.size, quests: table.effectTables.questStages.size });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_ref_effects', { error: String(err) });
       }
+      // OT3-277: cell display names for the staff World facts panel. Missing = keys only.
+      try {
+        table.setDisplayNames('cell', JSON.parse(await readFile(join(phaseDir, 'phase-cells.json'), 'utf8')) as Record<string, { name?: unknown }>);
+      } catch { /* optional */ }
     }
     return table;
   }

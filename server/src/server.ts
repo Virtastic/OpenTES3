@@ -88,7 +88,8 @@ import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, canonical, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
+import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { objRefToJs, parseRefKey } from './proto/ref';
@@ -315,7 +316,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Built before Admin: /restoreitem (OT3-181) writes to it too.
   const tradeLedger = new TradeLedger(sharedDir);
   const logins = new LoginLog(sharedDir); // OT3-186; also read by the Signups & abuse page
+  // OT3-277: built once the phase index exists (below); read by /facts and /quest at call time.
+  let factAdmin: FactAdmin | undefined;
+  let afterRestore: ((charKey: string) => void) | undefined;
   const admin = new Admin({
+    get facts() { return factAdmin; },
     questRepair,
     roster,
     accounts,
@@ -333,7 +338,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     audit: new AdminAudit(opts.dataDir),
     logins, // OT3-186
     schedule, // OT3-190
-    restore: (charKey, at) => playerStore.restoreTo(charKey, at), // OT3-184
+    restore: (charKey, at) => { // OT3-184
+      const ts = playerStore.restoreTo(charKey, at);
+      if (ts !== undefined) afterRestore?.(charKey); // OT3-277: facts came back with the doc
+      return ts;
+    },
     setMuted: (acct, muted, until, reason) => socialRef?.setServerMuted(acct, muted, until, reason), // OT3-185
     ledger: (e) => tradeLedger.write(e), // OT3-181
     chars: { // OT3-180..182
@@ -345,6 +354,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       },
       edit: (charKey, fn) => playerStore.update(charKey, fn, 'now'),
       rename: (charKey, name) => accounts.renameCharacter(charKey, name), // OT3-194
+      accountOf: (charKey) => accounts.characterOwner(charKey)?.key, // OT3-277
       safePoint: () => ({ cellKey: config.rules.respawnCellKey, x: config.rules.respawnX, y: config.rules.respawnY, z: config.rules.respawnZ }),
     },
   });
@@ -375,6 +385,38 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     tell: serverWhisper,
     now: () => Date.now(),
   });
+  // The dashboard operator as a command actor (runCommand, factsAction).
+  const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):
+    Promise<{ ok: boolean; message: string }> => {
+    // A synthetic actor: the dashboard operator is not standing in the world, so they get
+    // a Player shaped just enough for the command table to rank-check and name them in the
+    // audit line. Commands that move the actor's own body (/tp, /tpto) are refused rather
+    // than given a fake position — see commandCatalog's inGameOnly below.
+    // OT3-191: the rank is the DASHBOARD role's (routes.ts hands 2 to every moderator;
+    // a plain moderator is a rank-1 helper unless their account holds 2), never the
+    // in-game rank of a character the operator happens to have online.
+    const rank = actor.rank >= 3 ? 3 : actor.rank >= 2 ? dashboardRank('moderator', (await accounts.get(actor.accountKey))?.rank) : 0;
+    const live = roster.activeForAccount(actor.accountKey);
+    const online = live && (Object.create(live, { rank: { value: rank } }) as Player);
+    const synthetic = online ?? ({
+      id: -1,
+      name: actor.name,
+      accountKey: actor.accountKey,
+      charId: actor.accountKey,
+      rank,
+      ip: '(dashboard)',
+      inWorld: false,
+      moveSeq: 0,
+      poseVersion: 0,
+      peer: { disconnect: () => {}, send: () => {} },
+    } as unknown as Player);
+    if (!online && (cmd === 'tp' || cmd === 'tpto')) {
+      return { ok: false, message: `/${cmd} moves you, so it only works while you are in the world.` };
+    }
+    const message = await admin.exec(synthetic, cmd, parts);
+    log('info', 'admin.console', { by: actor.accountKey, cmd, args: parts.join(' ').slice(0, 200) });
+    return { ok: true, message };
+  };
   const api: PluginApi = {
     config,
     log,
@@ -1040,35 +1082,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     runCommand: async (actor, line) => {
       const parts = line.replace(/^\//, '').trim().split(/\s+/);
       const cmd = (parts.shift() ?? '').toLowerCase();
-      // A synthetic actor: the dashboard operator is not standing in the world, so they get
-      // a Player shaped just enough for the command table to rank-check and name them in the
-      // audit line. Commands that move the actor's own body (/tp, /tpto) are refused rather
-      // than given a fake position — see commandCatalog's inGameOnly below.
-      // OT3-191: the rank is the DASHBOARD role's (routes.ts hands 2 to every moderator;
-      // a plain moderator is a rank-1 helper unless their account holds 2), never the
-      // in-game rank of a character the operator happens to have online.
-      const rank = actor.rank >= 3 ? 3 : actor.rank >= 2 ? dashboardRank('moderator', (await accounts.get(actor.accountKey))?.rank) : 0;
-      const live = roster.activeForAccount(actor.accountKey);
-      const online = live && (Object.create(live, { rank: { value: rank } }) as Player);
-      const synthetic = online ?? ({
-        id: -1,
-        name: actor.name,
-        accountKey: actor.accountKey,
-        charId: actor.accountKey,
-        rank,
-        ip: '(dashboard)',
-        inWorld: false,
-        moveSeq: 0,
-        poseVersion: 0,
-        peer: { disconnect: () => {}, send: () => {} },
-      } as unknown as Player);
-      if (!online && (cmd === 'tp' || cmd === 'tpto')) {
-        return { ok: false, message: `/${cmd} moves you, so it only works while you are in the world.` };
-      }
-      const message = await admin.exec(synthetic, cmd, parts);
-      log('info', 'admin.console', { by: actor.accountKey, cmd, args: parts.join(' ').slice(0, 200) });
-      return { ok: true, message };
+      return execAs(actor, cmd, parts);
     },
+    // OT3-277: the World facts panel. The list is a read; every change is the /facts command
+    // through the same gate (rank, outrank, veto, admin_audit), with its args kept whole so a
+    // cell key with spaces survives.
+    factsList: async (who) => {
+      if (!factAdmin) return { error: 'World facts are not available on this world.' };
+      const charId = roster.findByName(who)?.charId ?? await admin.resolveChar(who);
+      const l = charId ? await factAdmin.list(charId) : undefined;
+      return l ?? { error: `No character "${who}".` };
+    },
+    factsAction: (actor, args) => execAs(actor, 'facts', args),
     commandCatalog: () => Object.entries(ADMIN_COMMANDS).map(([name, spec]) => ({
       name,
       usage: spec.usage,
@@ -1729,6 +1754,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     clear: (charId: string, cellKey: string, refKey: string) =>
       changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey)),
   };
+  // OT3-277: staff view / reset of a character's facts, through phaseFacts only (factadmin.ts).
+  factAdmin = new FactAdmin({
+    facts: (charId) => playerStore.getCached(charId)?.facts,
+    load: async (charId) => (await playerStore.get(charId)) !== undefined,
+    persist: async (charId) => {
+      if (roster.activeForChar(charId)) return;
+      await playerStore.flushKey(charId);
+      await playerStore.releaseCached(charId);
+    },
+    clear: (charId, cellKey, refKey) => phaseFacts.clear(charId, cellKey, refKey),
+    online: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld && p.system !== true ? p : undefined; },
+    worldOf: (charId, cellKey) => { const p = roster.activeForChar(charId); return p ? partyPhase.worldOf(p, cellKey) : undefined; },
+    charName: (charId) => roster.activeForChar(charId)?.name ?? accounts.characterOwner(charId)?.name,
+    journal: (charId) => playerStore.getCached(charId)?.journal,
+    refId: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey),
+    refStages: (cellKey, refKey) => contentTable.phaseRefStagesOf(cellKey, refKey),
+    effectTables: () => contentTable.effectTables,
+    questName: (q) => contentTable.questName(q),
+    cellName: (c) => contentTable.cellName(c),
+    limits: { perCell: MAX_FACTS_PER_CELL, cells: MAX_FACT_CELLS },
+  });
+  // OT3-184 restore replaces the whole doc (facts included) behind phaseFacts' back: drop the
+  // derived phase entries and recount, so the index, budget and peer follow the restored facts.
+  afterRestore = (charKey) => { phases.forget(charKey); syncPhases(); };
   // OT3-265: gameplay's writer. Object events and ScriptEffects on a ref phase-refs.json lists
   // become the causer's facts (phase/capture.ts); with no table nothing is phase-relevant and
   // every event is shared exactly as before.
