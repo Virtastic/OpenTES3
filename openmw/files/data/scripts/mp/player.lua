@@ -124,7 +124,7 @@ local lastPoseMirror = 0
 -- enchanting and merchantrepair. Barter alone was covered for a while, which left the other
 -- six paying into a per-client purse that never empties.
 local liveContainerOpen = false -- a pickpocket window is up (Container mode on a live actor)
-local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest's: no lock request (343)
+local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest's: no lock request (343); OT3-278: the real time it was set, or false
 -- OT3-105 / OT3-278: ANY window in which the player cannot act counts as busy: every engine UI
 -- mode (inventory, map, journal, books included), the page's input-taking overlays (they hold
 -- the Interface mode), and a script's button box (no UI mode; item 5). Busy is not immunity:
@@ -1868,8 +1868,11 @@ local script = {
             -- An arrest is not a conversation to arbitrate (backlog 343): the lock request
             -- the UiModeChanged below would send could be DENIED (two players on one guard)
             -- and close the arrest window. Consumed by the mode change it opens.
-            arrestDialoguePending = true
-            pcall(function() I.UI.addMode('Dialogue', { target = target }) end)
+            -- OT3-278: reset if the window did not open, and good for 5 s only: left
+            -- set, the next ForceGreeting was taken for an arrest and its results dropped.
+            arrestDialoguePending = core.getRealTime()
+            local okM = pcall(function() I.UI.addMode('Dialogue', { target = target }) end)
+            if not okM then arrestDialoguePending = false end
         end,
         MP_ResyncActive = function() identity.resyncActive() end,
         MP_ForgetDeclared = function(data) identity.forgetDeclared(data and data.kind) end,
@@ -2084,7 +2087,7 @@ local script = {
             -- of this conversation are dropped as nobody's (backlog 226). A normal click
             -- already holds it; quests.lua tells the two apart.
             if data.newMode == 'Dialogue' and not talking(data.oldMode) and data.arg then
-                local arrest = arrestDialoguePending
+                local arrest = arrestDialoguePending ~= false and core.getRealTime() - arrestDialoguePending < 5
                 arrestDialoguePending = false
                 local okNpc, isNpc = pcall(function() return types.NPC.objectIsInstance(data.arg) end)
                 if okNpc and isNpc and not arrest then core.sendGlobalEvent('mpDialogueForced', { target = data.arg }) end

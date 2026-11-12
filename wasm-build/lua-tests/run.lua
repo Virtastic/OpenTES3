@@ -1885,7 +1885,9 @@ do
     and pp:find('local playerId = nil', 1, true) < pp:find('local function markPuppet(on)', 1, true))
   -- 343: an arrest dialogue never asks for the conversation lock.
   check('player.lua skips mpDialogueForced for the Dialogue mode MP_PlayerArrest opened (343)',
-    p:find('arrestDialoguePending = true', 1, true) ~= nil
+    p:find('arrestDialoguePending = core.getRealTime()', 1, true) ~= nil
+    and p:find('if not okM then arrestDialoguePending = false end', 1, true) ~= nil -- OT3-278: reset when the window did not open
+    and p:find('local arrest = arrestDialoguePending ~= false and core.getRealTime() - arrestDialoguePending < 5', 1, true) ~= nil
     and p:find("if okNpc and isNpc and not arrest then core.sendGlobalEvent('mpDialogueForced'", 1, true) ~= nil)
   -- 346: `local net` no longer shadows the module in the out-mappers.
   check('global.lua has no `local net` shadowing the net module (346)',
