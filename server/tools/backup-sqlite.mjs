@@ -29,12 +29,14 @@ if (!opt('--data')) { console.error('usage: backup-sqlite.mjs --data <dir> [--ou
 
 // gamedata is the operator's own Morrowind files; the backup dir must not back itself up.
 // -wal/-shm are folded into the VACUUM INTO image, so they are not copied.
+// OT3-305: social.sqlite is a WAL database like the .db files; it was copied raw (main file and
+// -wal at two different instants, no integrity check) and its -wal/-shm went into the archive.
 function walk(dir) {
   const found = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out) found.push(...walk(p)); }
-    else if (!/[.]db-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json') found.push(p);
+    else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json') found.push(p);
   }
   return found;
 }
@@ -45,12 +47,13 @@ const archive = join(out, `sqlite-${stamp}.tar.gz`);
 mkdirSync(stage, { recursive: true });
 try {
   const files = walk(data);
-  const dbs = files.filter((f) => f.endsWith('.db'));
-  if (dbs.length === 0) throw new Error(`no .db files under ${data}`);
+  const isDb = (f) => /[.](db|sqlite)$/.test(f);
+  const dbs = files.filter(isDb);
+  if (dbs.length === 0) throw new Error(`no .db / .sqlite files under ${data}`);
   for (const src of files) {
     const dst = join(stage, relative(data, src));
     mkdirSync(dirname(dst), { recursive: true });
-    if (!src.endsWith('.db')) { copyFileSync(src, dst); continue; }
+    if (!isDb(src)) { copyFileSync(src, dst); continue; }
     const db = new DatabaseSync(src);
     db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('VACUUM INTO ?').run(dst);
