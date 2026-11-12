@@ -348,3 +348,23 @@ test('pvpoff: ends a duel and drops the flag, and the flag stays off for the coo
   pvp.handleEvent(ann!, 'PvpFlag', new Map([['state', 'on']]));
   assert.match(told.at(-1)!, /changed your PvP flag recently/, 'the cooldown restarted');
 });
+
+// ----------------------------------------------------------------------------- 9/10. logs for a bug report
+
+import { log, enableFileLog, logWindow } from '../src/log';
+import { writeFileSync, mkdirSync } from 'node:fs';
+
+test('logWindow: a time window and one character across the current file and its rotations', () => {
+  const dir = tmpDataDir();
+  mkdirSync(join(dir, 'logs'), { recursive: true });
+  const line = (ts: string, event: string, f: Record<string, unknown>) => JSON.stringify({ ts, level: 'info', event, ...f });
+  writeFileSync(join(dir, 'logs', 'server.log.1'), [
+    line('2026-11-16T18:00:00.000Z', 'phase.fork', { charId: 'ann#1' }),
+    line('2026-11-16T18:05:00.000Z', 'phase.fork', { charId: 'bob#1' }), ''].join('\n'));
+  writeFileSync(join(dir, 'logs', 'server.log'), line('2026-11-16T18:10:00.000Z', 'quest.peer_journal_unattributed', { charId: 'ann#1' }) + '\n');
+  enableFileLog(dir);
+  log('info', 'test.after', { charId: 'ann#1' });
+  const win = logWindow({ since: Date.parse('2026-11-16T17:59:00Z'), until: Date.parse('2026-11-16T18:30:00Z'), text: 'ann#1' });
+  assert.deepEqual(win.map((e) => e.event), ['phase.fork', 'quest.peer_journal_unattributed'], 'oldest first, rotations included, the window and the text both apply');
+  assert.deepEqual(logWindow({ filter: 'phase.', limit: 1 }).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
+});

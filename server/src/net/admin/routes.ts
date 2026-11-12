@@ -63,7 +63,7 @@ import { DASHBOARD_ROLES, accountNameProblem, looksLikeEmail, roleAtLeast } from
 import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
-import { log } from '../../log';
+import { log, logWindow } from '../../log';
 import { json, readJson } from './util';
 import { gate, passwordLogin, passwordProblem, resolveAuth, type AuthDeps } from './auth';
 import { serveWebFile } from './static';
@@ -1098,6 +1098,20 @@ export function adminRoutes(deps: AdminDeps) {
     if (method === 'GET' && path === '/admin/api/logs') {
       if (!await gate(req, res, auth, 'moderator')) return true;
       const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') ?? 200)), 2000);
+      // OT3-159: ?since=&until= (ISO or epoch ms) and/or ?text= (a character key, a name, a cell)
+      // read the whole on-disk history for a bug report; without them, the live view as before.
+      const q = (k: string) => url.searchParams.get(k) ?? '';
+      const when = (v: string) => (v === '' ? undefined : /^\d+$/.test(v) ? Number(v) : Date.parse(v));
+      const since = when(q('since')), until = when(q('until'));
+      if ((since !== undefined && !Number.isFinite(since)) || (until !== undefined && !Number.isFinite(until))) {
+        json(res, 400, { error: 'since/until are ISO times or epoch ms' }); return true;
+      }
+      if (since !== undefined || until !== undefined || q('text') !== '') {
+        const max = Math.min(Math.max(1, Number(q('limit') || 5000)), 20_000);
+        json(res, 200, { entries: logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
+          filter: q('filter'), text: q('text').slice(0, 200), limit: max }) });
+        return true;
+      }
       json(res, 200, { entries: deps.recentLogs(limit, url.searchParams.get('filter') ?? '') });
       return true;
     }

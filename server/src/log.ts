@@ -136,6 +136,38 @@ export function logHistory(limit = 200, filter = ''): LogEntry[] {
   return [...older, ...live].slice(-limit);
 }
 
+/**
+ * OT3-159: a bug report's slice of the log: every entry between `since` and `until` (epoch ms)
+ * whose event starts with `filter` and whose JSON contains `text` (a character key, a name, a
+ * cell), oldest first, across the current file AND its rotations (8 MB x 5), capped at `limit`
+ * (the newest kept). Read on demand from disk; nothing is indexed.
+ */
+export function logWindow(o: { since?: number; until?: number; filter?: string; text?: string; limit?: number }): LogEntry[] {
+  const limit = Math.min(Math.max(1, o.limit ?? 2000), 20_000);
+  const text = (o.text ?? '').toLowerCase();
+  const keep = (e: LogEntry, raw?: string): boolean => {
+    const t = Date.parse(e.ts);
+    if (o.since !== undefined && !(t >= o.since)) return false;
+    if (o.until !== undefined && !(t <= o.until)) return false;
+    if (o.filter && !e.event.startsWith(o.filter)) return false;
+    return text === '' || (raw ?? JSON.stringify(e)).toLowerCase().includes(text);
+  };
+  const out: LogEntry[] = [];
+  const files = logPath ? [...Array.from({ length: KEEP }, (_, i) => `${logPath}.${KEEP - i}`), logPath] : [];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    try {
+      for (const line of readFileSync(f, 'utf8').split('\n')) {
+        if (line === '') continue;
+        try { const e = JSON.parse(line) as LogEntry; if (keep(e, line)) out.push(e); } catch { /* torn line */ }
+      }
+    } catch { /* unreadable rotation: skip */ }
+  }
+  // No file sink (tests, a read-only dir): the ring is all there is.
+  if (files.length === 0) for (const e of ring) if (keep(e)) out.push(e);
+  return out.slice(-limit);
+}
+
 // Bytes in the current file, tracked rather than measured. rotateIfBig ran statSync() before
 // EVERY append — one extra syscall per log line, on a path that a busy server walks thousands
 // of times a minute, to learn something this process is the only writer of. Seeded once when
