@@ -340,8 +340,30 @@
     });
     return { ok: true, source: source, key: key, player: info.player };
   }
-  async function deleteSave(source, key){
-    return withDb(spPaths(source).db, function(db){ return db ? del(db, [key]) : null; }, true);
+  // Run fn only while none of these games is running in another tab: each game's lock is
+  // taken (ifAvailable) and held while fn runs, so a game starting meanwhile waits. Returns
+  // fn's result, or { ok: false, running: true, why } naming the first game that runs.
+  // Without Web Locks nothing can be checked and fn runs (as importDecision).
+  function whenNotRunning(sources, fn, locks){
+    locks = locks || locksApi();
+    if (!locks) return Promise.resolve().then(fn);
+    var list = [].concat(sources);
+    function step(i){
+      if (i >= list.length) return Promise.resolve().then(fn);
+      return locks.request(runningLock(list[i]), { ifAvailable: true }, function(lock){
+        if (!lock) return { ok: false, running: true, source: list[i], why: sourceLabel(list[i]) + ' is running in another tab. Close that tab first: '
+          + 'the running game is using these files and keeps its own copy of your saves.' };
+        return step(i + 1);
+      });
+    }
+    return step(0);
+  }
+  // Delete one save: never while its game runs (that tab would write it back, or lose track).
+  async function deleteSave(source, key, locks){
+    return whenNotRunning([source], async function(){
+      await withDb(spPaths(source).db, function(db){ return db ? del(db, [key]) : null; }, true);
+      return { ok: true };
+    }, locks);
   }
 
   // ---- a store-only zip, for "download all" ------------------------------------------------
@@ -416,6 +438,6 @@
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
     migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
     deleteSave: deleteSave, askPersist: askPersist, usage: usage,
-    runningLock: runningLock, holdRunning: holdRunning, importDecision: importDecision,
+    runningLock: runningLock, holdRunning: holdRunning, whenNotRunning: whenNotRunning, importDecision: importDecision,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -270,7 +270,9 @@
        rm.setAttribute('aria-label', 'Remove ' + m.name);
        rm.addEventListener('click', async () => {
          if (!confirm('Remove ' + m.name + ' from this browser? This frees ' + S.fmtBytes(m.bytes) + ' and takes it out of every profile.')) return;
-         await M.removeMod(m.slug); await reload(); live(m.name + ' removed'); $('mods-empty').hidden || $('add-dir').focus();
+         const r = await S.whenNotRunning(S.SOURCES, () => M.removeMod(m.slug));
+         if (r && r.running) { live(r.why); alert(r.why); return; }
+         await reload(); live(m.name + ' removed'); $('mods-empty').hidden || $('add-dir').focus();
        });
        hd.append(grip, cb, lb, up, dn, ren, rm);
        li.appendChild(hd);
@@ -438,7 +440,9 @@
    $('rm-all').addEventListener('click', async () => {
      if (!confirm('Remove every single-player mod from this browser? Profiles are kept, empty.')) return;
      const freed = st.installed.reduce((n, m) => n + (m.bytes || 0), 0);
-     await M.removeAll(); await reload(); say('rm-note', 'Removed. ' + S.fmtBytes(freed) + ' freed.', 'ok');
+     const r = await S.whenNotRunning(S.SOURCES, () => M.removeAll());
+     if (r && r.running) { say('rm-note', r.why, 'err'); return; }
+     await reload(); say('rm-note', 'Removed. ' + S.fmtBytes(freed) + ' freed.', 'ok');
    });
 
    (async function start(){

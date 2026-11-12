@@ -300,3 +300,32 @@ test('import while that game holds the running lock writes nothing; the game tab
     'proceeds to the IndexedDB write (absent here)');
   assert.equal(await S.holdRunning!('mw', null as unknown as undefined), false, 'no Web Locks in this VM: the game boots anyway');
 });
+
+test('delete and mod removal wait for no game running: refused while its tab holds the lock, nothing written', opts, async () => {
+  const S = loadRaw();
+  const locks = fakeLocks();
+  assert.equal(await S.holdRunning!('mw', locks), true);
+  // No indexedDB in this VM: a refusal that resolves cleanly proves no write was attempted.
+  const r = await S.deleteSave!('mw', '/omwsp/mw/saves/x/a.omwsave', locks) as { ok: boolean; running?: boolean; why?: string };
+  assert.equal(r.ok, false);
+  assert.equal(r.running, true);
+  assert.match(r.why!, /running in another tab/);
+  // The other game's lock is free: the delete proceeds to the (absent) IndexedDB.
+  await assert.rejects(() => S.deleteSave!('demo', '/omwsp/demo/saves/x/b.omwsave', locks) as Promise<unknown>);
+  // Mod removal checks every game: one running is enough to refuse, and fn never runs.
+  let ran = 0;
+  const m = await S.whenNotRunning!(['demo', 'mw'], () => { ran++; return 'done'; }, locks) as { ok: boolean; source?: string };
+  assert.equal(ran, 0);
+  assert.equal(m.source, 'mw');
+  assert.ok(!locks.held.has('omw-sp-running-demo'), 'the locks taken on the way are released');
+  const free = fakeLocks();
+  assert.equal(await S.whenNotRunning!(['demo', 'mw'], () => { ran++; return 'done'; }, free), 'done');
+  assert.equal(ran, 1);
+});
+
+test('mods.html: removing a mod or all mods goes through the running guard', { skip: existsSync(join(PLAY, 'mods.html')) ? false : 'no play/' }, () => {
+  const html = readFileSync(join(PLAY, 'mods.html'), 'utf8');
+  assert.match(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeMod\(/);
+  assert.match(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeAll\(\)\)/);
+  assert.doesNotMatch(html.replace(/=> M\.remove(Mod|All)\(/g, ''), /M\.remove(Mod|All)\(/, 'no unguarded removal');
+});
