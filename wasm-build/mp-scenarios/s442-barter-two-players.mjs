@@ -29,8 +29,11 @@ import { buy, countOf, goldOf, goodbye, offer, openService, purseOf, sell, talkT
 export const bootTimeoutMs = 420_000;
 const MERCHANT = 'arrille';
 const SHOP = "seyda neen, arrille's tradehouse";
-const UNIQUE = 'iron_cuirass'; // not in Arrille's stock: the one A sells is the only one
-const STOCKED = 'ingred_scrib_jerky_01'; // five in his record, restocking
+// Not in Arrille's pack, in no container or shelf of his shop and on none of their leveled lists
+// (checked against Morrowind.esm; an iron cuirass, s161's item, is in his crate): the one A sells
+// is the only one there is.
+const UNIQUE = 'misc_dwrv_coin00';
+const STOCKED = 'ingred_scrib_jerky_01'; // five in his own pack (restocking), none elsewhere in the shop
 const PURSE = 'gold_100'; // a pile of 100: becomes 100 gold in the pack
 const SETTLE_MS = 20_000; // objects.lua BARTER_SETTLE_S (10 s) plus the round trips
 
@@ -48,12 +51,13 @@ export default async function run(ctx) {
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 120_000, `${c.name}: the shop has a holder`)
       .catch(() => ctx.log(`  (${c.name}: the shop has no holder yet: the first open seeds the stock from this client's roll)`));
     await c.cmd(`give:${PURSE}`);
+    await c.cmd(`give:${PURSE}`); // 200: the race item costs more to buy than it sold for
   }
   await a.cmd(`give:${UNIQUE}`);
   await ctx.sleep(4_000); // the packs reach the server before anything is sold out of them
   const goldA0 = await goldOf(a);
   const goldB0 = await goldOf(b);
-  assert.ok(goldA0 >= 100 && goldB0 >= 100, `the starting gold did not arrive (A ${goldA0}, B ${goldB0})`);
+  assert.ok(goldA0 >= 200 && goldB0 >= 200, `the starting gold did not arrive (A ${goldA0}, B ${goldB0})`);
   assert.equal(await countOf(a, UNIQUE), 1, 'A carries the item to sell');
 
   // --- 1. A sells at the shown price.
