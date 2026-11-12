@@ -165,8 +165,10 @@ test('combat window (both modes): only a relayed effect that restores THAT attri
     try {
       const p = { name: 'f' + mode, accountKey: 'k' } as Player;
       cureCheck.noteHit(p);
-      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_restore_strength']));
-      assert.equal(attr(p, 'strength'), 'refuse', `${mode}: an item alone does not explain a mid-fight cure`);
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_heal']));
+      assert.equal(attr(p, 'strength'), 'refuse', `${mode}: an item that restores something else does not explain a mid-fight cure`);
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['unknown_trinket']));
+      assert.equal(attr(p, 'strength'), 'refuse', `${mode}: nor does an item the table cannot describe`);
       cureCheck.noteCause(p, 'effect', [[74, 3]]);
       assert.equal(attr(p, 'strength'), 'refuse', `${mode}: a relayed Restore Agility does not cure Strength`);
       cureCheck.noteCause(p, 'effect', [[74, 0]]);
@@ -231,6 +233,49 @@ test('client cause reports are rate-capped', () => {
     cureCheck.noteActivate(p, 'shrine_x');
     assert.equal(attr(p, 'strength'), 'accept');
   } finally { u.restore(); }
+});
+
+// integration of OT3-322 (precise causes) with OT3-278 false-positives F6: the F6 cases, on the
+// precise API. (F6's own test drove the older attr() API the cures work replaced.)
+test('F6: a Restore potion drunk mid-fight cures its attribute (it may never show as an active spell)', () => {
+  for (const mode of ['observe', 'enforce'] as const) {
+    const u = unit(mode);
+    try {
+      const p = { name: 'f6' + mode, accountKey: 'k' } as Player;
+      cureCheck.noteHit(p);
+      assert.equal(attr(p, 'strength'), 'refuse', 'hit, no cause');
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_restore_strength']));
+      assert.equal(attr(p, 'strength'), 'accept', `${mode}: a potion drunk mid-fight is a cure`);
+      assert.equal(attr(p, 'agility'), 'refuse', `${mode}: ...of the attribute it restores only`);
+    } finally { u.restore(); }
+  }
+});
+
+test('F6: without an effect table a potion drunk mid-fight still explains the cure', () => {
+  const u = unit('enforce');
+  try {
+    cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+    const p = { name: 'f6old', accountKey: 'k' } as Player;
+    cureCheck.noteHit(p);
+    cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['anything']));
+    assert.equal(attr(p, 'strength'), 'accept');
+  } finally { u.restore(); }
+});
+
+test('F6: a cure with a matched cause never counts against the budget (five Restore potions for a 50-point drain)', () => {
+  for (const table of [true, false]) {
+    const u = unit('observe');
+    try {
+      if (!table) cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+      const p = { name: 'f6b' + table, accountKey: 'k' } as Player;
+      for (let i = 0; i < CURE_BUDGET; i++) assert.equal(attr(p, 'strength'), 'accept', 'no cause: observed, budgeted');
+      assert.equal(attr(p, 'strength'), 'refuse', 'the budget is for cures with no cause');
+      for (let i = 0; i < 5; i++) {
+        cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds([table ? 'p_restore_strength' : 'anything']));
+        assert.equal(attr(p, 'strength'), 'accept', `restore potion ${i + 1} was undone (table=${table})`);
+      }
+    } finally { u.restore(); }
+  }
 });
 
 // ---------------------------------------------------------------- H2: spell provenance

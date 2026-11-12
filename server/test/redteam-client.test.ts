@@ -880,6 +880,8 @@ test('OT3-278 a skill raise reaches disk within the debounce, without a sweep or
   await new Promise((r) => setTimeout(r, 10_800));
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
   assert.equal(sk?.alchemy, 11, 'the raise was still only in memory');
+});
+
 // OT3-278 (false-positives F1): a same-cell load door (Vivec Justice Offices trapdoor) sends no
 // DoorState; the client now reports DoorUsed, and a landing on a retail same-cell door
 // destination right after it is not a teleport. A landing elsewhere still is.
