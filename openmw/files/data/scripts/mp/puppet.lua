@@ -820,6 +820,10 @@ return {
             end)
         end,
         MP_Pose = function(e)
+            -- OT3-278: a pose without a number t wedged the Interp buffer (its arithmetic threw on
+            -- every later push), and one without y/z threw in onUpdate every frame. Dropped here.
+            if type(e) ~= 'table' or type(e.t) ~= 'number' or type(e.x) ~= 'number'
+                or type(e.y) ~= 'number' or type(e.z) ~= 'number' then return end
             -- The peer is back and driving this actor again: re-arm. addScript on a script
             -- that is still attached is a silent no-op (no onInit), so this is the only
             -- place a degraded puppet learns the outage is over.

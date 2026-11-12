@@ -2705,6 +2705,14 @@ do
   run(1.5, true, 200)
   check('a blocked puppet 200 u from its owner is snapped after ~2 s, not before', early == 0 and farSnaps() >= 1,
     string.format('far snaps at 1.5 s: %d, at 3.0 s: %d', early, farSnaps()))
+  -- OT3-278 finding 27: a pose without t (Interp wedged) or without y/z (onUpdate threw every frame).
+  local okM, errM = pcall(function()
+    pup.eventHandlers.MP_Pose({ x = 0, flags = 16 })
+    pup.eventHandlers.MP_Pose({ x = 0, y = 0, flags = 16, t = now })
+    for _ = 1, 3 do pup.engineHandlers.onUpdate(dt); now = now + dt end
+    run(0.3, true, 0)
+  end)
+  check('a pose without t, y or z is dropped: no throw in MP_Pose or the next frames, later poses still play', okM, tostring(errM))
   -- a FRIEND's puppet (playerId, no actorKey) is never far-snapped: on a slow link it trails farther
   -- than 128 u for seconds, and the pop is worse than the lag (s172 #180: five snaps in one walk)
   do
