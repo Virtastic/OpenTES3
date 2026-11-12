@@ -54,6 +54,9 @@ cureCheck = "observe"
 # Message-rate burst: 5 s of msgsPerSec, so a lag spike's backlog is not a kick (a kick needs a
 # 3 s sustained overrun). Same as the default; listed so nobody lowers it.
 msgsBurst = 300
+# ActorAI position claims with no cause the server saw (default "enforce"): observe for the
+# playtest (counted, logged, let through).
+positionClaimCheck = "observe"
 
 [engine]
 # The engine the engine container serves. Empty = the first client to connect becomes the
@@ -116,10 +119,10 @@ webhookUrl = "<WEBHOOK_URL>"
 # their tables: [limits] probationHours and [engine] enforce.
 
 [rules]
-# Revive. true = a downed player can be stood up by another (core/downed.ts, bleed-out
-# 45/30/15 s); new and the most-requested thing to test with 10-30 humans, but new code on the
-# death path. false = death respawns as before.
-downed = true
+# Revive. DECIDED (OT3-406): off. true = a downed player can be stood up by another
+# (core/downed.ts, bleed-out 45/30/15 s), but it is new code on the death path; it goes on only
+# after harness scenarios s204 and s205 pass twice. false = death respawns as before.
+downed = false
 
 [login]
 # Sign-up. true = anyone with a verified Google/Discord account who reaches the URL gets an
@@ -132,7 +135,7 @@ allowRegistration = true
 # Kill effects from bystanders. "observe" = counted and applied (no tester loses a stage; data
 # for later); "enforce" = a co-fighter outside the killer's party loses the stage until relog.
 killEffectCheck = "observe"
-# [limits] cureCheck is set above, in [limits] (OT3-278).
+# [limits] cureCheck and positionClaimCheck are set above, in [limits].
 
 # =============================================================================== LEAVE
 # Defaults that are right for the playtest; listed so nobody changes them by accident.
@@ -145,6 +148,15 @@ killEffectCheck = "observe"
 # [sharing] peerStoryIsolation = true    peer writes never outrank a character's own
 # [sharing] peerWorldSeedOnly = false    true would make peer NPCs act on fresh-game globals
 # [limits] itemSourceCheck = "observe"   counts where items came from; never refuses
+# [limits] factionCheck = "observe"      a rank rise with no cause is counted, not refused
+# [limits] reachCheck = "observe"        a far take/open is counted, not refused
+# [rules]  pvp = false, duels = true     no open PvP; a duel both accepted is the only player
+#                                        damage, party members included (plugins/builtin/pvp.ts)
+# [rules]  restSky = "shared"            one sun for everyone
+# [rules]  playerCollision = "off"       strangers do not block doorways
+# [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
+# [economy] merchantPurse = "character"  each character sees its own merchant gold
+# [economy] containerSeedFallback = true a container the peer never seeded still opens
 # [limits] loginPerMinPerIp = 5, maxConnsPerIp = 8   right once trustedProxies is right
 # [simPeer] recoverRetryMinSec 60 / recoverRetryMaxSec 300 / misconfigRetrySec 900,
 #           refuseJoinsAfterSec 120, outageGraceSec 300, exitAfterUnsimulatedSec 3600,

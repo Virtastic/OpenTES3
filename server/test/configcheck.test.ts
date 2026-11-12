@@ -90,10 +90,11 @@ test('engine pin empty and enforce not refuse are WARNs', () => {
   assert.deepEqual(sev(run().findings, 'engine.enforce'), ['OK']);
 });
 
-test('trustedProxies empty is a WARN that says how to verify from the log', () => {
+test('trustedProxies empty is an ERROR for the playtest and a WARN for production; it says how to verify from the log', () => {
   const f = run({ limits: { trustedProxies: '[]' } }).findings.find((x) => x.rule === 'proxy.trusted')!;
-  assert.equal(f.severity, 'WARN');
+  assert.equal(f.severity, 'ERROR');
   assert.match(f.fix!, /conn\.open/);
+  assert.deepEqual(sev(run({ limits: { trustedProxies: '[]' } }, 'production').findings, 'proxy.trusted'), ['WARN']);
 });
 
 test('cdnClientIpHeader without cdnRanges is an ERROR (boot refuses it too)', () => {

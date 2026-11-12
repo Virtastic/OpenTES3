@@ -104,7 +104,9 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   // ---- client address through the proxy chain (net/http.ts) ----------------------------------
   try {
     validateProxyTrust(cfg.limits);
-    if (cfg.limits.trustedProxies.length === 0) add('proxy.trusted', '[limits] trustedProxies', 'WARN',
+    // The playtest runs behind the CDN and two Caddies (deploy/edge/README.md), so an empty list
+    // is always wrong there: an ERROR. A production server may face clients directly: a WARN.
+    if (cfg.limits.trustedProxies.length === 0) add('proxy.trusted', '[limits] trustedProxies', pt ? 'ERROR' : 'WARN',
       'empty: only the directly connected private peer is trusted (net/http.ts). Behind CDN -> edge Caddy -> engine Caddy -> gateway the last X-Forwarded-For entry is the EDGE container, so every player shares one address: loginPerMinPerIp (5/min) and maxConnsPerIp become server-wide. The checker cannot see the chain',
       'trustedProxies = ["<DOCKER_SUBNET_CIDR>"] (the network the two Caddies share; docker network inspect). Verify after the deploy: two different clients\' conn.open / auth.* log lines must show two different public addresses, never a private one (deploy/edge/README.md)');
     else add('proxy.trusted', '[limits] trustedProxies', 'OK', `${cfg.limits.trustedProxies.length} hop range(s); verify in the log that conn.open shows players' public addresses`);
