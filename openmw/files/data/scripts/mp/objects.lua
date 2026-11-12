@@ -21,6 +21,7 @@ local worldmp = require('scripts.mp.world')
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
 local variants = require('scripts.mp.variants') -- OT3-268
+local scriptfx = require('scripts.mp.scriptfx') -- OT3-307
 
 local objects = {}
 
@@ -1683,6 +1684,9 @@ for name, fn in pairs(handlers) do
 end
 
 objects.handlers = handlers
+-- OT3-307: a world script's pose, sound and message from the peer (scripts/mp/scriptfx.lua).
+for name, fn in pairs(scriptfx.handlers) do handlers[name] = fn end
+objects.scriptfx = scriptfx
 
 -- ---------------------------------------------------------------- script notes
 
@@ -2235,6 +2239,10 @@ function objects.init(d)
         print('[mp] WARNING: I.Activation unavailable -- pickups are announced, not requested')
     end
     deps = d
+    scriptfx.init({ -- OT3-307
+        sendAddressed = sendAddressed, send = mp.sendEvent, resolveBody = resolveBody, cellArgFor = cellArgFor,
+        teleport = retry.teleport, playerFn = d and d.playerFn,
+    })
 end
 
 return objects

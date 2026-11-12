@@ -286,7 +286,16 @@ namespace MWMP
         // added), stat (mRecordId = "set:health" | "mod:magicka" | "modcurrent:fatigue" ...,
         // mValue), resurrect.
         bool mOrder = false;
-        float mValue = 0.f; // stat
+        float mValue = 0.f; // stat; OT3-307 sound*: the volume
+        // OT3-307: WHAT A WORLD SCRIPT SHOWED OR PLAYED ON THE SIM PEER, where nobody sees or hears
+        // it (notesWorldEffect). pose (mRef in mCellKey; mPos, mRotX / mRotY / mRotZ, mHasRot): a
+        // script moved or turned an object, the latest pose per ref. sound3d | soundloop |
+        // soundstop (mRef, mRecordId = the sound, mValue = volume, mPitch) and sound2d (no ref:
+        // the causing player's sound). messagebox (mCellName = the text; mRef when the script
+        // has an object): shown to the causing player only.
+        float mRotX = 0.f; // pose
+        float mRotY = 0.f; // pose
+        float mPitch = 1.f; // sound*
     };
     void recordScriptNote(ScriptNote note);
     /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey
@@ -302,6 +311,13 @@ namespace MWMP
      *  records its note with mOrder set and skips applying it to the puppet where the holder's
      *  stream would fight it (AI packages, combat, casts, dynamic stats, resurrect). */
     bool ordersPuppet(const MWWorld::Ptr& target);
+    /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
+     *  dialogue result or "@activate", never with an empty class table): what it shows or plays
+     *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
+     *  are never noted. */
+    bool worldScriptRunning();
+    /** OT3-307: worldScriptRunning() and notesEffectOn(target). */
+    bool notesWorldEffect(const MWWorld::Ptr& target);
 
     /** OT3-286 / OT3-283: WHICH SCRIPT IS RUNNING, AND FOR WHOM. A scope around one script run
      *  (ScriptManager::run, a dialogue result, a local or global script's frame, a forwarded

@@ -630,6 +630,17 @@ namespace MWMP
                     e["order"] = true;
                 if (n.mKind == "stat" || n.mKind == "ai") // ai: a follow / escort / wander's duration
                     e["value"] = n.mValue;
+                // OT3-307 (puppets.hpp ScriptNote): a world script's sound and pose on the peer.
+                if (n.mKind.rfind("sound", 0) == 0)
+                {
+                    e["value"] = n.mValue;
+                    e["pitch"] = n.mPitch;
+                }
+                if (n.mKind == "pose")
+                {
+                    e["rotX"] = n.mRotX;
+                    e["rotY"] = n.mRotY;
+                }
                 if (!n.mScript.empty())
                     e["script"] = n.mScript;
                 if (n.mBy > 0) // OT3-283: the causing player (sim peer)

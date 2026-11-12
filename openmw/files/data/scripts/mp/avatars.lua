@@ -941,9 +941,15 @@ M.pendingNotes = function() return pendingNotes end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
+    -- OT3-307: a world script's pose settles before the meter, and a loop sound already sent is
+    -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
+    local fx, now = objects.scriptfx, core.getRealTime()
     if ok and notes then
-        for _, n in ipairs(notes) do queueNote(n) end
+        for _, n in ipairs(notes) do
+            if not (fx and fx.take(n, now)) then queueNote(n) end
+        end
     end
+    if fx then fx.flushPoses(now) end
     if #pendingNotes == 0 then return end
     local sec = math.floor(core.getRealTime())
     if sec ~= noteSendSec then noteSendSec, noteSendCount = sec, 0 end
@@ -985,6 +991,8 @@ function M.dispatchNote(n)
             worldmp.noteModRegion(n) -- OT3-83
         elseif n.kind == 'crimepursue' then
             actors.noteCrimeCombat(n, true) -- a guard's arrest chase, same claim
+        elseif objects.scriptfx and objects.scriptfx.KINDS[n.kind] then
+            objects.scriptfx.onNote(n) -- OT3-307
         elseif objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
             objects.onScriptEffect(n) -- OT3-286
         else

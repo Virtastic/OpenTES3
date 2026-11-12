@@ -550,6 +550,18 @@ namespace MWMP
             note.mScript = runningScript();
         if (note.mBy == 0)
             note.mBy = currentCauser();
+        // OT3-307: a pose is a level as well (Rotate / Move run every frame): one pending pose
+        // per ref, the latest. A loop sound restarted every frame (a headless GetSoundPlaying)
+        // is one pending note per (ref, sound).
+        if (note.mKind == "pose" || note.mKind == "soundloop")
+        {
+            for (ScriptNote& pending : scriptNotes())
+                if (pending.mKind == note.mKind && pending.mRef == note.mRef && pending.mRecordId == note.mRecordId)
+                {
+                    pending = std::move(note);
+                    return;
+                }
+        }
         // OT3-286: a script effect is a level per (kind, ref, item), not a count of calls: a
         // script that runs AddItem / MoveWorld / AiWander every frame leaves ONE pending note
         // (counts summed for items, the latest args otherwise) until the queue drains. And the
@@ -603,6 +615,21 @@ namespace MWMP
         if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
             return false;
         return scriptClassOf(script) == ScriptClass::Client;
+    }
+
+    bool worldScriptRunning()
+    {
+        if (!isSimPeer())
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+            return false;
+        return scriptClassOf(script) == ScriptClass::World;
+    }
+
+    bool notesWorldEffect(const MWWorld::Ptr& target)
+    {
+        return worldScriptRunning() && notesEffectOn(target);
     }
 
     bool notesEffectOn(const MWWorld::Ptr& target)

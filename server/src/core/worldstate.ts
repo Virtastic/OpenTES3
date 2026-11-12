@@ -33,6 +33,7 @@ import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
+import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
@@ -933,6 +934,15 @@ export class WorldState {
   }
 
   // OT3-291: client-class script orders on peer-owned actors (core/scriptorders.ts).
+  // OT3-307: a world script's pose, sound and message from the sim peer (core/scriptfx.ts).
+  readonly scriptFx = new ScriptFx({
+    holderOf: (cellKey) => this.authority.holderOf(cellKey),
+    epochOf: (cellKey) => this.authority.currentEpoch(cellKey),
+    roster: { get: (id) => this.roster.get(id) },
+    relay: (cellKey, exceptId, name, body, refKey) => this.relayActor(cellKey, exceptId, name, body, refKey),
+    present: (p, cellKey, refKey) => this.refPresentFor(p, cellKey, refKey),
+  });
+
   readonly scriptOrders = new ScriptOrders({
     holderOf: (cellKey) => this.authority.holderOf(cellKey),
     player: (id) => this.roster.get(id),
@@ -1258,6 +1268,11 @@ export class WorldState {
       const body = value instanceof Map ? value : undefined;
       if (!body) this.invalid(player, name);
       else this.enqueue(() => this.actorEvent(player, name, body));
+      return true;
+    }
+    if (SCRIPT_FX_EVENTS.has(name)) { // OT3-307
+      if (value instanceof Map) this.scriptFx.handle(player, name, value);
+      else this.invalid(player, name);
       return true;
     }
     if (!WORLD_EVENTS.has(name)) return false;
@@ -3297,6 +3312,7 @@ export class WorldState {
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', body);
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
+      else this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
     }
   }
 

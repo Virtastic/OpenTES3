@@ -87,6 +87,29 @@ namespace MWScript
                 note.mRotZ = pos.rot[2];
                 MWMP::recordScriptNote(std::move(note));
             }
+
+            // OT3-307: a WORLD script moved or turned an object on the sim peer (a bardoor gate's
+            // Rotate, a lever's Move) and nobody saw it. Noted as "pose" with the whole placement
+            // -- position and all three angles -- under the cell it is in (`cellKeyBefore`, from
+            // moveEffectCell; "" = not noted). recordScriptNote keeps the latest per ref and
+            // scripts/mp sends the pose the object comes to rest at, once. Not an actor (the
+            // actor stream carries those) and not a move into another cell.
+            void notePose(const MWWorld::Ptr& ptr, const std::string& cellKeyBefore)
+            {
+                if (cellKeyBefore.empty() || !ptr.isInCell() || ptr.getClass().isActor()
+                    || !MWMP::notesWorldEffect(ptr) || MWMP::cellKeyOf(*ptr.getCell()) != cellKeyBefore)
+                    return;
+                const ESM::Position& pos = ptr.getRefData().getPosition();
+                MWMP::ScriptNote note = MWMP::effectNote("pose", ptr);
+                note.mPos[0] = pos.pos[0];
+                note.mPos[1] = pos.pos[1];
+                note.mPos[2] = pos.pos[2];
+                note.mHasRot = true;
+                note.mRotX = pos.rot[0];
+                note.mRotY = pos.rot[1];
+                note.mRotZ = pos.rot[2];
+                MWMP::recordScriptNote(std::move(note));
+            }
         }
 
         void moveStandingActors(const MWWorld::Ptr& ptr, const osg::Vec3f& diff)
@@ -255,6 +278,7 @@ namespace MWScript
                         ptr, osg::Vec3f(ax, ay, angle), MWBase::RotationFlag_none);
                 if (note)
                     noteScriptMove(ptr, noteCell, false);
+                notePose(ptr, moveEffectCell(ptr)); // OT3-307
             }
         };
 
@@ -410,6 +434,7 @@ namespace MWScript
                 if (note)
                     noteScriptMove(moved, noteCell, true);
                 noteMoveEffect(moved, effectCell);
+                notePose(moved, effectCell); // OT3-307
             }
         };
 
@@ -766,6 +791,7 @@ namespace MWScript
                 else if (axis == "y")
                     rot.y() += rotation;
                 MWBase::Environment::get().getWorld()->rotateObject(ptr, rot);
+                notePose(ptr, moveEffectCell(ptr)); // OT3-307: per frame; the latest pose is kept
             }
         };
 
@@ -829,6 +855,7 @@ namespace MWScript
                 if (note)
                     noteScriptMove(moved, noteCell, false);
                 noteMoveEffect(moved, effectCell);
+                notePose(moved, effectCell); // OT3-307
             }
         };
 
@@ -883,6 +910,7 @@ namespace MWScript
                     noteScriptMove(moved, noteCell, true);
                 // Per frame too: one pending effect per ref (recordScriptNote coalesces).
                 noteMoveEffect(moved, effectCell);
+                notePose(moved, effectCell); // OT3-307
             }
         };
 
@@ -926,6 +954,7 @@ namespace MWScript
                     noteScriptMove(moved, noteCell, true);
                 // Per frame too: one pending effect per ref (recordScriptNote coalesces).
                 noteMoveEffect(moved, effectCell);
+                notePose(moved, effectCell); // OT3-307
             }
         };
 

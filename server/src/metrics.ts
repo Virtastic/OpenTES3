@@ -410,6 +410,11 @@ export const metrics = {
   // combat | aisetting | cast | spell | stat | resurrect | unknown; result: forwarded | peer |
   // unknown | out_of_reach | no_holder | own_holder | absent_in_phase | target | bounds |
   // duplicate | idempotent | rate | follower_owned | follower_cap.
+  // OT3-307: a world script's pose, sound and message from the sim peer (core/scriptfx.ts).
+  // event: ObjectPose | ScriptSound | ScriptMessage; result: relayed | to_causer | duplicate |
+  // unattributed | rate | invalid | not_peer | not_holder.
+  scriptFx: reg(
+    new Counter('omwmp_script_fx_total', 'World-script poses, sounds and messages from the sim peer, by what became of them.', ['event', 'result'])),
   scriptOrders: reg(
     new Counter('omwmp_script_orders_total', 'Client-class script orders on peer-owned actors, by what became of them.', ['kind', 'result'])),
   // OT3-267: requests refused because their target is not in the requester's phase of the cell.

@@ -1656,7 +1656,7 @@ do
   -- between them missing: armour and block never progressed. Asserted for every handler.
   do
     local all = {}
-    for _, name in ipairs({ 'global', 'actors', 'admin', 'avatar', 'combat', 'companion', 'identity', 'net', 'objects', 'puppet', 'quests', 'social', 'world' }) do
+    for _, name in ipairs({ 'global', 'actors', 'admin', 'avatar', 'combat', 'companion', 'identity', 'net', 'objects', 'puppet', 'quests', 'social', 'world', 'scriptfx' }) do
       local f = io.open('./openmw/files/data/scripts/mp/' .. name .. '.lua')
       if f then all[#all + 1] = f:read('*a'); f:close() end
     end
@@ -2113,7 +2113,7 @@ do
   local g = globalSrc()
   check('scriptNotesTick queues notes and sends at most NOTE_SENDS_PER_SEC a second',
     g:find('local NOTE_SENDS_PER_SEC = 20', 1, true) ~= nil
-    and g:find('for _, n in ipairs(notes) do queueNote(n) end', 1, true) ~= nil
+    and g:find('if not (fx and fx.take(n, now)) then queueNote(n) end', 1, true) ~= nil -- OT3-307: poses settle first
     and g:find('pendingNotes[#pendingNotes + 1] = n', 1, true) ~= nil
     and g:find('while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do', 1, true) ~= nil)
   local c = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
@@ -9051,6 +9051,129 @@ do
   check('the hook forwards every transaction while Joined (objects.lua filters)',
     gl:find("if net.state == 'Joined' then\n                local ok, err = pcall(objects.onItemTransferred", 1, true) ~= nil)
   package.loaded['scripts.mp.objects'] = nil
+end
+
+-- OT3-307: what a world script shows or plays on the sim peer reaches the players.
+print('OT3-307 world-script poses, sounds and messages')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local hp, pp, lb = src('mwmp/puppets.hpp'), src('mwmp/puppets.cpp'), src('mwmp/luabindings.cpp')
+  local te, se, ic = src('mwscript/transformationextensions.cpp'), src('mwscript/soundextensions.cpp'), src('mwscript/interpretercontext.cpp')
+  local wsr = pp:match('bool worldScriptRunning%(%)(.-)\n    }') or ''
+  check('only the sim peer running a WORLD-class script notes (never a both-class one, a dialogue result or an empty table)',
+    wsr:find('if (!isSimPeer())', 1, true) ~= nil and wsr:find("script[0] == '@'", 1, true) ~= nil
+    and wsr:find('return scriptClassOf(script) == ScriptClass::World;', 1, true) ~= nil
+    and hp:find('bool notesWorldEffect(const MWWorld::Ptr& target);', 1, true) ~= nil)
+  check('a pose / loop sound is one pending note per ref (the latest), after the script and causer are stamped',
+    pp:find('if (note.mKind == "pose" || note.mKind == "soundloop")', 1, true) ~= nil
+    and pp:find('note.mBy = currentCauser();\n        // OT3-307', 1, true) ~= nil)
+  check('ScriptNote carries the pose angles and the pitch, appended after every positional field',
+    hp:find('float mRotX = 0.f; // pose\n        float mRotY = 0.f; // pose\n        float mPitch = 1.f; // sound*\n    };', 1, true) ~= nil)
+  check('takeScriptNotes hands Lua the volume, pitch and the x / y angles',
+    lb:find('e["pitch"] = n.mPitch;', 1, true) ~= nil and lb:find('e["rotX"] = n.mRotX;', 1, true) ~= nil)
+  local rot = te:match('class OpRotate : public(.-)\n        };') or ''
+  check('Rotate (bardoor) notes its pose; SetAngle, SetPos, SetAtStart, Move and MoveWorld too',
+    rot:find('notePose(ptr, moveEffectCell(ptr));', 1, true) ~= nil
+    and select(2, te:gsub('notePose%(moved, effectCell%); // OT3%-307', '')) == 4
+    and select(2, te:gsub('notePose%(ptr, moveEffectCell%(ptr%)%)', '')) == 2)
+  check('a pose skips actors and a move into another cell',
+    te:find('|| ptr.getClass().isActor()', 1, true) ~= nil and te:find('MWMP::cellKeyOf(*ptr.getCell()) != cellKeyBefore', 1, true) ~= nil)
+  check('scriptfx.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptfx.lua', 1, true) ~= nil)
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('the note poller settles poses before the meter and routes the fx kinds',
+    av:find('if not (fx and fx.take(n, now)) then queueNote(n) end', 1, true) ~= nil
+    and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now) end', 1, true) ~= nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+
+  -- Behaviour: the peer side.
+  fresh()
+  package.loaded['scripts.mp.scriptfx'] = nil
+  local env = stubs.install({ system = true })
+  local fx = require('scripts.mp.scriptfx')
+  local sent = {}
+  fx.init({
+    send = function(name, body) sent[#sent + 1] = { name = name, body = body } end,
+    sendAddressed = function(name, obj, body) body.ref = obj; sent[#sent + 1] = { name = name, body = body }; return true end,
+  })
+  local gate = { id = 'gate1', recordId = 'active_com_bar_door', isValid = function() return true end }
+  local now = 100
+  for i = 1, 30 do -- a one-second Rotate x, 110: a pose a frame
+    fx.take({ kind = 'pose', ref = gate, cellKey = 'balmora, clagius clanler: outfitter', x = 1, y = 2, z = 3, rotX = i * 0.064, rotY = 0, rotZ = 1.5, script = 'bardoor' }, now)
+    fx.flushPoses(now)
+    now = now + 1 / 30
+  end
+  check('a pose a frame sends nothing while the gate is still turning', #sent == 0, tostring(#sent))
+  fx.flushPoses(now + 0.31)
+  check('...and ONE ObjectPose once it has stood still, with all three angles',
+    #sent == 1 and sent[1].name == 'ObjectPose' and sent[1].body.ref == gate and math.abs(sent[1].body.rotX - 1.92) < 1e-6
+    and sent[1].body.rotZ == 1.5 and sent[1].body.x == 1 and sent[1].body.cellKey == 'balmora, clagius clanler: outfitter')
+  fx.flushPoses(now + 5)
+  check('...once', #sent == 1)
+  check('a pose is consumed before the meter', fx.take({ kind = 'pose', ref = gate, cellKey = 'x', x = 0 }, now) == true)
+  sent = {}
+  local lava = { id = 'lava1', isValid = function() return true end }
+  local loop = { kind = 'soundloop', ref = lava, cellKey = 'x', recordId = 'lava layer', value = 1, pitch = 1 }
+  check('a first loop note is queued', fx.take(loop, 200) == false)
+  check('the same loop within the refresh window is dropped', fx.take(loop, 210) == true)
+  check('...and goes out again after it', fx.take(loop, 231) == false)
+  fx.onNote(loop)
+  check('a loop becomes ScriptSound mode=loop on the object', sent[1].name == 'ScriptSound' and sent[1].body.mode == 'loop'
+    and sent[1].body.sound == 'lava layer' and sent[1].body.ref == lava and sent[1].body.cellKey == 'x')
+  fx.onNote({ kind = 'sound3d', ref = gate, cellKey = 'x', recordId = 'Door Creaky Open', value = 9, pitch = 0, by = 4, script = 'bardoor' })
+  check('a one-shot carries the causer and clamps volume / pitch', sent[2].body.mode == 'once' and sent[2].body.by == 4
+    and sent[2].body.volume == 4 and sent[2].body.pitch == 0.1)
+  fx.onNote({ kind = 'sound2d', recordId = 'Dwemer Door Open', value = 1, pitch = 1, by = 4 })
+  check('a 2D sound has no object and names the causer', sent[3].body.mode == '2d' and sent[3].body.ref == nil and sent[3].body.by == 4)
+  fx.onNote({ kind = 'messagebox', cellName = 'This door is blocked.', by = 4, cellKey = 'x', script = 'blockeddoor' })
+  check('a message becomes ScriptMessage for the causer', sent[4].name == 'ScriptMessage' and sent[4].body.text == 'This door is blocked.'
+    and sent[4].body.by == 4)
+  check('a note with nothing to say sends nothing', fx.onNote({ kind = 'messagebox', cellName = '' }) == false
+    and fx.onNote({ kind = 'sound3d', ref = gate, recordId = 'x' }) == false and #sent == 4)
+
+  -- Behaviour: the client side.
+  fresh()
+  package.loaded['scripts.mp.scriptfx'] = nil
+  env = stubs.install({ system = false })
+  local ops = {}
+  local util = package.loaded['openmw.util']
+  util.transform = {
+    rotateX = function(a) return { 'X', a } end, rotateY = function(a) return { 'Y', a } end, rotateZ = function(a) return { 'Z', a } end,
+  }
+  local mt = { __mul = function(a, b) return setmetatable({ a, b }, getmetatable(a)) end }
+  for _, k in ipairs({ 'rotateX', 'rotateY', 'rotateZ' }) do
+    local f = util.transform[k]
+    util.transform[k] = function(a) return setmetatable(f(a), mt) end
+  end
+  env.core.sound = {
+    playSound3d = function(id, obj, o) ops[#ops + 1] = { 'play', id, obj, o } end,
+    stopSound3d = function(id, obj) ops[#ops + 1] = { 'stop', id, obj } end,
+    isSoundPlaying = function() return false end,
+  }
+  fx = require('scripts.mp.scriptfx')
+  local me = { id = 'player', sendEvent = function(_, name, d) ops[#ops + 1] = { 'event', name, d } end }
+  local teleports = {}
+  fx.init({
+    resolveBody = function(d) return d.ref end, cellArgFor = function(c) return c end, playerFn = function() return me end,
+    teleport = function(obj, cell, pos, _, o) teleports[#teleports + 1] = { obj = obj, cell = cell, pos = pos, rot = o.rotation } end,
+  })
+  fx.handlers.MP_ObjectPose({ ref = gate, cellKey = 'balmora, x', x = 1, y = 2, z = 3, rotX = 1.92, rotY = 0, rotZ = 1.5 })
+  local t = teleports[1]
+  check('a client snaps its copy of the gate to the pose, angles composed X then Y then Z',
+    t and t.obj == gate and t.cell == 'balmora, x' and t.pos.x == 1 and t.pos.z == 3
+    and t.rot[1][1][1] == 'X' and t.rot[1][1][2] == 1.92 and t.rot[1][2][1] == 'Y' and t.rot[2][1] == 'Z' and t.rot[2][2] == 1.5)
+  fx.handlers.MP_ObjectPose({ ref = gate, x = 'bad' })
+  check('a malformed pose is ignored', #teleports == 1)
+  fx.handlers.MP_ScriptSound({ ref = gate, mode = 'once', sound = 'Door Creaky Open', volume = 1, pitch = 1 })
+  fx.handlers.MP_ScriptSound({ ref = lava, mode = 'loop', sound = 'lava layer' })
+  fx.handlers.MP_ScriptSound({ ref = lava, mode = 'stop', sound = 'lava layer' })
+  fx.handlers.MP_ScriptSound({ mode = '2d', sound = 'Dwemer Door Open' })
+  check('sounds play on the object (once, loop), stop, and a 2D one on the player',
+    ops[1][1] == 'play' and ops[1][3] == gate and not ops[1][4].loop and ops[2][4].loop == true and ops[3][1] == 'stop'
+    and ops[4][1] == 'play' and ops[4][3] == me)
+  fx.handlers.MP_ScriptMessage({ text = 'This door is blocked.' })
+  check('a message is handed to the player script', ops[5][1] == 'event' and ops[5][2] == 'MP_ScriptMessage' and ops[5][3].text == 'This door is blocked.')
+  package.loaded['scripts.mp.scriptfx'] = nil
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))
