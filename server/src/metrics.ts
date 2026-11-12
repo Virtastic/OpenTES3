@@ -376,6 +376,12 @@ export const metrics = {
   // OT3-267: requests refused because their target is not in the requester's phase of the cell.
   phaseRefused: reg(
     new Counter('omwmp_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),
+  // OT3-265: quest effects on phase-relevant refs (phase/capture.ts). result: captured | noop |
+  // conflict | deduped (an unattributed or second copy of an attributed capture) | held |
+  // world_unattributed (applied to the shared world after the hold) | unattributed (a
+  // ScriptEffect nobody was named for) | transient (ai/combat: no fact).
+  phaseCaptures: reg(
+    new Counter('omwmp_phase_captures_total', 'Quest effects on phase-relevant refs, by what became of them.', ['kind', 'result'])),
   actorBatchRejected: reg(
     new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports

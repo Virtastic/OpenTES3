@@ -117,6 +117,9 @@ export class ContentTable {
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
+  /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
+   *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
+  private phaseRefs = new Map<string, Set<string>>();
   private readonly doc: ContentTableDoc;
 
   private constructor(doc: ContentTableDoc) {
@@ -142,6 +145,38 @@ export class ContentTable {
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
+  }
+
+  /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys
+   *  matter here; the record id of each ref is kept for the S7 effect check. */
+  setPhaseRefs(table: Record<string, Record<string, { id?: unknown }>>): void {
+    this.phaseRefs = new Map();
+    this.phaseRefIds = new Map();
+    for (const [cell, refs] of Object.entries(table)) {
+      if (!refs || typeof refs !== 'object') continue;
+      const lc = cell.toLowerCase();
+      this.phaseRefs.set(lc, new Set(Object.keys(refs)));
+      for (const [r, row] of Object.entries(refs)) {
+        if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
+      }
+    }
+  }
+  private phaseRefIds = new Map<string, string>();
+
+  /** OT3-265: can some quest change this ref? (false for everything without a table) */
+  isPhaseRef(cellKey: string, refKey: string): boolean {
+    return this.phaseRefs.get(cellKey.toLowerCase())?.has(refKey) === true;
+  }
+
+  /** The record id of a phase-relevant ref, as the scanner saw it. */
+  phaseRefId(cellKey: string, refKey: string): string | undefined {
+    return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+
+  get phaseRefCount(): number {
+    let n = 0;
+    for (const s of this.phaseRefs.values()) n += s.size;
+    return n;
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
@@ -243,6 +278,13 @@ export class ContentTable {
         log('info', 'content_table.script_classes', c ? { world: c.world.length, client: c.client.length, both: c.both.length, worldOnActivate: c.worldOnActivate?.length ?? 0 } : { empty: true });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_script_classes', { error: String(err) });
+      }
+      // OT3-265: the refs a quest can change. Missing = none: every object event is shared, as before.
+      try {
+        table.setPhaseRefs(JSON.parse(await readFile(join(phaseDir, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: unknown }>>);
+        log('info', 'content_table.phase_refs', { cells: table.phaseRefs.size, refs: table.phaseRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_refs', { error: String(err) });
       }
     }
     return table;

@@ -1,0 +1,268 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-265 (P3): A QUEST EFFECT ON A PHASE-RELEVANT REF IS THE CAUSER'S FACT, NOT THE WORLD'S.
+//
+// Every object event and ScriptEffect the server accepts passes through `capture` first:
+//
+//   not phase-relevant (phase-refs.json does not list the ref, or there is no table)
+//       -> 'world': exactly today's shared path, untouched.
+//   phase-relevant, a causer known (core/causer.ts)
+//       -> written as that character's fact (facts.ts, through phaseFacts / changeFact); the
+//          shared cell doc is not touched and nothing is relayed to anyone else. The causer's
+//          own screen follows the fact delta changeFact pushes -- except the session that
+//          REPORTED it, which already applied the effect locally (no echo, no contradiction).
+//   phase-relevant, nobody known
+//       -> stays a world effect, but see DOUBLE REPORTING below.
+//
+// Mapping (event -> fact):
+//   ObjectEnabled false, ScriptEffect setdelete -> disabled. SetDelete is a disable that can
+//       never be undone on the client (a deleted ref is removed); as a fact it must stay
+//       clearable (a later stage, a quest reset), and to the viewer and the peer a deleted
+//       ref and a disabled one look the same. So no new kind.
+//   ObjectEnabled true                          -> enabled
+//       A visibility fact that flips back to its opposite is CLEARED instead (the ref is back
+//       to what the world says), and one that equals the shared doc's explicit row is not
+//       written at all (a fact records how this character's world differs from the base).
+//   ScriptEffect kill                           -> dead (and the peer's ActorDeath for it is
+//       not recorded in the shared doc while that capture is fresh)
+//   ScriptEffect move                           -> moved{cell: destCellKey ?? cellKey, pos, rot}
+//   ScriptEffect lock / unlock, peer ObjectLock -> lock{level} (0 = unlocked)
+//   ScriptEffect additem / removeitem           -> invDelta, accumulated per record id
+//   ScriptEffect ai / combat                    -> no fact (transient behaviour; OT3-291
+//                                                  forwards them to the peer). Counted only.
+// A ref holds ONE fact (facts.ts). A write never replaces a fact that outranks it
+// (dead > disabled/enabled > moved > lock = invDelta); a refused write is counted `conflict`.
+//
+// DOUBLE REPORTING. With [sharing] scriptClasses off every engine runs every script, so one
+// quest effect can arrive twice: from the causing client (attributed) and from the peer, often
+// unattributed. If the peer's copy went to the shared world it would hide the NPC for
+// everyone. So an UNATTRIBUTED peer report on a phase-relevant ref that the world would apply
+// (ObjectEnabled, ObjectLock) is:
+//   - dropped when an attributed report of the same (cell, ref, slot) was captured within
+//     WINDOW_MS before it;
+//   - otherwise held for WINDOW_MS and dropped if an attributed report lands meanwhile;
+//   - otherwise applied to the world exactly as before, counted `world_unattributed` and logged.
+// A genuinely world-caused effect (no player involved) thus still lands, WINDOW_MS late. With
+// the switch on the peer simply stops sending the copies; nothing here changes.
+// When a dropped (or captured) copy came from the peer, the peer had already applied it to its
+// single copy of the ref: `correctPeer` puts that copy back to the base (server.ts).
+//
+// Attributed reports from two sources (the client and the peer naming the same character) are
+// the same fact twice: idempotent for every kind but invDelta, where a second report from a
+// DIFFERENT reporter of the same (item, count) within WINDOW_MS is ignored.
+import { log } from '../log';
+import { metrics } from '../metrics';
+import { MAX_INV_DELTA_ITEMS, type CellFacts, type Fact } from './facts';
+
+export type CaptureKind = 'enable' | 'disable' | 'setdelete' | 'kill' | 'death' | 'move' | 'lock' | 'unlock'
+  | 'additem' | 'removeitem' | 'ai' | 'combat';
+
+export interface CaptureEvent {
+  kind: CaptureKind;
+  /** effect: a ScriptEffect (script-caused by construction). object: ObjectEnabled /
+   *  ObjectLock / ObjectMove / ActorDeath, which a human also sends for its own hands. */
+  origin: 'effect' | 'object';
+  cellKey: string;
+  refKey: string;
+  args: { level?: number | null; item?: string; count?: number; x?: number; y?: number; z?: number; rotZ?: number;
+    destCellKey?: string; deleted?: boolean };
+  causerCharId?: string;
+  fromId: number;
+  system: boolean;
+  /** The shared doc's explicit enabled row for the ref (undefined = content default). */
+  baseOn?: boolean;
+  script?: string;
+}
+
+/** world: take today's shared path. captured: written as a fact (or already true). held: parked
+ *  WINDOW_MS, applyWorld runs later unless an attributed copy arrives. dropped: a duplicate of
+ *  an attributed capture. ignored: no fact for this kind. refused: S7 enforcement. */
+export type Verdict = 'world' | 'captured' | 'held' | 'dropped' | 'ignored' | 'refused';
+
+export interface CaptureDeps {
+  isPhaseRef(cellKey: string, refKey: string): boolean;
+  facts(charId: string, cellKey: string): CellFacts | undefined;
+  /** Writes (fact) or clears (undefined) one ref's fact for EVERY listed character. P11 passes
+   *  the party here; today the list is the causer alone. skipPlayerId: the reporting session,
+   *  which already shows the effect and must not be sent the delta. */
+  writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, skipPlayerId?: number): boolean;
+  /** The characters a capture by `charId` is written for (P11: the party). Default: just them. */
+  sharers?(charId: string): string[];
+  /** The peer applied an enable/disable we did not take into the world: put its copy back. */
+  correctPeer?(peerId: number, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): void;
+  now?(): number;
+  windowMs?: number;
+}
+
+export const WINDOW_MS = 3000;
+const MAX_INV_COUNT = 65535;
+const LEDGER_PRUNE_AT = 4096;
+
+type Slot = 'disabled' | 'enabled' | 'dead' | 'moved' | 'lock' | 'inv';
+const SLOT: Record<CaptureKind, Slot | undefined> = {
+  enable: 'enabled', disable: 'disabled', setdelete: 'disabled', kill: 'dead', death: 'dead', move: 'moved',
+  lock: 'lock', unlock: 'lock', additem: 'inv', removeitem: 'inv', ai: undefined, combat: undefined,
+};
+const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2 };
+
+export class PhaseCapture {
+  /** cell|ref|slot -> when an attributed report of it was last captured, and for whom. */
+  private ledger = new Map<string, { at: number; charId: string }>();
+  /** char|cell|ref|item|count -> { at, fromId } (invDelta double-report guard). */
+  private invSeen = new Map<string, { at: number; fromId: number }>();
+  private held = new Map<string, { timer: ReturnType<typeof setTimeout>; ev: CaptureEvent }>();
+  /** Public so a test can shorten it. */
+  windowMs: number;
+
+  constructor(private deps: CaptureDeps) {
+    this.windowMs = deps.windowMs ?? WINDOW_MS;
+  }
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+
+  /** Is this ref one some quest can change? (the other paths are never touched otherwise) */
+  relevant(cellKey: string, refKey: string): boolean { return this.deps.isPhaseRef(cellKey, refKey); }
+
+  /** Was an attributed report of this (cell, ref, slot) captured within the window? */
+  fresh(cellKey: string, refKey: string, kind: CaptureKind, charId?: string): boolean {
+    const slot = SLOT[kind];
+    if (!slot) return false;
+    const e = this.ledger.get(`${cellKey.toLowerCase()}|${refKey}|${slot}`);
+    return e !== undefined && this.now() - e.at <= this.windowMs && (charId === undefined || e.charId === charId);
+  }
+
+  capture(ev: CaptureEvent, applyWorld?: () => void): Verdict {
+    if (!this.deps.isPhaseRef(ev.cellKey, ev.refKey)) return 'world';
+    const count = (result: string) => metrics.phaseCaptures.inc({ kind: ev.kind, result });
+    if (ev.kind === 'ai' || ev.kind === 'combat') { count('transient'); return 'ignored'; }
+    const slot = SLOT[ev.kind]!;
+    const key = `${ev.cellKey.toLowerCase()}|${ev.refKey}|${slot}`;
+
+    // A human's own hands (a lockpick, a drag) and every ActorDeath are not script effects:
+    // they stay shared unless they are the state change of an effect just captured.
+    const handsOrDeath = ev.origin === 'object' && ev.kind !== 'enable' && ev.kind !== 'disable'
+      && (!ev.system || ev.kind === 'death' || ev.kind === 'move');
+    if (handsOrDeath) {
+      // A human's poll report of its own script's lock is dropped; another player's lockpick is not.
+      if (!this.fresh(ev.cellKey, ev.refKey, ev.kind, ev.system ? undefined : ev.causerCharId ?? '')) return 'world';
+      count('deduped');
+      return 'dropped';
+    }
+
+    if (ev.causerCharId !== undefined) {
+      const ok = this.write(ev, ev.causerCharId);
+      if (ok === 'conflict') { count('conflict'); return 'captured'; }
+      this.ledger.set(key, { at: this.now(), charId: ev.causerCharId });
+      this.prune();
+      const h = this.held.get(key);
+      if (h) { clearTimeout(h.timer); this.held.delete(key); count('deduped'); this.correct(h.ev); }
+      if (ev.system) this.correct(ev);
+      count(ok === 'noop' ? 'noop' : 'captured');
+      log(ev.kind === 'move' ? 'debug' : 'info', 'phase.capture', {
+        kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, charId: ev.causerCharId, script: ev.script ?? null,
+        from: ev.system ? 'peer' : 'human', result: ok,
+      });
+      return 'captured';
+    }
+
+    // Nobody known.
+    if (this.fresh(ev.cellKey, ev.refKey, ev.kind)) {
+      count('deduped');
+      if (ev.system) this.correct(ev);
+      return 'dropped';
+    }
+    if (!applyWorld || !ev.system) {
+      // A ScriptEffect is not applied anywhere today; the world copy of its state travels on
+      // the object events. Counted so the gap is visible.
+      count('unattributed');
+      log('info', 'phase.capture_unattributed', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
+      return 'world';
+    }
+    const prev = this.held.get(key);
+    if (prev) clearTimeout(prev.timer); // the newer report of the same slot supersedes
+    const timer = setTimeout(() => {
+      if (this.held.get(key)?.timer !== timer) return;
+      this.held.delete(key);
+      if (this.fresh(ev.cellKey, ev.refKey, ev.kind)) { count('deduped'); this.correct(ev); return; }
+      count('world_unattributed');
+      log('info', 'phase.world_unattributed', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
+      applyWorld();
+    }, this.windowMs);
+    (timer as { unref?: () => void }).unref?.();
+    this.held.set(key, { timer, ev });
+    count('held');
+    return 'held';
+  }
+
+  /** Server shutdown: held world effects are dropped (they were unattributed and unapplied). */
+  close(): void {
+    for (const h of this.held.values()) clearTimeout(h.timer);
+    this.held.clear();
+  }
+
+  private correct(ev: CaptureEvent): void {
+    if (!ev.system || (ev.kind !== 'enable' && ev.kind !== 'disable')) return;
+    this.deps.correctPeer?.(ev.fromId, ev.cellKey, ev.refKey, ev.kind === 'enable', ev.baseOn);
+  }
+
+  private prune(): void {
+    if (this.ledger.size < LEDGER_PRUNE_AT && this.invSeen.size < LEDGER_PRUNE_AT) return;
+    const cut = this.now() - this.windowMs;
+    for (const [k, e] of this.ledger) if (e.at < cut) this.ledger.delete(k);
+    for (const [k, v] of this.invSeen) if (v.at < cut) this.invSeen.delete(k);
+  }
+
+  /** The fact this event leaves `charId` with, written for everyone who shares it. */
+  private write(ev: CaptureEvent, charId: string): 'written' | 'noop' | 'conflict' {
+    const cur = this.deps.facts(charId, ev.cellKey)?.[ev.refKey];
+    const next = this.nextFact(ev, charId, cur);
+    if (next === 'conflict' || next === 'noop') return next;
+    if (next === undefined && cur === undefined) return 'noop';
+    if (next !== undefined && cur !== undefined && cur.t !== next.t && RANK[next.t] < RANK[cur.t]) return 'conflict';
+    const chars = this.deps.sharers?.(charId) ?? [charId];
+    const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system ? undefined : ev.fromId);
+    return ok ? 'written' : 'conflict';
+  }
+
+  /** undefined = clear the fact. */
+  private nextFact(ev: CaptureEvent, charId: string, cur: Fact | undefined): Fact | undefined | 'noop' | 'conflict' {
+    const a = ev.args;
+    switch (ev.kind) {
+      case 'disable': case 'setdelete': case 'enable': {
+        if (ev.kind === 'setdelete' && a.deleted === false) return 'noop'; // SetDelete 0 undoes nothing on the client
+        const on = ev.kind === 'enable';
+        if (cur?.t === 'dead') return on ? 'conflict' : 'noop';
+        if (cur?.t === (on ? 'disabled' : 'enabled')) return undefined; // back to the world's state
+        if (ev.baseOn === on) return cur?.t === 'disabled' || cur?.t === 'enabled' ? undefined : 'noop';
+        return { t: on ? 'enabled' : 'disabled' };
+      }
+      case 'kill': case 'death': return { t: 'dead' };
+      case 'move': {
+        if (a.x === undefined || a.y === undefined || a.z === undefined) return 'noop';
+        return { t: 'moved', cell: a.destCellKey || ev.cellKey, pos: [a.x, a.y, a.z], rot: [0, 0, a.rotZ ?? 0] };
+      }
+      case 'lock': case 'unlock': {
+        if (ev.kind === 'unlock' || a.level === null) return { t: 'lock', level: 0 };
+        return { t: 'lock', level: Math.max(1, Math.min(1000, Math.round(Math.abs(a.level ?? 1)))) };
+      }
+      case 'additem': case 'removeitem': {
+        const item = a.item?.toLowerCase();
+        const n = a.count;
+        if (!item || n === undefined || !Number.isInteger(n) || n <= 0) return 'noop';
+        const signed = ev.kind === 'additem' ? n : -n;
+        const seenKey = `${charId}|${ev.cellKey.toLowerCase()}|${ev.refKey}|${item}|${signed}`;
+        const seen = this.invSeen.get(seenKey);
+        const now = this.now();
+        if (seen && seen.fromId !== ev.fromId && now - seen.at <= this.windowMs) { this.invSeen.delete(seenKey); return 'noop'; }
+        this.invSeen.set(seenKey, { at: now, fromId: ev.fromId });
+        if (cur && cur.t !== 'invDelta') return 'conflict';
+        const items = { ...(cur?.t === 'invDelta' ? cur.items : {}) };
+        if (!(item in items) && Object.keys(items).length >= MAX_INV_DELTA_ITEMS) return 'conflict';
+        const v = Math.max(-MAX_INV_COUNT, Math.min(MAX_INV_COUNT, (items[item] ?? 0) + signed));
+        if (v === 0) delete items[item]; else items[item] = v;
+        return Object.keys(items).length ? { t: 'invDelta', items } : undefined;
+      }
+      default: return 'noop';
+    }
+  }
+}

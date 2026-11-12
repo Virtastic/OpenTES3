@@ -24,7 +24,8 @@ import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
-import { countedCauserOf } from './causer';
+import { causerOf, countedCauserOf } from './causer';
+import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -156,6 +157,8 @@ const WORLD_EVENTS = new Set([
 // reach, counted and logged -- and NOT applied: a later ticket decides where each effect is
 // stored (the causing character's facts or the shared world). The state they lead to still
 // arrives through the events that carried it before (ObjectLock poll, actor streams).
+// OT3-265: on a phase-relevant ref an attributed effect is stored as the causer's fact
+// (phase/capture.ts), never in the shared doc.
 export const SCRIPT_EFFECT_KINDS = new Set(['additem', 'removeitem', 'setdelete', 'lock', 'unlock', 'kill', 'move', 'ai', 'combat']);
 const AI_PACKAGES = new Set(['travel', 'follow', 'escort', 'wander']);
 /** One accepted ScriptEffect, as the server keeps it for whoever stores effects next. */
@@ -585,6 +588,19 @@ export class WorldState {
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
   /** OT3-266: one character's facts for one cell (PlayerDoc.facts). Unset/undefined = none. */
   viewerFacts?: (charId: string, cellKey: string) => CellFacts | undefined;
+  /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
+   *  Unset (tests, no phase table) = every object event takes the shared path, as before. */
+  phaseCapture?: PhaseCapture;
+
+  /** OT3-265: run one object event or ScriptEffect through the capture. 'world' = go on as before. */
+  private captured(player: Player, body: LTable, ev: Omit<CaptureEvent, 'fromId' | 'system' | 'causerCharId'>,
+    applyWorld?: () => void): boolean {
+    if (!this.phaseCapture) return false;
+    const { causerCharId } = causerOf(player, body, this.roster);
+    const v = this.phaseCapture.capture({ ...ev, fromId: player.id, system: player.system === true,
+      ...(causerCharId !== undefined ? { causerCharId } : {}) }, applyWorld);
+    return v !== 'world';
+  }
 
   /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's). */
   private viewerOf(p: Player, cellKey: string): string | undefined {
@@ -598,14 +614,16 @@ export class WorldState {
   /** OT3-266: a fact of `charId` about `refKey` in `cellKey` went from `before` to `after`.
    *  Everyone who sees the cell AS that character (themselves, or a stronghold guest of theirs)
    *  and can see it now gets the minimal live events; nobody else gets anything. */
-  pushFactDelta(charId: string, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): Promise<void> {
+  pushFactDelta(charId: string, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined,
+    skipPlayerId?: number): Promise<void> {
     // OT3-267: their key for this cell may have moved: regroup its tagged-actor recipients now
     // (the peer's new tags follow with the cell state server.ts changeFact re-sends).
     this.roster.interest.rephase(cellKey);
     return this.inCellQueue(cellKey, async () => {
       const ref = parseRefKey(refKey);
       if (!ref) return;
-      const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
+      // OT3-265: skipPlayerId = the session that reported the effect and already shows it.
+      const viewers = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const placed = doc.placed[refKey];
@@ -1424,16 +1442,19 @@ export class WorldState {
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
     if ((deaths[ref.key]?.deathNo ?? -Infinity) >= deathNo) return; // duplicate death event
+    // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
+    // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
+    const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
     const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
     const story = deadRecord !== undefined && this.storyActors.has(deadRecord); // OT3-164
     const respawns = body.get('respawns') === true || story;
-    deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(story ? { story: true } : {}) };
+    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(story ? { story: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];
-    this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
+    if (!phased) this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
     // Shared kill tally. Counted for EVERY death that names a record, not only
     // player-attributed ones: vanilla `GetDeadCount` counts deaths of a record regardless
     // of cause, and quest gates depend on that. An NPC finished off by a guard, a trap, a
@@ -2000,7 +2021,7 @@ export class WorldState {
     return false;
   }
 
-  private async move(player: Player, body: LTable): Promise<void> {
+  private async move(player: Player, body: LTable, bypassCapture = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ObjectMove');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -2022,6 +2043,9 @@ export class WorldState {
         return;
       }
     }
+    // OT3-265: the pose a captured script move left is that character's, not the world's.
+    if (!bypassCapture && this.captured(player, body, { kind: 'move', origin: 'object', cellKey, refKey: ref.key, args: { x, y, z, rotZ } },
+      player.system ? () => this.enqueue(() => this.move(player, body, true), cellKey) : undefined)) return;
     const placed = doc.placed[ref.key];
     if (placed) Object.assign(placed, { x, y, z, rotZ }); // spawned: placed entry is truth
     else {
@@ -2033,7 +2057,7 @@ export class WorldState {
     this.relayCell(cellKey, 'ObjectMove', { ...objRefToJs(ref), cellKey, x, y, z, rotZ, byId: player.id });
   }
 
-  private async lock(player: Player, body: LTable): Promise<void> {
+  private async lock(player: Player, body: LTable, bypassCapture = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ObjectLock');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -2043,6 +2067,9 @@ export class WorldState {
       this.invalid(player, 'ObjectLock');
       return;
     }
+    // OT3-265: a scripted lock on a phase-relevant ref is the causer's (a lockpick stays shared).
+    if (!bypassCapture && this.captured(player, body, { kind: lockLevel === null ? 'unlock' : 'lock', origin: 'object', cellKey, refKey: ref.key,
+      args: { level: lockLevel } }, player.system ? () => this.enqueue(() => this.lock(player, body, true), cellKey) : undefined)) return;
     // An unlock is a lockpick, a key or an Open spell, and the reach gate already ran.
     if (lockLevel !== null && !this.mayAlter(player, doc, ref, cellKey, 'ObjectLock')) return;
     if (cellMapFull(doc.locks, ref.key, cellKey, 'locks', player.name)) return;
@@ -2071,7 +2098,7 @@ export class WorldState {
   // window, a client's write to a ref the peer just wrote is dropped. Last-writer-wins only
   // between humans, where no simulator has an opinion.
   private peerEnabledAt = new Map<string, number>();
-  private async enabled(player: Player, body: LTable): Promise<void> {
+  private async enabled(player: Player, body: LTable, bypassCapture = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ObjectEnabled');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -2080,6 +2107,12 @@ export class WorldState {
       this.invalid(player, 'ObjectEnabled');
       return;
     }
+    // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed
+    // copy is held and dropped when an attributed one matches (phase/capture.ts).
+    if (!bypassCapture && this.captured(player, body, {
+      kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey: ref.key, args: {}, baseOn: doc.enabled?.[ref.key],
+      ...(typeof body.get('script') === 'string' ? { script: body.get('script') as string } : {}),
+    }, player.system ? () => this.enqueue(() => this.enabled(player, body, true), cellKey) : undefined)) return;
     const nowMs = Date.now();
     if (player.system === true) this.peerEnabledAt.set(ref.key, nowMs);
     else {
@@ -2153,6 +2186,19 @@ export class WorldState {
     // move / ai come once per settled pose per ref; the rest are rare quest beats.
     log(kind === 'move' || kind === 'ai' ? 'debug' : 'info', 'world.script_effect', {
       from: player.name, kind, cellKey, key: ref.key, script: script ?? null, causer: causerCharId ?? null,
+    });
+    // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
+    this.phaseCapture?.capture({
+      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
+      ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
+      args: {
+        ...(typeof args.level === 'number' ? { level: args.level } : {}), ...(typeof args.item === 'string' ? { item: args.item } : {}),
+        ...(typeof args.count === 'number' ? { count: args.count } : {}), ...(typeof args.x === 'number' ? { x: args.x } : {}),
+        ...(typeof args.y === 'number' ? { y: args.y } : {}), ...(typeof args.z === 'number' ? { z: args.z } : {}),
+        ...(typeof args.rotZ === 'number' ? { rotZ: args.rotZ } : {}),
+        ...(typeof args.destCellKey === 'string' ? { destCellKey: args.destCellKey } : {}),
+        ...(typeof args.deleted === 'boolean' ? { deleted: args.deleted } : {}),
+      },
     });
     this.onScriptEffect?.(effect);
   }

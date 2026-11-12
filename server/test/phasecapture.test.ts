@@ -1,0 +1,352 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-265 (P3): a quest effect on a phase-relevant ref becomes the CAUSER's fact; the shared
+// cell doc is untouched and nobody else hears of it. Unattributed peer copies of an attributed
+// effect never reach the world; a genuinely world-caused effect still does. No table = today.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PhaseCapture, type CaptureEvent } from '../src/phase/capture';
+import type { CellFacts, Fact } from '../src/phase/facts';
+import { metrics } from '../src/metrics';
+import { startServer } from '../src/server';
+import type { JsLike } from '../src/proto/lser';
+import { TestClient, tmpDataDir } from './helpers';
+
+const CELL = '0,0';
+const PHASED = 'c:100:0';
+const PLAIN = 'c:200:0';
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+const PEER_PASS = 'peer-secret-p3';
+
+// ------------------------------------------------------------------ pure (PhaseCapture alone)
+
+function rig(phased = new Set([PHASED])) {
+  const facts = new Map<string, CellFacts>();
+  const writes: { chars: string[]; ref: string; fact: Fact | undefined; skip?: number }[] = [];
+  const fixes: { peer: number; ref: string; on: boolean }[] = [];
+  let t = 1000;
+  const cap = new PhaseCapture({
+    isPhaseRef: (_c, r) => phased.has(r),
+    facts: (ch) => facts.get(ch),
+    writeFacts: (chars, _cell, ref, fact, skip) => {
+      writes.push({ chars, ref, fact, ...(skip !== undefined ? { skip } : {}) });
+      for (const ch of chars) {
+        const f = facts.get(ch) ?? {};
+        if (fact) f[ref] = fact; else delete f[ref];
+        facts.set(ch, f);
+      }
+      return true;
+    },
+    correctPeer: (peer, _cell, ref, on) => fixes.push({ peer, ref, on }),
+    now: () => t,
+    windowMs: 3000,
+  });
+  const ev = (kind: CaptureEvent['kind'], o: Partial<CaptureEvent> = {}): CaptureEvent =>
+    ({ kind, origin: 'effect', cellKey: CELL, refKey: PHASED, args: {}, fromId: 1, system: false, causerCharId: 'A', ...o });
+  return { cap, facts, writes, fixes, ev, tick: (ms: number) => { t += ms; } };
+}
+
+test('pure: each effect kind maps to its fact', () => {
+  const cases: [CaptureEvent['kind'], CaptureEvent['args'], Fact | undefined][] = [
+    ['disable', {}, { t: 'disabled' }],
+    ['enable', {}, { t: 'enabled' }],
+    ['setdelete', { deleted: true }, { t: 'disabled' }],
+    ['kill', {}, { t: 'dead' }],
+    ['move', { x: 1, y: 2, z: 3, rotZ: 0.5, destCellKey: 'balmora, guild of mages' },
+      { t: 'moved', cell: 'balmora, guild of mages', pos: [1, 2, 3], rot: [0, 0, 0.5] }],
+    ['move', { x: 1, y: 2, z: 3 }, { t: 'moved', cell: CELL, pos: [1, 2, 3], rot: [0, 0, 0] }],
+    ['lock', { level: 40 }, { t: 'lock', level: 40 }],
+    ['lock', { level: 0 }, { t: 'lock', level: 1 }],
+    ['unlock', { level: 0 }, { t: 'lock', level: 0 }],
+    ['additem', { item: 'Gold_001', count: 5 }, { t: 'invDelta', items: { gold_001: 5 } }],
+    ['removeitem', { item: 'key_x', count: 2 }, { t: 'invDelta', items: { key_x: -2 } }],
+  ];
+  for (const [kind, args, want] of cases) {
+    const { cap, facts, ev } = rig();
+    assert.equal(cap.capture(ev(kind, { args })), 'captured', kind);
+    assert.deepEqual(facts.get('A')?.[PHASED], want, kind);
+  }
+  for (const kind of ['ai', 'combat'] as const) {
+    const { cap, writes, ev } = rig();
+    const before = metrics.phaseCaptures.get({ kind, result: 'transient' }) ?? 0;
+    assert.equal(cap.capture(ev(kind, { args: {} })), 'ignored');
+    assert.equal(writes.length, 0);
+    assert.equal(metrics.phaseCaptures.get({ kind, result: 'transient' }), before + 1);
+  }
+});
+
+test('pure: not phase-relevant -> world, nothing written', () => {
+  const { cap, writes, ev } = rig();
+  for (const k of ['disable', 'kill', 'lock', 'additem'] as const) assert.equal(cap.capture(ev(k, { refKey: PLAIN, args: { item: 'x', count: 1 } })), 'world');
+  assert.equal(writes.length, 0);
+});
+
+test('pure: invDelta accumulates, clamps, caps, and a second reporter of the same add is one add', () => {
+  const { cap, facts, ev, tick } = rig();
+  cap.capture(ev('additem', { args: { item: 'gold_001', count: 5 } }));
+  cap.capture(ev('additem', { args: { item: 'gold_001', count: 5 }, fromId: 99, system: true })); // the peer, by=A: same add
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'invDelta', items: { gold_001: 5 } });
+  tick(10);
+  cap.capture(ev('additem', { args: { item: 'gold_001', count: 5 } })); // the same reporter again: a real second add
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'invDelta', items: { gold_001: 10 } });
+  cap.capture(ev('removeitem', { args: { item: 'gold_001', count: 10 } }));
+  assert.equal(facts.get('A')?.[PHASED], undefined, 'back to zero: the fact is cleared');
+  for (let i = 0; i < 70; i++) cap.capture(ev('additem', { args: { item: `i${i}`, count: 65535 } }));
+  assert.equal(Object.keys((facts.get('A')![PHASED] as { items: object }).items).length, 64, 'capped at MAX_INV_DELTA_ITEMS');
+  tick(10);
+  cap.capture(ev('additem', { args: { item: 'i0', count: 65535 } }));
+  assert.equal((facts.get('A')![PHASED] as { items: Record<string, number> }).items['i0'], 65535, 'clamped');
+});
+
+test('pure: visibility flips back to base clear the fact; a higher fact is not overwritten', () => {
+  const { cap, facts, ev } = rig();
+  cap.capture(ev('disable'));
+  cap.capture(ev('enable'));
+  assert.equal(facts.get('A')?.[PHASED], undefined, 'disable then enable = back to the world');
+  cap.capture(ev('disable', { baseOn: false }));
+  assert.equal(facts.get('A')?.[PHASED], undefined, 'equal to the shared row: no fact');
+  cap.capture(ev('kill'));
+  cap.capture(ev('enable'));
+  cap.capture(ev('additem', { args: { item: 'x', count: 1 } }));
+  cap.capture(ev('lock', { args: { level: 5 } }));
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'dead' }, 'dead outranks the rest');
+});
+
+test('pure: double reporting -- an unattributed peer copy is dropped either side of the attributed one', () => {
+  // attributed first, peer copy after
+  {
+    const { cap, fixes, ev, tick } = rig();
+    assert.equal(cap.capture(ev('disable', { origin: 'object' })), 'captured');
+    tick(500);
+    let applied = 0;
+    assert.equal(cap.capture(ev('disable', { origin: 'object', system: true, fromId: 99, causerCharId: undefined }), () => applied++), 'dropped');
+    assert.equal(applied, 0);
+    assert.deepEqual(fixes, [{ peer: 99, ref: PHASED, on: false }], 'the peer copy is put back');
+  }
+  // peer copy first (held), attributed after: the held one never applies
+  {
+    const { cap, ev, fixes } = rig();
+    let applied = 0;
+    assert.equal(cap.capture(ev('disable', { origin: 'object', system: true, fromId: 99, causerCharId: undefined }), () => applied++), 'held');
+    assert.equal(cap.capture(ev('disable', { origin: 'object' })), 'captured');
+    assert.equal(applied, 0);
+    assert.equal(fixes.length, 1);
+    cap.close();
+  }
+  // a setdelete from the client and the peer's ObjectEnabled false are the same slot
+  {
+    const { cap, ev } = rig();
+    cap.capture(ev('setdelete', { args: { deleted: true } }));
+    assert.equal(cap.capture(ev('disable', { origin: 'object', system: true, fromId: 99, causerCharId: undefined }), () => undefined), 'dropped');
+  }
+});
+
+test('pure: hands and deaths stay shared unless they are the state change of a fresh capture', () => {
+  const { cap, ev, tick } = rig();
+  // another player's lockpick is theirs to share; the causer's own poll report of the script's unlock is not
+  cap.capture(ev('unlock', { args: { level: 0 } }));
+  assert.equal(cap.capture(ev('unlock', { origin: 'object', causerCharId: 'A' })), 'dropped');
+  assert.equal(cap.capture(ev('unlock', { origin: 'object', causerCharId: 'B', fromId: 2 })), 'world');
+  // the peer's ActorDeath of a script kill just captured
+  assert.equal(cap.capture(ev('death', { origin: 'object', system: true, fromId: 99, causerCharId: undefined })), 'world', 'a combat death');
+  cap.capture(ev('kill'));
+  assert.equal(cap.capture(ev('death', { origin: 'object', system: true, fromId: 99, causerCharId: undefined })), 'dropped');
+  tick(5000);
+  assert.equal(cap.capture(ev('death', { origin: 'object', system: true, fromId: 99, causerCharId: undefined })), 'world', 'stale capture');
+});
+
+test('pure: the reporting human is skipped by the delta, a peer report is not; sharers get the same write (P11)', () => {
+  const { writes, ev } = rig();
+  const facts = new Map<string, CellFacts>();
+  const cap = new PhaseCapture({
+    isPhaseRef: () => true, facts: (c) => facts.get(c), sharers: (c) => [c, 'partner'],
+    writeFacts: (chars, _c, ref, fact, skip) => { writes.push({ chars, ref, fact, ...(skip !== undefined ? { skip } : {}) }); return true; },
+  });
+  cap.capture(ev('disable', { fromId: 7 }));
+  cap.capture(ev('disable', { fromId: 99, system: true, refKey: 'c:5:0' }));
+  assert.deepEqual(writes.map((w) => [w.chars, w.skip]), [[['A', 'partner'], 7], [['A', 'partner'], undefined]]);
+});
+
+// ------------------------------------------------------------------ wired (a real server)
+
+function tables(refs: Record<string, Record<string, { id: string }>>): string {
+  const dir = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(refs));
+  return dir;
+}
+
+async function world(t: test.TestContext, withTable = true) {
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = withTable ? tables({ [CELL]: { [PHASED]: { id: 'nadene rotheran' } } }) : join(tmpDataDir(), 'none');
+  const dataDir = tmpDataDir();
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS } },
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  server.phaseCapture.windowMs = 300;
+  const join_ = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+    const me = server.roster.inWorld().find((p) => p.name === name)!;
+    return { c, charId: me.charId, id: me.id };
+  };
+  return { server, join: join_ };
+}
+
+type Body = { enabled: string[]; disabled: string[]; locks: Record<string, unknown>; moved: Record<string, unknown> };
+async function cellBody(c: TestClient): Promise<Body> {
+  c.inbox.events.length = 0;
+  c.sendEvent('ResyncRequest', { cellKey: CELL });
+  return (await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as Body;
+}
+async function until(cond: () => boolean, what: string, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+const about = (c: TestClient, i: number) => c.inbox.events.filter((e) => /^Object(Enabled|Move|Lock)$/.test(e.name)
+  && JSON.stringify((e.value as { ref?: unknown }).ref) === JSON.stringify(R(i)));
+
+test('wired: no phase table = today: a human toggle is shared and relayed', async (t) => {
+  const { server, join } = await world(t, false);
+  assert.equal(server.phaseCapture.relevant(CELL, PHASED), false);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  b.c.inbox.events.length = 0;
+  a.c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:nadene rotheran' });
+  await b.c.waitEvent('ObjectEnabled');
+  assert.ok((await cellBody(b.c)).disabled.includes(PHASED));
+  assert.equal(server.world.viewerFacts?.(a.charId, CELL), undefined);
+});
+
+test('wired: A\'s dialogue disables N -> A\'s fact; base doc unchanged; B hears nothing; A gets no echo', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const baseB = JSON.stringify(await cellBody(b.c));
+  a.c.inbox.events.length = b.c.inbox.events.length = 0;
+  a.c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:nadene rotheran' });
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED] !== undefined, 'the fact');
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL), { [PHASED]: { t: 'disabled' } });
+  await settle();
+  assert.deepEqual(about(b.c, 100), [], 'B is not told');
+  assert.deepEqual(about(a.c, 100), [], 'A, who reported it, is not echoed');
+  assert.equal(JSON.stringify(await cellBody(b.c)), baseB, 'B still sees the base cell (N there)');
+  assert.ok((await cellBody(a.c)).disabled.includes(PHASED), 'A\'s own view hides N');
+  // A ref no quest touches is shared exactly as before.
+  a.c.sendEvent('ObjectEnabled', { ref: R(200), cellKey: CELL, enabled: false });
+  await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(200)));
+  assert.ok((await cellBody(b.c)).disabled.includes(PLAIN));
+});
+
+test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else\'s', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const fact = () => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED];
+  const send = (kind: string, args: Record<string, JsLike>) =>
+    a.c.sendEvent('ScriptEffect', { ref: R(100), cellKey: CELL, kind, args, script: 'questscript' });
+  const steps: [string, Record<string, JsLike>, Fact | undefined][] = [
+    ['additem', { item: 'gold_001', count: 3 }, { t: 'invDelta', items: { gold_001: 3 } }],
+    ['removeitem', { item: 'gold_001', count: 3 }, undefined],
+    ['lock', { level: 50 }, { t: 'lock', level: 50 }],
+    ['unlock', { level: 0 }, { t: 'lock', level: 0 }],
+    ['move', { x: 10, y: 20, z: 30, rotZ: 1, destCellKey: 'balmora, guild of mages' },
+      { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1] }],
+    ['setdelete', { deleted: true }, { t: 'disabled' }],
+    ['kill', {}, { t: 'dead' }],
+  ];
+  for (const [kind, args, want] of steps) {
+    send(kind, args);
+    await until(() => JSON.stringify(fact()) === JSON.stringify(want), kind);
+  }
+  send('ai', { package: 'travel', x: 1, y: 2, z: 3 });
+  send('combat', { on: true });
+  await settle();
+  assert.deepEqual(fact(), { t: 'dead' });
+  assert.equal(server.world.viewerFacts?.(b.charId, CELL), undefined);
+  assert.deepEqual(about(b.c, 100), []);
+  const bb = await cellBody(b.c);
+  assert.ok(!bb.disabled.includes(PHASED) && !(PHASED in bb.locks) && !(PHASED in bb.moved), 'the shared doc took nothing');
+});
+
+test('wired: double reporting either order leaves the world untouched; a lone peer effect applies and is counted', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const off = { ref: R(100), cellKey: CELL, enabled: false };
+
+  // client first, then the peer's unattributed copy
+  b.c.inbox.events.length = 0;
+  a.c.sendEvent('ObjectEnabled', { ...off, script: '@dialogue:n' });
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED] !== undefined, 'fact');
+  peer.sendEvent('ObjectEnabled', { ...off, script: 'nscript' });
+  await settle(600);
+  assert.deepEqual(about(b.c, 100), []);
+  assert.ok(!(await cellBody(b.c)).disabled.includes(PHASED));
+
+  // peer first (held), then the client (A re-enables: the fact clears; then B... a fresh round on a clean ref)
+  a.c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: true, script: '@dialogue:n' });
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED] === undefined, 'cleared');
+  await settle(400);
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectEnabled', { ...off, script: 'nscript' });
+  await settle(50);
+  a.c.sendEvent('ObjectEnabled', { ...off, script: '@dialogue:n' });
+  await settle(600);
+  assert.deepEqual(about(b.c, 100), [], 'the held peer copy was dropped');
+  assert.ok(!(await cellBody(b.c)).disabled.includes(PHASED));
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL)?.[PHASED], { t: 'disabled' });
+
+  // a peer effect no player caused (on a ref A has no fact about): applies to the world after the hold
+  const before = metrics.phaseCaptures.get({ kind: 'enable', result: 'world_unattributed' }) ?? 0;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: true, script: 'startup' });
+  await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(100)), 3000);
+  assert.ok((await cellBody(b.c)).enabled.includes(PHASED));
+  assert.equal(metrics.phaseCaptures.get({ kind: 'enable', result: 'world_unattributed' }), before + 1);
+});
+
+test('wired: a peer report naming A is A\'s fact and reaches A\'s screen (not B\'s)', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  a.c.inbox.events.length = b.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: 'ondeath', by: a.id });
+  const got = await a.c.waitEvent('ObjectEnabled');
+  assert.equal((got.value as { enabled: boolean }).enabled, false);
+  await settle();
+  assert.deepEqual(about(b.c, 100), []);
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL), { [PHASED]: { t: 'disabled' } });
+});
+
+test('wired: captured facts survive a relog', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  a.c.sendEvent('ScriptEffect', { ref: R(100), cellKey: CELL, kind: 'lock', args: { level: 30 }, script: 'q' });
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED] !== undefined, 'fact');
+  a.c.close();
+  await a.c.waitUntil(() => !server.roster.inWorld().some((p) => p.name === 'Avis'), 'gone').catch(() => undefined);
+  await settle(300);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinExisting('Avis');
+  c.sendCellChange(CELL, 0, 0, 0);
+  await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Avis' && p.cellKey === CELL), 'back');
+  assert.deepEqual((await cellBody(c)).locks[PHASED], { lockLevel: 30 });
+});

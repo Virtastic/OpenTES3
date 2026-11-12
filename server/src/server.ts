@@ -87,6 +87,8 @@ import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, type Fact } from './phase/facts';
+import { PhaseCapture } from './phase/capture';
+import { objRefToJs, parseRefKey } from './proto/ref';
 
 export interface PhaseFacts {
   set(charId: string, cellKey: string, refKey: string, fact: Fact): boolean;
@@ -171,6 +173,8 @@ export interface RunningServer {
   phases: PhaseIndex;
   /** OT3-263: record / forget a character's world fact (the API P3 gameplay writes through). */
   phaseFacts: PhaseFacts;
+  /** OT3-265: quest effects on phase-relevant refs -> the causer's facts. */
+  phaseCapture: PhaseCapture;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -1578,11 +1582,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
   // who sees their world) as live object events: world.pushFactDelta, nobody else.
   world.viewerFacts = (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey];
-  const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean): boolean => {
+  const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number): boolean => {
     const was = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
     const r = phases.change(charId, cellKey, write);
     const now = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
-    if (r.ok && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now);
+    if (r.ok && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
     if (!r.ok || r.before === r.after || world.peerHolds?.(cellKey) !== true) return r.ok;
     const peer = peerOfRegion(regionMap.regionOf(cellKey));
     if (!peer) return r.ok;
@@ -1598,6 +1602,38 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     clear: (charId: string, cellKey: string, refKey: string) =>
       changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey)),
   };
+  // OT3-265: gameplay's writer. Object events and ScriptEffects on a ref phase-refs.json lists
+  // become the causer's facts (phase/capture.ts); with no table nothing is phase-relevant and
+  // every event is shared exactly as before.
+  const peerFixedAt = new Map<string, number>();
+  const phaseCapture = new PhaseCapture({
+    isPhaseRef: (cellKey, refKey) => contentTable.isPhaseRef(cellKey, refKey),
+    facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
+    // P11 (party sharing) passes the party as charIds; today it is the causer alone.
+    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => charIds.map((c) => changeFact(c, cellKey, refKey,
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))
+      .every(Boolean),
+    // The peer applied an enable/disable to its ONE copy of the ref that the world did not take.
+    // A ref an active overlay names is re-tagged by the cell state changeFact re-sends (it lists
+    // the ref enabled with its phase keys); any other goes back to the shared doc's row, or to the
+    // opposite of what the peer did (the world had not changed). Once per ref per 30 s, so a
+    // per-frame script on the peer cannot ping-pong against the correction.
+    correctPeer: (peerId, cellKey, refKey, on, baseOn) => {
+      const peer = roster.get(peerId);
+      const ref = parseRefKey(refKey);
+      if (!peer || peer.system !== true || !ref) return;
+      if (Object.values(phases.overlays(cellKey) ?? {}).some((o) => o.enabled?.includes(refKey) || o.disabled?.includes(refKey))) return;
+      const k = `${cellKey}|${refKey}`;
+      const nowMs = Date.now();
+      if ((peerFixedAt.get(k) ?? -Infinity) > nowMs - 30_000) return;
+      peerFixedAt.set(k, nowMs);
+      if (peerFixedAt.size > 4096) for (const [kk, at] of peerFixedAt) if (at < nowMs - 30_000) peerFixedAt.delete(kk);
+      const want = baseOn ?? !on;
+      peer.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: want, byId: 0 });
+      log('info', 'phase.peer_corrected', { cellKey, refKey, enabled: want });
+    },
+  });
+  world.phaseCapture = phaseCapture;
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)
@@ -2296,6 +2332,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     gameData,
     phases,
     phaseFacts,
+    phaseCapture,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.
@@ -2312,6 +2349,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     close: async () => {
       if (closed) return;
       closed = true;
+      phaseCapture.close();
       devBots?.stop();
       clearInterval(presenceTick);
       schedule.stop();
