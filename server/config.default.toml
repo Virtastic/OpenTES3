@@ -244,6 +244,13 @@ peerWorldSeedOnly = false
 # sim peer's copy of the script changes nothing. "shared": the OT3-83 rule, one player's quest
 # sets the region's weather for everyone, saved and replayed at every join.
 weatherOverrides = "character"
+# OT3-278: an Enable/Disable/Lock the sim peer makes on a quest-relevant (phase) ref with no
+# causing character. With scriptClasses off the peer runs every client quest script against its
+# dummy (journal 0, wherever it is parked); the owning client's own copy reports the effect for
+# its character. "drop" (default): never applied to the shared world (counted
+# omwmp_phase_captures_total{result="peer_dropped"}), except one a world-class script made.
+# "hold": the OT3-265 rule (held 3 s, then applied to the shared world when no client claims it).
+peerUnattributedPhase = "drop"
 # OT3-319: a sim-peer journal entry that names no causer and that no recent death reaches. With
 # scriptClasses off every client runs the same local scripts in its active cells (the peer runs
 # only those within some player's range) and its own character's global scripts (a global the

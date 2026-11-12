@@ -180,12 +180,12 @@ function tables(refs: Record<string, Record<string, { id: string }>>): string {
   return dir;
 }
 
-async function world(t: test.TestContext, withTable = true) {
+async function world(t: test.TestContext, withTable = true, sharing: Record<string, unknown> = {}) {
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = withTable ? tables({ [CELL]: { [SCAN_PHASED]: { id: 'nadene rotheran' } } }) : join(tmpDataDir(), 'none');
   const dataDir = tmpDataDir();
   const server = await startServer({
-    requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS }, limits: { harness: true } }, // OT3-322 M5
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, ...(Object.keys(sharing).length ? { sharing } : {}) } as never, // OT3-322 M5
   });
   if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
   t.after(() => server.close());
@@ -283,8 +283,8 @@ test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else
   assert.ok(!bb.disabled.includes(PHASED) && !(PHASED in bb.locks) && !(PHASED in bb.moved), 'the shared doc took nothing');
 });
 
-test('wired: double reporting either order leaves the world untouched; a lone peer effect applies and is counted', async (t) => {
-  const { server, join } = await world(t);
+test('wired: double reporting either order leaves the world untouched; a lone peer effect applies and is counted (peerUnattributedPhase = hold)', async (t) => {
+  const { server, join } = await world(t, true, { peerUnattributedPhase: 'hold' });
   const a = await join('Avis');
   const b = await join('Brannoc');
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -364,4 +364,45 @@ test('OT3-322 L7: an item named after an Object.prototype member is not a delta'
   assert.equal(Object.getPrototypeOf(f.items), Object.prototype, 'stored plain');
   for (const v of Object.values(f.items)) assert.equal(typeof v, 'number');
   assert.equal(Object.hasOwn(f.items, 'constructor'), false);
+});
+
+// OT3-278: with script classes off the peer runs every client quest script against its dummy
+// (journal 0). Its causer-less Enable/Disable of a quest ref is nobody's: by default it never
+// reaches the shared world, however long nobody claims it.
+test('pure: an unattributed peer effect on a phase ref is dropped at once under peerUnattributed = drop', () => {
+  const facts = new Map<string, CellFacts>();
+  const fixes: string[] = [];
+  const cap = new PhaseCapture({
+    isPhaseRef: (_c, r) => r === PHASED, facts: (c) => facts.get(c), writeFacts: () => true,
+    correctPeer: (_p, _c, ref, on) => fixes.push(`${ref}:${on}`),
+    peerUnattributed: (ev) => (ev.script === 'worldlights' ? 'hold' : 'drop'),
+    windowMs: 50,
+  });
+  let applied = 0;
+  const peerEv = (script: string): CaptureEvent => ({ kind: 'disable', origin: 'object', cellKey: CELL, refKey: PHASED, args: {}, fromId: 99, system: true, script });
+  assert.equal(cap.capture(peerEv('thirskrubble'), () => applied++), 'dropped');
+  assert.deepEqual(fixes, [`${PHASED}:false`], 'the peer\'s own copy is put back');
+  assert.equal(cap.capture(peerEv('worldlights'), () => applied++), 'held', 'a world-class script keeps the hold');
+  cap.close();
+  // A human's own report and a non-phase ref are untouched.
+  assert.equal(cap.capture({ ...peerEv('x'), refKey: PLAIN }, () => applied++), 'world');
+  assert.equal(applied, 0);
+});
+
+test('wired: a lone causer-less peer Disable of a quest ref (thirskrubble on the dummy) never reaches the shared world', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const before = metrics.phaseCaptures.get({ kind: 'disable', result: 'peer_dropped' }) ?? 0;
+  const baseB = JSON.stringify(await cellBody(b.c));
+  b.c.inbox.events.length = a.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: 'thirskrubble' });
+  await settle(server.phaseCapture.windowMs + 400);
+  assert.deepEqual(about(b.c, 100), [], 'B is told nothing');
+  assert.deepEqual(about(a.c, 100), [], 'A is told nothing');
+  assert.equal(JSON.stringify(await cellBody(b.c)), baseB, 'the shared doc is unchanged');
+  assert.equal(server.world.viewerFacts?.(a.charId, CELL), undefined, 'and it is nobody\'s fact');
+  assert.equal(metrics.phaseCaptures.get({ kind: 'disable', result: 'peer_dropped' }), before + 1);
 });

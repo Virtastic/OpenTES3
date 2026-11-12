@@ -2131,7 +2131,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refId: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey),
     journal: (charId) => playerStore.getCached(charId)?.journal,
   });
+  // OT3-278: the world-class script ids, for the unattributed-peer rule below.
+  let worldScriptIds: { from: unknown; set: Set<string> } | undefined;
+  const isWorldScript = (id: string | undefined): boolean => {
+    const t = contentTable.scriptClasses;
+    if (!t || !id) return false;
+    if (worldScriptIds?.from !== t) worldScriptIds = { from: t, set: new Set(t.world) };
+    return worldScriptIds.set.has(id.toLowerCase());
+  };
   const phaseCapture = new PhaseCapture({
+    peerUnattributed: (ev) => (config.sharing.peerUnattributedPhase === 'drop' && !isWorldScript(ev.script) ? 'drop' : 'hold'),
     check: (ev, charId) => effectCheck.check(ev, charId),
     // Enforce: the client already shows what it claimed; the fact-delta path takes it from that
     // claim back to the view it really has (base + its facts).

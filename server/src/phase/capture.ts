@@ -42,7 +42,11 @@
 //     WINDOW_MS before it;
 //   - otherwise held for WINDOW_MS and dropped if an attributed report lands meanwhile;
 //   - otherwise applied to the world exactly as before, counted `world_unattributed` and logged.
-// A genuinely world-caused effect (no player involved) thus still lands, WINDOW_MS late. With
+// A genuinely world-caused effect (no player involved) thus still lands, WINDOW_MS late.
+// OT3-278: unless [sharing] peerUnattributedPhase = "drop" (the default): then such a peer copy
+// is dropped at once (counted `peer_dropped`, the peer's copy corrected), except one a
+// world-class script made. The peer's dummy has journal 0, so its copy of thirskrubble /
+// detritusscript / barassscript toggled quest refs for the whole cell. With
 // the switch on the peer simply stops sending the copies; nothing here changes.
 // When a dropped (or captured) copy came from the peer, the peer had already applied it to its
 // single copy of the ref: `correctPeer` puts that copy back to the base (server.ts).
@@ -97,6 +101,12 @@ export interface CaptureDeps {
   refused?(ev: CaptureEvent, charId: string, claimed: Fact | undefined): void;
   now?(): number;
   windowMs?: number;
+  /** OT3-278: an UNATTRIBUTED peer enable/disable/lock on a phase-relevant ref. 'drop' (the
+   *  server default, [sharing] peerUnattributedPhase): never the shared world's -- with script
+   *  classes off the peer runs every client quest script against its dummy (journal 0), and the
+   *  owning client's own copy reports the effect for its character. 'hold': the WINDOW_MS hold
+   *  and then the world, as before. Absent = 'hold'. */
+  peerUnattributed?(ev: CaptureEvent): 'hold' | 'drop';
 }
 
 export const WINDOW_MS = 3000;
@@ -184,6 +194,12 @@ export class PhaseCapture {
     if (this.fresh(ev.cellKey, ev.refKey, ev.kind)) {
       count('deduped');
       if (ev.system) this.correct(ev);
+      return 'dropped';
+    }
+    if (applyWorld && ev.system && this.deps.peerUnattributed?.(ev) === 'drop') {
+      count('peer_dropped');
+      log('info', 'phase.peer_unattributed_dropped', { kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, script: ev.script ?? null });
+      this.correct(ev);
       return 'dropped';
     }
     if (!applyWorld || !ev.system) {

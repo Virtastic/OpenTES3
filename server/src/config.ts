@@ -173,6 +173,9 @@ export interface Config {
     /** OT3-278: a quest script's ModRegion/ChangeWeather is the character's own sky
      *  ('character', default) or the shared world's ('shared', the OT3-83 rule). */
     weatherOverrides: 'character' | 'shared';
+    /** OT3-278: an unattributed sim-peer enable/disable/lock on a phase-relevant ref ('drop',
+     *  default, unless a world-class script made it; 'hold' = the OT3-265 hold, then the world). */
+    peerUnattributedPhase: 'drop' | 'hold';
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -829,6 +832,7 @@ function validate(t: Tree): Config {
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
+      peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
       talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),
