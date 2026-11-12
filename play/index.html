@@ -5384,7 +5384,16 @@ window.omw = (function(){
   // which also means this listener does NOT fire while an overlay is open — Enter/Tab/Escape
   // would silently do nothing. The shield calls chatKey() itself; this listener stays for the
   // case where the field is focused with no overlay hold.
+  // OT3-159 IME. A Japanese/Chinese/Korean input method (and dead-key or compose sequences)
+  // sends keydowns WHILE composing: isComposing, or keyCode 229 on older Chromium. The Enter
+  // that commits a candidate is one of them, and it used to SEND the half-typed line; an Esc
+  // that cancels the candidate closed the chat. During composition the page acts on nothing
+  // and only keeps the engine out; the composition events themselves are never intercepted.
+  /*IME*/
+  function omwComposing(e){ return !!(e && (e.isComposing || e.keyCode === 229)); }
+  /*END IME*/
   function chatKey(e){
+    if (omwComposing(e)) return;
     if (e.key === 'Enter'){ e.preventDefault(); sendChat(); }
     else if (e.key === 'Escape'){ e.preventDefault(); closeChat(); }
     else if (e.key === 'Tab'){ e.preventDefault(); var cs = chans(); chChan = cs[(cs.indexOf(chChan)+1)%cs.length]; renderChans(); }
@@ -6000,6 +6009,7 @@ window.omw = (function(){
         else resolve(v);
       }
       function key(e){
+        if (omwComposing(e)) return; // an IME candidate being committed or cancelled, not an answer
         if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); done(false); }
         else if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); done(true); }
       }
@@ -7133,6 +7143,11 @@ window.omw = (function(){
     return t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
   }
   window.addEventListener('keydown', function(e){
+    if (omwComposing(e)){
+      // Mid-composition in one of our fields: keep SDL off it, run none of our key semantics.
+      if ((chatOpen || socialOpen) && typing(e)) e.stopImmediatePropagation();
+      return;
+    }
     if (e.key === 'Tab'){
       var dlg = visibleDialog();
       if (dlg){ trapTab(e, dlg); e.stopImmediatePropagation(); return; } // OT3-145
