@@ -302,6 +302,20 @@ export class Roster {
     if (this.byId.get(player.id) === player && !this.byName.has(name.toLowerCase())) this.byName.set(name.toLowerCase(), player);
   }
 
+  // OT3-297: a display-name change for a LIVE session, shared by the in-game ProfileSetup and
+  // the gateway's front-door relay (server.ts action 'handleChanged'). Renames in the roster
+  // and, if the name actually changed and the player is in-world, re-sends PlayerJoinWorld
+  // {id,name} to every in-world session (the renamer included); clients treat a known id as
+  // a rename. Returns whether an announcement went out, so a second caller for the same
+  // change (the name is already current) announces nothing.
+  renameLive(player: Player, name: string): boolean {
+    const before = player.name;
+    this.rename(player, name);
+    if (!player.inWorld || player.system || player.name === before) return false;
+    for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
+    return true;
+  }
+
   // Drop player's entry; if it held the key, hand it to the next session with the same key.
   // The rescan runs only on a collision (two sessions of one name/char), which is rare.
   private unindex(map: Map<string, Player>, key: string, player: Player, keyOf: (p: Player) => string): void {

@@ -1292,6 +1292,23 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           return asStaff('mute', [target, 'perm', ...(detail ? [detail] : [])], /^Muted /);
         case 'unmute':
           return asStaff('unmute', [target], /^Unmuted /);
+        case 'handleChanged': {
+          // OT3-297: the gateway's front door (POST /auth/profile) saved a new handle for this
+          // account. The NAME comes from the shared account store, never from the request: the
+          // front door already ran setUsername's validation, and the world only applies what
+          // was stored. Same path as an in-game ProfileSetup (Roster.renameLive), so a session
+          // already showing that name announces nothing, and an offline account is a no-op.
+          const key = target.toLowerCase();
+          const account = key === '' ? undefined : await accounts.get(key);
+          if (!account?.username) return { ok: false, message: `${target} has no handle on file` };
+          const live = new Set(roster.inWorld().filter((p) => p.accountKey === key));
+          if (online) live.add(online);
+          if (live.size === 0) return { ok: true, message: `${target} is not online; the handle applies at next join`, live: false };
+          let announced = 0;
+          for (const p of live) if (roster.renameLive(p, account.username)) announced++;
+          log('info', 'player.handle_relayed', { account: key, username: account.username, sessions: live.size, announced });
+          return { ok: true, message: `${account.username} applied to ${live.size} live session(s)`, live: true };
+        }
         case 'broadcast':
           if (detail === '') return { ok: false, message: 'nothing to say' };
           broadcastChat(roster, { channel: 'server', text: detail });

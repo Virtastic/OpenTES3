@@ -134,7 +134,7 @@ export interface AdminDeps {
   overview(role: DashboardRole): unknown | Promise<unknown>;
   reports(limit: number): Promise<unknown>;
   /** `by` is the signed-in operator's account name, so a ban row names who issued it. */
-  action(kind: string, target: string, detail: string, by: string): Promise<{ ok: boolean; message: string }>;
+  action(kind: string, target: string, detail: string, by: string): Promise<{ ok: boolean; message: string; live?: boolean }>;
 
   // --- new capability, supplied by server.ts so this module stays free of game types ---
   /** Run one ADMIN_COMMANDS entry as `actor`. Returns the same text the chat path returns. */
@@ -216,6 +216,9 @@ const ACTION_ROLE: Record<string, DashboardRole> = {
   resetCell: 'owner',
   // Writes a setting, and decides where everybody on the server wakes up after dying. Owner.
   respawnHere: 'owner',
+  // OT3-297: the gateway relays a front-door handle change. Only the platform principal
+  // (gateway.serverToken, loopback, owner role) sends it; it renames from the account store.
+  handleChanged: 'owner',
 };
 
 export function adminRoutes(deps: AdminDeps) {

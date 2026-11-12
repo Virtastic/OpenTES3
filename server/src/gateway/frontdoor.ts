@@ -40,7 +40,12 @@ import { log } from '../log';
 // The onboarding profile: contact email (kept private, never on the wire) + the unique public
 // handle shown to everyone. Done in the launcher (HTML) right after sign-in, so a fresh player
 // picks a username instead of being shown their real name. Authed by the locker Bearer token.
-function profileRoutes(accounts: AccountStore, lockerSessions: LockerSessionStore): HttpRoute {
+function profileRoutes(
+  accounts: AccountStore, lockerSessions: LockerSessionStore,
+  // OT3-297: tell the worlds, so a session already in-world shows the new handle now.
+  // Resolves whether one did. Absent (standalone front door): never live.
+  onHandleChanged?: (accountKey: string) => Promise<boolean>,
+): HttpRoute {
   return async (req, res, url) => {
     if (url.pathname !== '/auth/profile') return false;
     corsOrigin(req, res);
@@ -83,9 +88,14 @@ function profileRoutes(accounts: AccountStore, lockerSessions: LockerSessionStor
         sendJson(res, 200, { ok: false, field: 'username', error: msg[r] ?? 'Invalid username.' });
         return true;
       }
-      await accounts.flush(); // persist now, so the world reads the new handle when the player joins
-      log('info', 'frontdoor.profile_set', { account: account.name, username: account.username });
-      sendJson(res, 200, { ok: true, username: account.username });
+      await accounts.flush(); // persist now, so the world reads the new handle (now, or at join)
+      // live: the handle already shows in-world; false: it applies when the player next joins.
+      let live = false;
+      if (onHandleChanged) {
+        try { live = await onHandleChanged(account.name.toLowerCase()); } catch { live = false; }
+      }
+      log('info', 'frontdoor.profile_set', { account: account.name, username: account.username, live });
+      sendJson(res, 200, { ok: true, username: account.username, live });
       return true;
     }
     sendJson(res, 405, { error: 'method_not_allowed' });
@@ -280,6 +290,8 @@ export async function buildFrontDoor(
   worldsNow?: () => { up: boolean; playerCount: number; id: string; players: { charId?: string }[] }[],
   // Poll every world's status right now (the gateway's WorldSupervisor.poll).
   refreshWorlds?: () => Promise<void>,
+  // OT3-297: relay a front-door handle change to the live session (gateway/admin.ts relayHandleChange).
+  onHandleChanged?: (accountKey: string) => Promise<boolean>,
 ): Promise<FrontDoor> {
   const config = loadConfig(sharedDir, undefined, sharedDir);
   assertMultiplayer(config);
@@ -365,7 +377,7 @@ export async function buildFrontDoor(
   // Blob routes go BEFORE the locker's: these URLs carry their capability in the path and
   // have no Bearer header, which lockerRoutes would reject.
   const blobs = blobRoutes(storage instanceof FsStorage ? storage : undefined);
-  const profile = profileRoutes(accounts, lockerSessions);
+  const profile = profileRoutes(accounts, lockerSessions, onHandleChanged);
   // In play = the world's /status lists the character (charId is reported to the gateway).
   const chars = characterRoutes(accounts, lockerSessions, players, onCharacterDeleted, (charId) =>
     (worldsNow?.() ?? []).some((w) => w.up && w.players.some((p) => p.charId === charId)),

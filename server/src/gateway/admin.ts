@@ -273,6 +273,42 @@ function proxy(
 }
 
 /**
+ * OT3-297: A HANDLE SAVED AT THE FRONT DOOR REACHES THE LIVE SESSION. POST /auth/profile runs
+ * in this process, the session lives in a world, so every running world is told
+ * {kind:"handleChanged", target:<accountKey>} on the same platform-principal channel the
+ * erase kick uses. The world re-reads the handle from the shared account store and applies
+ * it through the in-game path (Roster.renameLive), so the gateway never carries a name.
+ * Resolves true when some world had the account live, false when none did (or none
+ * answered): the handle then applies at next join, and the page is told so.
+ */
+export function relayHandleChange(deps: {
+  worlds: Pick<WorldSupervisor, 'list'>; token: () => string;
+}): (accountKey: string) => Promise<boolean> {
+  return async (accountKey) => {
+    const h = GATEWAY_ACTOR_HEADERS;
+    const answers = await Promise.all(deps.worlds.list().filter((w) => w.up).map(async (g) => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${g.port}/admin/api/action`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${deps.token()}`,
+            [h.key]: PLATFORM_ACTOR, [h.name]: PLATFORM_ACTOR, [h.role]: 'owner',
+          },
+          body: JSON.stringify({ kind: 'handleChanged', target: accountKey }),
+          signal: AbortSignal.timeout(3000),
+        });
+        return ((await r.json()) as { live?: boolean }).live === true;
+      } catch (err) {
+        log('warn', 'gateway.handle_relay_failed', { game: g.id, error: String(err) });
+        return false;
+      }
+    }));
+    return answers.some(Boolean);
+  };
+}
+
+/**
  * PLATFORM-WIDE MAINTENANCE. A game's own switch closes one game's doors; this one closes
  * all of them: the directory refuses new dials and new games while it is on (directory.ts
  * reads `get`), and every running game is handed the same switch through the proxy

@@ -841,13 +841,7 @@ export class Connection implements Peer {
     // the old name until a reconnect. Same message and audience as the join itself (a join
     // already shows this name to all in-world), so nothing new is revealed; clients treat a
     // PlayerJoinWorld for a known id as a rename (global.lua MP_PlayerJoinWorld).
-    if (this.player) {
-      const before = this.player.name;
-      this.ctx.roster.rename(this.player, this.account.username ?? this.player.name);
-      if (this.player.inWorld && !this.player.system && this.player.name !== before) {
-        for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: this.player.id, name: this.player.name });
-      }
-    }
+    if (this.player) this.ctx.roster.renameLive(this.player, this.account.username ?? this.player.name);
     log('info', 'player.profile_set', {
       account: this.account.name, username: this.account.username ?? msg.username,
     });

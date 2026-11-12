@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
 import { startDirectory } from './directory';
 import { buildFrontDoor } from './frontdoor';
-import { gatewayAdminRoutes, platformMaintenance } from './admin';
+import { gatewayAdminRoutes, platformMaintenance, relayHandleChange } from './admin';
 import { AdminSessionStore } from '../auth/identities';
 import { VERSION } from '../version';
 import { notifyFromLog } from '../net/admin/notify';
@@ -120,7 +120,8 @@ worlds.startPolling();
 // Dashboard sessions, shared with the front door so SSO can sign an operator in here.
 const adminSessions = new AdminSessionStore();
 // The shared SSO + locker front door, on the same public port as the directory.
-const frontDoor = await buildFrontDoor(sharedDir, undefined, port, adminSessions, () => worlds.list(), () => worlds.poll());
+const frontDoor = await buildFrontDoor(sharedDir, undefined, port, adminSessions, () => worlds.list(), () => worlds.poll(),
+  relayHandleChange({ worlds, token: () => config.gateway.serverToken }));
 
 // ROLL THE WORLDS WITHOUT TAKING THE PLATFORM DOWN.
 //
