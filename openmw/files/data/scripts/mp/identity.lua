@@ -1322,9 +1322,25 @@ function identity.equipRetryTick(now)
     if pendingPhase2 and now >= phase2At then
         local record = pendingPhase2
         pendingPhase2 = nil
-        applyPhase2(record)
-        phase2Runs = phase2Runs + 1
-        if type(record.selection) == 'table' then pendingSelection, selectionAt = record.selection, now + 3 end
+        -- OT3-278: taken off the queue, then applied: a pass that threw before it reopened the
+        -- broadcasts was lost and left `restoring` set for the session. Such a pass is tried
+        -- again a second later, three times at most; after that `restoring` stays set (fail
+        -- closed: the template is never broadcast over the real character) and the failure is
+        -- said. A throw AFTER the reopen (the diagnostics at the end) is said and not retried:
+        -- the record is applied, a second apply would write old stats over live ones.
+        local ok, err = pcall(applyPhase2, record)
+        if not ok then
+            guard.log('onUpdate tick', 'identity.applyPhase2', err)
+            if restoring then
+                record._mpTries = (record._mpTries or 0) + 1
+                if record._mpTries < 3 then pendingPhase2, phase2At = record, now + 1
+                else print('[mp] rejoin restore FAILED three times; persistent broadcasts stay off: ' .. tostring(err)) end
+            end
+        end
+        if ok or not restoring then -- applied (a throw after the reopen still applied the record)
+            phase2Runs = phase2Runs + 1
+            if type(record.selection) == 'table' then pendingSelection, selectionAt = record.selection, now + 3 end
+        end
     end
     tryApplyEquipment(now)
     if pendingSelection and now >= selectionAt then

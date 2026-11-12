@@ -1103,8 +1103,11 @@ function objects.onBarterClose()
     local session = barterSession
     barterSession = nil
     if session and session.barter and session.obj and session.obj:isValid() then
-        local body = objects.barterBody(session.pack or {}, packSnapshot())
-        if body then sendAddressed('BarterDone', session.obj, body) end
+        -- OT3-278: guarded: a throw here skipped every watch's last diff below.
+        guard.entry('barterClose.BarterDone', function()
+            local body = objects.barterBody(session.pack or {}, packSnapshot())
+            if body then sendAddressed('BarterDone', session.obj, body) end
+        end)
     end
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then

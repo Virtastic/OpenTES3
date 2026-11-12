@@ -1162,7 +1162,7 @@ handlers.MP_ScriptClasses = function(data)
     if part < parts then return end
     local t = pendingClasses
     pendingClasses = nil
-    applyScriptClasses(t)
+    if not guard.entry('ScriptClasses', applyScriptClasses, t) then return end -- OT3-278: said, not thrown
     print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both',
         #t.world, #t.worldOnActivate, #t.client, #t.both))
 end

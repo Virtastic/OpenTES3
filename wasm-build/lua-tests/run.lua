@@ -11191,6 +11191,79 @@ do
   end
 end
 
+-- Sweep (c): queues are taken, applied, and what failed is kept (with a bound).
+do
+  -- identity: the phase-2 record was taken off the queue and applied unguarded: a throw lost it
+  -- and left `restoring` set for the session.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local boom = 0
+  local record = setmetatable({ stats = { level = 4 } }, { __index = function(_, k)
+    if k == 'appearance' and boom > 0 then boom = boom - 1; error('record unreadable') end
+  end })
+  id.applyRecord(record)
+  boom = 1
+  e.advance(1.0)
+  local logged, ok, err = captureLog(function() id.equipRetryTick(e.now()) end)
+  check('a phase-2 pass that throws does not throw out of equipRetryTick; it is said and not yet applied',
+    ok and saidLine(logged, '[mp] onUpdate tick identity.applyPhase2 failed') and e.calls.testSet['restored'] ~= '1', tostring(err))
+  id.equipRetryTick(e.now())
+  check('...it is not retried in the same second', e.calls.testSet['restored'] ~= '1')
+  e.advance(1.1)
+  id.equipRetryTick(e.now())
+  check('...and is applied on the retry a second later', e.calls.testSet['restored'] == '1' and e.calls.testSet['baselineReady'] == '1')
+  -- A record that never applies: three tries, then it stops (fail closed, said).
+  fresh()
+  e = stubs.install({})
+  id = require('scripts.mp.identity')
+  record = setmetatable({}, { __index = function(_, k) if k == 'appearance' and boom > 0 then error('record unreadable') end end })
+  boom = 0
+  id.applyRecord(record)
+  boom = 1
+  local tries = 0
+  logged, ok = captureLog(function()
+    for _ = 1, 8 do e.advance(1.1); id.equipRetryTick(e.now()) end
+  end)
+  for _, l in ipairs(logged) do if l:find('rejoin restore FAILED three times', 1, true) then tries = tries + 1 end end
+  check('a record that keeps throwing is given up after three tries, said once, broadcasts stay closed',
+    ok and tries == 1 and rawget(record, '_mpTries') == 3 and e.calls.testSet['restored'] ~= '1')
+  fresh()
+end
+do
+  -- objects: a throw while building BarterDone skipped every live watch's last diff.
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.guard'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  objects.init({ playerFn = function() return me end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local merchant = { id = 'm1', recordId = 'arrille', contentFile = 'morrowind.esm', isValid = function() return true end }
+  env.setInventory({ { recordId = 'gold_001', count = 100 } })
+  objects.onBarterOpen(merchant, 'Barter')
+  local realBody = objects.barterBody
+  objects.barterBody = function() error('pack unreadable') end
+  local logged, ok, err = captureLog(function() objects.onBarterClose() end)
+  objects.barterBody = realBody
+  local n = 0
+  objects.onBarterClose()
+  for _, ev in ipairs(env.calls.events) do if ev.name == 'BarterDone' then n = n + 1 end end
+  check('onBarterClose: a throwing BarterDone is said, not thrown, and the session is still closed',
+    ok and saidLine(logged, '[mp] entry barterClose.BarterDone failed') and n == 0, tostring(err))
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
+  check('...and the watches are ended after it, whatever it did',
+    (bc:find("guard.entry('barterClose.BarterDone'", 1, true) or 1e9) < (bc:find('for id, watch in pairs(containerWatch)', 1, true) or 0))
+  package.loaded['scripts.mp.objects'] = nil
+  local q = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  check('MP_ScriptClasses applies its collected table guarded (the queue is cleared, the apply cannot throw out)',
+    q:find("guard.entry('ScriptClasses', applyScriptClasses, t)", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
