@@ -62,6 +62,20 @@ export default async function run(ctx) {
   }
   assert.ok(after.c > wounded.c + 10, `sleeping ${HOURS} h healed nothing that stuck (${wounded.c} -> ${after.c})`);
   assert.ok(after.c <= after.b, 'never past the maximum');
+  // OT3-300: THE PEER'S BODY HEALED, AND STAYS HEALED. selfStats is the peer's own report of the
+  // avatar (MP_SelfStats, ~4 Hz), so the rise above is already the peer side; what it cannot say
+  // is whether a later report snaps the bar back to the pre-rest value (an avatar that never
+  // took the gain, mirrored onto our bar). Watch a dozen reports: each must keep the heal.
+  {
+    let low = after.c;
+    for (let i = 0; i < 12; i++) {
+      await ctx.sleep(250);
+      const b = await bars(host);
+      if (b && b.c < low) low = b.c;
+    }
+    ctx.log(`the peer's reports over 3 s after the heal: lowest ${low} (healed to ${after.c}, wounded at ${wounded.c})`);
+    assert.ok(low > wounded.c + 10, `the peer's report snapped the bar back down after the sleep (${after.c} -> ${low}; wounded at ${wounded.c}): the avatar did not keep the rest's gain`);
+  }
 
   // The clock moved by the hours slept on the host, and (OT3-108: a rest is personal) NOT on the
   // guest, who never rested.
