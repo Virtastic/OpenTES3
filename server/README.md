@@ -664,6 +664,10 @@ Every recovery attempt is the full start + hello handshake. The first one that c
   `outageGraceSec` (300) they are disconnected to "The world is recovering" with a resume
   ticket and rejoin in place once it is back. Characters are saved on that disconnect as on
   any other.
+- Sessions not yet in the world (at the profile prompt or the character picker) are left
+  connected when the grace runs out: nothing is frozen in front of them. Entering the world
+  (SessionReady) during an outage is refused exactly like joining (SHUTDOWN, `recovering: true`),
+  with a resume ticket parked, so the client's redial puts them in once it is back (OT3-301).
 - The front page's Online card says "Recovering, back shortly" (`GET /worlds` row
   `recovering: true`).
 

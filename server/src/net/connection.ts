@@ -174,7 +174,7 @@ export interface ServerCtx {
   simReady?(cellKey?: string): boolean;
   /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
    *  detail to refuse a joiner with (undefined = admit), and the rate-limited refusal log. */
-  simHealth?: { refusal(): string | undefined; noteRefused(ip: string): void };
+  simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -2371,8 +2371,32 @@ export class Connection implements Peer {
     this.ctx.admin.recordLogin(this.player); // OT3-186
   }
 
+  private refuseEnterUnsimulated(detail: string, cellKey: string | undefined): void {
+    const p = this.player!;
+    this.ctx.simHealth!.noteRefused(this.ip);
+    const saved = this.ctx.players.getCached(p.charId)?.position;
+    const pose = p.pose ?? (saved && saved.cellKey === cellKey
+      ? { x: saved.x, y: saved.y, z: saved.z, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } : undefined);
+    if (!this.ctx.bans.isAccountBanned(p.accountKey)) {
+      this.ctx.resume.park(this.sessionToken, {
+        accountKey: p.accountKey, accountName: p.name, charId: p.charId,
+        ...(cellKey && pose ? { cellKey, pose } : {}),
+      });
+    }
+    this.disconnect('SHUTDOWN', detail, { recovering: true });
+  }
+
   private handleReady(): void {
     if (!this.player) return;
+    // OT3-301: ENTERING is refused like joining. A session that passed hello before the outage
+    // (it sat at the profile prompt or the character picker) or whose character stands in a
+    // region whose peer is down would otherwise walk into frozen NPCs. Same retryable SHUTDOWN;
+    // a resume ticket is parked so the client's redial comes back to this character in place.
+    if (!this.isSystem) {
+      const at = this.player.cellKey ?? this.ctx.players.getCached(this.player.charId)?.position?.cellKey;
+      const outage = this.ctx.simHealth?.refusal(at);
+      if (outage !== undefined) { this.refuseEnterUnsimulated(outage, at); return; }
+    }
     this.state = 'IN_WORLD';
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.

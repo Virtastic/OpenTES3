@@ -194,3 +194,66 @@ test('the peerless test host (no game data, no peer) admits players and reports 
   const st = (await (await fetch(`http://127.0.0.1:${server.port}/status`)).json()) as { sim: { state: string } };
   assert.equal(st.sim.state, 'off');
 });
+
+// OT3-301 item 4: a session at the profile prompt / character picker (AUTHED, not in the world)
+// is not in the world, so the grace eviction leaves it connected; ENTERING (SessionReady) during
+// the outage is refused the same retryable way as joining, with a resume ticket parked so the
+// client's redial comes back to the same character once the world is simulated again.
+test('on the wire: entering the world from the menu during an outage is refused retryably, and resumes once it is back', async (t) => {
+  const PASS = 'peer-secret-menu';
+  const dir = tmpDataDir();
+  mkdirSync(join(dir, 'gamedata'), { recursive: true });
+  for (const f of ['Morrowind.esm', 'Morrowind.bsa']) writeFileSync(join(dir, 'gamedata', f), 'x');
+  const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32 },
+      simPeer: { refuseJoinsAfterSec: 0, outageGraceSec: 1, exitAfterUnsimulatedSec: 0 } as never },
+    simPeerSpawner: () => fakeChild() });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const events: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (/^sim\./.test(String(e.event))) events.push(e); }));
+  const status = async () => (await (await fetch(`http://127.0.0.1:${server.port}/status`)).json()) as { sim: { state: string } };
+
+  const peer = await TestClient.simPeer(server.port, PASS, 'simpeer-world');
+  await until('simulated', async () => (await status()).sim.state === 'up');
+  const inside = await TestClient.connect(server.port);
+  t.after(() => inside.close());
+  await inside.joinAsNew('InWorld');
+  await inside.waitEvent('PlayerList');
+  // At the menu: authenticated, never sent Ready.
+  const menu = await TestClient.connect(server.port);
+  t.after(() => menu.close());
+  menu.hello(MANIFEST);
+  await menu.waitJson('SessionHelloOk');
+  menu.register('AtTheMenu', 'hunter22');
+  const welcome = await menu.waitJson('SessionWelcome');
+
+  peer.close();
+  await until('recovering', async () => (await status()).sim.state === 'recovering');
+  const evicted = await inside.waitJson('SessionDisconnect', 10_000);
+  assert.equal(evicted['recovering'], true, 'the in-world player goes to the reconnect screen after the grace');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(menu.ws.readyState, menu.ws.OPEN, 'a session at the menu is not in the world: left connected');
+
+  menu.sendJson({ t: 'SessionReady' });
+  const bye = await menu.waitJson('SessionDisconnect');
+  assert.equal(bye['code'], 'SHUTDOWN');
+  assert.equal(bye['recovering'], true, 'retryable: the client keeps redialling');
+  assert.match(String(bye['detail']), /automatically/);
+  menu.close();
+
+  const back = await TestClient.simPeer(server.port, PASS, 'simpeer-back'); // simPeer() registers: a fresh account
+  t.after(() => back.close());
+  await until('up again', async () => (await status()).sim.state === 'up');
+  const redial = await TestClient.connect(server.port);
+  t.after(() => redial.close());
+  redial.hello(MANIFEST);
+  await redial.waitJson('SessionHelloOk');
+  redial.sendJson({ t: 'SessionResume', token: welcome['sessionToken'] });
+  const w2 = await redial.waitJson('SessionWelcome');
+  assert.ok(w2['playerId'], 'the parked ticket resumes the same session');
+  redial.sendJson({ t: 'SessionReady' });
+  await redial.waitEvent('PlayerList');
+  assert.equal(redial.ws.readyState, redial.ws.OPEN, 'in the world, no action by the player');
+});
