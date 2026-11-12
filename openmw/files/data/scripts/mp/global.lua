@@ -1261,6 +1261,7 @@ local function start()
         objOfNet = objects.objOfNet,
         -- PvP is a server rule (SessionWelcome.flags.pvp); default OFF until told otherwise.
         isPvpEnabled = function() return net.flags and net.flags.pvp == true end,
+        duelsEnabled = function() return net.flags and net.flags.duels ~= false end, -- absent (older server): on
     })
     -- M6 quest layer (see scripts/mp/quests.lua): journal, MWScript globals/locals,
     -- factions, crime, dialogue locks. Global context because every writable end of it is

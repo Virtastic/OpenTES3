@@ -30,9 +30,12 @@ export const pvp: Plugin = {
       api.log('info', 'pvp.blocked', { attacker: attacker.name, victimId, event: name, why });
       return false;
     };
-    if (!api.config.rules.pvp) return block('disabled');
     const consent = api.pvpConsent?.(attacker.id, victimId);
-    if (consent === 'duel') return true;
+    // A duel both accepted is consent on its own ([rules] duels): not the pvp switch, the zone,
+    // Seyda Neen or the sprout rule. pvp governs open/flagged PvP only.
+    if (consent === 'duel' && api.config.rules.duels !== false) return true;
+    if (!api.config.rules.pvp) return block('disabled');
+    if (consent === 'duel') return block('duels off');
     // No friendly fire inside a party unless the two agreed to a duel (the Arena and the flag
     // included: a party member's stray arrow there is not consent).
     const party = api.partyIdOf?.(attacker.id);

@@ -249,6 +249,7 @@ export function helloOk(serverName: string, contentPolicy: 'names' | 'strict' | 
 // in the engine of whichever side rules the body -- the server never computes damage.
 interface SessionFlags {
   pvp: boolean;
+  duels?: boolean; // an accepted duel is consent even with pvp off ([rules] duels)
   difficulty: number;
   // G2 render LOD. The client degrades DISTANT avatars rather than hiding them, and it
   // tiers on the SAME radii the broadcaster uses to tier send rate — so a puppet updated at

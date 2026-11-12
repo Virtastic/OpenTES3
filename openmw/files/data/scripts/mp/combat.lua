@@ -199,7 +199,9 @@ function combat.onPuppetSpellHit(data)
         -- through. The veto is per EFFECT (spelleffects.cpp words each hit): a record that
         -- heals and burns loses the burn and keeps the heal. The server routes on the
         -- whole-cast word (combat.ts spellHit), so what goes out is all-beneficial or nothing.
-        if not deps.isPvpEnabled() and not beneficial then
+        -- ...unless duels are on: an accepted duel is consent with pvp off, and only the server
+        -- knows who duels (the pvp plugin judges the hit there).
+        if not deps.isPvpEnabled() and not (deps.duelsEnabled and deps.duelsEnabled()) and not beneficial then
             local kept = {}
             for _, e in ipairs(effects) do if e.beneficial == true then kept[#kept + 1] = e end end
             if #kept == 0 then note('pvp-off') return end

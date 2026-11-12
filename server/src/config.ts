@@ -211,6 +211,8 @@ export interface Config {
     respawnZ: number;
     deathPenalty: 'none';
     pvp: boolean;
+    // An accepted duel is consent whatever `pvp` says (pvp governs open/flagged PvP only).
+    duels: boolean;
     // Phase 3 PvP zoning. 'all' = anywhere pvp allows (M5 behaviour), 'wilderness' =
     // exteriors only, minus safeCells and never in interiors (shops, homes, guildhalls),
     // 'none' = nowhere. Party members are exempt everywhere: a group that cannot fight
@@ -827,6 +829,7 @@ function validate(t: Tree): Config {
       respawnZ: reqSignedNum(t, 'rules', 'respawnZ'),
       deathPenalty: reqEnum(t, 'rules', 'deathPenalty', ENUM_OPTIONS['rules.deathPenalty']),
       pvp: reqBool(t, 'rules', 'pvp'),
+      duels: optBool(t, 'rules', 'duels', true),
       pvpZone: reqEnum(t, 'rules', 'pvpZone', ENUM_OPTIONS['rules.pvpZone']),
       safeCells: reqStrArray(t, 'rules', 'safeCells'),
       sayScope: reqEnum(t, 'rules', 'sayScope', ENUM_OPTIONS['rules.sayScope']),

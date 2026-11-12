@@ -5,7 +5,7 @@
 // was never what let a blow through. The server now pushes the pvp plugin's own answer per pair
 // (PvpPairs) and the peer refuses the rest. Every other PvP scenario (s116 spells, the downed
 // helpers' hitp:) goes through the server hit path; this one swings a REAL sword:
-//   1. pvp = true, no duel: A swings at B for real; B's health never moves.
+//   1. pvp = false (duels = true), no duel: A swings at B for real; B's health never moves.
 //   2. A and B duel: A swings until B's health drops on the peer's report.
 import assert from 'node:assert/strict';
 import { focus, swingUntil, armMelee, poseOf } from './_realfight.mjs';
@@ -15,7 +15,8 @@ export const serverRules = `
 [content]
 enforce = "off"
 [rules]
-pvp = true
+pvp = false
+duels = true
 `;
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -41,7 +42,7 @@ export default async function run(ctx) {
   const free = await swingUntil(ctx, a, target, hurt, { reach: 110, budgetMs: 60_000, maxSwings: 8 });
   ctx.log(`no duel: ${free.swings} swing(s), B at ${(await bars(b))?.c}`);
   assert.ok(free.swings >= 4, `A swung only ${free.swings} time(s) at B: the no-consent half proved nothing`);
-  assert.equal(free.done, false, 'a real sword blow landed on B with pvp on and no duel: the peer ignored PvP consent');
+  assert.equal(free.done, false, 'a real sword blow landed on B with no duel: the peer ignored PvP consent');
 
   // 2. The duel: the same swings now land.
   await duel(ctx, { a, b });

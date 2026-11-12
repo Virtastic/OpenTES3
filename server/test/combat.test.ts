@@ -47,7 +47,7 @@ async function learn(...cs: TestClient[]) {
 
 // Brings up a server plus three in-world clients: two in cell "0,0" (attacker + victim,
 // attacker holds authority since it entered first) and one far away in "40,40".
-async function scenario(t: { after(fn: () => unknown): void }, pvp: boolean) {
+async function scenario(t: { after(fn: () => unknown): void }, pvp: boolean, withDuel = true) {
   const server = await startServer({ requireGameData: false,
     dataDir: tmpDataDir(),
     port: 0,
@@ -90,7 +90,7 @@ async function scenario(t: { after(fn: () => unknown): void }, pvp: boolean) {
   // No grant, and no Info: 40,40 is far outside the peer's footprint, so that cell simply has
   // no holder. The point of `far` is that it is out of range, which is unchanged.
   await learn(atk, vic, far); // #362: the routing tests cast
-  await duel(atk, vic);
+  if (withDuel) await duel(atk, vic);
 
   return { server, peer, atk, vic, far, atkId, vicId, epoch, welcome };
 }
@@ -397,7 +397,8 @@ test('combat routing with pvp enabled', async (t) => {
 });
 
 test('pvp gate blocks player targets but not actor targets', async (t) => {
-  const { peer, atk, vic, epoch, vicId, welcome } = await scenario(t, false);
+  // No duel: with pvp off an accepted duel is still consent ([rules] duels), tested below.
+  const { peer, atk, vic, epoch, vicId, welcome } = await scenario(t, false, false);
 
   await t.test('player-targeted hit is vetoed by the pvp plugin', async () => {
     atk.sendEvent('PlayerSpellbook', { add: ['fire_bite', 'hearth_heal'], remove: [] });
@@ -429,10 +430,21 @@ test('pvp gate blocks player targets but not actor targets', async (t) => {
     assert.equal((got.value as { effects: { magnitude: number }[] }).effects[0]!.magnitude, 15);
   });
 
-  await t.test('Welcome flags report pvp=false', () => {
+  await t.test('Welcome flags report pvp=false (and duels on)', () => {
     assert.equal((welcome['flags'] as Record<string, unknown>).pvp, false);
+    assert.equal((welcome['flags'] as Record<string, unknown>).duels, true);
     assert.equal((welcome['flags'] as Record<string, unknown>).difficulty, 0);
   });
+});
+
+test('pvp off, duels on: an accepted duel lets a harmful spell through', async (t) => {
+  const { atk, vic, vicId } = await scenario(t, false);
+  atk.sendEvent('PlayerSpellbook', { add: ['fire_bite'], remove: [] });
+  castHit(atk, {
+    target: { playerId: vicId }, spellId: 'fire_bite', casterId: 1,
+    effects: [{ id: 'fire_damage', magnitude: 10, duration: 1 }],
+  });
+  await vic.waitEvent('CombatSpellHit');
 });
 
 // OT3-169: the spell table. Mind control, soul trap and teleports never reach a player;

@@ -37,6 +37,9 @@ Corrections, each checked against the validator or handler named:
   a player's summons and followers -- obeys the rule relayed spells do. The peer refuses any
   avatar->avatar damage whose pair is absent (default deny; an older server sends no table, so
   its peers allow no PvP melee at all). Victims nobody may hurt are left out.
+  An accepted duel is in the table whatever `[rules] pvp` says (`[rules] duels`, default true);
+  `SessionWelcome.flags.duels` tells the client, which then forwards harmful spells at another
+  player with pvp off and lets the server's plugin judge them (absent = on).
 - Trade (OT3-177), client -> server: `TradeRequest {name}`, `TradeAccept {name}`, `TradeOffer
   {payload: JSON [{id,n}] <=12 lines}`, `TradeConfirm` (1st = lock, 2nd = accept once both
   locked; any offer change unlocks both), `TradeCancel`, `TradeApplied {id, short}`. Server ->

@@ -98,6 +98,10 @@ deathPenalty = "none"
 # M5: player-vs-player. false -> the pvp plugin drops CombatHit/CombatSpellHit aimed at
 # players (actor targets are unaffected). Swap the plugin for faction/team rules.
 pvp = false
+# A duel both players accepted (DuelRequest both ways) lets the two hurt each other -- weapons,
+# summons and spells alike -- for its duration, even with pvp = false and in Seyda Neen or below
+# level 5. pvp governs open and flagged PvP only. Party members still need the duel.
+duels = true
 # Phase 3 zoning (only consulted when pvp = true). "all" keeps M5 behaviour; "wilderness"
 # allows it in exteriors only, minus safeCells, and never indoors — so towns, shops and
 # guildhalls stay places you can stand still in.

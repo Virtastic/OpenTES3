@@ -12,9 +12,10 @@ import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
 import type { Config } from '../src/config';
 
-function world(opts: { pvp?: boolean; parties?: Record<number, number> } = {}) {
+function world(opts: { pvp?: boolean; duels?: boolean; cell?: string; level?: number; parties?: Record<number, number> } = {}) {
   const mk = (id: number, name: string, cellKey: string) => ({ id, name, cellKey, inWorld: true }) as unknown as Player;
-  const ps = [mk(1, 'Alice', 'Balmora, Eight Plates'), mk(2, 'Bob', 'Balmora, Eight Plates'), mk(3, 'Carl', 'Balmora, Eight Plates')];
+  const at = opts.cell ?? 'Balmora, Eight Plates';
+  const ps = [mk(1, 'Alice', at), mk(2, 'Bob', at), mk(3, 'Carl', at)];
   const logs: string[] = [];
   let changes = 0;
   const c = new PvpConsent({
@@ -25,11 +26,11 @@ function world(opts: { pvp?: boolean; parties?: Record<number, number> } = {}) {
     changed: () => { changes++; },
   });
   const api = {
-    config: { rules: { pvp: opts.pvp ?? true, pvpZone: 'all', safeCells: [] } } as unknown as Config,
+    config: { rules: { pvp: opts.pvp ?? true, duels: opts.duels ?? true, pvpZone: 'all', safeCells: [] } } as unknown as Config,
     log: (_l: string, ev: string) => logs.push(ev),
     pvpConsent: (a: number, v: number) => c.consent(a, v),
     cellOfPlayer: (id: number) => ps.find((p) => p.id === id)?.cellKey,
-    levelOfPlayer: () => 10,
+    levelOfPlayer: () => opts.level ?? 10,
     partyIdOf: (id: number) => opts.parties?.[id],
   } as unknown as PluginApi;
   const allow = (a: number, v: number) =>
@@ -57,11 +58,27 @@ test('a duel opens exactly that pair, both ways, and the peers are told at once'
   assert.deepEqual(w.table(), {});
 });
 
-test('pvp = false: the operator switch closes even a duel (the same answer spells get)', () => {
+test('pvp = false: an accepted duel still opens its pair (duels = true), flags do not', () => {
   const w = world({ pvp: false });
+  for (const p of w.ps) w.ev(p, 'PvpFlag', 'state', 'on');
+  assert.deepEqual(w.table(), {}, 'flags are open PvP: closed by pvp = false');
+  w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
+  w.ev(w.ps[1]!, 'DuelRequest', 'name', 'Alice');
+  assert.deepEqual(w.table(), { 1: [2], 2: [1] });
+});
+
+test('duels = false closes duels too', () => {
+  const w = world({ pvp: true, duels: false });
   w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
   w.ev(w.ps[1]!, 'DuelRequest', 'name', 'Alice');
   assert.deepEqual(w.table(), {});
+});
+
+test('a duel ignores Seyda Neen and the sprout rule', () => {
+  const w = world({ pvp: false, cell: '-2,-9', level: 1 });
+  w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
+  w.ev(w.ps[1]!, 'DuelRequest', 'name', 'Alice');
+  assert.deepEqual(w.table(), { 1: [2], 2: [1] });
 });
 
 test('flags: both flagged may fight; a party never hurts itself unless duelling', () => {
