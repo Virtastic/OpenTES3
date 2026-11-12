@@ -14,6 +14,8 @@ local json = require('scripts.mp.json')
 -- teleports refused while another is in flight land on a later frame (latest wins)
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
+-- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
+local variants = require('scripts.mp.variants')
 
 local actors = {}
 
@@ -118,6 +120,8 @@ end
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
 local function actorOf(data)
+    -- OT3-268: the original's ref plus `vphase` means the variant in that phase -- never the original.
+    if data.vphase ~= nil then return variants.resolve(data) end
     if data.net ~= nil and deps and deps.objOfNet then
         local obj = deps.objOfNet(data.net)
         if obj and obj:isValid() then return obj end
@@ -319,6 +323,8 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         if obj.count == 0 then
         elseif handedOff[refKeyOf(obj)] and puppetActors[refKeyOf(obj)] then
             -- another peer simulates it (OT3-204): its poses, not ours
+        elseif variants.isVariant(obj) then
+            -- OT3-268: streamed by variants.broadcast below, under its original's ref; never named
         elseif obj.contentFile or (deps.netIdOf and deps.netIdOf(obj)) then
             addressable[#addressable + 1] = obj
         elseif not netPending[obj.id] and deps.requestNetActor
@@ -505,6 +511,10 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         end
     end
 
+    -- OT3-268: each variant's pose joins its [K] tag set's batch (held back without an id).
+    tagged = variants.broadcast(cellKey, epoch, now, (ps and epoch < TAG_EPOCH_UNIT) and ps or nil,
+        cell.recorded, actorPose, actorTagId, tagged)
+
     -- The wire count is a u8 (netmanager.cpp caps at 255): a bigger cell goes out as
     -- several batches or actor 256+ never moves (#271).
     for i = 1, #batch, 255 do
@@ -533,7 +543,7 @@ local function snapshotCell(cellKey, epoch)
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
             pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) end)
         end
-        if addr then snapActors[#snapActors + 1] = {
+        if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
             x = obj.position.x, y = obj.position.y, z = obj.position.z,
             rotZ = obj.rotation:getYaw(),
@@ -1456,6 +1466,7 @@ end
 
 function actors.tick(now)
     actors.flushSettlingMoves(now)
+    variants.tick(now) -- OT3-268
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -1588,6 +1599,7 @@ function actors.reset()
             pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
         end
     end
+    variants.reset() -- OT3-268
     held = {}
     holderOfCell = {}
     infoEpoch = {}
@@ -1597,6 +1609,12 @@ end
 
 function actors.init(d)
     deps = d
+    variants.init({ -- OT3-268
+        ownIdFn = function() return deps.ownIdFn and deps.ownIdFn() or nil end,
+        isHolderOf = function(cellKey) return actors.isHolderOf(cellKey) end,
+        playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end,
+        aiSettings = actors.aiSettings,
+    })
 end
 
 return actors

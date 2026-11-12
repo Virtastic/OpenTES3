@@ -1,0 +1,230 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-268: A PHASE-ONLY VARIANT OF A CONTENT ACTOR.
+//
+// A phase tag (peertags.ts) can say "this content ref exists in phases {A,B}". It cannot make the
+// SAME NPC fight in phase K while it stands untouched in every other phase: a content ref is one
+// object with one health, one AI, one position. A variant is a runtime copy of that actor on the
+// sim peer (same record, its own RefNum, health, AI, inventory, position) tagged ONLY with K,
+// while the original is tagged with every active phase except K.
+//
+// IDENTITY. The server never names a variant with a net id: a net id makes every client build its
+// own copy (ObjectPlace actor=true), and a K viewer already HAS the object for that NPC -- its copy
+// of the original content ref, which is what quest scripts, dialogue filters and saved facts name.
+// So a variant is addressed everywhere by (original refKey, phase K):
+//   - the peer streams the variant's poses UNDER THE ORIGINAL'S REF inside the K-tagged batch
+//     (actors.lua / variants.lua), so the server relays the 20 Hz stream byte-for-byte to K
+//     viewers (stream.ts tag sets) and they puppet their copy of the original. The original's own
+//     batch carries the "every phase but K" set, so K viewers never get it. No per-frame rewrite.
+//   - discrete events from the peer about the variant carry the original's ref plus
+//     `vphase: K`; the server relays them to K viewers only, with `vphase` stripped, so a client
+//     never learns that a variant exists.
+//   - a request from a viewer in K that names the original (a hit, a spell, an AI claim) is
+//     routed to the variant: the server adds `vphase: K` on the way to the peer. One from any
+//     other viewer reaches the original, exactly as before. A client-supplied `vphase` is dropped.
+//
+// LIFECYCLE. A variant is server state (this registry) rendered into the peer's WorldCellState
+// (`variants`, plus the original's retag in `phaseRefs`), so requesting, retiring, a peer
+// restart, a cell reload and a region handoff are all the same thing: the peer that holds the
+// cell is sent the cell state and reconciles. A variant is retired when nobody in phase K is in
+// or beside the cell (the same membership rule as PhaseIndex.overlays). Its death is exposed as
+// (original refKey, phase K) and is NOT written to the shared cell doc.
+//
+// Not here, by ticket: P7 decides WHEN to fork a story fight (and removes the respawn stopgap);
+// P8 records the per-character death fact from onVariantDeath; P9 moved/escort variants in other
+// cells (a variant that leaves its cell is dropped); P10 per-character inventory (a dead
+// variant's corpse cannot be looted: container requests on the original stay phase-checked);
+// P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
+// subscribe them to the variant's K tag set, see stream.ts).
+import { BASE_PHASE } from './peertags';
+
+/** The event field that names the variant (its phase key) between the server and the peer. */
+export const VARIANT_FIELD = 'vphase';
+/** The tag an original carries when EVERY active phase has a variant of it: present nowhere. */
+export const NO_PHASE = '~none';
+export const MAX_VARIANTS_PER_CELL = 16;
+export const MAX_VARIANTS = 512;
+const MAX_KEY = 128;
+
+export interface Bar { c: number; b: number }
+export interface VariantStats { hp?: Bar; mp?: Bar; ft?: Bar }
+
+export interface Variant {
+  cellKey: string;
+  /** The ORIGINAL content actor's refKey ('c:<index>:<file>'). */
+  refKey: string;
+  /** The one phase key the variant exists in ('base' is a valid key). */
+  phase: string;
+  state: 'live' | 'dead';
+  /** A player id the variant starts fighting when it is stood up (P7 sets it). */
+  combat?: number;
+  /** The bars the peer last reported: a restarted peer stands the variant up with them. */
+  stats?: VariantStats;
+  deathNo?: number;
+  since: number;
+}
+
+export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
+
+export interface VariantDeath {
+  cellKey: string;
+  refKey: string;
+  phase: string;
+  recordId?: string;
+  killerId?: number;
+  witnesses: number[];
+  deathNo: number;
+}
+
+const slot = (refKey: string, phase: string): string => `${refKey}|${phase}`;
+
+export class VariantRegistry {
+  private cells = new Map<string, Map<string, Variant>>();
+  private total = 0;
+
+  get size(): number { return this.total; }
+
+  /** Stand a variant up (or keep the one there: a repeat request refreshes `combat`). */
+  request(cellKey: string, refKey: string, phase: string, opts: { combat?: number; now?: number } = {}):
+    { ok: true; variant: Variant; created: boolean } | { ok: false; reason: VariantRefusal } {
+    if (!/^c:\d+:\d+$/.test(refKey)) return { ok: false, reason: 'not_content_ref' };
+    if (typeof phase !== 'string' || phase.length === 0 || phase.length > MAX_KEY || phase === NO_PHASE || phase.includes('+')) {
+      return { ok: false, reason: 'bad_phase' };
+    }
+    let cell = this.cells.get(cellKey);
+    const have = cell?.get(slot(refKey, phase));
+    if (have) {
+      if (opts.combat !== undefined) have.combat = opts.combat;
+      return { ok: true, variant: have, created: false };
+    }
+    if ((cell?.size ?? 0) >= MAX_VARIANTS_PER_CELL) return { ok: false, reason: 'cell_full' };
+    if (this.total >= MAX_VARIANTS) return { ok: false, reason: 'full' };
+    if (!cell) this.cells.set(cellKey, (cell = new Map()));
+    const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
+      ...(opts.combat !== undefined ? { combat: opts.combat } : {}) };
+    cell.set(slot(refKey, phase), v);
+    this.total++;
+    return { ok: true, variant: v, created: true };
+  }
+
+  /** Forget a variant; returns it (undefined when there was none). */
+  retire(cellKey: string, refKey: string, phase: string): Variant | undefined {
+    const cell = this.cells.get(cellKey);
+    const v = cell?.get(slot(refKey, phase));
+    if (!cell || !v) return undefined;
+    cell.delete(slot(refKey, phase));
+    if (cell.size === 0) this.cells.delete(cellKey);
+    this.total--;
+    return v;
+  }
+
+  get(cellKey: string, refKey: string, phase: string): Variant | undefined {
+    return this.cells.get(cellKey)?.get(slot(refKey, phase));
+  }
+
+  /** The cell's variants, in a stable order (refKey, then phase). */
+  inCell(cellKey: string): Variant[] {
+    const cell = this.cells.get(cellKey);
+    if (!cell) return [];
+    return [...cell.values()].sort((a, b) => (a.refKey === b.refKey ? (a.phase < b.phase ? -1 : 1) : a.refKey < b.refKey ? -1 : 1));
+  }
+
+  hasAny(cellKey: string): boolean { return this.cells.has(cellKey); }
+
+  cellKeys(): string[] { return [...this.cells.keys()]; }
+
+  /** The phase a request from a viewer in `viewerKey` (undefined = base) about `refKey` is routed
+   *  to: the variant's K when one exists for exactly that phase, else undefined (the original). */
+  route(cellKey: string, refKey: string, viewerKey: string | undefined): string | undefined {
+    if (this.total === 0) return undefined;
+    const k = viewerKey ?? BASE_PHASE;
+    return this.cells.get(cellKey)?.has(slot(refKey, k)) ? k : undefined;
+  }
+
+  noteStats(cellKey: string, refKey: string, phase: string, stats: VariantStats): void {
+    const v = this.get(cellKey, refKey, phase);
+    if (v) v.stats = { ...v.stats, ...stats };
+  }
+
+  /** The peer says the variant died. False for a duplicate (same or older deathNo) or an unknown variant. */
+  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number): boolean {
+    const v = this.get(cellKey, refKey, phase);
+    if (!v || (v.deathNo ?? -Infinity) >= deathNo) return false;
+    v.deathNo = deathNo;
+    v.state = 'dead';
+    return true;
+  }
+
+  /** A scripted Resurrect on the peer stood the variant up again. */
+  noteRevive(cellKey: string, refKey: string, phase: string): boolean {
+    const v = this.get(cellKey, refKey, phase);
+    if (!v) return false;
+    v.state = 'live';
+    return true;
+  }
+
+  clear(): void { this.cells.clear(); this.total = 0; }
+}
+
+/** The peer's WorldCellState row for one live variant. */
+export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats }
+
+/**
+ * Lays the cell's variants over the PEER's body, after withPeerPhases. `activeKeys` are the cell's
+ * active non-base phase keys (the overlay keys); base is always a phase. For each variant whose
+ * phase is active and whose original is present in that phase:
+ *   - the original's tag becomes (its tags, or every active phase) minus K -- NO_PHASE if that
+ *     leaves nothing -- so K avatars do not collide with it, K viewers do not get its stream and
+ *     AI in K ignores it;
+ *   - a live variant gets a `variants` row (the peer stands it up tagged [K]); a dead one keeps
+ *     the original excluded from K (its corpse is K's) but is not stood up again.
+ * Returns the variants in force. None: the body is untouched (byte-identical to today's).
+ */
+export function withPeerVariants(body: Record<string, unknown>, variants: readonly Variant[], activeKeys: readonly string[]): Variant[] {
+  if (variants.length === 0) return [];
+  const active = [...new Set([BASE_PHASE, ...activeKeys])].sort();
+  const prior = (body['phaseRefs'] as Record<string, string[]> | undefined) ?? {};
+  const phaseRefs: Record<string, string[]> = { ...prior };
+  const disabled = new Set((body['disabled'] as string[] | undefined) ?? []);
+  const deaths = new Set((body['deaths'] as string[] | undefined) ?? []);
+  const inForce: Variant[] = [];
+  const rows: PeerVariantRow[] = [];
+  for (const v of variants) {
+    if (!active.includes(v.phase)) continue; // nobody in K here: the sweep retires it
+    const tagged = phaseRefs[v.refKey];
+    // An untagged original disabled or dead in the shared cell is absent from every phase.
+    if (!tagged && (disabled.has(v.refKey) || deaths.has(v.refKey))) continue;
+    const present = tagged ?? active;
+    if (!present.includes(v.phase)) continue; // the original is not in K: nothing to fork
+    const rest = present.filter((k) => k !== v.phase);
+    phaseRefs[v.refKey] = rest.length > 0 ? [...rest].sort() : [NO_PHASE];
+    inForce.push(v);
+    if (v.state === 'live') {
+      rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
+        ...(v.stats ? { seed: v.stats } : {}) });
+    }
+  }
+  if (inForce.length === 0) return [];
+  body['phaseRefs'] = phaseRefs;
+  if (rows.length > 0) body['variants'] = rows;
+  return inForce;
+}
+
+/** The tag sets the variants in force stream under (one per phase): stream.ts must name them. */
+export function variantTagSets(inForce: readonly Variant[]): string[][] {
+  return [...new Set(inForce.map((v) => v.phase))].sort().map((k) => [k]);
+}
+
+/** The variant an event body names: its `vphase`, when it is a bounded string. */
+export function variantPhaseOf(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const v = (body as Record<string, unknown>)[VARIANT_FIELD];
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_KEY ? v : undefined;
+}
+
+/** The body a K viewer receives: the same event without the variant's name. */
+export function withoutVariantField<T extends Record<string, unknown>>(body: T): T {
+  if (!(VARIANT_FIELD in body)) return body;
+  const { [VARIANT_FIELD]: _drop, ...plain } = body;
+  return plain as T;
+}

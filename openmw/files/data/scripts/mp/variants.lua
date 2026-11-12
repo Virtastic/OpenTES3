@@ -1,0 +1,384 @@
+-- OT3-268: PHASE-ONLY VARIANTS OF A CONTENT ACTOR, on the sim peer (GLOBAL context).
+-- See server/src/phase/variants.ts for the design. In short: the server's WorldCellState for the
+-- peer lists `variants` = { { ref = 'c:<index>:<file>', phase = K, combat = playerId?, seed =
+-- {hp,mp,ft}? }, ... } and retags the original "every active phase but K" in phaseRefs. For each
+-- row this module stands up a runtime copy of the original (same record, its own RefNum) tagged
+-- ONLY [K], at the original's position and rotation, with the original's inventory, equipment,
+-- bars, Fight/Flee/Alarm and disposition copied over. It is never named with a net id (every
+-- client would build one); it is addressed as (original ref, K) on the wire:
+--   - its poses go out UNDER THE ORIGINAL'S REF in the K-tagged batch (broadcast below, called
+--     from actors.lua broadcastCell), so a K viewer puppets its own copy of the original;
+--   - its bars, equipment and death go out naming the original plus `vphase = K`;
+--   - an incoming event naming the original with `vphase = K` (a routed hit, an AI claim)
+--     resolves here to the variant (resolve), never to the original.
+-- A row the next cell state no longer lists is torn down. Runtime only: a restarted peer gets the
+-- rows again from the server. Player clients never act on any of this (mp.isSystem()).
+local core = require('openmw.core')
+local types = require('openmw.types')
+local world = require('openmw.world')
+local mp = require('openmw.mp')
+
+local retry = require('scripts.mp.retry')
+local shared = require('scripts.mp.shared')
+
+local variants = {}
+
+local deps = nil -- { ownIdFn, isHolderOf, playerObjOf, aiSettings } (actors.lua init)
+local byCell = {} -- cellKey -> { [refKey .. '|' .. phase] = v }
+local byObj = {} -- variant obj.id -> v
+-- v = { cellKey, refKey, phase, combat, seed, state, obj, orig, nextTry, tracked = {} }
+-- state: 'pending' (not stood up: original not loaded, cell not held) -> 'placed' (created,
+-- teleport queued) -> 'stocked' (in the world, inventory copied) -> 'ready' (equipment, bars,
+-- AI copied; streamed) ; 'dead' once the peer saw it die.
+
+local STATS_MIN_INTERVAL = 0.25
+local EQUIP_MIN_INTERVAL = 0.5
+local RETRY_SECONDS = 1.0
+local MAX_KEY = 128
+
+local function slotOf(refKey, phase) return refKey .. '|' .. phase end
+
+-- 'c:<index>:<file>' -> the content object (same resolution as objects.lua resolveRefKey).
+local function resolveContentRef(refKey)
+    local index, cf = tostring(refKey):match('^c:(%d+):(%d+)$')
+    if not index then return nil end
+    local contentName = core.contentFiles.list[tonumber(cf) + 1]
+    if not contentName then return nil end
+    local ok, obj = pcall(function() return world.getObjectByFormId(core.getFormId(contentName, tonumber(index))) end)
+    if ok and obj then
+        local okv, valid = pcall(function() return obj:isValid() end)
+        if okv and valid then return obj end
+    end
+    return nil
+end
+
+local function valid(obj)
+    if not obj then return false end
+    local ok, v = pcall(function() return obj:isValid() and obj.count > 0 end)
+    return ok and v == true
+end
+
+local function cellArgOf(cell)
+    return (cell and not cell.isExterior) and cell.name or ''
+end
+
+local function forget(v)
+    if v.obj then byObj[v.obj.id] = nil end
+    local cell = byCell[v.cellKey]
+    if cell then
+        cell[slotOf(v.refKey, v.phase)] = nil
+        if next(cell) == nil then byCell[v.cellKey] = nil end
+    end
+end
+
+-- The body goes; the row may stay (pending) when the server still wants it.
+local function removeBody(v, why)
+    if v.obj then
+        byObj[v.obj.id] = nil
+        if valid(v.obj) then
+            pcall(mp.setRefPhases, v.obj, {})
+            retry.remove(v.obj)
+        end
+        print(string.format('[mp] variant %s|%s torn down (%s)', v.refKey, v.phase, tostring(why)))
+    end
+    v.obj, v.orig, v.state, v.tracked = nil, nil, 'pending', {}
+end
+
+local function retire(v, why)
+    removeBody(v, why)
+    forget(v)
+end
+
+-- ------------------------------------------------------------------ standing one up
+
+local function trySpawn(v, now)
+    v.nextTry = now + RETRY_SECONDS
+    if deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then return end -- another peer holds it
+    local orig = resolveContentRef(v.refKey)
+    if not (orig and valid(orig) and orig.cell) then return end -- not loaded here yet: next tick
+    if not types.Actor.objectIsInstance(orig) then
+        print('[mp] variant refused: ' .. v.refKey .. ' is not an actor')
+        return
+    end
+    if types.Actor.isDead(orig) then return end -- dead in the shared world: nothing to fork
+    local ok, obj = pcall(function() return world.createObject(orig.recordId, 1) end)
+    if not (ok and obj) then
+        print('[mp] variant create failed for ' .. v.refKey .. ': ' .. tostring(obj))
+        return
+    end
+    -- TAG FIRST: the physics actor is built when the body enters the cell and reads its mask
+    -- then (PhysicsSystem::addActor); tagging after would leave one frame of collision with
+    -- every phase.
+    pcall(mp.setRefPhases, obj, { v.phase })
+    v.obj, v.orig, v.state, v.tracked = obj, orig, 'placed', {}
+    byObj[obj.id] = v
+    retry.teleport(obj, cellArgOf(orig.cell), orig.position, nil, { rotation = orig.rotation })
+    print(string.format('[mp] variant %s|%s of %s standing up', v.refKey, v.phase, tostring(orig.recordId)))
+end
+
+-- Inventory by record id: what the original carries, the copy carries (a fresh instance rolled
+-- its own levelled items). Item state (condition, charge, soul) is not copied.
+local function copyInventory(v)
+    pcall(function()
+        local want, have = {}, {}
+        for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
+            want[item.recordId] = (want[item.recordId] or 0) + item.count
+        end
+        local inv = types.Actor.inventory(v.obj)
+        for _, item in ipairs(inv:getAll()) do
+            local rid = item.recordId
+            have[rid] = (have[rid] or 0) + item.count
+            local extra = have[rid] - (want[rid] or 0)
+            if extra > 0 then
+                local n = math.min(extra, item.count)
+                pcall(function() item:remove(n) end)
+                have[rid] = have[rid] - n
+            end
+        end
+        for rid, n in pairs(want) do
+            local missing = n - (have[rid] or 0)
+            if missing > 0 then
+                pcall(function() world.createObject(rid, missing):moveInto(inv) end)
+            end
+        end
+    end)
+end
+
+local function barsOf(obj)
+    local d = types.Actor.stats.dynamic
+    local function stat(s) return { c = math.floor(s.current + 0.5), b = math.floor(s.base + 0.5) } end
+    return { hp = stat(d.health(obj)), mp = stat(d.magicka(obj)), ft = stat(d.fatigue(obj)) }
+end
+
+-- Equipment (setEquipment is Self-gated: companion.lua mpSetEquipment), bars and Fight/Flee/
+-- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
+local function copyState(v)
+    local okEq, eq = pcall(function() return types.Actor.getEquipment(v.orig) end)
+    if okEq and eq then
+        local slots = {}
+        for slot, item in pairs(eq) do
+            local okr, rid = pcall(function() return item.recordId end)
+            if okr and rid then slots[slot] = rid end
+        end
+        pcall(function() v.obj:sendEvent('mpSetEquipment', slots) end)
+    end
+    local okB, bars = pcall(barsOf, v.orig)
+    local stats = okB and bars or {}
+    if type(v.seed) == 'table' then -- the variant's own last bars (a restarted peer)
+        for _, k in ipairs({ 'hp', 'mp', 'ft' }) do
+            if type(v.seed[k]) == 'table' then stats[k] = v.seed[k] end
+        end
+    end
+    stats.ai = deps and deps.aiSettings and deps.aiSettings(v.orig) or nil
+    pcall(function() v.obj:sendEvent('mpSetStats', stats) end)
+    local ownPlayer = world.players[1]
+    if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(v.orig) then
+        pcall(function()
+            types.NPC.setBaseDisposition(v.obj, ownPlayer, types.NPC.getBaseDisposition(v.orig, ownPlayer))
+        end)
+    end
+    if v.combat ~= nil and deps and deps.playerObjOf then
+        local foe = deps.playerObjOf(v.combat)
+        if foe and foe:isValid() then
+            pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
+        end
+    end
+end
+
+-- ------------------------------------------------------------------ the cell state
+
+-- The rows the server wants for this cell (nil/empty: none). Peer only.
+function variants.applyCellState(cellKey, rows)
+    if not mp.isSystem() or type(cellKey) ~= 'string' then return end
+    local want = {}
+    for _, r in ipairs(type(rows) == 'table' and rows or {}) do
+        if type(r) == 'table' and type(r.ref) == 'string' and type(r.phase) == 'string'
+            and #r.phase > 0 and #r.phase <= MAX_KEY and r.ref:match('^c:%d+:%d+$') then
+            want[slotOf(r.ref, r.phase)] = r
+        end
+    end
+    local cell = byCell[cellKey] or {}
+    for slot, v in pairs(cell) do
+        if not want[slot] then retire(v, 'not in the cell state') end
+    end
+    for slot, r in pairs(want) do
+        local v = (byCell[cellKey] or {})[slot]
+        if not v then
+            v = { cellKey = cellKey, refKey = r.ref, phase = r.phase, state = 'pending', nextTry = 0, tracked = {} }
+            byCell[cellKey] = byCell[cellKey] or {}
+            byCell[cellKey][slot] = v
+        end
+        v.combat = tonumber(r.combat)
+        v.seed = type(r.seed) == 'table' and r.seed or nil
+    end
+end
+
+-- ------------------------------------------------------------------ lookups
+
+function variants.isVariant(obj)
+    local ok, id = pcall(function() return obj.id end)
+    return ok and byObj[id] ~= nil
+end
+
+function variants.phaseOf(obj)
+    local ok, id = pcall(function() return obj.id end)
+    local v = ok and byObj[id] or nil
+    return v and v.phase or nil
+end
+
+-- The variant an incoming body names: its original (`ref`, a GameObject) plus `vphase`. nil when
+-- this peer has no such variant -- never the original: a hit meant for phase K must not land on
+-- the copy every other phase sees.
+function variants.resolve(data)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return nil end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return nil end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.phase == data.vphase and v.orig and v.obj and v.orig.id == origId and valid(v.obj) then
+                return v.obj
+            end
+        end
+    end
+    return nil
+end
+
+function variants.count()
+    local n = 0
+    for _, cell in pairs(byCell) do for _ in pairs(cell) do n = n + 1 end end
+    return n
+end
+
+-- "<cellKey>: <refKey>|<phase>=<state> ..." sorted (diagnostics, scenarios).
+function variants.dump(cellKey)
+    local rows = {}
+    for slot, v in pairs(byCell[cellKey] or {}) do rows[#rows + 1] = slot .. '=' .. v.state end
+    table.sort(rows)
+    return tostring(cellKey) .. ': ' .. table.concat(rows, ' ')
+end
+
+-- ------------------------------------------------------------------ streaming (holder)
+
+-- Called from actors.lua broadcastCell for each held cell. `ps` is the cell's tag-set mapping
+-- (nil: the server named none yet, or the epoch cannot carry an id -> poses are held back, never
+-- sent untagged); `poseFn`/`tagIdFn` are actors.lua's actorPose/actorTagId. Adds each variant's
+-- pose, under the ORIGINAL's ref, to `tagged[id]` and returns `tagged`.
+function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, tagged)
+    local cell = byCell[cellKey]
+    if not cell then return tagged end
+    for _, v in pairs(cell) do
+        if (v.state == 'ready' or v.state == 'dead') and valid(v.obj) and valid(v.orig) then
+            local here = shared.cellKeyOf(v.obj.cell)
+            if here ~= cellKey then
+                -- TODO(P9): a variant that walks out of its cell (escorts, chases through a door).
+                if not v.leftLogged then
+                    v.leftLogged = true
+                    print(string.format('[mp] variant %s|%s left %s for %s: not streamed', v.refKey, v.phase, cellKey, tostring(here)))
+                end
+            else
+                local t = v.tracked
+                if ps then
+                    local tagId = tagIdFn(ps, t, v.obj, now)
+                    if tagId and tagId ~= 0 then
+                        local okP, pose = pcall(poseFn, v.obj)
+                        if okP and pose then
+                            pose.obj, pose.net = v.orig, nil -- the K viewer's object for this NPC
+                            tagged = tagged or {}
+                            local b = tagged[tagId] or {}
+                            tagged[tagId] = b
+                            b[#b + 1] = pose
+                        end
+                    end
+                end
+                local dead = types.Actor.isDead(v.obj)
+                if recorded and not dead and (not t.nextStats or now >= t.nextStats) then
+                    local okB, bars = pcall(barsOf, v.obj)
+                    if okB then
+                        local fp = bars.hp.c .. '/' .. bars.mp.c .. '/' .. bars.ft.c
+                        if fp ~= t.statsFp then
+                            t.statsFp, t.nextStats = fp, now + STATS_MIN_INTERVAL
+                            mp.sendEvent('ActorStatsDynamic', { cellKey = cellKey, epoch = epoch, ref = v.orig,
+                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft })
+                        end
+                    end
+                end
+                if not t.nextEquip or now >= t.nextEquip then
+                    t.nextEquip = now + EQUIP_MIN_INTERVAL
+                    local okEq, eq = pcall(function() return types.Actor.getEquipment(v.obj) end)
+                    if okEq and eq then
+                        local slots, parts = {}, {}
+                        for slot, item in pairs(eq) do
+                            local okr, rid = pcall(function() return item.recordId end)
+                            if okr and rid then slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
+                        end
+                        table.sort(parts)
+                        local fp = table.concat(parts, ',')
+                        if fp ~= t.equipFp then
+                            t.equipFp = fp
+                            mp.sendEvent('ActorEquip', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, slots = slots })
+                        end
+                    end
+                end
+                if dead and v.state ~= 'dead' then
+                    v.state = 'dead'
+                    t.deathNo = (t.deathNo or 0) + 1
+                    mp.sendEvent('ActorDeath', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
+                        killerPlayerId = deps and deps.ownIdFn and deps.ownIdFn() or nil,
+                        deathNo = t.deathNo, killedRecordId = v.obj.recordId })
+                    print(string.format('[mp] variant %s|%s died', v.refKey, v.phase))
+                elseif not dead and v.state == 'dead' then
+                    v.state = 'ready'
+                    mp.sendEvent('ActorRevive', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase })
+                end
+            end
+        end
+    end
+    return tagged
+end
+
+-- ------------------------------------------------------------------ tick
+
+function variants.tick(now)
+    if not next(byCell) then return end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.state ~= 'pending' and not valid(v.obj) then
+                removeBody(v, 'body gone') -- removed by the engine (cell reset): stand it up again
+            end
+            if v.state ~= 'pending' and deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then
+                removeBody(v, 'cell no longer held here') -- the holder of the cell stands it up
+            end
+            if v.state == 'pending' then
+                if now >= (v.nextTry or 0) then trySpawn(v, now) end
+            elseif v.state == 'placed' then
+                if v.obj.cell ~= nil and not retry.pendingTeleport(v.obj) then
+                    copyInventory(v)
+                    v.state, v.stockedAt = 'stocked', now
+                end
+            elseif v.state == 'stocked' then
+                -- a frame later: createObject+moveInto lands next frame, equipment needs the items
+                if now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
+                    copyState(v)
+                    v.state = 'ready'
+                    print(string.format('[mp] variant %s|%s ready', v.refKey, v.phase))
+                end
+            end
+        end
+    end
+end
+
+function variants.init(d)
+    deps = d
+end
+
+-- Session loss: every body this process made goes (a fresh world is about to load).
+function variants.reset()
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.obj then pcall(mp.setRefPhases, v.obj, {}) end
+        end
+    end
+    byCell, byObj = {}, {}
+end
+
+return variants

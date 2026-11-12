@@ -27,6 +27,7 @@
 #include "../mwworld/globals.hpp"
 #include "../mwworld/inventorystore.hpp"
 
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
@@ -763,6 +764,15 @@ namespace MWMechanics
                 continue;
             if (sHeadlessPeer && target == peerDummy)
                 continue;
+            // OT3-268: a body in another phase is not there for this swing. On the sim peer a
+            // phase-only variant stands where its original does; without this an avatar in the
+            // variant's phase struck the original (and one outside it struck the variant).
+            // Untagged actors meet everyone, so an unphased world is unchanged.
+            if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
+            {
+                reject(target, "phase", 0.f);
+                continue;
+            }
 
             const float dist = getDistanceToBounds(actor, target);
             if (dist >= minDist || !isInMeleeReach(actor, target, reach))

@@ -50,9 +50,12 @@ export class PhaseStreamState {
   /** The peer was just sent this cell with `phaseRefs` (undefined: no active phases). Returns the
    *  ActorPhaseSets body to send it, or undefined when there is nothing to say (it was not phased
    *  before and is not now: an unphased cell costs no event). */
-  peerState(cellKey: string, phaseRefs: Record<string, readonly string[]> | undefined): ActorPhaseSetsBody | undefined {
+  peerState(cellKey: string, phaseRefs: Record<string, readonly string[]> | undefined,
+    extraSets: readonly (readonly string[])[] = []): ActorPhaseSetsBody | undefined {
     const tagged = phaseRefs ? Object.entries(phaseRefs).filter(([, k]) => Array.isArray(k) && k.length > 0) : [];
-    if (tagged.length === 0) {
+    // OT3-268: a variant's set ([K]) is named even when no content ref carries exactly it.
+    const extra = extraSets.filter((k) => k.length > 0);
+    if (tagged.length === 0 && extra.length === 0) {
       if (!this.cells.delete(cellKey)) return undefined;
       return { cellKey, sets: {} };
     }
@@ -63,6 +66,10 @@ export class PhaseStreamState {
     for (const [ref, keys] of tagged) {
       const sorted = [...keys].sort();
       c.refTags.set(ref, sorted);
+      used.set(sorted.join('+'), sorted);
+    }
+    for (const keys of extra) {
+      const sorted = [...keys].sort();
       used.set(sorted.join('+'), sorted);
     }
     const fresh = [...used.keys()].filter((s) => !c!.ids.has(s)).sort();

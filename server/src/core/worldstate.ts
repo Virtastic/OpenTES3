@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
+import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath } from '../phase/variants';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
@@ -811,7 +812,8 @@ export class WorldState {
    *  Records it, tells the peer the tag-set ids its batches must carry (ActorPhaseSets, only when
    *  the cell is or was phased), and keeps the interest index's phase groups in step. */
   private notePeerPhases(peer: Player, cellKey: string, body: Record<string, JsLike>): void {
-    const sets = this.phaseStream.peerState(cellKey, body['phaseRefs'] as Record<string, string[]> | undefined);
+    const sets = this.phaseStream.peerState(cellKey, body['phaseRefs'] as Record<string, string[]> | undefined,
+      variantTagSets(this.variants.inCell(cellKey))); // OT3-268: each variant streams under its own [K]
     if (!sets) return;
     peer.peer.sendEvent('ActorPhaseSets', sets as unknown as JsLike);
     if (this.phaseStream.phased(cellKey)) this.roster.interest.trackPhases(cellKey);
@@ -822,11 +824,155 @@ export class WorldState {
    *  phase (for `tagCell`, the actor's own cell) lacks the actor. Discrete and low-rate, so the
    *  per-recipient check is fine; an unphased cell takes the plain path. */
   private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey): void {
+    const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
+    if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
     if (!this.phaseStream.phased(tagCell)) { this.relayCellExcept(cellKey, exceptId, name, body); return; }
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId || !this.refPresentFor(p, tagCell, refKey)) return;
       p.peer.sendEvent(name, body);
     });
+  }
+
+  // ------------------------------------------------- OT3-268: phase-only variants (phase/variants.ts)
+
+  /** (cell, original refKey, phase) -> the peer's runtime copy of that actor, in that phase only. */
+  readonly variants = new VariantRegistry();
+  /** A variant died on the peer. Not written to the shared cell doc: P7/P8 record the fact for
+   *  the characters in its phase from this (refKey is the ORIGINAL's). */
+  onVariantDeath?: (death: VariantDeath) => void;
+
+  /** The peer's view of a cell: every active phase side by side (OT3-206), then the variants
+   *  (the original retagged "every phase but K", a `variants` row per live one). */
+  private withPeerView(cellKey: string, body: Record<string, JsLike>,
+    overlays: Record<string, PhaseOverlay> | undefined = this.phaseOverlays?.(cellKey)): void {
+    withPeerPhases(body, overlays);
+    if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}));
+  }
+
+  /** The variant a human's request about `refKey` is routed to: its phase, or undefined (the
+   *  original, phase-checked as before). */
+  variantRouteFor(p: Player, cellKey: string, refKey: string): string | undefined {
+    if (p.system === true || this.variants.size === 0) return undefined;
+    return this.variants.route(cellKey, refKey, this.viewerPhaseKey(p, cellKey));
+  }
+
+  /** An event about a variant: to the system peers as is, to the humans in its phase without the
+   *  variant's name, to nobody else. Discrete and low-rate (the poses ride the K-tagged batch). */
+  private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string): void {
+    const plain = withoutVariantField(body);
+    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      if (p.id === exceptId) return;
+      if (p.system === true) { p.peer.sendEvent(name, body); return; }
+      if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) return;
+      p.peer.sendEvent(name, plain);
+    });
+  }
+
+  /** The holder's report about one of its variants (the body names the original + `vphase`).
+   *  True = handled here; false = the ordinary path relays it (relayActor keeps it in phase). */
+  private variantHolderEvent(player: Player, name: string, cellKey: string, ref: ObjRef, body: LTable): boolean {
+    const vphase = variantPhaseOf(Object.fromEntries(body));
+    if (vphase === undefined || !this.variants.get(cellKey, ref.key, vphase)) {
+      // Retired a moment ago (or never ours): a stale report must not reach anyone as the original.
+      log('info', 'phase.variant_stale', { name, cellKey, key: ref.key, phase: vphase ?? null });
+      return true;
+    }
+    const out = lToJs(body) as Record<string, JsLike>;
+    switch (name) {
+      case 'ActorDeath': this.variantDeath(player, cellKey, ref, body, vphase); return true;
+      case 'ActorRevive':
+        this.variants.noteRevive(cellKey, ref.key, vphase);
+        this.relayActor(cellKey, player.id, name, out, ref.key);
+        return true;
+      case 'ActorCellChange': // TODO(P9): a variant that walks out of its cell
+        log('warn', 'phase.variant_left_cell', { cellKey, key: ref.key, phase: vphase, to: str(body.get('toCellKey'), MAX_CELL_KEY) ?? null });
+        return true;
+      case 'ActorStatsDynamic': {
+        const bar = (k: string): { c: number; b: number } | undefined => {
+          const t = out[k] as { c?: unknown; b?: unknown } | undefined;
+          return t && typeof t.c === 'number' && typeof t.b === 'number' ? { c: t.c, b: t.b } : undefined;
+        };
+        const hp = bar('hp'), mp = bar('mp'), ft = bar('ft');
+        this.variants.noteStats(cellKey, ref.key, vphase, { ...(hp ? { hp } : {}), ...(mp ? { mp } : {}), ...(ft ? { ft } : {}) });
+        this.relayActor(cellKey, player.id, name, out, ref.key);
+        return true;
+      }
+      case 'ActorAI': // never the original's combatOf / handoff bookkeeping
+        this.relayActor(cellKey, player.id, name, out, ref.key);
+        return true;
+      default: return false;
+    }
+  }
+
+  /** A variant died: its phase sees it and gets the kill credit; the shared doc and everyone
+   *  else's world are untouched (the original still stands there). */
+  private variantDeath(player: Player, cellKey: string, ref: ObjRef, body: LTable, vphase: string): void {
+    const deathNo = finite(body.get('deathNo'));
+    if (deathNo === undefined) { this.invalid(player, 'ActorDeath'); return; }
+    if (!this.variants.noteDeath(cellKey, ref.key, vphase, deathNo)) return; // duplicate
+    this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
+    const killer = finite(body.get('killerPlayerId'));
+    const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID);
+    const witnesses: number[] = [];
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
+      if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
+      witnesses.push(p.id);
+      // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
+      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });
+    }
+    if (recordId) this.onKill?.({ recordId: recordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
+    this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
+      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
+    log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
+  }
+
+  /** Is anyone (human, in world) in phase `phase` of `cellKey`, in or beside it? */
+  private phaseHasMembers(cellKey: string, phase: string): boolean {
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !cellsVisible(p.cellKey, cellKey)) continue;
+      if ((this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === phase) return true;
+    }
+    return false;
+  }
+
+  /** The holder of the cell re-reads it (variants and the original's tag ride the cell state). */
+  private resendPeerCell(cellKey: string): void {
+    const holder = this.authority.holderOf(cellKey);
+    const peer = holder === undefined ? undefined : this.roster.get(holder);
+    if (peer?.system === true) void this.sendCellState(peer, cellKey);
+  }
+
+  /** OT3-268 API: stand up a variant of content actor `refKey` in phase `phase` of `cellKey`
+   *  (P7's story-fight fork calls this; `combat` = the player it starts fighting). */
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number } = {}): { ok: boolean; reason?: string } {
+    const r = this.variants.request(cellKey, refKey, phase, opts);
+    if (!r.ok) { log('warn', 'phase.variant_refused', { cellKey, key: refKey, phase, reason: r.reason }); return { ok: false, reason: r.reason }; }
+    log('info', 'phase.variant_request', { cellKey, key: refKey, phase, created: r.created });
+    this.resendPeerCell(cellKey);
+    return { ok: true };
+  }
+
+  /** OT3-268 API: tear a variant down; the original goes back to its phases. */
+  retireVariant(cellKey: string, refKey: string, phase: string, why = 'api'): boolean {
+    const v = this.variants.retire(cellKey, refKey, phase);
+    if (!v) return false;
+    log('info', 'phase.variant_retire', { cellKey, key: refKey, phase, why, state: v.state });
+    this.resendPeerCell(cellKey);
+    return true;
+  }
+
+  /** Retires every variant whose phase has nobody in or beside its cell. Cheap when there are
+   *  none (the usual case); called on the sim-peer pass (server.ts). */
+  sweepVariants(): number {
+    if (this.variants.size === 0) return 0;
+    let n = 0;
+    for (const cellKey of this.variants.cellKeys()) {
+      for (const v of this.variants.inCell(cellKey)) {
+        if (!this.phaseHasMembers(cellKey, v.phase) && this.retireVariant(cellKey, v.refKey, v.phase, 'phase_empty')) n++;
+      }
+    }
+    return n;
   }
 
   private invalid(player: Player, name: string): void {
@@ -1212,9 +1358,15 @@ export class WorldState {
     // OT3-267: a human's claim about an actor (follow, travel, combat, position, disposition)
     // is refused when that actor is absent from their phase. The holder's own reports pass.
     if (player.system !== true) {
+      body.delete(VARIANT_FIELD); // OT3-268: only the server names a variant
       const ck = str(body.get('cellKey'), MAX_CELL_KEY);
       const r = ck ? parseObjRef(body) : undefined;
-      if (ck && r && this.authority.holderOf(ck) !== player.id && this.phaseRefused(player, name, ck, r.key)) return;
+      if (ck && r && this.authority.holderOf(ck) !== player.id) {
+        // OT3-268: a viewer in a variant's phase naming the original means the variant.
+        const vphase = this.variantRouteFor(player, ck, r.key);
+        if (vphase !== undefined) body.set(VARIANT_FIELD, vphase);
+        else if (this.phaseRefused(player, name, ck, r.key)) return;
+      }
     }
     if (name === 'ActorAI' &&this.authority.holderOf(str(body.get('cellKey'), MAX_CELL_KEY) ?? '') !== player.id) {
       if (body.get('position') !== undefined) {
@@ -1312,6 +1464,10 @@ export class WorldState {
         this.relayActor(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> }, ref.key);
         return;
       }
+      if (body.has(VARIANT_FIELD)) { // TODO(P9): a variant that follows or escorts someone
+        log('warn', 'actor.dropped', { from: player.name, name, why: 'follow claim on a variant' });
+        return;
+      }
       await this.followClaim(player, body);
       return;
     }
@@ -1350,6 +1506,7 @@ export class WorldState {
     const checked = this.authCheck(player, body, name);
     if (!checked) return;
     const { cellKey, ref } = checked;
+    if (body.has(VARIANT_FIELD) && this.variantHolderEvent(player, name, cellKey, ref, body)) return; // OT3-268
     if (name === 'ActorDeath') {
       await this.actorDeath(player, cellKey, ref, body);
       return;
@@ -1607,7 +1764,7 @@ export class WorldState {
     // OT3-267: an untagged batch goes to everyone near, exactly as before. A tagged one goes only
     // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
     // peers): the interest index keeps them grouped, so no non-matching recipient is visited.
-    // TODO(P6, variant actors): a phase-only variant actor rides its tag set's batch unchanged.
+    // OT3-268: a phase-only variant rides its [K] set's batch under its ORIGINAL's ref, unchanged.
     if (tagKeys) this.roster.interest.inPhases(cellKey, tagKeys, deliver);
     else this.roster.interest.near(cellKey, deliver);
   }
@@ -2531,7 +2688,7 @@ export class WorldState {
       const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, viewer,
         player.system ? undefined : this.charMemberVars?.(player.charId, cellKey),
         viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey));
-      if (player.system) withPeerPhases(body, this.phaseOverlays?.(cellKey));
+      if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', body);
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
     }
@@ -2602,9 +2759,9 @@ export class WorldState {
     const frameFor = (p: Player): Record<string, JsLike> => {
       if (p.system) {
         const overlays = this.phaseOverlays?.(cellKey);
-        if (!overlays) return body;
+        if (!overlays && !this.variants.hasAny(cellKey)) return body;
         let b = groups.get('\0peer');
-        if (!b) { b = cellStateBody(cellKey, doc, deaths, false); withPeerPhases(b, overlays); groups.set('\0peer', b); }
+        if (!b) { b = cellStateBody(cellKey, doc, deaths, false); this.withPeerView(cellKey, b, overlays); groups.set('\0peer', b); }
         return b;
       }
       const facts = this.factsFor(p, cellKey);

@@ -152,6 +152,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/avatars.lua
     scripts/mp/shared.lua
     scripts/mp/selfkill.lua
+    scripts/mp/variants.lua
     scripts/mp/world.lua
 
     scripts/omw/activationhandlers.lua

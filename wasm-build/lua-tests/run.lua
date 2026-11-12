@@ -6255,5 +6255,169 @@ do
   check('the plain death relay grants nothing (bystanders never see OnDeath)', dh:find('grantOnDeath', 1, true) == nil)
 end
 
+-- OT3-268: a phase-only variant of a content actor on the peer: stood up from the cell state,
+-- tagged [K] only, the original's state copied, streamed under the ORIGINAL's ref in K's batch,
+-- incoming events with vphase land on it (never the original), torn down when the state drops it.
+print('OT3-268 variants.lua -- spawn, copy, tag, stream, route and teardown of a phase-only variant')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  local W = package.loaded['openmw.world']
+  local tags, removed, teleports, sentTo = {}, {}, {}, {}
+  env.mp.setRefPhases = function(obj, keys) tags[obj.id] = (#keys > 0) and table.concat(keys, '+') or nil end
+  env.mp.refPhases = function(obj) local t = {}; for k in (tags[obj.id] or ''):gmatch('[^+]+') do t[#t + 1] = k end; return t end
+  local invs = {}
+  local function mkInv(owner)
+    local inv = { items = {} }
+    function inv:getAll() return self.items end
+    invs[owner] = inv
+    return inv
+  end
+  local nextId = 0
+  local function mkObj(id, recordId, extra)
+    local o = { id = id, recordId = recordId, count = 1, position = { x = 10, y = 20, z = 30 }, rotation = 'R' }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return not removed[self.id] end
+    function o:sendEvent(name, data) sentTo[#sentTo + 1] = { id = self.id, name = name, data = data } end
+    function o:teleport(cellArg, pos, opts) teleports[#teleports + 1] = { id = self.id, cellArg = cellArg, pos = pos, opts = opts } end
+    function o:remove() removed[self.id] = true end
+    return o
+  end
+  local cell = { isExterior = true, gridX = 3, gridY = 4 }
+  local orig = mkObj('orig', 'smuggler', { contentFile = 'morrowind.esm', cell = cell })
+  mkInv(orig).items = { { recordId = 'iron_dagger', count = 1 }, { recordId = 'gold_001', count = 25 } }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return index == 42 and orig or nil end
+  W.createObject = function(rid, n)
+    nextId = nextId + 1
+    local o = mkObj('v' .. nextId, rid, { count = n or 1 })
+    if rid == 'smuggler' then
+      mkInv(o).items = { { recordId = 'gold_001', count = 3, remove = function(self, k) self.removedN = k end } }
+    else
+      function o:moveInto(inv) inv.items[#inv.items + 1] = { recordId = rid, count = n } end
+    end
+    return o
+  end
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.inventory = function(obj) return invs[obj] or mkInv(obj) end
+  env.types.Actor.getEquipment = function(obj) return obj == orig and { [16] = { recordId = 'iron_dagger' } } or {} end
+  local deadSet = {}
+  env.types.Actor.isDead = function(obj) return deadSet[obj.id] == true end
+  env.types.NPC.objectIsInstance = function() return false end
+  local variants = require('scripts.mp.variants')
+  local held = true
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
+    playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
+    aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end })
+
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, seed = { hp = { c = 40, b = 60 } } } })
+  check('a row starts pending', variants.dump('3,4') == '3,4: c:42:1|K=pending', variants.dump('3,4'))
+  variants.tick(1)
+  local v = nil
+  for _, t in ipairs(teleports) do if t.id ~= 'orig' then v = t end end
+  check('stood up as the same record, tagged [K] only, at the original\'s pose',
+    v ~= nil and tags[v.id] == 'K' and v.pos == orig.position and v.opts.rotation == 'R' and v.cellArg == '', v and v.id)
+  -- the variant object, through resolve (the only public way in)
+  local vobj = variants.resolve({ ref = orig, vphase = 'K' })
+  check('the original + K resolves to the copy once it is placed', vobj ~= nil and vobj.id == v.id)
+  check('the original is never returned for another phase', variants.resolve({ ref = orig, vphase = 'J' }) == nil)
+  check('no vphase: not ours to resolve', variants.resolve({ ref = orig }) == nil)
+  check('the variant is a variant, the original is not', variants.isVariant(vobj) and not variants.isVariant(orig)
+    and variants.phaseOf(vobj) == 'K')
+  vobj.cell = cell -- the teleport landed
+  variants.tick(2)
+  local inv = invs[vobj].items
+  local daggers, gold = 0, 0
+  for _, it in ipairs(inv) do
+    if it.recordId == 'iron_dagger' then daggers = daggers + it.count end
+    if it.recordId == 'gold_001' then gold = gold + it.count end
+  end
+  check('inventory copied by record id: missing items created, a short stack topped up',
+    daggers == 1 and gold == 25 and inv[1].removedN == nil, daggers .. '/' .. gold)
+  variants.tick(2.1)
+  check('state copy waits a beat for the items to land', variants.dump('3,4') == '3,4: c:42:1|K=stocked', variants.dump('3,4'))
+  variants.tick(2.5)
+  local got = {}
+  for _, e in ipairs(sentTo) do if e.id == vobj.id then got[e.name] = e.data end end
+  check('equipment copied via companion.lua', got.mpSetEquipment and got.mpSetEquipment[16] == 'iron_dagger')
+  check('bars seeded from the server (a restarted peer) over the original\'s, AI settings too',
+    got.mpSetStats and got.mpSetStats.hp.c == 40 and got.mpSetStats.mp ~= nil and got.mpSetStats.ai.fight == 90)
+  check('starts the fight it was forked for', got.StartAIPackage and got.StartAIPackage.type == 'Combat'
+    and got.StartAIPackage.target.id == 'avatar5')
+  check('ready', variants.dump('3,4') == '3,4: c:42:1|K=ready', variants.dump('3,4'))
+
+  -- Streaming: the pose goes into K's batch under the ORIGINAL's object; bars name the original + vphase.
+  env.calls.events = {}
+  local poseFn = function(o) return { obj = o, x = 1 } end
+  local tagIdFn = function(ps, tracked, o) local k = env.mp.refPhases(o); return ps.sets[table.concat(k, '+')] or false end
+  local tagged = variants.broadcast('3,4', 5, 3, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  check('the pose rides tag set 7 under the original\'s ref', tagged and tagged[7] and tagged[7][1].obj == orig
+    and tagged[7][1].net == nil)
+  check('no tag-set id: held back, never untagged', variants.broadcast('3,4', 5, 3.5, nil, true, poseFn, tagIdFn, nil) == nil)
+  local st = nil
+  for _, e in ipairs(env.calls.events) do if e.name == 'ActorStatsDynamic' then st = e.body end end
+  check('bars name the original plus vphase', st and st.ref == orig and st.vphase == 'K' and st.net == nil)
+  deadSet[vobj.id] = true
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  local death = nil
+  for _, e in ipairs(env.calls.events) do if e.name == 'ActorDeath' then death = e.body end end
+  check('death reported under the original + vphase, with the record', death and death.ref == orig and death.vphase == 'K'
+    and death.deathNo == 1 and death.killedRecordId == 'smuggler')
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 5, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  local again = false
+  for _, e in ipairs(env.calls.events) do if e.name == 'ActorDeath' then again = true end end
+  check('one death per death', not again)
+  check('the original was never touched', tags.orig == nil and not removed.orig and not deadSet.orig)
+
+  -- Teardown: the next cell state drops the row.
+  variants.applyCellState('3,4', nil)
+  check('torn down: body removed, tag cleared, nothing left', removed[vobj.id] and tags[vobj.id] == nil
+    and variants.count() == 0 and variants.resolve({ ref = orig, vphase = 'K' }) == nil)
+  -- Not the holder: stays pending.
+  held = false
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K' } })
+  variants.tick(10)
+  check('a peer that does not hold the cell does not stand it up', variants.dump('3,4') == '3,4: c:42:1|K=pending')
+  check('malformed rows are ignored', (function()
+    variants.applyCellState('9,9', { { ref = 'n:5', phase = 'K' }, { ref = 'c:1:1', phase = '' }, 'x' })
+    return variants.dump('9,9') == '9,9: ' end)())
+  variants.reset()
+  -- A player client never acts on rows.
+  env = stubs.install({ system = false })
+  package.loaded['scripts.mp.variants'] = nil
+  local v2 = require('scripts.mp.variants')
+  v2.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K' } })
+  check('a player client keeps no variants', v2.count() == 0)
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+end
+print('OT3-268 wiring -- actors/combat/objects route variants; the engine filters melee by phase')
+do
+  local MP = './openmw/files/data/scripts/mp/'
+  local ac = io.open(MP .. 'actors.lua'):read('*a')
+  local cb = io.open(MP .. 'combat.lua'):read('*a')
+  local ob = io.open(MP .. 'objects.lua'):read('*a')
+  check('actorOf: vphase resolves to the variant, never the original',
+    ac:find("if data.vphase ~= nil then return variants.resolve(data) end", 1, true) ~= nil)
+  check('the holder never asks the server to name a variant (no net id, no client copies)',
+    ac:find("elseif variants.isVariant(obj) then", 1, true) ~= nil
+    and ac:find("elseif variants.isVariant(obj) then", 1, true) < ac:find("elseif obj.contentFile or (deps.netIdOf", 1, true))
+  check('variant poses join their tag set\'s batch', ac:find('tagged = variants.broadcast(cellKey, epoch, now', 1, true) ~= nil)
+  check('the snapshot leaves variants out', ac:find('if addr and not variants.isVariant(obj) then', 1, true) ~= nil)
+  check('combat.lua: a routed hit lands on the variant',
+    cb:find("if data.vphase ~= nil then obj = variants.resolve({ ref = obj, vphase = data.vphase }) end", 1, true) ~= nil)
+  check('objects.lua: the cell state brings the variants', ob:find('variants.applyCellState(data.cellKey, data.variants)', 1, true) ~= nil)
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  local hc = cpp:match('std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact%(.-\n    }\n') or ''
+  check('getHitContact skips a target in another phase (melee and touch targeting)',
+    hc:find('if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))', 1, true) ~= nil
+    and cpp:find('#include "../mwmp/phases.hpp"', 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('variants.lua ships to the peer', cm:find('scripts/mp/variants.lua', 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

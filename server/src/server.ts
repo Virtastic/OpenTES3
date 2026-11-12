@@ -691,6 +691,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey),
     epochOf: (cellKey) => world.epochOf(cellKey),
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
+    variantRouteFor: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-268
     allowPlayerHit: (attacker, victimId, name) =>
       hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
     revive: (healer, victimId) =>
@@ -729,7 +730,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ledger: (e) => tradeLedger.write(e),
   });
   const quests = new Quests({
-    phaseRefused: (p, name, cellKey, refKey) => world.phaseRefused(p, name, cellKey, refKey), // OT3-267
+    // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
+    phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
     roster,
     cells: cellStore,
@@ -2052,7 +2054,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); }, 2_000);
+  const simPeerTick = setInterval(() => { syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once

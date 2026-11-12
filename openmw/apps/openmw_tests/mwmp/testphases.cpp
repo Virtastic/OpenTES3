@@ -69,4 +69,33 @@ namespace
         setRefPhases(ref(1), {});
         EXPECT_EQ(setRefPhases(ref(200), { "fresh" }), freed);
     }
+
+    // OT3-268: a phase-only variant (a runtime copy: generated RefNum, content file -1) tagged K
+    // beside its content original tagged "every active phase but K". An avatar in K meets the
+    // variant only; an avatar in any other phase meets the original only. getHitContact and AI
+    // target picking ask exactly this.
+    TEST_F(MWMPPhasesTest, variantAndOriginalNeverShareAPhase)
+    {
+        const ESM::RefNum original = ref(42, 0);
+        const ESM::RefNum variant = ref(7, -1);
+        const ESM::RefNum avatarK = ref(100, -1);
+        const ESM::RefNum avatarBase = ref(101, -1);
+        const ESM::RefNum avatarJ = ref(102, -1);
+        setRefPhases(variant, { "K" });
+        setRefPhases(original, { "base", "J" });
+        setRefPhases(avatarK, { "K" });
+        setRefPhases(avatarBase, { "base" });
+        setRefPhases(avatarJ, { "J" });
+        EXPECT_TRUE(phasesMeet(avatarK, variant));
+        EXPECT_FALSE(phasesMeet(avatarK, original));
+        EXPECT_TRUE(phasesMeet(avatarBase, original));
+        EXPECT_FALSE(phasesMeet(avatarBase, variant));
+        EXPECT_TRUE(phasesMeet(avatarJ, original));
+        EXPECT_FALSE(phasesMeet(avatarJ, variant));
+        EXPECT_FALSE(phasesMeet(variant, original));
+        // Retired: the original goes back to base and meets everyone again.
+        setRefPhases(variant, {});
+        setRefPhases(original, {});
+        EXPECT_TRUE(phasesMeet(avatarK, original));
+    }
 }

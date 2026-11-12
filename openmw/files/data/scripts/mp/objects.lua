@@ -20,6 +20,7 @@ local worldmp = require('scripts.mp.world')
 -- remove/teleport that survive an in-flight teleport (count 0 until the end of the frame)
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
+local variants = require('scripts.mp.variants') -- OT3-268
 
 local objects = {}
 
@@ -1407,6 +1408,7 @@ handlers.MP_WorldCellState = function(data)
         end
     end
     applyPhaseRefs(data.cellKey, data.phaseRefs)
+    variants.applyCellState(data.cellKey, data.variants) -- OT3-268: phase-only copies (peer only)
     -- M6 per-object script locals: the same apply path as a live MemberVarUpdate (quests.lua),
     -- one call per variable, so a late arrival's scripted objects resume where the cell left off.
     if deps.memberVarFn then

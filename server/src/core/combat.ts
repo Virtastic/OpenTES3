@@ -17,6 +17,7 @@ import { INPUT_DRIVING_MS } from './players';
 import { cellsVisible, MAX_ABS_COORD } from './movement';
 import { TokenBucket } from '../net/ratelimit';
 import { metrics } from '../metrics';
+import { VARIANT_FIELD } from '../phase/variants';
 import { log } from '../log';
 
 const MAX_CELL_KEY = 128;
@@ -73,6 +74,9 @@ interface CombatCtx {
   revive?(healer: Player, victimId: number): boolean;
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
+  // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
+  // variantRouteFor); undefined = the original, phase-checked as before.
+  variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
 }
 
 function coord(v: LValue | undefined): number | undefined {
@@ -151,6 +155,11 @@ export class Combat {
   // The body currently being routed. resolveOwner needs it to park a swing, and threading it
   // through every call site would touch four handlers for one case.
   private holding: LTable | null = null;
+  // OT3-268: the variant phase resolveOwner routed the current hit to (undefined = the original).
+  private routed: string | undefined;
+  private routedField(): Record<string, JsLike> {
+    return this.routed === undefined ? {} : { [VARIANT_FIELD]: this.routed };
+  }
 
   constructor(private readonly ctx: CombatCtx) {}
 
@@ -281,8 +290,10 @@ export class Combat {
       this.drop(attacker, name, 'attacker not near the target cell');
       return null;
     }
+    // OT3-268: a viewer in a variant's phase hitting the original hits the variant.
+    const routed = attacker.system ? undefined : this.ctx.variantRouteFor?.(attacker, target.cellKey, target.ref.key);
     // OT3-267: an actor absent from the attacker's phase cannot be hit by them.
-    if (!attacker.system && this.ctx.refPresentFor && !this.ctx.refPresentFor(attacker, target.cellKey, target.ref.key)) {
+    if (routed === undefined && !attacker.system && this.ctx.refPresentFor && !this.ctx.refPresentFor(attacker, target.cellKey, target.ref.key)) {
       metrics.phaseRefused.inc({ event: name });
       this.drop(attacker, name, 'absent_in_phase');
       return null;
@@ -306,6 +317,7 @@ export class Combat {
       this.drop(attacker, name, 'authority holder gone');
       return null;
     }
+    this.routed = routed;
     return holder;
   }
 
@@ -318,6 +330,8 @@ export class Combat {
       return true;
     }
     this.holding = body; // see `holding` — resolveOwner may need to park this swing
+    body.delete(VARIANT_FIELD); // OT3-268: only the server names a variant (resolveOwner sets `routed`)
+    this.routed = undefined;
     switch (name) {
       case 'CombatHit': this.hit(player, body); break;
       case 'CombatSpellHit': this.spellHit(player, body); break;
@@ -391,7 +405,7 @@ export class Combat {
     }
     const owner = this.resolveOwner(player, target, 'CombatHit');
     if (!owner) return;
-    owner.peer.sendEvent('CombatHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id });
+    owner.peer.sendEvent('CombatHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, ...this.routedField() });
   }
 
   private spellHit(player: Player, body: LTable): void {
@@ -469,7 +483,7 @@ export class Combat {
     if (!owner) return;
     // A heal on a downed party member stands them up; a corpse has nothing to apply it to.
     if (target.kind === 'player' && beneficial && heals && this.ctx.revive?.(player, target.playerId)) return;
-    owner.peer.sendEvent('CombatSpellHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, beneficial });
+    owner.peer.sendEvent('CombatSpellHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, beneficial, ...this.routedField() });
   }
 
   // Cosmetic mirrors: relayed to the sender's cell, excluding the sender (who already

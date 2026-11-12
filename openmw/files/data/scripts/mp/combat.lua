@@ -17,6 +17,7 @@ local types = require('openmw.types')
 local util = require('openmw.util')
 local mp = require('openmw.mp')
 local worldmp = require('scripts.mp.world')
+local variants = require('scripts.mp.variants') -- OT3-268: routed hits land on the variant
 
 local combat = {}
 
@@ -231,6 +232,8 @@ local function resolveVictim(data)
     end
     local obj = target.ref
     if target.net ~= nil and deps.objOfNet then obj = deps.objOfNet(target.net) end
+    -- OT3-268: the server routed a hit from a viewer in a variant's phase to that variant.
+    if data.vphase ~= nil then obj = variants.resolve({ ref = obj, vphase = data.vphase }) end
     if obj and obj:isValid() and deps.isHolderOf(deps.cellKeyOfObj(obj)) then
         return obj
     end
