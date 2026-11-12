@@ -275,7 +275,10 @@ test('actor authority and relay end to end', async (t) => {
   let snapEpoch = 0;
   await t.test('snapshot -> dormant fold -> re-grant carries it', async () => {
     // Alice pushes a snapshot, then both leave 0,0 so it goes dormant.
-    a.sendEvent('ActorSnapshot', { cellKey: '0,0', epoch: epochA, actors: [{ ref: ACTOR_REF, x: 1, y: 2, z: 3, dead: false }] });
+    a.sendEvent('ActorSnapshot', { cellKey: '0,0', epoch: epochA, actors: [{ ref: ACTOR_REF, x: 1, y: 2, z: 3, dead: false,
+      // OT3-278 (state F8): what a quest script did to the NPC's AI rides the same snapshot.
+      ai: { fight: 90, hello: 0 }, travel: { x: 500, y: 0, z: 10 },
+      fx: [{ id: 'paralysis_curse', effects: [0], mags: [1], elapsed: 20 }] }] });
     b.sendCellChange('40,0', 0, 0, 0); // Bob leaves 0,0 (non-holder)
     await b.waitEvent('PlayerCellChange');
     a.sendCellChange('40,0', 0, 0, 0); // Alice (holder) leaves -> 0,0 empty -> dormant fold
@@ -289,8 +292,9 @@ test('actor authority and relay end to end', async (t) => {
     snapEpoch = (grant.value as { epoch: number }).epoch;
     assert.ok(snapEpoch > epochA, 'epoch must climb across dormancy');
     assert.deepEqual((grant.value as { snapshot: { actors: unknown[] } }).snapshot.actors, [
-      { ref: ACTOR_REF, x: 1, y: 2, z: 3, dead: false },
-    ]);
+      { ref: ACTOR_REF, x: 1, y: 2, z: 3, dead: false, ai: { fight: 90, hello: 0 }, travel: { x: 500, y: 0, z: 10 },
+        fx: [{ id: 'paralysis_curse', effects: [0], mags: [1], elapsed: 20 }] },
+    ], 'the replacement holder is handed the script-made AI state with the pose');
   });
 
   await t.test('kill tally persists across restart', async () => {

@@ -547,6 +547,103 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     end
 end
 
+-- OT3-278 (state F8): WHAT A SCRIPT DID TO AN NPC'S AI, IN THE SNAPSHOT. A SetFight/SetAlarm/
+-- SetHello, an AITravel, a curse an NPC is under lived only in this engine, so a peer restart or a
+-- cell going dormant made a hostile quest NPC friendly again, stopped one walking to its post and
+-- cured a paralysed enemy. Only DELTAS ride: the AI settings that differ from what this engine saw
+-- first (the record's, on a fresh load -- the grant seeds it BEFORE applying a snapshot), a travel
+-- a script gave (companion.lua's non-initial report) that is not reached yet, and the timed effects
+-- still running for a while. Follows of players already persist (CellDoc.follows); a fight with a
+-- player is not restored (in-flight combat ends, a restored Fight re-aggroes on its own).
+local SNAP_AI = { 'fight', 'flee', 'alarm', 'hello' }
+local aiBaseSeen = {}   -- refKey -> { fight=, flee=, alarm=, hello= } first seen by this engine
+local holderTravel = {} -- refKey -> { x, y, z }: a script-given destination (noteTravel, holder side)
+actors._aiBaseSeen, actors._holderTravel = aiBaseSeen, holderTravel -- test handles
+local SNAP_FX_MAX, SNAP_FX_MIN_LEFT = 8, 5
+local function readAi(obj)
+    local out = {}
+    local ok = pcall(function()
+        for _, k in ipairs(SNAP_AI) do out[k] = types.Actor.stats.ai[k](obj).base end
+    end)
+    return ok and out or nil
+end
+function actors.seedAiBase(obj)
+    local key = refKeyOf(obj)
+    if key and aiBaseSeen[key] == nil then aiBaseSeen[key] = readAi(obj) or false end
+end
+local function aiDelta(obj)
+    local key = refKeyOf(obj)
+    if not key then return nil end
+    actors.seedAiBase(obj)
+    local base, cur = aiBaseSeen[key], readAi(obj)
+    if not base or not cur then return nil end
+    local out, any = {}, false
+    for _, k in ipairs(SNAP_AI) do
+        if cur[k] ~= nil and cur[k] ~= base[k] then out[k] = cur[k]; any = true end
+    end
+    return any and out or nil
+end
+local function travelDelta(obj)
+    local key = refKeyOf(obj)
+    local t = key and holderTravel[key]
+    if not t then return nil end
+    local ok, d = pcall(function() return (obj.position - util.vector3(t.x, t.y, t.z)):length() end)
+    if ok and d < 150 then holderTravel[key] = nil; return nil end -- arrived: the order is spent
+    return { x = t.x, y = t.y, z = t.z }
+end
+local function effectsDelta(obj)
+    local out = {}
+    pcall(function()
+        for _, sp in pairs(types.Actor.activeSpells(obj)) do
+            if #out >= SNAP_FX_MAX then break end
+            if sp.temporary and not sp.fromEquipment and type(sp.id) == 'string' then
+                local idx, mags, elapsed, live = {}, {}, 0, false
+                for _, e in ipairs(sp.effects or {}) do
+                    local d, left = e.duration, e.durationLeft
+                    if e.index ~= nil and type(d) == 'number' and type(left) == 'number' and d > 0 then
+                        if left > SNAP_FX_MIN_LEFT then live = true end
+                        elapsed = math.max(elapsed, d - left)
+                        idx[#idx + 1] = e.index
+                        mags[#idx] = type(e.magnitudeThisFrame) == 'number' and e.magnitudeThisFrame or -1
+                    end
+                end
+                if live then out[#out + 1] = { id = sp.id, effects = idx, mags = mags, elapsed = math.floor(elapsed + 0.5) } end
+            end
+        end
+    end)
+    return #out > 0 and out or nil
+end
+actors._aiDelta, actors._travelDelta, actors._effectsDelta = aiDelta, travelDelta, effectsDelta -- test handles
+
+-- ...and back onto the actor on a grant, before the engine's AI has run on it for long.
+local function applyScriptState(obj, a)
+    if type(a.travel) == 'table' and type(a.travel.x) == 'number' then
+        local key = refKeyOf(obj)
+        if key then holderTravel[key] = { x = a.travel.x, y = a.travel.y or 0, z = a.travel.z or 0 } end
+        pcall(function()
+            obj:sendEvent('StartAIPackage', { type = 'Travel',
+                destPosition = util.vector3(a.travel.x, a.travel.y or 0, a.travel.z or 0) })
+        end)
+    end
+    if type(a.fx) == 'table' then
+        for i, f in ipairs(a.fx) do
+            if i > SNAP_FX_MAX then break end
+            if type(f) == 'table' and type(f.id) == 'string' and type(f.effects) == 'table' and #f.effects > 0 then
+                local magnitudes = {}
+                for k, ix in ipairs(f.effects) do
+                    local m = type(f.mags) == 'table' and f.mags[k] or nil
+                    if type(m) == 'number' and m >= 0 then magnitudes[ix] = m end
+                end
+                pcall(function()
+                    types.Actor.activeSpells(obj):add({ id = f.id, effects = f.effects, magnitudes = magnitudes,
+                        elapsed = type(f.elapsed) == 'number' and math.max(0, f.elapsed) or 0, quiet = true })
+                end)
+            end
+        end
+    end
+end
+actors._applyScriptState = applyScriptState -- test handle
+
 local function snapshotCell(cellKey, epoch)
     local snapActors = {}
     local ownPlayer = world.players[1]
@@ -566,6 +663,8 @@ local function snapshotCell(cellKey, epoch)
             hp = dyn.hp, mp = dyn.mp, ft = dyn.ft,
             dead = types.Actor.isDead(obj),
             disp = disp,
+            -- OT3-278 (state F8): deltas only, nil (absent) for an untouched actor.
+            ai = aiDelta(obj), travel = travelDelta(obj), fx = effectsDelta(obj),
         } end
     end
     mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors })
@@ -658,12 +757,19 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         -- respawned guard at each re-anchor. WorldCellState -> noteCellDeaths re-asserts a
         -- death that still stands (#287).
         local obj = (not a.dead) and actorOf(a) or nil
+        -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
+        -- base the next snapshot's deltas are measured against.
+        if obj then actors.seedAiBase(obj) end
         if obj then
             local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
             retry.teleport(obj, cellArg, util.vector3(a.x, a.y, a.z), nil,
                 { rotation = util.transform.rotateZ(a.rotZ or 0) })
             -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
-            pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft }) end)
+            -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
+            -- Self-gated setter ActorDisposition uses.
+            pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
+                ai = type(a.ai) == 'table' and a.ai or nil }) end)
+            applyScriptState(obj, a)
             if type(a.disp) == 'number' then
                 local ownPlayer = world.players[1]
                 if ownPlayer and ownPlayer:isValid() then
@@ -1100,6 +1206,12 @@ function actors.noteTravel(obj, dest, initial)
     if not (obj and obj:isValid()) or type(dest) ~= 'table' or type(dest.x) ~= 'number' then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
+    -- OT3-278 (state F8): on the holder, a destination the RECORD did not carry is a script's
+    -- order, kept for the snapshot so a peer restart does not drop it.
+    if actors.isHolderOf(cellKey) and initial ~= true then
+        local key = refKeyOf(obj)
+        if key then holderTravel[key] = { x = dest.x, y = dest.y or 0, z = dest.z or 0 } end
+    end
     if not actors.isHolderOf(cellKey) then
         if initial == true and not talkingTo(obj) then return end
         if appliedTravel[refKeyOf(obj)] == travelKeyOf(dest.x, dest.y, dest.z) then return end

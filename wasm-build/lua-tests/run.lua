@@ -2290,6 +2290,51 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-278 state F8: script-made AI state rides the actor snapshot and comes back on a grant')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local ai = { fight = 30, flee = 10, alarm = 0, hello = 30 }
+  env.types.Actor.stats.ai = setmetatable({}, { __index = function(_, k)
+    return function() return setmetatable({}, { __index = function(_, f) if f == 'base' then return ai[k] end end,
+      __newindex = function(_, f, v) if f == 'base' then ai[k] = v end end }) end end })
+  local fx = {}
+  env.types.Actor.activeSpells = function() return setmetatable(fx, { __index = { add = function(_, o) fx._added = o end } }) end
+  local actors = require('scripts.mp.actors')
+  local held = {}
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end })
+  local npc = { id = 'n1', isValid = function() return true end, contentFile = 'morrowind.esm',
+    cell = { isExterior = true, gridX = 0, gridY = 0 }, position = { x = 0, y = 0, z = 0 } }
+  npc.position = setmetatable({ x = 0, y = 0, z = 0 }, { __sub = function(a, b)
+    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+    return { length = function() return math.sqrt(dx * dx + dy * dy + dz * dz) end } end })
+  check('an untouched actor carries no AI delta (first sight is the base)', actors._aiDelta(npc) == nil)
+  ai.fight, ai.hello = 90, 0 -- SetFight 90 / SetHello 0 from a quest script
+  local d = actors._aiDelta(npc)
+  check('a script-set Fight and Hello ride as deltas, nothing else', d and d.fight == 90 and d.hello == 0 and d.flee == nil and d.alarm == nil,
+    d and ('fight=' .. tostring(d.fight) .. ' flee=' .. tostring(d.flee)) or 'nil')
+  fx[1] = { id = 'paralysis_curse', temporary = true, effects = { { index = 0, duration = 60, durationLeft = 40, magnitudeThisFrame = 1 } } }
+  fx[2] = { id = 'almost_over', temporary = true, effects = { { index = 0, duration = 30, durationLeft = 2 } } }
+  fx[3] = { id = 'worn', temporary = true, fromEquipment = true, effects = { { index = 0, duration = 60, durationLeft = 50 } } }
+  local e = actors._effectsDelta(npc)
+  check('a long-lived effect on the NPC rides with its elapsed time; a nearly spent or worn one does not',
+    e and #e == 1 and e[1].id == 'paralysis_curse' and e[1].elapsed == 20, e and (#e .. ' fx') or 'nil')
+  -- The applier: a replacement peer re-adds the effect and the travel.
+  local sent = {}
+  npc.sendEvent = function(_, name, data) sent[#sent + 1] = { name = name, data = data } end
+  actors._applyScriptState(npc, { travel = { x = 500, y = 0, z = 0 }, fx = e })
+  check('a restored travel starts the Travel package again', sent[1] and sent[1].name == 'StartAIPackage' and sent[1].data.type == 'Travel')
+  check('...and the restored effect resumes with its elapsed time', fx._added and fx._added.id == 'paralysis_curse' and fx._added.elapsed == 20
+    and fx._added.magnitudes[0] == 1)
+  check('...the travel is kept for the next snapshot until reached', actors._travelDelta(npc) and actors._travelDelta(npc).x == 500)
+  actors._holderTravel['o:n1'] = { x = 10, y = 0, z = 0 }
+  check('...and a reached destination is dropped', actors._travelDelta(npc) == nil)
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('220 a guest does not carry Dagoth Gares\' curse home from another campaign')
 do
   fresh()
