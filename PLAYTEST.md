@@ -16,8 +16,10 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
 - **Mouse:** click the game to capture the mouse. **Esc** lets it go (the browser shows a notice).
   If the camera stops turning or the cursor is stuck outside, click inside the game once more. Do
   not press F5 or Ctrl+R (blocked on purpose; use the in-game menu to leave).
-- **Chat:** **T** or **Enter** opens it, Enter sends, **Tab** switches channel, Esc closes it.
-  **O** opens the Social window (players, friends, party). If keys stop reaching the game, click it.
+- **Chat:** **Enter** opens it, Enter sends, **Tab** switches channel, Esc closes it. **T** is
+  Rest/Wait, as in Morrowind (it no longer opens chat). **O** opens the Social window (players,
+  friends, party). The shortcuts follow the key's position, so on AZERTY or other layouts they
+  are the keys where Enter and O sit on a US keyboard. If keys stop reaching the game, click it.
 - **If you go down** (only if the server has it on): **G** held gives up, **H** calls for help.
 - **Reporting:** one line per problem in the session channel: time (UTC), your character name,
   where you were, what you saw, and a screenshot. For a stuck or broken game, add `?hud=1` to the
@@ -179,8 +181,9 @@ test could not see (windows that never rendered at all, `#` in a name eaten as a
 code, replies burying the player in screen messages) — assume it catches that class and
 concentrate on judgement.
 
-- [ ] O opens the Social panel and T/Enter opens chat, from normal play. Both keys are
-      rebindable (Social under Options → Controls). Admin is the web dashboard (`/admin`), not
+- [ ] O opens the Social panel and Enter opens chat, from normal play; T rests (Rest/Wait
+      window), it does not open chat. Social is rebindable (Options → Controls); chat is
+      always Enter. Admin is the web dashboard (`/admin`), not
       an in-game window.
 - [ ] Neither key fires while an engine window is open or while typing in a field.
 - [ ] Clicking a row action does what its label says: join, invite, whisper, remove, accept

@@ -1,7 +1,7 @@
 -- Multiplayer PLAYER script: chat window + input, harness command poll (M0), and the
 -- own-pose sampler (M1) that feeds PlayerMove/PlayerCellChange to the server.
--- T toggles the chat window (mouse is freed via the Interface UI mode); click the input
--- line, type, Enter sends. Incoming messages also pop as screen messages so chat is
+-- Enter opens the chat window (the page's key handler; mouse is freed via the Interface UI
+-- mode); type, Enter sends. Incoming messages also pop as screen messages so chat is
 -- visible without the window open.
 local core = require('openmw.core')
 local ui = require('openmw.ui')
@@ -50,13 +50,12 @@ local HISTORY_MAX = 8
 
 -- Chat is presented by the HTML overlay (index.html), not MyGUI. This script is the BRIDGE:
 -- it keeps a rolling log of recent messages mirrored to JS (window.omw.state.chatLog + a bumped
--- chatSeq the overlay polls) and, on the T key, raises an openChat signal the overlay polls.
+-- chatSeq the overlay polls). No chat key here (OT3-159: T is Rest): the page opens chat on Enter.
 -- Outgoing lines come back from the overlay as 'chatx:<channel>:<to>:<text>' commands, parsed
 -- in dispatch. Raw fields are mirrored (channel/from/to/text) so the HTML formats/colours.
 local CHAT_LOG_MAX = 50 -- = server CHAT_REPLAY_LINES (server/src/core/chat.ts)
 local chatHistory = {}
 local chatSeq = 0
-local chatOpenSeq = 0
 
 local function pushMessage(data)
     chatHistory[#chatHistory + 1] = {
@@ -89,11 +88,6 @@ local function pushMessage(data)
     mp.set('lastChatLine', line)
 end
 
--- T raises a signal; the HTML overlay owns the input, focus and cursor. No MyGUI window.
-local function toggleChat()
-    chatOpenSeq = chatOpenSeq + 1
-    mp.set('openChat', tostring(chatOpenSeq)) -- testSet takes strings only
-end
 
 -- --- M1: own-pose sampler -> PlayerMove (0x0100) + PlayerCellChange ---------------------
 -- ~15 Hz real-time while moving, plus edge-triggered sends on jump and on stop. Kept well
@@ -1711,9 +1705,8 @@ local script = {
             -- break is between the browser and SDL.
             mp.set('lastKey', tostring(key.symbol or key.code or '?'))
             mp.set('uiMode', tostring(I.UI.getMode() or 'none'))
-            if key.symbol == 't' and not I.UI.getMode() then
-                toggleChat()
-            end
+            -- OT3-159: no chat key here. T is Rest/Wait (A_Rest) and must reach the game; the
+            -- page opens chat on Enter itself, before the engine sees the key.
         end,
         onFrame = function(dt) -- runs while paused too — the harness must not stall in menus
             if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)

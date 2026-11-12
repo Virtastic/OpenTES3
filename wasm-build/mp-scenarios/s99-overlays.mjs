@@ -3,12 +3,12 @@
 // s99: HTML overlay diagnosis + regression. The chat/social UI lives in index.html's DOM and
 // talks to the engine over the window.omw bridge; the MyGUI windows are gone. This
 // exercises the REAL key path end-to-end with trusted CDP key events:
-//   T -> player.lua toggleChat -> mp.set('openChat') -> JS poll opens the panel + focuses input
+//   Enter -> the page's key route (index.html omwKeyRoute) opens the panel + focuses input (OT3-159: T is Rest)
 //   O -> A_Social action -> social.lua toggle -> mp.set('openSocial') -> panel shows
 //   chatx command -> server ChatSend -> ChatMessage -> chatLog mirror (feed data path)
 import assert from 'node:assert/strict';
 
-const T = { key: 't', code: 'KeyT', keyCode: 84 };
+const CHAT = { key: 'Enter', code: 'Enter', keyCode: 13 }; // OT3-159: T is Rest/Wait and reaches the game
 const O = { key: 'o', code: 'KeyO', keyCode: 79 };
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 // A hotkey pressed right after an Escape lands inside the 800 ms signal suppression the
@@ -55,13 +55,13 @@ export default async function run(ctx) {
     'tour closes via X');
   ctx.log('ok: feature tour shown + dismissed');
 
-  // 1. T opens chat: Lua leg (openChat signal) then JS leg (panel active + input focused).
+  // 1. Enter opens chat (the page's own key route), panel active + input focused.
   // SDL's keyboard listener hangs off the CANVAS (tabindex=0) — a real player focused it by
   // clicking into the game; CDP keys go to the focused element, so focus it explicitly.
   // The overlay absorbs every hotkey signal until the character exists (index.html: the
   // poll parks seenOpenChat while !ready, and ready is chargenDone === '1'). The tour above
   // shows on Joined, which is EARLIER: chargenDone waits on the restore (backlog 404), so a T
-  // pressed in that gap is swallowed by design -- #111's 'T opened the chat panel' timeout.
+  // pressed in that gap is swallowed by design -- #111's 'Enter opened the chat panel' timeout.
   await a.waitFor(`window.omw.state.chargenDone === '1'`, 20000, 'the character exists');
   // The overlay learns that on its own poll tick (index.html: ready = chargenDone, then
   // chatReady -> the chat element is shown) and opens a SECOND tour ('unlocked') the moment it
@@ -82,11 +82,11 @@ export default async function run(ctx) {
   for (let i = 0; i < 3 && !opened; i++) {
     await a.waitFor(`String(window.omw.state.uiMode||'none') === 'none'`, 5000, 'no engine window owns the keys').catch(() => {});
     await a.eval(`document.getElementById('canvas').focus()`);
-    await a.key(T);
-    opened = await a.waitFor(`document.getElementById('omw-chat').classList.contains('active')`, 5000, 'T opened the chat panel').then(() => true).catch(() => false);
+    await a.key(CHAT);
+    opened = await a.waitFor(`document.getElementById('omw-chat').classList.contains('active')`, 5000, 'Enter opened the chat panel').then(() => true).catch(() => false);
     if (!opened) ctx.log(`  press ${i + 1}: no chat panel; uiMode=${await a.eval('window.omw.state.uiMode')} lastKey=${await a.eval('window.omw.state.lastKey')} openChat=${await a.eval('window.omw.state.openChat')}`);
   }
-  assert.ok(opened, 'T never opened the chat panel in three presses');
+  assert.ok(opened, 'Enter never opened the chat panel in three presses');
   await a.waitFor(`document.activeElement && document.activeElement.id === 'omw-tx'`, 3000,
     'chat input took keyboard focus');
   ctx.log('ok: chat panel open + input focused');
@@ -140,7 +140,7 @@ export default async function run(ctx) {
   // The Escape that closed the social panel armed the 800 ms signal suppression (index.html
   // suppressSignals) and may have reached the engine too; #115 pressed T inside that window
   // and the input never took focus. Wait it out and confirm no engine window owns the keys.
-  await pressUntil(ctx, a, T, `document.activeElement && document.activeElement.id === 'omw-tx'`, 'chat input focused');
+  await pressUntil(ctx, a, CHAT, `document.activeElement && document.activeElement.id === 'omw-tx'`, 'chat input focused');
   for (const ch of ['h','e','l','l','o']) await a.key({ key: ch, code: 'Key' + ch.toUpperCase(), keyCode: ch.charCodeAt(0) - 32 });
   await a.waitFor(`document.getElementById('omw-tx').value === 'hello'`, 4000,
     'typed characters reached the chat input (not swallowed by SDL)');
@@ -207,7 +207,7 @@ export default async function run(ctx) {
   // 8. Enter must SEND. The window-capture shield stops the event before it reaches the
   // input's own listener, so Enter has to be driven from the shield — otherwise you can type
   // but nothing sends.
-  await pressUntil(ctx, a, T, `document.activeElement && document.activeElement.id === 'omw-tx'`, 'chat input focused');
+  await pressUntil(ctx, a, CHAT, `document.activeElement && document.activeElement.id === 'omw-tx'`, 'chat input focused');
   // Letters only: the key helper derives code as 'Key'+CH, which is invalid for digits.
   await a.eval(`document.getElementById('omw-tx').value = ''`); // Esc preserves the draft
   const msg = 'e' + Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 6);

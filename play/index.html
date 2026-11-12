@@ -4200,7 +4200,7 @@ window.omw = (function(){
 #omw-chat .feed::-webkit-scrollbar{ width:0; }
 #omw-chat .ln{ margin:1.5px 0; text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7);
   word-wrap:break-word; opacity:.78; animation:omwln .25s ease; transition:opacity 1.2s ease; }
-/* idle: nothing said for a while, the corner clears itself; opening the panel (T) brings it all back */
+/* idle: nothing said for a while, the corner clears itself; opening the panel (Enter) brings it all back */
 #omw-chat .feed.idle .ln{ opacity:.5; } /* OT3-145: dimmed, never gone (was 0) */
 @keyframes omwln{ from{ opacity:0; transform:translateY(3px);} to{ transform:none; } }
 #omw-chat .ln .tag{ font-weight:700; letter-spacing:.02em; }
@@ -4210,7 +4210,7 @@ window.omw = (function(){
 #omw-chat .c-global{ color:var(--c-global); }
 #omw-chat .c-whisper{ color:var(--c-whisper); } #omw-chat .c-novice{ color:var(--c-novice); }
 #omw-chat .c-server{ color:var(--c-server); font-style:italic; }
-/* active (T): the feed becomes a real panel with scrollback + the compose bar below it */
+/* active (Enter): the feed becomes a real panel with scrollback + the compose bar below it */
 #omw-chat.active{ pointer-events:auto; }
 #omw-chat.active .feed{ height:250px; overflow-y:auto; justify-content:flex-start;
   background:rgba(10,8,5,.92); border:1px solid var(--line); border-bottom:none; border-radius:8px 8px 0 0;
@@ -5057,7 +5057,7 @@ window.omw = (function(){
       try{ document.exitPointerLock && document.exitPointerLock(); }catch(e){}
     } else if (was > 0 && uiRefs === 0){
       cmd('uimode:off');
-      window.__omwUiReleasedAt = Date.now(); // the engine's uiMode mirror lags this by a frame or more (see the T/O gate)
+      window.__omwUiReleasedAt = Date.now(); // the engine's uiMode mirror lags this by a frame or more (see the Enter/O gate)
       if (canvasEl) canvasEl.style.pointerEvents = '';
     } }
   // If the lock somehow lands while an overlay is up (a request already in flight when we
@@ -5786,7 +5786,7 @@ window.omw = (function(){
     { t: 'You are in the world', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="32" cy="22" r="5"/><path d="M8 40c0-6 4.5-10 10-10s10 4 10 10"/><path d="M26 40c0-4.5 3.5-8 8-8s8 3.5 8 8"/></svg>',
       b: 'Your character is saved to your account and follows you everywhere. You share the world with every other player. Multiplayer is now unlocked.' },
     { t: 'Chat', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 10h32v22H22l-8 8v-8H8z"/><path d="M14 18h20M14 24h14"/></svg>',
-      b: 'Press <span class="key">T</span> to talk. <b>World</b> reaches everyone in the world, <b>Whisper</b> one friend. Tab switches channels.' },
+      b: 'Press <span class="key">Enter</span> to talk (<span class="key">T</span> is still Rest). <b>World</b> reaches everyone in the world, <b>Whisper</b> one friend. Tab switches channels.' },
     { t: 'Social', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="24" cy="16" r="7"/><path d="M10 40c0-7.5 6-13 14-13s14 5.5 14 13"/><path d="M36 12l6 6M42 12l-6 6"/></svg>',
       b: 'Press <span class="key">O</span> for the Social panel: add friends, join a friend, and control who can see you.' },
     { t: 'Play together', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="24" cy="24" r="16"/><path d="M24 8v6M24 34v6M8 24h6M34 24h6"/><path d="M24 24l7-7"/></svg>',
@@ -6348,15 +6348,15 @@ window.omw = (function(){
     gb.addEventListener('click', function(e){ e.preventDefault(); });
     hb.addEventListener('click', function(){ dnHelp(); });
   })();
-  // G / H while down, in the capture phase like the T/O keys below (the engine never sees them).
+  // G / H while down (physical keys, omwKeyRoute), in the capture phase like the Enter/O keys below (the engine never sees them).
   window.addEventListener('keydown', function(e){
     if (!dnSelf() || e.ctrlKey || e.metaKey || e.altKey) return;
     var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    var k = (e.key || '').toLowerCase();
-    if (k === 'g'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; dnHoldPress(dn.give, performance.now()); }
-    else if (k === 'h' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
+    var k = omwKeyRoute(e, { downed: true });
+    if (k === 'giveup'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; dnHoldPress(dn.give, performance.now()); }
+    else if (k === 'help' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
   }, true);
-  window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g'){ if (dn.keyG) dnGiveRelease(); dn.keyG = false; } }, true);
+  window.addEventListener('keyup', function(e){ if (e.code ? e.code === 'KeyG' : (e.key || '').toLowerCase() === 'g'){ if (dn.keyG) dnGiveRelease(); dn.keyG = false; } }, true);
   window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; dn.gPtr = null; });
 
   // ---- part 3: everyone else's view of a downed player ----
@@ -6989,9 +6989,35 @@ window.omw = (function(){
   // ---- keys: handled HERE, in JS, not round-tripped through the engine ----
   // The overlays are DOM, so the browser is the natural owner of their hotkeys. Capture phase
   // on window fires BEFORE SDL's own listener (which hangs off the canvas), so stopping
-  // propagation means the game never also acts on the key (T is Rest in vanilla). The Lua
-  // openChat/openSocial signals are still honoured by the poll above, so a rebound Social key
-  // keeps working — this is the direct path, not a replacement for it.
+  // propagation means the game never also acts on the key. The Lua openSocial signal is still
+  // honoured by the poll above, so a rebound Social key keeps working — this is the direct
+  // path, not a replacement for it.
+  //
+  // OT3-159 KEY MAP. Chat used to open on T as well, and T is Rest/Wait in Morrowind's default
+  // bindings (bindingsmanager.cpp A_Rest = SDL_SCANCODE_T): the page swallowed it, so a player
+  // could never rest with the default keys. Now: Enter (or keypad Enter) opens chat, O opens
+  // Social (the engine's own A_Social default, unbound in vanilla), and T reaches the game.
+  // Shortcuts match the PHYSICAL key (e.code), the way the engine's scancodes do, so the same
+  // key works on AZERTY, Dvorak or a Cyrillic layout; e.key is only the fallback for an event
+  // without a code. Typed text is never routed here (typing() returns first).
+  /*KEYROUTE*/
+  function omwKeyRoute(e, s){
+    var code = e.code || '', key = String(e.key || '').toLowerCase();
+    function is(c, ch){ return code ? code === c : key === ch; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return null;
+    if (s.downed){
+      if (is('KeyG', 'g')) return 'giveup';
+      if (is('KeyH', 'h')) return 'help';
+    }
+    if (!s.ready || s.netHold) return null;
+    // An engine window (dialogue, Rest, a message box, a name field) owns Enter and O, unless
+    // the window the engine reports is the Interface mode one of OUR overlays pushed.
+    if (!s.chatOpen && !s.socialOpen && s.engineWindow) return null;
+    if (code === 'Enter' || code === 'NumpadEnter' || (!code && key === 'enter')) return 'chat'; // open, or back into the field if focus left it
+    if (is('KeyO', 'o')) return 'social';
+    return null;
+  }
+  /*END KEYROUTE*/
   function typing(e){
     var t = e.target;
     return t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -7024,28 +7050,23 @@ window.omw = (function(){
       }
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!ready) return;               // no multiplayer UI until the character exists
-    if (netHold) return;              // behind "Reconnecting…": an invisible chat would eat the keys
-    // 349: an engine window (dialogue, Rest, message box, a name field) owns Enter/t/o. The
+    // 349: an engine window (dialogue, Rest, message box, a name field) owns Enter/O. The
     // mode is mirrored on change by player.lua uiModeMirrorTick; our own overlays push a mode
     // too (uimode:on), so an open chat/social panel still gets its close key.
-    if (!chatOpen && !socialOpen){
-      var um = String((mpState() || {}).uiMode || '');
-      // ...unless WE just closed an overlay: the mirror still reads Interface for a frame or
-      // more after uimode:off (seconds on a slow client), and a T or O pressed inside that
-      // window did nothing -- click Close, press O, no panel (#124-#126 s99, green with a 3 s
-      // pause). The mode the mirror is reporting is the one we just left.
-      var justReleased = Date.now() - (window.__omwUiReleasedAt || 0) < 5000;
-      if (um && um !== 'none' && !(um === 'Interface' && justReleased)) return; // only OUR mode is forgiven; a dialogue that opened meanwhile still owns the keys
-    }
-    var k = (e.key || '').toLowerCase();
-    if (k === 'enter' && !chatOpen) k = 't'; // Enter-to-chat, the habit every other game taught
-    if (k !== 't' && k !== 'o') return;
+    var um = String((mpState() || {}).uiMode || '');
+    // ...unless WE just closed an overlay: the mirror still reads Interface for a frame or
+    // more after uimode:off (seconds on a slow client), and an O pressed inside that window
+    // did nothing -- click Close, press O, no panel (#124-#126 s99, green with a 3 s pause).
+    // The mode the mirror is reporting is the one we just left. Only OUR mode is forgiven; a
+    // dialogue that opened meanwhile still owns the keys.
+    var justReleased = Date.now() - (window.__omwUiReleasedAt || 0) < 5000;
+    var act = omwKeyRoute(e, { ready: ready, netHold: netHold, chatOpen: chatOpen, socialOpen: socialOpen,
+      downed: false, engineWindow: !!(um && um !== 'none' && !(um === 'Interface' && justReleased)) });
+    if (act !== 'chat' && act !== 'social') return;
     e.preventDefault(); e.stopPropagation(); suppressSignals();
     // An impatient first-timer pressing the keys the tour is describing has understood it.
     if (tourEl.classList.contains('show')) closeTour();
-    if (k === 't'){ chatOpen ? closeChat() : openChat(); }
+    if (act === 'chat'){ if (chatOpen) tx.focus(); else openChat(); }
     else { socialOpen ? closeSocial() : openSocial(); }
   }, true);
   // Same shield for the rest of the key stream while typing in an overlay field: SDL also
