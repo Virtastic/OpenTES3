@@ -397,20 +397,21 @@ end
 
 -- ================================================================== dialogue topics
 
--- WHY TOPICS ARE SHARED AT ALL. The journal already is: a guest's quest state routes through
--- the host's journalTarget, so a guest can be looking at a quest in their log and have no way
--- to ask anyone about it, because the TOPIC that quest turns on was learned by someone else.
--- Sharing the journal and not the topics is the inconsistent position, not this.
+-- TOPICS ARE THE CHARACTER'S OWN (OT3-51), like the journal: what this character learned is
+-- diffed and sent to the server (TopicsLearned), which keeps it on the character's doc
+-- (quests.ts topics) and relays it to NOBODY. It comes back to this character only, in
+-- JournalSync on join/relog (quests.applyTopics). Another player's topics never reach us.
+-- (An older design shared topics world-wide; MP_TopicsLearned below is that path's applier and
+-- has no live sender on this server.)
 --
--- TES3MP synced these too and earned "server freezes caused by infinite topic packet spam
--- from local scripts" for it. Three things keep that from happening here:
+-- TES3MP synced topics and earned "server freezes caused by infinite topic packet spam from
+-- local scripts" for it. What keeps that from happening here:
 --   * only ADDITIONS are sent, diffed against a set, so a steady state is silent;
---   * an applied REMOTE topic is written into that set BEFORE it is added to the journal, so
---     it is never seen as a local discovery and echoed back -- which is the actual mechanism
---     of a packet storm between two clients, not volume;
+--   * a topic APPLIED from the server's sync is written into that set BEFORE it is added, so
+--     it is never seen as a new local discovery and echoed back;
 --   * they ride the same slow diff beat as globals, factions and bounty.
 local knownTopics = nil -- nil until the first snapshot; a set of topic id -> true
--- Topics this client APPLIED because somebody else learned them. Test-visible only.
+-- Topics this client APPLIED from the server's sync (its own, from an earlier session). Test-visible only.
 local appliedTopics = {}
 
 -- A TEST SEAM, and the reason it has to exist is a real engine limitation rather than
@@ -1037,9 +1038,9 @@ handlers.MP_FactionUpdate = function(data)
     end
 end
 
--- Topics someone else learned. quests.applyTopics records them in the local baseline BEFORE
--- adding them, so the next diff does not read them as this player's own discovery and send
--- them straight back -- which is how two clients turn one topic into a packet storm.
+-- A topic list from the server (no live sender: the server relays nobody's topics, OT3-51;
+-- kept for an older server). quests.applyTopics records them in the local baseline BEFORE
+-- adding them, so the next diff does not send them straight back.
 handlers.MP_TopicsLearned = function(data)
     if data.byId ~= nil and data.byId == deps.ownIdFn() then return end -- own echo
     quests.applyTopics(data.topics)
