@@ -129,7 +129,14 @@ export default async function run(ctx) {
   // until the avatar has followed us (connection.ts teleport grace), and until then no input
   // of ours reaches a body that can shoot. selfDivergence is written only from an ACCEPTED
   // peer pose, so a fresh small value is the proof.
-  for (let attempt = 0; ; attempt++) {
+  // UNDER THE WOW MODEL ([limits] clientAuthority, the default) the server never accepts the
+  // peer's poses (connection.ts handleAvatarMoveBatch returns first) and sends the owner no
+  // PlayerStateBatch except on a refused move, so selfDivergence is never written: the avatar
+  // stands where our accepted poses put it. Wait for the model flag, then let the follow land.
+  await a.waitFor(`window.omw.state.clientAuthority === 'true' || window.omw.state.clientAuthority === 'false'`, STEP, 'the movement model is known');
+  const wow = (await a.eval("String(window.omw.state.clientAuthority||'')")) === 'true';
+  if (wow) await ctx.sleep(3_000);
+  for (let attempt = 0; !wow; attempt++) {
     await a.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'cleared';");
     try {
       await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', 60_000, 'the avatar rules our pose at the spot');
