@@ -13,6 +13,14 @@ writes on the v2 box, so it reported an empty day. --log still takes an explicit
 one plain report: the join funnel, smoothness, and every kind of failure ranked by count, so a new
 problem shows up as a new line near the top instead of something to go digging for.
 stdlib only: the box has python3, not node.
+
+    ... --probe https://play.opentes3.com      (or http://localhost:8080 on the box)
+
+OT3-293: --probe also asks the LIVE site, and reports SINGLE PLAYER and MULTIPLAYER separately,
+because one deployment serves both and they fail independently: single player is the chooser at
+"/" plus the engine files, served by the engine container alone; multiplayer is the gateway
+(/worlds). "multiplayer DOWN, single player UP" is a gateway restart or a maintenance window,
+not an outage of the site. With --probe and no logs on hand, only the probe is printed.
 """
 import argparse, glob, gzip, json, os, re
 from collections import Counter, defaultdict
@@ -22,7 +30,79 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--hours', type=float, default=24)
 ap.add_argument('--data', default='data', help="the server's data dir (compose mounts <checkout>/data at /data)")
 ap.add_argument('--log', action='append', help='a log file to read instead (repeatable); its rotations are read too')
+ap.add_argument('--probe', help='base URL of the live site: report single player and multiplayer separately (OT3-293)')
 args = ap.parse_args()
+
+
+def probe(base):
+    """(single-player problems, multiplayer problems, notes): empty problem lists = up."""
+    import urllib.request, urllib.error
+    base = base.rstrip('/')
+
+    def req(path, method='GET', headers=None, limit=1 << 20):
+        r = urllib.request.Request(base + path, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(r, timeout=15) as resp:
+                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read(limit) if method == 'GET' else b''
+        except urllib.error.HTTPError as e:
+            return e.code, {k.lower(): v for k, v in e.headers.items()}, b''
+        except Exception as e:  # DNS, refused, TLS, timeout
+            return 0, {}, str(e).encode()
+
+    sp, mp, notes = [], [], []
+    # Multiplayer: the gateway's public listing (what the chooser's Online card reads).
+    code, _, body = req('/worlds')
+    sp_on = True
+    try:
+        listing = json.loads(body) if code == 200 else None
+    except ValueError:
+        listing = None
+    if not isinstance(listing, dict) or 'worlds' not in listing:
+        mp.append(f'/worlds answered {code or body.decode(errors="replace")[:80]}, not a directory')
+    else:
+        notes.append(f"worlds listed: {len(listing['worlds'])}" + (', maintenance on' if listing.get('maintenance') else ''))
+        if listing.get('maintenance'): mp.append('maintenance mode is on')
+        sp_on = listing.get('singlePlayer') is not False
+    # Single player: the chooser, the game page and the engine it names. Never through the gateway.
+    code, h, body = req('/')
+    page = body.decode(errors='replace')
+    if code != 200: sp.append(f'/ answered {code}')
+    elif 'id="chooser"' not in page or 'id="card-online"' not in page: sp.append('/ is not the chooser (no id="chooser"/"card-online")')
+    elif sp_on and 'id="card-sp"' not in page: sp.append('/ has no Morrowind (single player) card')
+    if not sp_on: notes.append('[setup] singlePlayer = false: the front page offers Online only')
+    code, h, body = req('/index.html')
+    idx = body.decode(errors='replace')
+    if code != 200: sp.append(f'/index.html answered {code}')
+    for k, v in (('cross-origin-opener-policy', 'same-origin'), ('cross-origin-embedder-policy', 'require-corp')):
+        if h.get(k, '').lower() != v: sp.append(f'/index.html {k} is {h.get(k)!r}, the engine cannot start')
+    m = re.search(r'var __ENGINE_VER = "([^"]*)"', idx)
+    d = '' if not m or m[1].startswith('_') else f'e/{m[1]}/'
+    if not m: sp.append('index.html names no engine (__ENGINE_VER)')
+    else: notes.append(f"engine {m[1]}")
+    want = {'openmw.js': 'javascript', 'openmw.wasm': 'application/wasm', 'openmw.data': 'application/octet-stream'}
+    for name, ct in want.items():
+        code, h, _ = req('/' + d + name, method='HEAD', headers={'Accept-Encoding': 'br'})
+        if code != 200: sp.append(f'{d}{name} answered {code}')
+        elif ct not in h.get('content-type', ''): sp.append(f'{d}{name} content-type {h.get("content-type")!r}')
+        elif h.get('content-encoding') != 'br': notes.append(f'{d}{name} not brotli-encoded')
+    code, _, _ = req('/index.html?nomw', method='HEAD')
+    if code != 200: sp.append(f'/index.html?nomw answered {code}')
+    for path in ('/mwdata-manifest.json', '/mwdata/Morrowind.esm'):
+        code, _, _ = req(path, method='HEAD')
+        if code == 200: sp.append(f'{path} is served to an anonymous visitor (retail data must not be public)')
+    return sp, mp, notes
+
+
+if args.probe:
+    sp_bad, mp_bad, notes = probe(args.probe)
+    state = lambda bad: 'DOWN' if bad else 'UP'
+    print(f'== live probe {args.probe}: multiplayer {state(mp_bad)}, single player {state(sp_bad)}')
+    for label, bad in (('single player', sp_bad), ('multiplayer', mp_bad)):
+        print(f'{label}: {state(bad)}' + ''.join(f'\n  - {b}' for b in bad))
+    if notes: print('notes: ' + '; '.join(notes))
+    if not args.log and not glob.glob(os.path.join(args.data, 'logs', 'server.log*')):
+        raise SystemExit(0 if not sp_bad and not mp_bad else 1)
+    print()
 bases = args.log or [os.path.join(args.data, 'logs', 'server.log')] + sorted(glob.glob(os.path.join(args.data, 'worlds', '*', 'logs', 'server.log')))
 since = (datetime.now(timezone.utc) - timedelta(hours=args.hours)).strftime('%Y-%m-%dT%H:%M:%S')
 

@@ -13,7 +13,12 @@
 //  - the release's .br/.gz siblings when the browser takes them and they are not older than the
 //    file (an older .br is a previous engine: see play/server.py, which has the same rule);
 //  - /join is launcher.html under its own path (door mode reads location.pathname);
-//  - /launcher.html goes to / when the chooser is off (the game's exits link to it);
+//  - OT3-293: "/" is the CHOOSER (launcher.html in chooser mode: "Morrowind" / "Morrowind
+//    Online") when this folder holds the player app and `[setup] singlePlayer` is on, exactly
+//    as deploy/Caddyfile serves it when an engine container fronts the site. The admin router
+//    owns "/" (setup redirect, the sign-in page) and asks chooserRoute first; "/play" is always
+//    the sign-in page. With singlePlayer off, or no player app here, "/" stays the sign-in page;
+//  - /launcher.html goes to "/" when the chooser is on, else to /join (old links, game exits);
 //  - the release's operator files (server.py, .env, the desktop shortcuts) and every dotfile
 //    the updater leaves (.release-tag, .staging/) are not part of the site.
 
@@ -30,6 +35,8 @@ export const defaultClientDir = (): string => process.env.OMW_CLIENT || '/client
 interface ClientDeps {
   /** The folder holding index.html, launcher.html and e/<hash>/. */
   clientDir: string;
+  /** OT3-293 `[setup] singlePlayer`, read per request. Absent = on. */
+  singlePlayer?: () => boolean;
 }
 
 const ISOLATION: Record<string, string> = {
@@ -55,6 +62,23 @@ async function fileAt(path: string): Promise<{ size: number; mtime: number } | u
   } catch { return undefined; }
 }
 
+/** OT3-293: does this folder hold a player app that can run single player? The chooser's
+ *  Morrowind card boots index.html, so both pages must be there. */
+export async function hasChooser(clientDir: string): Promise<boolean> {
+  const root = resolve(clientDir);
+  return (await fileAt(resolve(root, 'launcher.html'))) !== undefined && (await fileAt(resolve(root, 'index.html'))) !== undefined;
+}
+
+/** OT3-293: "/" as the chooser, or false (the caller then serves its sign-in page). */
+export function chooserRoute(deps: ClientDeps): HttpRoute {
+  const root = resolve(deps.clientDir);
+  return async (req, res, url) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || url.pathname !== '/') return false;
+    if (deps.singlePlayer?.() === false || !(await hasChooser(root))) return false;
+    return serveFile(req, res, root, ['launcher.html']);
+  };
+}
+
 export function clientRoutes(deps: ClientDeps): HttpRoute {
   const root = resolve(deps.clientDir);
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -62,69 +86,74 @@ export function clientRoutes(deps: ClientDeps): HttpRoute {
     let rel: string;
     try { rel = decodeURIComponent(url.pathname); } catch { return false; }
 
-    // One door (CL1): / signs in, /join (the launcher in door mode) picks name, character and
-    // world. The chooser at /launcher.html is gone; old links land on /join, which keeps the
-    // fragment (an SSO ticket) or sends a signed-out player back to /.
+    // /join is the launcher in door mode. /launcher.html (old links, the game's exits) goes to
+    // the chooser at "/" when it is on (OT3-293), else to /join, which keeps the fragment (an
+    // SSO ticket) or sends a signed-out player back to "/".
     if (rel === '/join') rel = '/launcher.html';
     else if (rel === '/launcher.html') {
-      res.writeHead(302, { location: '/join', ...ISOLATION }); res.end(); return true;
+      const to = deps.singlePlayer?.() !== false && (await hasChooser(root)) ? '/' : '/join';
+      res.writeHead(302, { location: to, ...ISOLATION }); res.end(); return true;
     }
 
     const segs = rel.slice(1).split('/');
-    if (denied(segs)) return false;
-    const path = resolve(root, ...segs);
-    if (!path.startsWith(root + sep)) return false;
-    const orig = await fileAt(path);
-    if (!orig) return false;
-
-    // A pre-compressed sibling, when the browser takes it and it was written with or after the
-    // file. Ranges are only offered on the plain bytes.
-    const accept = String(req.headers['accept-encoding'] ?? '');
-    let sendPath = path;
-    let sent = orig;
-    let encoding: string | undefined;
-    if (!req.headers.range) {
-      for (const [enc, ext] of [['br', '.br'], ['gzip', '.gz']] as const) {
-        if (!new RegExp(`\\b${enc}\\b`).test(accept)) continue;
-        const sib = await fileAt(path + ext);
-        if (sib && sib.mtime >= orig.mtime) { sendPath = path + ext; sent = sib; encoding = enc; break; }
-      }
-    }
-
-    const etag = `"${sent.size.toString(16)}-${Math.floor(sent.mtime).toString(16)}${encoding ? `-${encoding}` : ''}"`;
-    const isPage = extname(path) === '.html';
-    const head: Record<string, string> = {
-      ...ISOLATION,
-      'content-type': TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
-      'x-content-type-options': 'nosniff',
-      'accept-ranges': 'bytes',
-      vary: 'accept-encoding',
-      // Engine files live under e/<content hash>/: a new engine is a new URL. Everything else
-      // (the pages, an unstamped dev layout) revalidates; the ETag makes that a 304.
-      'cache-control': !isPage && segs[0] === 'e' ? 'public, max-age=31536000, immutable' : 'no-cache',
-      etag,
-    };
-    if (encoding) head['content-encoding'] = encoding;
-    if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
-
-    const size = sent.size;
-    const ifRange = req.headers['if-range'];
-    const range = encoding || (ifRange !== undefined && ifRange !== etag) ? null
-      : /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
-    if (range && (range[1] !== '' || range[2] !== '')) {
-      const start = range[1] === '' ? Math.max(0, size - Number(range[2])) : Number(range[1]);
-      const end = range[1] === '' || range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1);
-      if (!Number.isFinite(start) || start > end || start >= size) {
-        res.writeHead(416, { ...ISOLATION, 'content-range': `bytes */${size}` }); res.end(); return true;
-      }
-      res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) });
-      if (req.method === 'HEAD') { res.end(); return true; }
-      createReadStream(sendPath, { start, end }).pipe(res);
-      return true;
-    }
-    res.writeHead(200, { ...head, 'content-length': String(size) });
-    if (req.method === 'HEAD') { res.end(); return true; }
-    createReadStream(sendPath).pipe(res);
-    return true;
+    return serveFile(req, res, root, segs);
   };
+}
+
+async function serveFile(req: IncomingMessage, res: ServerResponse, root: string, segs: string[]): Promise<boolean> {
+  if (denied(segs)) return false;
+  const path = resolve(root, ...segs);
+  if (!path.startsWith(root + sep)) return false;
+  const orig = await fileAt(path);
+  if (!orig) return false;
+
+  // A pre-compressed sibling, when the browser takes it and it was written with or after the
+  // file. Ranges are only offered on the plain bytes.
+  const accept = String(req.headers['accept-encoding'] ?? '');
+  let sendPath = path;
+  let sent = orig;
+  let encoding: string | undefined;
+  if (!req.headers.range) {
+    for (const [enc, ext] of [['br', '.br'], ['gzip', '.gz']] as const) {
+      if (!new RegExp(`\\b${enc}\\b`).test(accept)) continue;
+      const sib = await fileAt(path + ext);
+      if (sib && sib.mtime >= orig.mtime) { sendPath = path + ext; sent = sib; encoding = enc; break; }
+    }
+  }
+
+  const etag = `"${sent.size.toString(16)}-${Math.floor(sent.mtime).toString(16)}${encoding ? `-${encoding}` : ''}"`;
+  const isPage = extname(path) === '.html';
+  const head: Record<string, string> = {
+    ...ISOLATION,
+    'content-type': TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
+    'x-content-type-options': 'nosniff',
+    'accept-ranges': 'bytes',
+    vary: 'accept-encoding',
+    // Engine files live under e/<content hash>/: a new engine is a new URL. Everything else
+    // (the pages, an unstamped dev layout) revalidates; the ETag makes that a 304.
+    'cache-control': !isPage && segs[0] === 'e' ? 'public, max-age=31536000, immutable' : 'no-cache',
+    etag,
+  };
+  if (encoding) head['content-encoding'] = encoding;
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
+
+  const size = sent.size;
+  const ifRange = req.headers['if-range'];
+  const range = encoding || (ifRange !== undefined && ifRange !== etag) ? null
+    : /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  if (range && (range[1] !== '' || range[2] !== '')) {
+    const start = range[1] === '' ? Math.max(0, size - Number(range[2])) : Number(range[1]);
+    const end = range[1] === '' || range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1);
+    if (!Number.isFinite(start) || start > end || start >= size) {
+      res.writeHead(416, { ...ISOLATION, 'content-range': `bytes */${size}` }); res.end(); return true;
+    }
+    res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) });
+    if (req.method === 'HEAD') { res.end(); return true; }
+    createReadStream(sendPath, { start, end }).pipe(res);
+    return true;
+  }
+  res.writeHead(200, { ...head, 'content-length': String(size) });
+  if (req.method === 'HEAD') { res.end(); return true; }
+  createReadStream(sendPath).pipe(res);
+  return true;
 }

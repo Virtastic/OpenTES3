@@ -40,6 +40,15 @@ node dist/gateway.mjs [--worlds <dir>] [--shared <dir>] [--port <n>] [--base-por
   `/worlds`, `/auth/*`, `/locker/*`, `/saves*` and splices `/w/<worldId>` WebSocket
   upgrades to the right world; world ports (`--base-port` upward) never leave the
   machine.
+- Front page (OT3-293): when the player app is mounted (`/client`, or `OMW_CLIENT`), both
+  programs serve `/` as the single-player chooser (`play/launcher.html` in chooser mode,
+  `net/client-routes.ts` `chooserRoute`), `/play` as the sign-in page and `/join` as the
+  launcher in door mode; `/launcher.html` redirects to `/`. With `[setup] singlePlayer =
+  false`, or no player app (the production gateway image, behind the engine container's
+  Caddy, which serves `/` itself), `/` stays the sign-in page and `/launcher.html` goes to
+  `/join`. Single player needs nothing from this server except, for the hosted copy, `/mwdata*`
+  for a verified owner; it keeps working while the gateway restarts. Retail data is never
+  served to an anonymous or unverified visitor (`test/singleplayer.test.ts`).
 - `--delete-account <name>` — erase an account and its data, then exit (see
   [PRIVACY.md](PRIVACY.md)).
 

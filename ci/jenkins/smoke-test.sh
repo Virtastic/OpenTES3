@@ -33,8 +33,9 @@ H=$(curl -s -D- -o /dev/null --max-time 20 "$BASE/index.html")
 grep -qi 'cross-origin-opener-policy: *same-origin' <<<"$H" && pass "COOP: same-origin"   || fail "COOP: same-origin"   "engine cannot start without it"
 grep -qi 'cross-origin-embedder-policy: *require-corp'<<<"$H" && pass "COEP: require-corp" || fail "COEP: require-corp" "engine cannot start without it"
 
-# 2. The door gate. "/" is the sign-in door, "/join" its ticket steps (CL3: no chooser any
-#    more), "/index.html" is the GAME. Rewriting index.html back to the door makes
+# 2. The door gate. "/" is the chooser (OT3-293: "Morrowind" / "Morrowind Online", which is
+#    launcher.html in chooser mode), "/play" the sign-in page, "/join" the ticket steps,
+#    "/index.html" is the GAME. Rewriting index.html back to the door makes
 #    multiplayer bounce between the two forever — the boot URL carries its parameters in the
 #    FRAGMENT, which never reaches the server, so a "no query string" guard sees a bare
 #    /index.html and rewrites it.
@@ -44,7 +45,7 @@ LAUNCHER_RE='Sign in to play|mpticket\|mperror\|characters'
 # MATCH — inverting every one of these checks.
 is_launcher() { grep -qE "$LAUNCHER_RE" <<<"$1"; }
 B_ROOT=$(get "$BASE/"); B_IDX=$(get "$BASE/index.html"); B_NOMW=$(get "$BASE/index.html?nomw")
-is_launcher "$B_ROOT" && pass "/ serves the sign-in door" || fail "/ serves the sign-in door" "the door is missing"
+is_launcher "$B_ROOT" && pass "/ serves the front page (chooser)" || fail "/ serves the front page (chooser)" "the door is missing"
 B_JOIN=$(get "$BASE/join")
 is_launcher "$B_JOIN" && pass "/join serves the ticket steps" || fail "/join serves the ticket steps" "the door has nowhere to hand the ticket"
 is_launcher "$B_IDX"  && fail "/index.html serves the game" "rewritten to the launcher -> multiplayer loops on 'Creating...'" || pass "/index.html serves the game"
@@ -53,7 +54,8 @@ is_launcher "$B_NOMW" && fail "?nomw serves the game" "rewritten to the launcher
 # lives in the PAGE, because only the client can see the fragment multiplayer arrives on.
 # curl always gets the game HTML back, so assert the gate script is present rather than
 # inferring it from the response.
-if grep -q "location.replace('launcher.html')" <<<"$B_IDX"; then
+# (The page sends it to "/" since the chooser came back; it used to name launcher.html.)
+if grep -q "redirecting to the door" <<<"$B_IDX"; then
   pass "bare /index.html gated to the launcher (client-side)"
 else
   fail "bare /index.html gated to the launcher" "missing: a visitor who types the URL boots straight into the host's game data"
@@ -64,9 +66,8 @@ fi
 P=$(get "$BASE/auth/providers")
 grep -q '"providers"' <<<"$P" && pass "/auth/providers proxied ($P)" || fail "/auth/providers proxied" "got: ${P:0:120}"
 [ "$(code "$BASE/locker/needed")" = "401" ] && pass "/locker/* proxied (401 = reachable)" || fail "/locker/* proxied" "expected 401; a 404 means Caddy never forwards it, so uploads die"
-# Savegames ride the same door. A 404 here is the Caddyfile missing /saves, and the symptom
-# is silent: the game plays fine and every save is simply never uploaded.
-[ "$(code "$BASE/saves")" = "401" ] && pass "/saves proxied (401 = reachable)" || fail "/saves proxied" "expected 401; a 404 means Caddy never forwards it, so saves never leave the browser"
+# (v2 has no /saves route (CL6: a multiplayer character is server state), so the old "/saves
+# proxied" check is gone: it could only ever fail.)
 # An unsigned blob URL must never be served, whichever storage backend is configured
 # (403 = filesystem storage refusing a forged token, 503 = S3, which mints its own URLs).
 _blob="$(code "$BASE/locker/blob/forged/gamedata/x")"

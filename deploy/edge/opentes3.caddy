@@ -14,6 +14,11 @@
 #   - WebSockets (/w/<worldId>) need nothing special: Caddy's reverse_proxy upgrades them;
 #   - X-Forwarded-Proto is set to "https" by reverse_proxy automatically, and the inner Caddy
 #     forwards it to the gateway so sign-in return URLs are https.
+#   - OT3-293: every path goes to the engine container, "/" included. Its Caddy serves the
+#     front page (the chooser), the game page and the engine files ITSELF and proxies only the
+#     gateway paths (/play /join's API calls /auth/* /worlds /w/* /ws /locker/* /mwdata*), so
+#     single player keeps working while the gateway restarts. Never route "/" (or anything but
+#     those paths) to the gateway from here.
 # Replace OPENTES3_UPSTREAM with the v2 engine container's name on the network nl-caddy shares
 # with it (e.g. opentes3:8080), or set it in nl-caddy's environment.
 

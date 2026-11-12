@@ -24,7 +24,7 @@ import { HARNESS_PASSWORD } from '../auth/harness';
 import { log, enableFileLog } from '../log';
 import { metrics } from '../metrics';
 import { mwDataRoutes } from '../net/mwdata-routes';
-import { clientRoutes, defaultClientDir } from '../net/client-routes';
+import { chooserRoute, clientRoutes, defaultClientDir } from '../net/client-routes';
 import { lockerPublicBase } from '../data/fsstorage';
 import { writeCaddyfile } from '../net/admin/caddy-config';
 import { gameDataDir } from '../core/gamedata';
@@ -170,6 +170,11 @@ const adminRoute = gatewayAdminRoutes({
   // locker's, so a domain answered once in the wizard reaches every place that mints a URL.
   publicBase: () => lockerPublicBase(config.setup.domain, port, config.locker.publicBase),
   saveStorage: frontDoor.saveStorage,
+  // OT3-293: the gateway as the front door with the player app mounted (self-host compose,
+  // no engine container): "/" is the chooser, as deploy/Caddyfile serves it. A gateway image
+  // without /client (production, where the engine container's Caddy serves "/") keeps the
+  // sign-in page there; nothing reaches it at "/" through that Caddy anyway.
+  ...(existsSync(defaultClientDir()) ? { chooser: chooserRoute({ clientDir: defaultClientDir(), singlePlayer: () => config.setup.singlePlayer }) } : {}),
   restart: (reason) => {
     log('warn', 'gateway.restart_requested', { reason });
     // The same graceful path SIGTERM takes: games drained, then the container's restart
@@ -214,6 +219,7 @@ const directory = await startDirectory({
   // The player app (./play mounted at /client), served here so Caddy is optional (#203).
   ...(existsSync(defaultClientDir()) ? { client: clientRoutes({
     clientDir: defaultClientDir(),
+    singlePlayer: () => config.setup.singlePlayer,
   }) } : {}),
   resolveAccount: frontDoor.resolveAccount,
   // Constant-time-ish compare on a fixed-length secret, and an empty token NEVER matches --

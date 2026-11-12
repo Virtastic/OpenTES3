@@ -81,6 +81,23 @@ case "$WHAT" in
   *) echo "unknown target: $WHAT (expected engine|server)"; exit 2 ;;
 esac
 
+# OPTIONAL, OFF BY DEFAULT: the real proof that single player works is a browser reaching the
+# first frame. The test host has no browser, so this runs HERE (the build machine, which has
+# the images and the harness) before anything is shipped: harness scenario s300 boots the
+# chooser -> Morrowind -> demo on the engine image being deployed. It needs play/mwdata and the
+# harness image, takes minutes, and s300 currently SKIPs (mp-harness.mjs has no rawPath yet),
+# which the harness reports as a failure unless OMW_ALLOW_SKIP=1. The exact command it runs:
+#   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS=s300 \
+#     LOG=wasm-build/harness-out/sp-gate.log bash ci/jenkins/run-harness.sh
+if [ "${SP_BROWSER_GATE:-0}" = 1 ] && [ "$WHAT" = engine ]; then
+  echo "==> browser gate: s300 (single player from the front page) on $TAG"
+  if ! SRC="${SRC:-$PWD}" HOST_SRC="${HOST_SRC:-$PWD}" ENGINE_TAG="$TAG" SCENARIOS=s300 \
+      LOG="${SP_BROWSER_LOG:-wasm-build/harness-out/sp-gate.log}" bash "$(dirname "$0")/run-harness.sh"; then
+    echo "FAILED: the browser gate (s300) did not reach the first frame; nothing was shipped."
+    exit 1
+  fi
+fi
+
 echo "==> shipping $TAG to $TEST_HOST"
 docker save "$TAG" | $SSH "$TEST_HOST" 'docker load'
 
@@ -160,6 +177,39 @@ wait_healthy() {
   return 1
 }
 
+# OT3-293: SINGLE-PLAYER GATES. Every deployment also serves single player (the "Morrowind"
+# card on the front page runs entirely in the browser), so a deploy that breaks it fails like
+# any other gate. sp-gate.sh is curl-only and runs ON the test host, piped over ssh:
+#   sp_gate <base> [ENV=VALUE ...]  -> its exit status (see sp-gate.sh for every assertion).
+# SP_GATE=0 skips them (an escape hatch, like leaving SMOKE_URL empty; default on).
+SP_GATE="${SP_GATE:-1}"
+NOGW="${NAME}-nogw"
+NOGW_PORT="${NOGW_PORT:-$((SIDE_PORT + 1))}"
+sp_gate() {
+  local base="$1"; shift
+  # shellcheck disable=SC2029
+  $SSH "$TEST_HOST" "env $* bash -s -- $base" < "$(dirname "$0")/sp-gate.sh"
+}
+
+# gate_nogw: the ENGINE CANDIDATE ALONE, with no gateway behind it. A second short-lived copy
+# of the candidate on NOGW_PORT whose Caddy proxies to a closed port (MP_UPSTREAM=127.0.0.1:9),
+# so every gateway path answers 502: the chooser, the engine files and ?nomw must still work.
+# This is what "single player keeps working during a gateway restart or maintenance window"
+# means, proved without stopping the live gateway (the side-port phase never touches live).
+gate_nogw() {
+  local code ok=1
+  start_container "$NOGW" "$TAG" "-p ${NOGW_PORT}:8080 -v /opt/morrowind-test/data:/srv/data:ro -e MP_UPSTREAM=127.0.0.1:9"
+  for _ in $(seq 1 30); do
+    code=$($SSH "$TEST_HOST" "curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://localhost:${NOGW_PORT}/" || echo 000)
+    [ "$code" = 200 ] && break
+    sleep 2
+  done
+  if [ "$code" != 200 ]; then echo "    FAIL engine without a gateway: / never answered 200 ($code)"; ok=0
+  elif ! sp_gate "http://localhost:${NOGW_PORT}" SP_GATEWAY=down SP_EXPECT=on; then ok=0; fi
+  $SSH "$TEST_HOST" "docker stop --time 10 $NOGW >/dev/null 2>&1; docker rm -f $NOGW >/dev/null 2>&1; true" || true
+  [ "$ok" = 1 ]
+}
+
 # gate_candidate: front page / healthz / WS handshake against $CAND. An empty /worlds is a
 # valid state (all worlds are player-created), exactly as smoke-test.sh treats it.
 gate_candidate() {
@@ -172,6 +222,11 @@ gate_candidate() {
   if [ "$WHAT" = engine ]; then
     c=$(probe "$CAND" "$port" "/index.html")
     [ "$c" = 200 ] && echo "    ok   /index.html 200" || { echo "    FAIL /index.html $c"; failed=1; }
+    # OT3-293: the candidate's single player, behind the live gateway, then with none at all.
+    if [ "$SP_GATE" != 0 ]; then
+      sp_gate "http://localhost:${port}" || failed=1
+      gate_nogw || failed=1
+    fi
   fi
   local base
   if [ -n "$port" ]; then base="curl"; url="http://localhost:${port}"
@@ -198,6 +253,7 @@ gate_candidate() {
 
 drop_candidate() {
   $SSH "$TEST_HOST" "docker stop --time 10 $CAND >/dev/null 2>&1; docker rm -f $CAND >/dev/null 2>&1; \
+    docker rm -f $NOGW >/dev/null 2>&1; \
     [ '$WHAT' = server ] && sudo rm -rf $CAND_DATA; true" || true
 }
 
@@ -327,6 +383,16 @@ if [ "$HEALTHY" = "1" ]; then
     echo "==> contract check against $SMOKE_URL"
     if ! "$(dirname "$0")/smoke-test.sh" "$SMOKE_URL"; then
       rollback "the deploy is live but does not satisfy the serving contract at $SMOKE_URL"
+    fi
+  fi
+  # OT3-293: single player on the LIVE engine (port 8080 on the test host, the engine
+  # container either way): after an engine swap it is the new image; after a server swap it
+  # proves the new gateway did not take the front page or the singlePlayer switch with it.
+  # A failure rolls back like every other post-swap gate.
+  if [ "$SP_GATE" != 0 ]; then
+    echo "==> single-player gate (live engine on :8080)"
+    if ! sp_gate "http://localhost:8080"; then
+      rollback "the single-player gate failed on the live engine after swapping $NAME"
     fi
   fi
   # OT3-111: both public hosts. The edge Caddy (no CDN, nothing to purge) serves the game at

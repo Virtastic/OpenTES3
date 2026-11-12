@@ -60,6 +60,8 @@ interface GatewayAdminDeps {
   saveStorage?: AdminDeps['saveStorage'];
   restart: (reason: string) => void;
   maintenance: AdminDeps['maintenance'];
+  /** OT3-293: "/" as the chooser when this gateway holds the player app (AdminDeps.chooser). */
+  chooser?: AdminDeps['chooser'];
 }
 
 /** The one world, as the dashboard's World health card shows it (OT3-34). */
@@ -112,6 +114,7 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
   const refuse = { ok: false, message: 'This acts on players in the world: use the Players page, which goes to the world process.' };
 
   const base = adminRoutes({
+    ...(deps.chooser ? { chooser: deps.chooser } : {}),
     dataDir: deps.sharedDir,
     sharedDir: deps.sharedDir,
     platform: true,

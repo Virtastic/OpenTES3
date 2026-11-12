@@ -40,10 +40,34 @@ up -d`. To roll back, set the previous tag and run the same two commands. Hand-r
 proxy details are in [`docs/ADVANCED.md`](docs/ADVANCED.md). Stuck? Ask in
 [Discord](https://discord.gg/PzFfDkbSue).
 
+### One deployment, both games (OT3-293)
+
+Every deployment serves single player as well as the online world. The front page `/` is a
+chooser: **Morrowind** (single player, runs entirely in the browser) and **Morrowind Online**
+(the sign-in page at `/play`, then `/join`). The engine container serves `/`, the game page
+and the engine files itself and proxies only the gateway's paths, so **single player keeps
+working while the gateway restarts or is in a maintenance window**; only the Online card says
+the world is unavailable. `[setup] singlePlayer = false` offers Online only.
+
+Single player has three data routes, picked on the chooser's Morrowind step:
+
+1. **the free demo** (`index.html?nomw`): the OpenMW example content baked into the engine
+   data, no account, no retail files;
+2. **your own `Data Files` folder** (`?src=local`): read by the browser from your disk, never
+   uploaded;
+3. **the hosted copy**: the server's `/mwdata`, only for a signed-in account whose `.esm`
+   files passed the ownership check. Retail data is never served to an anonymous or
+   unverified visitor (see [`docs/LEGAL.md`](docs/LEGAL.md); `server/test/singleplayer.test.ts`
+   pins it, and the deploy gate `ci/jenkins/sp-gate.sh` checks it on every deploy).
+
+Without the engine container in front (the gateway or world server publishing its own port
+with the player app mounted at `/client`), the Node server serves the same front page; a
+gateway with no player app keeps the sign-in page at `/`.
+
 ## Playing
 
-Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome and sign in with Google or
-Discord - those are the only sign-ins, and accounts are keyed on the provider's stable ID,
+Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome, pick **Morrowind Online**
+and sign in with Google or Discord - those are the only sign-ins, and accounts are keyed on the provider's stable ID,
 never your email. The first time, upload `Morrowind.esm`, `Tribunal.esm` and `Bloodmoon.esm` as proof
 that you own the game (Game of the Year edition); after that the server streams the game data to your browser, on any machine. Create a
 character and you are in the world with everyone else.
@@ -76,7 +100,7 @@ A code-only repo - game assets, dependency caches and build outputs are gitignor
 | Path | Purpose |
 |------|---------|
 | `openmw/` | OpenMW engine source (upstream plus local WASM changes) |
-| `play/` | Browser front-end: sign-in door, game page, dev server |
+| `play/` | Browser front-end: the chooser and `/join` (launcher.html), game page, dev server |
 | `server/` | The server (TypeScript/Node): the world, SSO, the ownership check, admin |
 | `wasm-build/` | Build scripts, patches and tooling for the WASM engine |
 | `deploy/` | Container and reverse-proxy config |

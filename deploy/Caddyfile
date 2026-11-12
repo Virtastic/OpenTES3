@@ -38,10 +38,9 @@
 	#
 	# Matching "/" alone needs no query guard: index.html?nomw and ?src=local are not "/".
 	#
-	# 2026-10-12: morrowind.virtastic.app is a MULTIPLAYER server now. "/" is no longer the demo
-	# chooser: it is the gateway's sign-in page (Google / Discord / Microsoft),
-	# routed in @gateway below. /join is launcher.html in DOOR MODE -- the username,
-	# character and world steps a signed-in player is handed to (see play/launcher.html <head>).
+	# /join is launcher.html in DOOR MODE -- the username, character and world steps a signed-in
+	# player is handed to (see play/launcher.html <head>). (From 2026-10-12 until OT3-293 "/" was
+	# the gateway's sign-in page; that page is /play now, routed in @gateway below.)
 	@door path /join
 	rewrite @door /launcher.html
 	# 2026-11 (OT3-293): every deployment serves single player too, so "/" is the CHOOSER again
@@ -56,8 +55,15 @@
 	# thing that should re-fetch.
 	# NOT the gateway's own scripts (/admin/static/play.js, providers.js): they keep their name
 	# across releases, so "immutable" let a cache serve the sign-in page a year-old play.js.
+	# IMMUTABLE ONLY WHERE THE NAME CHANGES WITH THE CONTENT: the engine binaries live in
+	# /e/<content hash>/ (wasm-build/version-engine.sh), so a new engine is a new URL. The
+	# streamed asset pack / data archives (*.bsa *.esm *.tar under /data) keep their old rule.
+	# NOT root-level page scripts (streamfs.js, spsaves.js, spmods.js, modlib.mjs, ...): they keep
+	# their names across releases, and "immutable" let browsers run a year-old script against new
+	# HTML (OT3-293; the same failure the gateway's play.js had). Matched by pattern, not by a
+	# file list, so a new root script is covered without editing this file.
 	@immutable {
-		path *.wasm *.data *.js *.br *.bsa *.esm *.tar
+		path /e/* *.bsa *.esm *.tar
 		not path /admin/*
 		# Hosted game data caches itself (mwdata-routes.ts: retail immutable, mods not). Stamped
 		# here it also made the gateway's 404 -- "not serving" -- immutable in caches.
@@ -71,7 +77,13 @@
 	# returning visitors to morrowind.virtastic.app were served a stale launcher for hours after
 	# a deploy without ever revalidating. That is the bare domain every link points at, so a
 	# deploy was effectively invisible to exactly the people most likely to come back.
-	@html path / /join *.html
+	# Pages (index.html, launcher.html, mods.html) and every stable-named script revalidate on
+	# each load (they are small; the ETag makes it a 304). The header block at the top gives all
+	# of them COOP/COEP/CORP.
+	@html {
+		path / /join *.html *.js *.mjs
+		not path /e/* /admin/* /mwdata/*
+	}
 	header @html Cache-Control "no-cache"
 
 	# --- Multiplayer gateway, on THIS origin -------------------------------------------------

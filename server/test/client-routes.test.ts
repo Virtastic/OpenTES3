@@ -26,8 +26,8 @@ function fixture(): string {
   return dir;
 }
 
-async function serve(dir: string): Promise<{ base: string; port: number; stop(): Promise<void> }> {
-  const route = clientRoutes({ clientDir: dir });
+async function serve(dir: string, singlePlayer?: boolean): Promise<{ base: string; port: number; stop(): Promise<void> }> {
+  const route = clientRoutes({ clientDir: dir, ...(singlePlayer === undefined ? {} : { singlePlayer: () => singlePlayer }) });
   const srv: Server = createServer((req, res) => {
     void (async () => {
       if (!(await route(req, res, new URL(req.url ?? '/', 'http://x')))) { res.writeHead(404); res.end(); }
@@ -61,8 +61,16 @@ test('the game page is served cross-origin isolated, and revalidates', async () 
   } finally { await s.stop(); }
 });
 
-test('/join is the launcher under its own path; /launcher.html redirects to it', async () => {
-  const s = await serve(fixture());
+test('/join is the launcher under its own path; /launcher.html redirects to the chooser, or to /join without single player', async () => {
+  // OT3-293: with single player on (the default) and the player app here, "/" is the chooser,
+  // so old /launcher.html links land there; with [setup] singlePlayer = false, on /join as before.
+  const on = await serve(fixture());
+  try {
+    const l = await fetch(`${on.base}/launcher.html`, { redirect: 'manual' });
+    assert.equal(l.status, 302);
+    assert.equal(l.headers.get('location'), '/');
+  } finally { await on.stop(); }
+  const s = await serve(fixture(), false);
   try {
     const j = await fetch(`${s.base}/join`);
     assert.equal(j.status, 200);

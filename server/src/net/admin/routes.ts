@@ -61,7 +61,7 @@ import type { AccountStore, DashboardRole } from '../../core/accounts';
 import { DASHBOARD_ROLES, accountNameProblem, looksLikeEmail, roleAtLeast } from '../../core/accounts';
 import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
-import { clientIp, isPrivateAddress, redirect } from '../http';
+import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
 import { log } from '../../log';
 import { json, readJson } from './util';
 import { gate, passwordLogin, passwordProblem, resolveAuth, type AuthDeps } from './auth';
@@ -144,6 +144,10 @@ export interface AdminDeps {
    *  so a name with spaces, quotes or any letter arrives exactly as typed. */
   runStructured?(actor: { accountKey: string; name: string; rank: number }, cmd: string, args: string[]):
     Promise<{ ok: boolean; message: string }>;
+  /** OT3-293: "/" as the single-player chooser (net/client-routes.ts chooserRoute): answers
+   *  false when there is no player app here or `[setup] singlePlayer` is off, and "/" is then
+   *  the sign-in page as before. "/play" is always the sign-in page. */
+  chooser?: HttpRoute;
   /** OT3-295: the durable admin_audit rows, newest first, filtered by outcome / command. */
   auditRows?(limit: number, filter: { outcome?: 'ok' | 'refused' | 'error'; cmd?: string; before?: number }): unknown[];
   /** OT3-277: a character's world facts (the World facts panel). An `error` field = not found / off. */
@@ -322,10 +326,10 @@ export function adminRoutes(deps: AdminDeps) {
     }
 
     // The front door. "/" used to 404, which is what a player following the join link saw
-    // first. This is a sign-in landing page whose options mirror what the operator enabled;
-    // when the game client is staged in front of us its files win, but the ROOT path is
-    // routed here deliberately (see Caddyfile), the login screen is the default entry now,
-    // not launcher.html.
+    // first. "/play" is the sign-in landing page whose options mirror what the operator
+    // enabled. OT3-293: "/" is the single-player chooser when this server holds the player app
+    // (deps.chooser), as deploy/Caddyfile serves it in front of an engine container; without
+    // one, or with [setup] singlePlayer off, "/" is the sign-in page too.
     // Crawler files: public and static, so they answer before (and regardless of) the setup gate.
     if (method === 'GET' && (path === '/robots.txt' || path === '/sitemap.xml')) {
       if (serveWebFile(res, path.slice(1))) return true;
@@ -341,6 +345,9 @@ export function adminRoutes(deps: AdminDeps) {
         redirect(res, '/admin');
         return true;
       }
+      // OT3-293: the same front page deploy/Caddyfile serves: "/" offers Morrowind (single
+      // player) beside Morrowind Online, whose button leads here to /play.
+      if (path === '/' && deps.chooser && await deps.chooser(req, res, url)) return true;
       if (serveWebFile(res, 'play.html')) return true;
       json(res, 500, { error: 'landing page missing' });
       return true;

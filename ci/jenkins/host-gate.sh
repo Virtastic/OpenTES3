@@ -8,7 +8,11 @@
 # v2 has no CDN: the shared edge Caddy terminates TLS with its own automatic certificates
 # (deploy/edge/opentes3.caddy), so there is no cache to purge, only the two hosts to prove:
 #   - <public-host> serves the game over valid https with the isolation headers intact, the
-#     sign-in door, and the gateway on the same origin;
+#     front page (the chooser, OT3-293), the sign-in page at /play, and the gateway on the same
+#     origin;
+#   - single player (sp-gate.sh): the chooser's two cards, the engine files with the right
+#     types, isolation headers and brotli, ?nomw without a redirect, no retail data for an
+#     anonymous visitor. SP_GATE=0 skips it;
 #   - <apex-host> 301s to https://<public-host>, keeping path and query, on http and https.
 # curl verifies certificates by default, so an expired or missing cert fails here too.
 set -uo pipefail
@@ -28,6 +32,10 @@ c=$($CURL -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$HOST/")
 H=$($CURL -s -D- -o /dev/null --max-time 20 "https://$HOST/index.html")
 grep -qi 'cross-origin-opener-policy: *same-origin' <<<"$H" && pass "COOP same-origin through the edge" || fail "COOP" "the edge dropped it; the engine cannot start"
 grep -qi 'cross-origin-embedder-policy: *require-corp' <<<"$H" && pass "COEP require-corp through the edge" || fail "COEP" "the edge dropped it; the engine cannot start"
+
+# The sign-in page moved to /play when "/" became the chooser (OT3-293); it is the gateway's.
+S=$($CURL -s --max-time 20 "https://$HOST/play")
+grep -q 'id="options"' <<<"$S" && pass "/play is the sign-in page (gateway, same origin)" || fail "/play" "not the sign-in page: ${S:0:120}"
 
 P=$($CURL -s --max-time 20 "https://$HOST/auth/providers")
 grep -q '"providers"' <<<"$P" && pass "/auth/providers reaches the gateway" || fail "/auth/providers" "got: ${P:0:120}"
@@ -51,6 +59,11 @@ if [ -n "$APEX" ]; then
       [ "$fin" = "$want" ] && pass "$scheme://$APEX ends at $want" || fail "$scheme://$APEX redirect" "ended at '$fin' ($out)"
     fi
   done
+fi
+
+# OT3-293: single player, through the edge. Same script deploy-test.sh runs on the test host.
+if [ "${SP_GATE:-1}" != 0 ]; then
+  CURL="$CURL" bash "$(dirname "$0")/sp-gate.sh" "https://$HOST" || FAILED=$((FAILED+1))
 fi
 
 [ "$FAILED" -eq 0 ] && { echo "==> host gate passed"; exit 0; }

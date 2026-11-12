@@ -15,7 +15,7 @@ import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
 import { writeCaddyfile } from './net/admin/caddy-config';
-import { clientRoutes, defaultClientDir } from './net/client-routes';
+import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { orderedContent } from './net/admin/api-mods';
 import { notifyFromLog, type MailConfig } from './net/admin/notify';
@@ -1083,6 +1083,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // at them); everything else is new surface gated on account roles rather than the shared
   // token, which now survives only as an automation credential.
   const adminRoutes = adminDashboardRoutes({
+    // OT3-293: "/" is the chooser when this server holds the player app (no Caddy in front).
+    ...(clientDir ? { chooser: chooserRoute({ clientDir, singlePlayer: () => config.setup.singlePlayer }) } : {}),
     dataDir: opts.dataDir,
     sharedDir,
     config: () => config,
@@ -1402,6 +1404,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Last: the player app, for any path nothing above claimed (issue #203).
     ...(clientDir ? [clientRoutes({
       clientDir,
+      singlePlayer: () => config.setup.singlePlayer, // OT3-293: /launcher.html -> "/" or /join
     })] : []),
   )), () => (setupMode ? blockers : []));
   // Derived at scrape time from the roster, so no teardown path can strand the gauge.
