@@ -120,9 +120,11 @@ function M.new(deps)
         return type(d.id) == 'number'
     end
 
-    local function stopRevive(sendCancel)
+    -- cause: why WE let go (cancelCause, 'toggle', 'replaced'); it rides on ReviveCancel so the
+    -- server log says it (OT3-278: s204's cancel came 1 ms after the start and read 'released').
+    local function stopRevive(sendCancel, cause)
         if not S.revive then return end
-        if sendCancel then send('ReviveCancel', {}) end
+        if sendCancel then send('ReviveCancel', { cause = cause }) end
         if sendCancel and S.mode == 'toggle' then S.toggleCancelAt = now() end
         if S.revive.state == 'holding' then sound('loop_stop') end
         S.revive = nil
@@ -309,14 +311,14 @@ function M.new(deps)
             -- The same press seen twice (the key edge started it from the prompt, then the
             -- engine's activation event): not a second press.
             if S.mode == 'toggle' and now() - (r.pressedAt or 0) < 0.25 then return nil end
-            if S.mode == 'toggle' then stopRevive(true); return 'cancel' end
+            if S.mode == 'toggle' then stopRevive(true, 'toggle'); return 'cancel' end
             return nil -- a repeat press while holding (the server ignores it too)
         end
         if o.held and not isMe(o.held.byId) then
             say(fmt(M.REFUSE_TEXT.already, nameOf(id)))
             return nil
         end
-        if r then stopRevive(true) end
+        if r then stopRevive(true, 'replaced') end
         S.revive = { id = id, state = 'pending', holdMs = num(S.flag.holdMs, 5000), at = nil, pressedAt = pressedAt or now() }
         send('ReviveStart', { id = id })
         S.dirty = true
@@ -330,7 +332,7 @@ function M.new(deps)
     -- Space was held 5.6 s, and no ReviveStart ever reached the server).
     function S.activatePressed()
         if S.revive and S.mode == 'toggle' and now() - (S.revive.pressedAt or 0) > 0.25 then
-            stopRevive(true)
+            stopRevive(true, 'toggle')
             return 'cancel'
         end
         if not S.revive and S.prompt and not S.self then return S.activate(S.prompt.id) end
@@ -365,8 +367,11 @@ function M.new(deps)
 
     -- The prompt: the nearest downed player in range, in front of the camera, nobody else
     -- holding them. ctx = { pos, yaw, cellKey }. Returns {id, name} or nil.
+    -- Not in a menu: a hold started there is cancelled ('menu') on the frame it starts, so the
+    -- prompt must not promise one (and the Activate key edge, which starts from the prompt,
+    -- then starts nothing either).
     function S.pickPrompt(ctx)
-        if not on() or S.self or S.revive or not ctx.pos then return nil end
+        if not on() or S.self or S.revive or not ctx.pos or ctx.uiMode ~= nil then return nil end
         local best, bestD = nil, nil
         local range = num(S.flag.range, 150)
         for id, o in pairs(S.others) do
@@ -388,7 +393,7 @@ function M.new(deps)
     function S.tick(ctx)
         local cause = S.cancelCause(ctx)
         if cause then
-            stopRevive(cause ~= 'gone')
+            stopRevive(cause ~= 'gone', cause)
             say(M.LETGO_TEXT[cause])
         end
         local p = S.pickPrompt(ctx)

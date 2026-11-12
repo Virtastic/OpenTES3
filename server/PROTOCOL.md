@@ -800,7 +800,7 @@ Client -> server (humans only; sim peers are ignored):
   closer than 40 units always passes) (`not_facing`). Yaw is the wire's (u16 over 0..2pi, 0 = +Y,
   clockwise). Only the START is checked: looking away during a hold never cancels it. Starting a
   second revive cancels your first.
-- `ReviveCancel {}` — let go. Progress never carries over.
+- `ReviveCancel {cause?}` — let go. Progress never carries over. `cause` is the client's own reason (`released`, `menu`, `combat`, `knocked`, `too_far`, `down`, `toggle`, `replaced`), logged as `clientCause` on `downed.revive_cancel` and otherwise ignored.
 - `DownedGiveUp {}` — the downed player respawns now.
 - `DownedHelp {}` — a downed player's ping (bucket: 2, refilling one per 5 s); relayed to the
   audience below as `DownedHelp {id, name, cellKey, x, y, z}` (not to the sender).

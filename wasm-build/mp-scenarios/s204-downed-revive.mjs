@@ -8,7 +8,7 @@
 //       where it paused (it did not run while the hold was on).
 // Written without a run (no client bake in the authoring session): see the ticket's checklist.
 import assert from 'node:assert/strict';
-import { DOWNED_RULES, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, bars, duel } from './_downed.mjs';
+import { DOWNED_RULES, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, bars, duel, reviverState } from './_downed.mjs';
 
 export const serverRules = DOWNED_RULES;
 export const managedPeer = true;
@@ -24,7 +24,10 @@ export default async function run(ctx) {
   const posDown = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   await bToBody(ctx, p);
   const hold = b.keyHold(SPACE, 5_600); // a little past holdMs: completion is on the server clock
-  await a.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.self&&d.self.held);})()`, 5_000, 'A sees "<B> is reviving you"');
+  await a.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.self&&d.self.held);})()`, 5_000, 'A sees "<B> is reviving you"')
+    .catch(async (e) => { // OT3-278: say why B let go (the server log has it too: downed.revive_cancel clientCause)
+      throw new Error(`${e.message}\n${await reviverState(b)}\nserver: ${(ctx.serverLogTail(1e9).match(/[^\n]*downed\.revive_[a-z]+[^\n]*/g) || []).slice(-4).join(' | ')}`);
+    });
   const held = (await downedOf(a)).self;
   assert.ok(held.paused, 'the bleed ring is frozen while held');
   // OT3-294 follow-ups: the reviver is named by the server (byName) and the ring has a fixed size.

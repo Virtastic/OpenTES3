@@ -16,6 +16,7 @@ import { loadConfig } from '../src/config';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDataDir } from './helpers';
+import { onLog, type LogEntry } from '../src/log';
 import { Combat } from '../src/core/combat';
 import { Trades } from '../src/core/trade';
 import type { Roster } from '../src/core/players';
@@ -202,6 +203,28 @@ test('bleed-out pauses during a hold and resumes with the right remainder', () =
   assert.equal(r.respawns.length, 0);
   r.advance(1);
   assert.equal(r.respawns[0]!.reason, 'bleedout');
+});
+
+test('OT3-278: the reviver\'s own cancel cause is logged (never trusted); an unknown one is dropped', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  const seen: LogEntry[] = [];
+  const off = onLog((e) => { if (e.event === 'downed.revive_cancel') seen.push(e); });
+  try {
+    r.d.start(r.players.get(2)!, 1);
+    r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map([['cause', 'menu']]));
+    assert.equal(seen.at(-1)!['reason'], 'released');
+    assert.equal(seen.at(-1)!['clientCause'], 'menu');
+    assert.deepEqual(r.named('ReviveState').at(-1)!.body, { id: 1, bleedMs: r.d.bleedLeft(1), reason: 'released' }, 'the downed player still hears "let go"');
+    r.d.start(r.players.get(2)!, 1);
+    r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map([['cause', '<script>'.repeat(50)]]));
+    assert.equal(seen.at(-1)!['clientCause'], undefined, 'not a known cause: not logged');
+    r.d.start(r.players.get(2)!, 1);
+    r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map()); // an older client
+    assert.equal(seen.length, 3);
+    assert.equal(seen.at(-1)!['clientCause'], undefined);
+  } finally { off(); }
 });
 
 test('progress does not carry over: a restarted hold needs the full holdSec', () => {

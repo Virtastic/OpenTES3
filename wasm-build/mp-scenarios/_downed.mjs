@@ -82,5 +82,14 @@ export async function bToBody(ctx, { a, b, idA }) {
   await b.cmd(`snapto:${Math.round(pa.x + 70)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
   await ctx.sleep(1_500);
   await b.cmd(`face:${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z)}`);
-  await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`, 10_000, 'B is prompted to revive A');
+  await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`, 10_000, 'B is prompted to revive A')
+    .catch(async (e) => { throw new Error(`${e.message}\n${await reviverState(b)}`); });
+}
+
+// OT3-278: what B's client saw, for a failure message -- the UI mode (no prompt and no hold in
+// a menu), the last thing the downed module said (it names why a hold ended), prompt/revive.
+export async function reviverState(b) {
+  const ui = await b.eval('String(window.omw.state.uiMode||"?")').catch(() => '?');
+  const d = await downedOf(b).catch(() => ({}));
+  return `B: uiMode=${ui} msg=${JSON.stringify(d.msg ?? null)} prompt=${JSON.stringify(d.prompt ?? null)} revive=${JSON.stringify(d.revive ?? null)}`;
 }

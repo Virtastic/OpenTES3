@@ -839,7 +839,7 @@ local function downedTick()
     downedUi.activateWas = held
     local okS, stance = pcall(types.Actor.getStance, self)
     local okM, uiMode = pcall(function() return I.UI.getMode() end)
-    downedState.tick({
+    local dctx = {
         dead = okD and dead == true,
         pos = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
         yaw = okY and yaw or 0,
@@ -850,7 +850,15 @@ local function downedTick()
         -- fine), or swinging, lets go. The override below blocks the keys; this catches the rest.
         combat = (okS and stance ~= downedUi.stance0 and stance ~= types.Actor.STANCE.Nothing) or ((self.controls.use or 0) ~= 0),
         knocked = now < knockedUntil,
-    })
+    }
+    local cause = downedState.tick(dctx)
+    -- OT3-278: every hold we end says why, with what this frame saw (the server logs the same
+    -- cause as clientCause on downed.revive_cancel).
+    if cause then
+        print(string.format('[mp] downed: our hold ended: %s (held=%s uiMode=%s stance=%s/%s use=%s knocked=%s)',
+            cause, tostring(held), tostring(dctx.uiMode), tostring(okS and stance), tostring(downedUi.stance0),
+            tostring(self.controls.use), tostring(dctx.knocked)))
+    end
     downedCamera(okD and dead == true)
     -- While we hold: no attack or cast, and walking speed at most.
     local reviving = downedState.reviving()

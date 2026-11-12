@@ -20,6 +20,8 @@ import { log } from '../log';
 export type ReviveBy = 'anyone' | 'party';
 export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing';
 export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect';
+/** Why the reviver's client let go (downed.lua cancelCause + its own presses), for the log only. */
+const CLIENT_CAUSES = new Set(['released', 'menu', 'combat', 'knocked', 'too_far', 'down', 'toggle', 'replaced']);
 export type CancelReason = 'released' | 'too_far' | 'reviver_down' | 'reviver_moved_cell' | 'reviver_left' | 'busy' | 'replaced';
 
 export interface DownedRules {
@@ -185,7 +187,15 @@ export class Downed {
         else this.refuse(p, 0, 'not_downed');
         return true;
       }
-      case 'ReviveCancel': this.cancelHoldBy(p.id, 'released'); return true;
+      case 'ReviveCancel': {
+        // OT3-278: the reviver's own reason (downed.lua cancelCause) is logged, never trusted:
+        // to the downed player it is still "let go". s204 could not tell a key release from a
+        // menu from a stance change, because every client cancel read 'released' here.
+        const c = value instanceof Map ? value.get('cause') : undefined;
+        const clientCause = typeof c === 'string' && CLIENT_CAUSES.has(c) ? c : undefined;
+        this.cancelHoldBy(p.id, 'released', clientCause);
+        return true;
+      }
       case 'DownedGiveUp': this.giveUp(p); return true;
       case 'DownedHelp': this.helpPing(p); return true;
       default: return false;
@@ -219,7 +229,7 @@ export class Downed {
     this.d.send(p, 'ReviveResult', { ok: false, id, reason });
   }
 
-  private cancelHoldBy(reviverId: number, reason: CancelReason): void {
+  private cancelHoldBy(reviverId: number, reason: CancelReason, clientCause?: string): void {
     const targetId = this.reviving.get(reviverId);
     if (targetId === undefined) return;
     const s = this.downed.get(targetId);
@@ -229,7 +239,7 @@ export class Downed {
     s.hold = undefined;
     this.resumeBleed(s);
     this.tell(s, 'ReviveState', { id: s.id, bleedMs: s.left, reason }, this.d.byId(reviverId));
-    log('info', 'downed.revive_cancel', { id: s.id, by: reviverId, reason });
+    log('info', 'downed.revive_cancel', { id: s.id, by: reviverId, reason, ...(clientCause ? { clientCause } : {}) });
   }
 
   private complete(targetId: number): void {

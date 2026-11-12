@@ -7270,6 +7270,7 @@ do
     s.revive = { id = 2, state = 'holding', holdMs = 5000, at = t, pressedAt = t }
     local cause = s.tick(ctx(case[2]))
     check(case[1] .. ' cancels: ReviveCancel', cause == case[3] and names() == 'ReviveCancel' and not s.reviving(), tostring(cause) .. ' ' .. names())
+    check(case[1] .. ': the cancel carries its cause (OT3-278, logged by the server)', sent[1] and sent[1].b.cause == case[3], tostring(sent[1] and sent[1].b.cause))
   end
   sounds = {}
   s.revive = { id = 2, state = 'holding', holdMs = 5000, at = t, pressedAt = t }
@@ -7325,6 +7326,16 @@ do
   s.tick(ctx({ activateHeld = false, yaw = math.pi }))
   sent = {}
   check('no prompt: a key press starts nothing', s.activatePressed() == nil and #sent == 0)
+  -- OT3-278: in a menu the hold would be cancelled ('menu') on the frame it started (s204's
+  -- ReviveStart + ReviveCancel 1 ms apart): no prompt there, so the key edge starts nothing.
+  s.tick(ctx({ activateHeld = false }))
+  check('(the prompt is back out of the menu)', s.prompt and s.prompt.id == 2)
+  s.tick(ctx({ activateHeld = false, uiMode = 'Interface' }))
+  sent = {}
+  check('in a menu: no prompt', s.prompt == nil)
+  check('in a menu: the Activate key edge starts nothing', s.activatePressed() == nil and #sent == 0)
+  s.tick(ctx({ activateHeld = false }))
+  check('menu closed: the prompt is back', s.prompt and s.prompt.id == 2)
 
   -- completion, DownedEnd, help ping, late joiner
   sounds = {}
