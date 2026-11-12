@@ -858,6 +858,7 @@ different stage of a quest A also takes. D = an alt of A's player with a differe
       server runs `[rules] downed = true`: a party member holds the revive key beside the downed
       body (5 s) and stands them up; bleed-out goes to respawn; Restore Health revives at once.
       (Ships `false`; say which one the session ran.)
+      Touch screen: stand by the body and press and hold the "Hold to revive" prompt itself (Press mode: tap once to start, tap again to stop); lifting or sliding off lets go.
 - [ ] **Reconnect.** Close the tab mid-fight and reopen within 5 minutes: same place, same journal,
       same per-character world (the NPC you killed is still dead for you), the party restored.
 - [ ] **Single player from the chooser.** One tester opens `/` in a fresh window, picks

@@ -891,6 +891,10 @@ local function dispatch(cmd)
     if cmd == 'downed:giveup' then downedState.giveUp(); return end
     if cmd == 'downed:help' then downedState.callHelp(); return end
     -- OT3-294: Settings > Revive: hold (default) or toggle, persisted by the page.
+    -- OT3-294 touch: the page's Hold-to-revive button (before the mode match: 'press' is no mode).
+    if cmd == 'revive:press' then downedState.pagePress(); return end
+    local pageLetGo = cmd:match('^revive:release:(%a+)$')
+    if pageLetGo then downedState.pageRelease(pageLetGo); return end
     local reviveMode = cmd:match('^revive:(%a+)$')
     if reviveMode then downedState.setMode(reviveMode); return end
     do

@@ -4418,7 +4418,17 @@ window.omw = (function(){
   color:#f4ecd9; font:600 11px/1.2 system-ui,sans-serif; text-shadow:0 1px 2px #000; white-space:nowrap; }
 #omw-revive{ position:fixed; left:50%; top:58%; transform:translateX(-50%); z-index:44; pointer-events:none; text-align:center;
   color:#f4ecd9; font:600 14px/1.4 system-ui,sans-serif; text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
-#omw-revive .ring{ width:72px; height:72px; margin:0 auto 6px; }
+#omw-revive .ring{ display:block; width:72px; height:72px; margin:0 auto 6px; }
+/* OT3-294 touch: the prompt is the Hold-to-revive button (touch, mouse, pen). Pointer lock sends
+   every click to the canvas, so a desktop player in mouse-look never hits it. */
+#omw-rv-btn{ pointer-events:auto; display:inline-flex; flex-direction:column; align-items:center; justify-content:center;
+  min-width:44px; min-height:44px; padding:4px; margin:0; border:0; background:none; color:inherit; font:inherit; text-shadow:inherit;
+  cursor:pointer; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+#omw-rv-btn[hidden]{ display:none; }
+#omw-rv-btn:focus-visible{ outline:2px solid #e8c86a; outline-offset:2px; border-radius:6px; }
+#omw-rv-btn.down .txt{ border-color:#e8c86a; }
+#omw-revive .tap{ display:none; }
+@media (any-pointer:coarse){ #omw-revive .tap{ display:inline; } }
 #omw-revive .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
 #omw-revive .ring .bg{ fill:none; stroke:rgba(255,255,255,.2); stroke-width:6; }
 #omw-revive .ring .fg{ fill:none; stroke:#e8c86a; stroke-width:6; stroke-linecap:round; }
@@ -4466,8 +4476,10 @@ window.omw = (function(){
 <div id="omw-protect" aria-hidden="true">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="omw-revive" aria-hidden="true">
-  <div class="ring" id="omw-rv-ring" style="display:none"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg></div>
-  <div class="txt" id="omw-rv-txt"></div>
+  <button type="button" id="omw-rv-btn" hidden>
+    <span class="ring" id="omw-rv-ring" style="display:none" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg></span>
+    <span class="txt" id="omw-rv-txt" aria-hidden="true"></span>
+  </button>
   <div class="msg" id="omw-rv-msg"></div>
 </div>
 <!-- ==== OT3-294 DOWNED MARKUP: END ==== -->
@@ -6143,7 +6155,7 @@ window.omw = (function(){
   /*END DOWNEDMATH*/
   var DN_GIVEUP_MS = 2000;
   var dn = { raw: null, snap: null, seenAt: 0, said: '', lastMsg: 0, give: { at: 0, fired: false },
-    keyG: false, btnG: false, padG: false, padH: false };
+    keyG: false, btnG: false, gPtr: null, padG: false, padH: false };
   function dnEl(id){ return document.getElementById(id); }
   function dnSay(text){ var l = dnEl('omw-dn-live'); if (l && text && text !== dn.said){ dn.said = text; l.textContent = text; } }
   function dnSelf(){ return dn.snap && dn.snap.on && dn.snap.self ? dn.snap.self : null; }
@@ -6157,7 +6169,7 @@ window.omw = (function(){
     root.classList.toggle('on', !!s);
     root.setAttribute('aria-hidden', s ? 'false' : 'true');
     if (s && !was){ dnSay('You are down. Wait for someone to revive you, hold G to give up, or press H to call for help.'); }
-    if (!s){ dn.give.at = 0; dn.keyG = dn.btnG = dn.padG = false; }
+    if (!s){ dn.give.at = 0; dn.keyG = dn.btnG = dn.padG = false; dn.gPtr = null; }
     if (s){
       dnEl('omw-dn-who').textContent = s.held ? (s.held.by + ' is reviving you') : '';
       dnEl('omw-dn-hold').style.display = s.held ? '' : 'none';
@@ -6217,9 +6229,11 @@ window.omw = (function(){
     var gb = dnEl('omw-dn-giveup'), hb = dnEl('omw-dn-help');
     if (!gb || !hb) return;
     // Touch and mouse: press and hold the button. Keyboard focus: hold Space or Enter on it.
-    gb.addEventListener('pointerdown', function(e){ e.preventDefault(); dn.btnG = true; dnHoldPress(dn.give, performance.now()); try { gb.setPointerCapture(e.pointerId); } catch (x) {} });
-    gb.addEventListener('pointerup', function(){ if (dn.btnG) dnGiveRelease(); dn.btnG = false; });
-    ['pointercancel', 'pointerleave'].forEach(function(t){ gb.addEventListener(t, function(){ dn.btnG = false; }); });
+    // One pointer at a time (OT3-294 touch): a second finger on or off the button changes nothing.
+    gb.addEventListener('pointerdown', function(e){ e.preventDefault(); if (dn.gPtr != null) return; dn.gPtr = e.pointerId; dn.btnG = true; dnHoldPress(dn.give, performance.now()); try { gb.setPointerCapture(e.pointerId); } catch (x) {} });
+    gb.addEventListener('pointerup', function(e){ if (e.pointerId !== dn.gPtr) return; dn.gPtr = null; if (dn.btnG) dnGiveRelease(); dn.btnG = false; });
+    ['pointercancel', 'pointerleave'].forEach(function(t){ gb.addEventListener(t, function(e){ if (e.pointerId !== dn.gPtr) return; dn.gPtr = null; dn.btnG = false; }); });
+    gb.addEventListener('contextmenu', function(e){ e.preventDefault(); });
     gb.addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); dn.btnG = true; dnHoldPress(dn.give, performance.now()); } });
     gb.addEventListener('keyup', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); if (dn.btnG) dnGiveRelease(); dn.btnG = false; } });
     gb.addEventListener('click', function(e){ e.preventDefault(); });
@@ -6234,7 +6248,7 @@ window.omw = (function(){
     else if (k === 'h' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
   }, true);
   window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g'){ if (dn.keyG) dnGiveRelease(); dn.keyG = false; } }, true);
-  window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; });
+  window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; dn.gPtr = null; });
 
   // ---- part 3: everyone else's view of a downed player ----
   // Revive input mode (Settings): hold (default) or toggle, remembered per browser like the
@@ -6304,15 +6318,86 @@ window.omw = (function(){
       } else {
         ring.style.display = 'none';
         if (rv) t = 'Reviving ' + esc(rv.name) + '\u2026';
-        else if (pr && !dnSelf()) t = (dn.snap.mode === 'toggle' ? 'Press' : 'Hold') + ' <kbd>Activate</kbd> to revive ' + esc(pr.name);
+        else if (pr && !dnSelf()) t = (dn.snap.mode === 'toggle' ? 'Press' : 'Hold') + ' <kbd>Activate</kbd> to revive ' + esc(pr.name) + '<span class="tap"> (or ' + (dn.snap.mode === 'toggle' ? 'tap' : 'hold') + ' here)</span>';
       }
       if (txt.innerHTML !== t){ txt.innerHTML = t; if (t) dnSay(txt.textContent); }
+      dnRvButton(rv, pr && !dnSelf() ? pr : null);
     }
     var mg = dnEl('omw-rv-msg'), msg = dn.snap && dn.snap.msg;
     if (mg){ var mt = msg && !dnSelf() ? msg.text : ''; if (mg.textContent !== mt) mg.textContent = mt; }
     requestAnimationFrame(dnFrame3);
   }
   requestAnimationFrame(dnFrame3);
+  // OT3-294 touch: the prompt is a button. Pressing it is the Activate key's edge on the page
+  // ('revive:press'), letting go says why ('revive:release:<cause>'), both sent from the input
+  // EVENTS (not from a frame), so a slow frame rate cannot shorten or lengthen the hold; the
+  // server times the 5 s. downed.lua treats the press like the key edge, so key + button never
+  // start twice, and in toggle mode a tap starts and the next tap stops. One pointer at a time
+  // (multi-touch: the other fingers are ignored); no pointer capture, so sliding off lets go.
+  /*RVBTN*/
+  // What the button is called (its accessible name; the visible text says the same plus the key).
+  function dnRvLabel(rv, pr, mode, pressed){
+    if (rv) return 'Reviving ' + rv.name + (mode === 'toggle' ? '. Press to stop.' : (pressed ? '. Release to stop.' : '.'));
+    if (pr) return (mode === 'toggle' ? 'Press' : 'Hold') + ' to revive ' + pr.name;
+    return '';
+  }
+  // The press/release state machine. send(cmd) is the page->Lua bridge.
+  function dnRvHold(send){
+    var h = { ptr: null, key: false, sent: false };
+    h.press = function(){ if (h.sent) return false; h.sent = true; send('revive:press'); return true; };
+    // force: let go even if this page did not press (toggle mode: the hold runs between taps).
+    h.release = function(cause, force){
+      var was = h.sent;
+      h.ptr = null; h.key = false; h.sent = false;
+      if (was || force){ send('revive:release:' + cause); return true; }
+      return false;
+    };
+    return h;
+  }
+  /*END RVBTN*/
+  var dnRv = dnRvHold(function(c){ cmd(c); });
+  function dnRvButton(rv, pr){
+    var b = dnEl('omw-rv-btn'), root = dnEl('omw-revive');
+    if (!b || !root) return;
+    var show = !!(rv || pr || dnRv.sent), lab = dnRvLabel(rv, pr, dn.snap && dn.snap.mode, dnRv.sent);
+    if (b.hidden === show) b.hidden = !show;
+    root.setAttribute('aria-hidden', show ? 'false' : 'true');
+    if (lab && b.getAttribute('aria-label') !== lab) b.setAttribute('aria-label', lab);
+    b.classList.toggle('down', dnRv.sent);
+  }
+  function dnRvCanvasFocus(){
+    var b = dnEl('omw-rv-btn'), c = document.getElementById('canvas');
+    if (b && c && document.activeElement === b) try { c.focus({ preventScroll: true }); } catch (x) {}
+  }
+  (function(){
+    var b = dnEl('omw-rv-btn');
+    if (!b) return;
+    b.addEventListener('pointerdown', function(e){
+      // Locked: the click is the game's (it cannot land here, but never take it if it does).
+      if (document.pointerLockElement || dnRv.ptr !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      dnRv.ptr = e.pointerId;
+      // Touch captures implicitly; without capture, sliding off the button is a pointerleave.
+      try { if (b.hasPointerCapture(e.pointerId)) b.releasePointerCapture(e.pointerId); } catch (x) {}
+      dnRv.press();
+    });
+    function up(cause){ return function(e){ if (dnRv.ptr === null || e.pointerId !== dnRv.ptr) return; dnRv.release(cause); dnRvCanvasFocus(); }; }
+    b.addEventListener('pointerup', up('released'));
+    b.addEventListener('pointerleave', up('left'));
+    b.addEventListener('pointercancel', up('pointercancel'));
+    // A release that lands elsewhere (the button hid under the finger) still lets go.
+    window.addEventListener('pointerup', up('released'));
+    window.addEventListener('pointercancel', up('pointercancel'));
+    b.addEventListener('contextmenu', function(e){ e.preventDefault(); }); // long-press menu on touch
+    b.addEventListener('click', function(e){ e.preventDefault(); dnRvCanvasFocus(); });
+    // Keyboard focus on the button: hold Space or Enter (auto-repeat is one press).
+    b.addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); if (!dnRv.key && dnRv.ptr === null){ dnRv.key = true; dnRv.press(); } } });
+    b.addEventListener('keyup', function(e){ if ((e.key === ' ' || e.key === 'Enter') && dnRv.key){ e.preventDefault(); e.stopPropagation(); dnRv.release('released'); } });
+    // Losing the page lets go in either mode (toggle: also a hold this page started with a tap).
+    function lost(cause){ var mine = dn.snap && dn.snap.on && dn.snap.revive; if (dnRv.sent || mine) dnRv.release(cause, !!mine); }
+    document.addEventListener('visibilitychange', function(){ if (document.hidden) lost('hidden'); });
+    window.addEventListener('blur', function(){ lost('blur'); });
+  })();
   // ==== OT3-294 DOWNED JS: END ====
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal

@@ -7366,6 +7366,50 @@ do
   s.tick(ctx({ activateHeld = false }))
   check('menu closed: the prompt is back', s.prompt and s.prompt.id == 2)
 
+  -- OT3-294 touch: the page's Hold-to-revive button (revive:press / revive:release:<cause>)
+  sent = {}
+  check('touch: a button press starts on the prompted body', s.pagePress() == 'start' and names() == 'ReviveStart' and sent[1].b.id == 2)
+  check('touch: the Activate key edge on top sends nothing more (no double start)', s.activatePressed() == nil and names() == 'ReviveStart')
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  check('touch: the held button counts as Activate held (hold mode)', s.tick(ctx({ activateHeld = false })) == nil and s.reviving())
+  check('touch: a release is not a cancel by itself in Lua', s.pageRelease('left') == nil and s.reviving())
+  check('touch: the next frame lets go with the page cause', s.tick(ctx({ activateHeld = false })) == 'left' and sent[#sent].n == 'ReviveCancel' and sent[#sent].b.cause == 'left', tostring(sent[#sent].b.cause))
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  s.tick(ctx({ activateHeld = false }))
+  sent = {}
+  s.pagePress()
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  s.pageRelease('bogus')
+  check('touch: an unknown cause reads released', s.tick(ctx({ activateHeld = false })) == 'released' and sent[#sent].b.cause == 'released')
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  s.tick(ctx({ activateHeld = false }))
+  sent = {}
+  s.pagePress()
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  s.pageRelease('released')
+  check('touch: the key still held keeps the hold after the button lets go', s.tick(ctx({ activateHeld = true })) == nil and s.reviving())
+  check('touch: then the key let go ends it as released, not the old button cause', s.tick(ctx({ activateHeld = false })) == 'released')
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  s.tick(ctx({ activateHeld = false }))
+  -- toggle: tap starts, the release is nothing, the next tap stops; losing the page stops too
+  s.setMode('toggle')
+  sent = {}
+  check('touch toggle: a tap starts', s.pagePress() == 'start' and s.pageRelease('released') == nil)
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  check('touch toggle: nothing held is not a cancel', s.tick(ctx({ activateHeld = false })) == nil and s.reviving())
+  t = t + 1
+  check('touch toggle: the next tap stops', s.pagePress() == 'cancel' and names() == 'ReviveStart,ReviveCancel' and sent[2].b.cause == 'toggle')
+  s.pageRelease('released')
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  t = t + 1
+  s.tick(ctx({ activateHeld = false }))
+  sent = {}
+  s.pagePress(); s.pageRelease('released')
+  check('touch toggle: the page hidden stops the hold', s.pageRelease('hidden') == 'cancel' and names() == 'ReviveStart,ReviveCancel' and sent[2].b.cause == 'hidden')
+  s.setMode('hold')
+  t = t + 1
+  s.tick(ctx({ activateHeld = false }))
+
   -- completion, DownedEnd, help ping, late joiner
   sounds = {}
   s.activate(2)

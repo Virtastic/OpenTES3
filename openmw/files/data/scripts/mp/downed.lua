@@ -52,6 +52,8 @@ M.END_TEXT = {
     wipe = 'Nobody can reach you.',
 }
 -- Why WE let go (tick causes): only the ones worth saying.
+-- Why the page's Hold-to-revive button let go (S.pageRelease); anything else reads 'released'.
+M.PAGE_CAUSES = { released = true, left = true, pointercancel = true, hidden = true, blur = true }
 M.LETGO_TEXT = {
     too_far = 'You moved too far away.',
     menu = 'Revive cancelled.',
@@ -147,6 +149,7 @@ function M.new(deps)
         S.flag, S.self, S.others, S.revive, S.prompt = nil, nil, {}, nil, nil
         S.evNames = {}
         S.protectUntil = 0
+        S.pageHeld, S.pageCause = false, nil
         S.dirty = true
     end
 
@@ -319,6 +322,7 @@ function M.new(deps)
             return nil
         end
         if r then stopRevive(true, 'replaced') end
+        S.pageCause = nil -- an old button release is not why THIS hold ends
         S.revive = { id = id, state = 'pending', holdMs = num(S.flag.holdMs, 5000), at = nil, pressedAt = pressedAt or now() }
         send('ReviveStart', { id = id })
         S.dirty = true
@@ -339,6 +343,26 @@ function M.new(deps)
         return nil
     end
 
+    -- OT3-294 touch: the page's "Hold to revive" button (pointer events: touch, mouse, pen).
+    -- A press is the same edge as the Activate key (so the two never start twice: a second
+    -- edge while holding is a repeat, in toggle mode inside 0.25 s the same press); while the
+    -- button is held it counts as Activate held (hold mode). The release carries WHY the page
+    -- let go ('released', 'left', 'pointercancel', 'hidden', 'blur'), sent as the ReviveCancel
+    -- cause. In toggle mode a plain release is nothing; losing the page (hidden, blur) still stops.
+    function S.pagePress()
+        S.pageHeld, S.pageCause = true, nil
+        return S.activatePressed()
+    end
+    function S.pageRelease(cause)
+        if not M.PAGE_CAUSES[cause] then cause = 'released' end
+        S.pageHeld, S.pageCause = false, cause
+        if S.revive and S.mode == 'toggle' and (cause == 'hidden' or cause == 'blur') then
+            stopRevive(true, cause)
+            return 'cancel'
+        end
+        return nil
+    end
+
     local function dist(o, pos)
         local dx, dy, dz = o.x - pos.x, o.y - pos.y, o.z - pos.z
         return math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -354,7 +378,7 @@ function M.new(deps)
         local o = S.others[r.id]
         if not o then return 'gone' end
         if ctx.dead or S.self then return 'down' end
-        if S.mode == 'hold' and not ctx.activateHeld then return 'released' end
+        if S.mode == 'hold' and not ctx.activateHeld and not S.pageHeld then return S.pageCause or 'released' end
         if ctx.uiMode ~= nil then return 'menu' end
         if ctx.combat then return 'combat' end
         if ctx.knocked then return 'knocked' end

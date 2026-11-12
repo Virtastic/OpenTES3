@@ -21,7 +21,9 @@ export type ReviveBy = 'anyone' | 'party';
 export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing';
 export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect';
 /** Why the reviver's client let go (downed.lua cancelCause + its own presses), for the log only. */
-const CLIENT_CAUSES = new Set(['released', 'menu', 'combat', 'knocked', 'too_far', 'down', 'toggle', 'replaced']);
+const CLIENT_CAUSES = new Set(['released', 'menu', 'combat', 'knocked', 'too_far', 'down', 'toggle', 'replaced',
+  // OT3-294 touch: the page's Hold-to-revive button (downed.lua pageRelease).
+  'left', 'pointercancel', 'hidden', 'blur']);
 export type CancelReason = 'released' | 'too_far' | 'reviver_down' | 'reviver_moved_cell' | 'reviver_left' | 'busy' | 'replaced';
 
 export interface DownedRules {

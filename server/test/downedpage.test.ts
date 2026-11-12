@@ -107,7 +107,7 @@ test('OT3-278 give-up hold: timed by the key/button events, not by how often a f
   const js = block('JS');
   assert.match(js, /dn\.keyG = true; dnHoldPress\(dn\.give, performance\.now\(\)\);/, 'G down starts the clock');
   assert.match(js, /=== 'g'\)\{ if \(dn\.keyG\) dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
-  assert.match(js, /gb\.addEventListener\('pointerup', function\(\)\{ if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too');
+  assert.match(js, /gb\.addEventListener\('pointerup', function\(e\)\{ if \(e\.pointerId !== dn\.gPtr\) return; dn\.gPtr = null; if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too, for its own pointer only');
 });
 
 test('revivers: prompt, centre ring from the server, markers, party frame, compass, settings', opts, () => {
@@ -139,4 +139,66 @@ test('compass: a downed member in another EXTERIOR cell still has a direction', 
   assert.match(marks({ x: 0, y: 0, yaw: 0 }, '2,4', [row]), /class="mk dn".*Ann 14m/, 'another exterior cell: east of us');
   assert.equal(marks({ x: 0, y: 0, yaw: 0 }, 'balmora, guild of mages', [row]), '', 'we are inside elsewhere: frame only');
   assert.equal(marks({ x: 0, y: 0, yaw: 0 }, '2,4', [{ playerId: 8, name: 'Bo' }]), '', 'not downed: none');
+});
+
+// OT3-294 touch (OT3-296): the revive prompt is a real button driven by pointer events.
+function rvMath() {
+  const m = /\/\*RVBTN\*\/([\s\S]*?)\/\*END RVBTN\*\//.exec(html)!;
+  return new Function(`${m[1]}; return { dnRvLabel, dnRvHold };`)() as {
+    dnRvLabel(rv: { name: string } | null, pr: { name: string } | null, mode: string, pressed: boolean): string;
+    dnRvHold(send: (c: string) => void): { ptr: number | null; key: boolean; sent: boolean; press(): boolean; release(cause: string, force?: boolean): boolean };
+  };
+}
+
+test('touch revive: the prompt is a button of at least 44x44 that the locked mouse never hits', opts, () => {
+  const mk = block('MARKUP'), css = block('CSS');
+  assert.match(mk, /<div id="omw-revive" aria-hidden="true">\s*<button type="button" id="omw-rv-btn" hidden>/, 'a real button, hidden until there is a prompt');
+  assert.match(mk, /<span class="txt" id="omw-rv-txt" aria-hidden="true">/, 'its name comes from aria-label, not the kbd text');
+  assert.match(css, /#omw-rv-btn\{ pointer-events:auto;[^}]*min-width:44px; min-height:44px;[^}]*touch-action:none;/);
+  assert.match(css, /#omw-revive\{[^}]*pointer-events:none;/, 'only the button takes input, not the whole prompt area');
+  const js = block('JS');
+  assert.match(js, /if \(document\.pointerLockElement \|\| dnRv\.ptr !== null \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/, 'mouse-look and a second finger are ignored');
+  assert.match(js, /releasePointerCapture\(e\.pointerId\)/, 'sliding off is a pointerleave');
+  for (const [ev, cause] of [['pointerup', 'released'], ['pointerleave', 'left'], ['pointercancel', 'pointercancel']]) {
+    assert.match(js, new RegExp(`b\\.addEventListener\\('${ev}', up\\('${cause}'\\)\\);`), `${ev} lets go as ${cause}`);
+  }
+  assert.match(js, /if \(document\.hidden\) lost\('hidden'\)/);
+  assert.match(js, /window\.addEventListener\('blur', function\(\)\{ lost\('blur'\); \}\);/);
+  assert.match(js, /dnRvButton\(rv, pr && !dnSelf\(\) \? pr : null\);/, 'a downed player gets no revive button');
+  assert.match(js, /var dnRv = dnRvHold\(function\(c\)\{ cmd\(c\); \}\);/, 'through the page->Lua command bridge');
+});
+
+test('touch revive: accessible names name the downed player, per mode', opts, () => {
+  const { dnRvLabel } = rvMath();
+  assert.equal(dnRvLabel(null, { name: 'Ann' }, 'hold', false), 'Hold to revive Ann');
+  assert.equal(dnRvLabel(null, { name: 'Ann' }, 'toggle', false), 'Press to revive Ann');
+  assert.equal(dnRvLabel({ name: 'Ann' }, null, 'hold', true), 'Reviving Ann. Release to stop.');
+  assert.equal(dnRvLabel({ name: 'Ann' }, null, 'toggle', false), 'Reviving Ann. Press to stop.');
+  assert.equal(dnRvLabel(null, null, 'hold', false), '');
+});
+
+test('touch revive: press, release and cancel paths send one command each, no double start', opts, () => {
+  const { dnRvHold } = rvMath();
+  const sent: string[] = [];
+  const h = dnRvHold((c) => sent.push(c));
+  assert.equal(h.press(), true);
+  assert.equal(h.press(), false, 'a second press (the key, another finger) while pressed sends nothing');
+  assert.deepEqual(sent, ['revive:press']);
+  assert.equal(h.release('released'), true);
+  assert.equal(h.release('released'), false, 'a second release sends nothing');
+  assert.deepEqual(sent, ['revive:press', 'revive:release:released']);
+  for (const cause of ['left', 'pointercancel', 'hidden', 'blur']) {
+    sent.length = 0;
+    h.press(); h.release(cause);
+    assert.deepEqual(sent, ['revive:press', `revive:release:${cause}`], cause);
+  }
+  // toggle: tap (press+release) starts; the hold runs with nothing pressed; losing the page still stops it
+  sent.length = 0;
+  h.press(); h.release('released');
+  assert.equal(h.release('hidden'), false, 'not pressed, not forced: nothing');
+  assert.equal(h.release('hidden', true), true, 'forced while a hold runs: let go');
+  assert.deepEqual(sent, ['revive:press', 'revive:release:released', 'revive:release:hidden']);
+  // the Lua side keeps the press ahead of the mode match ('press' is no mode)
+  const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
+  assert.ok(lua.indexOf("cmd == 'revive:press'") > 0 && lua.indexOf("cmd == 'revive:press'") < lua.indexOf("cmd:match('^revive:(%a+)$')"));
 });
