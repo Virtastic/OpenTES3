@@ -17,6 +17,7 @@ local worldmp = require('scripts.mp.world')
 local quests = require('scripts.mp.quests')
 local reconcile = require('scripts.mp.reconcile')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 
 local M = {}
 -- From global.lua: puppets / remoteIdentity (shared tables), applyItemStates,
@@ -70,6 +71,7 @@ local avatarDocs = {}
 -- Avatars whose doc must be (re)applied this frame: MP_AvatarState marks, the per-frame tick
 -- applies ONCE with the latest doc, and a pass that left anything in flight marks again.
 local avatarDocDirty = {}
+local avatarDocFails, AVATAR_DOC_TRIES = {}, 3 -- OT3-278: id -> applies that threw in a row
 -- The frame each avatar's doc was last applied in (reconcile.worldGivenSpells reads it).
 local avatarDocAppliedGen = {}
 -- id -> { obj = body id, spells = { spellId -> true } }: what the last doc applied to THAT body
@@ -416,9 +418,20 @@ local function avatarDocTick()
     -- Rebinding the local to a fresh table orphaned it after the first tick: every later
     -- MP_AvatarState went into a table nobody read, so only the doc already held when the
     -- body spawned ever landed (a mid-session setskill never reached the avatar's hit roll).
-    for _, id in ipairs(ids) do avatarDocDirty[id] = nil end
-    for _, id in ipairs(ids) do applyAvatarDoc(id) end
-    if next(spellAddPending) ~= nil then spellAddRetryTick(core.getRealTime()) end
+    -- OT3-278: EACH DOC ISOLATED. All flags were cleared, then every doc applied in one chain:
+    -- one throwing doc skipped the rest of the frame's docs until their next state arrived.
+    -- The flag is cleared before its own apply (the apply may mark it again: still in flight);
+    -- a doc that throws is marked again and tried on later frames, AVATAR_DOC_TRIES at most.
+    for _, id in ipairs(ids) do
+        avatarDocDirty[id] = nil
+        if guard.entry('avatarDocTick', applyAvatarDoc, id) then avatarDocFails[id] = nil
+        else
+            local n = (avatarDocFails[id] or 0) + 1
+            if n < AVATAR_DOC_TRIES then avatarDocFails[id] = n; avatarDocDirty[id] = true
+            else avatarDocFails[id] = nil end -- given up until the next state for this avatar
+        end
+    end
+    if next(spellAddPending) ~= nil then guard.step('av.spellAddRetryTick', spellAddRetryTick, core.getRealTime()) end
 end
 
 -- Phase 3 (peer only): stream the authoritative avatar poses back. mp.sendAvatarMoveBatch

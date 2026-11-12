@@ -10748,6 +10748,30 @@ do
   end
 end
 
+-- Finding 16: avatarDocTick cleared every flag, then applied every doc in one chain.
+do
+  package.loaded['scripts.mp.guard'] = nil
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs (finding 16)', ok, tostring(av))
+  if ok then
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local pushed = {}
+    local function body(n) return { id = 'b' .. n, isValid = function() return true end, sendEvent = function() end } end
+    av.init({ puppets = { [1] = { obj = body(1) }, [2] = { obj = body(2) } }, remoteIdentity = {}, kit = { idKey = tostring },
+      applyItemStates = function() end,
+      pushEquipmentToPuppet = function(id) if id == 1 then error('Object is not available: b1') end; pushed[#pushed + 1] = id end })
+    av.avatarDocs[1], av.avatarDocs[2] = {}, {}
+    av.avatarDocDirty[1], av.avatarDocDirty[2] = true, true
+    local logged, okT, e = captureLog(function() av.avatarDocTick() end)
+    check('avatarDocTick: a throwing doc does not skip the others; it stays dirty for a retry',
+      okT and pushed[1] == 2 and av.avatarDocDirty[1] == true and av.avatarDocDirty[2] == nil
+        and saidLine(logged, '[mp] entry avatarDocTick failed'), tostring(e))
+    captureLog(function() av.avatarDocTick(); av.avatarDocTick() end)
+    check('...and is given up after 3 tries (until its next state)', av.avatarDocDirty[1] == nil and #pushed == 1)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
