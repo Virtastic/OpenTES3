@@ -10,10 +10,12 @@
 #                            [--engine-tag TAG] [--peer-tag TAG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR]
 #                            [--allow-test-env]
+#                            [--config-path PATH [--config-profile playtest|production]
+#                             [--allow-config-errors]]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE, HEALTH_TIMEOUT,
-# PHASE_TABLES, ALLOW_TEST_ENV=1).
+# PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE, ALLOW_CONFIG_ERRORS=1).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
@@ -25,12 +27,19 @@
 #   GATE_URL    public base URL the gates run against (https://<PUBLIC_HOST>)
 #   PUBLIC_HOST / APEX_HOST  for ci/jenkins/host-gate.sh (APEX_HOST optional)
 #   PHASE_TABLES  image (default) or host, as for build-prod.sh
+#   CONFIG_PATH   remote host path of the config.toml the peer container mounts (optional; e.g.
+#               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
+#   CONFIG_PROFILE  playtest or production (default production)
 #
 # Pre-flight, before anything running is touched (OT3-322): the tags about to be shipped get the
 # same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
 # non-empty phase tables in the peer unless PHASE_TABLES=host), and `docker compose config` of
 # both projects on the host must not set any TEST_ONLY_ENV switch below; --allow-test-env skips
 # only the latter, for a deliberate test deployment.
+# With --config-path, the host's config.toml is read (cat over ssh, nothing written) and checked
+# by dist/tools/check-config.mjs inside the peer image about to ship (its real config loader and
+# its phase tables, --network none); the report is printed. An ERROR refuses the deploy unless
+# --allow-config-errors; a file the loader refuses (the server would not boot) always refuses.
 #
 # Steps: tag the running images :prev on the host -> stop both (grace period) -> back up the data
 # dir (tools/backup-sqlite.mjs in the previous peer image + a tarball; any failure stops the
@@ -60,7 +69,10 @@ while [ $# -gt 0 ]; do
     --apex-host) APEX_HOST="$2"; shift ;;
     --data-dir) DATA_DIR="$2"; shift ;;
     --allow-test-env) ALLOW_TEST_ENV=1 ;;
-    -h|--help) sed -n '5,35p' "$0"; exit 0 ;;
+    --config-path) CONFIG_PATH="$2"; shift ;;
+    --config-profile) CONFIG_PROFILE="$2"; shift ;;
+    --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
+    -h|--help) sed -n '5,44p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -84,6 +96,10 @@ ENGINE_PREV="${ENGINE_TAG%:*}:prev"
 PEER_PREV="${PEER_TAG%:*}:prev"
 PHASE_TABLES="${PHASE_TABLES:-image}"
 ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
+CONFIG_PATH="${CONFIG_PATH-}"
+CONFIG_PROFILE="${CONFIG_PROFILE:-production}"
+ALLOW_CONFIG_ERRORS="${ALLOW_CONFIG_ERRORS:-0}"
+case "$CONFIG_PROFILE" in playtest|production) ;; *) echo "CONFIG_PROFILE must be playtest or production" >&2; exit 2 ;; esac
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
 
 # OT3-322: every value that reaches a remote shell is validated against a conservative pattern
@@ -107,6 +123,10 @@ check HEALTH_TIMEOUT "$HEALTH_TIMEOUT" "$RE_INT"
 check GATE_URL "$GATE_URL" "$RE_URL"
 check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
 [ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
+if [ -n "$CONFIG_PATH" ]; then
+  check CONFIG_PATH "$CONFIG_PATH" "$RE_DIR"
+  case "/$CONFIG_PATH/" in */../*|*/./*) bad_arg CONFIG_PATH "$CONFIG_PATH" "a path without . or .. components" ;; esac
+fi
 
 q() { printf '%q' "$1"; }
 qENGINE_DIR="$(q "$ENGINE_DIR")"; qPEER_DIR="$(q "$PEER_DIR")"
@@ -181,6 +201,33 @@ exit "$bad"
 EOF
   then
     echo "FAILED: a test-only environment switch is set; refusing to deploy (--allow-test-env to override)" >&2; exit 1
+  fi
+fi
+
+# OT3-304: the operator's config.toml, checked by the image about to ship. Read-only on the host.
+if [ -n "$CONFIG_PATH" ]; then
+  say "0/7 pre-flight: check $CONFIG_PATH on $HOST (profile $CONFIG_PROFILE) with $PEER_TAG"
+  # PHASE_TABLES=host: the tables are on the host, not in the image; run from / so the checker
+  # does not judge the image's ./phase-tables (it then says it cannot see them).
+  cc_workdir=/app; [ "$PHASE_TABLES" = host ] && cc_workdir=/
+  echo "+ ssh $HOST -- cat $(q "$CONFIG_PATH") | docker run --rm -i --network none -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
+  if [ "$DRY" != 1 ]; then
+    # Held in memory only (it carries tokens); never echoed.
+    cc_text="$(ssh -o BatchMode=yes -- "$HOST" "cat $(q "$CONFIG_PATH")")" \
+      || { echo "FAILED: cannot read $CONFIG_PATH on $HOST; refusing to deploy" >&2; exit 1; }
+    cc_rc=0
+    printf '%s\n' "$cc_text" | docker run --rm -i --network none -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
+      /app/dist/tools/check-config.mjs - --profile "$CONFIG_PROFILE" || cc_rc=$?
+    unset cc_text
+    case "$cc_rc" in
+      0) ;;
+      1) if [ "$ALLOW_CONFIG_ERRORS" = 1 ]; then
+           echo "    --allow-config-errors: deploying with the ERRORs above"
+         else
+           echo "FAILED: $CONFIG_PATH has ERRORs for the $CONFIG_PROFILE profile; refusing to deploy (--allow-config-errors to override)" >&2; exit 1
+         fi ;;
+      *) echo "FAILED: the config loader refuses $CONFIG_PATH (the server would not boot) or the check could not run; refusing to deploy" >&2; exit 1 ;;
+    esac
   fi
 fi
 
