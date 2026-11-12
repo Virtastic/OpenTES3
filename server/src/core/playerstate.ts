@@ -916,6 +916,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const states = parseItemStatesL(tbl(body.get('itemStates')));
   // OT3-278: the newest SelfItemStates counter this client had applied when it took this
   // snapshot. Absent from an older client: its claims are taken as before.
+  observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out); // OT3-322 M1
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
   ctx.store.update(player.charId, (doc) => {
@@ -1152,6 +1153,61 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
 // Shared by the client's PlayerInventory and the peer's report. Every entry may carry `n`
 // (its stack size, #234) and a stateless stack is a bare {n} -- kept, so the positions of the
 // stateful ones stay aligned with the inventory walk. `own` (#233) survives the parse.
+const MAX_ITEM_STATE = 65_535;
+
+// OT3-322 (M1): A REPAIR OR RECHARGE NEEDS A CAUSE IN THE SAME REPORT -- OBSERVED, never refused.
+// Condition and charge are the client's to RAISE (repair hammers, soul-gem recharge, a smith or
+// enchanter service), so a modified client could refill both for free. A rise is explained by:
+//   repair    an `own` stack (repair tool, lockpick, probe) lost condition, or one was used up;
+//   recharge  a soul gem stack fell or left, or a stack's soul was spent;
+//   service   gold fell (a smith's repair or an enchanter's recharge);
+//   time      (charge only) natural recharge: at most NATURAL_RECHARGE_PER_S since the last report.
+// Unexplained rises are counted (omwmp_item_restore_unexplained_total{kind}) and logged once per
+// LOG window per player. Observe-only: the server has no record maxima or rates to enforce with.
+const NATURAL_RECHARGE_PER_S = 1; // generous: vanilla's fMagicItemRechargePerSecond is 0.05 per point of capacity scale
+const ITEM_RESTORE_LOG_MS = 30_000;
+const itemRestoreSeen = new WeakMap<Player, { at: number; loggedAt?: number }>();
+export function observeItemRestore(player: Player, stored: Record<string, ItemStateDoc[]> | undefined,
+  states: Record<string, ItemStateDoc[]>, before: Map<string, number>, out: { id: string; n: number }[], now = Date.now()): string[] {
+  const last = itemRestoreSeen.get(player);
+  itemRestoreSeen.set(player, { at: now, loggedAt: last?.loggedAt });
+  if (!stored) return [];
+  const after = new Map(out.map((i) => [i.id, i.n]));
+  const fell = (id: string) => (after.get(id) ?? 0) < (before.get(id) ?? 0);
+  const service = fell(GOLD);
+  let repair = false, recharge = false;
+  for (const id of before.keys()) if (/soul ?gem/i.test(id) && fell(id)) recharge = true;
+  for (const [recId, had] of Object.entries(stored)) {
+    const now_ = states[recId];
+    had.forEach((h, i) => {
+      const m = now_?.[i];
+      if (h.own && h.condition !== undefined && (!m || (m.condition !== undefined && m.condition < h.condition))) repair = true;
+      if (h.soul && m && !m.soul) recharge = true;
+    });
+  }
+  const elapsedS = last ? Math.max(0, (now - last.at) / 1000) : 0;
+  const unexplained: string[] = [];
+  for (const [recId, bucket] of Object.entries(states)) {
+    const had = stored[recId];
+    if (!had) continue;
+    bucket.forEach((m, i) => {
+      const h = had[i];
+      if (!h) return;
+      if (!m.own && m.condition !== undefined && h.condition !== undefined && m.condition > h.condition + 0.5 && !repair && !service) unexplained.push(`condition:${recId}`);
+      if (m.charge !== undefined && h.charge !== undefined && m.charge - h.charge > elapsedS * NATURAL_RECHARGE_PER_S + 0.5 && !recharge && !service) unexplained.push(`charge:${recId}`);
+    });
+  }
+  for (const u of unexplained) metrics.itemRestoreUnexplained.inc({ kind: u.slice(0, u.indexOf(':')) });
+  if (unexplained.length > 0) {
+    const rec = itemRestoreSeen.get(player)!;
+    if (rec.loggedAt === undefined || now - rec.loggedAt >= ITEM_RESTORE_LOG_MS) {
+      rec.loggedAt = now;
+      log('warn', 'state.item_restore_unexplained', { player: player.name, account: player.accountKey, items: unexplained.slice(0, 8), mode: 'observe' });
+    }
+  }
+  return unexplained;
+}
+
 function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[]> {
   const states: Record<string, ItemStateDoc[]> = {};
   if (!raw) return states;
@@ -1169,8 +1225,10 @@ function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[
       const soul = recordId(t.get('soul'));
       const one: ItemStateDoc = {};
       if (n !== undefined && Number.isInteger(n) && n >= 1 && n <= (id === GOLD ? MAX_GOLD : MAX_COUNT)) one.n = n;
-      if (cond !== undefined && cond >= 0) one.condition = cond;
-      if (charge !== undefined && charge >= 0) one.charge = charge;
+      // OT3-322 (M1): the server has item ids only (no record maxima), so the bound is sanity:
+      // no vanilla or mod item comes near it. Clamped, not refused (a bad state costs fidelity).
+      if (cond !== undefined && cond >= 0) one.condition = Math.min(cond, MAX_ITEM_STATE);
+      if (charge !== undefined && charge >= 0) one.charge = Math.min(charge, MAX_ITEM_STATE);
       if (soul) one.soul = soul;
       const kind = t.get('t');
       if (t.get('own') === true && typeof kind === 'string' && OWN_WEAR_TYPES.has(kind)) one.own = true;
