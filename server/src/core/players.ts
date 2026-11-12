@@ -177,6 +177,11 @@ export interface Player {
   baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
   // #369: per-key raise budget for attributes/skills/reputation (playerstate.ts raiseWithin).
   raiseBudget?: Record<string, { at: number; sum: number }>;
+  // OT3-278: per-key refilling bucket for attribute/skill raises, the values a raise beyond it
+  // still owes (settled as it refills), and the last map the client declared (playerstate.ts).
+  statBucket?: Record<string, { tokens: number; at: number }>;
+  statPending?: { attributes?: Record<string, number>; skills?: Record<string, number> };
+  statDeclared?: { attributes?: Record<string, number>; skills?: Record<string, number> };
   // #359: Σ(magnitude) of PlayerActiveSpells adds in the current window (playerstate.ts).
   activeMagWindowAt?: number;
   activeMagInWindow?: number;

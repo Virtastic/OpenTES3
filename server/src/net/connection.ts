@@ -106,7 +106,7 @@ export function mergeLossy(older: Buffer, newer: Buffer): Buffer {
   out[h - 1] = n;
   return out;
 }
-import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling } from '../core/playerstate';
+import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -569,6 +569,9 @@ export class Connection implements Peer {
       // touched — a connect/quit without any state must not fabricate an empty snapshot.
       const { charId, cellKey, pose } = this.player;
       if (this.ctx.players.getCached(charId)) {
+        // OT3-278: what the raise bucket has refilled since the last declaration is paid out
+        // before the doc is written (a held-back honest burst; playerstate.ts).
+        settlePendingStats(this.ctx.stateCtx, this.player);
         const credit = this.player.pendingAcquired;
         this.ctx.players.update(charId, (doc) => {
           if (cellKey && pose) doc.position = { cellKey, x: pose.x, y: pose.y, z: pose.z };

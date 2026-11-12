@@ -52,9 +52,8 @@ const MAX_STAT_KEY = 32;
 // with. Refusing the template is right. Damage keys ("<id>_damage") share the map.
 const MAX_STAT_VALUE = 100;
 const LEVEL_STEP_MS = 10_000;
-// #369: how much one key may RISE per window. A level-up adds up to +5 to an attribute, a
-// trainer or a skill book +1 at a time; reputation moves by a few points per quest.
-const STAT_RAISE_PER_WINDOW = 5;
+// #369: how much reputation may RISE per window (a few points per quest). Attributes and
+// skills use the refilling bucket below (STAT_BUCKET_CAP).
 const REP_RAISE_PER_WINDOW = 10;
 // #358: gold per PlayerInventory declaration. A merchant purse is <= 10k (Mudcrab), Creeper
 // pays 5k/day; no honest 2 s diff gains more than this.
@@ -440,7 +439,7 @@ function baseSpeed(ctx: StateCtx, player: Player): number | undefined {
 }
 
 // Flat string->finite-number map (attributes, skills).
-function parseNumberMap(body: LTable, player: Player, name: string): Record<string, number> | undefined {
+function parseNumberMap(body: LTable, player: Player, name: string, clampOver = false): Record<string, number> | undefined {
   const refuse = (why: string, key?: unknown, value?: unknown) => {
     log('warn', 'state.stat_refused', { from: player.name, name, why, key: String(key ?? ''), value: String(value ?? '') });
     return undefined;
@@ -457,7 +456,16 @@ function parseNumberMap(body: LTable, player: Player, name: string): Record<stri
     // REFUSED WHOLE, on purpose (#369/#422): a base over 100 is the engine TEMPLATE (the
     // example suite's Acrobatics 125), not a player, and storing any of that map would write the
     // template over the real character. The refusal now says which key (s132, #157).
-    if (n > MAX_STAT_VALUE) return refuse('over_bound', k, v);
+    // OT3-278 (F9): ...but once the character HAS a stored map (not chargen, not the harness),
+    // a template is no longer what arrives: a base over 100 there is a script or console line
+    // (SetX/ModX), and refusing the whole map stopped ALL its persistence for good (the client
+    // re-sends the same map). That one key is clamped to 100 and logged; the rest lands.
+    if (n > MAX_STAT_VALUE) {
+      if (!clampOver) return refuse('over_bound', k, v);
+      log('warn', 'state.stat_clamped', { from: player.name, name, key: k, value: n });
+      out[k] = MAX_STAT_VALUE;
+      continue;
+    }
     out[k] = n;
   }
   return { ...out };
@@ -498,34 +506,79 @@ function attrCureLater(ctx: StateCtx, player: Player, key: string, to: number): 
 // OT3-322: how long a pressed cast (CombatCast) names the spell a magicka spend paid for.
 const CAST_EFFECT_MS = 3_000;
 
+// OT3-278 (progression audit F1/F9): A STAT RISES FROM A BUCKET THAT REFILLS, PER KEY. The old
+// rule (+5 per key per 10 s, else refuse the WHOLE map) ratcheted: the stored copy kept the old
+// value, the client re-sends only on change, so every later declaration was further away and
+// refused again -- six quick training sessions, a burst of low-Alchemy potions or a level-up next
+// to a skill book lost every later skill gain until relog, and flagged the player. Now each key
+// spends from its own bucket (STAT_BUCKET_CAP points, refilling at STAT_BUCKET_REFILL_PER_S), a
+// raise beyond it is CLAMPED (the rest of the map lands), and the unpaid remainder is held as
+// pending and settled as the bucket refills (settlePendingStats: every later state event and
+// the logout flush). Honest sources checked: a trainer +1 per session (gold + 2 game hours, at
+// best ~1/s of clicking), a skill book +1 once, a level-up +5 to up to three attributes and +1
+// luck, use-based gains (a level 5 skill rises every 2-3 uses at most), script rewards
+// (ModPCSkill-style, single digits). A cheat's 5 -> 100 still takes 15 + 80 / 0.5 = ~175 s.
+const STAT_BUCKET_CAP = 15;
+const STAT_BUCKET_REFILL_PER_S = 0.5;
+// One declaration (a ~1 s client diff) raising one key further than this over the last one the
+// client DECLARED is counted as implausible (metric + log) -- a signal, never the refusal.
+const STAT_IMPLAUSIBLE_STEP = 15;
+
+function bucketTokens(player: Player, key: string, nowMs: number): number {
+  const b = (player.statBucket ??= {});
+  const cur = b[key];
+  if (!cur) return STAT_BUCKET_CAP;
+  return Math.min(STAT_BUCKET_CAP, cur.tokens + ((nowMs - cur.at) / 1000) * STAT_BUCKET_REFILL_PER_S);
+}
+
+// Grants up to `want` whole points from the key's bucket; returns what was granted.
+function spendBucket(player: Player, key: string, want: number, nowMs: number): number {
+  if (want <= 0) return 0;
+  const have = bucketTokens(player, key, nowMs);
+  const grant = Math.min(want, Math.floor(have));
+  player.statBucket![key] = { tokens: have - grant, at: nowMs };
+  return grant;
+}
+
 function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'attributes' | 'skills'): boolean {
-  const map = parseNumberMap(body, player, field);
-  if (!map) return false;
-  // #369: refused, not counted -- the server's copy stands and the next declaration is
-  // measured against it. The first declaration (no baseline) is accepted as chargen's.
+  // The first declaration (no baseline) is accepted as chargen's.
   const had = ctx.store.getCached(player.charId)?.stats?.[field];
   // ...and chargen keeps being chargen after that first declaration: a page reloaded mid-
   // creation reopens the baseline on the race step, and the class pick in the census office
   // (+10 favoured attributes, +15..25 major skills) is a raise no window allows. Refused, it
   // never landed: prod Arf/Kovroi kept race-only stats and lost the class on the next login.
-  if (had && !ctx.harness && player.inChargen !== true) {
+  const budgeted = !!had && !ctx.harness && player.inChargen !== true;
+  const map = parseNumberMap(body, player, field, budgeted);
+  if (!map) return false;
+  if (budgeted) {
+    const nowMs = Date.now();
+    const declared = (player.statDeclared ??= {})[field] ?? had;
+    const pending: Record<string, number> = Object.create(null);
     for (const [k, v] of Object.entries(map)) {
       // #393: a key the previous declaration omitted is a raise FROM ZERO, not a free pass --
-      // dropping Long Blade and re-adding it at 100 was measured against nothing. Damage keys
-      // were emitted only while dmg != 0 by older clients (now always, 0 included)
-      // and only ever lower the stat, so those alone start from wherever they appear.
+      // dropping Long Blade and re-adding it at 100 was measured against nothing.
       // A "<id>_damage" key is a DRAIN (Damage Attribute, a disease, ash chill): a bigger value
-      // LOWERS the stat, so it is never a gain to budget. It was budgeted, and a drain of 9
-      // tripped the +5 window, which refused the WHOLE map -- the level-up's attribute gains
-      // riding in the same declaration with it (prod 2026-11-06, Polnedra: personality_damage
-      // 0 -> 9, five refusals in a row). It is still bounded by MAX_STAT_VALUE and non-negative
-      // in parseNumberMap, and a lower stat is no exploit.
+      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06, Polnedra). It is
+      // still bounded by MAX_STAT_VALUE and non-negative in parseNumberMap.
       if (k.endsWith('_damage')) continue;
-      const from = had[k] ?? 0;
-      if (!raiseWithin(player, `${field}:${k}`, v - from, STAT_RAISE_PER_WINDOW)) {
-        noteGain(ctx, player, 'stat_raise', { field, key: k, from, to: v });
-        return false;
+      const from = had![k] ?? 0;
+      if (v - (declared[k] ?? 0) > STAT_IMPLAUSIBLE_STEP) {
+        noteGain(ctx, player, 'stat_raise', { field, key: k, from: declared[k] ?? 0, to: v });
       }
+      if (v <= from) continue;
+      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      if (grant < v - from) {
+        map[k] = from + grant;
+        pending[k] = v;
+      }
+    }
+    player.statDeclared[field] = { ...map, ...pending };
+    const pend = (player.statPending ??= {});
+    if (Object.keys(pending).length > 0) {
+      pend[field] = pending;
+      log('info', 'state.stat_deferred', { from: player.name, field, pending: JSON.stringify(pending) });
+    } else {
+      delete pend[field];
     }
   }
   // OT3-300: A CURE THAT IS NOT A RELAYED EFFECT. The avatar takes attribute damage from a body's
@@ -565,6 +618,37 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   }
   if (Object.keys(refused).length > 0) player.peer.sendEvent('SelfAttrDamage', { damage: refused });
   return true;
+}
+
+// OT3-278 (F1): pay out what a bucket held back, as it refills. The client declared these values
+// and will not declare them again until something else changes, so the server converges on its
+// own: on every later state event of this player and at the logout flush. Returns whether the
+// doc changed (the caller pushes the avatar). A raise the client has since dropped below (a
+// drain, a newer declaration) is no longer pending: handleNumberMap rewrote the pending set.
+export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
+  const pend = player.statPending;
+  if (!pend) return false;
+  let changed = false;
+  const nowMs = Date.now();
+  for (const field of ['attributes', 'skills'] as const) {
+    const want = pend[field];
+    if (!want) continue;
+    const stored = ctx.store.getCached(player.charId)?.stats?.[field];
+    if (!stored) { delete pend[field]; continue; }
+    const next = { ...stored };
+    let left = false;
+    for (const [k, v] of Object.entries(want)) {
+      const from = next[k] ?? 0;
+      if (v <= from) continue;
+      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      if (grant > 0) { next[k] = from + grant; changed = true; }
+      if (from + grant < v) left = true;
+    }
+    if (changed) ctx.store.update(player.charId, (doc) => { doc.stats = { ...doc.stats, [field]: next }; });
+    if (!left) delete pend[field];
+  }
+  if (!pend.attributes && !pend.skills) delete player.statPending;
+  return changed;
 }
 
 // OT3-9: CREATION IS OVER, so the stored stats must be ones creation can make. Clamped, not
@@ -1800,6 +1884,11 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
 };
 
 export function handleStateEvent(ctx: StateCtx, player: Player, name: string, value: LValue | undefined): boolean {
+  if (player.statPending && settlePendingStats(ctx, player)) {
+    const worldPeer = ctx.peerFor(player.cellKey);
+    const doc = ctx.store.getCached(player.charId);
+    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
+  }
   if (name === 'PlayerDeath') {
     // A death the peer does not confirm is not a death. The peer rules this player's bars,
     // and the raise-only path already refuses a client's hp claim -- but the death EVENT

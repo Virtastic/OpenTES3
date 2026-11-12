@@ -442,7 +442,7 @@ test('#367 a lock is granted only in view, one at a time', async (t) => {
   assert.equal(((await b.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true, 'the first NPC was still locked');
 });
 
-test('#369 a stat rises by a level-up step per window, a level by one; reputation by ten', async (t) => {
+test('#369/OT3-278 a stat rises from a per-key bucket: clamped, never refused whole; a level by one; reputation by ten', async (t) => {
   const { server, dataDir } = await boot(t);
   const { c, charId } = await join(t, server, 'Grinder');
   c.sendEvent('PlayerAttributes', { strength: 40, luck: 40 });
@@ -453,21 +453,14 @@ test('#369 a stat rises by a level-up step per window, a level by one; reputatio
   c.sendEvent('PlayerSkills', { longblade: 31 });
   c.sendEvent('PlayerSkills', { longblade: 32 }); // two gains in one window: ordinary grinding
   await settle();
-  let refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerAttributes', { strength: 51, luck: 41 }); // +6 more in the window
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerAttributes');
-  refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerSkills', { longblade: 101 });
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerSkills');
-  // #393: a NEW key is a raise from zero (axe 5 fits the window, a damage key is the effect
-  // landing); dropping Long Blade and re-adding it at 100 is not a baseline reset.
-  c.sendEvent('PlayerSkills', { longblade: 32, axe: 5, longblade_damage: 20 });
-  c.sendEvent('PlayerSkills', { axe: 5 });
+  c.sendEvent('PlayerAttributes', { strength: 51, luck: 41 }); // +6 more: still inside the bucket
+  // A declared jump to 100 is HELD BACK (clamped to what the bucket holds), and the honest
+  // key beside it lands: one bad key no longer poisons the map.
+  c.sendEvent('PlayerSkills', { longblade: 100, athletics: 6 });
+  // #393: a NEW key is a raise from zero (axe 5 fits, a damage key is the effect landing).
+  c.sendEvent('PlayerSkills', { longblade: 100, athletics: 6, axe: 5, longblade_damage: 20 });
   await settle();
-  refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerSkills', { longblade: 100, axe: 5 });
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerSkills');
-  refused = c.waitEvent('StateRefused');
+  let refused = c.waitEvent('StateRefused');
   c.sendEvent('PlayerLevel', { level: 5, reputation: 5 }); // +2
   assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
   refused = c.waitEvent('StateRefused');
@@ -475,10 +468,16 @@ test('#369 a stat rises by a level-up step per window, a level by one; reputatio
   assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
   c.sendEvent('PlayerLevel', { level: 4, reputation: 15 });
   await settle();
+  assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused' && (e.value as { kind: string }).kind !== 'PlayerLevel').length, 0,
+    'a stat map was refused whole');
   await server.flush();
   const doc = readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number>; skills?: Record<string, number>; level?: number; reputation?: number } };
-  assert.deepEqual(doc.stats?.attributes, { strength: 45, luck: 41 });
-  assert.deepEqual(doc.stats?.skills, { axe: 5 });
+  assert.deepEqual(doc.stats?.attributes, { strength: 51, luck: 41 });
+  const sk = doc.stats?.skills ?? {};
+  assert.ok(sk.longblade! >= 45 && sk.longblade! <= 46, `the jump to 100 was not held back to the bucket (longblade ${sk.longblade})`);
+  assert.equal(sk.athletics, 6, 'the honest key beside the jump was lost');
+  assert.equal(sk.axe, 5);
+  assert.equal(sk.longblade_damage, 20);
   assert.equal(doc.stats?.level, 4);
   assert.equal(doc.stats?.reputation, 15);
 });
@@ -502,9 +501,11 @@ test('an attribute drain never trips the raise budget, and a level-up beside it 
   assert.deepEqual(doc.stats?.attributes,
     { strength: 45, personality: 40, personality_damage: 40, willpower_damage: 11 });
   // ...and a REAL raise is still budgeted: the exemption is for the drain keys only.
-  const refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerAttributes', { strength: 52, personality: 40, personality_damage: 40, willpower_damage: 11 });
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerAttributes');
+  c.sendEvent('PlayerAttributes', { strength: 100, personality: 40, personality_damage: 40, willpower_damage: 11 });
+  await settle();
+  await server.flush();
+  const after = readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number> } };
+  assert.ok(after.stats!.attributes!.strength! <= 56, 'a jump to 100 was not held back');
 });
 
 // PROD 2026-11: "I can't level up". The skill increases counted toward the next level-up are
@@ -663,13 +664,15 @@ test('#369 does not apply in chargen: the class pick after a mid-creation reload
   c.sendEvent('PlayerSkills', { axe: 30 });
   await settle();
   server.roster.get(c.playerId!)!.inChargen = false;
-  const refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerAttributes', { strength: 60, endurance: 50 }); // past creation the window is back
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerAttributes');
   await server.flush();
   const doc = readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number>; skills?: Record<string, number> } };
   assert.deepEqual(doc.stats?.attributes, { strength: 50, endurance: 50 }, 'the class attributes were refused');
   assert.deepEqual(doc.stats?.skills, { axe: 30 }, 'the class skills were refused');
+  c.sendEvent('PlayerAttributes', { strength: 100, endurance: 50 }); // past creation the bucket is back
+  await settle();
+  await server.flush();
+  const after = readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number> } };
+  assert.equal(after.stats?.attributes?.strength, 65, 'past creation a jump is held back to the bucket');
 });
 
 // OT3-115: a personal bounty is the server's. The peer's crime raises only the criminal's own
@@ -692,4 +695,75 @@ test("OT3-115 the server owns a character's own bounty", async (t) => {
   a.sendEvent('CrimeUpdate', { bounty: 0 }); // the fine, paid to the guard
   await fence(a, b);
   assert.equal(server.roster.get(a.playerId!)!.bounty, 0);
+});
+
+// OT3-278 (progression audit F1): HONEST BURSTS PERSIST. Twelve quick trainer sessions, a skill
+// book and a level-up's attributes inside a few seconds used to trip the +5/10 s rule, refuse
+// the WHOLE map, and ratchet (every later declaration was further from the stored copy), so the
+// progress was lost on relog and the player flagged. They land now, and survive a relog.
+test('OT3-278 an honest burst (training, a book, a level-up) lands and survives a relog', async (t) => {
+  const { server, dataDir } = await boot(t, {}, { metrics: { enabled: true, token: 'tok' } });
+  const { c, charId } = await join(t, server, 'Trainee');
+  const statRaises = async (): Promise<number> => {
+    const m = /omwmp_implausible_gains_total\{kind="stat_raise"\}\s+(\d+)/.exec(await (await fetch(
+      `http://127.0.0.1:${server.port}/metrics`, { headers: { authorization: 'Bearer tok' } })).text());
+    return m ? Number(m[1]) : 0;
+  };
+  const before = await statRaises();
+  c.sendEvent('PlayerAttributes', { strength: 40, endurance: 40, luck: 40 });
+  c.sendEvent('PlayerSkills', { alchemy: 5, longblade: 20, security: 10 });
+  await settle();
+  for (let i = 1; i <= 12; i++) c.sendEvent('PlayerSkills', { alchemy: 5, longblade: 20 + i, security: 10 }); // trainer x12
+  c.sendEvent('PlayerSkills', { alchemy: 5, longblade: 33, security: 10 }); // ...and a Long Blade book
+  for (let i = 1; i <= 8; i++) c.sendEvent('PlayerSkills', { alchemy: 5 + i, longblade: 33, security: 10 + i }); // potions, locks
+  c.sendEvent('PlayerAttributes', { strength: 45, endurance: 45, luck: 41 }); // the level-up
+  await settle();
+  assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused').length, 0, 'an honest burst was refused');
+  assert.equal(await statRaises(), before, 'an honest burst was flagged');
+  c.close();
+  await new Promise((r) => setTimeout(r, 300));
+  await server.flush();
+  const doc = readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number>; skills?: Record<string, number> } };
+  assert.deepEqual(doc.stats?.skills, { alchemy: 13, longblade: 33, security: 18 }, 'the burst did not persist across the logout');
+  assert.deepEqual(doc.stats?.attributes, { strength: 45, endurance: 45, luck: 41 });
+});
+
+// A held-back remainder is not lost: it is paid out as the bucket refills, without the client
+// declaring anything new, so the stored copy CONVERGES instead of diverging forever.
+test('OT3-278 a held-back raise converges as the bucket refills; a 5 -> 100 jump is still slow', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await join(t, server, 'Patient');
+  c.sendEvent('PlayerSkills', { alchemy: 5, block: 5 });
+  await settle();
+  c.sendEvent('PlayerSkills', { alchemy: 100, block: 6 });
+  await settle();
+  await server.flush();
+  let sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills ?? {};
+  assert.equal(sk.alchemy, 20, 'the jump was not clamped to the bucket');
+  assert.equal(sk.block, 6, 'the honest key beside the jump was lost');
+  // Age the bucket by 40 s (20 points refilled, capped at 15); any later state event settles it.
+  const p = server.roster.get(c.playerId!)!;
+  for (const b of Object.values(p.statBucket!)) b.at -= 40_000;
+  c.sendEvent('PlayerLevel', { level: 1 });
+  await settle();
+  await server.flush();
+  sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills ?? {};
+  assert.equal(sk.alchemy, 35, 'the remainder did not converge as the bucket refilled');
+  assert.equal(sk.block, 6);
+  assert.equal(p.statPending?.skills?.alchemy, 100, 'the rest is still owed');
+});
+
+// F9: a base over 100 once the character has a stored map (a script's SetX/ModX, a console line)
+// is clamped to 100 for that key; it no longer stops ALL persistence of the map.
+test('OT3-278 a base over 100 after creation is clamped per key, the rest lands', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await join(t, server, 'Overachiever');
+  c.sendEvent('PlayerSkills', { acrobatics: 98, longblade: 30 });
+  await settle();
+  c.sendEvent('PlayerSkills', { acrobatics: 105, longblade: 31 });
+  await settle();
+  assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused').length, 0);
+  await server.flush();
+  const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
+  assert.deepEqual(sk, { acrobatics: 100, longblade: 31 });
 });
