@@ -83,11 +83,11 @@ export interface CaptureDeps {
   isPhaseRef(cellKey: string, refKey: string): boolean;
   facts(charId: string, cellKey: string): CellFacts | undefined;
   /** Writes (fact) or clears (undefined) one ref's fact for EVERY listed character. P11 passes
-   *  the party here; today the list is the causer alone. skipPlayerId: the reporting session,
+   *  the party here (causer first; its result is the causer's). skipPlayerId: the reporting session,
    *  which already shows the effect and must not be sent the delta. */
   writeFacts(charIds: string[], cellKey: string, refKey: string, fact: Fact | undefined, skipPlayerId?: number): boolean;
   /** The characters a capture by `charId` is written for (P11: the party). Default: just them. */
-  sharers?(charId: string): string[];
+  sharers?(charId: string, ev?: CaptureEvent): string[];
   /** The peer applied an enable/disable we did not take into the world: put its copy back. */
   correctPeer?(peerId: number, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): void;
   /** OT3-287 (S7): may this HUMAN's effect be written? 'refuse' = enforce mode said no. */
@@ -232,7 +232,13 @@ export class PhaseCapture {
     if (next === 'conflict' || next === 'noop') return next;
     if (next === undefined && cur === undefined) return 'noop';
     if (next !== undefined && cur !== undefined && cur.t !== next.t && RANK[next.t] < RANK[cur.t]) return 'conflict';
-    const chars = this.deps.sharers?.(charId) ?? [charId];
+    // OT3-273: the causer first; a sharer whose own fact outranks this one keeps it.
+    const chars = (this.deps.sharers?.(charId, ev) ?? [charId]).filter((c) => {
+      if (c === charId) return true;
+      const theirs = this.deps.facts(c, ev.cellKey)?.[ev.refKey];
+      if (next === undefined) return theirs !== undefined && theirs.t === cur?.t; // clear only the same fact
+      return !(theirs && theirs.t !== next.t && RANK[next.t] < RANK[theirs.t]);
+    });
     const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system ? undefined : ev.fromId);
     return ok ? 'written' : 'conflict';
   }

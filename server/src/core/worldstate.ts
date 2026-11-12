@@ -24,7 +24,7 @@ import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { VariantRegistry, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath } from '../phase/variants';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
@@ -589,6 +589,9 @@ export class WorldState {
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** OT3-273: the party anchor's character while `player` follows them and can see the cell
+   *  (phase/partyphase.ts partyWorldOf). Checked after viewAs: a stronghold view wins. */
+  partyWorld?: (player: Player, cellKey: string) => string | undefined;
   /** OT3-266: one character's facts for one cell (PlayerDoc.facts). Unset/undefined = none. */
   viewerFacts?: (charId: string, cellKey: string) => CellFacts | undefined;
   /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
@@ -605,9 +608,10 @@ export class WorldState {
     return v !== 'world';
   }
 
-  /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's). */
+  /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's; OT3-273 a
+   *  party follower: the anchor's). The same order as partyphase.ts worldOf. */
   private viewerOf(p: Player, cellKey: string): string | undefined {
-    return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? p.charId);
+    return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? this.partyWorld?.(p, cellKey) ?? p.charId);
   }
   private factsFor(p: Player, cellKey: string): CellFacts | undefined {
     const c = this.viewerOf(p, cellKey);
@@ -629,24 +633,51 @@ export class WorldState {
       const viewers = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
-      const placed = doc.placed[refKey];
-      const lock = doc.locks[refKey];
-      const { events, unrestorable } = factDelta(cellKey, {
-        enabled: doc.enabled?.[refKey],
-        dead: doc.actorDeaths?.[refKey] !== undefined,
-        pose: doc.moved[refKey] ?? (placed ? { x: placed.x, y: placed.y, z: placed.z, rotZ: placed.rotZ ?? 0 } : undefined),
-        lock: lock === undefined ? undefined : lock,
-      }, before, after);
-      if (unrestorable.length) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: unrestorable });
-      const at = { ...objRefToJs(ref), cellKey, byId: 0 };
-      for (const p of viewers) {
-        for (const e of events) {
-          if (e.name === 'ObjectEnabled') p.peer.sendEvent('ObjectEnabled', { ...at, enabled: e.enabled });
-          else if (e.name === 'ObjectMove') p.peer.sendEvent('ObjectMove', { ...at, ...e.pose });
-          else p.peer.sendEvent('ObjectLock', { ...at, ...(e.lockLevel === null ? {} : { lockLevel: e.lockLevel }) });
-        }
-      }
+      const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
+      for (const p of viewers) for (const [name, body] of out) p.peer.sendEvent(name, body);
     });
+  }
+
+  /** The live events (name, body) that move a screen from fact `before` to `after` for one ref. */
+  private refDeltaEvents(doc: CellDoc, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): [string, JsLike][] {
+    const ref = parseRefKey(refKey);
+    if (!ref) return [];
+    const placed = doc.placed[refKey];
+    const lock = doc.locks[refKey];
+    const { events, unrestorable } = factDelta(cellKey, {
+      enabled: doc.enabled?.[refKey],
+      dead: doc.actorDeaths?.[refKey] !== undefined,
+      pose: doc.moved[refKey] ?? (placed ? { x: placed.x, y: placed.y, z: placed.z, rotZ: placed.rotZ ?? 0 } : undefined),
+      lock: lock === undefined ? undefined : lock,
+    }, before, after);
+    if (unrestorable.length) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: unrestorable });
+    const at = { ...objRefToJs(ref), cellKey, byId: 0 };
+    return events.map((e): [string, JsLike] => e.name === 'ObjectEnabled' ? ['ObjectEnabled', { ...at, enabled: e.enabled }]
+      : e.name === 'ObjectMove' ? ['ObjectMove', { ...at, ...e.pose }]
+      : ['ObjectLock', { ...at, ...(e.lockLevel === null ? {} : { lockLevel: e.lockLevel }) }]);
+  }
+
+  /** OT3-273: `p`'s view of `cellKey` moved from facts `before` to `after` (joined / left a
+   *  party's world, the anchor changed). Only `p` hears it: the minimal per-ref events, or, past
+   *  `cap` differing refs, one CellSnapshotReplace built for `after`. No load screen either way.
+   *  Resolves to what was sent. */
+  pushViewShift(p: Player, cellKey: string, before: CellFacts | undefined, after: CellFacts | undefined,
+    cap: number): Promise<'none' | 'deltas' | 'snapshot'> {
+    let sent: 'none' | 'deltas' | 'snapshot' = 'none';
+    const refs = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort()
+      .filter((r) => canonical(before?.[r] ?? null) !== canonical(after?.[r] ?? null));
+    if (refs.length === 0) return Promise.resolve(sent);
+    return this.inCellQueue(cellKey, async () => {
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      if (refs.length > cap) {
+        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after);
+        p.peer.sendEvent('CellSnapshotReplace', body);
+        sent = 'snapshot';
+        return;
+      }
+      for (const r of refs) for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], after?.[r])) p.peer.sendEvent(name, body);
+      sent = 'deltas';
+    }).then(() => sent);
   }
 
   /** Backlog 298: the peer's manifest just became the world's content list (connection.ts
@@ -801,6 +832,10 @@ export class WorldState {
     const c = this.viewerOf(p, cellKey);
     return c === undefined ? undefined : this.playerPhaseKey?.(c, cellKey);
   }
+
+  /** OT3-273: the peer key `p`'s avatar is tagged with in `cellKey` (AvatarPhase,
+   *  PlayerCellChange): the key of the world they see there. Undefined = base / system. */
+  avatarPhaseKey(p: Player, cellKey: string): string | undefined { return this.viewerPhaseKey(p, cellKey); }
 
   /** Is `refKey` present in the phase `p` sees `cellKey` in? Untagged refs, unphased cells and
    *  the system peer: always. One map lookup per call; no scan. */

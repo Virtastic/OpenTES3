@@ -97,6 +97,8 @@ interface SocialDeps {
   levelOf?(player: Player): number;
   // OT3-84: the character's journal (questId -> stage), for the party's out-of-phase hint.
   journalOf?(player: Player): Record<string, number>;
+  // OT3-273: a party, its leader or its phase anchor changed (phase/partyphase.ts refresh).
+  partyChanged?(): void;
   // OT3-114: the character's current/base health, magicka and fatigue, for the party frame.
   busyOf?(player: Player): boolean; // OT3-105
   vitalsOf?(player: Player): { hp: [number, number]; mp: [number, number]; ft: [number, number] } | undefined;
@@ -920,6 +922,7 @@ export class Social {
     }
     this.sendPartyState(acct);
     for (const m of rest) this.sendPartyState(m);
+    this.d.partyChanged?.();
     return 'ok';
   }
 
@@ -964,6 +967,19 @@ export class Social {
   phaseAnchorOf(party: { id: number; leader: AccountKey; members: AccountKey[] }): AccountKey {
     const a = this.phaseAnchor.get(party.id);
     return a !== undefined && party.members.includes(a) ? a : party.leader;
+  }
+
+  /** OT3-273: whose world `acct` is lined up on and the quests where they differ, for the
+   *  PhaseShift event (the same fields as PartyState.phase). Undefined when unpartied. */
+  phaseHint(acct: AccountKey): { anchor: AccountKey; anchorName: string; youAnchor: boolean; offBy?: number; quests?: string[] } | undefined {
+    const party = this.d.store.partyOf(acct);
+    if (!party) return undefined;
+    const anchor = this.phaseAnchorOf(party);
+    const diff = this.phaseDiff(acct, anchor);
+    return {
+      anchor, anchorName: this.d.displayName(anchor) ?? anchor, youAnchor: anchor === acct,
+      ...(diff !== undefined ? { offBy: diff.length, quests: diff.slice(0, 5) } : {}),
+    };
   }
 
   /** Quests where `acct` and the anchor stand at different stages. Undefined when either is
@@ -1074,6 +1090,7 @@ export class Social {
   private pushParty(acct: AccountKey): void {
     const members = this.d.store.partyOf(acct)?.members ?? [acct];
     for (const m of members) this.sendPartyState(m);
+    this.d.partyChanged?.();
   }
 
   /** OT3-114/OT3-120: the low-rate party frame. To each ONLINE member of a party of two or more:

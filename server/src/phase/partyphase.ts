@@ -1,0 +1,165 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-273 (P11): A PARTY TOGETHER SHARES ONE WORLD: THE ANCHOR'S.
+//
+// THE RESOLVER. "Whose world does player P see and act in, in cell C?" (worldOf):
+//   1. a stronghold host's, when the stronghold plugin says P is a guest there (viewAs,
+//      OT3-198; read-only). Inside a stronghold the stronghold view wins;
+//   2. else the party ANCHOR's character, while P FOLLOWS the anchor and can see C;
+//   3. else P's own character. The anchor never follows anybody.
+// The anchor is Social.phaseAnchorOf(party): the member the leader synced to, else the leader
+// (OT3-84). P FOLLOWS while it is in a party of two or more whose anchor is someone else, the
+// anchor is online in the world, and the two are co-present by partyNear -- the same predicate
+// party credit uses (quests.ts creditEligible: cellsVisible, i.e. the same cell or exteriors
+// within one cell). Losing co-presence ends following only after GRACE_MS of being apart
+// (hysteresis), so walking along the edge of the 3x3 does not flap the world; anything else
+// (left the party, anchor changed, anchor offline) ends it at once.
+//
+// Following is STATE, recomputed by refresh() on events (a party change, a cell change, the
+// 2 s peer tick) and never per call: every reader (cell state, snapshots, fact deltas, the
+// avatar's peer tag, the stream's phase groups, refPresentFor, variant routing, the budget)
+// therefore sees the same answer between two refreshes. A refresh returns the shifts it made;
+// the server turns each into the minimal deltas (worldstate.pushViewShift), the avatar's new
+// peer tag, regrouped streams and one PhaseShift event for the client.
+//
+// A follower's OWN facts are never touched by following: the view is a read of the anchor's
+// facts, and when following ends the deltas go from the anchor's facts back to the player's.
+//
+// ACTING IN THE PARTY'S WORLD (sharers). An effect a member causes is written to the causer
+// (their own progress, checked by capture/effectcheck as before) and to every OTHER member who
+// is eligible by the party credit rule (Quests.creditEligible: co-present, online, at the
+// keyboard) AND whose own journal is at a stage the effect applies to (effectcheck judgeEffect:
+// staged or one step from it). This deliberately drops the ticket's "else only to the leader":
+// a member's client runs quest scripts against ITS journal, so an effect only the member's
+// quest state allows would otherwise be written into the anchor's character (a member could
+// disable the leader's quest giver for good). Nobody but the causer eligible -> the causer
+// only, and a causer following someone else is corrected back to the world it sees
+// (server.ts writeFacts). Inventory deltas (additem/removeitem) are never shared: the causer's
+// accumulated counts are not anybody else's.
+import { cellsVisible } from '../core/movement';
+import type { Player } from '../core/players';
+import type { CaptureEvent } from './capture';
+
+/** How long co-presence may be lost before a follower drops back to their own world. */
+export const GRACE_MS = 1500;
+/** More refs than this differ in one cell between the two views: one per-viewer
+ *  CellSnapshotReplace instead of per-ref events. */
+export const SHIFT_DIFF_CAP = 48;
+
+/** THE party co-presence predicate (party credit, effect sharing and the shared view). */
+export function partyNear(a: { cellKey?: string }, b: { cellKey?: string }): boolean {
+  return a.cellKey !== undefined && b.cellKey !== undefined && cellsVisible(a.cellKey, b.cellKey);
+}
+
+export interface PartyRef { id: number; leader: string; members: string[] }
+
+export type ShiftReason = 'joined' | 'anchor_changed' | 'left_party' | 'anchor_offline' | 'apart' | 'you_anchor';
+
+export interface Shift { player: Player; from: string | undefined; to: string | undefined; reason: ShiftReason }
+
+export interface PartyPhaseDeps {
+  /** The online players (roster.inWorld()). */
+  players: () => Iterable<Player>;
+  partyOf: (acct: string) => PartyRef | undefined;
+  /** Social.phaseAnchorOf. */
+  anchorOf: (party: PartyRef) => string;
+  online: (acct: string) => Player | undefined;
+  /** The stronghold view (worldstate viewAs). */
+  viewAs?: (p: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** Quests.creditEligible: the presence half of the party credit rule. */
+  eligible?: (from: Player, m: Player) => boolean;
+  /** Does `ev` apply to this character's journal (effectcheck: staged / near)? */
+  applies?: (ev: CaptureEvent, charId: string) => boolean;
+  now?: () => number;
+}
+
+interface Follow { anchorId: number; anchorChar: string; lostAt?: number }
+
+export class PartyPhase {
+  /** player id -> whom they follow. */
+  private follows = new Map<number, Follow>();
+  constructor(private deps: PartyPhaseDeps) {}
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+
+  /** The anchor character `p` follows right now (any cell they can see), if any. */
+  anchorCharOf(p: { id: number }): string | undefined { return this.follows.get(p.id)?.anchorChar; }
+
+  /** The party part of the resolver alone (worldstate's partyWorld hook: viewAs is checked
+   *  before it there). Undefined = not following, or `cellKey` is out of their sight. */
+  partyWorldOf(p: Player, cellKey: string): string | undefined {
+    if (p.system === true) return undefined;
+    const f = this.follows.get(p.id);
+    return f && cellsVisible(p.cellKey, cellKey) ? f.anchorChar : undefined;
+  }
+
+  /** THE RESOLVER (see the header). Undefined for a system peer (it holds every phase). */
+  worldOf(p: Player, cellKey: string): string | undefined {
+    if (p.system === true) return undefined;
+    return this.deps.viewAs?.(p, cellKey)?.charId ?? this.partyWorldOf(p, cellKey) ?? p.charId;
+  }
+
+  /** Recompute who follows whom; returns the players whose world changed. */
+  refresh(): Shift[] {
+    const now = this.now();
+    const shifts: Shift[] = [];
+    const seen = new Set<number>();
+    for (const p of this.deps.players()) {
+      if (p.system === true || p.bot === true) continue;
+      seen.add(p.id);
+      const cur = this.follows.get(p.id);
+      const { next, reason } = this.wanted(p, cur, now);
+      if (next) {
+        if (cur && cur.anchorChar === next.anchorChar) { cur.anchorId = next.anchorId; cur.lostAt = next.lostAt; continue; }
+        this.follows.set(p.id, next);
+        shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur ? 'anchor_changed' : 'joined' });
+      } else if (cur) {
+        this.follows.delete(p.id);
+        shifts.push({ player: p, from: cur.anchorChar, to: undefined, reason });
+      }
+    }
+    for (const id of [...this.follows.keys()]) if (!seen.has(id)) this.follows.delete(id);
+    return shifts;
+  }
+
+  private wanted(p: Player, cur: Follow | undefined, now: number): { next?: Follow; reason: ShiftReason } {
+    const party = this.deps.partyOf(p.accountKey);
+    if (!party || party.members.length < 2 || !party.members.includes(p.accountKey)) return { reason: 'left_party' };
+    const anchorAcct = this.deps.anchorOf(party);
+    if (anchorAcct === p.accountKey) return { reason: 'you_anchor' };
+    const a = this.deps.online(anchorAcct);
+    if (!a || a.system === true || !a.inWorld || !a.charId) return { reason: 'anchor_offline' };
+    if (partyNear(p, a)) return { next: { anchorId: a.id, anchorChar: a.charId }, reason: 'joined' };
+    // Apart: keep following the same anchor for GRACE_MS (hysteresis), then let go.
+    if (cur && cur.anchorChar === a.charId) {
+      const lostAt = cur.lostAt ?? now;
+      if (now - lostAt < GRACE_MS) return { next: { anchorId: a.id, anchorChar: a.charId, lostAt }, reason: 'apart' };
+    }
+    return { reason: 'apart' };
+  }
+
+  /** The characters a capture by `charId` is written for (capture.ts `sharers`), and the set a
+   *  story fight forks with (OT3 P7 fork.ts: call it without `ev` to skip the quest-stage half).
+   *  Always starts with `charId`. See the header for the rule. */
+  sharers(charId: string, ev?: CaptureEvent): string[] {
+    const out = [charId];
+    if (ev && (ev.kind === 'additem' || ev.kind === 'removeitem')) return out;
+    let causer: Player | undefined;
+    for (const p of this.deps.players()) if (p.charId === charId && p.system !== true) { causer = p; break; }
+    if (!causer) return out;
+    const party = this.deps.partyOf(causer.accountKey);
+    if (!party) return out;
+    for (const acct of party.members) {
+      if (acct === causer.accountKey) continue;
+      const m = this.deps.online(acct);
+      if (!m || m.system === true || !m.charId || out.includes(m.charId)) continue;
+      if (!(this.deps.eligible ? this.deps.eligible(causer, m) : partyNear(causer, m))) continue;
+      if (ev && !(this.deps.applies?.(ev, m.charId) ?? false)) continue;
+      out.push(m.charId);
+    }
+    return out;
+  }
+
+  /** Tests/diagnostics: how many players follow someone. */
+  get following(): number { return this.follows.size; }
+}

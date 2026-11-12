@@ -100,6 +100,7 @@ export interface PhaseFacts {
   clear(charId: string, cellKey: string, refKey: string): boolean;
 }
 import { avatarPhaseEvent } from './phase/peertags';
+import { PartyPhase, SHIFT_DIFF_CAP, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
 import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSettings, hashContentFiles, type GameData } from './core/gamedata';
 
@@ -180,6 +181,10 @@ export interface RunningServer {
   phaseFacts: PhaseFacts;
   /** OT3-265: quest effects on phase-relevant refs -> the causer's facts. */
   phaseCapture: PhaseCapture;
+  /** Parties, invites and the OT3-84 phase anchor. */
+  social: Social;
+  /** OT3-273: whose world each player sees (party anchor / stronghold host / own). */
+  partyPhase: PartyPhase;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -879,6 +884,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (maintenance.on) log('warn', 'server.maintenance_restored', { message: maintenance.message });
   } catch { /* no marker: not in maintenance, the common case */ }
   let socialRef: Social | undefined; // read by mute checks and presence (built above)
+  // OT3-273: built with the phase index below; social calls back into it on party changes.
+  let partyPhaseRef: PartyPhase | undefined;
+  let refreshParty = (): void => {};
   const socialStore = new SocialStore(sharedDir);
   const social = new Social({
     store: socialStore,
@@ -904,6 +912,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     now: () => Date.now(),
     levelOf,
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},
+    partyChanged: () => refreshParty(), // OT3-273: the party's shared world follows at once
     busyOf: (p) => busy.isBusy(p.id),
     vitalsOf: (p) => {
       const d = playerStore.getCached(p.charId)?.stats?.dynamic;
@@ -1628,10 +1637,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     alertPerCell: config.phases.alertActivePerCell,
     releaseGraceMs: config.phases.releaseGraceSec * 1000,
   }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
+  // OT3-273: whose world each player sees and acts in (a stronghold host, the party anchor,
+  // else themselves). Following is state, moved only by refreshParty below.
+  const partyPhase = new PartyPhase({
+    players: () => roster.inWorld(),
+    partyOf: (acct) => socialStore.partyOf(acct),
+    anchorOf: (party) => social.phaseAnchorOf(party),
+    online: (acct) => roster.activeForAccount(acct),
+    viewAs: (p, cellKey) => world.viewAs?.(p, cellKey),
+    eligible: (from, m) => quests.creditEligible(from, m),
+    applies: (ev, charId) => effectCheck.applies(ev, charId),
+  });
+  partyPhaseRef = partyPhase;
+  world.partyWorld = (p, cellKey) => partyPhase.partyWorldOf(p, cellKey);
+  const worldCharOf = (p: Player, cellKey: string): string => partyPhase.worldOf(p, cellKey) ?? p.charId;
   const phases = new PhaseIndex({
     facts: factsOf,
     members: () => roster.inWorld(),
     visible: cellsVisible,
+    worldOf: (m, cellKey) => partyPhase.worldOf(m as Player, cellKey),
   }, phaseBudget);
   world.phaseOverlays = (cellKey) => phases.overlays(cellKey);
   world.playerPhaseKey = (charId, cellKey) => phases.keyOf(charId, cellKey);
@@ -1641,7 +1665,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const peer = peerOfRegion(regionMap.regionOf(cellKey));
     if (!peer) return;
     for (const p of roster.inWorld()) {
-      if (p.system !== true && p.cellKey === cellKey) peer.peer.sendEvent(...avatarPhaseEvent(p.id, phases.keyOf(p.charId, cellKey)));
+      if (p.system !== true && p.cellKey === cellKey) peer.peer.sendEvent(...avatarPhaseEvent(p.id, phases.keyOf(worldCharOf(p, cellKey), cellKey)));
     }
     if (world.peerHolds?.(cellKey) === true) void world.sendCellState(peer, cellKey);
   };
@@ -1665,12 +1689,39 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const changed = phases.reconcile();
     for (const ck of changed) retagCell(ck);
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
+    // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
     const tag = phases.keyOf(charId, cellKey);
     if (!changed.has(cellKey) && tag !== tagBefore) {
-      const me = roster.inWorld().find((p) => p.charId === charId && p.system !== true);
-      if (me?.cellKey === cellKey) peerOfRegion(regionMap.regionOf(cellKey))?.peer.sendEvent(...avatarPhaseEvent(me.id, tag));
+      for (const p of roster.inWorld()) {
+        if (p.system === true || p.cellKey !== cellKey || worldCharOf(p, cellKey) !== charId) continue;
+        peerOfRegion(regionMap.regionOf(cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, tag));
+      }
     }
     return true;
+  };
+  // OT3-273: a player's world changed (partyphase.ts refresh). For every cell they can see whose
+  // view differs: the minimal deltas from the old facts to the new (one per-viewer snapshot past
+  // SHIFT_DIFF_CAP refs), then their avatar's peer tag and the stream groups follow. Cost: the
+  // cells holding facts of either character x their refs, once per shift, never per tick.
+  const deliverShift = (s: Shift): void => {
+    const p = s.player;
+    const from = s.from ?? p.charId, to = s.to ?? p.charId;
+    const hint = social.phaseHint(p.accountKey);
+    p.peer.sendEvent('PhaseShift', { reason: s.reason, viewing: s.to ? 'party' : 'own', ...(hint ?? {}) } as unknown as JsLike);
+    const cells = new Set([...Object.keys(factsOf(from) ?? {}), ...Object.keys(factsOf(to) ?? {})]);
+    for (const cellKey of cells) {
+      if (!cellsVisible(p.cellKey, cellKey) || world.viewAs?.(p, cellKey)) continue; // a stronghold view wins
+      void world.pushViewShift(p, cellKey, factsOf(from)?.[cellKey], factsOf(to)?.[cellKey], SHIFT_DIFF_CAP);
+      roster.interest.rephase(cellKey);
+    }
+    if (p.cellKey) peerOfRegion(regionMap.regionOf(p.cellKey))?.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
+    log('info', 'phase.party_shift', { name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own' });
+  };
+  refreshParty = (): void => {
+    const shifts = partyPhase.refresh();
+    if (shifts.length === 0) return;
+    syncPhases(); // followers demand the anchor's key now, not their own (budget)
+    for (const s of shifts) deliverShift(s);
   };
   const phaseFacts: PhaseFacts = {
     set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>
@@ -1698,10 +1749,22 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       playerStore.getCached(charId)?.facts?.[ev.cellKey]?.[ev.refKey]),
     isPhaseRef: (cellKey, refKey) => contentTable.isPhaseRef(cellKey, refKey),
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],
-    // P11 (party sharing) passes the party as charIds; today it is the causer alone.
-    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))
-      .every(Boolean),
+    // OT3-273: charIds = the causer, then the party members the effect applies to
+    // (partyPhase.sharers). The result is the causer's write; a sharer's no-op is not a failure.
+    writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => {
+      const ok = charIds.map((c) => changeFact(c, cellKey, refKey,
+        fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false;
+      // The reporter already shows the effect. Seeing a world it was not written to (following
+      // an anchor it does not apply to), it goes back to that world's state of the ref.
+      const reporter = skipPlayerId !== undefined ? roster.get(skipPlayerId) : undefined;
+      const sees = reporter && reporter.system !== true ? worldCharOf(reporter, cellKey) : undefined;
+      if (reporter && sees !== undefined && !charIds.includes(sees)) {
+        const theirs = factsOf(sees)?.[cellKey]?.[refKey];
+        void world.pushViewShift(reporter, cellKey, fact ? { [refKey]: fact } : {}, theirs ? { [refKey]: theirs } : {}, SHIFT_DIFF_CAP);
+      }
+      return ok;
+    },
+    sharers: (charId, ev) => partyPhase.sharers(charId, ev),
     // The peer applied an enable/disable to its ONE copy of the ref that the world did not take.
     // A ref an active overlay names is re-tagged by the cell state changeFact re-sends (it lists
     // the ref enabled with its phase keys); any other goes back to the shared doc's row, or to the
@@ -2091,10 +2154,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = () => { syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
@@ -2432,6 +2495,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     phases,
     phaseFacts,
     phaseCapture,
+    social,
+    partyPhase: partyPhaseRef!,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.

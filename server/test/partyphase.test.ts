@@ -1,0 +1,322 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-273 (P11): a party in one cell shares the anchor's world; leaving restores your own.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PartyPhase, GRACE_MS, partyNear, type PartyRef } from '../src/phase/partyphase';
+import { PhaseIndex, peerKeyOf, type CellFacts } from '../src/phase/facts';
+import { PhaseBudget, DEFAULT_PHASE_CAPS } from '../src/phase/budget';
+import { PhaseCapture, type CaptureEvent } from '../src/phase/capture';
+import { cellsVisible } from '../src/core/movement';
+import type { Player } from '../src/core/players';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const CELL = '0,0';
+const X = 'c:10:0';
+
+// ------------------------------------------------------------------ unit: the resolver
+function fakeWorld() {
+  const players = new Map<string, Player>(); // acct -> player
+  const parties: PartyRef[] = [];
+  const anchors = new Map<number, string>();
+  let now = 1_000_000;
+  let strongholdHost: { guest: string; cell: string; host: string } | undefined;
+  const add = (acct: string, cellKey = CELL): Player => {
+    const p = { id: players.size + 1, name: acct, accountKey: acct, charId: `char-${acct}`, inWorld: true, cellKey } as unknown as Player;
+    players.set(acct, p);
+    return p;
+  };
+  const pp = new PartyPhase({
+    players: () => [...players.values()].filter((p) => p.inWorld),
+    partyOf: (acct) => parties.find((x) => x.members.includes(acct)),
+    anchorOf: (party) => anchors.get(party.id) ?? party.leader,
+    online: (acct) => { const p = players.get(acct); return p?.inWorld ? p : undefined; },
+    viewAs: (p, cellKey) => strongholdHost && p.accountKey === strongholdHost.guest && cellKey === strongholdHost.cell
+      ? { charId: players.get(strongholdHost.host)!.charId, readOnly: true } : undefined,
+    now: () => now,
+  });
+  return {
+    pp, add, players, parties, anchors,
+    tick: (ms: number) => { now += ms; },
+    party: (leader: string, ...rest: string[]) => { const x = { id: parties.length + 1, leader, members: [leader, ...rest] }; parties.push(x); return x; },
+    stronghold: (guest: string, cell: string, host: string) => { strongholdHost = { guest, cell, host }; },
+  };
+}
+
+test('resolver: no party = own world, no shifts (byte-identical to before)', () => {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b');
+  assert.deepEqual(w.pp.refresh(), []);
+  assert.equal(w.pp.worldOf(a, CELL), a.charId);
+  assert.equal(w.pp.worldOf(b, CELL), b.charId);
+  assert.equal(w.pp.partyWorldOf(b, CELL), undefined);
+  assert.equal(w.pp.worldOf({ ...a, system: true } as Player, CELL), undefined, 'the peer holds every phase');
+});
+
+test('resolver: a co-present member follows the anchor; the anchor is unaffected; leaving the party restores own', () => {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b');
+  const party = w.party('a', 'b');
+  const s1 = w.pp.refresh();
+  assert.deepEqual(s1.map((s) => [s.player.name, s.from, s.to, s.reason]), [['b', undefined, a.charId, 'joined']]);
+  assert.equal(w.pp.worldOf(b, CELL), a.charId);
+  assert.equal(w.pp.worldOf(a, CELL), a.charId, 'the anchor sees their own');
+  assert.equal(w.pp.worldOf(b, '5,5'), b.charId, 'a cell out of sight is not borrowed');
+  assert.deepEqual(w.pp.refresh(), [], 'no change, no shift');
+  // Anchor change mid-cell: the leader syncs to b.
+  w.anchors.set(party.id, 'b');
+  const s2 = w.pp.refresh();
+  assert.deepEqual(s2.map((s) => [s.player.name, s.from, s.to, s.reason]).sort(),
+    [['a', undefined, b.charId, 'joined'], ['b', a.charId, undefined, 'you_anchor']]);
+  assert.equal(w.pp.worldOf(a, CELL), b.charId);
+  assert.equal(w.pp.worldOf(b, CELL), b.charId);
+  // b leaves: the party is gone, a is back in their own world at once (no grace).
+  w.parties.length = 0;
+  const s3 = w.pp.refresh();
+  assert.deepEqual(s3.map((s) => [s.player.name, s.from, s.to, s.reason]), [['a', b.charId, undefined, 'left_party']]);
+  assert.equal(w.pp.worldOf(a, CELL), a.charId);
+});
+
+test('resolver: anchor offline ends following at once', () => {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b');
+  w.party('a', 'b');
+  w.pp.refresh();
+  (a as { inWorld: boolean }).inWorld = false;
+  const s = w.pp.refresh();
+  assert.deepEqual(s.map((x) => [x.player.name, x.reason]), [['b', 'anchor_offline']]);
+  assert.equal(w.pp.worldOf(b, CELL), b.charId);
+  assert.equal(w.pp.following, 0);
+});
+
+test('resolver: walking to a far cell and back is damped by the grace window (hysteresis)', () => {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b');
+  w.party('a', 'b');
+  w.pp.refresh();
+  // Out of range (two cells away), back within the grace: never dropped.
+  b.cellKey = '2,0';
+  assert.equal(partyNear(a, b), false);
+  assert.deepEqual(w.pp.refresh(), []);
+  w.tick(GRACE_MS - 200);
+  assert.deepEqual(w.pp.refresh(), [], 'still inside the grace');
+  b.cellKey = '1,0';
+  assert.deepEqual(w.pp.refresh(), [], 'came back: nothing happened');
+  // Away for longer than the grace: dropped once, and rejoined once on return.
+  b.cellKey = '3,0';
+  w.pp.refresh();
+  w.tick(GRACE_MS + 1);
+  assert.deepEqual(w.pp.refresh().map((x) => x.reason), ['apart']);
+  assert.equal(w.pp.worldOf(b, '3,0'), b.charId);
+  b.cellKey = CELL;
+  assert.deepEqual(w.pp.refresh().map((x) => x.reason), ['joined']);
+  // An interior door is a hard edge: same predicate as party credit (cellsVisible).
+  b.cellKey = 'Seyda Neen, Arrille\'s Tradehouse';
+  assert.equal(partyNear(a, b), cellsVisible(a.cellKey, b.cellKey));
+});
+
+test('resolver: stronghold view wins inside the stronghold; the party world applies elsewhere', () => {
+  const w = fakeWorld();
+  w.add('a'); const b = w.add('b'); const h = w.add('h');
+  w.party('a', 'b');
+  w.pp.refresh();
+  w.stronghold('b', CELL, 'h');
+  assert.equal(w.pp.worldOf(b, CELL), h.charId, 'the host\'s copy, read-only');
+  assert.equal(w.pp.worldOf(b, '1,0'), 'char-a', 'next door: the anchor\'s');
+});
+
+// ------------------------------------------------------------------ unit: budget + variants
+test('budget: followers are counted under the anchor\'s key; their own key is released', () => {
+  const facts = new Map<string, Record<string, CellFacts>>([
+    ['char-a', { [CELL]: { 'c:1:0': { t: 'dead' } } }],
+    ['char-b', { [CELL]: { 'c:2:0': { t: 'dead' } } }],
+  ]);
+  const w = fakeWorld();
+  w.add('a'); w.add('b');
+  const budget = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, releaseGraceMs: 0 }, { regionOf: () => 'r', now: () => 0 });
+  const idx = new PhaseIndex({
+    facts: (c) => facts.get(c), members: () => w.players.values(), visible: cellsVisible,
+    worldOf: (m, ck) => w.pp.worldOf(m as Player, ck),
+  }, budget);
+  idx.reconcile();
+  const ka = peerKeyOf(facts.get('char-a')![CELL], CELL)!;
+  const kb = peerKeyOf(facts.get('char-b')![CELL], CELL)!;
+  assert.deepEqual(budget.activeKeys(CELL), [ka, kb].sort(), 'alone: two phases');
+  w.party('a', 'b');
+  w.pp.refresh();
+  idx.reconcile();
+  assert.deepEqual(budget.activeKeys(CELL), [ka], 'together: one phase, the anchor\'s');
+  assert.deepEqual(Object.keys(idx.overlays(CELL) ?? {}), [ka]);
+  // Variants are keyed by phase: the follower's phase IS the anchor's key, so it shares the
+  // anchor's variants (worldstate routes by viewerPhaseKey = keyOf(worldOf(p))).
+  assert.equal(idx.keyOf(w.pp.worldOf(w.players.get('b')!, CELL)!, CELL), ka);
+});
+
+// ------------------------------------------------------------------ unit: acting in the party's world
+function sharing(journals: Record<string, Record<string, number>>, opts: { present?: Set<string> } = {}) {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c', '9,9');
+  const pp = new PartyPhase({
+    players: () => w.players.values(),
+    partyOf: (acct) => w.parties.find((x) => x.members.includes(acct)),
+    anchorOf: (party) => party.leader,
+    online: (acct) => w.players.get(acct),
+    eligible: (from, m) => partyNear(from, m) && (opts.present?.has(m.accountKey) ?? true),
+    // The quest: stage 10 = "kill X". An effect applies at stage >= 10 or one step before (5).
+    applies: (_ev, charId) => (journals[charId]?.['q'] ?? 0) >= 5,
+  });
+  w.party('a', 'b', 'c');
+  return { pp, a, b, c };
+}
+const kill = (by: string): CaptureEvent => ({ kind: 'kill', origin: 'effect', cellKey: CELL, refKey: X, args: {}, causerCharId: by, fromId: 1, system: false });
+
+test('sharing (a): B (post-kill) helps anchor A (fresh, on the quest) kill X: both get dead:X', () => {
+  const { pp } = sharing({ 'char-a': { q: 5 }, 'char-b': { q: 20 } });
+  assert.deepEqual(pp.sharers('char-b', kill('char-b')), ['char-b', 'char-a']);
+  assert.deepEqual(pp.sharers('char-a', kill('char-a')), ['char-a', 'char-b'], 'B already has it: a no-op write');
+});
+
+test('sharing (d): nobody else eligible -> the causer only, never the leader by default', () => {
+  const { pp } = sharing({ 'char-a': {}, 'char-b': { q: 20 } }); // a = leader, not on the quest
+  assert.deepEqual(pp.sharers('char-b', kill('char-b')), ['char-b'], 'the leader is not written');
+  // Not co-present (c is far) or AFK: not written either.
+  const s2 = sharing({ 'char-a': { q: 5 }, 'char-b': { q: 20 }, 'char-c': { q: 5 } }, { present: new Set(['b', 'c']) });
+  assert.deepEqual(s2.pp.sharers('char-b', kill('char-b')), ['char-b'], 'a is AFK, c is far away');
+  // Inventory deltas are the causer's own counts.
+  assert.deepEqual(sharing({ 'char-a': { q: 5 } }).pp.sharers('char-b', { ...kill('char-b'), kind: 'additem', args: { item: 'x', count: 1 } }), ['char-b']);
+  // Without an event (P7 fork membership): the presence half only.
+  assert.deepEqual(sharing({}).pp.sharers('char-b'), ['char-b', 'char-a']);
+});
+
+test('sharing (c): capture writes the causer\'s fact; a sharer\'s higher-ranked fact is never overwritten', () => {
+  const facts: Record<string, CellFacts> = { 'char-a': {}, 'char-b': { [X]: { t: 'dead' } }, 'char-c': {} };
+  const writes: string[][] = [];
+  const cap = new PhaseCapture({
+    isPhaseRef: () => true,
+    facts: (c) => facts[c],
+    writeFacts: (charIds) => { writes.push(charIds); return true; },
+    sharers: (c) => [c, ...Object.keys(facts).filter((k) => k !== c)],
+  });
+  cap.capture({ kind: 'disable', origin: 'effect', cellKey: CELL, refKey: X, args: {}, causerCharId: 'char-a', fromId: 1, system: false });
+  assert.deepEqual(writes.at(-1), ['char-a', 'char-c'], 'b keeps dead:X (outranks disabled)');
+  facts['char-a'] = { [X]: { t: 'disabled' } };
+  facts['char-c'] = { [X]: { t: 'enabled' } };
+  cap.capture({ kind: 'enable', origin: 'effect', cellKey: CELL, refKey: X, args: {}, causerCharId: 'char-a', fromId: 1, system: false });
+  assert.deepEqual(writes.at(-1), ['char-a'], 'a clear only clears the same fact on a sharer');
+});
+
+// ------------------------------------------------------------------ wired: the acceptance cases
+const PEER_PASS = 'peer-secret-1';
+type Body = { enabled: string[]; disabled: string[] };
+
+async function world(t: test.TestContext) {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } },
+  });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+    const me = server.roster.inWorld().find((p) => p.name === name)!;
+    return { c, me, charId: me.charId };
+  };
+  return { server, join };
+}
+async function cellBody(c: TestClient): Promise<Body> {
+  c.inbox.events.length = 0;
+  c.sendEvent('ResyncRequest', { cellKey: CELL });
+  return (await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as Body;
+}
+const settle = () => new Promise((r) => setTimeout(r, 200));
+const xEnabled = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'ObjectEnabled'
+  && (e.value as { ref: { __refnum: { index: number } } }).ref.__refnum.index === 10).map((e) => (e.value as { enabled: boolean }).enabled);
+
+test('wired: mixed party, A leading sees X alive, B leading sees X gone; leaving restores own via deltas', async (t) => {
+  const { server, join } = await world(t);
+  const A = await join('Avis'); // fresh
+  const B = await join('Brannoc'); // post-kill
+  assert.equal(server.phaseFacts.set(B.charId, CELL, X, { t: 'dead' }), true);
+  await settle();
+  assert.ok((await cellBody(B.c)).disabled.includes(X), 'alone, B sees no X');
+  assert.ok(!(await cellBody(A.c)).disabled.includes(X), 'alone, A sees X');
+
+  // A invites, B accepts: A leads (anchor). B follows A: X comes back for B, live, no reload.
+  A.c.inbox.events.length = B.c.inbox.events.length = 0;
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  const shift = await B.c.waitEvent('PhaseShift');
+  assert.equal((shift.value as { viewing: string }).viewing, 'party');
+  await B.c.waitUntil(() => xEnabled(B.c).includes(true), 'X shown to B');
+  assert.ok(!B.c.inbox.events.some((e) => e.name === 'CellSnapshotReplace'), 'a small diff is deltas, not a snapshot');
+  assert.ok(!(await cellBody(B.c)).disabled.includes(X), 'A leading: B sees X alive');
+  assert.ok(!(await cellBody(A.c)).disabled.includes(X), 'A leading: A sees X alive');
+  assert.equal(server.partyPhase.worldOf(A.me, CELL), A.charId, 'the anchor is unaffected');
+
+  // Lead passes to B: A follows B and loses X; B is back in their own world.
+  A.c.inbox.events.length = B.c.inbox.events.length = 0;
+  assert.equal(server.social.partyLead(A.me, B.me.accountKey), 'ok');
+  await A.c.waitUntil(() => xEnabled(A.c).includes(false), 'X hidden for A');
+  assert.ok((await cellBody(A.c)).disabled.includes(X), 'B leading: A sees X gone');
+  assert.ok((await cellBody(B.c)).disabled.includes(X), 'B leading: B sees X gone');
+
+  // A's own facts were never touched by following.
+  assert.equal(server.world.viewerFacts?.(A.charId, CELL), undefined);
+  assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [X]: { t: 'dead' } });
+
+  // A leaves: own world again within the event sequence (well inside 2 s), by deltas.
+  A.c.inbox.events.length = 0;
+  const t0 = Date.now();
+  assert.equal(server.social.partyLeave(A.me.accountKey), 'ok');
+  await A.c.waitUntil(() => xEnabled(A.c).includes(true), 'X back for A');
+  assert.ok(Date.now() - t0 < 2000);
+  assert.equal((A.c.inbox.events.find((e) => e.name === 'PhaseShift')?.value as { viewing: string }).viewing, 'own');
+  assert.ok(!A.c.inbox.events.some((e) => e.name === 'CellSnapshotReplace'));
+  assert.ok(!(await cellBody(A.c)).disabled.includes(X), 'A sees their own world (X alive)');
+});
+
+test('wired: avatar tag, stream groups and refusals follow the effective world', async (t) => {
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  assert.equal(server.phaseFacts.set(A.charId, CELL, 'c:20:0', { t: 'dead' }), true);
+  await settle();
+  const ka = server.phases.keyOf(A.charId, CELL);
+  assert.ok(ka);
+  assert.equal(server.world.avatarPhaseKey(B.me, CELL), undefined, 'alone: base');
+  // The peer holds X only in A's phase.
+  server.world.phaseStream.peerState(CELL, { [X]: [ka!] });
+  assert.equal(server.world.refPresentFor(B.me, CELL, X), false, 'alone: X is not in B\'s phase');
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  assert.equal(server.world.avatarPhaseKey(B.me, CELL), ka, 'following: tagged with A\'s key');
+  assert.equal(server.world.refPresentFor(B.me, CELL, X), true, 'following: X is in B\'s phase');
+  assert.equal(server.world.phaseRefused(B.me, 'Test', CELL, X), false);
+  assert.equal(server.social.partyLeave(B.me.accountKey), 'ok');
+  assert.equal(server.world.refPresentFor(B.me, CELL, X), false, 'left: own phase again');
+});
+
+test('wired: a large diff falls back to one per-viewer CellSnapshotReplace; PhaseShift names the anchor', async (t) => {
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  for (let i = 0; i < 60; i++) assert.equal(server.phaseFacts.set(B.charId, CELL, `c:${100 + i}:0`, { t: 'disabled' }), true);
+  await settle();
+  B.c.inbox.events.length = 0;
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  const shift = (await B.c.waitEvent('PhaseShift')).value as { reason: string; anchorName: string; youAnchor: boolean };
+  assert.equal(shift.reason, 'joined');
+  assert.equal(shift.youAnchor, false);
+  assert.ok(shift.anchorName);
+  const snap = (await B.c.waitEvent('CellSnapshotReplace')).value as Body;
+  assert.ok(!snap.disabled.includes('c:100:0'), 'the frame is built for the anchor\'s world');
+  assert.equal(B.c.inbox.events.filter((e) => e.name === 'ObjectEnabled').length, 0, 'no per-ref flood');
+  assert.equal(B.c.inbox.events.filter((e) => e.name === 'CellSnapshotReplace').length, 0, 'only the one frame (taken above)');
+});

@@ -16,6 +16,7 @@ import { INPUT_DRIVING_MS } from './players';
 
 const PEER_MEMBER_TTL_MS = 10 * 60_000; // backlog 196: how long a peer-written member var stays "peer-owned" in memory
 import { cellsVisible } from './movement';
+import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
 import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { daysPassed } from './worldtime';
@@ -607,14 +608,22 @@ export class Quests {
   // client hears it as the peer-credit path does; its echo then matches and writes nothing.
   // ponytail: "behind on the same quest id" stands in for exclusive-branch detection and the
   // skipped stages' catch-up effects, which need the quest tables (OT3 step 3).
+  /** OT3-82/90, factored for OT3-273: may party member `m` share what `from` just did? Online
+   *  in the world, co-present (partyNear: the same cell or one visible from it) and at the
+   *  keyboard. The quest part (on the quest and behind / at a stage the effect applies to) is
+   *  the caller's: creditParty below, phase/partyphase.ts sharers for facts. */
+  creditEligible(from: Player, m: Player, now = Date.now()): boolean {
+    if (m.system || !m.inWorld || !partyNear(from, m)) return false;
+    return presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) });
+  }
+
   private creditParty(player: Player, questId: string, idx: number): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
-      if (!m || m.system || !m.inWorld || !cellsVisible(player.cellKey, m.cellKey)) continue;
-      if (!presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) })) continue;
+      if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
       if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
       this.ctx.players.update(m.charId, (doc) => {

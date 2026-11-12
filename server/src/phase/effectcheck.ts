@@ -116,6 +116,17 @@ export class EffectCheck {
     this.allow = new Set(deps.allow.map((s) => s.toLowerCase()));
   }
 
+  /** OT3-273: is `charId`'s journal at a stage this effect applies to (staged, or one step
+   *  from it)? Party sharing writes an effect to another member only when this holds. No
+   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only). */
+  applies(ev: CaptureEvent, charId: string): boolean {
+    const t = this.deps.tables();
+    const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
+    if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
+    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId));
+    return v === 'staged' || v === 'near';
+  }
+
   /** ok = write the fact; refuse = enforce mode and the tables do not know this effect. */
   check(ev: CaptureEvent, charId: string): 'ok' | 'refuse' {
     if (this.deps.mode === 'off' || ev.system || !KIND_OPS[ev.kind]) return 'ok';

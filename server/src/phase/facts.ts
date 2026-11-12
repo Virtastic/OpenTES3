@@ -178,6 +178,10 @@ export interface PhaseIndexDeps {
   members: () => Iterable<PhaseMember>;
   /** Can a player standing in `at` see `cellKey`? (movement.ts cellsVisible) */
   visible: (at: string | undefined, cellKey: string) => boolean;
+  /** OT3-273: whose world the member sees in the cell (partyphase.ts worldOf: a stronghold
+   *  host, a party anchor, else themselves). Unset = themselves. A member seeing someone
+   *  else's world demands THAT key, not their own: a party sharing one phase is one phase. */
+  worldOf?: (m: PhaseMember, cellKey: string) => string | undefined;
 }
 
 /** One derived (character, cell): the viewer key (all facts), the peer key (overlay only, see
@@ -244,7 +248,7 @@ export class PhaseIndex {
     }
     for (const m of this.deps.members()) {
       if (m.system === true || !this.deps.visible(m.cellKey, cellKey)) continue;
-      const e = this.entry(m.charId, cellKey);
+      const e = this.entry(this.deps.worldOf?.(m, cellKey) ?? m.charId, cellKey);
       if (e.key === undefined || out?.[e.key]) continue;
       (out ??= {})[e.key] = e.overlay;
     }
@@ -264,11 +268,20 @@ export class PhaseIndex {
       if (m.system === true) continue;
       online.add(m.charId);
       const all = this.deps.facts(m.charId);
-      if (!all) continue;
+      // OT3-273: in the cells they see through someone else (a party anchor), they demand that
+      // character's key: counted below under the anchor's facts, never their own.
+      const eff = m.cellKey !== undefined ? this.deps.worldOf?.(m, m.cellKey) : undefined;
+      const borrowed = eff !== undefined && eff !== m.charId ? this.deps.facts(eff) : undefined;
       let n = 0;
-      for (const cellKey of Object.keys(all)) {
-        n += Object.keys(all[cellKey] ?? {}).length;
-        const e = this.entry(m.charId, cellKey);
+      const demands: [string, string][] = [];
+      for (const cellKey of Object.keys(all ?? {})) {
+        n += Object.keys(all![cellKey] ?? {}).length;
+        if (this.deps.worldOf && (this.deps.worldOf(m, cellKey) ?? m.charId) !== m.charId) continue;
+        demands.push([m.charId, cellKey]);
+      }
+      for (const cellKey of Object.keys(borrowed ?? {})) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
+      for (const [charId, cellKey] of demands) {
+        const e = this.entry(charId, cellKey);
         if (e.key === undefined) continue;
         let dc = demand.get(cellKey);
         if (!dc) demand.set(cellKey, (dc = new Map()));
