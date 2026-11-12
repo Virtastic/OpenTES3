@@ -940,8 +940,77 @@ test("a non-holder's first open is not credited; the holder's roll becomes canon
   bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
   peer.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 2 }] });
   await peer.waitEvent('ContainerState');
-  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0, "the non-holder's roll was credited");
+  // OT3-278: Bob's parked open is served the holder's seed, never his own roll.
+  const first = (await bob.waitEvent('ContainerState')).value as { items: unknown };
+  assert.deepEqual(first.items, [{ id: 'ash_yam', n: 2 }], "the non-holder's roll was credited");
   bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
   const st = (await bob.waitEvent('ContainerState')).value as { items: unknown };
   assert.deepEqual(st.items, [{ id: 'ash_yam', n: 2 }]);
+});
+
+// OT3-278 (containers): nothing on the peer opens a content chest, plant or merchant by itself,
+// so a human's first open in a held cell asks the holder for its seed.
+async function heldCellWithBob(t: import('node:test').TestContext, economy: Record<string, unknown> = {}) {
+  const PEER_PASS = 'peer-secret-1';
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, economy: { noDrop: true, ...economy } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  const bob = await TestClient.connect(server.port);
+  t.after(() => bob.close());
+  await bob.joinAsNew('Bob');
+  bob.sendCellChange('0,0', 0, 0, 0);
+  await bob.waitEvent('PlayerCellChange');
+  return { server, peer, bob };
+}
+
+test('a first open in a held cell asks the holder; a take sent meanwhile waits for the seed', async (t) => {
+  const { peer, bob } = await heldCellWithBob(t);
+  bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
+  const ask = (await peer.waitEvent('ContainerSeedAsk')).value as { cellKey: string; ref: { __refnum: { index: number } } };
+  assert.equal(ask.cellKey, '0,0');
+  assert.equal(ask.ref.__refnum.index, 77);
+  // Bob's engine already moved the item: the take reaches the server before the seed.
+  bob.sendEvent('ContainerOpRequest', { ref: CONT_REF, cellKey: '0,0', opId: 1, op: 'take', itemId: 'ash_yam', n: 1 });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerOpResult').length, 0, 'the take was answered before the seed');
+  peer.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 2 }] });
+  const st = (await bob.waitEvent('ContainerState')).value as { items: unknown };
+  assert.deepEqual(st.items, [{ id: 'ash_yam', n: 2 }]);
+  const res = (await bob.waitEvent('ContainerOpResult')).value as { ok: boolean; reason?: string };
+  assert.equal(res.ok, true, `the parked take was refused: ${res.reason}`);
+});
+
+test('an empty seed from the holder is served, not asked for again', async (t) => {
+  const { peer, bob } = await heldCellWithBob(t);
+  bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0' });
+  const st = (await bob.waitEvent('ContainerState')).value as { items: unknown[] };
+  assert.deepEqual(st.items, []);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ContainerSeedAsk').length, 0, 'asked again');
+});
+
+test('a holder that never answers: the first opener seeds after the wait (fallback)', async (t) => {
+  const { peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 150 });
+  bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  const st = (await bob.waitEvent('ContainerState')).value as { items: unknown };
+  assert.deepEqual(st.items, [{ id: 'ash_yam', n: 9 }]);
+});
+
+test('containerSeedFallback = false: no answer leaves the container unseeded', async (t) => {
+  const { peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 100, containerSeedFallback: false });
+  bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  bob.sendEvent('ContainerOpRequest', { ref: CONT_REF, cellKey: '0,0', opId: 1, op: 'take', itemId: 'ash_yam', n: 1 });
+  const res = (await bob.waitEvent('ContainerOpResult')).value as { ok: boolean; reason?: string };
+  assert.equal(res.reason, 'nostate');
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0);
 });

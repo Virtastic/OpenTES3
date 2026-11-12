@@ -280,6 +280,14 @@ noDrop = true
 # client reporting it; the full browser sweep (OT3-158) is the check that every acquisition
 # path credits. A false refusal shows as omwmp_unowned_drops_refused_total; set false to back it out.
 refuseUnownedDrops = true
+# A container's first contents come from the cell's holder (the sim peer). A player's first open
+# of a chest, plant or merchant nobody opened yet asks the holder for its copy and waits this
+# long (ms) for it; their takes and purchases meanwhile wait too.
+containerSeedWaitMs = 2500
+# If the holder does not answer in time (an older peer, a ref it cannot find), the opener's own
+# roll becomes the contents (bounded like any first open). false: the container stays unopened
+# for them ("still opening") until the holder answers a later open.
+containerSeedFallback = true
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket (burst = rate)

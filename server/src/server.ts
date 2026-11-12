@@ -769,6 +769,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.charMemberVars = (charId, cellKey) => playerStore.getCached(charId)?.memberVars?.[cellKey]; // OT3-113
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
+  world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
 
   world.setInventoryOracle((player, recordId) => {
     const inv = playerStore.getCached(player.charId)?.inventory;

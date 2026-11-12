@@ -48,6 +48,8 @@ const MAX_CONTAINER_ENTRIES = 512;
 // (Creeper, Mudcrab) is 5,000-10,000. Stacks are bounded by MAX_CONTAINER_ENTRIES only
 // (backlog 344): a 64-stack cap silently refused every bigger merchant or corpse forever.
 const MAX_FIRST_OPEN_GOLD = 50_000;
+// OT3-278 (containers): openers / ops one container's pending seed ask holds (askSeed).
+const SEED_ASK_MAX_PARKED = 32;
 // Backlog 337: a far ObjectEnabled may name an exterior this many cells from the origin
 // (MAX_ABS_COORD / 8192), or an interior the session has been sent, up to this many distinct.
 const MAX_FAR_CELL_COORD = Math.floor(MAX_ABS_COORD / 8192);
@@ -2947,7 +2949,79 @@ export class WorldState {
 
   // ------------------------------------------------------------- containers
 
-  private async containerOpen(player: Player, body: LTable): Promise<void> {
+  // OT3-278 (containers): THE HOLDER IS ASKED FOR A FIRST SEED. Since OT3-130 only the cell's
+  // holder (the sim peer) may make a container's first contents canonical, and nothing on the
+  // peer opened a chest, a plant or a merchant by itself: a human's first open in a held cell
+  // got no state, every take answered `nostate`, and a purchase was undone. Now such an open is
+  // PARKED and the holder is sent ContainerSeedAsk; its ContainerOpen seeds the row as before and
+  // every parked opener (and every take/put/gold op that came in meanwhile) is then served from
+  // it. A holder that does not answer within `seedWaitMs` (an old peer, a ref it cannot resolve)
+  // falls back to the first opener's own roll (bounded like any trusted first open), so nobody is
+  // left at "still opening"; `[economy] containerSeedFallback = false` keeps them waiting instead.
+  private seedWaitMs = 2500;
+  private seedFallback = true;
+  private readonly seedAsks = new Map<string, {
+    waiters: { player: Player; body: LTable }[];
+    ops: { player: Player; body: LTable }[];
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  setContainerSeeding(waitMs: number, fallback: boolean): void {
+    this.seedWaitMs = Math.max(0, waitMs);
+    this.seedFallback = fallback;
+  }
+
+  private askSeed(player: Player, body: LTable, cellKey: string, ref: ObjRef, refKey: string, holder: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (ask) {
+      if (!ask.waiters.some((w) => w.player === player) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player, body });
+      return;
+    }
+    const timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
+    (timer as { unref?: () => void }).unref?.();
+    this.seedAsks.set(k, { waiters: [{ player, body }], ops: [], timer });
+    const hp = this.roster.get(holder);
+    hp?.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey });
+    log('info', 'world.container_seed_ask', { player: player.name, cellKey, key: refKey, holder });
+  }
+
+  /** A take/put/gold op on a container whose seed is being asked for waits for it. */
+  private parkOnSeed(player: Player, body: LTable, cellKey: string, refKey: string): boolean {
+    const ask = player.system ? undefined : this.seedAsks.get(`${cellKey}|${refKey}`);
+    if (!ask || ask.ops.length >= SEED_ASK_MAX_PARKED) return false;
+    ask.ops.push({ player, body });
+    return true;
+  }
+
+  private online(p: Player): boolean {
+    return this.roster.get(p.id) === p;
+  }
+
+  /** The holder's seed landed: serve everyone who waited, then replay their ops in order. */
+  private async seedAnswered(cellKey: string, refKey: string): Promise<void> {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    this.seedAsks.delete(k);
+    clearTimeout(ask.timer);
+    for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+    for (const o of ask.ops) if (this.online(o.player)) await this.containerOp(o.player, o.body);
+  }
+
+  private async seedTimedOut(k: string, cellKey: string): Promise<void> {
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    this.seedAsks.delete(k);
+    const waiters = ask.waiters.filter((w) => this.online(w.player));
+    log('warn', 'world.container_seed_timeout', { cellKey, key: k.slice(cellKey.length + 1), waiters: waiters.length, ops: ask.ops.length, fallback: this.seedFallback });
+    if (this.seedFallback && waiters.length) {
+      await this.containerOpen(waiters[0]!.player, waiters[0]!.body, 'fallback');
+      for (const w of waiters.slice(1)) await this.containerOpen(w.player, w.body, 'answered');
+    }
+    for (const o of ask.ops) if (this.online(o.player)) await this.containerOp(o.player, o.body);
+  }
+
+  private async containerOpen(player: Player, body: LTable, mode: 'open' | 'answered' | 'fallback' = 'open'): Promise<void> {
     const got = await this.docAndRef(player, body, 'ContainerOpen');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -2966,15 +3040,20 @@ export class WorldState {
       cont = doc.containers[ref.key] = { items: [], stateSeq: 1, stash: true };
       this.cells.markDirty(cellKey);
     }
-    if (!cont || (!cont.stash && isUnseededContainer(cont, doc.actorDeaths?.[ref.key] !== undefined))) {
+    // 'answered': the holder just seeded this row (maybe empty, which stays "unseeded" for the
+    // next cell entry): serve it as it is rather than ask again.
+    if (!cont || (mode !== 'answered' && !cont.stash && isUnseededContainer(cont, doc.actorDeaths?.[ref.key] !== undefined))) {
       // OT3-130 LEDGER SOURCES. Levelled lists and Random roll per ENGINE, so a contents list
       // is only authoritative from the engine that simulates the cell: the world peer, or the
       // cell's holder. Every later count is server-derived (take/put conserve against this
       // seed; gold moves by delta). A non-holder's roll legitimately differs and is never
       // credited -- the cell stays unseeded until the holder (or peer) opens it.
       const holder = this.authority.holderOf(cellKey);
-      if (player.system !== true && ((holder !== undefined && holder !== player.id)
-          || (holder === undefined && this.outageHolds(cellKey, player)))) { // OT3-278: unseeded until simulated
+      if (player.system !== true && mode !== 'fallback' && holder !== undefined && holder !== player.id) {
+        this.askSeed(player, body, cellKey, ref, ref.key, holder); // answered by its ContainerOpen
+        return;
+      }
+      if (player.system !== true && mode !== 'fallback' && holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: unseeded until simulated
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
         return;
       }
@@ -3076,13 +3155,14 @@ export class WorldState {
       items: player.system ? view.items.map((i) => ({ ...i })) : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key)),
       stateSeq: view.stateSeq,
       ...(cont.gold !== undefined ? { gold: cont.gold } : {}),
-    });
+    });    if (player.system === true || mode === 'fallback') await this.seedAnswered(cellKey, ref.key);
   }
 
   private async containerOp(player: Player, body: LTable, held = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
+    if (this.parkOnSeed(player, body, cellKey, ref.key)) return; // its first seed is on its way
     const opId = finite(body.get('opId'));
     if (opId !== undefined && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });

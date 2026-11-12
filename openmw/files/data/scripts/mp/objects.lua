@@ -1418,6 +1418,27 @@ handlers.MP_ContainerState = function(data)
     applyMerchantGold(obj, data.gold)
 end
 
+-- OT3-278 (containers): THE SERVER ASKS THE HOLDER FOR A FIRST SEED. Only the holder's copy may
+-- become a container's first contents (worldstate.ts containerOpen), and nothing here opened a
+-- chest, a plant or a merchant by itself -- so a player's first open in a cell this peer holds
+-- got no state at all. The answer is the ordinary first-opener read of OUR copy, at once (the
+-- peer has no window to wait for: its cells are loaded), one-shot like a script-op read.
+handlers.MP_ContainerSeedAsk = function(data)
+    if not mp.isSystem() then return end
+    local obj = resolveBody(data)
+    if not (obj and obj:isValid()) then
+        print('[mp] container seed ask: ref not resolvable here, the server falls back')
+        return
+    end
+    local live = false
+    if types.Actor.objectIsInstance(obj) then
+        local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
+        live = not (okd and dead) -- a living actor is asked about for its barter stock
+    end
+    if not lootStore(obj, live) or containerOpenPending[obj.id] then return end
+    containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }
+end
+
 handlers.MP_ContainerUpdate = function(data)
     local obj = resolveBody(data)
     local key = data.net and netKey(data.net) or (obj and refKeyOfObj(obj))

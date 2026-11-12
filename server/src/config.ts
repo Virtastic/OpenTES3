@@ -174,6 +174,10 @@ export interface Config {
     /** Refuse a drop of something the sender does not hold, instead of only counting it.
      *  Needs clients that report acquisitions per event (PlayerItemAcquired). */
     refuseUnownedDrops: boolean;
+    /** OT3-278: how long a human's first open in a held cell waits for the holder's seed. */
+    containerSeedWaitMs: number;
+    /** OT3-278: on no answer, the first opener's own roll seeds the row (else it stays unseeded). */
+    containerSeedFallback: boolean;
   };
   // Phase 3.5 storage locker, on this server's disk (CL9: v2 has no S3 backend; endpoint,
   // region, bucket and the keys are still parsed for the frozen dashboard, and ignored).
@@ -784,6 +788,8 @@ function validate(t: Tree): Config {
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),
       refuseUnownedDrops: optBool(t, 'economy', 'refuseUnownedDrops', true),
+      containerSeedWaitMs: optNonNeg(t, 'economy', 'containerSeedWaitMs', 2500),
+      containerSeedFallback: optBool(t, 'economy', 'containerSeedFallback', true),
     },
     locker: {
       // ON UNLESS SOMEBODY SAYS OTHERWISE. There was no off switch: "enabled" meant "storage
