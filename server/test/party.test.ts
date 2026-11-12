@@ -307,3 +307,30 @@ test('party: the looking-for-group flag is persisted', () => {
   assert.equal(w.store.isLfg('a'), false);
   w.stop();
 });
+
+test('party invites and friend requests: pair cooldown, sender cap, per-target cap; private refuses requests', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const t = w.add('t');
+  assert.equal(w.social.partyInvite(a, 't'), 'ok');
+  assert.equal(w.social.partyInvite(a, 't'), 'too_many_requests', 'the same pair inside the cooldown');
+  w.tick(31_000);
+  assert.equal(w.social.partyInvite(a, 't'), 'ok', 'after the cooldown');
+  // Many strangers at one target: capped at 6 per window.
+  const res: string[] = [];
+  for (let i = 0; i < 8; i++) res.push(w.social.partyInvite(w.add(`s${i}`), 't'));
+  assert.deepEqual(res.filter((r) => r === 'ok').length, 4, 'two from a already count; four more strangers get through');
+  // One sender at many targets: capped at 10 per window.
+  const spammer = w.add('spam'); const out: string[] = [];
+  for (let i = 0; i < 12; i++) out.push(w.social.partyInvite(spammer, w.add(`v${i}`).accountKey));
+  assert.equal(out.filter((r) => r === 'ok').length, 10);
+  w.tick(11 * 60_000);
+  assert.equal(w.social.partyInvite(spammer, w.add('late').accountKey), 'ok', 'the window rolls');
+  // Friend requests: same gate; private targets refuse them.
+  const f = w.add('f');
+  assert.equal(w.social.requestFriend(a, 'f'), 'sent');
+  assert.equal(w.social.requestFriend(a, 'f'), 'too_many_requests');
+  w.store.setPresenceMode('p', 'private'); w.add('p');
+  assert.equal(w.social.requestFriend(a, 'p'), 'private');
+  assert.equal(w.social.requestFriend(f, 'a'), 'accepted', 'answering a request is never refused');
+  w.stop();
+});

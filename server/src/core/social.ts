@@ -26,6 +26,13 @@ interface SocialTuning {
   // A party whose leader (or synced anchor) has been offline this long hands the lead (or the
   // anchor) on to the longest-present online member. 0 = never (the pre-fix behaviour).
   partyLeadGraceMs: number;
+  // Unsolicited party invites and friend requests (anyone can type a handle): the same sender
+  // to the same target once per pairCooldownMs; a sender at most senderCap per spamWindowMs;
+  // a target at most targetCap from NON-friends per spamWindowMs. Refused as too_many_requests.
+  pairCooldownMs?: number;
+  senderCap?: number;
+  targetCap?: number;
+  spamWindowMs?: number;
 }
 
 export const socialTuning: SocialTuning = {
@@ -34,6 +41,10 @@ export const socialTuning: SocialTuning = {
   inviteTtlMs: 2 * 60 * 1000,
   presenceGraceMs: 15_000,
   partyLeadGraceMs: 2 * 60_000,
+  pairCooldownMs: 30_000,
+  senderCap: 10,
+  targetCap: 6,
+  spamWindowMs: 10 * 60_000,
 };
 
 interface FriendView {
@@ -136,6 +147,35 @@ export class Social {
   // two griefers in one minute is two reports, the same one twice is spam.
   private readonly lastReportAt = new Map<string, number>();
   private static readonly REPORT_COOLDOWN_MS = 30_000;
+
+  // OT3-278: invite/request spam. In memory per world process: a sender spread across worlds
+  // gets a cap per world, which still bounds the toasts any one target sees per window.
+  private readonly spamSent = new Map<string, number[]>();
+  private spamRefused(kind: 'party' | 'friend', from: AccountKey, to: AccountKey): boolean {
+    const t = this.tuning;
+    const now = this.d.now();
+    const win = t.spamWindowMs ?? 600_000;
+    const recent = (k: string): number[] => {
+      const a = (this.spamSent.get(k) ?? []).filter((x) => now - x < win);
+      this.spamSent.set(k, a);
+      return a;
+    };
+    const pair = recent(`${kind}|p|${from}|${to}`);
+    const sender = recent(`${kind}|s|${from}`);
+    const friends = this.d.store.areFriends(from, to);
+    const target = recent(`${kind}|t|${to}`);
+    const refuse = (pair.length > 0 && now - pair[pair.length - 1]! < (t.pairCooldownMs ?? 30_000))
+      || sender.length >= (t.senderCap ?? 10)
+      || (!friends && target.length >= (t.targetCap ?? 6));
+    if (refuse) {
+      log('info', 'social.spam_refused', { kind, from, to, sent: sender.length, received: target.length });
+      return true;
+    }
+    pair.push(now); sender.push(now);
+    if (!friends) target.push(now);
+    if (this.spamSent.size > 50_000) this.spamSent.clear(); // bounded; a clear only forgives
+    return false;
+  }
 
   // ------------------------------------------------------------------ presence
 
@@ -410,6 +450,10 @@ export class Social {
     if (this.d.store.blockedEitherWay(from, to)) return 'blocked';
     if (this.d.store.areFriends(from, to)) return 'already_friends';
     const now = this.d.now();
+    const answering = this.d.store.hasRequest(to, from, now);
+    // 'private' means do not contact me; answering their own request is not contact.
+    if (!answering && this.presenceMode(to) === 'private') return 'private';
+    if (!answering && this.spamRefused('friend', from, to)) return 'too_many_requests';
 
     // If they already asked us, this IS the acceptance. Otherwise two people who both
     // pressed "add friend" sit forever holding requests for each other.
@@ -884,6 +928,7 @@ export class Social {
     if (party && party.leader !== from) return 'not_leader';
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
+    if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
     this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: from, fromName: player.name });
     return 'ok';

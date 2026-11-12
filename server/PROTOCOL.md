@@ -1171,11 +1171,19 @@ Client → server:
   `PartyLead{name|acct}` · `PartySync{name|acct}` · `PartyLeave{}`. Each is answered by
   `SocialResult{op=<name>, ok, detail}` (a decline's `detail` is the inviter's account, so the
   client can drop that card). `PartySync` lines the party's world up on the named member
-  (see docs/WORLD-MODEL.md, Parties).
+  (see docs/WORLD-MODEL.md, Parties). OT3-278: a `PartyInvite` or a `FriendRequest` is
+  refused with `detail="too_many_requests"` when the same sender asked the same target in the
+  last 30 s, the sender sent 10 in the last 10 min, or the target received 6 from non-friends
+  in the last 10 min; a `FriendRequest` to a `private` player is refused with `private`
+  (answering their own request still works).
+- Away leader (OT3-278): a leader offline `[limits] partyLeadGraceSec` (120 s) hands the lead to
+  the longest-present online member; a synced anchor offline as long is cleared. Members get a
+  `ChatMessage{channel="server"}` line and a fresh `PartyState` (and `PhaseShift` when their
+  world changes). The synced anchor and the LFG flags are persisted.
 - `PartyTravel{state=<cell left>, value=<fare>}` — the leader's client saw itself travel
   (OT3-79); members get `PartyFollowPrompt`.
 - `PartyFollow{acct}` · `PartyFollowDecline{acct}` — a member's answer to the prompt.
-- `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, in memory only); both
+- `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, persisted since OT3-278); both
   answered with `PartyFinder`.
 - `MentorOptIn{state}` — answered by `SocialResult`.
 - `DuelRequest{name}` · `PvpFlag{state}` — PvP consent (`src/core/pvp-consent.ts`).

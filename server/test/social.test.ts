@@ -195,8 +195,10 @@ test('social: outstanding friend requests are capped', () => {
   const alice = w.add('alice', 'Alice');
   for (let i = 0; i < socialTuning.maxOutstandingRequests; i++) w.add(`u${i}`, `User${i}`);
   for (let i = 0; i < socialTuning.maxOutstandingRequests; i++) {
+    w.advance(61_000); // OT3-278: paced under the per-sender rate gate, so this tests the outstanding cap
     assert.equal(w.social.requestFriend(alice, `User${i}`), 'sent');
   }
+  w.advance(61_000);
   w.add('extra', 'Extra');
   assert.equal(w.social.requestFriend(alice, 'Extra'), 'too_many_requests',
     'an uncapped request channel is a spam vector that costs the sender nothing');
