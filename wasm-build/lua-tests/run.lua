@@ -10906,6 +10906,14 @@ do
   end
 end
 
+-- Finding 24: the peer's escort diagnostic read the leader's recordId unguarded.
+do
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check("companion.lua's escort diagnostic reads the leader's recordId only inside pcall",
+    cp:find("local okr, leader = pcall(function() return t and tostring(t.recordId) or 'none' end)", 1, true) ~= nil
+      and not cp:find("t and tostring(t.recordId) or 'none',", 1, true))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

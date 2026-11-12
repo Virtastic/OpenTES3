@@ -280,8 +280,11 @@ return {
                         local t = pkg.target
                         local okd, d = pcall(function() return (t.position - self.position):length() end)
                         local okp, dp = pcall(function() return (pkg.destPosition - self.position):length() end)
+                        -- OT3-278: the leader may be a handle not loaded here; its recordId threw
+                        -- and skipped the combat, travel and follow reports below.
+                        local okr, leader = pcall(function() return t and tostring(t.recordId) or 'none' end)
                         print(string.format('[mp] %s on peer: %s leader=%s at %s; dest %s away; pos=(%.0f,%.0f,%.0f)',
-                            pkg.type, tostring(self.object.recordId), t and tostring(t.recordId) or 'none',
+                            pkg.type, tostring(self.object.recordId), okr and leader or '?',
                             okd and string.format('%.0f', d) or '?', okp and string.format('%.0f', dp) or '?',
                             self.position.x, self.position.y, self.position.z))
                     end
