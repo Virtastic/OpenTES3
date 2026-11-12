@@ -420,4 +420,38 @@ function M.staleObject(id, fields)
   })
 end
 
+-- Every `mp.<name>` / `mpapi.<name>` a script reads (comments and strings ignored), for the
+-- check against the bindings mwmp/luabindings.cpp actually registers. The runner's mp stub
+-- answers ANY name with a no-op, so a typo or a binding that only a test build has was
+-- invisible here and "attempt to call a nil value" in the engine.
+function M.mpMembers(src)
+  local toks, out = M.lex(src), {}
+  for k = 1, #toks - 2 do
+    local t = toks[k]
+    if t.t == 'name' and (t.v == 'mp' or t.v == 'mpapi') and toks[k + 1].v == '.' and toks[k + 2].t == 'name'
+      and not (toks[k - 1] and (toks[k - 1].v == '.' or toks[k - 1].v == ':')) then
+      -- pcall(mp.x, ...) and `if mp.x then` / `mp.x and ...` probe for a binding on purpose.
+      local guarded = (toks[k - 1] and toks[k - 1].v == '(' and toks[k - 2] and toks[k - 2].v == 'pcall')
+        or (toks[k + 3] and (toks[k + 3].v == 'then' or toks[k + 3].v == 'and'))
+      out[#out + 1] = { line = t.line, name = toks[k + 2].v, guarded = guarded or false }
+    elseif t.t == 'name' and t.v == 'require' and toks[k + 1].v == '(' and toks[k + 2].v == 'openmw.mp'
+      and toks[k + 3].v == ')' and toks[k + 4] and toks[k + 4].v == '.' then
+      out[#out + 1] = { line = t.line, name = toks[k + 5].v }
+    end
+  end
+  return out
+end
+
+-- The api["name"] bindings in mwmp/luabindings.cpp: all of them, and those only an
+-- OMW_TEST_HOOKS engine has.
+function M.mpBindings(cpp)
+  local all, testOnly, inTest = {}, {}, false
+  for l in (cpp .. '\n'):gmatch('([^\n]*)\n') do
+    if l:match('^#ifdef OMW_TEST_HOOKS') then inTest = true
+    elseif inTest and l:match('^#endif') then inTest = false end
+    for nm in l:gmatch('api%["([%w_]+)"%]') do all[nm] = true; if inTest then testOnly[nm] = true end end
+  end
+  return all, testOnly
+end
+
 return M

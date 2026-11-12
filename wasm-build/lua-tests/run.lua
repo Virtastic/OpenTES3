@@ -9637,6 +9637,24 @@ do
   for _, nm in ipairs(names) do if not ctxOf[nm] and nm ~= 'buildflags' then unreached[#unreached + 1] = nm end end
   check('every mp/*.lua is reachable from mp.omwscripts (so its context is known)', #unreached == 0, table.concat(unreached, ','))
 
+  -- openmw.mp: every binding a script names is one the engine registers.
+  do
+    local all, testOnly = sandbox.mpBindings(rd('./openmw/apps/openmw/mwmp/luabindings.cpp'))
+    local missing, hookOnly = {}, {}
+    for _, nm in ipairs(names) do
+      local src = rd(MP .. nm .. '.lua'); local th = sandbox.testhookLines(src)
+      for _, u in ipairs(sandbox.mpMembers(src)) do
+        if not all[u.name] and not u.guarded then missing[#missing + 1] = nm .. '.lua:' .. u.line .. ' mp.' .. u.name
+        elseif testOnly[u.name] and not th[u.line] then hookOnly[#hookOnly + 1] = nm .. '.lua:' .. u.line .. ' mp.' .. u.name end
+      end
+    end
+    check('every mp.<binding> an mp script names exists in mwmp/luabindings.cpp', #missing == 0, table.concat(missing, ', '))
+    local u = sandbox.mpMembers("mp.sendTypo(1)\npcall(mp.maybe, 1)\nif mp.later then end\n-- mp.inComment()")
+    check('static: an unbound mp.x is seen, a probed one (pcall / if mp.x then) is not',
+      #u == 3 and u[1].name == 'sendTypo' and not u[1].guarded and u[2].guarded and u[3].guarded and not all.sendTypo)
+    check('...and a test-engine-only binding (OMW_TEST_HOOKS) is named only inside @testhook', #hookOnly == 0, table.concat(hookOnly, ', '))
+  end
+
   -- The checker catches what bit us, and the neighbours of it.
   local function kinds(src)
     local issues = sandbox.scan(src); local out = {}
