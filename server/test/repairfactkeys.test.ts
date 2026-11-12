@@ -56,6 +56,8 @@ const CHARS = {
   both: { facts: { [CELL]: { 'c:13:0': { t: 'dead' }, 'c:13:1': { t: 'disabled' } } } },
   // A builtin.omwscripts key the tables cannot place: reported only. A non-table key: not judged.
   odd: { facts: { [CELL]: { 'c:99:0': { t: 'dead' }, 'c:77:1': { t: 'dead' } } } },
+  // OT3-305: the scanner key AND the same fact under its world key (kill credit, then /quest set): the copy goes.
+  dup: { facts: { [CELL]: { 'c:10:0': { t: 'dead' }, 'c:10:1': { t: 'dead' } } } },
   // Stamped with another list: skipped.
   other: { keyspace: ['builtin.omwscripts', 'X.esp', 'Morrowind.esm'], facts: { [CELL]: { 'c:10:0': { t: 'dead' } } } },
 };
@@ -67,6 +69,7 @@ test('dry run reports, writes nothing; findings are conservative', () => {
   const got = r.findings.map((f) => `${f.charId} ${f.refKey} ${f.outcome}${f.to ? ' ' + f.to : ''}`).sort();
   assert.deepEqual(got, [
     'both c:13:0 conflict c:13:1',
+    'dup c:10:0 duplicate c:10:1',
     'legacy c:10:0 rewrite c:10:1',
     'legacy c:12:1 ambiguous c:12:2',
     'odd c:99:0 unresolved',
@@ -75,7 +78,7 @@ test('dry run reports, writes nothing; findings are conservative', () => {
   ]);
   assert.deepEqual(r.skippedStamped, ['other']);
   assert.deepEqual(Object.keys(facts(dir, 'legacy')[CELL]!), ['c:10:0', 'c:12:1'], 'dry run wrote nothing');
-  assert.match(formatRepairReport(r), /rewrite 1, conflict 1, ambiguous 2, unresolved 2, skipped 1/);
+  assert.match(formatRepairReport(r), /rewrite 1, duplicate 1, conflict 1, ambiguous 2, unresolved 2, skipped 1/);
 });
 
 test('--apply needs a backup dir, writes a verified backup, rewrites only the legacy keys, and is idempotent', () => {
@@ -84,7 +87,8 @@ test('--apply needs a backup dir, writes a verified backup, rewrites only the le
   const backupDir = join(dir, 'backups');
   const r = repairFactKeys({ data: dir, tables, apply: true, backupDir });
   assert.ok(r.backup && existsSync(r.backup));
-  assert.deepEqual(r.applied, { keysRewritten: 1, charactersWritten: 1 });
+  assert.deepEqual(r.applied, { keysRewritten: 1, duplicatesDropped: 1, charactersWritten: 2 });
+  assert.deepEqual(facts(dir, 'dup')[CELL], { 'c:10:1': { t: 'dead' } }, 'the redundant scanner copy is dropped');
   assert.deepEqual(facts(dir, 'legacy')[CELL], { 'c:10:1': { t: 'dead' }, 'c:12:1': { t: 'disabled' } }, 'the ambiguous key stays');
   assert.deepEqual(facts(dir, 'real')[CELL], CHARS.real.facts[CELL], 'a valid Morrowind.esm fact is never rewritten');
   assert.deepEqual(facts(dir, 'pastEnd')[CELL], CHARS.pastEnd.facts[CELL]);
@@ -97,7 +101,7 @@ test('--apply needs a backup dir, writes a verified backup, rewrites only the le
   assert.ok('c:10:0' in (JSON.parse((b.prepare("SELECT doc FROM players WHERE key = 'legacy'").get() as { doc: string }).doc) as { facts: Record<string, object> }).facts[CELL]!);
   b.close();
   const again = repairFactKeys({ data: dir, tables, apply: true, backupDir });
-  assert.equal(again.findings.filter((f) => f.outcome === 'rewrite').length, 0);
+  assert.equal(again.findings.filter((f) => f.outcome === 'rewrite' || f.outcome === 'duplicate').length, 0);
   assert.equal(again.applied, undefined, 'nothing to write: no second backup, no transaction');
 });
 

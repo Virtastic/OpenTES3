@@ -258,6 +258,20 @@ export function provablyMiskeyedFacts(doc: Pick<PlayerDoc, 'facts'>, names: read
   return n;
 }
 
+/** OT3-305: the subset of provablyMiskeyedFacts whose file index is PAST THE END of `names`: a key of
+ *  a plugin since removed from the list (builds before OT3-265 never remapped character keys).
+ *  It is not scanner space and tools/repair-fact-keys.ts can only report it (`unresolved`). */
+export function pastListFacts(doc: Pick<PlayerDoc, 'facts'>, names: readonly string[]): number {
+  let n = 0;
+  for (const refs of Object.values(doc.facts ?? {})) {
+    for (const k of Object.keys(refs)) {
+      const m = /^c:-?\d+:(-?\d+)$/.exec(k);
+      if (m && Number(m[1]) >= names.length) n++;
+    }
+  }
+  return n;
+}
+
 export const MAX_CLAIMS = 256;
 
 type LivePosition = { cellKey: string; x: number; y: number; z: number };
@@ -453,18 +467,24 @@ export class PlayerStore {
   /** OT3-265: says LOUDLY at boot when characters hold facts provably written in the scanner's
    *  key space (provablyMiskeyedFacts). They survive only until the content list next changes:
    *  a remap then moves the scanner's Tribunal/mod keys by the wrong file name, past repair. */
-  warnMiskeyedFacts(names: readonly string[]): { chars: number; facts: number } {
+  warnMiskeyedFacts(names: readonly string[]): { chars: number; facts: number; pastList: { chars: number; facts: number } } {
     let chars = 0, facts = 0;
+    // OT3-305: keys past the end of the list are counted apart. The repair tool cannot place them
+    // (`unresolved`), so folded into this warning they kept it firing after a successful repair.
+    const pastList = { chars: 0, facts: 0 };
     try {
       const rows = this.db.prepare("SELECT key, json_extract(doc, '$.facts') AS f FROM players WHERE json_extract(doc, '$.facts') IS NOT NULL").all() as { key: string; f: string }[];
       for (const row of rows) {
         const cached = this.cache.get(row.key);
-        const n = provablyMiskeyedFacts(cached ?? { facts: JSON.parse(row.f) as PlayerDoc['facts'] }, names);
+        const doc = cached ?? { facts: JSON.parse(row.f) as PlayerDoc['facts'] };
+        const past = pastListFacts(doc, names);
+        const n = provablyMiskeyedFacts(doc, names) - past;
         if (n) { chars++; facts += n; }
+        if (past) { pastList.chars++; pastList.facts += past; }
       }
     } catch (err) {
       log('warn', 'players.miskeyed_facts_check_failed', { error: String(err) });
-      return { chars, facts };
+      return { chars, facts, pastList };
     }
     if (facts) {
       log('warn', 'players.facts_in_scanner_keyspace', {
@@ -474,7 +494,15 @@ export class PlayerStore {
           + 'content-list / load-order change and before tools/migrate-quest-facts.ts (server/README.md, OT3-265 runbook).',
       });
     }
-    return { chars, facts };
+    if (pastList.facts) {
+      log('warn', 'players.facts_past_content_list', {
+        ...pastList,
+        note: 'facts keyed to a content file index past the end of the world\'s list (a plugin removed while an older build ran) '
+          + 'name no ref and never apply. repair-fact-keys reports them `unresolved` and cannot place them; '
+          + 'leave them or clear them by hand (/facts clear). Not a reason to hold back a load-order change.',
+      });
+    }
+    return { chars, facts, pastList };
   }
 
   setLivePositionProvider(fn: (key: string) => LivePosition | undefined): void {

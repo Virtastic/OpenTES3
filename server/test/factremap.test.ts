@@ -145,8 +145,23 @@ test('boot warns about facts provably in the scanner key space, and only those',
   (process.stdout as { write: unknown }).write = (c: string | Uint8Array, ...rest: unknown[]) => { lines.push(String(c)); return (orig as (...a: unknown[]) => boolean)(c, ...rest); };
   let r;
   try { r = s2.warnMiskeyedFacts(OLD); } finally { (process.stdout as { write: unknown }).write = orig; }
-  assert.deepEqual(r, { chars: 1, facts: 2 });
+  assert.deepEqual(r, { chars: 1, facts: 2, pastList: { chars: 0, facts: 0 } });
   const warn = lines.find((l) => l.includes('players.facts_in_scanner_keyspace'));
   assert.ok(warn && warn.includes('repair-fact-keys'), `no loud warning naming the tool: ${lines.join('')}`);
+  await s2.close();
+});
+
+// OT3-305: a key past the end of the list (a removed plugin's) is not scanner space and the repair
+// tool cannot place it: counted apart, so the scanner warning clears once the repair has run.
+test('a fact keyed past the end of the content list is reported apart from the scanner-space warning', async () => {
+  const { pastListFacts } = await import('../src/persist/playerstore');
+  assert.equal(pastListFacts({ facts: { a: { [K(1, 0)]: { t: 'dead' }, [K(3, 9)]: { t: 'dead' } } } }, OLD), 1);
+  const dir = tmpDataDir();
+  const s = new PlayerStore(dir);
+  s.adoptContentList(OLD);
+  s.update('stale', (d) => Object.assign(d, { facts: { cellA: { [K(12, 7)]: { t: 'disabled' } } } }));
+  await s.close();
+  const s2 = new PlayerStore(dir);
+  assert.deepEqual(s2.warnMiskeyedFacts(OLD), { chars: 0, facts: 0, pastList: { chars: 1, facts: 1 } });
   await s2.close();
 });

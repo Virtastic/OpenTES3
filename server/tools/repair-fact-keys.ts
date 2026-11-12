@@ -13,7 +13,8 @@
 //     as-is and never touched, whatever else matches);
 //   - it IS a ref of its cell in the raw (scanner-keyed) phase-refs.json;
 //   - mapped scanner -> world (rekeyPhaseTable's mapping) it becomes a key that IS a phase ref
-//     of the cell, and the character has no fact under that key already (else: `conflict`);
+//     of the cell, and the character has no fact under that key already (the SAME fact there:
+//     `duplicate`, the scanner copy is dropped; a different one: `conflict`, left alone);
 //   - AND IT IS PROVABLY NOT A WORLD KEY: its file index names no content plugin of the world's
 //     list. In practice that is index 0 (builtin.omwscripts holds no refs, so `c:R:0` can only
 //     be the scanner's Morrowind.esm), or any other index whose entry is not an .esm/.esp/
@@ -61,7 +62,7 @@ export interface RepairOptions {
 }
 export interface KeyFinding {
   charId: string; cellKey: string; refKey: string;
-  outcome: 'rewrite' | 'conflict' | 'ambiguous' | 'unresolved';
+  outcome: 'rewrite' | 'duplicate' | 'conflict' | 'ambiguous' | 'unresolved';
   to?: string; id?: string;
 }
 export interface RepairReport {
@@ -70,7 +71,7 @@ export interface RepairReport {
   findings: KeyFinding[];
   skippedStamped: string[];
   backup?: string;
-  applied?: { keysRewritten: number; charactersWritten: number };
+  applied?: { keysRewritten: number; duplicatesDropped: number; charactersWritten: number };
 }
 
 const PLUGIN = /\.(esm|esp|omwaddon)$/i;
@@ -126,7 +127,15 @@ export function repairFactKeys(o: RepairOptions): RepairReport {
           if (refKey in r && target !== undefined && target in w) {
             const id = w[target]?.id;
             if (!notWorld) { report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'ambiguous', to: target, ...(id ? { id } : {}) }); continue; }
-            if (target in facts) { report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'conflict', to: target, ...(id ? { id } : {}) }); continue; }
+            if (target in facts) {
+              // OT3-305: the SAME fact under the right key already (kill credit wrote c:R:1, a later
+              // `/quest set ... effects` the scanner's c:R:0): the scanner copy is redundant and is
+              // dropped. A different fact there is a real conflict: left alone, decided by hand.
+              const same = JSON.stringify(facts[target]) === JSON.stringify(facts[refKey]);
+              report.findings.push({ charId: row.key, cellKey, refKey, outcome: same ? 'duplicate' : 'conflict', to: target, ...(id ? { id } : {}) });
+              if (same) { delete facts[refKey]; touched = true; }
+              continue;
+            }
             report.findings.push({ charId: row.key, cellKey, refKey, outcome: 'rewrite', to: target, ...(id ? { id } : {}) });
             facts[target] = facts[refKey]!;
             delete facts[refKey];
@@ -157,7 +166,8 @@ export function repairFactKeys(o: RepairOptions): RepairReport {
         for (const [key, doc] of rewrites) upd.run(JSON.stringify(doc), key);
         players.exec('COMMIT');
       } catch (e) { players.exec('ROLLBACK'); throw e; }
-      report.applied = { keysRewritten: report.findings.filter((f) => f.outcome === 'rewrite').length, charactersWritten: rewrites.size };
+      report.applied = { keysRewritten: report.findings.filter((f) => f.outcome === 'rewrite').length,
+        duplicatesDropped: report.findings.filter((f) => f.outcome === 'duplicate').length, charactersWritten: rewrites.size };
     }
     return report;
   } finally {
@@ -173,11 +183,11 @@ export function formatRepairReport(r: RepairReport): string {
   }
   for (const k of r.skippedStamped) out.push(`  skipped    ${k}: stamped with another content list (let the server load it first)`);
   const n = (o: KeyFinding['outcome']): number => r.findings.filter((f) => f.outcome === o).length;
-  out.push(`totals: rewrite ${n('rewrite')}, conflict ${n('conflict')}, ambiguous ${n('ambiguous')}, unresolved ${n('unresolved')}, skipped ${r.skippedStamped.length}`);
+  out.push(`totals: rewrite ${n('rewrite')}, duplicate ${n('duplicate')}, conflict ${n('conflict')}, ambiguous ${n('ambiguous')}, unresolved ${n('unresolved')}, skipped ${r.skippedStamped.length}`);
   if (n('ambiguous')) out.push('ambiguous: may be a valid fact on a ref the phase tables do not list; never rewritten. Check each by hand.');
   if (r.backup) out.push(`backup: ${r.backup}\n  restore: stop the server; cp ${r.backup} ${r.playersDb}; rm -f ${r.playersDb}-wal ${r.playersDb}-shm`);
-  if (r.applied) out.push(`applied: ${r.applied.keysRewritten} keys in ${r.applied.charactersWritten} characters`);
-  else if (r.mode === 'dry-run' && n('rewrite')) out.push('dry run: nothing written. Re-run with --apply --backup-dir <dir> to rewrite.');
+  if (r.applied) out.push(`applied: ${r.applied.keysRewritten} keys rewritten, ${r.applied.duplicatesDropped} duplicates dropped, in ${r.applied.charactersWritten} characters`);
+  else if (r.mode === 'dry-run' && (n('rewrite') || n('duplicate'))) out.push('dry run: nothing written. Re-run with --apply --backup-dir <dir> to rewrite.');
   return out.join('\n');
 }
 
