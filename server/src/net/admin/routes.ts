@@ -20,7 +20,8 @@
 //   GET  /admin/api/overview           [viewer]    (unchanged shape)
 //   GET  /admin/api/reports            [moderator] (unchanged shape)
 //   POST /admin/api/action             [moderator] (unchanged shape)
-//   POST /admin/api/command            [moderator] the full ADMIN_COMMANDS console
+//   POST /admin/api/command            [moderator] the full ADMIN_COMMANDS console: {line} or {cmd, args[]}
+//   GET  /admin/api/audit?outcome=&cmd= [moderator] admin_audit rows, newest first (OT3-295)
 //   GET  /admin/api/facts?who=         [moderator] one character's world facts (OT3-277)
 //   POST /admin/api/facts              [moderator] clear facts: runs /facts through the command gate
 //   GET  /admin/api/settings           [viewer]    every section, values + help
@@ -139,6 +140,12 @@ export interface AdminDeps {
   /** Run one ADMIN_COMMANDS entry as `actor`. Returns the same text the chat path returns. */
   runCommand(actor: { accountKey: string; name: string; rank: number }, line: string):
     Promise<{ ok: boolean; message: string }>;
+  /** OT3-295: one command with its arguments already split (the dashboard's forms): no parser,
+   *  so a name with spaces, quotes or any letter arrives exactly as typed. */
+  runStructured?(actor: { accountKey: string; name: string; rank: number }, cmd: string, args: string[]):
+    Promise<{ ok: boolean; message: string }>;
+  /** OT3-295: the durable admin_audit rows, newest first, filtered by outcome / command. */
+  auditRows?(limit: number, filter: { outcome?: 'ok' | 'refused' | 'error'; cmd?: string; before?: number }): unknown[];
   /** OT3-277: a character's world facts (the World facts panel). An `error` field = not found / off. */
   factsList?(who: string): Promise<unknown>;
   /** OT3-277: one /facts command with its args kept whole (cell keys contain spaces). */
@@ -652,10 +659,19 @@ export function adminRoutes(deps: AdminDeps) {
     if (method === 'POST' && path === '/admin/api/command') {
       const ctx = await gate(req, res, auth, 'moderator');
       if (!ctx) return true;
-      const body = await readJson<{ line?: string }>(req, res, 16 * 1024);
+      const body = await readJson<{ line?: string; cmd?: string; args?: unknown }>(req, res, 16 * 1024);
       if (body === undefined) return true;
+      // OT3-295: {cmd, args[]} from the dashboard's forms, {line} from the raw command box.
+      const structured = body.cmd !== undefined;
+      const cmd = String(body.cmd ?? '').trim();
+      const args = Array.isArray(body.args) ? body.args : [];
+      if (structured && (!/^[a-z]{1,32}$/i.test(cmd) || !Array.isArray(body.args) || args.length > 64
+        || !args.every((a) => typeof a === 'string' && a.length <= 4096) || !deps.runStructured)) {
+        json(res, 400, { ok: false, message: 'cmd must be a command name and args an array of at most 64 strings' });
+        return true;
+      }
       const line = String(body.line ?? '').trim();
-      if (line === '') { json(res, 400, { ok: false, message: 'empty command' }); return true; }
+      if (!structured && line === '') { json(res, 400, { ok: false, message: 'empty command' }); return true; }
       // The dashboard role maps onto the in-game rank the command table already enforces, so
       // there is exactly one privilege model rather than two that must be kept in agreement.
       //
@@ -665,10 +681,28 @@ export function adminRoutes(deps: AdminDeps) {
       // same person, the same server, two different answers. Rank 2 keeps the dangerous
       // things (setrank, console) at rank 3, which is owner-only either way.
       const rank = ctx.role === 'owner' ? 3 : ctx.role === 'moderator' ? 2 : 0;
-      const result = await deps.runCommand(
-        { accountKey: ctx.accountKey, name: ctx.accountName, rank }, line,
-      );
+      const who = { accountKey: ctx.accountKey, name: ctx.accountName, rank };
+      const result = structured
+        ? await deps.runStructured!(who, cmd, args as string[])
+        : await deps.runCommand(who, line);
       json(res, 200, result);
+      return true;
+    }
+
+    // --- OT3-295: the durable audit (admin_audit), with an outcome filter -----------------------
+    if (method === 'GET' && path === '/admin/api/audit' && deps.auditRows) {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      const outcome = url.searchParams.get('outcome') ?? '';
+      const cmd = (url.searchParams.get('cmd') ?? '').trim().toLowerCase();
+      const before = Number(url.searchParams.get('before') ?? '');
+      if (outcome && !['ok', 'refused', 'error'].includes(outcome)) { json(res, 400, { error: 'outcome is ok, refused or error' }); return true; }
+      if (cmd && !/^[a-z]{1,32}$/.test(cmd)) { json(res, 400, { error: 'bad cmd' }); return true; }
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200) || 200));
+      json(res, 200, { rows: deps.auditRows(limit, {
+        ...(outcome ? { outcome: outcome as 'ok' | 'refused' | 'error' } : {}),
+        ...(cmd ? { cmd } : {}),
+        ...(Number.isInteger(before) && before > 0 ? { before } : {}),
+      }) });
       return true;
     }
 

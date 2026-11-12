@@ -176,7 +176,8 @@ test('rank and outrank: a player cannot, a moderator cannot act on an admin, a r
   assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearall']), /A reason is required/);
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' } }, 'nothing was cleared');
   const rows = audit().filter((r) => r.cmd === 'facts');
-  assert.deepEqual(rows.map((r) => r.outcome).sort(), ['ok', 'ok', 'ok', 'refused']);
+  // OT3-295: the outrank refusals are `refused` and the missing reason an `error` (they were 'ok').
+  assert.deepEqual(rows.map((r) => r.outcome).sort(), ['error', 'refused', 'refused', 'refused']);
   void A;
 });
 

@@ -16,7 +16,7 @@
 // rather than "unknown command": a moderator who cannot ban should learn that, and hiding
 // the command's existence buys nothing when the command list is in the protocol doc.
 
-import type { AuditRow, LoginLog } from './admin-audit';
+import type { AuditOutcome, AuditRow, LoginLog } from './admin-audit';
 import type { Schedule } from './schedule';
 import type { LedgerEntry } from './trade';
 import type { PlayerDoc } from '../persist/playerstore';
@@ -29,6 +29,7 @@ import { broadcastChat } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
 import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
+import { questEffectsSummary, type QuestEffects } from './quest-effects';
 
 // OT3-191: 1 is the helper tier (kick, mute, reports); 2 adds bans, give and restore.
 // 4 is the platform itself (the gateway's erase-kick) and is never assignable.
@@ -51,29 +52,6 @@ export async function operatorRank(accounts: Pick<AccountStore, 'get' | 'keyForU
   if (name === SHARED_TOKEN_ACTOR) return 1;
   const a = await accounts.get(accounts.keyForUsername(name) ?? name.toLowerCase());
   return dashboardRank(a?.dashboardRole, a?.rank);
-}
-
-// OT3-191: staff act only on people BELOW them; equal rank is refused too (a moderator
-// cannot kick or mute another moderator). Acting on yourself stays allowed.
-function outranks(rank: number, name: string, actor: Player): boolean {
-  return rank >= actor.rank && name.toLowerCase() !== actor.name.toLowerCase();
-}
-
-// OT3-20: a target's standing is the HIGHEST of its live in-game rank, its account rank and
-// its dashboard role. The dashboard owner usually plays at in-game rank 0, so checking the
-// in-game rank alone let a moderator ban the owner. Returns the refusal sentence, which names
-// the target's rank so the actor knows why, or undefined when the action may go ahead.
-async function refuseTarget(ctx: AdminCtx, actor: Player, name: string, liveRank = 0, accountKey?: string): Promise<string | undefined> {
-  // Unit-test contexts may carry no account store; the live rank still applies then.
-  const account = ctx.accounts
-    ? await ctx.accounts.get(accountKey ?? ctx.accounts.keyForUsername(name) ?? name.toLowerCase())
-    : undefined;
-  const rank = Math.max(liveRank, account?.rank ?? 0, dashboardRank(account?.dashboardRole, account?.rank));
-  if (!outranks(rank, name, actor)) return undefined;
-  const label = RANK_NAMES[rank] ?? `rank ${rank}`;
-  return rank >= 3
-    ? `${name} is not below your rank: they are the ${label}, and staff cannot act on the ${label}.`
-    : `${name} is not below your rank: they are ${label === 'admin' ? 'an' : 'a'} ${label} and you are ${RANK_NAMES[actor.rank] ?? `rank ${actor.rank}`}.`;
 }
 
 const MAX_ARG = 256;
@@ -109,7 +87,7 @@ interface AdminCtx {
   // Plugin veto: false = this actor may not run this command (default allow).
   allow(actor: Player, cmd: string): boolean;
   // OT3-183: the durable audit table (admin-audit.ts). Absent in tests that do not care.
-  audit?: { write(row: AuditRow): void };
+  audit?: { write(row: AuditRow): void; recent?(limit: number, filter?: { outcome?: AuditOutcome; cmd?: string; before?: number }): AuditRow[] };
   // OT3-184: point-in-time character restore (PlayerStore.restoreTo).
   restore?(charKey: string, at: number): number | undefined;
   // OT3-185: the moderator mute (Social.setServerMuted); until = epoch ms, absent = permanent.
@@ -130,62 +108,143 @@ interface AdminCtx {
     rename?(charKey: string, name: string): Promise<{ old: string } | string>;
     /** OT3-277: the account that owns a character (outrank checks on an offline target). */
     accountOf?(charKey: string): string | undefined;
+    /** OT3-295: an offline character by its display name (case-insensitive), and a key's name. */
+    byName?(name: string): string | undefined;
+    nameOf?(charKey: string): string | undefined;
   };
+  // OT3-295: `/quest set ... effects` (quest-effects.ts). Absent = the flag reports it is off.
+  questEffects?: Pick<QuestEffects, 'apply'>;
   // OT3-277: the staff world-fact tools (phase/factadmin.ts). Absent = /facts reports it is off.
   facts?: FactAdmin;
 }
 
-// OT3-277: resolve a character for a fact edit WITHOUT disconnecting it: fact writes go through
-// phaseFacts, so an online player's screen follows live. Outrank applies online and offline.
-async function factTarget(ctx: AdminCtx, actor: Player, who: string): Promise<{ charId: string; label: string } | string> {
-  const online = ctx.roster.findByName(who);
-  if (online) {
-    const refused = await refuseTarget(ctx, actor, online.name, online.rank, online.accountKey);
-    return refused ?? { charId: online.charId, label: online.name };
-  }
-  if (!ctx.chars) return 'Offline character tools are not available on this world.';
-  const charKey = await ctx.chars.resolve(who);
-  if (!charKey) return `No character "${who}".`;
-  const live = ctx.roster.activeForChar?.(charKey);
-  // The owning account: the live session's, the store's answer, else `who` named the account.
-  const acct = live?.accountKey ?? ctx.chars.accountOf?.(charKey);
-  if (acct || charKey !== who) {
-    const refused = await refuseTarget(ctx, actor, live?.name ?? who, live?.rank ?? 0, acct);
-    if (refused) return refused;
-  }
-  return { charId: charKey, label: live?.name ?? who };
+// OT3-191: staff act only on people BELOW them; equal rank is refused too (a moderator
+// cannot kick or mute another moderator). Acting on yourself stays allowed.
+function outranks(rank: number, t: { name: string; accountKey?: string }, actor: Player): boolean {
+  const self = (t.accountKey !== undefined && t.accountKey === actor.accountKey) || t.name.toLowerCase() === actor.name.toLowerCase();
+  return rank >= actor.rank && !self;
 }
+
+function outrankSentence(name: string, rank: number, actor: Player): string {
+  const label = RANK_NAMES[rank] ?? `rank ${rank}`;
+  return rank >= 3
+    ? `${name} is not below your rank: they are the ${label}, and staff cannot act on the ${label}.`
+    : `${name} is not below your rank: they are ${label === 'admin' ? 'an' : 'a'} ${label} and you are ${RANK_NAMES[actor.rank] ?? `rank ${actor.rank}`}.`;
+}
+
+// OT3-295: ONE resolver for every staff action that names somebody, online or offline.
+//
+// A target's standing is the HIGHEST of its live in-game rank (online only), its ACCOUNT's
+// rank and that account's dashboard role (OT3-20: the dashboard owner usually plays at in-game
+// rank 0). An OFFLINE character has no live rank, so its standing is its owning account's: the
+// live session's account, else accounts.characterOwner (the account doc that lists the
+// character), else -- when `who` named an account -- that account. A character whose account no
+// longer exists (erased; its PlayerDoc left behind) has nobody to protect: standing 0, marked
+// `orphan` in the audit. The lookup never falls back to "an account whose username equals the
+// character's name": that would rank a stranger's character by a namesake's account.
+//
+// Before this, /unstick, /restoreitem, /quest set|clear, /rename and /restore ran the outrank
+// check only for an ONLINE target, so a moderator could edit an offline admin's character.
+export type TargetKind = 'online' | 'account' | 'char';
+export interface StaffTarget {
+  kind: TargetKind;
+  /** The name at the time: the character's (char / online) or the account's display name. */
+  name: string;
+  charKey?: string;
+  accountKey?: string;
+  online?: Player;
+  rank: number;
+  orphan?: boolean;
+}
+export type TargetRefusal = { refuse: 'notfound' | 'outrank' | 'unavailable'; text: string };
+
+export async function resolveTarget(ctx: AdminCtx, actor: Player, who: string, kind: TargetKind,
+  opts: { outrank?: boolean } = {}): Promise<StaffTarget | TargetRefusal> {
+  let t: StaffTarget;
+  if (kind === 'online') {
+    const p = ctx.roster.findByName(who);
+    if (!p) return { refuse: 'notfound', text: `No player named "${who}".` };
+    t = { kind, name: p.name, charKey: p.charId, accountKey: p.accountKey, online: p, rank: p.rank ?? 0 };
+  } else if (kind === 'account') {
+    if (!ctx.accounts) return { refuse: 'unavailable', text: 'Accounts are not available on this world.' };
+    const key = ctx.accounts.keyForUsername(who) ?? who.toLowerCase();
+    const account = await ctx.accounts.get(key);
+    if (!account) return { refuse: 'notfound', text: `No account named "${who}".` };
+    const p = ctx.roster.activeForAccount?.(key) ?? ctx.roster.findByName(account.name);
+    t = { kind, name: account.name, accountKey: key, ...(p ? { online: p, charKey: p.charId } : {}), rank: p?.rank ?? 0 };
+  } else {
+    const p = ctx.roster.findByName(who);
+    if (p) {
+      t = { kind, name: p.name, charKey: p.charId, accountKey: p.accountKey, online: p, rank: p.rank ?? 0 };
+    } else {
+      if (!ctx.chars) return { refuse: 'unavailable', text: 'Offline character tools are not available on this world.' };
+      const byName = ctx.chars.byName?.(who);
+      const charKey = byName ?? await ctx.chars.resolve(who);
+      if (!charKey) return { refuse: 'notfound', text: `No character "${who}".` };
+      const live = ctx.roster.activeForChar?.(charKey);
+      const named = ctx.accounts?.keyForUsername(who);
+      const accountKey = live?.accountKey ?? ctx.chars.accountOf?.(charKey) ?? (byName ? undefined : named);
+      const charName = live?.name ?? ctx.chars.nameOf?.(charKey);
+      t = { kind, name: charName ?? who, charKey, ...(accountKey ? { accountKey } : {}), ...(live ? { online: live } : {}), rank: live?.rank ?? 0 };
+    }
+  }
+  // The owning account's standing (unit-test contexts may carry no account store).
+  if (t.accountKey && ctx.accounts) {
+    const account = await ctx.accounts.get(t.accountKey);
+    if (account) t.rank = Math.max(t.rank, account.rank ?? 0, dashboardRank(account.dashboardRole, account.rank));
+    else if (kind === 'char' && !t.online) t.orphan = true;
+  } else if (kind === 'char' && !t.online && !t.accountKey) t.orphan = true;
+  if (opts.outrank !== false && outranks(t.rank, t, actor)) return { refuse: 'outrank', text: outrankSentence(t.name, t.rank, actor) };
+  return t;
+}
+const refused = (x: StaffTarget | TargetRefusal): x is TargetRefusal => 'refuse' in x;
+
+// OT3-295: what one Admin.exec call writes to admin_audit besides the result text. Every exit of
+// a command sets it: `no(why, text)` for a refusal or an error, `on(target)` once the target is
+// resolved, `audit()` for what changed. ok | refused (minrank, veto, outrank) | error (args,
+// notfound, unavailable, invalid, exception).
+const REFUSED_WHY = new Set(['minrank', 'veto', 'outrank']);
+export class AuditRec {
+  outcome: AuditOutcome = 'ok';
+  why = '';
+  reason?: string;
+  targetKey?: string;
+  targetName?: string;
+  fields: Record<string, unknown> = {};
+  no(why: string, text: string): string {
+    this.outcome = REFUSED_WHY.has(why) ? 'refused' : 'error';
+    this.why = why;
+    return text;
+  }
+  on(t: StaffTarget): void {
+    this.targetKey = t.charKey ?? t.accountKey ?? t.name;
+    this.targetName = t.name;
+    if (t.accountKey) this.fields.account = t.accountKey;
+    if (t.orphan) this.fields.orphan = true;
+  }
+  /** Resolution failed: record who was named and why it stopped. */
+  miss(who: string, r: TargetRefusal): string {
+    this.targetKey ??= who;
+    return this.no(r.refuse, r.text);
+  }
+}
+const usage = (rec: AuditRec, text: string) => rec.no('args', text.startsWith('usage') ? text : `usage: ${text}`);
 
 // OT3-180..182: resolve a character for an offline edit. An online target is disconnected
 // first: a live client would write its own state straight back over the edit.
-async function offlineChar(ctx: AdminCtx, actor: Player, who: string): Promise<{ charKey: string; label: string } | string> {
-  if (!ctx.chars) return 'Offline character tools are not available on this world.';
-  const online = ctx.roster.findByName(who);
-  const refused = online && await refuseTarget(ctx, actor, online.name, online.rank, online.accountKey);
-  if (refused) return refused;
-  const charKey = online?.charId ?? await ctx.chars.resolve(who);
-  if (!charKey) return `No character "${who}".`;
-  if (online) {
+async function offlineChar(ctx: AdminCtx, actor: Player, who: string, rec: AuditRec, why: string): Promise<{ charKey: string; label: string } | string> {
+  const t = await resolveTarget(ctx, actor, who, 'char');
+  if (refused(t)) return rec.miss(who, t);
+  rec.on(t);
+  if (t.online) {
     // Synchronous: the logout flush lands now, so the edit after this is the last write.
-    online.peer.disconnect('KICKED', `${actor.name} is fixing your character; rejoin to continue.`);
-    ctx.resume.revokeAccount(online.accountKey);
+    t.online.peer.disconnect('KICKED', why);
+    ctx.resume.revokeAccount(t.online.accountKey); // after: teardown parks a resume ticket
   }
-  return { charKey, label: online?.name ?? who };
+  return { charKey: t.charKey!, label: t.name };
 }
 
 const MAX_MUTE_MINUTES = 60 * 24 * 30;
-
-// A mute may land on someone offline (the usual case: they spammed and left), so it resolves
-// the ACCOUNT like /ban does, not an online player.
-async function muteTarget(ctx: AdminCtx, actor: Player, name: string): Promise<{ key: string; name: string; online?: Player } | string> {
-  const key = ctx.accounts.keyForUsername(name) ?? name.toLowerCase();
-  const account = await ctx.accounts.get(key);
-  if (!account) return `No account named "${name}".`;
-  const online = ctx.roster.findByName(account.name);
-  const refused = await refuseTarget(ctx, actor, account.name, online?.rank, key);
-  if (refused) return refused;
-  return { key, name: account.name, online };
-}
 
 /** The commands a rank may run, one line each. The dashboard's catalog is the same table. */
 function adminHelpLines(rank: number): string[] {
@@ -198,11 +257,7 @@ interface AdminCommandSpec {
   minRank: number;
   usage: string;
   help: string;
-  run(ctx: AdminCtx, actor: Player, args: string[]): string | Promise<string>;
-}
-
-function targetOf(ctx: AdminCtx, name: string | undefined): Player | undefined {
-  return name ? ctx.roster.findByName(name) : undefined;
+  run(ctx: AdminCtx, actor: Player, args: string[], rec: AuditRec): string | Promise<string>;
 }
 
 // Everything a player can name is untrusted text: bound it before it reaches a filename,
@@ -239,14 +294,14 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 0, // reading is public; SETTING is gated below (rank 2)
     usage: '/motd [text]',
     help: 'show the message of the day, or set it (rank 2)',
-    run(ctx, actor, args) {
+    run(ctx, actor, args, rec) {
       const text = args.join(' ').trim();
       if (!text) return `MOTD: ${ctx.motd()}`;
-      if (actor.rank < 2) return refusal('motd', 2, actor.rank);
-      if (text.length > 512) return 'MOTD too long (max 512 chars).';
+      if (actor.rank < 2) return rec.no('minrank', refusal('motd', 2, actor.rank));
+      if (text.length > 512) return rec.no('args', 'MOTD too long (max 512 chars).');
       ctx.setMotd(text);
       broadcastChat(ctx.roster, { channel: 'server', text });
-      audit(actor, 'motd', { text });
+      audit(rec, actor, 'motd', { text });
       return `MOTD set to: ${text}`;
     },
   },
@@ -254,9 +309,9 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/reports [n]',
     help: 'list the most recent player reports (moderator)',
-    async run(ctx, _actor, args) {
+    async run(ctx, _actor, args, rec) {
       const n = args[0] === undefined ? 10 : Number(args[0]);
-      if (!Number.isInteger(n) || n < 1 || n > MAX_REPORT_LIST) return `usage: /reports [1-${MAX_REPORT_LIST}]`;
+      if (!Number.isInteger(n) || n < 1 || n > MAX_REPORT_LIST) return usage(rec, `/reports [1-${MAX_REPORT_LIST}]`);
       const found = await ctx.moderation.reports.list(n);
       if (found.length === 0) return 'No reports on file.';
       return found
@@ -272,17 +327,18 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/triage <report#> <claim|close|open> [staff]',
     help: 'claim, close or reopen a player report (moderator)',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const id = Number(String(args[0] ?? '').replace(/^#/, ''));
       const verb = args[1];
       const to = { claim: 'assigned', close: 'closed', open: 'open' } as const;
       if (!Number.isInteger(id) || id < 1 || !(verb === 'claim' || verb === 'close' || verb === 'open')) {
-        return 'usage: /triage <report#> <claim|close|open> [staff]';
+        return usage(rec, '/triage <report#> <claim|close|open> [staff]');
       }
+      rec.targetKey = `report#${id}`;
       const who = verb === 'claim' ? (arg(args, 2) ?? actor.name) : verb === 'close' ? actor.name : undefined;
       // Close names the closer only when nobody had claimed it (COALESCE keeps a claimant).
-      if (!ctx.moderation.reports.setStatus(id, to[verb], who)) return `No report #${id}.`;
-      audit(actor, 'triage', { report: id, status: to[verb], assignee: who });
+      if (!ctx.moderation.reports.setStatus(id, to[verb], who)) return rec.no('notfound', `No report #${id}.`);
+      audit(rec, actor, 'triage', { report: id, status: to[verb], assignee: who });
       return `Report #${id} is ${to[verb]}${who && verb === 'claim' ? ` (${who})` : ''}.`;
     },
   },
@@ -294,22 +350,27 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // and is the fastest way for them to tell a moderator what is wrong.
   quest: {
     minRank: 0,
-    usage: '/quest [player] | /quest set <player|charKey> <questId> <index> | /quest clear <player|charKey> <questId>',
-    help: 'inspect quest state, or (moderator) force or clear a stage when a quest is stuck',
-    async run(ctx, actor, args) {
-      if (!ctx.questRepair) return 'Quest repair is not available on this world.';
+    usage: `/quest [player] | /quest set <player|charKey> <questId> <index> [effects] | /quest clear <player|charKey> <questId>`,
+    help: 'inspect quest state, or (moderator) force or clear a stage when a quest is stuck; `effects` also applies the world changes of the stages up to it',
+    async run(ctx, actor, args, rec) {
+      if (!ctx.questRepair) return rec.no('unavailable', 'Quest repair is not available on this world.');
       const sub = args[0] ?? '';
       if (sub === 'set' || sub === 'clear') {
         // OT3-182: works offline; an online target is disconnected so its rejoin's JournalSync
         // carries the change (a live client would otherwise keep its own journal).
-        if (actor.rank < 1) return 'Only a moderator can force a quest stage.';
-        const [, who, rawQuest, raw] = args;
-        const usage = sub === 'set' ? 'usage: /quest set <player|charKey> <questId> <index>' : 'usage: /quest clear <player|charKey> <questId>';
-        if (!who || !rawQuest || (sub === 'set') !== (raw !== undefined)) return usage;
+        if (actor.rank < 1) return rec.no('minrank', 'Only a moderator can force a quest stage.');
+        const [, who, rawQuest, raw, flag] = args;
+        const use = sub === 'set' ? '/quest set <player|charKey> <questId> <index> [effects]' : '/quest clear <player|charKey> <questId>';
+        const okShape = sub === 'set'
+          ? raw !== undefined && args.length <= 5 && (flag === undefined || flag.toLowerCase() === 'effects')
+          : raw === undefined;
+        if (!who || !rawQuest || !okShape) return usage(rec, use);
+        const effects = sub === 'set' && flag !== undefined;
         const questId = rawQuest.toLowerCase();
         const index = sub === 'set' ? Number(raw) : 0;
-        if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) return 'Index must be a whole number.';
-        const got = await offlineChar(ctx, actor, who);
+        if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) return rec.no('args', 'Index must be a whole number.');
+        if (effects && !ctx.questEffects) return rec.no('unavailable', 'World changes (effects) are not available on this world.');
+        const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
         if (typeof got === 'string') return got;
         ctx.chars!.edit(got.charKey, (doc) => {
           if (sub === 'set') {
@@ -325,20 +386,27 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         // OT3-277: and the world facts the quest's later stages caused (the NPC it killed or
         // moved comes back for this character), unless another reached quest also produces them.
         const facts = ctx.facts ? await ctx.facts.clear(got.charKey, { scope: 'quest', questId, ...(sub === 'set' ? { indexAfter: index } : {}) }) : undefined;
-        audit(actor, 'quest', { sub, target: got.charKey, questId, ...(sub === 'set' ? { index } : {}),
-          ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}) });
+        // OT3-295: opt-in, the world changes of every stage up to `index` as this character's facts.
+        const applied = effects ? await ctx.questEffects!.apply(got.charKey, questId, index) : undefined;
+        audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}),
+          ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}),
+          ...(applied ? { factsSet: applied.set, factsUndone: applied.cleared, factsFailed: applied.failed.length,
+            effectsSkipped: applied.skipped } : {}) });
         const head = sub === 'set'
           ? `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
           : `Cleared ${got.label}'s ${questId} (applies on their next login).`;
-        return facts && (facts.removed.length || facts.kept.length || facts.failed.length)
-          ? `${head}\n${clearSummary(got.label, facts, `quest ${questId}`)}` : head;
+        const parts = [head];
+        if (facts && (facts.removed.length || facts.kept.length || facts.failed.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
+        if (effects) parts.push(applied ? questEffectsSummary(got.label, applied) : 'No world changes applied: no effect tables on this world.');
+        return parts.join('\n');
       }
       const who = sub === '' ? actor.name : sub;
       if (sub !== '' && actor.rank < 1 && who.toLowerCase() !== actor.name.toLowerCase()) {
-        return 'You can only inspect your own quests.';
+        return rec.no('minrank', 'You can only inspect your own quests.');
       }
       const target = ctx.roster.findByName(who);
-      if (!target) return `${who} is not online.`;
+      if (!target) return rec.no('notfound', `${who} is not online.`);
+      rec.targetKey = target.charId; rec.targetName = target.name;
       const state = ctx.questRepair.inspect(target.charId);
       const entries = Object.entries(state.journal).sort(([a], [b]) => a.localeCompare(b));
       if (entries.length === 0) return `${target.name} has no journal entries.`;
@@ -352,26 +420,44 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: FACTS_USAGE,
     help: 'list or clear a character\'s world facts (an NPC gone or back only for them), online or offline',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const fa = ctx.facts;
-      if (!fa) return 'World facts are not available on this world.';
-      return runFactsCommand({
+      if (!fa) return rec.no('unavailable', 'World facts are not available on this world.');
+      const sep = args.indexOf('--');
+      if (sep >= 0) rec.reason = args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG);
+      let resolvedTarget = false;
+      const out = await runFactsCommand({
         admin: fa,
-        target: (who) => factTarget(ctx, actor, who),
-        logCleared: (fields) => log('info', 'admin.facts_cleared', fields),
+        // The one resolver, without the disconnect: fact writes reach an online screen live.
+        target: async (who) => {
+          const t = await resolveTarget(ctx, actor, who, 'char');
+          if (refused(t)) return rec.miss(who, t);
+          rec.on(t);
+          resolvedTarget = true;
+          return { charId: t.charKey!, label: t.name };
+        },
+        logCleared: (fields) => {
+          audit(rec, actor, 'facts', { scope: fields.scope, what: fields.what, removed: fields.removed, kept: fields.kept, failed: fields.failed });
+          log('info', 'admin.facts_cleared', fields);
+        },
       }, actor.name, args);
+      if (rec.outcome === 'ok' && (out.startsWith('usage:') || out.startsWith('A reason is required'))) rec.no('args', out);
+      else if (rec.outcome === 'ok' && resolvedTarget && out.startsWith('No character')) rec.no('notfound', out);
+      else if (rec.outcome === 'ok' && !resolvedTarget) rec.targetKey ??= args[0];
+      return out;
     },
   },
   chatlog: {
     minRank: 1,
     usage: '/chatlog <player> [minutes]',
     help: 'read one player\'s recent chat (moderator)',
-    async run(ctx, _actor, args) {
+    async run(ctx, _actor, args, rec) {
       const name = arg(args, 0);
-      if (!name) return 'usage: /chatlog <player> [minutes]';
+      if (!name) return usage(rec, '/chatlog <player> [minutes]');
+      rec.targetKey = name; rec.targetName = name;
       const minutes = args[1] === undefined ? 15 : Number(args[1]);
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_CHATLOG_MINUTES) {
-        return `minutes must be an integer 1-${MAX_CHATLOG_MINUTES}.`;
+        return rec.no('args', `minutes must be an integer 1-${MAX_CHATLOG_MINUTES}.`);
       }
       const lines = await ctx.moderation.chat.readRecent(minutes, name);
       if (lines.length === 0) return `No chat from "${name}" in the last ${minutes} min.`;
@@ -386,42 +472,43 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/mentor <player> revoke|restore',
     help: 'revoke or restore a Novice-channel mentor (moderator)',
-    run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      const target = targetOf(ctx, name);
       const sub = args[1];
-      if (!target || (sub !== 'revoke' && sub !== 'restore')) {
-        return name && !target ? `No player named "${name}".` : 'usage: /mentor <player> revoke|restore';
-      }
-      if (!ctx.setMentor) return 'Mentors are not available on this world.';
+      if (!name || (sub !== 'revoke' && sub !== 'restore')) return usage(rec, '/mentor <player> revoke|restore');
+      if (!ctx.setMentor) return rec.no('unavailable', 'Mentors are not available on this world.');
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
       // Restore clears the revoke to 'off': the player opts back in themselves.
-      const r = ctx.setMentor(target, sub === 'revoke' ? 'revoked' : 'off');
-      if (r !== 'ok') return `/mentor failed: ${r}`;
-      audit(actor, 'mentor', { target: target.name, sub });
-      return sub === 'revoke' ? `${target.name} can no longer mentor.` : `${target.name} may opt in as a mentor again.`;
+      const r = ctx.setMentor(t.online!, sub === 'revoke' ? 'revoked' : 'off');
+      if (r !== 'ok') return rec.no('invalid', `/mentor failed: ${r}`);
+      audit(rec, actor, 'mentor', { sub });
+      return sub === 'revoke' ? `${t.name} can no longer mentor.` : `${t.name} may opt in as a mentor again.`;
     },
   },
   mute: {
     minRank: 1,
     usage: `/mute <account> <minutes 1-${MAX_MUTE_MINUTES}|perm> [reason]`,
     help: 'silence an account\'s chat everywhere; a timed mute lifts itself (moderator)',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
       const span = args[1];
       const minutes = span === 'perm' ? 0 : Number(span);
       if (!name || !(span === 'perm' || (Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_MUTE_MINUTES))) {
-        return `usage: /mute <account> <minutes 1-${MAX_MUTE_MINUTES}|perm> [reason]`;
+        return usage(rec, `/mute <account> <minutes 1-${MAX_MUTE_MINUTES}|perm> [reason]`);
       }
-      if (!ctx.setMuted) return 'Mutes are not available on this world.';
-      const t = await muteTarget(ctx, actor, name);
-      if (typeof t === 'string') return t;
+      if (!ctx.setMuted) return rec.no('unavailable', 'Mutes are not available on this world.');
+      const t = await resolveTarget(ctx, actor, name, 'account');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
       const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || `muted by ${actor.name}`;
       const until = minutes > 0 ? Date.now() + minutes * 60_000 : undefined;
-      ctx.setMuted(t.key, true, until, reason);
+      ctx.setMuted(t.accountKey!, true, until, reason);
       t.online?.peer.sendEvent('ChatMessage', {
         channel: 'server', text: `You are muted ${minutes > 0 ? `for ${minutes} min` : 'until a moderator lifts it'}: ${reason}`,
       });
-      audit(actor, 'mute', { target: t.name, minutes: minutes || 'perm', reason });
+      audit(rec, actor, 'mute', { minutes: minutes || 'perm', reason });
       return `Muted ${t.name} ${minutes > 0 ? `for ${minutes} min` : 'permanently'}: ${reason}`;
     },
   },
@@ -429,14 +516,15 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/unmute <account>',
     help: 'lift a moderator mute (moderator)',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      if (!name) return 'usage: /unmute <account>';
-      if (!ctx.setMuted) return 'Mutes are not available on this world.';
-      const t = await muteTarget(ctx, actor, name);
-      if (typeof t === 'string') return t;
-      ctx.setMuted(t.key, false);
-      audit(actor, 'unmute', { target: t.name });
+      if (!name) return usage(rec, '/unmute <account>');
+      if (!ctx.setMuted) return rec.no('unavailable', 'Mutes are not available on this world.');
+      const t = await resolveTarget(ctx, actor, name, 'account');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      ctx.setMuted(t.accountKey!, false);
+      audit(rec, actor, 'unmute', {});
       return `Unmuted ${t.name}.`;
     },
   },
@@ -444,16 +532,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/kick <player> [reason]',
     help: 'disconnect a player (they may reconnect)',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      const target = targetOf(ctx, name);
-      if (!target) return name ? `No player named "${name}".` : 'usage: /kick <player> [reason]';
-      const refused = await refuseTarget(ctx, actor, target.name, target.rank, target.accountKey);
-      if (refused) return refused;
+      if (!name) return usage(rec, '/kick <player> [reason]');
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
       const reason = args.slice(1).join(' ').slice(0, MAX_ARG) || `kicked by ${actor.name}`;
-      target.peer.disconnect('KICKED', reason);
-      audit(actor, 'kick', { target: target.name, reason });
-      return `Kicked ${target.name}: ${reason}`;
+      t.online!.peer.disconnect('KICKED', reason);
+      audit(rec, actor, 'kick', { reason });
+      return `Kicked ${t.name}: ${reason}`;
     },
   },
   // OT3-180: the "stuck" fix that works offline -- the saved position goes to the respawn
@@ -462,15 +550,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/unstick <player|account|charKey> <reason>',
     help: 'move a character (online or offline) to the respawn point for their next login',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const reason = args.slice(1).join(' ').slice(0, MAX_ARG);
-      if (!who || !reason) return 'usage: /unstick <player|account|charKey> <reason>';
-      const got = await offlineChar(ctx, actor, who);
+      if (!who || !reason) return usage(rec, '/unstick <player|account|charKey> <reason>');
+      rec.reason = reason;
+      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const safe = ctx.chars!.safePoint();
       ctx.chars!.edit(got.charKey, (doc) => { doc.position = { ...safe }; });
-      audit(actor, 'unstick', { target: got.charKey, cellKey: safe.cellKey, reason });
+      audit(rec, actor, 'unstick', { cellKey: safe.cellKey, reason });
       return `Moved ${got.label} to ${safe.cellKey}; they spawn there on their next login.`;
     },
   },
@@ -480,19 +569,20 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/rename <player|account|charKey> <new name> -- <reason>',
     help: 'force a new character name (online or offline); the old name stays in the audit',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const rest = args.slice(1).join(' ');
       const [rawName = '', ...why] = rest.split(' -- ');
       const newName = rawName.trim();
       const reason = why.join(' -- ').trim().slice(0, MAX_ARG);
-      if (!who || !newName || !reason) return 'usage: /rename <player|account|charKey> <new name> -- <reason>';
-      if (!ctx.chars?.rename) return 'Renaming is not available on this world.';
-      const got = await offlineChar(ctx, actor, who);
+      if (!who || !newName || !reason) return usage(rec, '/rename <player|account|charKey> <new name> -- <reason>');
+      rec.reason = reason;
+      if (!ctx.chars?.rename) return rec.no('unavailable', 'Renaming is not available on this world.');
+      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const res = await ctx.chars.rename(got.charKey, newName);
-      if (typeof res === 'string') return res;
-      audit(actor, 'rename', { target: got.charKey, oldName: res.old, newName, reason });
+      if (typeof res === 'string') return rec.no('invalid', res);
+      audit(rec, actor, 'rename', { oldName: res.old, newName, reason });
       return `Renamed ${res.old} to ${newName}; others see it from their next login (old name kept in the audit).`;
     },
   },
@@ -502,15 +592,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 2,
     usage: '/restoreitem <player|account|charKey> <recordId> <count> <reason>',
     help: 'add an item to a character (online or offline); ledgered with the reason',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const recordId = arg(args, 1)?.toLowerCase();
       const count = Number(args[2]);
       const reason = args.slice(3).join(' ').slice(0, MAX_ARG);
-      if (!who || !recordId || !reason) return 'usage: /restoreitem <player|account|charKey> <recordId> <count> <reason>';
-      if (!Number.isInteger(count) || count < 1 || count > 10000) return 'count must be an integer 1-10000.';
-      if (!ctx.ledger) return 'The item ledger is not available on this world.';
-      const got = await offlineChar(ctx, actor, who);
+      if (!who || !recordId || !reason) return usage(rec, '/restoreitem <player|account|charKey> <recordId> <count> <reason>');
+      rec.reason = reason;
+      if (!Number.isInteger(count) || count < 1 || count > 10000) return rec.no('args', 'count must be an integer 1-10000.');
+      if (!ctx.ledger) return rec.no('unavailable', 'The item ledger is not available on this world.');
+      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       ctx.chars!.edit(got.charKey, (doc) => {
         const inv = (doc.inventory ??= []);
@@ -521,7 +612,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
         a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
         b: { char: got.charKey, name: got.label, gave: [] } });
-      audit(actor, 'restoreitem', { target: got.charKey, recordId, count, reason });
+      audit(rec, actor, 'restoreitem', { recordId, count, reason });
       return `Restored ${count}x ${recordId} to ${got.label}; it is there on their next login.`;
     },
   },
@@ -529,29 +620,36 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 1,
     usage: '/tp <player>',
     help: 'teleport a player to you',
-    run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      const target = targetOf(ctx, name);
-      if (!target) return name ? `No player named "${name}".` : 'usage: /tp <player>';
-      if (!actor.cellKey || !actor.pose) return 'You are not in a cell yet.';
-      if (target.id === actor.id) return 'You are already there.';
-      sendTeleport(target, actor.cellKey, actor.pose);
-      audit(actor, 'tp', { target: target.name, cellKey: actor.cellKey });
-      return `Teleported ${target.name} to you.`;
+      if (!name) return usage(rec, '/tp <player>');
+      // Moving somebody else's body: the outrank rule applies.
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      if (!actor.cellKey || !actor.pose) return rec.no('invalid', 'You are not in a cell yet.');
+      if (t.online!.id === actor.id) return rec.no('invalid', 'You are already there.');
+      sendTeleport(t.online!, actor.cellKey, actor.pose);
+      audit(rec, actor, 'tp', { cellKey: actor.cellKey });
+      return `Teleported ${t.name} to you.`;
     },
   },
   tpto: {
     minRank: 1,
     usage: '/tpto <player>',
     help: 'teleport yourself to a player',
-    run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      const target = targetOf(ctx, name);
-      if (!target) return name ? `No player named "${name}".` : 'usage: /tpto <player>';
-      if (!target.cellKey || !target.pose) return `${target.name} is not in a cell yet.`;
-      if (target.id === actor.id) return 'You are already there.';
+      if (!name) return usage(rec, '/tpto <player>');
+      // Moves only the actor, so no outrank check: going to where an admin stands edits nobody.
+      const t = await resolveTarget(ctx, actor, name, 'online', { outrank: false });
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const target = t.online!;
+      if (!target.cellKey || !target.pose) return rec.no('invalid', `${target.name} is not in a cell yet.`);
+      if (target.id === actor.id) return rec.no('invalid', 'You are already there.');
       sendTeleport(actor, target.cellKey, target.pose);
-      audit(actor, 'tpto', { target: target.name, cellKey: target.cellKey });
+      audit(rec, actor, 'tpto', { cellKey: target.cellKey });
       return `Teleporting you to ${target.name}.`;
     },
   },
@@ -559,81 +657,88 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 2,
     usage: '/give <player> <recordId> <count> <reason>',
     help: 'add an item to a player\'s inventory (the reason is audited)',
-    run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
       const recordId = arg(args, 1);
-      const target = targetOf(ctx, name);
       // OT3-191: item creation is an economy event, so it always says why (the audit row keeps it).
       const reason = args.slice(3).join(' ').slice(0, MAX_ARG);
-      if (!target || !recordId || !reason) return 'usage: /give <player> <recordId> <count> <reason>';
+      if (!name || !recordId || !reason) return usage(rec, '/give <player> <recordId> <count> <reason>');
+      rec.reason = reason;
       const count = Number(args[2]);
-      if (!Number.isInteger(count) || count < 1 || count > 10000) return 'count must be an integer 1-10000.';
-      if (recordId.toLowerCase() === GOLD_ID) hintGold(target, 'admin'); // OT3-189
-      target.peer.sendEvent('AdminGive', { recordId, count });
-      audit(actor, 'give', { target: target.name, recordId, count, reason });
-      return `Gave ${count}x ${recordId} to ${target.name}.`;
+      if (!Number.isInteger(count) || count < 1 || count > 10000) return rec.no('args', 'count must be an integer 1-10000.');
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      if (recordId.toLowerCase() === GOLD_ID) hintGold(t.online!, 'admin'); // OT3-189
+      t.online!.peer.sendEvent('AdminGive', { recordId, count });
+      audit(rec, actor, 'give', { recordId, count, reason });
+      return `Gave ${count}x ${recordId} to ${t.name}.`;
     },
   },
   // OT3-184: put one character back to how it was N minutes ago. Online targets are
   // disconnected first (a live client would write its state straight back); the rejoin
-  // loads the restored doc. Offline characters go by character key.
+  // loads the restored doc. OT3-295: offline characters by name, account or key, outrank included.
   restore: {
     minRank: 2,
-    usage: '/restore <player|charKey> <minutesAgo> <reason>',
+    usage: '/restore <player|account|charKey> <minutesAgo> <reason>',
     help: 'restore one character to a snapshot from N minutes ago',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const minutes = Number(args[1]);
+      const reason = args.slice(2).join(' ').slice(0, MAX_ARG);
       if (!who || !Number.isInteger(minutes) || minutes < 1 || minutes > 7 * 24 * 60 || !arg(args, 2)) {
-        return 'usage: /restore <player|charKey> <minutesAgo 1-10080> <reason>';
+        return usage(rec, '/restore <player|account|charKey> <minutesAgo 1-10080> <reason>');
       }
-      if (!ctx.restore) return 'Restore is not available on this world.';
-      const online = ctx.roster.findByName(who);
-      const refused = online && await refuseTarget(ctx, actor, online.name, online.rank, online.accountKey);
-      if (refused) return refused;
-      const charKey = online?.charId ?? who;
-      if (online) {
-        // Synchronous: the logout flush lands now, so the restore below is the last write.
-        online.peer.disconnect('KICKED', `Your character was restored by ${actor.name}; rejoin to continue.`);
-        ctx.resume.revokeAccount(online.accountKey); // after: teardown parks a resume ticket
-      }
-      const ts = ctx.restore(charKey, Date.now() - minutes * 60_000);
-      if (ts === undefined) return `No snapshot of ${online?.name ?? who} from ${minutes} min ago or earlier.`;
-      audit(actor, 'restore', { target: charKey, minutes, snapshot: new Date(ts).toISOString() });
-      return `Restored ${online?.name ?? who} to ${new Date(ts).toISOString()}.`;
+      rec.reason = reason;
+      if (!ctx.restore) return rec.no('unavailable', 'Restore is not available on this world.');
+      // Without the offline tools, a raw character key is still restorable (it outranks nobody known).
+      const got = ctx.chars
+        ? await offlineChar(ctx, actor, who, rec, `Your character was restored by ${actor.name}; rejoin to continue.`)
+        : await (async () => {
+          const t = await resolveTarget(ctx, actor, who, 'online');
+          if (refused(t) && t.refuse !== 'notfound') return rec.miss(who, t);
+          if (refused(t)) { rec.targetKey = who; rec.targetName = who; return { charKey: who, label: who }; }
+          rec.on(t);
+          t.online!.peer.disconnect('KICKED', `Your character was restored by ${actor.name}; rejoin to continue.`);
+          ctx.resume.revokeAccount(t.online!.accountKey);
+          return { charKey: t.charKey!, label: t.name };
+        })();
+      if (typeof got === 'string') return got;
+      const ts = ctx.restore(got.charKey, Date.now() - minutes * 60_000);
+      if (ts === undefined) return rec.no('notfound', `No snapshot of ${got.label} from ${minutes} min ago or earlier.`);
+      audit(rec, actor, 'restore', { minutes, snapshot: new Date(ts).toISOString(), reason });
+      return `Restored ${got.label} to ${new Date(ts).toISOString()}.`;
     },
   },
   ban: {
     minRank: 2,
     usage: BAN_USAGE,
     help: 'ban an account (kicks them if online); a timed ban lifts itself',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
       const terms = banTerms(args);
-      if (!name || !terms) return `usage: ${BAN_USAGE}`;
+      if (!name || !terms) return usage(rec, BAN_USAGE);
       const { reason, until } = terms;
-      const key = ctx.accounts.keyForUsername(name) ?? name;
-      const account = await ctx.accounts.get(key);
-      if (!account) return `No account named "${name}".`;
-      const online = ctx.roster.findByName(account.name);
-      const refused = await refuseTarget(ctx, actor, account.name, online?.rank, key);
-      if (refused) return refused;
-      ctx.bans.banAccount(account.name, actor.name, reason, until);
+      rec.reason = reason;
+      const t = await resolveTarget(ctx, actor, name, 'account');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      ctx.bans.banAccount(t.name, actor.name, reason, until);
       // The account flag is the permanent marker only: a timed ban lives in bans.db alone, so
       // it can lift itself there (every login path checks bans.db too).
-      ctx.accounts.setBanned(account.name, !until);
-      ctx.resume.revokeAccount(account.name.toLowerCase()); // no rejoin-in-place for a banned account
-      online?.peer.disconnect('BANNED', reason);
-      audit(actor, 'ban', { target: account.name, reason, until: until ? new Date(until).toISOString() : 'perm' });
-      return `Banned ${account.name}${forSpan(until)}: ${reason}`;
+      ctx.accounts.setBanned(t.name, !until);
+      ctx.resume.revokeAccount(t.name.toLowerCase()); // no rejoin-in-place for a banned account
+      t.online?.peer.disconnect('BANNED', reason);
+      audit(rec, actor, 'ban', { reason, until: until ? new Date(until).toISOString() : 'perm' });
+      return `Banned ${t.name}${forSpan(until)}: ${reason}`;
     },
   },
   schedule: {
     minRank: 2,
     usage: SCHEDULE_USAGE,
     help: 'broadcast or set the MOTD later (survives a restart); list or cancel pending ones',
-    run(ctx, actor, args) {
-      if (!ctx.schedule) return 'Scheduling is not available on this server.';
+    run(ctx, actor, args, rec) {
+      if (!ctx.schedule) return rec.no('unavailable', 'Scheduling is not available on this server.');
       const when = (ts: number) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
       if (args[0] === 'list') {
         const rows = ctx.schedule.list();
@@ -642,20 +747,22 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       if (args[0] === 'cancel') {
         const id = Number(args[1]);
-        if (!Number.isInteger(id)) return `usage: ${SCHEDULE_USAGE}`;
-        if (!ctx.schedule.cancel(id)) return `Nothing scheduled as #${id}.`;
-        audit(actor, 'schedule', { cancel: id });
+        if (!Number.isInteger(id)) return usage(rec, SCHEDULE_USAGE);
+        rec.targetKey = `schedule#${id}`;
+        if (!ctx.schedule.cancel(id)) return rec.no('notfound', `Nothing scheduled as #${id}.`);
+        audit(rec, actor, 'schedule', { cancel: id });
         return `Cancelled #${id}.`;
       }
       const m = /^(\d+)([mhd])$/i.exec(args[0] ?? '');
       const ms = m ? Number(m[1]) * SPAN_MS[m[2]!.toLowerCase()]! : 0;
       const kind = args[1] === 'motd' ? 'motd' : 'say';
       const text = args.slice(kind === 'motd' ? 2 : 1).join(' ').trim();
-      if (!(ms > 0 && ms <= MAX_SCHEDULE_MS) || !text) return `usage: ${SCHEDULE_USAGE}`;
-      if (text.length > 512) return 'Text too long (max 512 chars).';
+      if (!(ms > 0 && ms <= MAX_SCHEDULE_MS) || !text) return usage(rec, SCHEDULE_USAGE);
+      if (text.length > 512) return rec.no('args', 'Text too long (max 512 chars).');
       const at = Date.now() + ms;
       const id = ctx.schedule.add(at, kind, text, actor.name);
-      audit(actor, 'schedule', { id, at: new Date(at).toISOString(), kind, text });
+      rec.targetKey = `schedule#${id}`;
+      audit(rec, actor, 'schedule', { id, at: new Date(at).toISOString(), kind, text });
       return `Scheduled #${id} ${kind === 'motd' ? 'MOTD change' : 'broadcast'} for ${when(at)} UTC.`;
     },
   },
@@ -663,17 +770,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 2,
     usage: '/logins <account>',
     help: 'recent logins (time, character, address) and other accounts seen on the same addresses',
-    async run(ctx, _actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      if (!name) return 'usage: /logins <account>';
-      if (!ctx.logins) return 'Login history is not kept on this server.';
-      const key = ctx.accounts.keyForUsername(name) ?? name.toLowerCase();
-      const account = await ctx.accounts.get(key);
-      if (!account) return `No account named "${name}".`;
+      if (!name) return usage(rec, '/logins <account>');
+      if (!ctx.logins) return rec.no('unavailable', 'Login history is not kept on this server.');
+      // A read: resolved through the one resolver for the name, no outrank (staff may look).
+      const t = await resolveTarget(ctx, actor, name, 'account', { outrank: false });
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const key = t.accountKey!;
       const rows = ctx.logins.recent(key);
-      if (rows.length === 0) return `No logins recorded for ${account.name}.`;
+      if (rows.length === 0) return `No logins recorded for ${t.name}.`;
       const when = (ts: number) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
-      const lines = [`Recent logins for ${account.name}:`, ...rows.map((r) => `  ${when(r.ts)} UTC  ${r.character}  ${r.ip}`)];
+      const lines = [`Recent logins for ${t.name}:`, ...rows.map((r) => `  ${when(r.ts)} UTC  ${r.character}  ${r.ip}`)];
       const alts = ctx.logins.sharingIp(key);
       lines.push(alts.length ? 'Same address as:' : 'No other account seen on these addresses.');
       for (const a of alts) lines.push(`  ${a.account} (${a.ip})`);
@@ -684,17 +793,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 2,
     usage: '/unban <account|ip>',
     help: 'lift an account or IP ban',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
-      if (!name) return 'usage: /unban <account|ip>';
+      if (!name) return usage(rec, '/unban <account|ip>');
+      // No outrank check: lifting a ban takes nothing from the target.
+      rec.targetKey = name; rec.targetName = name;
       const lifted = ctx.bans.unbanAccount(name);
       const liftedIp = ctx.bans.unbanIp(name);
       // Load the account first: setBanned only touches the cache, and after a restart the
       // account is not in it — without this the ban list would say "lifted" while
       // accounts/<name>.json still carried banned:true and every login stayed refused.
       if (lifted && (await ctx.accounts.get(name))) ctx.accounts.setBanned(name, false);
-      if (!lifted && !liftedIp) return `"${name}" is not banned.`;
-      audit(actor, 'unban', { target: name, account: lifted, ip: liftedIp });
+      if (!lifted && !liftedIp) return rec.no('notfound', `"${name}" is not banned.`);
+      audit(rec, actor, 'unban', { account: lifted, ip: liftedIp });
       return `Unbanned ${name}${liftedIp ? ' (IP)' : ''}.`;
     },
   },
@@ -702,19 +813,28 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 2,
     usage: IPBAN_USAGE,
     help: 'ban the address of an online player, or a literal IP; a timed ban lifts itself',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const terms = banTerms(args);
-      if (!who || !terms) return `usage: ${IPBAN_USAGE}`;
+      if (!who || !terms) return usage(rec, IPBAN_USAGE);
       const { reason, until } = terms;
-      const target = ctx.roster.findByName(who);
-      const ip = target?.ip ?? who;
-      const refused = target && await refuseTarget(ctx, actor, target.name, target.rank, target.accountKey);
-      if (refused) return refused;
-      if (!target && !looksLikeIp(who)) return `No online player named "${who}" and "${who}" is not an IP.`;
+      rec.reason = reason;
+      const t = await resolveTarget(ctx, actor, who, 'online');
+      if (refused(t) && t.refuse !== 'notfound') return rec.miss(who, t);
+      const target = refused(t) ? undefined : t;
+      if (!target && !looksLikeIp(who)) return rec.no('notfound', `No online player named "${who}" and "${who}" is not an IP.`);
+      const ip = target?.online?.ip ?? who;
+      if (target) rec.on(target);
+      else rec.targetKey = ip;
+      // OT3-295: a literal address protects whoever is playing from it: the ban would drop them.
+      for (const p of ctx.roster.inWorld()) {
+        if (p.ip !== ip || target?.online === p) continue;
+        const o = await resolveTarget(ctx, actor, p.name, 'online');
+        if (refused(o)) return rec.no(o.refuse, `${o.text} (they are playing from ${ip})`);
+      }
       ctx.bans.banIp(ip, actor.name, reason, until);
       for (const p of ctx.roster.inWorld()) if (p.ip === ip) p.peer.disconnect('BANNED', reason);
-      audit(actor, 'ipban', { ip, target: target?.name, reason, until: until ? new Date(until).toISOString() : 'perm' });
+      audit(rec, actor, 'ipban', { ip, reason, until: until ? new Date(until).toISOString() : 'perm' });
       return `IP-banned ${ip}${forSpan(until)}: ${reason}`;
     },
   },
@@ -722,38 +842,44 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 3,
     usage: '/setrank <account> <0-3>',
     help: 'set an account rank (owner only)',
-    async run(ctx, actor, args) {
+    async run(ctx, actor, args, rec) {
       const name = arg(args, 0);
       const rank = args[1] === undefined ? NaN : Number(args[1]);
       if (!name || !Number.isInteger(rank) || rank < 0 || rank > MAX_RANK) {
-        return `usage: /setrank <account> <0-${MAX_RANK}>`;
+        return usage(rec, `/setrank <account> <0-${MAX_RANK}>`);
       }
-      const account = await ctx.accounts.get(name);
-      if (!account) return `No account named "${name}".`;
-      ctx.accounts.setRank(account.name, rank);
+      // Resolved through the one resolver but NOT outrank-checked: setrank is owner-only, and an
+      // owner must be able to take back a rank 3 they handed out (the audit names both).
+      const t = await resolveTarget(ctx, actor, name, 'account', { outrank: false });
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      ctx.accounts.setRank(t.name, rank);
       // A live session must feel it immediately, not at next login.
-      const online = ctx.roster.findByName(account.name);
+      const online = t.online ?? ctx.roster.findByName(t.name);
       if (online) online.rank = rank;
-      audit(actor, 'setrank', { target: account.name, rank });
-      return `${account.name} is now ${RANK_NAMES[rank]} (${rank}).`;
+      audit(rec, actor, 'setrank', { rank });
+      return `${t.name} is now ${RANK_NAMES[rank]} (${rank}).`;
     },
   },
   console: {
     minRank: 3,
     usage: '/console <player> <script>',
     help: 'run a script on a player\'s client (owner only)',
-    run(ctx, actor, args) {
-      if (!ctx.allowConsole) return 'Console execution is disabled on this server ([admin] allowConsole).';
+    async run(ctx, actor, args, rec) {
+      if (!ctx.allowConsole) return rec.no('unavailable', 'Console execution is disabled on this server ([admin] allowConsole).');
       const name = arg(args, 0);
-      const target = targetOf(ctx, name);
       const script = args.slice(1).join(' ');
-      if (!target || !script) return 'usage: /console <player> <script>';
-      if (script.length > MAX_SCRIPT) return `script too long (max ${MAX_SCRIPT} chars).`;
-      target.peer.sendEvent('ConsoleCommand', { script });
+      if (!name || !script) return usage(rec, '/console <player> <script>');
+      if (script.length > MAX_SCRIPT) return rec.no('args', `script too long (max ${MAX_SCRIPT} chars).`);
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      t.online!.peer.sendEvent('ConsoleCommand', { script });
       // Remote code execution on someone else's machine: the audit line carries the FULL
       // payload on purpose, so an operator reading logs can reconstruct exactly what ran.
-      log('warn', 'admin.console', { actor: actor.name, actorId: actor.id, target: target.name, script });
-      return `Sent to ${target.name}: ${script}`;
+      log('warn', 'admin.console', { actor: actor.name, actorId: actor.id, target: t.name, script });
+      audit(rec, actor, 'console', { script });
+      return `Sent to ${t.name}: ${script}`;
     },
   },
 };
@@ -790,8 +916,10 @@ function refusal(cmd: string, need: number, have: number): string {
   return `/${cmd} requires rank ${need} (${RANK_NAMES[need]}); you are rank ${have} (${RANK_NAMES[have] ?? have}).`;
 }
 
-function audit(actor: Player, cmd: string, fields: Record<string, unknown>): void {
-  log('info', 'admin.action', { actor: actor.name, actorId: actor.id, cmd, ...fields });
+// The log line (the ring, "what just happened") and the audit row's fields ("who did this").
+function audit(rec: AuditRec, actor: Player, cmd: string, fields: Record<string, unknown>): void {
+  Object.assign(rec.fields, fields);
+  log('info', 'admin.action', { actor: actor.name, actorId: actor.id, cmd, target: rec.targetKey, targetName: rec.targetName, ...fields });
 }
 
 export class Admin {
@@ -805,9 +933,14 @@ export class Admin {
     return adminHelpLines(rank);
   }
 
+  /** OT3-295: the durable audit, newest first (the dashboard's Audit page). */
+  auditRecent(limit: number, filter: { outcome?: AuditOutcome; cmd?: string; before?: number } = {}): AuditRow[] {
+    return this.ctx.audit?.recent?.(limit, filter) ?? [];
+  }
+
   /** OT3-277: a name / account / charKey -> charKey, as the offline tools resolve it. */
   async resolveChar(who: string): Promise<string | undefined> {
-    return this.ctx.roster.findByName(who)?.charId ?? await this.ctx.chars?.resolve(who);
+    return this.ctx.roster.findByName(who)?.charId ?? this.ctx.chars?.byName?.(who) ?? await this.ctx.chars?.resolve(who);
   }
 
   /** OT3-186: one login-history row per authed human session. Never throws. */
@@ -824,30 +957,46 @@ export class Admin {
   // behind POST /admin/api/command); there is no typed or in-game route. Never throws: a
   // failure comes back as text the caller shows the actor.
   async exec(actor: Player, cmd: string, args: string[]): Promise<string> {
-    const spec = ADMIN_COMMANDS[cmd];
-    if (!spec) return `Unknown command /${cmd}.`;
-    const row = (outcome: AuditRow['outcome'], result: string): string => {
+    return (await this.execRec(actor, cmd, args)).message;
+  }
+
+  /** exec, plus the outcome the audit row got (the dashboard shows ok / refused / error). */
+  async execRec(actor: Player, cmd: string, args: string[]): Promise<{ message: string; outcome: AuditOutcome; why: string }> {
+    const spec = Object.hasOwn(ADMIN_COMMANDS, cmd) ? ADMIN_COMMANDS[cmd] : undefined;
+    if (!spec) return { message: `Unknown command /${cmd}.`, outcome: 'error', why: 'args' };
+    const rec = new AuditRec();
+    let ran = false;
+    const row = (result: string) => {
       try {
         this.ctx.audit?.write({ ts: Date.now(), actor: actor.accountKey, actorName: actor.name, cmd,
-          target: args[0] ?? '', args: args.join(' '), reason: args.slice(1).join(' '), outcome, result });
+          // `target` stays what it always was (the first argument, as typed); the resolved
+          // identity is targetKey + targetName.
+          target: args[0] ?? '', args: args.join(' '),
+          // A command that takes a reason sets it; one refused before it ran keeps the old guess.
+          reason: rec.reason ?? (ran ? '' : args.slice(1).join(' ')), outcome: rec.outcome, why: rec.why, result,
+          targetKey: rec.targetKey ?? args[0] ?? '', targetName: rec.targetName ?? '',
+          fields: { args, ...rec.fields } });
       } catch (err) {
         log('error', 'admin.audit_failed', { cmd, error: String(err) });
       }
-      return result;
+      return { message: result, outcome: rec.outcome, why: rec.why };
     };
     if (actor.rank < spec.minRank) {
       log('warn', 'admin.refused', { actor: actor.name, cmd, rank: actor.rank, need: spec.minRank });
-      return row('refused', refusal(cmd, spec.minRank, actor.rank));
+      return row(rec.no('minrank', refusal(cmd, spec.minRank, actor.rank)));
     }
     if (!this.ctx.allow(actor, cmd)) {
       log('warn', 'admin.vetoed', { actor: actor.name, cmd });
-      return row('vetoed', `/${cmd} is not permitted for you on this server.`);
+      return row(rec.no('veto', `/${cmd} is not permitted for you on this server.`));
     }
     try {
-      return row('ok', await spec.run(this.ctx, actor, args));
+      ran = true;
+      const out = await spec.run(this.ctx, actor, args, rec);
+      if (rec.outcome !== 'ok') log('info', 'admin.not_done', { actor: actor.name, cmd, outcome: rec.outcome, why: rec.why });
+      return row(out);
     } catch (err) {
       log('error', 'admin.failed', { actor: actor.name, cmd, error: String(err) });
-      return row('failed', `/${cmd} failed: internal error.`);
+      return row(rec.no('exception', `/${cmd} failed: internal error.`));
     }
   }
 

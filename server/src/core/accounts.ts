@@ -639,6 +639,19 @@ export class AccountStore {
     return row ? { key: row.key, ...(row.name ? { name: row.name } : {}) } : undefined;
   }
 
+  /** OT3-295: a character by its display name (case-insensitive) on any account, for staff
+   *  tools naming an OFFLINE character. Undefined when none or when two characters share it. */
+  characterByName(name: string): { charId: string; key: string; name: string } | undefined {
+    // SQLite's lower() folds ASCII only, so a name with an Ñ is compared here, in JS.
+    const want = name.trim().toLowerCase();
+    const rows = (this.db.prepare(
+      `SELECT accounts.key AS key, json_extract(c.value, '$.id') AS id, json_extract(c.value, '$.name') AS name
+        FROM accounts, json_each(accounts.doc, '$.characters') c`,
+    ).all() as { key: string; id: string | null; name: string | null }[])
+      .filter((r) => r.id && r.name && r.name.trim().toLowerCase() === want);
+    return rows.length === 1 ? { charId: rows[0]!.id!, key: rows[0]!.key, name: rows[0]!.name! } : undefined;
+  }
+
   touchCharacter(account: Account, charId: string): void {
     this.mutate(account, (doc) => {
       const char = doc.characters?.find((c) => c.id === charId);

@@ -65,7 +65,8 @@ async function api(path, opts = {}) {
   }
   let body = null;
   try { body = await res.json(); } catch { /* empty body is fine for some 2xx */ }
-  if (!res.ok) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.status, body });
+  // /action answers a refusal as 400 {ok:false, message}: show that sentence, not "HTTP 400".
+  if (!res.ok) throw Object.assign(new Error(body?.error || body?.message || `HTTP ${res.status}`), { status: res.status, body });
   return body;
 }
 
@@ -2139,23 +2140,26 @@ function wireChecklist() {
 // console: players, moderation actions, and the full command set
 // ---------------------------------------------------------------------------------------
 // Every operation is a FORM, not a slash-command syntax quiz. The commands still run
-// through the server's one executor (one audit trail, one rank check); the forms just build
-// the line so the operator never has to know it existed. A raw command box survives at the
-// bottom for whatever the forms have not caught up with.
+// through the server's one executor (one audit trail, one rank check). OT3-295: a form sends
+// the command and its arguments STRUCTURED ({cmd, args}), never a line built from strings, so a
+// name with a space, a quote or any letter arrives exactly as typed. The raw command box at the
+// bottom sends its line, which the server parses with quoting ("two words", \" inside).
 
-/** Run a command line and show its output in the shared output pane. */
-async function runCmd(line) {
+/** Show a command's answer in the shared output pane; true when it was done (outcome ok). */
+async function showCmd(body) {
   const out = $('#cmdOut');
   try {
-    const r = await worldApi('/command', { method: 'POST', body: { line } });
+    const r = await worldApi('/command', { method: 'POST', body });
     out.textContent = r.message || (r.ok ? 'Done.' : 'Failed.');
+    out.dataset.outcome = r.outcome || (r.ok ? 'ok' : 'error');
     out.scrollIntoView({ block: 'nearest' });
     return r.ok;
   } catch (e) { out.textContent = e.message; return false; }
 }
-
-/** One quoted argument. Player names can contain spaces; commands split on them. */
-const q = (s) => (/\s/.test(s) ? `"${s}"` : s);
+/** Run one command with its arguments kept whole. */
+const runCmd = (cmd, args = []) => showCmd({ cmd, args: args.map(String) });
+/** The raw command box: the server parses the line. */
+const runLine = (line) => showCmd({ line });
 
 // A form card: icon + title in a proper AdminLTE card header, inputs, one action button.
 const tool = (icon, title, blurb, bodyHtml, btnId, btnLabel, extra = '') => html`
@@ -2346,15 +2350,15 @@ async function pageConsole() {
     <tr><td>${p.name}</td><td class="text-secondary small">${p.cellKey || '-'}</td>
       <td class="small">${rankLabel(p.rank)}</td><td>${raw(playerFlags(p))}</td>
       <td class="text-end text-nowrap">
-        <button class="btn btn-sm btn-outline-secondary" data-act="kick" data-t="${p.name}"
+        <button class="btn btn-sm btn-outline-secondary" data-act="kick" data-t="${p.account}" data-n="${p.name}"
           title="Disconnect them; they can rejoin">kick</button>
-        <button class="btn btn-sm btn-outline-secondary" data-act="mute" data-t="${p.name}"
+        <button class="btn btn-sm btn-outline-secondary" data-act="mute" data-t="${p.account}" data-n="${p.name}"
           title="They stay, but cannot chat">mute</button>
-        <button class="btn btn-sm btn-outline-secondary" data-act="unmute" data-t="${p.name}">unmute</button>
-        <button class="btn btn-sm btn-outline-danger" data-act="ban" data-t="${p.name}"
+        <button class="btn btn-sm btn-outline-secondary" data-act="unmute" data-t="${p.account}" data-n="${p.name}">unmute</button>
+        <button class="btn btn-sm btn-outline-danger" data-act="ban" data-t="${p.account}" data-n="${p.name}"
           title="Kick them and refuse the account from now on">ban</button>
         ${raw(owner ? html`<button class="btn btn-sm btn-outline-secondary" data-act="respawnHere"
-          data-t="${p.name}"
+          data-t="${p.account}" data-n="${p.name}"
           title="Everyone who dies wakes up where this player is standing. Walk to the spot, then press this — it beats typing cell coordinates.">respawn here</button>` : '')}
       </td></tr>`).join('')
     : html`<tr><td colspan="5" class="vt-empty">Nobody is playing right now.</td></tr>`;
@@ -2383,6 +2387,7 @@ async function pageConsole() {
           'Lift a ban, or ban by address when someone keeps coming back on new accounts.',
           html`<div class="row g-2">
             <div class="col-12"><input class="form-control" id="bnName" placeholder="account name or IP address"></div>
+            <div class="col-12"><input class="form-control" id="bnWhy" placeholder="IP-ban reason, e.g. 7d ban evasion"></div>
           </div>`,
           'unbanGo', 'Unban', html`
           <button class="btn btn-sm btn-outline-danger mt-2 ms-1" id="ipbanGo">IP-ban</button>`))}
@@ -2402,6 +2407,11 @@ async function pageConsole() {
             <div class="col-12"><input class="form-control" id="qName" placeholder="player name"></div>
             <div class="col-7"><input class="form-control vt-mono" id="qId" placeholder="quest id (optional)"></div>
             <div class="col-5"><input class="form-control" id="qStage" type="number" placeholder="set stage"></div>
+            <div class="col-12"><div class="form-check small">
+              <input class="form-check-input" type="checkbox" id="qEffects">
+              <label class="form-check-label" for="qEffects">Also apply this stage's world changes
+                (NPCs killed or disabled, doors unlocked by the stages up to it, for this character only)</label>
+            </div></div>
           </div>`,
           'qGo', 'Look up / repair'))}
 
@@ -2411,6 +2421,7 @@ async function pageConsole() {
             <div class="col-6"><input class="form-control" id="gvName" placeholder="player name"></div>
             <div class="col-4"><input class="form-control vt-mono" id="gvItem" placeholder="gold_001"></div>
             <div class="col-2"><input class="form-control" id="gvCount" type="number" value="1"></div>
+            <div class="col-12"><input class="form-control" id="gvWhy" placeholder="reason (required, kept in the audit)"></div>
           </div>`,
           'gvGo', 'Give'))}
 
@@ -2439,7 +2450,9 @@ async function pageConsole() {
           <h3 class="card-title"><i class="bi bi-code-slash me-2"></i>Anything else</h3></div>
           <div class="card-body">
             <p class="small text-secondary">The raw command line, for whatever has no form
-              yet. Type <span class="vt-mono">help</span> for the full list.</p>
+              yet. Type <span class="vt-mono">help</span> for the full list. Put a name with
+              spaces in double quotes: <span class="vt-mono">unstick "Ra'Virr Indo" fell through</span>
+              (<span class="vt-mono">\\"</span> for a quote inside).</p>
             <div class="input-group">
               <span class="input-group-text vt-mono">/</span>
               <input class="form-control vt-mono" id="rawCmd">
@@ -2449,13 +2462,14 @@ async function pageConsole() {
       </div>
     </div>`;
 
-  // Roster buttons, through the same /action contract the old dashboard used.
+  // Roster buttons, through the same /action contract the old dashboard used. OT3-295: the
+  // target is the ACCOUNT KEY (what /action looks the player up by); the name is for people.
   view().querySelectorAll('[data-act]').forEach((b) => {
     b.onclick = async () => {
-      const kind = b.dataset.act, target = b.dataset.t;
+      const kind = b.dataset.act, target = b.dataset.t, name = b.dataset.n || target;
       if (kind === 'ban') {
         const ok = await confirmAction({
-          title: `Ban ${target}?`,
+          title: `Ban ${name}?`,
           body: html`<p>They are disconnected now and the account is refused from now on,
             until someone lifts the ban here.</p>`,
           danger: 'Ban',
@@ -2467,7 +2481,7 @@ async function pageConsole() {
         // not realise the scope from a button on one player's row.
         const ok = await confirmAction({
           title: 'Move the respawn point here?',
-          body: html`<p>Everyone who dies on this server will wake up where <strong>${target}</strong>
+          body: html`<p>Everyone who dies on this server will wake up where <strong>${name}</strong>
             is standing right now, instead of the current respawn point.</p>
             <p class="text-secondary small mb-0">It takes effect after the next restart.</p>`,
         });
@@ -2483,32 +2497,35 @@ async function pageConsole() {
 
   $('#clGo').onclick = () => {
     const n = $('#clName').value.trim();
-    if (n) runCmd(`chatlog ${q(n)} ${Number($('#clMin').value) || 60}`);
+    if (n) runCmd('chatlog', [n, Number($('#clMin').value) || 60]);
   };
   $('#qGo').onclick = () => {
     const n = $('#qName').value.trim(), id = $('#qId').value.trim(), st = $('#qStage').value;
     if (!n) return;
-    if (id && st !== '') runCmd(`quest set ${q(n)} ${id} ${Number(st)}`);
-    else runCmd(`quest ${q(n)}${id ? ` ${id}` : ''}`);
+    if (id && st !== '') runCmd('quest', ['set', n, id, Number(st), ...($('#qEffects').checked ? ['effects'] : [])]);
+    else runCmd('quest', [n]);
   };
   $('#gvGo').onclick = () => {
     const n = $('#gvName').value.trim(), item = $('#gvItem').value.trim();
-    if (n && item) runCmd(`give ${q(n)} ${item} ${Number($('#gvCount').value) || 1}`);
+    const why = $('#gvWhy').value.trim();
+    if (!why) { toast('Say why: the reason is kept in the audit.', 'warning'); return; }
+    if (n && item) runCmd('give', [n, item, Number($('#gvCount').value) || 1, why]);
   };
   $('#unbanGo').onclick = () => {
     const n = $('#bnName').value.trim();
-    if (n) runCmd(`unban ${q(n)}`);
+    if (n) runCmd('unban', [n]);
   };
   $('#ipbanGo').onclick = async () => {
-    const n = $('#bnName').value.trim();
+    const n = $('#bnName').value.trim(), why = $('#bnWhy').value.trim();
     if (!n) return;
+    if (!why) { toast('Say why: the reason is kept in the audit.', 'warning'); return; }
     const ok = await confirmAction({
       title: `IP-ban ${n}?`,
       body: html`<p>Blocks the network address, not just the account, anyone sharing it
         (a household, a campus) is blocked too. Use an ordinary ban first when you can.</p>`,
       danger: 'IP-ban',
     });
-    if (ok) runCmd(`ipban ${q(n)}`);
+    if (ok) runCmd('ipban', [n, why]);
   };
   const rk = $('#rkGo');
   if (rk) rk.onclick = async () => {
@@ -2523,7 +2540,7 @@ async function pageConsole() {
       });
       if (!ok) return;
     }
-    runCmd(`setrank ${q(n)} ${r}`);
+    runCmd('setrank', [n, r]);
   };
   const rc = $('#rcGo');
   if (rc) rc.onclick = async () => {
@@ -2542,7 +2559,7 @@ async function pageConsole() {
       toast(r.message || 'Cell reset.', r.ok === false ? 'danger' : 'success');
     } catch (e) { toast(e.message, 'danger'); }
   };
-  const rawGo = () => { const l = $('#rawCmd').value.trim(); if (l) runCmd(l.replace(/^\//, '')); };
+  const rawGo = () => { const l = $('#rawCmd').value.trim(); if (l) runLine(l.replace(/^\//, '')); };
   $('#rawGo').onclick = rawGo;
   $('#rawCmd').onkeydown = (e) => { if (e.key === 'Enter') rawGo(); };
   wireFacts();
@@ -4262,6 +4279,62 @@ async function pageSecurity() {
 // ---------------------------------------------------------------------------------------
 // logs / audit / metrics
 // ---------------------------------------------------------------------------------------
+// OT3-295: THE AUDIT PAGE reads the durable admin_audit table (GET /audit): one row per staff
+// action through the command gate, with its outcome (ok | refused | error), why, the target's key
+// and name at the time, the arguments and the reason. Filter by outcome and command. A server
+// without the table (an older world) falls back to the admin.* log lines this page used to show.
+async function pageAudit() {
+  setTitle('Audit trail', 'Every staff action, who took it, on whom, why, and how it ended.');
+  const badge = { ok: 'text-bg-success', refused: 'text-bg-warning', error: 'text-bg-danger' };
+  view().innerHTML = html`
+    <div class="card card-secondary card-outline">
+      <div class="card-header">
+        <h3 class="card-title"><i class="bi bi-clipboard-check me-2"></i>Staff actions</h3>
+        <div class="card-tools d-flex align-items-center">
+          <label class="visually-hidden" for="audOutcome">Outcome</label>
+          <select class="form-select form-select-sm me-2" id="audOutcome" style="width:9em">
+            <option value="">every outcome</option><option value="ok">ok</option>
+            <option value="refused">refused</option><option value="error">error</option>
+          </select>
+          <label class="visually-hidden" for="audCmd">Command</label>
+          <input class="form-control form-control-sm me-2 vt-mono" id="audCmd" placeholder="command" style="width:8em">
+          <button class="btn btn-tool" id="audRefresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+      </div>
+      <div class="table-responsive"><table class="table table-sm mb-0">
+        <thead><tr><th>When (UTC)</th><th>Outcome</th><th>Staff</th><th>Command</th><th>Target</th><th>Reason</th><th>Result</th></tr></thead>
+        <tbody id="audRows"><tr><td colspan="7" class="vt-empty">Loading…</td></tr></tbody></table></div></div>`;
+  const draw = async () => {
+    const outcome = $('#audOutcome').value, cmd = $('#audCmd').value.trim().toLowerCase();
+    let r;
+    try {
+      r = await worldApi(`/audit?limit=300${outcome ? `&outcome=${outcome}` : ''}${cmd ? `&cmd=${encodeURIComponent(cmd)}` : ''}`);
+    } catch (e) {
+      if (e.status === 404) return pageLogs('admin.', 'Audit trail', 'Every administrative action, and who took it.');
+      $('#audRows').innerHTML = html`<tr><td colspan="7" class="text-danger">${e.message}</td></tr>`;
+      return;
+    }
+    $('#audRows').innerHTML = r.rows.length ? r.rows.map((x) => {
+      const args = Array.isArray(x.fields?.args) ? x.fields.args : [];
+      return html`<tr>
+        <td class="text-nowrap small">${new Date(x.ts).toISOString().slice(0, 19).replace('T', ' ')}</td>
+        <td><span class="badge ${raw(badge[x.outcome] || 'text-bg-secondary')}">${x.outcome}</span>
+          ${raw(x.why ? html`<div class="small text-secondary">${x.why}</div>` : '')}</td>
+        <td class="small">${x.actorName}</td>
+        <td class="vt-mono small" title="${JSON.stringify(args)}">/${x.cmd}</td>
+        <td class="small">${x.targetName || x.target}${raw(x.targetKey && x.targetKey !== x.targetName
+          ? html`<div class="vt-mono text-secondary">${x.targetKey}</div>` : '')}</td>
+        <td class="small">${x.reason}</td>
+        <td class="small"><div class="vt-mono" style="white-space:pre-wrap;max-height:8em;overflow:auto">${x.result}</div></td>
+      </tr>`;
+    }).join('') : html`<tr><td colspan="7" class="vt-empty">No staff actions match.</td></tr>`;
+  };
+  $('#audOutcome').onchange = draw;
+  $('#audCmd').onkeydown = (e) => { if (e.key === 'Enter') draw(); };
+  $('#audRefresh').onclick = draw;
+  await draw();
+}
+
 async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity from this server.') {
   setTitle(title, lead);
   const draw = async () => {
@@ -4376,7 +4449,7 @@ async function pageMaintenance() {
       $('#bcMsg').value = '';
     } catch (e) { toast(e.message, 'danger'); }
   };
-  $('#motdGo').onclick = () => runCmd(`motd ${$('#motdMsg').value.trim()}`.trim());
+  $('#motdGo').onclick = () => { const t = $('#motdMsg').value.trim(); runCmd('motd', t ? [t] : []); };
   const mt = $('#mToggle');
   if (mt) mt.onclick = async () => {
     const on = !m.on;
@@ -4788,7 +4861,7 @@ const ROUTES = {
   '#sessions': pageSessions,
   '#security': pageSecurity,
   '#logs': () => pageLogs('', 'Logs', 'Recent activity from this server.'),
-  '#audit': () => pageLogs('admin.', 'Audit trail', 'Every administrative action, and who took it.'),
+  '#audit': () => pageAudit(),
   '#metrics': pageMetrics,
   '#maintenance': pageMaintenance,
   '#restart': pageRestart,

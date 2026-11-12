@@ -117,7 +117,8 @@ test('rank gating', async (t) => {
   await t.test('/console is owner-only, delivered, and disable-able', async () => {
     assert.match(await slash(owner, '/console Victim print("hi there")', /Sent to Victim/), /Sent to Victim/);
     assert.deepEqual((await victim.waitEvent('ConsoleCommand')).value, { script: 'print("hi there")' });
-    assert.match(await slash(owner, '/console Nobody print(1)', /usage: \/console/), /usage: \/console/);
+    // OT3-295: an unknown target is named as such (it was the usage line).
+    assert.match(await slash(owner, '/console Nobody print(1)', /No player named "Nobody"/), /No player named "Nobody"/);
   });
 
   owner.close(); player.close(); victim.close();

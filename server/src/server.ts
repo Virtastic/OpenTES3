@@ -44,6 +44,8 @@ import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
 import { AdminAudit, LoginLog } from './core/admin-audit';
+import { parseCommandLine } from './core/cmdline';
+import { QuestEffects } from './core/quest-effects';
 import { Schedule } from './core/schedule';
 import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
@@ -325,9 +327,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const logins = new LoginLog(sharedDir); // OT3-186; also read by the Signups & abuse page
   // OT3-277: built once the phase index exists (below); read by /facts and /quest at call time.
   let factAdmin: FactAdmin | undefined;
+  let questEffects: QuestEffects | undefined; // OT3-295
   let afterRestore: ((charKey: string) => void) | undefined;
   const admin = new Admin({
     get facts() { return factAdmin; },
+    get questEffects() { return questEffects; },
     questRepair,
     roster,
     accounts,
@@ -362,6 +366,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       edit: (charKey, fn) => playerStore.update(charKey, fn, 'now'),
       rename: (charKey, name) => accounts.renameCharacter(charKey, name), // OT3-194
       accountOf: (charKey) => accounts.characterOwner(charKey)?.key, // OT3-277
+      byName: (name) => accounts.characterByName(name)?.charId, // OT3-295
+      nameOf: (charKey) => accounts.characterOwner(charKey)?.name,
       safePoint: () => ({ cellKey: config.rules.respawnCellKey, x: config.rules.respawnX, y: config.rules.respawnY, z: config.rules.respawnZ }),
     },
   });
@@ -394,7 +400,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // The dashboard operator as a command actor (runCommand, factsAction).
   const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):
-    Promise<{ ok: boolean; message: string }> => {
+    Promise<{ ok: boolean; message: string; outcome?: string }> => {
     // A synthetic actor: the dashboard operator is not standing in the world, so they get
     // a Player shaped just enough for the command table to rank-check and name them in the
     // audit line. Commands that move the actor's own body (/tp, /tpto) are refused rather
@@ -420,9 +426,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (!online && (cmd === 'tp' || cmd === 'tpto')) {
       return { ok: false, message: `/${cmd} moves you, so it only works while you are in the world.` };
     }
-    const message = await admin.exec(synthetic, cmd, parts);
-    log('info', 'admin.console', { by: actor.accountKey, cmd, args: parts.join(' ').slice(0, 200) });
-    return { ok: true, message };
+    const r = await admin.execRec(synthetic, cmd, parts);
+    log('info', 'admin.console', { by: actor.accountKey, cmd, args: parts.join(' ').slice(0, 200), outcome: r.outcome });
+    // OT3-295: ok is the AUDIT outcome now, so a refused or failed command is not shown as done.
+    return { ok: r.outcome === 'ok', message: r.message, outcome: r.outcome };
   };
   const api: PluginApi = {
     config,
@@ -1093,11 +1100,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     gameDataDir: gameDataDir(sharedDir),
     version: VERSION,
 
+    // OT3-295: the raw command box's line, parsed with quoting (cmdline.ts); the dashboard's
+    // forms send {cmd, args} instead (runStructured), so a name with a space never meets a parser.
     runCommand: async (actor, line) => {
-      const parts = line.replace(/^\//, '').trim().split(/\s+/);
+      const parsed = parseCommandLine(line.replace(/^\//, '').trim());
+      if (!parsed.ok) return { ok: false, message: parsed.error, outcome: 'error' };
+      const parts = parsed.args;
       const cmd = (parts.shift() ?? '').toLowerCase();
       return execAs(actor, cmd, parts);
     },
+    runStructured: (actor, cmd, args) => execAs(actor, cmd.toLowerCase(), args),
+    auditRows: (limit, filter) => admin.auditRecent(limit, filter),
     // OT3-277: the World facts panel. The list is a read; every change is the /facts command
     // through the same gate (rank, outrank, veto, admin_audit), with its args kept whole so a
     // cell key with spaces survives.
@@ -1257,8 +1270,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const name = by || 'dashboard';
         const actor = { id: -1, name, accountKey: name.toLowerCase(), charId: '', ip: '(dashboard)',
           rank: await operatorRank(accounts, name), inWorld: false, peer: { disconnect: () => {}, send: () => {} } } as unknown as Player;
-        const message = await admin.exec(actor, cmd, args);
-        return { ok: done.test(message), message };
+        const r = await admin.execRec(actor, cmd, args);
+        return { ok: r.outcome === 'ok' && done.test(r.message), message: r.message, outcome: r.outcome };
       };
       switch (kind) {
         case 'kick':
@@ -1819,6 +1832,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-184 restore replaces the whole doc (facts included) behind phaseFacts' back: drop the
   // derived phase entries and recount, so the index, budget and peer follow the restored facts.
   afterRestore = (charKey) => { phases.forget(charKey); movedIndex.invalidate(charKey); syncPhases(); };
+  // OT3-295: `/quest set ... effects` writes through phaseFacts too (quest-effects.ts).
+  questEffects = new QuestEffects({
+    effectTables: () => contentTable.effectTables,
+    refsById: (id) => contentTable.phaseRefsOf(id),
+    facts: (charId) => playerStore.getCached(charId)?.facts,
+    load: async (charId) => (await playerStore.get(charId)) !== undefined,
+    persist: async (charId) => {
+      if (roster.activeForChar(charId)) return;
+      await playerStore.flushKey(charId);
+      await playerStore.releaseCached(charId);
+    },
+    online: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld === true && p.system !== true; },
+    set: (charId, cellKey, refKey, fact) => phaseFacts.set(charId, cellKey, refKey, fact),
+    clear: (charId, cellKey, refKey) => phaseFacts.clear(charId, cellKey, refKey),
+  });
   // OT3-272: the world's own fact writes (a recovered quest gift, a hand unlock of a quest lock).
   world.writeFact = (charId, cellKey, refKey, fact) => (fact ? phaseFacts.set(charId, cellKey, refKey, fact) : phaseFacts.clear(charId, cellKey, refKey));
   // OT3-265: gameplay's writer. Object events and ScriptEffects on a ref phase-refs.json lists
