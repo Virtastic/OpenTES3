@@ -57,6 +57,24 @@ export function parseRefKey(key: string): ObjRef | null {
 // Backlog 298: a content-file INDEX is only meaningful against one load order. `idxMap` is
 // old contentFile -> new contentFile; a file that is gone has no entry and its key is
 // dropped (null). Non-content keys ("n:<netId>") pass through untouched.
+/** Backlog 298: old content index -> new, matched by file NAME (case-insensitive, as the engine
+ *  resolves content files). A file absent from `to` has no entry: its keys are dropped. */
+export function contentIndexMap(from: readonly string[], to: readonly string[]): Map<number, number> {
+  const newIdx = new Map(to.map((n, i) => [n.toLowerCase(), i]));
+  const idxMap = new Map<number, number>();
+  for (const [i, n] of from.entries()) {
+    const t = newIdx.get(n.toLowerCase());
+    if (t !== undefined) idxMap.set(i, t);
+  }
+  return idxMap;
+}
+
+/** Same files in the same order (case-insensitive). */
+export function sameContentList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  return a !== undefined && b !== undefined && a.length === b.length
+    && a.every((n, i) => n.toLowerCase() === b[i]!.toLowerCase());
+}
+
 export function remapRefKey(key: string, idxMap: Map<number, number>): string | null {
   const c = /^c:(-?\d+):(-?\d+)$/.exec(key);
   if (!c) return key;

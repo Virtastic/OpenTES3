@@ -11,6 +11,7 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb, tx } from './sqlite';
+import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -186,6 +187,60 @@ export interface PlayerDoc {
   // Their hash per cell is the character's phase key there. Capped per field (MAX_FACT_CELLS,
   // MAX_FACTS_PER_CELL); absent = the base world everywhere.
   facts?: Record<string, Record<string, Fact>>;
+  // OT3-265: the content list (file names, load order) every c:<index>:<contentFile> key in
+  // THIS doc (facts, memberVars, dispositions, talkedTo) is written against. Stamped on every
+  // flush once the world's list is known; a doc stamped under another list is remapped by
+  // file name (PlayerStore.adoptContentList, and lazily on load). Absent = predates the stamp.
+  keyspace?: string[];
+}
+
+/** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN
+ *  PLACE, as CellStore's remapCellDoc does for the cell docs: a key whose file moved gets its
+ *  new index, one whose file is gone is dropped (with what it held). */
+export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>): { changed: number; dropped: number } {
+  let changed = 0, dropped = 0;
+  const rekey = <T>(rec: Record<string, T>): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const nk = remapRefKey(k, idxMap);
+      if (nk === null) { dropped++; continue; }
+      if (nk !== k) changed++;
+      out[nk] = v;
+    }
+    return out;
+  };
+  const perCell = <T>(all: Record<string, Record<string, T>> | undefined): void => {
+    if (!all) return;
+    for (const [cell, refs] of Object.entries(all)) {
+      const out = rekey(refs);
+      if (Object.keys(out).length) all[cell] = out; else delete all[cell];
+    }
+  };
+  perCell(doc.facts);
+  if (doc.facts && Object.keys(doc.facts).length === 0) delete doc.facts;
+  perCell(doc.memberVars);
+  if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
+  if (doc.talkedTo) {
+    const out: string[] = [];
+    for (const k of doc.talkedTo) {
+      const nk = remapRefKey(k, idxMap);
+      if (nk === null) { dropped++; continue; }
+      if (nk !== k) changed++;
+      out.push(nk);
+    }
+    doc.talkedTo = out;
+  }
+  return { changed, dropped };
+}
+
+/** Brings `doc` into `to`: from its own stamp, else from `assumed` (the list an unstamped doc
+ *  was written under), else it is taken as already in `to`. Stamps it. True when it changed. */
+function moveDocTo(doc: PlayerDoc, to: readonly string[], assumed: readonly string[] | undefined): { touched: boolean; changed: number; dropped: number } {
+  const from = doc.keyspace ?? assumed;
+  if (sameContentList(doc.keyspace, to)) return { touched: false, changed: 0, dropped: 0 };
+  doc.keyspace = [...to];
+  if (!from || sameContentList(from, to)) return { touched: true, changed: 0, dropped: 0 };
+  return { touched: true, ...remapPlayerDocKeys(doc, contentIndexMap(from, to)) };
 }
 
 export const MAX_CLAIMS = 256;
@@ -314,6 +369,8 @@ export class PlayerStore {
 
   private readonly worldId: string;
   private readonly db: DatabaseSync;
+  // OT3-265: the world's content list (CellStore.contentList), the key space docs are kept in.
+  private content?: string[];
 
   // dataDir: where docs live — under the F3 gateway this is the SHARED dir, so a character
   // doc follows the player across worlds. worldId scopes positions.
@@ -329,6 +386,53 @@ export class PlayerStore {
       void this.flushAll();
     }, SWEEP_MS);
     this.sweepTimer.unref();
+  }
+
+  /** OT3-265: the world's content list is `names` (WorldState.adoptContentList, BEFORE the cell
+   *  docs follow, and at boot with the list the world was stamped with). Every character's
+   *  content-ref keys follow it by file name, online and offline, snapshots included.
+   *
+   *  `assumed` is the list an UNSTAMPED doc was written under (the world's previous list);
+   *  undefined = unstamped docs are already in `names`. A doc carries its own stamp and is
+   *  rewritten with it in one row write, inside ONE transaction for every row: a crash leaves
+   *  either nothing or everything remapped, and a rerun skips what is already in `names`.
+   *  Returns the characters whose keys moved (their derived phase state is stale). */
+  adoptContentList(names: readonly string[], assumed?: readonly string[]): { chars: string[]; changed: number; dropped: number } {
+    const chars = new Set<string>();
+    let changed = 0, dropped = 0;
+    const note = (key: string | undefined, r: { changed: number; dropped: number }): void => {
+      changed += r.changed; dropped += r.dropped;
+      if (key !== undefined && (r.changed || r.dropped)) chars.add(key);
+    };
+    // Rows already stamped with exactly `names` are skipped in SQL: this runs at every boot.
+    const stamp = JSON.stringify(names);
+    const stale = "WHERE json_extract(doc, '$.keyspace') IS NOT ?";
+    tx(this.db, () => {
+      const upd = this.db.prepare('UPDATE players SET doc = ? WHERE key = ?');
+      for (const row of this.db.prepare(`SELECT key, doc FROM players ${stale}`).all(stamp) as { key: string; doc: string }[]) {
+        const disk = JSON.parse(row.doc) as PlayerDoc;
+        const r = moveDocTo(disk, names, assumed);
+        if (r.touched) upd.run(JSON.stringify(disk), row.key);
+        if (!this.cache.has(row.key)) note(row.key, r); // a cached one is counted below
+      }
+      const snapUpd = this.db.prepare('UPDATE snapshots SET doc = ? WHERE key = ? AND ts = ?');
+      for (const row of this.db.prepare(`SELECT key, ts, doc FROM snapshots ${stale}`).all(stamp) as { key: string; ts: number; doc: string }[]) {
+        const doc = JSON.parse(row.doc) as PlayerDoc;
+        if (moveDocTo(doc, names, assumed).touched) snapUpd.run(JSON.stringify(doc), row.key, row.ts);
+      }
+    });
+    // The cached copies are canonical (written whole at their next flush, online characters
+    // among them) and sit in the key space their row was read in: they follow too.
+    for (const [key, doc] of this.cache) {
+      const r = moveDocTo(doc, names, assumed);
+      if (r.touched) this.dirty.add(key);
+      note(key, r);
+    }
+    if (!sameContentList(this.content, names) && (changed || dropped)) {
+      log('warn', 'players.content_remapped', { changed, dropped, chars: chars.size, to: names.join(',') });
+    }
+    this.content = [...names];
+    return { chars: [...chars], changed, dropped };
   }
 
   setLivePositionProvider(fn: (key: string) => LivePosition | undefined): void {
@@ -385,6 +489,9 @@ export class PlayerStore {
     if (dyn) repairBases(loaded);
     if (dyn) for (const d of [dyn.hp, dyn.mp, dyn.ft]) if (d && d.c > d.b) d.c = d.b;
     this.materializePosition(loaded);
+    // OT3-265: a row written under another list (an older snapshot restored, another process
+    // that had not adopted yet) is brought into this world's key space before anyone reads it.
+    if (this.content && loaded.keyspace && moveDocTo(loaded, this.content, undefined).touched) this.dirty.add(key);
     this.cache.set(key, loaded);
     return loaded;
   }
@@ -481,6 +588,7 @@ export class PlayerStore {
     }
     const live = this.livePosition(key);
     if (live) doc.position = { ...live };
+    if (this.content) doc.keyspace = [...this.content]; // OT3-265: what its keys index
     // One entry (OT3-41): the position replaces the map rather than joining it.
     // STAMPED, because "where you last stood" needs to know WHEN. Seeding a world you have
     // never visited picks the most recent entry, and with no timestamp that silently degraded

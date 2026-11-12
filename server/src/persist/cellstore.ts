@@ -9,7 +9,7 @@
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb, tx } from './sqlite';
-import { remapRefKey } from '../proto/ref';
+import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 
 const CELL_MIGRATIONS = [
   {
@@ -409,17 +409,10 @@ export class CellStore {
    *  NAME: a key whose file moved gets its new index, one whose file is gone is dropped.
    *  Case-insensitive, as the engine resolves content files. */
   setContentList(names: string[]): { changed: number; dropped: number } | null {
-    const same = this.content !== undefined && this.content.length === names.length
-      && this.content.every((n, i) => n.toLowerCase() === names[i]!.toLowerCase());
-    if (same) return null;
+    if (sameContentList(this.content, names)) return null;
     let result: { changed: number; dropped: number } | null = null;
     if (this.content !== undefined) {
-      const newIdx = new Map(names.map((n, i) => [n.toLowerCase(), i]));
-      const idxMap = new Map<number, number>();
-      for (const [i, n] of this.content.entries()) {
-        const to = newIdx.get(n.toLowerCase());
-        if (to !== undefined) idxMap.set(i, to);
-      }
+      const idxMap = contentIndexMap(this.content, names);
       let changed = 0, dropped = 0;
       const seen = new Set<string>();
       tx(this.db, () => {

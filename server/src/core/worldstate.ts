@@ -740,6 +740,10 @@ export class WorldState {
    *  written under is remapped by file name before any event touches a cell. */
   adoptContentList(manifest: { name: string; idx: number }[]): void {
     const names = [...manifest].sort((a, b) => a.idx - b.idx).map((e) => e.name);
+    // OT3-265: the characters' keys first, from the list the cell docs are still stamped with:
+    // a crash between the two leaves the characters stamped (a rerun skips them) and the cells
+    // still on the old stamp (a rerun remaps them), never a doc remapped twice.
+    this.onCharacterContentList?.(names, this.cells.contentList());
     this.cells.setContentList(names);
     this.onContentList?.(names); // OT3-278: the phase tables are re-keyed into the same list
   }
@@ -748,6 +752,9 @@ export class WorldState {
   adoptPhaseContentList(manifest: { name: string; idx: number }[]): void {
     this.onContentList?.([...manifest].sort((a, b) => a.idx - b.idx).map((e) => e.name));
   }
+  /** OT3-265: remap every character's keys into `names` from `previous` (server.ts:
+   *  PlayerStore.adoptContentList). Runs before the cell docs follow. */
+  onCharacterContentList?: (names: string[], previous: string[] | undefined) => void;
   /** OT3-278: the world's content list was adopted (server.ts: ContentTable.adoptContentList). */
   onContentList?: (names: string[]) => void;
 

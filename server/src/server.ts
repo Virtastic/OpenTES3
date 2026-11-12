@@ -278,7 +278,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
-  { const last = cellStore.contentList(); if (last?.length) contentTable.adoptContentList(last); }
+  { const last = cellStore.contentList(); if (last?.length) { contentTable.adoptContentList(last); playerStore.adoptContentList(last, last); } }
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
   const binding = new Binding(contentTable.questItems, contentTable.notableItems);
   world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])
@@ -1848,6 +1848,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-184 restore replaces the whole doc (facts included) behind phaseFacts' back: drop the
   // derived phase entries and recount, so the index, budget and peer follow the restored facts.
   afterRestore = (charKey) => { phases.forget(charKey); movedIndex.invalidate(charKey); syncPhases(); };
+  // OT3-265: a content-list change remaps every character's fact keys (PlayerStore) before the
+  // cell docs; the derived phase state of the ones online is then stale, exactly as after a restore.
+  world.onCharacterContentList = (names, previous) => {
+    const { chars } = playerStore.adoptContentList(names, previous);
+    for (const c of chars) { phases.forget(c); movedIndex.invalidate(c); }
+    if (chars.length) syncPhases();
+  };
   // OT3-295: `/quest set ... effects` writes through phaseFacts too (quest-effects.ts).
   questEffects = new QuestEffects({
     effectTables: () => contentTable.effectTables,
