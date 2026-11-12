@@ -1110,6 +1110,10 @@ local function restoreTick()
         for k, id in pairs(record.spells) do spells[k] = worldmp.toLocal(id) end
         record.spells = spells
     end
+    if type(record.selection) == 'table' then -- OT3-278 (state F6)
+        if type(record.selection.spell) == 'string' then record.selection.spell = worldmp.toLocal(record.selection.spell) end
+        if type(record.selection.item) == 'string' then record.selection.item = worldmp.toLocal(record.selection.item) end
+    end
     -- OT3-278 (state F1): the saved active effects name records the same way.
     if type(record.actives) == 'table' then
         for _, a in ipairs(record.actives) do
@@ -3203,6 +3207,10 @@ local eventHandlers = {
     -- dynamic id on the wire.
     -- OT3-278 (state F1): the persisted copy of every running effect (identity.lua
     -- snapActivesForSave), net ids like the diff below.
+    mpSelectionOut = function(data) -- OT3-278 (state F6)
+        mp.sendEvent('PlayerSelection', { spell = data.spell and worldmp.toNet(data.spell) or nil,
+            item = data.item and worldmp.toNet(data.item) or nil, stance = data.stance })
+    end,
     mpActivesSaveOut = function(data)
         local out = {}
         for i, e in ipairs(data.list or {}) do

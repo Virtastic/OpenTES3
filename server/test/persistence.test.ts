@@ -191,6 +191,7 @@ test('m2 state sync end to end', async (t) => {
       { id: 'p_restore_health_s', effects: [0, 1], elapsed: 3 },
       { id: 'someone_elses_fortify', effects: [0], elapsed: 0 },
     ] });
+    a.sendEvent('PlayerSelection', { spell: 'fire_bite', stance: 2 }); // OT3-278 (state F6)
     a.sendMove({ x: 111, y: 222, z: 333 }); // freshest pose -> position at flush time
     a.sendEvent('ChatSend', { text: 'sync' }); // fence: all prior frames processed
     await a.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'sync');
@@ -214,7 +215,9 @@ test('m2 state sync end to end', async (t) => {
       spells: string[];
       position: { cellKey: string; x: number; y: number; z: number };
       actives?: unknown;
+      selection?: unknown;
     };
+    assert.deepEqual(rec.selection, { spell: 'fire_bite', stance: 2 }, 'the selected spell and stance come back');
     assert.deepEqual(rec.actives, [
       { id: 'fire_bite', effects: [0], mags: [7], elapsed: 12.5 },
       { id: 'p_restore_health_s', effects: [0, 1], elapsed: 3 },

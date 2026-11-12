@@ -6488,6 +6488,34 @@ do
 end
 
 do
+  -- OT3-278 (state F6): the selected spell and stance are declared, and come back after the restore.
+  fresh()
+  local e = stubs.install({})
+  local selected, stance = { id = 'fire_bite' }, 2
+  e.types.Actor.getSelectedSpell = function() return selected end
+  e.types.Actor.getStance = function() return stance end
+  local id = require('scripts.mp.identity')
+  id.markBaselineReady()
+  id.tick(0)
+  local function sels() local o = {} for _, ev in ipairs(e.calls.events) do if ev.name == 'mpSelectionOut' then o[#o + 1] = ev.body end end return o end
+  local s1 = sels()
+  check('the selection is declared', #s1 == 1 and s1[1].spell == 'fire_bite' and s1[1].stance == 2)
+  id.tick(1.5)
+  check('...once, while unchanged', #sels() == 1)
+  fresh()
+  e = stubs.install({})
+  local setSpell, setStance
+  e.types.Actor.setSelectedSpell = function(_, sp) setSpell = sp end
+  e.types.Actor.setStance = function(_, st) setStance = st end
+  id = require('scripts.mp.identity')
+  id.applyRecord({ stats = { level = 1 }, selection = { spell = 'fire_bite', stance = 1 } })
+  e.advance(1.0); id.equipRetryTick(e.now())
+  check('the selection waits for the inventory and equipment', setSpell == nil)
+  e.advance(3.5); id.equipRetryTick(e.now())
+  check('...then the spell is selected and the stance restored', setSpell == 'fire_bite' and setStance == 1)
+end
+
+do
   -- OT3-278 (state F1): every timed effect, own AND peer-applied, is saved for the next login
   -- with the game seconds it has run, at a low rate; constant and equipment effects are not.
   fresh()

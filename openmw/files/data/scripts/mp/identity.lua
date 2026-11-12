@@ -783,6 +783,8 @@ function identity.tick(now)
             last.skills = sfp
             mp.sendEvent('PlayerSkills', prog.skills)
         end
+        -- OT3-278 (state F6): the selection, through global for the record registry.
+        identity.selectionTick()
         local lfp = levelExtraFingerprint(prog)
         if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
             last.level = prog.level
@@ -1004,6 +1006,39 @@ end
 
 local pendingEquipment = nil
 local equipRetryUntil = 0
+-- OT3-278 (state F6): the selected spell or enchanted item and the drawn stance. Client memory
+-- only before (the single-player save holds them), so every login came back with nothing
+-- selected and the weapon sheathed. Read at the progression cadence, sent on change; restored a
+-- few seconds after phase 2, once the inventory and the equipment have landed.
+local pendingSelection, selectionAt = nil, 0
+local function snapSelection()
+    local sel = {}
+    pcall(function() local sp = Actor.getSelectedSpell(self); if sp then sel.spell = sp.id end end)
+    pcall(function() local it = Actor.getSelectedEnchantedItem(self); if it then sel.item = it.recordId end end)
+    pcall(function() local st = Actor.getStance(self); if type(st) == 'number' then sel.stance = st end end)
+    return sel
+end
+identity._snapSelection = snapSelection -- test handle
+function identity.selectionTick() -- the progression tick calls it (defined after it)
+    if pendingSelection then return end
+    local sel = snapSelection()
+    local selFp = fingerprint(sel)
+    if selFp ~= last.selection then
+        last.selection = selFp
+        core.sendGlobalEvent('mpSelectionOut', sel)
+    end
+end
+local function applySelection(sel)
+    if type(sel.spell) == 'string' then pcall(function() Actor.setSelectedSpell(self, sel.spell) end)
+    elseif type(sel.item) == 'string' then
+        pcall(function()
+            for _, it in ipairs(Actor.inventory(self):getAll()) do
+                if it.recordId == sel.item then Actor.setSelectedEnchantedItem(self, it); break end
+            end
+        end)
+    end
+    if type(sel.stance) == 'number' and sel.stance ~= 0 then pcall(function() Actor.setStance(self, sel.stance) end) end
+end
 
 -- Equipment can only be applied once the granted items exist in the inventory (the global
 -- script's createObject+moveInto lands a frame or more later) — retry briefly.
@@ -1255,8 +1290,14 @@ function identity.equipRetryTick(now)
         local record = pendingPhase2
         pendingPhase2 = nil
         applyPhase2(record)
+        if type(record.selection) == 'table' then pendingSelection, selectionAt = record.selection, now + 3 end
     end
     tryApplyEquipment(now)
+    if pendingSelection and now >= selectionAt then
+        local sel = pendingSelection
+        pendingSelection = nil
+        applySelection(sel)
+    end
 end
 
 return identity

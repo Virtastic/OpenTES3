@@ -238,6 +238,9 @@ export interface PlayerDoc {
   // (`elapsed`; offline time does not count). `mags` are the rolled magnitudes, parallel to
   // `effects` (-1 = none). Capped (MAX_SAVED_ACTIVES). Absent = none / predates the field.
   actives?: { id: string; effects: number[]; mags?: number[]; elapsed: number }[];
+  // OT3-278 (state F6): the selected spell or enchanted item (record ids) and the drawn stance
+  // (0 nothing, 1 weapon, 2 spell), restored at join. Cosmetic; absent = nothing selected.
+  selection?: { spell?: string; item?: string; stance?: number };
   // OT3-322 (H2): who put a spell in the book. 'c' = the client declared it (PlayerSpellbook),
   // 'p' = the peer reported the world gave it (a disease from a bite: AvatarEffectsBatch). A
   // spell with no entry predates the field. Only ids in `spells`; dropped with them.

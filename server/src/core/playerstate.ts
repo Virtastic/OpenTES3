@@ -1873,6 +1873,22 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
 // active diff already accepted this session, one the peer put on the avatar, or one the record
 // already carried. Anything else is dropped and counted, so a modified client cannot save itself
 // a buff it never had. The restore can only shorten an effect (magicbindings.cpp `elapsed`).
+// OT3-278 (state F6): the selected spell / enchanted item and the stance. UI state, no authority:
+// shape-checked and stored, never relayed; restored through the client's own setters, which
+// refuse a spell it does not know or an item it does not carry.
+function handleSelection(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const spellRaw = body.get('spell'), itemRaw = body.get('item'), stanceRaw = body.get('stance');
+  const spell = spellRaw === undefined ? undefined : recordId(spellRaw);
+  const item = itemRaw === undefined ? undefined : recordId(itemRaw);
+  const stance = stanceRaw === undefined ? undefined : finite(stanceRaw);
+  if ((spellRaw !== undefined && !spell) || (itemRaw !== undefined && !item)
+    || (stance !== undefined && !(stance === 0 || stance === 1 || stance === 2))) return false;
+  ctx.store.update(player.charId, (d) => {
+    d.selection = { ...(spell ? { spell } : {}), ...(item ? { item } : {}), ...(stance !== undefined ? { stance } : {}) };
+  }, 'sweep');
+  return true;
+}
+
 export const MAX_SAVED_ACTIVES = 64;
 const MAX_ACTIVE_ELAPSED_S = 1_000_000;
 function handleActivesSave(ctx: StateCtx, player: Player, body: LTable): boolean {
@@ -1956,6 +1972,7 @@ function handleItemGain(ctx: StateCtx, player: Player, body: LTable): boolean {
 const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => boolean> = {
   PlayerActiveSpells: handleActiveSpells,
   PlayerActivesSave: handleActivesSave, // OT3-278 (state F1)
+  PlayerSelection: handleSelection, // OT3-278 (state F6)
   PlayerAppearance: handleAppearance,
   PlayerEquipment: handleEquipment,
   PlayerStatsDynamic: handleStatsDynamic,
