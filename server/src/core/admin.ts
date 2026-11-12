@@ -127,6 +127,12 @@ interface AdminCtx {
     staffUnprotect(id: number): boolean;
   };
   respawn?(p: Player): void;
+  // OT3-159: one ref's SHARED death / disable (core/worldstate.ts).
+  refs?: {
+    staffRefState(cellKey: string, refKey: string): Promise<{ enabled?: boolean; death?: { atH: number; reset?: true; openWorld?: true; respawns?: true; story?: true };
+      writers: { event: string; at: number; by: string; byChar: string; killer?: string; killerChar?: string }[] }>;
+    staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined>;
+  };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -639,6 +645,42 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.respawn(t.online);
       audit(rec, actor, 'respawn', { ended: 'respawn' });
       return `Respawning ${t.name}.`;
+    },
+  },
+  // OT3-159: a quest NPC dead or disabled for EVERYONE (a shared write that should have been a
+  // character's fact). Read at rank 1; the clear (everyone's world) at rank 2. /facts is the
+  // per-character side; /resetCell (dashboard, owner) the whole cell.
+  refstate: {
+    minRank: 1,
+    usage: '/refstate <cellKey> <refKey> | /refstate <cellKey> <refKey> clear -- <reason>',
+    help: 'show one ref\'s shared death/disable and who wrote it (since this process started); clear (admin) stands it up for everyone',
+    async run(ctx, actor, args, rec) {
+      if (!ctx.refs) return rec.no('unavailable', 'World state is not available here.');
+      const cellKey = arg(args, 0), refKey = arg(args, 1);
+      const clear = args[2] === 'clear';
+      const sep = args.indexOf('--');
+      const reason = sep >= 0 ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
+      if (!cellKey || !refKey || (args[2] !== undefined && !clear) || (clear && !reason)) {
+        return usage(rec, '/refstate <cellKey> <refKey> | /refstate <cellKey> <refKey> clear -- <reason>');
+      }
+      rec.targetKey = `${cellKey}|${refKey}`;
+      if (clear) {
+        if (actor.rank < 2) return rec.no('minrank', refusal('refstate clear', 2, actor.rank));
+        rec.reason = reason;
+        const r = await ctx.refs.staffClearRef(cellKey, refKey, actor.name);
+        if (!r) return rec.no('args', `"${refKey}" is not a ref key (c:<n>:<file> or n:<n>).`);
+        audit(rec, actor, 'refstate', { clear: true, cellKey, refKey, wasDead: r.wasDead, wasDisabled: r.wasDisabled, reason });
+        if (!r.wasDead && !r.wasDisabled) return `${refKey} in ${cellKey} has no shared death or disable; nothing changed (a character's own fact? see /facts).`;
+        return `Cleared ${[r.wasDead ? 'the shared death' : '', r.wasDisabled ? 'the shared disable' : ''].filter(Boolean).join(' and ')} of ${refKey} in ${cellKey}: `
+          + 'it stands for everyone in the cell now (characters with their own fact on it keep it).';
+      }
+      const st = await ctx.refs.staffRefState(cellKey, refKey);
+      const when = (ts: number) => new Date(ts).toISOString().slice(11, 19);
+      const lines = [`${refKey} in ${cellKey}: ${st.death ? `DEAD for everyone (${st.death.reset ? 'unique, stands again 2 h after' : st.death.openWorld ? 'open-world, back after 72 h' : st.death.respawns ? 'respawns' : 'stays dead'})` : 'alive'}, `
+        + `${st.enabled === false ? 'DISABLED for everyone' : st.enabled === true ? 'enabled by a script' : 'as the content files say'}.`];
+      for (const w of st.writers) lines.push(`  ${when(w.at)} UTC ${w.event} sent by ${w.by} [${w.byChar}]${w.killer ? `, killer ${w.killer}${w.killerChar ? ` [${w.killerChar}]` : ''}` : ''}`);
+      if (st.writers.length === 0) lines.push('  no writes seen since this process started (the log has older ones: world.* events with this refKey).');
+      return lines.join('\n');
     },
   },
   // OT3-159: a private fight that never ends (the copy is stuck, the members stay ghosts to

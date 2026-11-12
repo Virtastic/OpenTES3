@@ -204,3 +204,45 @@ test('forks: ending a fork whose copy already died leaves it dead for the member
   assert.match(end.message, /1 fighting copy back to the world, 1 dead/);
   assert.deepEqual(f.facts.get('ann#1')?.[f.CELL], { 'c:50:1': { t: 'dead' } });
 });
+
+// ----------------------------------------------------------------------------- 3. shared ref state
+
+import { WorldState } from '../src/core/worldstate';
+import { CellStore } from '../src/persist/cellstore';
+import { Roster } from '../src/core/players';
+import { tmpDataDir } from './helpers';
+
+test('refstate: shows a leaked shared death/disable with who wrote it; clear (rank 2) drops both and keeps a script reveal', async () => {
+  const cells = new CellStore(tmpDataDir());
+  await cells.ready();
+  const world = new WorldState(new Roster(), cells);
+  const CELL = 'Seyda Neen';
+  const doc = await cells.get(CELL);
+  (doc.actorDeaths ??= {})['c:50:1'] = { deathNo: 1, atH: 10, reset: true };
+  (doc.enabled ??= {})['c:50:1'] = false;
+  doc.enabled['c:51:1'] = true;
+  const peer = { name: 'simpeer', charId: 'peer', system: true } as unknown as Player;
+  (world as unknown as { noteRefWriter(...a: unknown[]): void }).noteRefWriter(CELL, 'c:50:1', 'death', peer, 7);
+  const x = staffRig({ refs: world });
+  const show = await x.run('refstate X c:50:1');
+  assert.match(show.message, /alive, as the content files say/, 'another cell: nothing there');
+  const real = await x.admin.execRec(x.staff, 'refstate', [CELL, 'c:50:1']);
+  assert.match(real.message, /DEAD for everyone \(unique, stands again 2 h after\), DISABLED for everyone/);
+  assert.match(real.message, /death sent by simpeer \[\(sim peer\)\], killer #7/);
+
+  const low = await x.admin.execRec(x.staff, 'refstate', [CELL, 'c:50:1', 'clear', '--', 'leak']);
+  assert.equal(low.outcome, 'refused', 'a rank-1 moderator reads, an admin clears');
+  const admin = { ...x.staff, rank: 2 } as Player;
+  const clr = await x.admin.execRec(admin, 'refstate', [CELL, 'c:50:1', 'clear', '--', 'Fargoth dead for all']);
+  assert.equal(clr.outcome, 'ok', clr.message);
+  assert.match(clr.message, /Cleared the shared death and the shared disable of c:50:1/);
+  const after = await cells.get(CELL);
+  assert.equal(after.actorDeaths?.['c:50:1'], undefined);
+  assert.equal(after.enabled?.['c:50:1'], undefined);
+  assert.equal(after.enabled?.['c:51:1'], true);
+  const none = await x.admin.execRec(admin, 'refstate', [CELL, 'c:51:1', 'clear', '--', 'x']);
+  assert.match(none.message, /nothing changed/);
+  const row = x.rows().find((r) => r.cmd === 'refstate' && r.outcome === 'ok' && r.reason === 'Fargoth dead for all');
+  assert.equal(row?.fields?.wasDead, true);
+  assert.equal(row?.targetKey, `${CELL}|c:50:1`);
+});

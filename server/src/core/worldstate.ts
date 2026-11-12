@@ -184,6 +184,11 @@ export const SCRIPT_EFFECT_KINDS = new Set(['additem', 'removeitem', 'setdelete'
   ...ORDER_ONLY_KINDS]); // OT3-291: order-only kinds (core/scriptorders.ts)
 const AI_PACKAGES = new Set(['travel', 'follow', 'escort', 'wander']);
 /** One accepted ScriptEffect, as the server keeps it for whoever stores effects next. */
+/** OT3-159: one write of a ref's shared death / enable state, for the staff /refstate. */
+export interface RefWrite { event: 'death' | 'disable' | 'enable'; at: number; by: string; byChar: string; killer?: string; killerChar?: string }
+const REF_WRITES_PER_REF = 5;
+const REF_WRITES_REFS = 5000;
+
 export interface ScriptEffect {
   kind: string;
   cellKey: string;
@@ -1915,6 +1920,7 @@ export class WorldState {
     const storied = unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true;
     if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
       ...(storied ? { reset: true } : unique ? { openWorld: true } : {}) };
+    if (!phased) this.noteRefWriter(cellKey, ref.key, 'death', player, finite(body.get('killerPlayerId')));
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
@@ -2728,7 +2734,50 @@ export class WorldState {
     map[ref.key] = on;
     this.cells.markDirty(cellKey);
     this.noteCaused(player, body, 'ObjectEnabled', cellKey, ref.key);
+    this.noteRefWriter(cellKey, ref.key, on ? 'enable' : 'disable', player);
     this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: on, byId: player.id });
+  }
+
+  // OT3-159: who last wrote a ref's SHARED death or enable state (memory only, this process).
+  // The staff answer to "who killed/disabled Fargoth for everyone": the sender (often the sim
+  // peer, which applies scripts) and, for a death, the killer the peer named.
+  private readonly refWriters = new Map<string, RefWrite[]>();
+  private noteRefWriter(cellKey: string, refKey: string, event: RefWrite['event'], sender: Player, killerId?: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const list = this.refWriters.get(k) ?? [];
+    this.refWriters.delete(k); // re-insert: the map's order is least-recently-written first
+    const killer = killerId !== undefined ? this.roster.get(killerId) : undefined;
+    list.push({ event, at: Date.now(), by: sender.name, byChar: sender.system === true ? '(sim peer)' : sender.charId,
+      ...(killer ? { killer: killer.name, killerChar: killer.charId } : killerId !== undefined ? { killer: `#${killerId}` } : {}) });
+    if (list.length > REF_WRITES_PER_REF) list.shift();
+    this.refWriters.set(k, list);
+    if (this.refWriters.size > REF_WRITES_REFS) this.refWriters.delete(this.refWriters.keys().next().value!);
+  }
+
+  /** OT3-159 staff: a ref's SHARED state (what everyone without a fact on it sees) and its writers. */
+  async staffRefState(cellKey: string, refKey: string): Promise<{ enabled?: boolean; death?: NonNullable<CellDoc['actorDeaths']>[string]; writers: RefWrite[] }> {
+    const doc = await this.cells.get(cellKey);
+    return { ...(doc.enabled?.[refKey] !== undefined ? { enabled: doc.enabled[refKey] } : {}),
+      ...(doc.actorDeaths?.[refKey] !== undefined ? { death: doc.actorDeaths[refKey] } : {}),
+      writers: [...(this.refWriters.get(`${cellKey}|${refKey}`) ?? [])] };
+  }
+
+  /** OT3-159 staff: drop a leaked shared death and/or disable of one ref, so it stands (and is
+   *  enabled) for everyone again; characters whose own fact says otherwise keep their fact (the
+   *  relay skips them). A stored `true` (a script reveal) is kept. Undefined = bad key. */
+  async staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined> {
+    const ref = parseRefKey(refKey);
+    if (!ref) return undefined;
+    const doc = await this.cells.get(cellKey);
+    const wasDead = doc.actorDeaths?.[refKey] !== undefined;
+    const wasDisabled = doc.enabled?.[refKey] === false;
+    if (wasDead) { delete doc.actorDeaths![refKey]; delete doc.placed[refKey]; }
+    if (wasDisabled) delete doc.enabled![refKey];
+    if (!wasDead && !wasDisabled) return { wasDead, wasDisabled };
+    this.cells.markDirty(cellKey);
+    this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: true, ...(wasDead ? { revive: true } : {}), byId: 0 });
+    log('warn', 'world.ref_staff_cleared', { cellKey, refKey, by, wasDead, wasDisabled });
+    return { wasDead, wasDisabled };
   }
 
   // OT3-283: who caused an applied object event, in the one shape later tickets read.
