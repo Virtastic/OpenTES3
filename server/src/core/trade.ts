@@ -25,6 +25,9 @@ import { countTrade } from './economy';
 import { itemSources } from './itemsource';
 
 export type Item = { id: string; n: number };
+/** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
+export type StackState = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
+export type States = Record<string, StackState[]>;
 
 export interface TradeDeps {
   findByName(name: string): Player | undefined;
@@ -44,6 +47,9 @@ export interface TradeDeps {
   /** Economy fix 5 ([economy] containTrade): a quarantined or probation account cannot trade,
    *  as it cannot drop or put. */
   contained?(p: Player): boolean;
+  /** Economy fix 3: per-stack item states (doc.itemStates) move with the items. Absent = none. */
+  statesOf?(charId: string): States | undefined;
+  setStates?(charId: string, states: States): void;
 }
 
 export interface LedgerEntry {
@@ -167,6 +173,13 @@ export class Trades {
     }
     const nextA = add(sub(invA, t.a.offer), t.b.offer);
     const nextB = add(sub(invB, t.b.offer), t.a.offer);
+    // ITEM STATE MOVES WITH THE ITEM (economy fix 3): the given stacks' wear, charge and soul
+    // leave the giver's buckets (from the head: the client removes the first stacks it finds,
+    // and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
+    // a recharge or an emptied soul gem.
+    const statesA = cloneStates(this.d.statesOf?.(t.a.p.charId)), statesB = cloneStates(this.d.statesOf?.(t.b.p.charId));
+    moveStates(statesA, statesB, t.a.offer);
+    moveStates(statesB, statesA, t.b.offer);
     // ATOMIC: two synchronous writes, no await between them. The ledger row goes first so a
     // crash between it and the doc flush leaves a record of what was meant to happen.
     const entry: LedgerEntry = {
@@ -174,7 +187,7 @@ export class Trades {
       a: { char: t.a.p.charId, name: t.a.p.name, gave: t.a.offer },
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
     };
-    this.commitTrade(entry, nextA, nextB);
+    this.commitTrade(entry, nextA, nextB, statesA, statesB);
     countTrade([t.a.offer, t.b.offer]); // OT3-189
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
@@ -184,17 +197,27 @@ export class Trades {
     const hold = this.d.now() + HOLD_MS;
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       s.p.tradeHoldUntil = hold;
-      this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer });
+      // `states`: the receiver's whole post-trade bucket of each record it gains, applied by
+      // the client once the adds land (global.lua MP_TradeApply -> selfStatesTick).
+      const mineNow = s === t.a ? statesA : statesB;
+      const states: States = {};
+      for (const i of o.offer) {
+        const b = bucketOf(mineNow, i.id);
+        if (b?.some(stateful)) states[i.id] = b;
+      }
+      this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}) });
       this.d.send(s.p, 'TradeEnd', { ok: true });
     }
   }
 
   /** THE COMMIT OF A TRADE: the ledger row and both sides' docs, in one synchronous step. The
    *  single call site that persists a swap (durability work hooks here). */
-  private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[]): void {
+  private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[], statesA: States, statesB: States): void {
     this.d.ledger(entry);
     this.d.setInventory(entry.a.char, nextA);
     this.d.setInventory(entry.b.char, nextB);
+    this.d.setStates?.(entry.a.char, statesA);
+    this.d.setStates?.(entry.b.char, statesB);
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
@@ -283,6 +306,43 @@ function add(inv: Item[], give: Item[]): Item[] {
     if (hit) hit.n += g.n; else out.push({ id: g.id, n: g.n });
   }
   return out;
+}
+
+const stateful = (st: StackState) => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
+function cloneStates(s: States | undefined): States {
+  const out: States = {};
+  for (const [k, b] of Object.entries(s ?? {})) out[k] = b.map((x) => ({ ...x }));
+  return out;
+}
+/** Doc buckets are keyed by the declared id (any case); offers are lower-cased. */
+function keyOf(s: States, id: string): string | undefined {
+  return id in s ? id : Object.keys(s).find((k) => k.toLowerCase() === id);
+}
+function bucketOf(s: States, id: string): StackState[] | undefined {
+  const k = keyOf(s, id);
+  return k === undefined ? undefined : s[k];
+}
+/** Move the state entries of `items` from the head of `from`'s buckets to the tail of `to`'s,
+ *  splitting the last entry when it holds more than is given. Entries the bucket does not cover
+ *  arrive as stateless ({n}). */
+export function moveStates(from: States, to: States, items: Item[]): void {
+  for (const it of items) {
+    const k = keyOf(from, it.id);
+    const src = k === undefined ? [] : from[k]!;
+    const moved: StackState[] = [];
+    let left = it.n;
+    while (left > 0 && src.length > 0) {
+      const head = src[0]!;
+      const size = head.n ?? 1;
+      if (size > left) { moved.push({ ...head, n: left }); head.n = size - left; left = 0; break; }
+      moved.push(src.shift()!);
+      left -= size;
+    }
+    if (left > 0) moved.push({ n: left });
+    if (k !== undefined && src.length === 0) delete from[k];
+    const tk = keyOf(to, it.id) ?? it.id;
+    (to[tk] ??= []).push(...moved);
+  }
 }
 
 /** The append-only trade ledger, trades.db next to the player store. */

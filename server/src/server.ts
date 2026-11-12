@@ -1178,6 +1178,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     now: () => Date.now(),
     downed: (id) => downed?.isDowned(id) ?? false, // OT3-294
     contained: (p) => config.economy.containTrade && world.isContained(p),
+    statesOf: (charId) => playerStore.getCached(charId)?.itemStates,
+    setStates: (charId, states) => playerStore.update(charId, (doc) => {
+      if (Object.keys(states).length) doc.itemStates = states; else delete doc.itemStates;
+    }, 'now'),
     foldPending: (p) => {
       const led = p.pendingAcquired;
       if (!led || led.size === 0) return;

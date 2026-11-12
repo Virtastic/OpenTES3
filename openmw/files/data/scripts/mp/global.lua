@@ -1480,6 +1480,14 @@ local eventHandlers = {
             local ok, obj = pcall(function() return world.createObject(worldmp.toLocal(a.id), a.n or 1) end)
             if ok then obj:moveInto(inv) else print('[mp] trade: cannot build ' .. tostring(a.id)) end
         end
+        -- Economy fix 3: the given stacks' wear, charge and soul (createObject builds FRESH
+        -- items). The server sends our whole post-trade bucket for each record we gained; it
+        -- is applied once the adds have landed, by the restore's own path (selfStatesTick).
+        if type(data.states) == 'table' and next(data.states) ~= nil then
+            local merged = (pendingSelfStates and pendingSelfStates.states) or {}
+            for rid, bucket in pairs(data.states) do merged[rid] = bucket end
+            pendingSelfStates = { states = merged, gen = reconcile.generation() }
+        end
         mp.sendEvent('TradeApplied', { id = data.id, short = short })
     end,
 

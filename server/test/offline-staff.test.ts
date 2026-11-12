@@ -51,6 +51,8 @@ test('offline /unstick, /restoreitem and /quest land on disk for the next login'
   assert.match(String(await admin.exec(staff, 'unstick', ['Bob', 'fell', 'through', 'floor'])), /Moved Bob to Seyda Neen/);
   assert.match(String(await admin.exec(staff, 'restoreitem', ['Bob', 'Iron_Dagger', '2', 'lost', 'to', 'a', 'crash'])), /Restored 2x iron_dagger/);
   assert.match(String(await admin.exec(staff, 'restoreitem', ['bob#1', 'gold_001', '50', 'refund'])), /Restored 50x gold_001/);
+  // Economy fix 3: a restored soul gem keeps its soul, a sword its wear.
+  assert.match(String(await admin.exec(staff, 'restoreitem', ['Bob', 'misc_soulgem_grand', '1', 'soul=golden_saint', 'condition=5', 'lost'])), /Restored 1x misc_soulgem_grand/);
   assert.match(String(await admin.exec(staff, 'quest', ['set', 'Bob', 'A1_1_FindSpymaster', '30'])), /Set Bob's a1_1_findspymaster to 30/);
   assert.match(String(await admin.exec(staff, 'quest', ['clear', 'Bob', 'ms_fargoth_ring'])), /Cleared/);
   assert.match(String(await admin.exec(staff, 'unstick', ['nobody', 'x'])), /No character/);
@@ -59,17 +61,18 @@ test('offline /unstick, /restoreitem and /quest land on disk for the next login'
   // The next login reads a fresh store.
   const after = await new PlayerStore(dir).get('bob#1');
   assert.deepEqual(after?.position, SAFE);
-  assert.deepEqual(after?.inventory, [{ id: 'iron_dagger', n: 3 }, { id: 'gold_001', n: 50 }]);
+  assert.deepEqual(after?.inventory, [{ id: 'iron_dagger', n: 3 }, { id: 'gold_001', n: 50 }, { id: 'misc_soulgem_grand', n: 1 }]);
+  assert.deepEqual(after?.itemStates?.misc_soulgem_grand, [{ n: 1, soul: 'golden_saint', condition: 5 }]);
   assert.deepEqual(after?.journal, { a1_1_findspymaster: 30 });
   assert.deepEqual(after?.journalLog, []);
 
   assert.deepEqual(cooldowns, ['bob#1', 'bob#1']);
-  assert.equal(ledger.length, 2);
+  assert.equal(ledger.length, 3);
   assert.equal(ledger[0]!.a.name, 'Admin');
   assert.deepEqual(ledger[0]!.b, { char: 'bob#1', name: 'Bob', gave: [] });
   assert.match(ledger[0]!.reason!, /lost to a crash/);
   const cmds = audit.recent().map((r) => r.cmd).sort();
-  assert.deepEqual(cmds, ['quest', 'quest', 'restoreitem', 'restoreitem', 'unstick', 'unstick']);
+  assert.deepEqual(cmds, ['quest', 'quest', 'restoreitem', 'restoreitem', 'restoreitem', 'unstick', 'unstick']);
 });
 
 test('an online target is disconnected before the edit; ranks are respected', async () => {

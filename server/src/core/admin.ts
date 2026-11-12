@@ -887,14 +887,25 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // /give stays the live tool; this one is for restitution and always leaves a trail.
   restoreitem: {
     minRank: 2,
-    usage: '/restoreitem <player|account|charKey> <recordId> <count> [live] <reason>',
+    usage: '/restoreitem <player|account|charKey> <recordId> <count> [live] [condition=N] [charge=N] [soul=<id>] <reason>',
     help: 'add an item to a character (online or offline); ledgered with the reason; `live` hands it to an online player without a disconnect',
     async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const recordId = arg(args, 1)?.toLowerCase();
       const count = Number(args[2]);
       const wantLive = args[3]?.toLowerCase() === 'live';
-      const reason = args.slice(wantLive ? 4 : 3).join(' ').slice(0, MAX_ARG);
+      // Economy fix 3: the restored item's own state (condition=N charge=N soul=<id>), so a
+      // restitution is not a repaired or emptied copy. Applied on the disk path.
+      const st: { condition?: number; charge?: number; soul?: string } = {};
+      let at = wantLive ? 4 : 3;
+      for (; at < args.length; at++) {
+        const m = /^(condition|charge|soul)=(.+)$/i.exec(args[at] ?? '');
+        if (!m) break;
+        const k = m[1]!.toLowerCase(), v = m[2]!;
+        if (k === 'soul') st.soul = v.toLowerCase().slice(0, 64);
+        else { const n = Number(v); if (Number.isFinite(n) && n >= 0 && n <= 65535) st[k as 'condition' | 'charge'] = n; }
+      }
+      const reason = args.slice(at).join(' ').slice(0, MAX_ARG);
       if (!who || !recordId || !reason) return usage(rec, '/restoreitem <player|account|charKey> <recordId> <count> [live] <reason>');
       rec.reason = reason;
       if (!Number.isInteger(count) || count < 1 || count > 10000) return rec.no('args', 'count must be an integer 1-10000.');
@@ -927,6 +938,11 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const stack = inv.find((i) => i.id.toLowerCase() === recordId);
         if (stack) stack.n += count;
         else inv.push({ id: recordId, n: count });
+        if (Object.keys(st).length) {
+          const states = (doc.itemStates ??= {});
+          const key = stack?.id ?? recordId;
+          (states[key] ??= []).push({ n: count, ...st });
+        }
       });
       ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
         a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
