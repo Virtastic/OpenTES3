@@ -27,7 +27,7 @@ export default async function run(ctx) {
   }
   const a = await ctx.launchClient('hopper', '', { retail: true, joinTimeoutMs: 420_000 });
   await ctx.sleep(6000);
-  const landedBefore = String(ctx.serverLogTail(20000)).split('\n').filter((l) => /avatar #\d+ landed/.test(l)).length;
+  const landedBefore = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /avatar #\d+ landed/.test(l)).length;
   await a.eval(`(function(){ window.__z = []; window.__zI = setInterval(function(){
     var p = null; try { p = JSON.parse(window.omw.state.pose||'null'); } catch(e){}
     if (p) window.__z.push(p.z);
@@ -57,7 +57,7 @@ export default async function run(ctx) {
     const rise = zs[i] - zs[i - 2];
     if (!air && rise > 12) { takeoffs++; air = true; } else if (air && rise <= 0) air = false;
   }
-  const lines = String(ctx.serverLogTail(20000)).split('\n').filter((l) => /avatar #\d+ landed/.test(l));
+  const lines = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /avatar #\d+ landed/.test(l));
   const landings = lines.length - landedBefore;
   const snaps = a.logMatches(/SELF SNAP/);
   const pull = (await pulled()) - pull0;

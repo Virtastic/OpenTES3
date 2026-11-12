@@ -31,7 +31,8 @@ export default async function run(ctx) {
   // scenario failed on inventory counts with no hint why. logTail collapses duplicate lines so
   // the init-time print is still reachable.
   for (const c of [a, b]) {
-    const line = (c.logTail ? c.logTail(600) : '').split('\n').find((l) => l.includes('pickup veto armed for'));
+    // logMatches reads the WHOLE log: the init-time line can sit more than 600 distinct lines back on a retail boot.
+    const line = c.logMatches(/pickup veto armed for/)[0];
     const n = line ? Number((line.match(/armed for (\d+)/) || [])[1]) : NaN;
     assert.ok(Number.isFinite(n) && n >= 12,
       `${c.name}: the pickup veto did not arm (${line ? line.trim() : 'no registration line in the log'}). ` +

@@ -67,7 +67,7 @@ export default async function run(ctx) {
   assert.ok(after.bleedMs > before - 2_500, `the bleed did not run during the 3 s hold (${before} -> ${after.bleedMs})`);
   assert.equal(await a.eval('document.getElementById("omw-downed").classList.contains("on")'), true, 'A stays down');
   assert.match(String(await a.eval('document.getElementById("omw-dn-why").textContent')), /let go/, 'the reason is shown in plain words');
-  assert.ok(/downed\.revive_cancel/.test(ctx.serverLogTail(4000)), 'the server logged the cancel');
+  assert.ok(/downed\.revive_cancel/.test(ctx.serverLogTail(1e9)), 'the server logged the cancel');
   void idB;
   for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, 'Lua errors:\n' + c.luaErrors().join('\n'));
 }

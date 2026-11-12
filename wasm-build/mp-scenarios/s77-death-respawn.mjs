@@ -67,14 +67,14 @@ export default async function run(ctx) {
   await drown(a, ctx);
   const died = Date.now() + 300_000;
   let lastSaid = 0;
-  while (Date.now() < died && !/respawn\.sent/.test(ctx.serverLogTail(2000))) {
+  while (Date.now() < died && !/respawn\.sent/.test(ctx.serverLogTail(1e9))) {
     if (Date.now() - lastSaid > 20_000) {
       lastSaid = Date.now();
       ctx.log(`waiting to drown: peer ${await a.eval('window.omw.state.selfStats')} client hp ${await a.eval('window.omw.state.hp')}`);
     }
     await ctx.sleep(1_000);
   }
-  assert.ok(/respawn\.sent/.test(ctx.serverLogTail(2000)), 'never drowned: the server logged no respawn.sent (the peer did not kill the avatar, or the death never reached the server)');
+  assert.ok(/respawn\.sent/.test(ctx.serverLogTail(1e9)), 'never drowned: the server logged no respawn.sent (the peer did not kill the avatar, or the death never reached the server)');
   ctx.log('drowned; waiting for the respawn to bring the bars back');
 
   // THE ASSERTION. After the respawn the peer's report must show a LIVING avatar. Before the

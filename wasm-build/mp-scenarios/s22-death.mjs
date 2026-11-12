@@ -53,7 +53,7 @@ export default async function run(ctx) {
     ctx.log(`client dead flag ${await a.eval('window.omw.state.dead')} state ${await a.eval('window.omw.state.state')}`);
   }
   assert.ok(err < RESPAWN_EPS, `not respawned at the configured point within ${DROWN_TIMEOUT / 1000} s: ${err.toFixed(1)} units off (never drowned, or never resurrected)`);
-  assert.ok(/respawn\.sent/.test(ctx.serverLogTail(2000)), 'the server never logged respawn.sent: the teleport did not come from a death');
+  assert.ok(/respawn\.sent/.test(ctx.serverLogTail(1e9)), 'the server never logged respawn.sent: the teleport did not come from a death');
 
   // Revived with restored hp (restoreHp=true in the plugin), session still Joined.
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8000, 'hp restored after respawn');

@@ -31,7 +31,7 @@ export default async function run(ctx) {
   assert.ok(ring <= Math.ceil(s1 / 1000) - 2, `the bleed ring runs down (${s1} ms -> ${ring} s shown)`);
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 45_000, 'the overlay clears at the bleed-out');
   ctx.log(`bled out after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(4000)), 'the server logged the bleed-out');
+  assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(1e9)), 'the server logged the bleed-out');
   await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${RESPAWN.x}),p.y-(${RESPAWN.y}))<256;})()`, 20_000, 'the usual respawn followed');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the respawn');
   await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).length===0;})()', 5_000, 'B\'s marker for A cleared');
@@ -46,7 +46,7 @@ export default async function run(ctx) {
   await a.keyHold(G, 2_400);
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 5_000, 'giving up clears the overlay');
   assert.ok(Date.now() - t1 < 8_000, 'the give-up respawn was immediate, not the bleed-out');
-  assert.ok(/downed\.end.*giveup/.test(ctx.serverLogTail(4000)), 'the server logged the give-up');
+  assert.ok(/downed\.end.*giveup/.test(ctx.serverLogTail(1e9)), 'the server logged the give-up');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the give-up respawn');
   assert.ok(near(JSON.parse(await a.eval('window.omw.state.pose||"null"'))), 'respawned at the respawn point');
   for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, 'Lua errors:\n' + c.luaErrors().join('\n'));
