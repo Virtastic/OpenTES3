@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 
 export const bootTimeoutMs = 300_000;
 const STEP = 60_000;
-const SAVES = '/userdata/data-home/openmw/saves';
+const SAVES = '/omwsp/demo/saves'; // single player's own store (OT3-293 saves isolation)
 const F5 = { key: 'F5', code: 'F5', keyCode: 116, text: '' };
 const F9 = { key: 'F9', code: 'F9', keyCode: 120, text: '' };
 
