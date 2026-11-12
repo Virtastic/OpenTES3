@@ -706,7 +706,7 @@ export class WorldState {
     }, before, after);
     if (unrestorable.length) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: unrestorable });
     const at = { ...objRefToJs(ref), cellKey, byId: 0 };
-    return events.map((e): [string, JsLike] => e.name === 'ObjectEnabled' ? ['ObjectEnabled', { ...at, enabled: e.enabled }]
+    return events.map((e): [string, JsLike] => e.name === 'ObjectEnabled' ? ['ObjectEnabled', { ...at, enabled: e.enabled, ...(e.revive ? { revive: true } : {}) }]
       : e.name === 'ObjectMove' ? ['ObjectMove', { ...at, ...e.pose }]
       : ['ObjectLock', { ...at, ...(e.lockLevel === null ? {} : { lockLevel: e.lockLevel }) }]);
   }

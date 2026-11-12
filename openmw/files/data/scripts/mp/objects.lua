@@ -1208,6 +1208,22 @@ handlers.MP_ObjectEnabled = function(data)
     -- snapshot paths below threw inside their pcalls and no enable or disable ever landed
     -- on another client.
     pcall(function() obj.enabled = want end)
+    -- OT3-277: a per-character death taken back (staff `/facts clear`) on an actor alive in the
+    -- shared world. Our body may be a LOCAL CORPSE (a fork's copy that died on our screen is left
+    -- lying, phase/facts.ts factDelta), which enabling alone leaves dead. Stand it back up the
+    -- way a respawned puppet is (global.lua revivePuppet): engine resurrect, then clear
+    -- puppet.lua's dead latch so it follows the peer's live stream again.
+    if want and data.revive then objects.reviveBody(obj) end
+end
+
+-- Exposed for the Lua runner (wasm-build/lua-tests). A living body is left alone.
+function objects.reviveBody(obj)
+    local okD, isDead = pcall(types.Actor.isDead, obj)
+    if not (okD and isDead) then return false end
+    pcall(mp.resurrect, obj)
+    pcall(function() obj:sendEvent('MP_Revive', {}) end)
+    print(string.format('[mp] actor %s REVIVED (per-character death cleared)', tostring(obj.recordId)))
+    return true
 end
 
 handlers.MP_DoorState = function(data)

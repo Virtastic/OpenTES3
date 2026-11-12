@@ -200,6 +200,7 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   assert.match(r.message, /undo: \[\["0,0","c:10:0",\{"t":"dead"\}\]\]/);
   const back = await A.c.waitEvent('ObjectEnabled');
   assert.equal((back.value as { enabled: boolean }).enabled, true);
+  assert.equal((back.value as { revive?: boolean }).revive, true, 'OT3-277: a cleared death also stands a local corpse back up');
   await settle();
   assert.deepEqual(objEvents(B.c), [], 'another player receives nothing');
   assert.ok(!(await cellBody(A.c)).disabled.includes(NPC_A), 'the NPC is back in A\'s next WorldCellState');

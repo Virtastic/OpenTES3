@@ -7950,5 +7950,43 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-277 (s220): a staff `/facts clear` of a per-character death must stand the viewer's LOCAL
+-- CORPSE back up (a fork's copy that died on their screen is left lying, not hidden), not only
+-- re-enable it. A plain enable never resurrects.
+print('objects.lua -- a cleared death revives the local corpse (OT3-277)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local M = package.loaded['openmw.mp']
+  local resurrected, events = {}, {}
+  M.resurrect = function(o) resurrected[#resurrected + 1] = o; o.dead = false end
+  local function body(id, dead)
+    local o = { id = id, recordId = 'darvame hleran', enabled = true, dead = dead }
+    function o:isValid() return true end
+    function o:sendEvent(name) events[#events + 1] = id .. ':' .. name end
+    return o
+  end
+  local corpse, alive, plain = body('c1', true), body('a1', false), body('p1', true)
+  ty.Actor.isDead = function(o) return o.dead == true end
+  ty.Actor.objectIsInstance = function() return true end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end,
+    noticeFn = function() end, ownIdFn = function() return 7 end })
+  objects.handlers.MP_ObjectEnabled({ ref = corpse, cellKey = '0,0', byId = 0, enabled = true, revive = true })
+  objects.handlers.MP_ObjectEnabled({ ref = alive, cellKey = '0,0', byId = 0, enabled = true, revive = true })
+  objects.handlers.MP_ObjectEnabled({ ref = plain, cellKey = '0,0', byId = 0, enabled = true })
+  check('a revive enable resurrects the dead body and clears the puppet dead latch',
+    corpse.dead == false and corpse.enabled == true and events[1] == 'c1:MP_Revive', table.concat(events, ','))
+  check('a living body and a plain enable are not resurrected',
+    #resurrected == 1 and resurrected[1] == corpse and plain.dead == true and #events == 1, tostring(#resurrected))
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

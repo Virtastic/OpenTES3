@@ -458,7 +458,7 @@ function viewOf(cellKey: string, base: RefBase, f: Fact | undefined): RefView {
 
 /** One live event that moves a viewer's screen from one fact to the next. */
 export type FactDeltaEvent =
-  | { name: 'ObjectEnabled'; enabled: boolean }
+  | { name: 'ObjectEnabled'; enabled: boolean; revive?: true }
   | { name: 'ObjectMove'; pose: Pose }
   | { name: 'ObjectLock'; lockLevel: number | null };
 
@@ -486,7 +486,15 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
     if (b.lock !== undefined) events.push({ name: 'ObjectLock', lockLevel: b.lock });
     else unrestorable.push('lock');
   }
-  if (a.on !== b.on) events.push({ name: 'ObjectEnabled', enabled: b.on ?? !a.on });
+  // OT3-277: a per-character death taken back (a staff clear, a dropped fact) on an actor alive
+  // in the shared world. The viewer may hold a LOCAL CORPSE, not a hidden ref: a fork's copy that
+  // died on their screen is left lying (forked -> dead above sends nothing), and enabling a corpse
+  // leaves it dead. `revive` tells the client to stand its body back up (objects.lua).
+  const revive = before?.t === 'dead' && !base.dead && after?.t !== 'dead';
+  if (a.on !== b.on) {
+    const on = b.on ?? !a.on;
+    events.push(revive && on ? { name: 'ObjectEnabled', enabled: true, revive: true } : { name: 'ObjectEnabled', enabled: on });
+  }
   return { events, unrestorable };
 }
 

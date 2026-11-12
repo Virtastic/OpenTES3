@@ -62,7 +62,11 @@ test('pure: deltas move the screen from one fact to the next, and back to base',
   const base = { dead: false };
   const d = (b: Fact | undefined, a: Fact | undefined, rb: Parameters<typeof factDelta>[1] = base) => factDelta(CELL, rb, b, a);
   assert.deepEqual(d(undefined, { t: 'dead' }).events, [{ name: 'ObjectEnabled', enabled: false }]);
-  assert.deepEqual(d({ t: 'dead' }, undefined).events, [{ name: 'ObjectEnabled', enabled: true }], 'unknown base: the opposite of the fact');
+  assert.deepEqual(d({ t: 'dead' }, undefined).events, [{ name: 'ObjectEnabled', enabled: true, revive: true }],
+    'unknown base: the opposite of the fact; an un-death also stands a local corpse back up (OT3-277)');
+  assert.deepEqual(d({ t: 'dead' }, { t: 'enabled' }).events, [{ name: 'ObjectEnabled', enabled: true, revive: true }], 'dead -> enabled revives too');
+  assert.deepEqual(d({ t: 'disabled' }, undefined).events, [{ name: 'ObjectEnabled', enabled: true }], 'a plain un-hide carries no revive');
+  assert.deepEqual(d({ t: 'dead' }, undefined, { dead: true }).events, [], 'dead in the shared world too: nothing to revive');
   assert.deepEqual(d({ t: 'disabled' }, undefined, { dead: false, enabled: false }).events, [], 'base already disabled: nothing to change');
   assert.deepEqual(d({ t: 'enabled' }, undefined).events, [{ name: 'ObjectEnabled', enabled: false }]);
   assert.deepEqual(d({ t: 'dead' }, { t: 'disabled' }).events, [], 'same presentation: nothing sent');
