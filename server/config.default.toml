@@ -1086,6 +1086,15 @@ alertAfterRecoveringSec = 600
 # enabled / moved to another cell) make a peer phase; locks and container deltas do not.
 # Metrics: omwmp_phase_active_peer_phases, omwmp_phase_max_per_cell, omwmp_phase_capped_total,
 # omwmp_phase_cells_over_alert (alert on > 0).
+# OT3-278: operator-installed mods (the dashboard's mod manager).
+[mods]
+# OpenMW Lua mods (a mod shipping .omwscripts) run UNREVIEWED in every player's browser and on
+# the sim peer, beside the multiplayer scripts: one can break multiplayer input or UI, and an
+# untrusted one runs arbitrary (sandboxed) Lua for every visitor. true (default, today's
+# behaviour) loads them; false leaves every mod's .omwscripts out of the load order (logged
+# mods.lua_skipped). Review a Lua mod before enabling it on a public world.
+allowLua = true
+
 [phases]
 maxActivePerCell = 8              # admitted peer phases per cell (base not counted)
 maxActivePerRegion = 60           # distinct keys per region peer; at most 64 (the engine's mask)

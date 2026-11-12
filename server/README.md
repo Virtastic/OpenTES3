@@ -251,6 +251,17 @@ this server is not an open redirector. Players can add further providers to one 
 `/auth/link/:provider?session=<sessionToken>`; an identity already owned by someone else is
 refused. Linked identities are **personal data** — see [PRIVACY.md](PRIVACY.md).
 
+## Mods you install run for every player (read before installing a Lua mod)
+
+A mod installed from the dashboard loads in every player's browser and on the sim peer. An
+**OpenMW Lua mod** (one that ships a `.omwscripts` file) runs its scripts there unreviewed,
+beside the multiplayer scripts: it can break multiplayer controls or UI, and an untrusted one
+runs arbitrary (sandboxed) Lua for every visitor. Review a Lua mod before enabling it on a
+public world. `[mods] allowLua = false` leaves every mod's `.omwscripts` out of the load order
+(the default, `true`, is the old behaviour). Redistribution permission for anything you serve
+is yours to check. After any mod change, regenerate the quest tables (Mods page, "Regenerate
+tables", or `tools/build-tables.sh --content-list`): see [docs/DATA-RELEASE.md](../docs/DATA-RELEASE.md).
+
 ## Trust model (read this before opening the port)
 
 The server runs the game itself. The sim peer (a headless OpenMW on the operator's game data)

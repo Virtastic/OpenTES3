@@ -2951,6 +2951,7 @@ async function pageMods() {
       Morrowind is not installed on this server yet, so there is nothing for a mod to sit on
       top of. Add it under <a href="#gamefiles">Game files</a> first.</div>` : '')}
     ${raw(tablesCard(m.tables, editable))}
+    ${raw(luaWarning(m))}
     ${raw(modsCard(m, editable))}`;
   if (editable) wireMods(m);
   wireTables();
@@ -2977,6 +2978,16 @@ function tablesCard(t, editable) {
   ].filter(Boolean);
   return `<div class="alert ${cls}" id="tables-card">${lines.join('<br>')}
     ${editable ? '<div class="mt-2"><button class="btn btn-sm btn-primary" id="tables-regen">Regenerate tables for the current load order</button> <span id="tables-regen-msg" class="small"></span></div>' : ''}</div>`;
+}
+
+/** OT3-278: an OpenMW Lua mod runs unreviewed in every player's browser and on the peer. */
+function luaWarning(m) {
+  const lua = (m.mods || []).filter((x) => (x.plugins || []).some((p) => /\.omwscripts$/i.test(p.file || p.name || p)));
+  if (!lua.length) return '';
+  return `<div class="alert alert-warning"><b>OpenMW Lua mods:</b> ${esc(lua.map((x) => x.name || x.slug).join(', '))}.
+    Their scripts run, unreviewed, in every player's browser and on the server's simulation, beside the multiplayer
+    scripts: they can break multiplayer controls or UI. Only enable Lua mods you have reviewed and trust;
+    <code>[mods] allowLua = false</code> leaves them all out.</div>`;
 }
 
 function wireTables() {

@@ -90,7 +90,7 @@ type SaveStorageLike = {
   presignPut(k: string, n: number): Promise<string>;
   objectSize?(k: string): Promise<number | undefined>;
 };
-import { presentMods, readModDoc, resolveMods } from './core/mods';
+import { presentMods, readModDoc, resolveMods, setAllowLuaMods } from './core/mods';
 import { eraseSaves } from './data/save-routes';
 import { lockerRoutes, esmOwnerGate } from './data/locker-routes';
 import { LockerSessionStore, AdminSessionStore } from './auth/identities';
@@ -1761,6 +1761,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278 (tables): the load order the tables must have been built from, read per call (a
   // dashboard mod change lands without a restart), and the sizes of the server's own copies.
   const tablesList = () => tableContentList(gameData, modStack());
+  setAllowLuaMods(config.mods.allowLua); // OT3-278
   tablesListNow = tablesList;
   tablesStatus = () => ({
     dir: phaseTablesDir,

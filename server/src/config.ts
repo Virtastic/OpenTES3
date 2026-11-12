@@ -104,6 +104,12 @@ export interface Config {
      */
     navmeshTemplate: string;
   };
+  /** OT3-278: operator-installed mods. */
+  mods: {
+    /** OpenMW Lua mods (.omwscripts) load on every browser and on the peer, unreviewed. true =
+     *  today's behaviour; false = their .omwscripts are left out of the load order (logged). */
+    allowLua: boolean;
+  };
   /** OT3-275: the per-cell / per-region budget of active PEER phases (phase/budget.ts). */
   phases: {
     /** Admitted peer phases per cell (base not counted). Past it a character is simulated as base. */
@@ -857,6 +863,7 @@ function validate(t: Tree): Config {
       navmeshTemplate: optStr(t, 'simPeer', 'navmeshTemplate', ''),
     },
     phases: parsePhases(t),
+    mods: { allowLua: optBool(t, 'mods', 'allowLua', true) },
     login: {
       allowRegistration: reqBool(t, 'login', 'allowRegistration'),
       resumeWindowSec: reqNum(t, 'login', 'resumeWindowSec'),

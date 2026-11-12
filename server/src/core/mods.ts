@@ -88,7 +88,18 @@ export function presentMods(gameDataDir: string, doc: ModDoc): ModDoc {
   };
 }
 
+/** OT3-278: [mods] allowLua, set once at boot (server.ts). false = every mod's .omwscripts is left
+ *  out, so the peer cfg, the browser's load order and the tables (all built from resolveMods)
+ *  agree. */
+let allowLua = true;
+export function setAllowLuaMods(v: boolean): void { allowLua = v; }
+
 /** Turn the doc into the lines a config needs (src/modlib/resolve.ts), logging what it drops. */
 export function resolveMods(doc: ModDoc, opts: ResolveOpts = {}): ModStack {
-  return resolveModsPure(doc, opts, (event, fields) => log('warn', event, fields));
+  const stack = resolveModsPure(doc, opts, (event, fields) => log('warn', event, fields));
+  if (allowLua) return stack;
+  const lua = stack.content.filter((c) => /\.omwscripts$/i.test(c));
+  if (lua.length === 0) return stack;
+  log('warn', 'mods.lua_skipped', { files: lua, why: '[mods] allowLua = false' });
+  return { ...stack, content: stack.content.filter((c) => !/\.omwscripts$/i.test(c)) };
 }

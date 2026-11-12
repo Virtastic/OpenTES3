@@ -20,6 +20,7 @@ import { SocialStore } from '../core/socialstore';
 import { detectGameData, gameDataDir } from '../core/gamedata';
 import { orderedContent } from '../net/admin/api-mods';
 import { loadConfig, assertMultiplayer } from '../config';
+import { setAllowLuaMods } from '../core/mods';
 import { AccountStore, validEmail, validAccountName, MAX_CHARACTERS } from '../core/accounts';
 import { PlayerStore } from '../persist/playerstore';
 import { BanStore } from '../persist/banstore';
@@ -290,6 +291,7 @@ export async function buildFrontDoor(
 ): Promise<FrontDoor> {
   const config = loadConfig(sharedDir, undefined, sharedDir);
   assertMultiplayer(config);
+  setAllowLuaMods(config.mods.allowLua); // OT3-278: the browser's load order must match the peer's
   const accounts = new AccountStore(sharedDir);
   const bans = new BanStore(sharedDir);
   const identities = new IdentityStore(sharedDir);
