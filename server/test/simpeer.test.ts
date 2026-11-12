@@ -523,3 +523,26 @@ test('sim peer: [simPeer].scriptRangeGate reaches the spawner as OPENMW_MP_SCRIP
     assert.equal(spawned[0]!.env.OPENMW_MP_SCRIPT_RANGE_GATE, want, JSON.stringify(over));
   }
 });
+
+// OT3-278: the harness's per-swing triage lines ride at debug on a real server (core/triage.ts),
+// so at the default info level they never reach the log; other "[mp]" lines still do.
+test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are on', async () => {
+  const { setTriageDiagnostics } = await import('../src/core/triage');
+  const NL = String.fromCharCode(10);
+  const lines = '[mp] avatar hit roll: chance=80 skill=longblade=5 fatigue=1/1 weapon=w victim=v' + NL
+    + '[mp] avatar doc stats: skills=27 longblade=100 level=3' + NL
+    + '[mp] OnDeath watch +1s fargoth: valid=true' + NL
+    + '[mp] party level 3' + NL;
+  for (const on of [false, true]) {
+    setTriageDiagnostics(on);
+    const { sup, spawned } = harness();
+    const seen: string[] = [];
+    const off = onLog((e) => { if (e.event === 'simpeer.output') seen.push(String((e as { text?: unknown }).text)); });
+    try {
+      sup.ensure('world');
+      spawned[0]!.child.stdout.emit('data', Buffer.from(lines));
+    } finally { off(); setTriageDiagnostics(false); }
+    assert.equal(seen.length, on ? 4 : 1, `diagnostics ${on ? 'on' : 'off'}: ${seen.join(' | ')}`);
+    assert.ok(seen.some((t) => t.includes('party level')));
+  }
+});

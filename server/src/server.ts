@@ -15,6 +15,7 @@ import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
 import { writeCaddyfile } from './net/admin/caddy-config';
+import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { orderedContent } from './net/admin/api-mods';
@@ -208,6 +209,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // from the shared dir too (below) so 500MB of Morrowind is not copied per world.
   const config = loadConfig(opts.dataDir, opts.configOverride, sharedDir);
   assertMultiplayer(config);
+  // OT3-278: the harness's triage lines (core/triage.ts) stay at debug on a real server.
+  setTriageDiagnostics(config.login.allowHarnessAuth || config.limits.harness);
   // Read live by core/authority.ts, which WorldState builds without ever seeing the config.
   configureAuthority({
     reviewMs: config.authority.reviewSec * 1000,

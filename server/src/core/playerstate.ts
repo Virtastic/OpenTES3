@@ -15,6 +15,7 @@ import { log } from '../log';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
+import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -1408,7 +1409,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
     if (name === 'PlayerSkills') {
-      log('info', 'state.avatar_skills', { from: player.name, cell: player.cellKey, peer: worldPeer?.name ?? null,
+      log(triageLevel(), 'state.avatar_skills', { from: player.name, cell: player.cellKey, peer: worldPeer?.name ?? null,
         doc: !!doc, longblade: doc?.stats?.skills?.longblade ?? null });
     }
   }

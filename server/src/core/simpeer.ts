@@ -19,6 +19,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { isPeerTriageLine, triageLevel } from './triage';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -363,8 +364,10 @@ export class SimPeerSupervisor {
           const text = t.slice(0, 1000);
           const seen = repeats.get(text);
           if (seen) { seen.n++; continue; }
-          if (repeats.size < 256) repeats.set(text, { level: bad ? 'warn' : ours ? 'info' : 'debug', n: 0 });
-          log(bad ? 'warn' : ours ? 'info' : 'debug', 'simpeer.output', { key, text });
+          // OT3-278: the per-swing / per-grant triage lines ride at debug unless asked for (triage.ts).
+          const level = bad ? 'warn' : ours ? (isPeerTriageLine(t) ? triageLevel() : 'info') : 'debug';
+          if (repeats.size < 256) repeats.set(text, { level, n: 0 });
+          log(level, 'simpeer.output', { key, text });
         }
       });
     };
