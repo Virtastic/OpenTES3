@@ -149,8 +149,12 @@ const MAX_BARTER_ENTRIES = 32; // OT3-314: per side of a BarterDone (the client 
 const GOLD_RESTOCK_HOURS = 24;
 // Merchant purse check (merchantGold): one op per service/barter window close, so 30 a minute
 // is far past honest play; a BarterDone pairs with the purse op sent in the same close.
+// Integration (OT3-278): the client now sends that purse op only once every item op of the trade
+// is answered, or at its 10 s settle deadline (objects.lua BARTER_SETTLE_S), so the pairing window
+// is 20 s: the settle deadline plus round trips. The settled delta (refunds taken off) is never
+// larger than the unsettled one, so the exceeds_* bounds still hold.
 const GOLD_OPS_PER_MIN = 30;
-const BARTER_PAIR_MS = 10_000;
+const BARTER_PAIR_MS = 20_000;
 const MAX_PURSE_VIEWS = 2000; // per-character purse views per merchant (merchantPurse = character)
 // fCorpseRespawnDelay (vanilla 72): a peer-rolled levelled spawn (n:) or an actor whose record
 // carries the Respawn flag is forgotten after this many game hours, at which point the engine's
