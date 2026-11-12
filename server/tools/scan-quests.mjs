@@ -49,7 +49,19 @@ const EFFECTS = new Set([
   'set', 'addspell', 'removespell', 'modfactionreaction', 'setfactionreaction', 'raiserank', 'pcraiserank',
   'pcjoinfaction', 'pcexpell', 'pcclearexpelled', 'lock', 'unlock', 'setfight', 'sethello', 'aifollow',
   'aiescort', 'aitravel', 'aiwander', 'aiactivate', 'additemmerchant', 'createmaps', 'setlevel',
+  'sethealth', 'startcombat', 'aifollowcell', 'aiescortcell',
 ]);
+// OT3-264: the reference effects a quest can cause, command -> normalised op. SetHealth counts
+// only as `SetHealth 0` (kill); the move commands carry a destination cell where one is known.
+const REF_OPS = {
+  disable: 'disable', enable: 'enable', setdelete: 'delete',
+  position: 'move', positioncell: 'move', setpos: 'move', moveworld: 'move',
+  additem: 'additem', removeitem: 'removeitem', kill: 'kill', sethealth: 'kill', startcombat: 'startcombat',
+  lock: 'lock', unlock: 'unlock', aifollow: 'aifollow', aifollowcell: 'aifollow', aiescort: 'aiescort',
+  aiescortcell: 'aiescort', aitravel: 'aitravel', resurrect: 'resurrect',
+};
+const refOp = (cmd, args) => (cmd === 'sethealth' ? (Number(args[0]) === 0 ? 'kill' : null) : REF_OPS[cmd] ?? null);
+const CELL_SIZE = 8192;
 const DATA_ORDER = ['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm'];
 export const DEFAULT_OVERRIDES = join(dirname(fileURLToPath(import.meta.url)), 'script-class-overrides.json');
 
@@ -181,11 +193,13 @@ const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [] }];
   const all = [];
-  const stack = [{ conds: [] }]; // enclosing if-frames; each has conds for its current branch
+  // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
+  // and gates (OT3-264: every GetJournalIndex test, any comparison) for its current branch.
+  const stack = [{ conds: [], gates: [] }];
   let cur = blocks[0];
-  const newBlock = (conds) => { cur = { journals: [], effects: [], conds }; blocks.push(cur); };
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -193,26 +207,27 @@ export function parseScript(text) {
     const low = line.toLowerCase();
     const head = low.match(/^(if|elseif|else|endif|begin|end)\b/)?.[1];
     if (head === 'if' || head === 'elseif') {
-      const outer = head === 'if' ? stack[stack.length - 1].conds : stack[stack.length - 2]?.conds ?? [];
+      const outerFrame = head === 'if' ? stack[stack.length - 1] : stack[stack.length - 2] ?? { conds: [], gates: [] };
       const m = line.match(/getjournalindex\s*,?\s*"?([^"\s,)]+)"?\s*\)?\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/i);
-      const conds = [...outer];
-      if (m && ['eq', 'ge', 'gt'].includes(OPS[m[2]])) {
+      const conds = [...outerFrame.conds], gates = [...outerFrame.gates];
+      if (m) {
         const n = Number(m[3]);
-        conds.push({ quest: m[1].toLowerCase(), index: OPS[m[2]] === 'gt' ? n + 1 : n });
+        gates.push({ quest: m[1].toLowerCase(), cmp: OPS[m[2]], value: n });
+        if (['eq', 'ge', 'gt'].includes(OPS[m[2]])) conds.push({ quest: m[1].toLowerCase(), index: OPS[m[2]] === 'gt' ? n + 1 : n });
       }
-      if (head === 'if') stack.push({ conds }); else stack[stack.length - 1].conds = conds;
-      newBlock(conds);
+      if (head === 'if') stack.push({ conds, gates }); else Object.assign(stack[stack.length - 1], { conds, gates });
+      newBlock(conds, gates);
       return;
     }
     if (head === 'else') {
-      const outer = stack[stack.length - 2]?.conds ?? [];
-      stack[stack.length - 1].conds = outer;
-      newBlock(outer);
+      const outer = stack[stack.length - 2] ?? { conds: [], gates: [] };
+      Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates });
+      newBlock(outer.conds, outer.gates);
       return;
     }
     if (head === 'endif') {
       if (stack.length > 1) stack.pop();
-      newBlock(stack[stack.length - 1].conds);
+      newBlock(stack[stack.length - 1].conds, stack[stack.length - 1].gates);
       return;
     }
     if (head === 'begin' || head === 'end') return;
@@ -225,7 +240,7 @@ export function parseScript(text) {
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
-    const eff = { op, ref, args: op === 'set' ? [args[0], ...args.slice(2)] : args, line: ln + 1, block: cur };
+    const eff = { op, ref, args: op === 'set' ? [args[0], ...args.slice(2)] : args, line: ln + 1, block: cur, when: cur.gates };
     if ((op === 'journal' || op === 'setjournalindex') && args[0] && /^-?\d+$/.test(args[1] ?? '')) {
       cur.journals.push({ quest: args[0], index: Number(args[1]) });
     }
@@ -300,7 +315,7 @@ export function loadOrderFrom(dir) {
 }
 
 /** Read a load order. Later records replace earlier ones with the same id. */
-function load(files) {
+export function load(files) {
   const scripts = new Map();      // id -> text
   const startup = new Set();      // SSCR targets
   const globals = new Map();      // id -> value
@@ -308,11 +323,21 @@ function load(files) {
   const dials = new Map();        // dial id -> { type, infos: Map(infoId -> info) }
   const cells = new Map();        // cell key -> { refs: Set(objId) }
   const refCells = new Map();     // obj id -> Set(cell key)
-  for (const f of files) {
+  // OT3-264: every placed reference by refKey "c:<refnum index>:<content file index>" (the
+  // server's ObjRef key, src/proto/ref.ts). A FRMR whose top byte is set names a master's ref:
+  // index & 0xffffff in master (top byte - 1) of this file's MAST list, as OpenMW's
+  // ESM::Cell::getNextRef. A later file's ref with the same key replaces it; DELE removes it.
+  const placed = new Map();       // refKey -> { id, cell }
+  const interiors = new Set();    // cell keys of interior cells
+  const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
+  for (const [fi, f] of files.entries()) {
     let dial = null;
+    let masters = [];
     for (const rec of readRecords(f)) {
       const t = rec.type;
-      if (t === 'SCPT') {
+      if (t === 'TES3') {
+        masters = rec.subs.filter(([k]) => k === 'MAST').map(([, v]) => names.indexOf(zstr(v).toLowerCase()));
+      } else if (t === 'SCPT') {
         const hd = sub(rec, 'SCHD');
         const id = zstr(hd ? hd.subarray(0, 32) : sub(rec, 'NAME')).toLowerCase();
         if (id) scripts.set(id, zstr(sub(rec, 'SCTX')));
@@ -368,17 +393,27 @@ function load(files) {
         const key = (flags & 1) || !d || d.length < 12 ? name.toLowerCase() : `${d.readInt32LE(4)},${d.readInt32LE(8)}`;
         const cell = cells.get(key) ?? { name: name || key, refs: new Set() };
         cells.set(key, cell);
-        // References: after each FRMR, the NAME that follows is the object id.
-        let inRef = false;
+        if (flags & 1) interiors.add(key);
+        // References: after each FRMR, the NAME that follows is the object id. MVRF/CNDT before
+        // a FRMR moves that ref to the exterior cell CNDT names.
+        let inRef = false, refKey = null, moveTo = null;
         for (const [k, v] of rec.subs) {
-          if (k === 'FRMR') inRef = true;
-          else if (k === 'NAME' && inRef) {
+          if (k === 'MVRF') moveTo = null;
+          else if (k === 'CNDT' && v.length >= 8) moveTo = `${v.readInt32LE(0)},${v.readInt32LE(4)}`;
+          else if (k === 'FRMR' && v.length >= 4) {
+            inRef = true;
+            const raw = v.readUInt32LE(0), top = raw >>> 24;
+            const file = top ? masters[top - 1] ?? -1 : fi;
+            refKey = `c:${raw & 0xffffff}:${file}`;
+          } else if (k === 'NAME' && inRef) {
             const obj = zstr(v).toLowerCase();
             cell.refs.add(obj);
             if (!refCells.has(obj)) refCells.set(obj, new Set());
             refCells.get(obj).add(key);
+            placed.set(refKey, { id: obj, cell: moveTo ?? key });
+            moveTo = null;
             inRef = false;
-          }
+          } else if (k === 'DELE' && refKey) placed.delete(refKey);
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
@@ -393,7 +428,12 @@ function load(files) {
       if (t !== 'INFO' && t !== 'DIAL') dial = null;
     }
   }
-  return { scripts, startup, globals, attached, dials, cells, refCells };
+  const refsById = new Map();     // obj id -> [{ refKey, cell }]
+  for (const [refKey, { id, cell }] of placed) {
+    if (!refsById.has(id)) refsById.set(id, []);
+    refsById.get(id).push({ refKey, cell });
+  }
+  return { scripts, startup, globals, attached, dials, cells, refCells, refsById, interiors };
 }
 
 /*
@@ -420,10 +460,8 @@ function load(files) {
  * Each class entry gets `run`, `why` and `analysis` (analyzeScript's lists). Returns the counts
  * per class and per reason for the report.
  */
-function classifyScripts(db, classes, overrides) {
+function classifyScripts(db, classes, overrides, analysis) {
   const names = new Set(db.globals.keys());
-  const analysis = new Map();
-  for (const [id, text] of db.scripts) analysis.set(id, analyzeScript(text, names));
   // Dialogue closure: scripts an INFO result starts, and what those start, transitively.
   const fromDialogue = new Set();
   const queue = [];
@@ -485,7 +523,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result) });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, result: info.result });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -508,9 +546,17 @@ export function scan(files, opts = {}) {
   }
   report.startScriptTargets = targets.size;
   report.resolved = [...targets].filter((t) => db.scripts.has(t)).length;
-  report.scriptRun = classifyScripts(db, classes, loadOverrides(opts.overrides === undefined ? DEFAULT_OVERRIDES : opts.overrides));
+  const globalNames = new Set(db.globals.keys());
+  const analysis = new Map();
+  for (const [id, text] of db.scripts) analysis.set(id, analyzeScript(text, globalNames));
+  report.scriptRun = classifyScripts(db, classes, loadOverrides(opts.overrides === undefined ? DEFAULT_OVERRIDES : opts.overrides), analysis);
 
-  // Transitive effects of a started script: [{ op, ref, args, via: [...] }].
+  // Transitive effects of a started script: [{ op, ref, args, via: [...], line, self }].
+  // An implicit-target effect of a script started as `x->StartScript S` acts on x; one started by
+  // a bare StartScript acts on the caller's own implicit object (OpenMW OpStartScript passes the
+  // implicit reference -- the local script's object, the dialogue speaker -- when there is one),
+  // so it stays `self` and is resolved at the root.
+  const startedEffect = (x, startRef) => (x.self && startRef ? { ...x, ref: startRef, self: false } : x);
   const closure = new Map();
   const cycleSeen = new Set();
   const effectsOf = (id, stack) => {
@@ -525,11 +571,12 @@ export function scan(files, opts = {}) {
     const out = [];
     let cut = false;
     for (const e of parse(id).effects) {
-      out.push({ op: e.op, ref: e.ref, args: e.args, via: [id] });
+      // self: no explicit target, so it acts on whatever this script runs on (resolved later).
+      out.push({ op: e.op, ref: e.ref, args: e.args, via: [id], line: e.line, self: !e.ref });
       if (e.op === 'startscript' && e.args[0]) {
         const sub = effectsOf(e.args[0], [...stack, id]);
         if (sub === null) { cut = true; continue; }
-        for (const x of sub) out.push({ ...x, via: [id, ...x.via] });
+        for (const x of sub) out.push({ ...startedEffect(x, e.ref), via: [id, ...x.via] });
       }
     }
     if (!cut) closure.set(id, out);
@@ -565,7 +612,7 @@ export function scan(files, opts = {}) {
       const list = [{ op: e.op, ref: e.ref, args: e.args, via: [] }];
       if (e.op === 'startscript' && e.args[0]) {
         const sub = effectsOf(e.args[0], s.from.startsWith('script:') ? [s.from.slice(7)] : []);
-        if (sub) list.push(...sub);
+        if (sub) list.push(...sub.map((x) => startedEffect(x, e.ref)));
       }
       for (const st of e.stages) {
         const stage = stageFor(st);
@@ -657,7 +704,218 @@ export function scan(files, opts = {}) {
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, report };
+  const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, report };
+}
+
+/*
+ * OT3-264: every reference effect (REF_OPS) reachable from a quest, its target, its stages, and
+ * the per-cell table of PHASE-RELEVANT refs: the placed references any quest can change.
+ *
+ * Target. An explicit `id->` names the object (`player` = a character effect, kept but marked
+ * `character` and never a ref). Without one: a dialogue result acts on the INFO's speaker (its
+ * actor filter; none -> unresolved "info-no-actor"); a script's own statement acts on the objects
+ * the script is attached to, every `x->StartScript` target of it, and, for a bare StartScript,
+ * the starter's own objects (none of these -> "script-no-object": a global/startup script).
+ * An effect reached through `x->StartScript` acts on x; through a bare StartScript, on the root's
+ * implicit object.
+ * A target id with no placed reference is "not-placed" (spawned, levelled, or a typo).
+ *
+ * Stages: an effect's stages are the ones parseScript attributes (enclosing GetJournalIndex
+ * conditions, same-block Journal calls, carried by StartScript), plus, for a kill, the stages
+ * story-kills reaches through that actor's death. Effects with no stage are kept in
+ * `unattributed` (they still make a ref phase-relevant when they are quest-reachable).
+ *
+ * Quest-reachable (the chosen definition, "questGlobal"): the effect has a stage, or its root is
+ * a dialogue result, or its root script (or a script that StartScripts it, transitively) is
+ *   - started from a dialogue result, or
+ *   - reads/sets the journal (GetJournalIndex / Journal / SetJournalIndex / AddTopic), or
+ *   - reads/sets a QUEST global: a GLOB that some dialogue result or journal script sets
+ *     (time/world globals excluded).
+ * (MournWeather excluded, see AMBIENT_GLOBALS). Not every story global: Random100, PCRace, the werewolf/vampire globals and the like are read
+ * by ambient scripts and are not quest state. The report counts the alternatives (staged,
+ * dialogue, journal, questGlobal, storyGlobal, all) so the choice can be reviewed.
+ */
+// MournWeather is Mournhold's weather (set by the weather machine, which also reads the journal);
+// what follows it (dead/live trees) is weather, shared like the WORLD_GLOBALS, not quest state.
+const AMBIENT_GLOBALS = new Set(['mournweather']);
+const DEFINITIONS = ['staged', 'dialogue', 'journal', 'questGlobal', 'storyGlobal', 'all'];
+const CHOSEN = 'questGlobal';
+
+function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report) {
+  // Script-level reach sets, each closed over StartScript.
+  const close = (roots) => {
+    const out = new Set(roots), q = [...roots];
+    while (q.length) for (const t of analysis.get(q.shift())?.starts ?? []) if (db.scripts.has(t) && !out.has(t)) { out.add(t); q.push(t); }
+    return out;
+  };
+  const infoAnalyses = sources.filter((s) => s.result).map((s) => analyzeScript(s.result, globalNames));
+  const fromDialogue = infoAnalyses.flatMap((a) => a.starts).filter((t) => db.scripts.has(t));
+  const journalScripts = [...analysis].filter(([, a]) => a.readsPlayer.includes('journal')).map(([id]) => id);
+  const questGlobals = new Set([...infoAnalyses.flatMap((a) => a.globalsWritten), ...journalScripts.flatMap((id) => analysis.get(id).globalsWritten)].filter((g) => isStoryGlobal(g) && !AMBIENT_GLOBALS.has(g)));
+  const touches = (pred) => [...analysis].filter(([, a]) => [...a.globalsRead, ...a.globalsWritten].some(pred)).map(([id]) => id);
+  const reach = {};
+  reach.dialogue = close(fromDialogue);
+  reach.journal = close([...reach.dialogue, ...journalScripts]);
+  reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g))]);
+  reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
+  const reachable = (def, inst) => def === 'all' || inst.stages.length > 0 ||
+    (def !== 'staged' && (inst.root.startsWith('info:') || reach[def].has(inst.root.slice(7))));
+
+  // The objects a script runs on: attached to, `x->StartScript S` targets, and for a bare
+  // StartScript the starter's own objects (an INFO's speaker, a script's objects), transitively.
+  const targetedBy = new Map(), bareFrom = new Map();
+  const push = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+  for (const s of sources) for (const e of s.parsed.effects) {
+    if (e.op !== 'startscript' || !e.args[0]) continue;
+    if (e.ref) push(targetedBy, e.args[0], e.ref); else push(bareFrom, e.args[0], s);
+  }
+  const objMemo = new Map();
+  const objectsOf = (sid, seen = new Set()) => {
+    if (objMemo.has(sid)) return objMemo.get(sid);
+    if (seen.has(sid)) return [];
+    seen.add(sid);
+    const out = new Set([...(db.attached.get(sid) ?? []), ...(targetedBy.get(sid) ?? [])]);
+    for (const s of bareFrom.get(sid) ?? []) {
+      if (!s.from.startsWith('script:')) { if (s.actor) out.add(s.actor); }
+      else for (const o of objectsOf(s.from.slice(7), seen)) out.add(o);
+    }
+    const r = [...out];
+    if (seen.size === 1) objMemo.set(sid, r);
+    seen.delete(sid);
+    return r;
+  };
+
+  // Every instance: one per (root source, StartScript chain, statement, target id).
+  const insts = [];
+  for (const s of sources) {
+    const root = s.from;
+    const rootScript = root.startsWith('script:') ? root.slice(7) : null;
+    for (const e of s.parsed.effects) {
+      const list = [{ op: e.op, ref: e.ref, args: e.args, via: [], line: e.line, self: !e.ref, when: e.when }];
+      if (e.op === 'startscript' && e.args[0]) {
+        const sub = effectsOf(e.args[0], rootScript ? [rootScript] : []);
+        if (sub) list.push(...sub.map((x) => startedEffect(x, e.ref)));
+      }
+      for (const x of list) {
+        const op = refOp(x.op, x.args);
+        if (!op) continue;
+        const site = x.via.length ? `script:${x.via[x.via.length - 1]}:${x.line}` : `${root}:${x.line}`;
+        let targets = [], reason = null, implicit = false;
+        if (x.ref) targets = [x.ref];
+        else {
+          implicit = true;
+          if (!rootScript) { if (s.actor) targets = [s.actor]; else reason = 'info-no-actor'; }
+          else {
+            targets = objectsOf(rootScript);
+            if (!targets.length) reason = 'script-no-object';
+          }
+        }
+        const stages = [...e.stages];
+        const base = { op, cmd: x.op, args: x.args, source: root, ...(x.via.length ? { via: x.via } : {}), site, ...(x.when?.length && !x.via.length ? { when: x.when } : {}), ...(implicit ? { implicit: true } : {}) };
+        if (reason) { insts.push({ ...base, target: null, unresolved: reason, root, stages }); continue; }
+        for (const target of targets) {
+          const st = [...stages];
+          if (op === 'kill') for (const k of storyKills[target] ?? []) if (!st.some((y) => y.quest === k.quest && y.index === k.index)) st.push({ quest: k.quest, index: k.index });
+          const inst = { ...base, target, root, stages: st };
+          if (target === 'player') inst.character = true;
+          else if (!db.refsById.has(target)) inst.unresolved = 'not-placed';
+          insts.push(inst);
+        }
+      }
+    }
+  }
+
+  // Destination cell of a move, per placed ref (the ref's home cell decides Position's worldspace).
+  const destOf = (inst, home) => {
+    const a = inst.args;
+    const grid = (x, y) => (Number.isFinite(Number(x)) && Number.isFinite(Number(y)) ? `${Math.floor(Number(x) / CELL_SIZE)},${Math.floor(Number(y) / CELL_SIZE)}` : null);
+    if (inst.cmd === 'positioncell') {
+      const cn = a[a.length - 1];
+      if (cn && db.interiors.has(cn)) return cn;
+      return grid(a[0], a[1]);
+    }
+    if (inst.cmd === 'position') return db.interiors.has(home) ? null : grid(a[0], a[1]);
+    if (inst.cmd === 'aifollowcell' || inst.cmd === 'aiescortcell') return a[1] && db.cells.has(a[1]) ? a[1] : null;
+    return null;
+  };
+
+  const stageKey = (s) => `${s.quest}:${s.index}`;
+  const buildCells = (def) => {
+    const cells = {};
+    const add = (ck, refKey, id, inst, home) => {
+      const c = (cells[ck] ??= {});
+      const r = (c[refKey] ??= { id, ops: [], stages: [] });
+      if (home && home !== ck) r.home = home;
+      if (!r.ops.includes(inst.op)) r.ops.push(inst.op);
+      for (const s of inst.stages) if (!r.stages.includes(stageKey(s))) r.stages.push(stageKey(s));
+    };
+    for (const inst of insts) {
+      if (!inst.target || inst.character || inst.unresolved || !reachable(def, inst)) continue;
+      for (const { refKey, cell } of db.refsById.get(inst.target)) {
+        add(cell, refKey, inst.target, inst, null);
+        if (inst.op === 'move' || inst.op === 'aifollow' || inst.op === 'aiescort') {
+          const d = destOf(inst, cell);
+          if (d && d !== cell) add(d, refKey, inst.target, inst, cell);
+        }
+      }
+    }
+    for (const c of Object.values(cells)) for (const r of Object.values(c)) { r.ops.sort(); r.stages.sort(); }
+    return cells;
+  };
+
+  // Effects output (chosen definition): per stage, and the unattributed ones. Deduped by
+  // site + target + source + via; the instance fields root/stages are internal.
+  const out = { stages: {}, unattributed: [] };
+  const attributedSites = new Set(insts.filter((i) => i.stages.length).map((i) => `${i.site}|${i.target}`));
+  const seen = new Set();
+  const pub = (i) => { const { root, stages, ...rest } = i; return rest; };
+  for (const inst of insts) {
+    if (!reachable(CHOSEN, inst)) continue;
+    const k = `${inst.site}|${inst.target}|${inst.source}|${(inst.via ?? []).join('>')}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const s of inst.stages) (out.stages[stageKey(s)] ??= []).push(pub(inst));
+    if (!inst.stages.length && !attributedSites.has(`${inst.site}|${inst.target}`)) out.unattributed.push(pub(inst));
+  }
+
+  // Report.
+  const summary = (def) => {
+    const cells = buildCells(def);
+    const per = Object.values(cells).map((c) => Object.keys(c).length).sort((a, b) => a - b);
+    const refs = new Set(Object.values(cells).flatMap((c) => Object.keys(c)));
+    const sites = new Set(insts.filter((i) => reachable(def, i)).map((i) => `${i.site}|${i.target}`));
+    return { cells, stats: { effects: sites.size, refs: refs.size, cells: per.length, refsPerCellMax: per[per.length - 1] ?? 0, refsPerCellP95: per[Math.min(per.length - 1, Math.floor(per.length * 0.95))] ?? 0, refsPerCellMedian: per[Math.floor(per.length / 2)] ?? 0 } };
+  };
+  const definitions = {};
+  let chosenCells = null;
+  for (const d of DEFINITIONS) { const r = summary(d); definitions[d] = r.stats; if (d === CHOSEN) chosenCells = r.cells; }
+  // Counts over unique statements x target (site|target), chosen definition.
+  const uniq = new Map();
+  for (const i of insts) if (reachable(CHOSEN, i)) uniq.set(`${i.site}|${i.target}`, i);
+  const byOp = {}, unresolved = {}, samples = {};
+  let character = 0;
+  for (const i of uniq.values()) {
+    byOp[i.op] = (byOp[i.op] ?? 0) + 1;
+    if (i.character) character++;
+    if (i.unresolved) {
+      unresolved[i.unresolved] = (unresolved[i.unresolved] ?? 0) + 1;
+      const l = (samples[i.unresolved] ??= []);
+      if (l.length < 10) l.push({ site: i.site, op: i.op, ...(i.target ? { target: i.target } : {}) });
+    }
+  }
+  const maxCell = Object.entries(chosenCells).sort((a, b) => Object.keys(b[1]).length - Object.keys(a[1]).length)[0];
+  report.refEffects = {
+    definition: CHOSEN, questGlobals: [...questGlobals].sort().length,
+    byOp: Object.fromEntries(Object.entries(byOp).sort()), total: uniq.size, character,
+    phaseRefs: definitions[CHOSEN].refs, phaseCells: definitions[CHOSEN].cells,
+    refsPerCell: { max: definitions[CHOSEN].refsPerCellMax, maxCell: maxCell?.[0] ?? null, p95: definitions[CHOSEN].refsPerCellP95, median: definitions[CHOSEN].refsPerCellMedian },
+    unresolved: { total: Object.values(unresolved).reduce((a, b) => a + b, 0), byReason: unresolved, samples },
+    unattributed: out.unattributed.length,
+    unattributedJournalGated: out.unattributed.filter((i) => i.when?.length).length,
+    definitions,
+  };
+  return { refs: chosenCells, effects: out };
 }
 
 export function writeTables(outDir, t) {
@@ -668,6 +926,8 @@ export function writeTables(outDir, t) {
   w('phase-stages.json', t.stages);
   w('script-classes.json', t.scriptClasses);
   w('story-kills.json', t.storyKills);
+  w('phase-refs.json', t.refs);
+  w('phase-ref-effects.json', t.refEffects);
   w('phase-scan-report.json', t.report);
 }
 
@@ -687,6 +947,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   console.log(`StartScript: ${r.startScriptCalls} calls, ${r.startScriptTargets} targets, ${r.resolved} resolved, ${r.unresolved.length} unresolved, ${r.cycles.length} cycles`);
   const sr = r.scriptRun;
   console.log(`Run classes: ${Object.entries(sr.counts).map(([k, v]) => `${k} ${v}`).join(', ')}; reasons: ${Object.entries(sr.reasons).sort().map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const re = r.refEffects;
+  console.log(`Ref effects (${re.definition}): ${re.total} (${re.character} on the player); ${Object.entries(re.byOp).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  console.log(`Phase-relevant refs: ${re.phaseRefs} in ${re.phaseCells} cells; refs/cell max ${re.refsPerCell.max} (${re.refsPerCell.maxCell}), p95 ${re.refsPerCell.p95}, median ${re.refsPerCell.median}`);
+  console.log(`Unresolved targets: ${re.unresolved.total} (${Object.entries(re.unresolved.byReason).map(([k, v]) => `${k} ${v}`).join(', ')}); unattributed effects: ${re.unattributed}`);
+  for (const [d, v] of Object.entries(re.definitions)) console.log(`  definition ${d}: ${v.effects} effects, ${v.refs} refs, ${v.cells} cells, refs/cell max ${v.refsPerCellMax} p95 ${v.refsPerCellP95}`);
   for (const u of r.unresolved) console.log(`  unresolved: ${u.target} (from ${u.from} line ${u.line})`);
   for (const c of r.cycles) console.log(`  cycle: ${c.join(' -> ')}`);
 }

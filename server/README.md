@@ -78,7 +78,7 @@ the account JSON's `"rank"` to `1` and restart or relog. `"banned": true` blocks
 
 `tools/scan-quests.mjs` reads a load order's DIAL/INFO, SCPT, SSCR, GLOB, CELL/REFR and
 scripted-object records. It follows `StartScript` calls transitively, from dialogue results and
-from other scripts, and writes four tables plus a report:
+from other scripts, and writes the tables below plus a report:
 
 | file | contents |
 |---|---|
@@ -86,7 +86,9 @@ from other scripts, and writes four tables plus a report:
 | `phase-quests.json` | per quest: name, kind (faction/main/side), eligibility (givers, factions, min rank, prerequisite journal and global conditions), stages, branches (finishing stages) |
 | `phase-stages.json` | per stage: journal text, finished flag, effects (`op`, `ref`, `args`, `source`, `via` = the StartScript chain) |
 | `script-classes.json` | per script: startup / global / targeted / local, started by, stopped by, attached to |
-| `phase-scan-report.json` | StartScript call and target counts, unresolved targets, cycles |
+| `phase-refs.json` | OT3-264: per cell, the PHASE-RELEVANT placed refs (`c:<refnum>:<content file>` -> `id`, `ops`, `stages`, `home` when the cell is a move destination); every ref not listed stays one shared copy |
+| `phase-ref-effects.json` | OT3-264: quest-reachable ref effects (`op`, `cmd`, `target` id or `player` + `character`, `args`, `source`, `via`, `site`, `when` = journal gates, `implicit`, `unresolved`) per stage in `stages`, and those no stage reaches in `unattributed` |
+| `phase-scan-report.json` | StartScript call and target counts, unresolved targets, cycles; `refEffects`: counts per op, phase-relevant refs/cells, refs per cell, unresolved by reason, and the counts under each quest-reachable definition (see `refEffects()` in the tool) |
 
 Both images (`Dockerfile` and `Dockerfile.simpeer`) run the scanner in a `phase-tables` stage
 and copy the result to `/app/phase-tables`. Game data cannot go in the repo or in the build

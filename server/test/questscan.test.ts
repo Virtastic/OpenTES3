@@ -23,7 +23,7 @@ function record(type: string, subs: Sub[], flags = 0): Buffer {
   h.write(type, 0, 'latin1'); h.writeUInt32LE(body.length, 4); h.writeUInt32LE(flags, 12);
   return Buffer.concat([h, body]);
 }
-const header = () => record('TES3', [['HEDR', Buffer.alloc(300)]]);
+const header = (masters: string[] = []) => record('TES3', [['HEDR', Buffer.alloc(300)], ...masters.flatMap((m): Sub[] => [['MAST', z(m)], ['DATA', Buffer.alloc(8)]])]);
 function scpt(id: string, text: string): Buffer {
   const schd = Buffer.alloc(52); schd.write(id, 0, 'latin1');
   return record('SCPT', [['SCHD', schd], ['SCTX', raw(text)]]);
@@ -47,17 +47,28 @@ function cell(name: string, refs: string[], interior = true, x = 0, y = 0): Buff
   return record('CELL', subs);
 }
 
-function run(files: Buffer[][], overrides?: object) {
+// OT3-264: a cell with explicit FRMR values ([frmr, objectId, deleted?]).
+function cellRefs(name: string, refs: [number, string, boolean?][], interior = true, x = 0, y = 0): Buffer {
+  const subs: Sub[] = [['NAME', z(name)], ['DATA', i32(interior ? 1 : 0, x, y)]];
+  for (const [n, id, del] of refs) {
+    const f = Buffer.alloc(4); f.writeUInt32LE(n >>> 0, 0);
+    subs.push(['FRMR', f], ['NAME', z(id)], ['DATA', Buffer.alloc(24)]);
+    if (del) subs.push(['DELE', i32(0)]);
+  }
+  return record('CELL', subs);
+}
+
+function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'questscan-'));
   try {
-    const paths = files.map((recs, i) => { const p = join(dir, `f${i}.esm`); writeFileSync(p, Buffer.concat([header(), ...recs])); return p; });
+    const paths = files.map((recs, i) => { const p = join(dir, `f${i}.esm`); writeFileSync(p, Buffer.concat([header(masters[i]), ...recs])); return p; });
     const out = join(dir, 'out');
     const ov = join(dir, 'overrides.json');
     writeFileSync(ov, JSON.stringify(overrides ?? { overrides: {} }));
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), report: j('phase-scan-report.json') };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), report: j('phase-scan-report.json') };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -269,4 +280,98 @@ test('run classes: every script has exactly one of world/client/both, and the re
 test('the checked-in overrides file parses', async () => {
   const { loadOverrides, DEFAULT_OVERRIDES } = await import(TOOL);
   assert.equal(typeof loadOverrides(DEFAULT_OVERRIDES), 'object');
+});
+
+// OT3-264: quest-reachable reference effects and the per-cell table of phase-relevant refs.
+type Eff = { op: string; cmd: string; target: string | null; args: string[]; source: string; via?: string[]; site: string; implicit?: boolean; character?: boolean; unresolved?: string; when?: object[] };
+const HOME = ['giver', 'chest_a', 'door_a', 'thug', 'mover', 'bandit', 'victim', 'ally', 'esc', 'trav', 'ghost', 'junk', 'box_b', 'pebble', 'rock2', 'watcher', 'town_door', 'untouched'];
+const refRecs = (): Buffer[] => [
+  glob('gamehour'),
+  dial('q_p', 4), info({ id: 's10', index: 10, text: 'go' }), info({ id: 's20', index: 20, text: 'done' }),
+  dial('job', 0),
+  info({ id: 'j1', actor: 'giver', result: 'Journal q_p 10\nAddItem "gold_001" 5\n"chest_a"->Lock 50\n"door_a"->Unlock\nStartScript ChainA\nStartScript Bare\nplayer->AddItem "key_a" 1' }),
+  scpt('chaina', 'Begin ChainA\nStartScript ChainB\n"thug"->StartCombat player\nEnd'),
+  scpt('chainb', ['Begin ChainB', '"mover"->PositionCell 0 0 0 0 "Far Room"', '"bandit"->Kill', '"victim"->SetHealth 0', '"ally"->AiFollow player 0 0 0 0',
+    '"esc"->AiEscort player 0 1 2 3', '"trav"->AiTravel 1 2 3', '"ghost"->Resurrect', '"junk"->SetDelete 1', '"box_b"->RemoveItem "gold_001" 1',
+    '"pebble"->Disable', '"rock2"->Enable', '"ext_mover"->Position 9000 -100 0 0', '"thug"->SetHealth 50', 'End'].join('\n')),
+  scpt('bare', 'Begin Bare\nDisable\nEnd'),
+  scpt('localq', 'Begin LocalQ\nif ( GetJournalIndex q_p >= 20 )\n  Disable\nendif\nEnd'), npc('watcher', 'LocalQ'),
+  scpt('nightdoor', 'Begin NightDoor\nif ( GameHour > 20 )\n  Lock 50\nelse\n  Unlock\nendif\nEnd'), record('DOOR', [['NAME', z('town_door')], ['SCRI', z('NightDoor')]]),
+  cellRefs('Home', HOME.map((id, i): [number, string] => [i + 1, id])),
+  cellRefs('Far Room', []),
+  cellRefs('', [[100, 'ext_mover']], false, 0, 0),
+];
+const effs = (t: ReturnType<typeof run>, key: string): Eff[] => t.refEffects.stages[key] ?? [];
+const rk = (id: string) => `c:${HOME.indexOf(id) + 1}:0`;
+
+test('ref effects: every kind, through a StartScript chain from a dialogue result', () => {
+  const t = run([refRecs()]);
+  const e = effs(t, 'q_p:10');
+  const find = (op: string, target: string) => e.find((x) => x.op === op && x.target === target);
+  for (const [op, target] of [['lock', 'chest_a'], ['unlock', 'door_a'], ['startcombat', 'thug'], ['move', 'mover'], ['kill', 'bandit'], ['kill', 'victim'],
+    ['aifollow', 'ally'], ['aiescort', 'esc'], ['aitravel', 'trav'], ['resurrect', 'ghost'], ['delete', 'junk'], ['removeitem', 'box_b'],
+    ['disable', 'pebble'], ['enable', 'rock2'], ['additem', 'giver'], ['move', 'ext_mover']] as [string, string][]) assert.ok(find(op, target), `${op} ${target}: ${JSON.stringify(e)}`);
+  assert.deepEqual(find('kill', 'bandit')!.via, ['chaina', 'chainb']);
+  assert.equal(find('kill', 'bandit')!.source, 'info:job:j1');
+  assert.equal(find('kill', 'victim')!.cmd, 'sethealth');
+  assert.ok(!e.some((x) => x.cmd === 'sethealth' && x.args[0] === '50'), 'SetHealth 50 is not a kill');
+  const byOp = t.report.refEffects.byOp;
+  for (const op of ['disable', 'enable', 'delete', 'move', 'additem', 'removeitem', 'kill', 'startcombat', 'lock', 'unlock', 'aifollow', 'aiescort', 'aitravel', 'resurrect']) assert.ok(byOp[op] > 0, op);
+  assert.match(t.stdout, /Ref effects \(questGlobal\): \d+/);
+  assert.match(t.stdout, /Phase-relevant refs: \d+ in \d+ cells/);
+});
+
+test('ref effects: implicit targets (dialogue speaker, attached object, bare StartScript) and player effects', () => {
+  const t = run([refRecs()]);
+  const add = effs(t, 'q_p:10').find((x) => x.op === 'additem' && x.args[0] === 'gold_001')!;
+  assert.deepEqual([add.target, add.implicit], ['giver', true]);
+  const bare = effs(t, 'q_p:10').find((x) => x.op === 'disable' && x.via?.[0] === 'bare')!;
+  assert.equal(bare.target, 'giver', 'a bare StartScript from a result runs on the speaker');
+  const own = effs(t, 'q_p:20').find((x) => x.op === 'disable')!;
+  assert.deepEqual([own.target, own.implicit, own.source], ['watcher', true, 'script:localq']);
+  assert.deepEqual(own.when, [{ quest: 'q_p', cmp: 'ge', value: 20 }]);
+  const pc = effs(t, 'q_p:10').find((x) => x.target === 'player' && x.op === 'additem')!;
+  assert.equal(pc.character, true);
+  assert.ok(t.report.refEffects.character >= 1);
+  assert.ok(!Object.values(t.refs).some((c) => Object.values(c as Record<string, { id: string }>).some((r) => r.id === 'player')));
+});
+
+test('phase-relevant refs: refKeys per cell, move destinations, untouched and ambient refs absent', () => {
+  const t = run([refRecs()]);
+  const home = t.refs.home;
+  assert.deepEqual(home[rk('giver')], { id: 'giver', ops: ['additem', 'disable'], stages: ['q_p:10'] });
+  assert.deepEqual(home[rk('watcher')], { id: 'watcher', ops: ['disable'], stages: ['q_p:20'] });
+  assert.equal(home[rk('untouched')], undefined, 'a ref no quest touches stays shared');
+  assert.equal(home[rk('town_door')], undefined, 'an ambient world script does not make its ref phase-relevant');
+  assert.deepEqual(t.refs['far room'][rk('mover')], { id: 'mover', ops: ['move'], stages: ['q_p:10'], home: 'home' });
+  assert.deepEqual(t.refs['1,-1']['c:100:0'], { id: 'ext_mover', ops: ['move'], stages: ['q_p:10'], home: '0,0' });
+  assert.ok(t.refs['0,0']['c:100:0']);
+  const d = t.report.refEffects.definitions;
+  assert.ok(d.all.refs > d.questGlobal.refs, 'the ambient door counts only under "all"');
+  assert.equal(t.report.refEffects.definition, 'questGlobal');
+  assert.equal(t.report.refEffects.phaseRefs, d.questGlobal.refs);
+});
+
+test('phase-relevant refs: master refnums, plugin refs and deletions map to refKeys', () => {
+  const plugin = [cellRefs('Home', [[(1 << 24) | (HOME.indexOf('pebble') + 1), 'pebble'], [1, 'pebble'], [(1 << 24) | (HOME.indexOf('rock2') + 1), 'rock2', true]])];
+  const t = run([refRecs(), plugin], undefined, [[], ['f0.esm']]);
+  const home = t.refs.home;
+  assert.ok(home[rk('pebble')], 'the master ref keeps its key when a plugin edits it');
+  assert.equal(home['c:1:1'].id, 'pebble', 'a plugin\'s own ref is keyed by the plugin\'s file index');
+  assert.equal(home[rk('rock2')], undefined, 'a deleted ref is not placed');
+  const rock = effs(t, 'q_p:10').find((x) => x.target === 'rock2')!;
+  assert.equal(rock.unresolved, 'not-placed');
+  assert.ok(t.report.refEffects.unresolved.byReason['not-placed'] >= 1);
+});
+
+test('ref effects: an effect no stage reaches is kept as unattributed; a global script has no implicit object', () => {
+  const t = run([[...refRecs(),
+    scpt('qwatch', 'Begin QWatch\nif ( GetJournalIndex q_p < 10 )\n  "pebble"->Disable\nendif\nDisable\nEnd'),
+    record('SSCR', [['DATA', z('1')], ['NAME', z('QWatch')]])]]);
+  const u = t.refEffects.unattributed as Eff[];
+  const lt = u.find((x) => x.site === 'script:qwatch:3')!;
+  assert.deepEqual(lt.when, [{ quest: 'q_p', cmp: 'lt', value: 10 }]);
+  assert.equal(u.find((x) => x.site === 'script:qwatch:5')!.unresolved, 'script-no-object');
+  assert.equal(t.report.refEffects.unattributed, u.length);
+  assert.ok(t.report.refEffects.unresolved.byReason['script-no-object'] >= 1);
 });
