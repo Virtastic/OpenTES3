@@ -3463,7 +3463,8 @@ end)()
 -- failure is logged with WHICH tick and a traceback, at most once per tick per 5 s.
 local tickStepSaid = {}
 local function tickStep(name, fn)
-    local ok, err = xpcall(fn, debug.traceback)
+    -- The engine's Lua sandbox has no `debug` library: the handler keeps the message (it carries file:line).
+    local ok, err = xpcall(fn, tostring)
     if ok then return end
     local t = core.getRealTime()
     if (tickStepSaid[name] or -1e9) + 5 <= t then

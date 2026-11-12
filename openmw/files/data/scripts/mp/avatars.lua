@@ -962,7 +962,7 @@ local function scriptNotesTick()
     end
     for _, n in ipairs(batch) do
         -- OT3-278: one note that throws (a stale ref) must not drop the rest of the batch.
-        local ok, err = xpcall(function() M.dispatchNote(n) end, debug.traceback)
+        local ok, err = xpcall(function() M.dispatchNote(n) end, tostring) -- no `debug` library in the engine sandbox
         if not ok then print(string.format('[mp] script note %s failed: %s', tostring(n.kind), tostring(err))) end
     end
 end

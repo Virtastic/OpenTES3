@@ -8821,7 +8821,22 @@ do
     end
   end
   check('global.lua onUpdate runs every sub-tick through tickStep (xpcall + traceback, rate-limited log)',
-    g:find('local ok, err = xpcall(fn, debug.traceback)', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
+    g:find('local ok, err = xpcall(fn, tostring)', 1, true) ~= nil and bare == 0, 'bare=' .. bare)
+  -- The engine sandbox exposes no `debug` library (components/lua/luastate.cpp safeFunctions):
+  -- run 5 died on `debug.traceback` in every frame. No mp script may touch the global.
+  do
+    local bad = {}
+    local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
+    for f in p:lines() do
+      local h = io.open(f); local src = h:read('*a'); h:close()
+      for line in src:gmatch('[^\n]+') do
+        local code = line:gsub('%-%-.*$', '')
+        if code:find('debug%.[%a_]') and not code:find("require%('openmw%.debug'%)") and not code:find('local debug') then bad[#bad + 1] = f:match('[^/]+$') end
+      end
+    end
+    p:close()
+    check('no mp script uses the debug library (absent in the engine sandbox)', #bad == 0, table.concat(bad, ','))
+  end
 end
 
 print('OT3-296 touch controls -- touch.lua (the page bridge into self.controls)')
