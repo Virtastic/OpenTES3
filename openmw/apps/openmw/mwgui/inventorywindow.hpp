@@ -58,6 +58,12 @@ namespace MWGui
         TradeItemModel* getTradeModel();
         ItemModel* getModel();
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-404 (test builds only, mp.testDialogue): the click on one of the player's items
+        /// (an index of getSortFilterModel()). Release builds do not have it.
+        void testClickItem(int index) { onItemSelected(index); }
+#endif
+
         void updateItemView();
 
         void updatePlayer();

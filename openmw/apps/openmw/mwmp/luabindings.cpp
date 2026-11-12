@@ -29,6 +29,18 @@
 #include "../mwbase/dialoguemanager.hpp"
 #ifdef OMW_TEST_HOOKS
 #include "../mwdialogue/dialoguemanagerimp.hpp" // OT3-278: mp.testRunResult
+// OT3-404: mp.testDialogue
+#include <MyGUI_Button.h>
+#include <MyGUI_Gui.h>
+#include <components/esm3/loadskil.hpp>
+#include <components/misc/strings/algorithm.hpp>
+#include "../mwgui/countdialog.hpp"
+#include "../mwgui/dialogue.hpp"
+#include "../mwgui/inventorywindow.hpp"
+#include "../mwgui/sortfilteritemmodel.hpp"
+#include "../mwgui/tradewindow.hpp"
+#include "../mwgui/windowmanagerimp.hpp"
+#include "../mwworld/cellref.hpp"
 #endif
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
@@ -71,6 +83,246 @@ namespace MWMP
 {
     namespace
     {
+#ifdef OMW_TEST_HOOKS
+        // OT3-404 (test builds only; release builds compile this out): what mp.testDialogue last
+        // did and what the dialogue and service windows offer now. Written on the main thread by
+        // the queued action, read by mp.testDialogueState on the next Lua update.
+        struct TestDialogueState
+        {
+            int mSeq = 0;
+            std::string mOp;
+            std::string mResult;
+            bool mDialogue = false;
+            bool mBarter = false;
+            bool mInChoice = false;
+            bool mGoodbye = false;
+            int mBalance = 0;
+            std::vector<std::string> mTopics;
+            std::vector<int> mChoices;
+            std::vector<std::string> mDestinations; // "<price>:<cell name>"
+            std::vector<std::string> mTrainings; // skill names
+        };
+        TestDialogueState sTestDialogue;
+
+        void testCollectButtons(MyGUI::Widget* widget, std::vector<MyGUI::Button*>& out)
+        {
+            if (widget == nullptr || !widget->getInheritedVisible())
+                return;
+            if (MyGUI::Button* button = widget->castType<MyGUI::Button>(false))
+                out.push_back(button);
+            for (size_t i = 0; i < widget->getChildCount(); ++i)
+                testCollectButtons(widget->getChildAt(i), out);
+        }
+
+        // One step of a conversation or a service, through the handler the window's own widget
+        // calls on a click (dialogue.hpp / tradewindow.hpp / inventorywindow.hpp test forwarders,
+        // a MyGUI button's eventMouseButtonClick). Only the mouse hit-test is skipped.
+        void testDialogueRun(const std::string& op, const std::string& arg, int count)
+        {
+            MWBase::WindowManager* base = &*MWBase::Environment::get().getWindowManager();
+            MWGui::WindowManager* wm = static_cast<MWGui::WindowManager*>(base);
+            MWBase::DialogueManager* dm = &*MWBase::Environment::get().getDialogueManager();
+            MWGui::DialogueWindow* dialogue = wm->testDialogueWindow();
+            MWGui::TradeWindow* trade = base->getTradeWindow();
+            const bool talking = dialogue != nullptr && base->getMode() == MWGui::GM_Dialogue;
+            const bool trading = trade != nullptr && base->getMode() == MWGui::GM_Barter;
+
+            std::vector<MyGUI::Button*> buttons;
+            if (op == "travel" || op == "train")
+            {
+                MyGUI::EnumeratorWidgetPtr roots = MyGUI::Gui::getInstance().getEnumerator();
+                while (roots.next())
+                    testCollectButtons(roots.current(), buttons);
+            }
+
+            std::string result = "ok";
+            if (op == "sync")
+            {
+            }
+            else if (op == "select" || op == "service")
+            {
+                if (!talking)
+                    result = "no-dialogue";
+                else if (dm->isGoodbye())
+                    result = "goodbye-only";
+                else if (dm->isInChoice())
+                    result = "in-choice";
+                else if (op == "service")
+                    dialogue->testSelect(arg);
+                else
+                {
+                    std::string keyword;
+                    for (const std::string& k : dialogue->testKeywords())
+                        if (Misc::StringUtils::ciEqual(k, arg))
+                            keyword = k;
+                    if (keyword.empty())
+                        result = "not-offered";
+                    else
+                        dialogue->testSelect(keyword);
+                }
+            }
+            else if (op == "choice")
+            {
+                bool offered = false;
+                for (const std::pair<std::string, int>& choice : dm->getChoices())
+                    offered = offered || choice.second == count;
+                if (!talking)
+                    result = "no-dialogue";
+                else if (dm->isGoodbye())
+                    result = "goodbye-only";
+                else if (!offered)
+                    result = "no-such-choice";
+                else
+                    dialogue->testChoice(count);
+            }
+            else if (op == "bye")
+            {
+                if (!talking)
+                    result = "no-dialogue";
+                else if (dm->isGoodbye())
+                    dialogue->testGoodbyeLink();
+                else if (dm->isInChoice())
+                    result = "in-choice";
+                else
+                    dialogue->testBye();
+            }
+            else if (op == "buy" || op == "sell")
+            {
+                if (!trading)
+                    result = "no-barter";
+                else
+                {
+                    MWGui::InventoryWindow* inventory = base->getInventoryWindow();
+                    MWGui::SortFilterItemModel* model
+                        = op == "buy" ? trade->testSortModel() : inventory->getSortFilterModel();
+                    const ESM::RefId id = ESM::RefId::deserializeText(arg);
+                    int index = -1;
+                    size_t have = 0;
+                    for (size_t i = 0; i < model->getItemCount() && index < 0; ++i)
+                    {
+                        const MWGui::ItemStack stack = model->getItem(static_cast<MWGui::ItemModel::ModelIndex>(i));
+                        if (stack.mType != MWGui::ItemStack::Type_Barter && stack.mBase.getCellRef().getRefId() == id)
+                        {
+                            index = static_cast<int>(i);
+                            have = stack.mCount;
+                        }
+                    }
+                    if (index < 0)
+                        result = "no-item";
+                    else if (count < 1 || static_cast<size_t>(count) > have)
+                        result = "not-enough:" + std::to_string(have);
+                    else
+                    {
+                        if (op == "buy")
+                            trade->testClickItem(index);
+                        else
+                            inventory->testClickItem(index);
+                        // A stack asks how many (CountDialog): answer as its OK button does.
+                        MWGui::CountDialog* dialog = base->getCountDialog();
+                        if (dialog->isVisible())
+                        {
+                            dialog->setVisible(false);
+                            dialog->eventOkClicked(nullptr, static_cast<std::size_t>(count));
+                        }
+                        else if (count != 1 && have != static_cast<size_t>(count))
+                            result = "no-count-dialog";
+                    }
+                }
+            }
+            else if (op == "offer")
+            {
+                if (!trading)
+                    result = "no-barter";
+                else
+                {
+                    trade->testOffer();
+                    if (base->getMode() == MWGui::GM_Barter)
+                        result = "refused";
+                }
+            }
+            else if (op == "travel")
+            {
+                MyGUI::Button* target = nullptr;
+                int nth = 0;
+                for (MyGUI::Button* button : buttons)
+                {
+                    if (!button->isUserString("Destination"))
+                        continue;
+                    ++nth;
+                    if (target == nullptr
+                        && (arg.empty() ? nth == count
+                                        : Misc::StringUtils::ciEqual(button->getUserString("Destination"), arg)))
+                        target = button;
+                }
+                if (base->getMode() != MWGui::GM_Travel)
+                    result = "no-travel";
+                else if (target == nullptr)
+                    result = "no-destination";
+                else if (!target->getInheritedEnabled())
+                    result = "cannot-afford";
+                else
+                    target->eventMouseButtonClick(target);
+            }
+            else if (op == "train")
+            {
+                MyGUI::Button* target = nullptr;
+                for (MyGUI::Button* button : buttons)
+                {
+                    const ESM::Skill* const* skill = button->getUserData<const ESM::Skill*>(false);
+                    if (target == nullptr && skill != nullptr && *skill != nullptr
+                        && Misc::StringUtils::ciEqual((*skill)->mName, arg))
+                        target = button;
+                }
+                if (base->getMode() != MWGui::GM_Training)
+                    result = "no-training";
+                else if (target == nullptr)
+                    result = "not-offered";
+                else
+                    target->eventMouseButtonClick(target);
+            }
+            else
+                result = "bad-op";
+
+            // What the windows offer after the step (the step may have closed or opened one).
+            TestDialogueState& s = sTestDialogue;
+            ++s.mSeq;
+            s.mOp = op;
+            s.mResult = result;
+            s.mDialogue = dialogue != nullptr && base->containsMode(MWGui::GM_Dialogue);
+            s.mBarter = trade != nullptr && base->getMode() == MWGui::GM_Barter;
+            s.mInChoice = dm->isInChoice();
+            s.mGoodbye = dm->isGoodbye();
+            s.mBalance = s.mBarter ? trade->testBalance() : 0;
+            s.mTopics.clear();
+            s.mChoices.clear();
+            s.mDestinations.clear();
+            s.mTrainings.clear();
+            if (s.mDialogue)
+            {
+                for (const std::string& k : dialogue->testKeywords())
+                    s.mTopics.push_back(k);
+                for (const std::pair<std::string, int>& choice : dm->getChoices())
+                    s.mChoices.push_back(choice.second);
+            }
+            if (base->getMode() == MWGui::GM_Travel || base->getMode() == MWGui::GM_Training)
+            {
+                buttons.clear();
+                MyGUI::EnumeratorWidgetPtr roots = MyGUI::Gui::getInstance().getEnumerator();
+                while (roots.next())
+                    testCollectButtons(roots.current(), buttons);
+                for (MyGUI::Button* button : buttons)
+                {
+                    if (button->isUserString("Destination"))
+                        s.mDestinations.push_back(std::string(button->getUserString("price")) + ":"
+                            + std::string(button->getUserString("Destination")));
+                    const ESM::Skill* const* skill = button->getUserData<const ESM::Skill*>(false);
+                    if (skill != nullptr && *skill != nullptr)
+                        s.mTrainings.push_back((*skill)->mName);
+                }
+            }
+        }
+#endif
+
         std::string getEnvString(const char* name)
         {
             const char* value = std::getenv(name);
@@ -856,6 +1108,46 @@ namespace MWMP
                     dm->testRunResult(script, object.ptr());
                 },
                 "mpTestRunResult");
+        };
+        // OT3-404 (test builds only): mp.testDialogue(op, arg, n) queues ONE step of a conversation
+        // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
+        // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
+        // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
+        // <skill name>. mp.testDialogueState() is what the step answered and what the windows
+        // offer after it (seq counts the steps run).
+        api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
+            std::string what(op);
+            std::string text(arg);
+            luaManager->addAction([what, text, n] { testDialogueRun(what, text, n); }, "mpTestDialogue");
+        };
+        api["testDialogueState"] = [](sol::this_state state) {
+            const TestDialogueState& s = sTestDialogue;
+            sol::table out(state, sol::create);
+            out["seq"] = s.mSeq;
+            out["op"] = s.mOp;
+            out["result"] = s.mResult;
+            out["dialogue"] = s.mDialogue;
+            out["barter"] = s.mBarter;
+            out["inChoice"] = s.mInChoice;
+            out["goodbye"] = s.mGoodbye;
+            out["balance"] = s.mBalance;
+            sol::table topics(state, sol::create);
+            for (size_t i = 0; i < s.mTopics.size(); ++i)
+                topics[i + 1] = s.mTopics[i];
+            out["topics"] = topics;
+            sol::table choices(state, sol::create);
+            for (size_t i = 0; i < s.mChoices.size(); ++i)
+                choices[i + 1] = s.mChoices[i];
+            out["choices"] = choices;
+            sol::table destinations(state, sol::create);
+            for (size_t i = 0; i < s.mDestinations.size(); ++i)
+                destinations[i + 1] = s.mDestinations[i];
+            out["destinations"] = destinations;
+            sol::table trainings(state, sol::create);
+            for (size_t i = 0; i < s.mTrainings.size(); ++i)
+                trainings[i + 1] = s.mTrainings[i];
+            out["trainings"] = trainings;
+            return out;
         };
 #endif
         // OT3-283: the player whose action the running script serves (0 = none / not the peer).

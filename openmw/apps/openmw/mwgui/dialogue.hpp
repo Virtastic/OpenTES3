@@ -164,6 +164,17 @@ namespace MWGui
 
         std::string_view getWindowIdForLua() const override { return "Dialogue"; }
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-404 (test builds only, mp.testDialogue): the window's own click handlers, so an
+        /// automated scenario talks through the same code a mouse click reaches. Release builds
+        /// do not have them.
+        const std::list<std::string>& testKeywords() const { return mKeywords; }
+        void testSelect(const std::string& topic) { onSelectListItem(topic, 0); }
+        void testChoice(int id) { onChoiceActivated(id); }
+        void testGoodbyeLink() { onGoodbyeActivated(); }
+        void testBye() { onByeClicked(nullptr); }
+#endif
+
     protected:
         void updateTopicsPane();
         bool isCompanion(const MWWorld::Ptr& actor);

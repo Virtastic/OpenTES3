@@ -195,6 +195,10 @@ namespace MWGui
         /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
         MWGui::InventoryWindow* getInventoryWindow() override;
         MWGui::CountDialog* getCountDialog() override;
+#ifdef OMW_TEST_HOOKS
+        /// OT3-404 (test builds only, mp.testDialogue). Release builds do not have it.
+        DialogueWindow* testDialogueWindow() { return mDialogueWindow; }
+#endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;
         MWGui::HUD* getHud() override;

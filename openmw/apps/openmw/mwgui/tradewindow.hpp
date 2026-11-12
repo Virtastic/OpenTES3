@@ -49,6 +49,15 @@ namespace MWGui
         bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
         void setActiveControllerWindow(bool active) override;
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-404 (test builds only, mp.testDialogue): the item click, the Offer button and the
+        /// balance the window shows. Release builds do not have them.
+        SortFilterItemModel* testSortModel() { return mSortModel; }
+        void testClickItem(int index) { onItemSelected(index); }
+        void testOffer() { onOfferButtonClicked(nullptr); }
+        int testBalance() const { return mCurrentBalance; }
+#endif
+
     private:
         friend class InventoryWindow;
 
