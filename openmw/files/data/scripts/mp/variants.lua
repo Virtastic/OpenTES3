@@ -449,7 +449,12 @@ function variants.tick(now)
                 end
             elseif v.state == 'stocked' then
                 -- a frame later: createObject+moveInto lands next frame, equipment needs the items
-                if now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
+                if now - (v.stockedAt or now) >= STATS_MIN_INTERVAL
+                    and not (v.orig and select(2, pcall(function() return v.orig:isValid() end)) == true) then
+                    -- OT3-278: the original went stale (its cell unloaded): copyState reads it
+                    -- through types.* and would throw here every frame, cutting actors.tick short.
+                    removeBody(v, 'original gone')
+                elseif now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
                     copyState(v)
                     v.state = 'ready'
                     print(string.format('[mp] variant %s|%s ready', v.refKey, v.phase))

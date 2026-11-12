@@ -6939,6 +6939,25 @@ do
   check('malformed rows are ignored', (function()
     variants.applyCellState('9,9', { { ref = 'n:5', phase = 'K' }, { ref = 'c:1:1', phase = '' }, 'x' })
     return variants.dump('9,9') == '9,9: ' end)())
+  -- OT3-278: the original goes stale between 'stocked' and 'ready' (its cell unloaded): the
+  -- tick must not read it (it threw every frame and cut actors.tick short); the body is retired.
+  do
+    held = true
+    variants.applyCellState('5,5', { { ref = 'c:42:1', phase = 'S' } })
+    variants.tick(20)
+    local vs = variants.resolve({ ref = orig, vphase = 'S' })
+    if vs then vs.cell = cell end
+    variants.tick(21)
+    local wasStocked = variants.dump('5,5') == '5,5: c:42:1|S=stocked'
+    local realValid = orig.isValid
+    orig.isValid = function() return false end
+    local savedNPC = env.types.NPC.objectIsInstance
+    env.types.NPC.objectIsInstance = function(o) if o == orig then error('Object is not available: orig') end; return false end
+    local okT, errT = pcall(variants.tick, 22)
+    orig.isValid, env.types.NPC.objectIsInstance = realValid, savedNPC
+    check('a stale original at the stocked step is retired, not read (no throw every frame)',
+      wasStocked and okT and variants.dump('5,5') == '5,5: c:42:1|S=pending', tostring(errT) .. ' ' .. variants.dump('5,5'))
+  end
   variants.reset()
   -- A player client never acts on rows.
   env = stubs.install({ system = false })
