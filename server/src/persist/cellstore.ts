@@ -152,6 +152,32 @@ export interface CellDoc {
   taken?: Record<string, string[]>;
 }
 
+// OT3-278: a DELETED character's per-character rows in a cell doc (its container views, the
+// NPCs following it, the content refs it took). Character deletion runs in the gateway, which
+// cannot edit a running world's cell cache, so a world prunes these when it loads the doc
+// (CellStore.get) against the player store's erased tombstones. Its facts live in its own
+// PlayerDoc and go with it. Returns whether anything was removed.
+export function pruneErasedChars(doc: CellDoc, isErased: (charId: string) => boolean): boolean {
+  let changed = false;
+  for (const c of Object.values(doc.containers ?? {})) {
+    if (!c.views) continue;
+    for (const id of Object.keys(c.views)) if (isErased(id)) { delete c.views[id]; changed = true; }
+    if (Object.keys(c.views).length === 0) delete c.views;
+  }
+  if (doc.follows) {
+    for (const [ref, f] of Object.entries(doc.follows)) if (isErased(f.charId)) { delete doc.follows[ref]; changed = true; }
+  }
+  if (doc.taken) {
+    for (const [ref, ids] of Object.entries(doc.taken)) {
+      const keep = ids.filter((id) => !isErased(id));
+      if (keep.length === ids.length) continue;
+      changed = true;
+      if (keep.length > 0) doc.taken[ref] = keep; else delete doc.taken[ref];
+    }
+  }
+  return changed;
+}
+
 export function emptyCellDoc(): CellDoc {
   return { placed: {}, deleted: [], moved: {}, locks: {}, doors: {}, containers: {} };
 }
@@ -509,8 +535,16 @@ export class CellStore {
       { doc: string } | undefined;
     const doc = row ? (JSON.parse(row.doc) as CellDoc) : emptyCellDoc();
     this.cache.set(cellKey, doc);
+    if (row && this.isErasedChar && pruneErasedChars(doc, this.isErasedChar)) {
+      log('info', 'world.cell_pruned_erased_chars', { cellKey });
+      this.markDirty(cellKey);
+    }
     return doc;
   }
+
+  /** OT3-278: the player store's erased-character check (see pruneErasedChars). */
+  private isErasedChar?: (charId: string) => boolean;
+  setErasedCheck(fn: (charId: string) => boolean): void { this.isErasedChar = fn; }
 
   /** Every cell this world has stored deltas for — i.e. every cell somebody has CHANGED.
    *
