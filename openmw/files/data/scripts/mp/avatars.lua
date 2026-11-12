@@ -661,18 +661,48 @@ end
 -- a Startup that ran before the socket opened still travels, just not all in one frame.
 local NOTE_SENDS_PER_SEC = 20
 local pendingNotes, noteSendSec, noteSendCount = {}, 0, 0
+-- OT3-286: a script EFFECT (objects.EFFECT_KINDS) is a level per (kind, ref, item), like the
+-- engine queue: a script looping AddItem or MoveWorld every frame produces a note a frame,
+-- faster than the meter sends, so a pending one is updated in place (item counts summed, the
+-- latest args otherwise) instead of queueing another. The backlog stays one note per effect.
+local pendingEffects = {}
+local function effectKey(n)
+    local id = n.ref and n.ref.id
+    if not id then return nil end
+    return n.kind .. '|' .. tostring(id) .. '|' .. tostring(n.recordId or '')
+end
+M.effectKey = effectKey
+local function queueNote(n)
+    if objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
+        local key = effectKey(n)
+        local prev = key and pendingEffects[key]
+        if prev then
+            local count = (n.kind == 'additem' or n.kind == 'removeitem')
+                and (tonumber(prev.count) or 0) + (tonumber(n.count) or 0) or n.count
+            for k, v in pairs(n) do prev[k] = v end
+            prev.count = count
+            return
+        end
+        if key then pendingEffects[key] = n; n._effectKey = key end
+    end
+    pendingNotes[#pendingNotes + 1] = n
+end
+M.queueNote = queueNote
+M.pendingNotes = function() return pendingNotes end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
     if ok and notes then
-        for _, n in ipairs(notes) do pendingNotes[#pendingNotes + 1] = n end
+        for _, n in ipairs(notes) do queueNote(n) end
     end
     if #pendingNotes == 0 then return end
     local sec = math.floor(core.getRealTime())
     if sec ~= noteSendSec then noteSendSec, noteSendCount = sec, 0 end
     local batch = {}
     while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do
-        batch[#batch + 1] = table.remove(pendingNotes, 1)
+        local n = table.remove(pendingNotes, 1)
+        if n._effectKey then pendingEffects[n._effectKey] = nil end
+        batch[#batch + 1] = n
         noteSendCount = noteSendCount + 1
     end
     for _, n in ipairs(batch) do
@@ -695,6 +725,8 @@ local function scriptNotesTick()
             worldmp.noteModRegion(n) -- OT3-83
         elseif n.kind == 'crimepursue' then
             actors.noteCrimeCombat(n, true) -- a guard's arrest chase, same claim
+        elseif objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
+            objects.onScriptEffect(n) -- OT3-286
         else
             objects.onScriptNote(n)
         end

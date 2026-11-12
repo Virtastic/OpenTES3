@@ -29,6 +29,8 @@
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "ref.hpp"
 
 namespace
@@ -62,6 +64,16 @@ namespace
         // Calculate damage/fortification based on the clamped base value
         stat.setBase(std::clamp(base + amount, 0.f, 100.f), true);
         stat.setModifier(newModified - stat.getBase());
+    }
+
+    // OT3-286: a script took a living actor's health to zero (SetHealth 0, ModCurrentHealth
+    // -1000...). A script death, told apart from a combat death by where it is recorded.
+    void noteScriptKill(const MWWorld::Ptr& ptr, int index, bool wasAlive)
+    {
+        if (index != 0 || !wasAlive || ptr.getClass().getCreatureStats(ptr).getHealth().getCurrent() > 0.f)
+            return;
+        if (MWMP::notesEffectOn(ptr))
+            MWMP::recordScriptNote(MWMP::effectNote("kill", ptr));
     }
 
     template <class T>
@@ -240,11 +252,13 @@ namespace MWScript
                     return;
 
                 MWMechanics::DynamicStat<float> stat(ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex));
+                const bool wasAlive = stat.getCurrent() > 0.f;
 
                 stat.setBase(value);
                 stat.setCurrent(stat.getModified(false), true, true);
 
                 ptr.getClass().getCreatureStats(ptr).setDynamic(mIndex, stat);
+                noteScriptKill(ptr, mIndex, wasAlive);
             }
         };
 
@@ -297,6 +311,7 @@ namespace MWScript
                 stat.setCurrent(diff + current, true, true);
 
                 stats.setDynamic(mIndex, stat);
+                noteScriptKill(ptr, mIndex, current > 0.f);
             }
         };
 
@@ -339,6 +354,7 @@ namespace MWScript
                 stat.setCurrent(diff + current, allowDecreaseBelowZero);
 
                 ptr.getClass().getCreatureStats(ptr).setDynamic(mIndex, stat);
+                noteScriptKill(ptr, mIndex, current > 0.f);
             }
         };
 

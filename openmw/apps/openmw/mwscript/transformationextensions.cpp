@@ -61,6 +61,32 @@ namespace MWScript
                 note.mRotZ = pos.rot[2];
                 MWMP::recordScriptNote(std::move(note));
             }
+
+            // OT3-286: any script move of a world ref (not the player), on client AND peer,
+            // reported as an effect -- unlike the client-only 'position' relay above, which
+            // drives puppets and stays as it was. `cellKeyBefore` is the cell it left.
+            std::string moveEffectCell(const MWWorld::Ptr& ptr)
+            {
+                return MWMP::notesEffectOn(ptr) ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
+            }
+
+            void noteMoveEffect(const MWWorld::Ptr& moved, const std::string& cellKeyBefore)
+            {
+                if (cellKeyBefore.empty() || !moved.isInCell())
+                    return;
+                const ESM::Position& pos = moved.getRefData().getPosition();
+                MWMP::ScriptNote note = MWMP::effectNote("move", moved);
+                note.mCellKey = cellKeyBefore;
+                note.mDestCellKey = MWMP::cellKeyOf(*moved.getCell());
+                note.mCellName
+                    = moved.getCell()->isExterior() ? std::string() : std::string(moved.getCell()->getCell()->getNameId());
+                note.mPos[0] = pos.pos[0];
+                note.mPos[1] = pos.pos[1];
+                note.mPos[2] = pos.pos[2];
+                note.mHasRot = true;
+                note.mRotZ = pos.rot[2];
+                MWMP::recordScriptNote(std::move(note));
+            }
         }
 
         void moveStandingActors(const MWWorld::Ptr& ptr, const osg::Vec3f& diff)
@@ -377,11 +403,13 @@ namespace MWScript
 
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
+                const std::string effectCell = moveEffectCell(ptr);
                 MWWorld::Ptr moved = MWBase::Environment::get().getWorld()->moveObjectBy(ptr, newPos - curPos, true);
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 // SetPos x / y / z usually come as a run in one frame: settled, sent once.
                 if (note)
                     noteScriptMove(moved, noteCell, true);
+                noteMoveEffect(moved, effectCell);
             }
         };
 
@@ -472,6 +500,7 @@ namespace MWScript
                 }
 
                 MWWorld::Ptr base = ptr;
+                const std::string effectCell = moveEffectCell(ptr); // OT3-286
                 // Multiplayer client (backlog 216): a player-gated script moved an actor the
                 // peer simulates (Dagoth Ur to the Heart, Mehra to the Ghostgate). Here it is
                 // an AI-off puppet; the holder has to make the same move. Noted under the cell
@@ -496,6 +525,7 @@ namespace MWScript
                 bool cellActive = MWBase::Environment::get().getWorldScene()->isCellActive(*ptr.getCell());
                 ptr.getClass().adjustPosition(ptr, isPlayer || !cellActive);
                 MWBase::Environment::get().getLuaManager()->objectTeleported(ptr);
+                noteMoveEffect(ptr, effectCell); // OT3-286: with the destination cell
             }
         };
 
@@ -531,6 +561,7 @@ namespace MWScript
                 // another morrowind oddity: player will be moved to the exterior cell at this location,
                 // non-player actors will move within the cell they are in.
                 MWWorld::Ptr base = ptr;
+                const std::string effectCell = moveEffectCell(ptr); // OT3-286
                 if (isPlayer)
                 {
                     MWWorld::CellStore* cell = &MWBase::Environment::get().getWorldModel()->getExterior(location);
@@ -558,6 +589,7 @@ namespace MWScript
                 bool cellActive = MWBase::Environment::get().getWorldScene()->isCellActive(*ptr.getCell());
                 ptr.getClass().adjustPosition(ptr, isPlayer || !cellActive);
                 MWBase::Environment::get().getLuaManager()->objectTeleported(ptr);
+                noteMoveEffect(ptr, effectCell); // OT3-286
             }
         };
 
@@ -786,6 +818,7 @@ namespace MWScript
 
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
+                const std::string effectCell = moveEffectCell(ptr);
 
                 MWBase::Environment::get().getWorld()->rotateObject(
                     ptr, ptr.getCellRef().getPosition().asRotationVec3());
@@ -795,6 +828,7 @@ namespace MWScript
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 if (note)
                     noteScriptMove(moved, noteCell, false);
+                noteMoveEffect(moved, effectCell);
             }
         };
 
@@ -841,11 +875,14 @@ namespace MWScript
                 moveStandingActors(ptr, diff);
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
+                const std::string effectCell = moveEffectCell(ptr);
                 MWWorld::Ptr moved = MWBase::Environment::get().getWorld()->moveObjectBy(ptr, diff, false);
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 // Per frame: settled on the Lua side, so a script walking an NPC is one claim.
                 if (note)
                     noteScriptMove(moved, noteCell, true);
+                // Per frame too: one pending effect per ref (recordScriptNote coalesces).
+                noteMoveEffect(moved, effectCell);
             }
         };
 
@@ -881,11 +918,14 @@ namespace MWScript
                 moveStandingActors(ptr, diff);
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
+                const std::string effectCell = moveEffectCell(ptr);
                 MWWorld::Ptr moved = MWBase::Environment::get().getWorld()->moveObjectBy(ptr, diff, false);
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 // Per frame: settled on the Lua side, so a script walking an NPC is one claim.
                 if (note)
                     noteScriptMove(moved, noteCell, true);
+                // Per frame too: one pending effect per ref (recordScriptNote coalesces).
+                noteMoveEffect(moved, effectCell);
             }
         };
 

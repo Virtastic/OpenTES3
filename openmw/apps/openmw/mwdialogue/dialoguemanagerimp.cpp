@@ -48,6 +48,7 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/npcstats.hpp"
+#include "../mwmp/puppets.hpp"
 
 #include "filter.hpp"
 #include "keywordsearch.hpp"
@@ -268,6 +269,8 @@ namespace MWDialogue
                 MWScript::InterpreterContext interpreterContext(&actor.getRefData().getLocals(), actor);
                 Interpreter::Interpreter interpreter;
                 MWScript::installOpcodes(interpreter);
+                // OT3-286: a dialogue result has no script id; its notes name the speaker.
+                MWMP::ScriptRunScope runScope("@dialogue:" + actor.getCellRef().getRefId().getRefIdString());
                 interpreter.run(*program, interpreterContext);
             }
             catch (const std::exception& error)

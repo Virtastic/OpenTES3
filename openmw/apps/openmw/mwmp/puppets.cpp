@@ -8,8 +8,14 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/lower.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwbase/world.hpp"
+
 #include "../mwworld/cell.hpp"
+#include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/ptr.hpp"
+#include "../mwworld/refdata.hpp"
 
 #include <unordered_map>
 #include <unordered_set>
@@ -486,6 +492,12 @@ namespace MWMP
         return false;
     }
 
+    namespace
+    {
+        constexpr std::size_t sMaxEffectNotes = 512;
+    }
+    bool isEffectKind(std::string_view kind);
+
     void recordScriptNote(ScriptNote note)
     {
         // Singleplayer has nobody to tell and nothing draining the queue. Larger than the other
@@ -503,7 +515,83 @@ namespace MWMP
                 if (pending.mKind == "aidone" && pending.mRef == note.mRef)
                     return;
         }
+        // OT3-286: which script. Stamped here so no producer has to know.
+        if (note.mScript.empty())
+            note.mScript = runningScript();
+        // OT3-286: a script effect is a level per (kind, ref, item), not a count of calls: a
+        // script that runs AddItem / MoveWorld / AiWander every frame leaves ONE pending note
+        // (counts summed for items, the latest args otherwise) until the queue drains. And the
+        // effects share a smaller cap, so a flood of them never starves the enable notes.
+        if (isEffectKind(note.mKind))
+        {
+            std::size_t effects = 0;
+            for (ScriptNote& pending : scriptNotes())
+            {
+                if (!isEffectKind(pending.mKind))
+                    continue;
+                ++effects;
+                if (pending.mKind == note.mKind && pending.mRef == note.mRef && pending.mRecordId == note.mRecordId)
+                {
+                    const int count = (note.mKind == "additem" || note.mKind == "removeitem")
+                        ? pending.mCount + note.mCount
+                        : note.mCount;
+                    pending = std::move(note);
+                    pending.mCount = count;
+                    return;
+                }
+            }
+            if (effects >= sMaxEffectNotes)
+                return;
+        }
         scriptNotes().push_back(std::move(note));
+    }
+
+    bool isEffectKind(std::string_view kind)
+    {
+        return kind == "additem" || kind == "removeitem" || kind == "setdelete" || kind == "lock" || kind == "unlock"
+            || kind == "kill" || kind == "move" || kind == "ai" || kind == "combat";
+    }
+
+    bool notesEffectOn(const MWWorld::Ptr& target)
+    {
+        static const bool mp = std::getenv("OPENMW_MP_URL") != nullptr;
+        if (!mp || target.isEmpty() || !target.isInCell())
+            return false;
+        if (target == MWBase::Environment::get().getWorld()->getPlayerPtr())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        return !isAvatar(ref) && !isPlayerPuppet(ref);
+    }
+
+    ScriptNote effectNote(std::string kind, const MWWorld::Ptr& target)
+    {
+        ScriptNote note;
+        note.mKind = std::move(kind);
+        note.mRef = target.getCellRef().getRefNum();
+        if (target.isInCell())
+            note.mCellKey = cellKeyOf(*target.getCell());
+        return note;
+    }
+
+    namespace
+    {
+        std::string sRunningScript;
+    }
+
+    ScriptRunScope::ScriptRunScope(std::string scriptId)
+        : mPrevScript(std::move(sRunningScript))
+    {
+        sRunningScript = std::move(scriptId);
+    }
+
+    ScriptRunScope::~ScriptRunScope()
+    {
+        sRunningScript = std::move(mPrevScript);
+    }
+
+    const std::string& runningScript()
+    {
+        return sRunningScript;
     }
 
     std::vector<ScriptNote> takeScriptNotes()

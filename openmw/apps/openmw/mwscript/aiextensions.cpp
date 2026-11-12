@@ -10,6 +10,7 @@
 #include <components/interpreter/interpreter.hpp>
 #include <components/interpreter/opcodes.hpp>
 #include <components/interpreter/runtime.hpp>
+#include <components/misc/strings/lower.hpp>
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
@@ -37,6 +38,25 @@ namespace MWScript
 {
     namespace Ai
     {
+        // OT3-286: a script set an AI package that relocates or redirects an actor. `package`
+        // is travel | follow | escort | wander; `target` the actor followed / escorted;
+        // `cellId` the AiFollowCell / AiEscortCell destination (as the script named it).
+        static void noteAiEffect(const MWWorld::Ptr& ptr, const char* package, const ESM::RefId& target,
+            std::string_view cellId, float x, float y, float z)
+        {
+            if (!MWMP::notesEffectOn(ptr))
+                return;
+            MWMP::ScriptNote note = MWMP::effectNote("ai", ptr);
+            note.mRecordId = package;
+            if (!target.empty())
+                note.mTarget = target.getRefIdString();
+            note.mDestCellKey = Misc::StringUtils::lowerCase(cellId);
+            note.mPos[0] = x;
+            note.mPos[1] = y;
+            note.mPos[2] = z;
+            MWMP::recordScriptNote(std::move(note));
+        }
+
         // "Player" ON THE SIM PEER is its idle dummy, parked wherever: a guard's GetLOS/GetDetected
         // asked about nobody. There it means the avatar nearest the asking actor
         // (MWMechanics::nearestAvatarTo, empty off the peer); everywhere else, the vanilla lookup.
@@ -103,6 +123,7 @@ namespace MWScript
 
                 MWMechanics::AiTravel travelPackage(x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(travelPackage, ptr);
+                noteAiEffect(ptr, "travel", ESM::RefId(), {}, x, y, z);
 
                 Log(Debug::Info) << "AiTravel: " << x << ", " << y << ", " << z;
             }
@@ -141,6 +162,7 @@ namespace MWScript
 
                 MWMechanics::AiEscort escortPackage(actorID, {}, static_cast<int>(duration), x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
+                noteAiEffect(ptr, "escort", actorID, {}, x, y, z);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -188,6 +210,7 @@ namespace MWScript
 
                 MWMechanics::AiEscort escortPackage(actorID, cellID, static_cast<int>(duration), x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
+                noteAiEffect(ptr, "escort", actorID, cellID, x, y, z);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -263,6 +286,11 @@ namespace MWScript
 
                 MWMechanics::AiWander wanderPackage(range, duration, time, idleList, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(wanderPackage, ptr);
+                {
+                    // OT3-286: where it wanders from (its position now) and how far.
+                    const ESM::Position& at = ptr.getRefData().getPosition();
+                    noteAiEffect(ptr, "wander", ESM::RefId(), {}, at.pos[0], at.pos[1], at.pos[2]);
+                }
             }
         };
 
@@ -370,6 +398,7 @@ namespace MWScript
 
                 MWMechanics::AiFollow followPackage(actorID, {}, duration, x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
+                noteAiEffect(ptr, "follow", actorID, {}, x, y, z);
 
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -411,6 +440,7 @@ namespace MWScript
 
                 MWMechanics::AiFollow followPackage(actorID, cellID, duration, x, y, z, repeat);
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
+                noteAiEffect(ptr, "follow", actorID, cellID, x, y, z);
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
         };
@@ -533,6 +563,15 @@ namespace MWScript
                         MWMP::recordScriptNote({ "scriptcombat", actor.getCellRef().getRefNum(), false, {}, 1,
                             MWMP::cellKeyOf(*actor.getCell()) });
                     MWBase::Environment::get().getMechanicsManager()->startCombat(actor, target, nullptr);
+                    // OT3-286: every scripted fight, on client and peer, with whom (the
+                    // 'scriptcombat' claim above stays the client/puppet relay it was).
+                    if (MWMP::notesEffectOn(actor))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
+                        note.mOn = true;
+                        note.mTarget = targetID.getRefIdString();
+                        MWMP::recordScriptNote(std::move(note));
+                    }
                 }
             }
         };
@@ -547,6 +586,12 @@ namespace MWScript
                 if (!actor.getClass().isActor())
                     return;
                 MWBase::Environment::get().getMechanicsManager()->stopCombat(actor);
+                if (MWMP::notesEffectOn(actor)) // OT3-286
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
+                    note.mOn = false;
+                    MWMP::recordScriptNote(std::move(note));
+                }
             }
         };
 

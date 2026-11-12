@@ -364,6 +364,10 @@ export const metrics = {
   combatDropped: reg(
     new Counter('omwmp_combat_dropped_total', 'Combat events dropped, by reason. Each one is a swing the player lost.', ['reason'])),
 
+  // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete
+  // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
+  scriptEffects: reg(
+    new Counter('omwmp_script_effects_total', 'Quest-script effects on world refs reported to the server (not applied yet).', ['kind', 'result'])),
   actorBatchRejected: reg(
     new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports

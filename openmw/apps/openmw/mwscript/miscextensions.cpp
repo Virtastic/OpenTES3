@@ -396,6 +396,14 @@ namespace MWScript
                 }
 
                 ptr.getCellRef().lock(lockLevel);
+                // OT3-286: the lock opcode itself, with its level (the Lua lock poll still
+                // reports the resulting state as ObjectLock, as before).
+                if (MWMP::notesEffectOn(ptr))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("lock", ptr);
+                    note.mLevel = lockLevel;
+                    MWMP::recordScriptNote(std::move(note));
+                }
 
                 // Instantly reset door to closed state
                 // This is done when using Lock in scripts, but not when using Lock spells.
@@ -414,7 +422,16 @@ namespace MWScript
             {
                 MWWorld::Ptr ptr = R()(runtime);
                 if (ptr.getCellRef().isLocked())
+                {
                     ptr.getCellRef().unlock();
+                    // OT3-286: see OpLock. The level is what the lock had (unlock keeps it).
+                    if (MWMP::notesEffectOn(ptr))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("unlock", ptr);
+                        note.mLevel = std::abs(ptr.getCellRef().getLockLevel());
+                        MWMP::recordScriptNote(std::move(note));
+                    }
+                }
             }
         };
 
@@ -918,6 +935,13 @@ namespace MWScript
                 int parameter = runtime[0].mInteger;
                 runtime.pop();
 
+                // OT3-286: a script deleted (or undeleted) a world ref.
+                if ((parameter == 1 || parameter == 0) && MWMP::notesEffectOn(ptr))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("setdelete", ptr);
+                    note.mOn = parameter == 1;
+                    MWMP::recordScriptNote(std::move(note));
+                }
                 if (parameter == 1)
                     MWBase::Environment::get().getWorld()->deleteObject(ptr);
                 else if (parameter == 0)

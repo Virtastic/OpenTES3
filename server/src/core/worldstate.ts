@@ -143,7 +143,26 @@ const WORLD_EVENTS = new Set([
   'ContainerOpRequest',
   'ObjectTakeRequest',
   'ResyncRequest',
+  'ScriptEffect',
 ]);
+
+// OT3-286: WHAT A QUEST SCRIPT DID TO A REF (mwmp/puppets.hpp ScriptNote effect kinds, sent by
+// scripts/mp objects.onScriptEffect from the client and the peer alike). Checked for shape and
+// reach, counted and logged -- and NOT applied: a later ticket decides where each effect is
+// stored (the causing character's facts or the shared world). The state they lead to still
+// arrives through the events that carried it before (ObjectLock poll, actor streams).
+export const SCRIPT_EFFECT_KINDS = new Set(['additem', 'removeitem', 'setdelete', 'lock', 'unlock', 'kill', 'move', 'ai', 'combat']);
+const AI_PACKAGES = new Set(['travel', 'follow', 'escort', 'wander']);
+/** One accepted ScriptEffect, as the server keeps it for whoever stores effects next. */
+export interface ScriptEffect {
+  kind: string;
+  cellKey: string;
+  key: string; // the ref's key (c:idx:file | n:netId)
+  args: Record<string, JsLike>;
+  script?: string;
+  fromId: number;
+  system: boolean;
+}
 
 // M4 actor events (all holder-only, epoch-guarded). ActorSnapshot is stored, not relayed;
 // ActorDeath is deduped/persisted/tallied; the rest relay cell-scoped (excluding sender).
@@ -183,6 +202,30 @@ const GOLD = 'gold_001';
 // script's items on the next cell entry and the next open (prod 1.7.14: the hiding place emptied
 // as the player walked up). Such a row is not sent and the next opener re-seeds it. A corpse is
 // excluded: its [] can be the unique no-drop strip (actorDeath), which must stand.
+// OT3-286: the args each ScriptEffect kind carries (objects.lua effectArgs). Loose on optional
+// fields, strict on types, so a malformed sender is told apart from an old one.
+function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
+  const num = (v: JsLike | undefined, opt = true) => (v === undefined ? opt : typeof v === 'number' && Number.isFinite(v));
+  const s = (v: JsLike | undefined, max: number, opt = true) => (v === undefined ? opt : typeof v === 'string' && v.length <= max);
+  switch (kind) {
+    case 'additem': case 'removeitem':
+      return s(a.item, MAX_RECORD_ID, false) && num(a.count, false) && Number.isInteger(a.count) && (a.count as number) > 0
+        && (a.count as number) <= 65535;
+    case 'setdelete': return a.deleted === undefined || typeof a.deleted === 'boolean';
+    case 'lock': case 'unlock': return num(a.level) && Math.abs((a.level as number | undefined) ?? 0) <= 1000;
+    case 'kill': return true;
+    case 'move':
+      return num(a.x, false) && num(a.y, false) && num(a.z, false) && num(a.rotZ)
+        && Math.abs(a.x as number) <= MAX_ABS_COORD && Math.abs(a.y as number) <= MAX_ABS_COORD
+        && s(a.destCellKey, MAX_CELL_KEY) && s(a.cellName, MAX_CELL_KEY);
+    case 'ai':
+      return typeof a.package === 'string' && AI_PACKAGES.has(a.package) && s(a.target, MAX_RECORD_ID)
+        && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z);
+    case 'combat': return (a.on === undefined || typeof a.on === 'boolean') && s(a.target, MAX_RECORD_ID);
+  }
+  return false;
+}
+
 function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): boolean {
   return c.stateSeq === 1 && c.items.length === 0 && c.gold === undefined && !dead;
 }
@@ -516,6 +559,8 @@ export class WorldState {
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[] }) => void;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
+  // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
+  onScriptEffect?: (effect: ScriptEffect) => void;
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
@@ -718,6 +763,7 @@ export class WorldState {
       case 'ObjectLock': this.enqueue(() => this.lock(player, body), this.laneOf(body)); break;
       case 'ObjectEnabled': this.enqueue(() => this.enabled(player, body), this.laneOf(body)); break;
       case 'DoorState': this.enqueue(() => this.door(player, body), this.laneOf(body)); break;
+      case 'ScriptEffect': this.scriptEffect(player, body); break;
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
       case 'ContainerOpRequest': this.enqueue(() => this.containerOp(player, body), this.laneOf(body)); break;
       case 'ResyncRequest': {
@@ -1939,6 +1985,42 @@ export class WorldState {
     map[ref.key] = on;
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: on, byId: player.id });
+  }
+
+  // OT3-286: see SCRIPT_EFFECT_KINDS. Synchronous and doc-free: nothing is stored, so a far
+  // effect mints no cell doc. Reach is the enable rule without its budget: a human reports
+  // what happened in a cell it can see or one the world already knows (a dialogue result moves
+  // an NPC into a quest cell the server has a doc for); the sim peer reports anywhere.
+  private scriptEffect(player: Player, body: LTable): void {
+    const kind = str(body.get('kind'), 16);
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const rawArgs = body.get('args');
+    const rawScript = body.get('script');
+    const script = rawScript === undefined ? undefined : str(rawScript, MAX_RECORD_ID + 16);
+    const args = rawArgs === undefined ? {} : rawArgs instanceof Map ? lToJs(rawArgs) as Record<string, JsLike> : undefined;
+    const bad = (why: string) => {
+      metrics.scriptEffects.inc({ kind: kind && SCRIPT_EFFECT_KINDS.has(kind) ? kind : 'unknown', result: 'invalid' });
+      log('warn', 'world.script_effect_invalid', { from: player.name, kind: kind ?? null, why });
+    };
+    if (!kind || !SCRIPT_EFFECT_KINDS.has(kind)) return bad('kind');
+    if (!ref || !cellKey || !args || (rawScript !== undefined && script === undefined)) return bad('shape');
+    if (!scriptEffectArgsOk(kind, args)) return bad('args');
+    if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)) {
+      metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
+      log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });
+      return;
+    }
+    metrics.scriptEffects.inc({ kind, result: 'accepted' });
+    const effect: ScriptEffect = {
+      kind, cellKey, key: ref.key, args, ...(script !== undefined ? { script } : {}),
+      fromId: player.id, system: player.system === true,
+    };
+    // move / ai come once per settled pose per ref; the rest are rare quest beats.
+    log(kind === 'move' || kind === 'ai' ? 'debug' : 'info', 'world.script_effect', {
+      from: player.name, kind, cellKey, key: ref.key, script: script ?? null,
+    });
+    this.onScriptEffect?.(effect);
   }
 
   private async door(player: Player, body: LTable): Promise<void> {

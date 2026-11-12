@@ -1448,7 +1448,8 @@ function objects.onScriptNote(n)
         -- before touching the object, so its own World::enable note reads as already known.
         if enableWatch[obj.id] == on then return end
         enableWatch[obj.id] = on
-        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey })
+        -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
+        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script })
     elseif n.kind == 'spawn' then
         if type(n.recordId) ~= 'string' or type(n.cellKey) ~= 'string' or isChargenCell(n.cellKey) then return end
         mp.sendEvent('ObjectSpawnRequest', {
@@ -1456,6 +1457,48 @@ function objects.onScriptNote(n)
             x = n.x, y = n.y, z = n.z, rotZ = 0, count = math.max(1, math.floor(tonumber(n.count) or 1)),
         })
     end
+end
+
+-- WHAT A QUEST SCRIPT DID TO A REF (OT3-286, mwmp/puppets.hpp ScriptNote effect kinds). The
+-- engine records every AddItem / RemoveItem on a ref, SetDelete, Lock / Unlock, a script kill
+-- (health to 0), a script move (PositionCell, Position, SetPos, Move, MoveWorld, SetAtStart),
+-- an AI package that sends an actor somewhere and a StartCombat / StopCombat -- on the client
+-- and on the peer. Each goes out as one ScriptEffect {kind, ref|net, cellKey, args, script};
+-- the server checks and counts it and does not apply it yet (a later ticket decides where
+-- each effect is stored). The state changes themselves still travel as before (the lock
+-- poll's ObjectLock, the actor streams), so nothing reported today is reported differently.
+local EFFECT_KINDS = {
+    additem = true, removeitem = true, setdelete = true, lock = true, unlock = true,
+    kill = true, move = true, ai = true, combat = true,
+}
+objects.EFFECT_KINDS = EFFECT_KINDS
+
+local function effectArgs(n)
+    local k = n.kind
+    if k == 'additem' or k == 'removeitem' then
+        return { item = n.recordId, count = math.floor(tonumber(n.count) or 1) }
+    elseif k == 'setdelete' then
+        return { deleted = n.on == true }
+    elseif k == 'lock' or k == 'unlock' then
+        return { level = math.floor(tonumber(n.level) or 0) }
+    elseif k == 'move' then
+        return { x = n.x, y = n.y, z = n.z, rotZ = n.rotZ, destCellKey = n.destCellKey, cellName = n.cellName }
+    elseif k == 'ai' then
+        return { package = n.recordId, target = n.target, destCellKey = n.destCellKey, x = n.x, y = n.y, z = n.z }
+    elseif k == 'combat' then
+        return { on = n.on == true, target = n.target }
+    end
+    return {}
+end
+objects.effectArgs = effectArgs
+
+function objects.onScriptEffect(n)
+    if not EFFECT_KINDS[n.kind] then return false end
+    local obj = n.ref
+    if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' or isChargenCell(n.cellKey) then return false end
+    return sendAddressed('ScriptEffect', obj, {
+        kind = n.kind, cellKey = n.cellKey, args = effectArgs(n), script = n.script,
+    })
 end
 
 -- ---------------------------------------------------------------- tick

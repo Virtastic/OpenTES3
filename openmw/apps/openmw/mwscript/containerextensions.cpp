@@ -33,6 +33,8 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/levelledlist.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "interpretercontext.hpp"
 #include "ref.hpp"
 
@@ -123,6 +125,15 @@ namespace MWScript
 
                 if (item == "gold_005" || item == "gold_010" || item == "gold_025" || item == "gold_100")
                     item = MWWorld::ContainerStore::sGoldId;
+
+                // OT3-286: a script gave a world ref (an NPC, a chest) an item.
+                if (MWMP::notesEffectOn(ptr))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("additem", ptr);
+                    note.mRecordId = item.getRefIdString();
+                    note.mCount = count;
+                    MWMP::recordScriptNote(std::move(note));
+                }
 
                 // Check if "item" can be placed in a container
                 MWWorld::ManualRef manualRef(*MWBase::Environment::get().getESMStore(), item, 1);
@@ -252,6 +263,15 @@ namespace MWScript
 
                 if (item == "gold_005" || item == "gold_010" || item == "gold_025" || item == "gold_100")
                     item = MWWorld::ContainerStore::sGoldId;
+
+                // OT3-286: a script took an item from a world ref (the requested count).
+                if (MWMP::notesEffectOn(ptr))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("removeitem", ptr);
+                    note.mRecordId = item.getRefIdString();
+                    note.mCount = count;
+                    MWMP::recordScriptNote(std::move(note));
+                }
 
                 // Explicit calls to non-unique actors affect the base record
                 if (!R::implicit && ptr.getClass().isActor()

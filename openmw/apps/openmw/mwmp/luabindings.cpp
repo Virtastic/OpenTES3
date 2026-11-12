@@ -604,6 +604,15 @@ namespace MWMP
                 }
                 if (n.mWeather >= 0)
                     e["weather"] = n.mWeather;
+                // OT3-286 (puppets.hpp ScriptNote): effect args and the executing script.
+                if (!n.mDestCellKey.empty())
+                    e["destCellKey"] = n.mDestCellKey;
+                if (!n.mTarget.empty())
+                    e["target"] = n.mTarget;
+                if (n.mKind == "lock" || n.mKind == "unlock")
+                    e["level"] = n.mLevel;
+                if (!n.mScript.empty())
+                    e["script"] = n.mScript;
                 out[i++] = e;
             }
             return out;

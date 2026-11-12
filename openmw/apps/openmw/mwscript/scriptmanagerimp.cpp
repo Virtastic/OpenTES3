@@ -17,6 +17,7 @@
 #include <components/compiler/quickfileparser.hpp>
 #include <components/compiler/scanner.hpp>
 
+#include "../mwmp/puppets.hpp"
 #include "../mwworld/esmstore.hpp"
 
 #include "extensions.hpp"
@@ -109,6 +110,8 @@ namespace MWScript
         {
             try
             {
+                // OT3-286: notes recorded by this run name it (puppets.hpp ScriptRunScope).
+                MWMP::ScriptRunScope runScope(name.getRefIdString());
                 mInterpreter.run(iter->second.mProgram, interpreterContext);
                 return true;
             }

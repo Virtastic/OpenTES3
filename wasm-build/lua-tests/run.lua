@@ -543,7 +543,7 @@ do
   check('global.lua drains mp.takeScriptNotes inside the Joined tick',
     g:find("if net.state == 'Joined' then.-scriptNotesTick%(%)") ~= nil and g:find('pcall(mp.takeScriptNotes)', 1, true) ~= nil)
   check("objects.onScriptNote sends ObjectEnabled under the OBJECT's cell key",
-    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey })", 1, true) ~= nil)
+    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script })", 1, true) ~= nil)
   check('objects.onScriptNote asks the server for a scripted actor spawn',
     ob:find("mp.sendEvent%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil)
   check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(data.enabled or {}) do', 1, true) ~= nil)
@@ -1990,7 +1990,8 @@ do
   local g = globalSrc()
   check('scriptNotesTick queues notes and sends at most NOTE_SENDS_PER_SEC a second',
     g:find('local NOTE_SENDS_PER_SEC = 20', 1, true) ~= nil
-    and g:find('for _, n in ipairs(notes) do pendingNotes[#pendingNotes + 1] = n end', 1, true) ~= nil
+    and g:find('for _, n in ipairs(notes) do queueNote(n) end', 1, true) ~= nil
+    and g:find('pendingNotes[#pendingNotes + 1] = n', 1, true) ~= nil
     and g:find('while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do', 1, true) ~= nil)
   local c = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
   check('recordScriptNote keeps one pending aidone per ref',
@@ -5875,6 +5876,79 @@ do
   local nl = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
   check('net.lua stores the server\'s hitPrediction flag for puppet.lua (absent = on)',
     nl:find("globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction ~= false)", 1, true) ~= nil)
+-- OT3-286: every quest-script effect on a ref is noted at its opcode, client and peer alike, and
+-- goes out as one ScriptEffect (not applied by the server yet).
+print('OT3-286 the engine reports every quest ref effect as a ScriptEffect')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local hp, pp, lb = src('mwmp/puppets.hpp'), src('mwmp/puppets.cpp'), src('mwmp/luabindings.cpp')
+  local ce, me, se = src('mwscript/containerextensions.cpp'), src('mwscript/miscextensions.cpp'), src('mwscript/statsextensions.cpp')
+  local te, ae = src('mwscript/transformationextensions.cpp'), src('mwscript/aiextensions.cpp')
+  local sm, dm = src('mwscript/scriptmanagerimp.cpp'), src('mwdialogue/dialoguemanagerimp.cpp')
+  check('AddItem / RemoveItem on a ref note the item and count',
+    ce:find('MWMP::effectNote("additem", ptr)', 1, true) ~= nil and ce:find('MWMP::effectNote("removeitem", ptr)', 1, true) ~= nil
+    and select(2, ce:gsub('note.mRecordId = item.getRefIdString%(%);', '')) == 2)
+  check('SetDelete, Lock and Unlock are noted at their opcodes',
+    me:find('MWMP::effectNote("setdelete", ptr)', 1, true) ~= nil and me:find('MWMP::effectNote("lock", ptr)', 1, true) ~= nil
+    and me:find('MWMP::effectNote("unlock", ptr)', 1, true) ~= nil and me:find('note.mLevel = lockLevel;', 1, true) ~= nil)
+  check('a script taking health to zero is a script kill (SetHealth, ModHealth, ModCurrentHealth)',
+    se:find('MWMP::effectNote("kill", ptr)', 1, true) ~= nil and select(2, se:gsub('noteScriptKill%(ptr, mIndex, ', '')) == 3)
+  check('every script move of a world ref is noted with where it went (Position, PositionCell, SetPos, Move, MoveWorld, SetAtStart)',
+    te:find('MWMP::effectNote("move", moved)', 1, true) ~= nil and te:find('note.mDestCellKey = MWMP::cellKeyOf(*moved.getCell());', 1, true) ~= nil
+    and select(2, te:gsub('noteMoveEffect%(', '')) >= 7)
+  check('AI packages that send an actor somewhere are noted (travel, follow, escort, wander)',
+    ae:find('noteAiEffect(ptr, "travel"', 1, true) ~= nil and select(2, ae:gsub('noteAiEffect%(ptr, "follow"', '')) == 2
+    and select(2, ae:gsub('noteAiEffect%(ptr, "escort"', '')) == 2 and ae:find('noteAiEffect(ptr, "wander"', 1, true) ~= nil)
+  check('StartCombat and StopCombat note the fight with its target, beside the scriptcombat claim',
+    select(2, ae:gsub('MWMP::effectNote%("combat", actor%)', '')) == 2 and ae:find('note.mTarget = targetID.getRefIdString();', 1, true) ~= nil
+    and ae:find('MWMP::recordScriptNote({ "scriptcombat"', 1, true) ~= nil)
+  check('effects skip the player, avatars and player puppets, and need multiplayer',
+    (pp:match('bool notesEffectOn%(const MWWorld::Ptr& target%)(.-)\n    }') or ''):find('return !isAvatar(ref) && !isPlayerPuppet(ref);', 1, true) ~= nil)
+  check('every note names the script that was running (ScriptManager::run, dialogue results)',
+    pp:find('note.mScript = runningScript();', 1, true) ~= nil
+    and sm:find('MWMP::ScriptRunScope runScope(name.getRefIdString());', 1, true) ~= nil
+    and dm:find('MWMP::ScriptRunScope runScope("@dialogue:"', 1, true) ~= nil
+    and hp:find('std::string mScript;', 1, true) ~= nil)
+  check('a looping effect is one pending note per (kind, ref, item), under its own cap',
+    pp:find('if (isEffectKind(note.mKind))', 1, true) ~= nil and pp:find('if (effects >= sMaxEffectNotes)', 1, true) ~= nil
+    and pp:find('? pending.mCount + note.mCount', 1, true) ~= nil)
+  check('takeScriptNotes hands Lua the effect args and the script',
+    lb:find('e["destCellKey"] = n.mDestCellKey;', 1, true) ~= nil and lb:find('e["target"] = n.mTarget;', 1, true) ~= nil
+    and lb:find('e["level"] = n.mLevel;', 1, true) ~= nil and lb:find('e["script"] = n.mScript;', 1, true) ~= nil)
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('the note poller routes effect kinds to objects.onScriptEffect and coalesces them while metered',
+    av:find('objects.onScriptEffect(n) -- OT3-286', 1, true) ~= nil and av:find('local function queueNote(n)', 1, true) ~= nil
+    and av:find('if n._effectKey then pendingEffects[n._effectKey] = nil end', 1, true) ~= nil)
+
+  -- Behaviour: objects.onScriptEffect builds the wire event.
+  fresh()
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local npc = { id = 'fargoth', contentFile = 'morrowind.esm', recordId = 'fargoth' }
+  local function last() return env.calls.events[#env.calls.events] end
+  objects.onScriptEffect({ kind = 'additem', ref = npc, cellKey = 'seyda neen', recordId = 'misc_ring', count = 2, script = '@dialogue:fargoth' })
+  local e = last()
+  check('an AddItem note becomes ScriptEffect {kind, ref, cellKey, args, script}',
+    e and e.name == 'ScriptEffect' and e.body.kind == 'additem' and e.body.ref == npc and e.body.cellKey == 'seyda neen'
+    and e.body.args.item == 'misc_ring' and e.body.args.count == 2 and e.body.script == '@dialogue:fargoth')
+  objects.onScriptEffect({ kind = 'move', ref = npc, cellKey = '-2,-9', x = 1, y = 2, z = 3, rotZ = 0.5, destCellKey = 'balmora', cellName = 'Balmora' })
+  e = last()
+  check('a move carries the cell it left and where it went', e.body.kind == 'move' and e.body.cellKey == '-2,-9'
+    and e.body.args.destCellKey == 'balmora' and e.body.args.x == 1 and e.body.args.rotZ == 0.5)
+  objects.onScriptEffect({ kind = 'lock', ref = npc, cellKey = '-2,-9', level = 50 })
+  check('a lock carries its level', last().body.args.level == 50)
+  local n0 = #env.calls.events
+  objects.onScriptEffect({ kind = 'kill', ref = npc, cellKey = 'Imperial Prison Ship' })
+  objects.onScriptEffect({ kind = 'enable', ref = npc, cellKey = '-2,-9' })
+  objects.onScriptEffect({ kind = 'kill', ref = npc })
+  check('chargen cells, non-effect kinds and keyless notes send nothing', #env.calls.events == n0, tostring(#env.calls.events - n0))
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

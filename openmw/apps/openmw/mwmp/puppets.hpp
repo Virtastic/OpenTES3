@@ -11,6 +11,7 @@
 namespace MWWorld
 {
     class CellStore;
+    class Ptr;
 }
 
 // WHO OWNS AN ACTOR'S DAMAGE, asked synchronously from C++.
@@ -253,8 +254,44 @@ namespace MWMP
         std::string mRegion;
         std::vector<uint8_t> mChances;
         int mWeather = -1;
+        // OT3-286: WHAT A QUEST SCRIPT DID TO A REF, wherever it ran (client and peer). The
+        // effect kinds -- additem | removeitem (mRecordId = item, mCount = count), setdelete
+        // (mOn = deleted), lock | unlock (mLevel), kill, move (mCellKey = the cell it LEFT,
+        // mDestCellKey / mCellName = where it went, mPos, rot), ai (mRecordId = the package:
+        // travel | follow | escort | wander, mTarget, mPos, mDestCellKey), combat (mTarget,
+        // mOn = start/stop) -- are relayed as ScriptEffect, not applied to the world yet.
+        std::string mDestCellKey; // move, ai: the destination cell's wire key ("" = same / none)
+        std::string mTarget; // ai, combat: the other actor's record id
+        int mLevel = 0; // lock: the lock level
+        // Stamped by recordScriptNote, never by the producer: the script that was executing
+        // when the note was recorded ("" outside any script; "@dialogue:<speaker>" for a
+        // dialogue result). See ScriptRunScope below.
+        std::string mScript;
     };
     void recordScriptNote(ScriptNote note);
+    /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey
+     *  (the target's cell) filled in; the caller adds the args and records it. */
+    ScriptNote effectNote(std::string kind, const MWWorld::Ptr& target);
+    /** OT3-286: whether `target` is a world ref whose script effects are reported: in a cell,
+     *  not the local player, not a player's avatar or puppet, and multiplayer is on. */
+    bool notesEffectOn(const MWWorld::Ptr& target);
+
+    /** OT3-286: WHICH SCRIPT IS RUNNING. A scope around one script run (ScriptManager::run, a
+     *  dialogue result). It names the script for its lifetime and restores the outer one when
+     *  it ends. */
+    class ScriptRunScope
+    {
+    public:
+        explicit ScriptRunScope(std::string scriptId);
+        ~ScriptRunScope();
+        ScriptRunScope(const ScriptRunScope&) = delete;
+        ScriptRunScope& operator=(const ScriptRunScope&) = delete;
+
+    private:
+        std::string mPrevScript;
+    };
+    /** The id of the script executing now, "" outside any. */
+    const std::string& runningScript();
     /** OT3-75: an MWScript PlaceItem / PlaceItemCell / PlaceAt* just created this object. The
      *  scripts/mp item-active hook cannot tell it from an item the player dropped (both appear
      *  near the player), so it reported a placement as a drop out of the player's pack. The
