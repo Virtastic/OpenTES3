@@ -57,7 +57,6 @@
   // Chromium, and the phone test is the launcher's (engineUnsupported). Insecure pages are
   // already explained above, and they hide the brand list, so they are not judged here.
   const unsupported = (() => {
-    if (/[?&]forceUnsupported\b/.test(location.search)) return true;
     // Firefox 134+ runs the engine too (measured at parity with Chromium in Seyda Neen); every other
     // non-Chromium browser is still refused.
     const chromium = !!navigator.userAgentData?.brands?.some((b) => b.brand === 'Chromium')
@@ -66,11 +65,23 @@
     try { new WebAssembly.Memory({ initial: 1n, maximum: 2n, address: 'i64' }); } catch { mem64 = false; }
     const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     const phone = touch && Math.min(innerWidth, innerHeight) < 820 && Math.max(innerWidth, innerHeight) < 1100;
-    return !chromium || !mem64 || phone;
+    // OT3-159: say WHICH check failed, so the fix is the right one.
+    if (/[?&]forceUnsupported\b/.test(location.search) || !chromium) return 'browser';
+    if (phone) return 'phone';
+    if (!mem64) return 'memory64';
+    return '';
   })();
+  const UNSUPPORTED = {
+    browser: 'This game runs in <b>Chrome</b>, <b>Edge</b> or <b>Firefox 134+</b> on a desktop or laptop. Open this page there.',
+    phone: 'This game needs a <b>keyboard and mouse</b>: it has no touch controls yet. Open this page on a desktop or laptop.',
+    memory64: 'This browser is too old for the game (it needs 64-bit WebAssembly memory: <b>Chrome</b> or <b>Edge</b> 133+, '
+      + '<b>Firefox</b> 134+). Update it, then open this page again.',
+  };
   if (self.isSecureContext && unsupported) {
-    $('#options').innerHTML = '<div class="note err">This game runs in <b>Chrome</b>, <b>Edge</b> or <b>Firefox</b> '
-      + 'on a desktop or laptop. Open this page there.</div>'
+    // One line for staff (the same /clientlog the game page ships to): why this tester stopped here.
+    fetch('/clientlog', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: 'door', lines: ['[preflight] door refused: ' + unsupported + ' ua=' + String(navigator.userAgent).slice(0, 200)] }) }).catch(() => {});
+    $('#options').innerHTML = '<div class="note err" role="alert">' + UNSUPPORTED[unsupported] + '</div>'
       + '<button class="btn" type="button" id="copyLink">Copy this link</button>';
     const copy = $('#copyLink');
     copy.onclick = async () => {

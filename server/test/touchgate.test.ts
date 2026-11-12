@@ -38,7 +38,7 @@ test('touch-only gate: phones and tablets without a mouse are refused, anything 
 
 test('touch-only gate: runs before the engine loads, says why and offers a way back, has an escape hatch', opts, () => {
   const g = gate();
-  assert.match(g, /fatalOverlay\('This needs a keyboard and mouse'/);
+  assert.match(g, /omwPreflightFail\('touch-only', 'This needs a keyboard and mouse'/);
   assert.match(g, /no touch controls/);
   assert.match(g, /actionHref: '\/'/);
   assert.match(g, /\[\?&\]touchok\\b/, '?touchok skips it');

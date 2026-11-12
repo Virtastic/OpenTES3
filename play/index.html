@@ -1062,6 +1062,9 @@ window.omw = (function(){
      if (document.getElementById('omw-fatal') || document.getElementById('mp-error-modal')) return;
      var o = document.createElement('div');
      o.id = 'omw-fatal';
+     // Announced: a screen reader hears the title and the sentence the moment it appears.
+     o.setAttribute('role', 'alertdialog'); o.setAttribute('aria-modal', 'true');
+     o.setAttribute('aria-labelledby', 'omw-fatal-t'); o.setAttribute('aria-describedby', 'omw-fatal-d');
      o.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
        + 'justify-content:center;padding:24px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;'
        + 'background:radial-gradient(140% 120% at 50% 0%,#181209,#000 72%)';
@@ -1080,8 +1083,8 @@ window.omw = (function(){
      kick.textContent = opts.kicker || (window.__omwMPEnabled ? 'Multiplayer' : 'Morrowind');
      var h = document.createElement('h2');
      h.style.cssText = 'margin:10px 0 10px;font:600 23px/1.2 "Hoefler Text",Baskerville,Georgia,serif;color:#f4ecd9';
-     h.textContent = title;
-     var d = document.createElement('p');
+     h.textContent = title; h.id = 'omw-fatal-t';
+     var d = document.createElement('p'); d.id = 'omw-fatal-d';
      d.style.cssText = 'margin:0;color:#b9a888;font-size:14px;line-height:1.6';
      d.textContent = detail || '';
      box.appendChild(kick); box.appendChild(h); box.appendChild(d);
@@ -1102,8 +1105,23 @@ window.omw = (function(){
      }
      o.appendChild(box);
      document.body.appendChild(o);
+     var fb = box.querySelector('button');
+     if (fb) { try { fb.focus(); } catch (e) {} }
    } catch(e){}
  }
+ // OT3-159 PRE-FLIGHT. Every refusal before the engine download goes through here: the same
+ // calm panel, and ONE err-class line to the server's /clientlog (window.__omwShipLog, flushed
+ // within 5 s and on pagehide) naming the check, so staff can see why a tester never started.
+ // The browser's own version string is the only detail: no account, no address.
+ /*PREFLIGHT*/
+ var omwPreflightFailed = '';
+ function omwPreflightFail(check, title, detail, opts){
+   if (omwPreflightFailed) return;
+   omwPreflightFailed = check;
+   try { append('[preflight] refused: ' + check + ' ua=' + String(navigator.userAgent || '').slice(0, 200), 'err'); } catch (e) {}
+   fatalOverlay(title, detail, false, opts);
+ }
+ /*END PREFLIGHT*/
  // LAUNCHER GATE. Reaching the game page with no boot parameters at all means nobody chose
  // anything: no demo, no folder, no sign-in. Send them to the chooser instead of booting into
  // whatever data the host happens to serve — on a host that stages retail Morrowind under
@@ -1161,24 +1179,26 @@ window.omw = (function(){
  // instantiation error (Safari/iOS and non-isolated hosts land here).
  if (!self.isSecureContext){
    // The launcher says the same: a desktop browser on http://<LAN address> is not "unsupported".
-   fatalOverlay('Open this page over HTTPS',
+   omwPreflightFail('insecure-context', 'Open this page over HTTPS',
      'The engine needs a secure page, and browsers only treat https:// (or this computer\'s own '
      + 'localhost) as one. Ask the server\'s owner for its https:// address, or play on the '
-     + 'server machine itself at http://localhost.', false);
+     + 'server machine itself at http://localhost.');
  } else if (!((navigator.userAgentData && navigator.userAgentData.brands
      && navigator.userAgentData.brands.some(function(b){ return b.brand === 'Chromium'; }))
      || /\bFirefox\/(\d+)/.test(navigator.userAgent) && +RegExp.$1 >= 134)){
    // CHROMIUM OR FIREFOX 134+, by brand (the engine was measured at parity with Chromium on
    // Firefox 159, Seyda Neen, 60 fps / ~13 ms). The front door (server/web/play.js) and the launcher say this before sign-in; this
    // is for whoever arrives by a pasted link.
-   fatalOverlay('Open this in Chrome, Edge or Firefox',
-     'This game runs in Chrome, Edge or Firefox on a desktop or laptop. Open this page there.',
-     false, { actionLabel: 'Back', actionHref: '/' });
+   omwPreflightFail('unsupported-browser', 'Open this in Chrome, Edge or Firefox',
+     'This game runs in Chrome or Edge, or Firefox 134 or later, on a desktop or laptop. Open '
+     + 'this page there (Safari is not supported yet).',
+     { actionLabel: 'Back', actionHref: '/' });
  } else if (!self.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined'){
    // Chromium on a secure page without isolation is the server's headers, not the player.
-   fatalOverlay('This server is not set up to run the game',
+   omwPreflightFail('not-isolated', 'This server is not set up to run the game',
      'The page arrived without the security headers the game needs (COOP: same-origin and '
-     + 'COEP: require-corp). Tell whoever runs this server.', false, { actionLabel: 'Back', actionHref: '/' });
+     + 'COEP: require-corp), so it cannot start here. Nothing on your side will fix it: tell '
+     + 'whoever runs this server.', { actionLabel: 'Back', actionHref: '/' });
  }
  // MEMORY64. The engine is a wasm64 build -- it addresses more than the 4 GiB a 32-bit wasm
  // module can reach, which is what makes a Tamriel Rebuilt load order fit at all. A browser
@@ -1197,9 +1217,11 @@ window.omw = (function(){
        new WebAssembly.Memory({ initial: 1n, maximum: 262144n, shared: true, address: 'i64' });
        return true;
      } catch (e) { return false; } })()){
-   fatalOverlay('Update your browser',
-     'This game needs a newer Chrome or Edge (version 133 or later). Update it, then open '
-     + 'this page again.', false, { actionLabel: 'Back', actionHref: '/' });
+   // The probe is a feature test, so the message names everything that passes it.
+   omwPreflightFail('no-memory64', 'Update your browser',
+     'This game needs 64-bit WebAssembly memory, which Chrome and Edge 133 or later and Firefox '
+     + '134 or later have. Update your browser (or turn off any setting that disables '
+     + 'WebAssembly features), then open this page again.', { actionLabel: 'Back', actionHref: '/' });
  }
  // OT3-159 TOUCH-ONLY GATE: BEGIN
  // KEYBOARD AND MOUSE ARE REQUIRED. The game has no on-screen controls: no movement stick, no
@@ -1220,12 +1242,58 @@ window.omw = (function(){
  if (!/[?&]touchok\b/.test(location.search) && omwTouchOnly(
      typeof matchMedia === 'function' ? function(q){ try { return matchMedia(q).matches; } catch (e) { return false; } } : null,
      navigator.maxTouchPoints || 0)){
-   fatalOverlay('This needs a keyboard and mouse',
+   omwPreflightFail('touch-only', 'This needs a keyboard and mouse',
      'This game has no touch controls yet. Open this page on a desktop or laptop in Chrome, Edge '
      + 'or Firefox, with a keyboard and mouse.',
-     false, { actionLabel: 'Back', actionHref: '/' });
+     { actionLabel: 'Back', actionHref: '/' });
  }
  // OT3-159 TOUCH-ONLY GATE: END
+ // OT3-159 WEBGL2. The renderer is WebGL2 and nothing asked before: a browser with WebGL off
+ // (or a blocklisted driver) downloaded the whole game and then died in context creation.
+ // Asked on a throwaway canvas, released at once. A SOFTWARE renderer (SwiftShader, llvmpipe:
+ // no usable graphics driver) starts, but slowly: said, not refused.
+ /*GLCHECK*/
+ function omwGlCheck(make){
+   var c, gl;
+   try { c = make(); gl = c && c.getContext('webgl2'); } catch (e) { gl = null; }
+   if (!gl) return { ok: false, software: false, renderer: '' };
+   var r = '';
+   try {
+     var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+     r = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+   } catch (e) {}
+   try { var lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); } catch (e) {}
+   return { ok: true, renderer: r, software: /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render driver/i.test(r) };
+ }
+ /*END GLCHECK*/
+ if (!omwPreflightFailed) {
+   var omwGl = omwGlCheck(function(){ return document.createElement('canvas'); });
+   if (!omwGl.ok) {
+     omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
+       'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
+       + 'acceleration in the browser\'s settings, update your graphics driver, restart the browser, '
+       + 'then open this page again.', { actionLabel: 'Back', actionHref: '/' });
+   } else if (omwGl.software) {
+     try { append('[preflight] warn: software renderer ' + omwGl.renderer.slice(0, 120), 'err'); } catch (e) {}
+     // Not under automation: the harness renders in software on purpose, and a banner across
+     // the top would sit over what its clicks aim at.
+     if (!navigator.webdriver) (function(){
+       var w = document.createElement('div');
+       w.id = 'omw-gl-warn'; w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
+       w.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9998;box-sizing:border-box;'
+         + 'max-width:calc(100vw - 32px);padding:10px 14px;border:1px solid #8a6838;border-radius:6px;'
+         + 'background:rgba(14,11,8,.92);color:#f4ecd9;font:13px/1.45 system-ui,sans-serif;text-align:center';
+       w.textContent = 'This browser is drawing without your graphics card, so the game will be very slow. '
+         + 'Turn on hardware acceleration in the browser\'s settings and restart it for a playable frame rate. ';
+       var x = document.createElement('button');
+       x.type = 'button'; x.textContent = 'Continue anyway';
+       x.style.cssText = 'margin-left:6px;padding:3px 10px;border:1px solid #8a6838;border-radius:4px;background:#2a2016;color:#f4ecd9;cursor:pointer';
+       x.onclick = function(){ w.remove(); };
+       w.appendChild(x);
+       document.body.appendChild(w);
+     })();
+   }
+ }
  // WebGL context loss: OSG/OpenMW has no GPU-resource restore path, so the correct handling
  // tier is: sync saves, tell the user, reload cleanly (state comes back from IndexedDB).
  (function(){
