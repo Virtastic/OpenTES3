@@ -142,7 +142,7 @@ test('the single-player routes accept no upload: no PUT or POST on the game-data
   const s = await mwdataServer();
   try {
     const body = new Uint8Array([0x54, 0x45, 0x53, 0x33]); // 'TES3', a plugin's first bytes
-    for (const headers of [{}, { cookie: `${MWDATA_COOKIE}=tok-owner` }, { cookie: `${MWDATA_COOKIE}=tok-unverified` }]) {
+    for (const headers of [{}, { cookie: `${MWDATA_COOKIE}=tok-owner` }, { cookie: `${MWDATA_COOKIE}=tok-unverified` }] as Record<string, string>[]) {
       for (const path of ['/mwdata/MyMod.esp', '/mwdata/Morrowind.esm', '/mwdata-mods.json', '/mwdata-manifest.json', '/mwdata/mods/player/MyMod.esp']) {
         for (const method of ['PUT', 'POST']) {
           const r = await fetch(`${s.base}${path}`, { method, headers, body });
