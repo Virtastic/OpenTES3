@@ -392,8 +392,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // and is the fastest way for them to tell a moderator what is wrong.
   quest: {
     minRank: 0,
-    usage: `/quest [player] [questId text|globals] | /quest set <player|charKey> <questId> <index> [effects] | /quest clear <player|charKey> <questId>`,
-    help: 'inspect quest state, or (moderator) force or clear a stage when a quest is stuck; `effects` also applies the world changes of the stages up to it',
+    usage: `/quest [player] [questId text|globals] | /quest set <player|charKey> <questId> <index> [effects] [live] | /quest clear <player|charKey> <questId>`,
+    help: 'inspect quest state, or (moderator) force or clear a stage when a quest is stuck; `effects` also applies the world changes of the stages up to it; `live` sets it on an online player\'s screen without a disconnect',
     async run(ctx, actor, args, rec) {
       if (!ctx.questRepair) return rec.no('unavailable', 'Quest repair is not available on this world.');
       const sub = args[0] ?? '';
@@ -401,18 +401,36 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         // OT3-182: works offline; an online target is disconnected so its rejoin's JournalSync
         // carries the change (a live client would otherwise keep its own journal).
         if (actor.rank < 1) return rec.no('minrank', 'Only a moderator can force a quest stage.');
-        const [, who, rawQuest, raw, flag] = args;
-        const use = sub === 'set' ? '/quest set <player|charKey> <questId> <index> [effects]' : '/quest clear <player|charKey> <questId>';
+        const [, who, rawQuest, raw, ...flagArgs] = args;
+        const flags = flagArgs.map((f) => f.toLowerCase());
+        const use = sub === 'set' ? '/quest set <player|charKey> <questId> <index> [effects] [live]' : '/quest clear <player|charKey> <questId>';
         const okShape = sub === 'set'
-          ? raw !== undefined && args.length <= 5 && (flag === undefined || flag.toLowerCase() === 'effects')
+          ? raw !== undefined && flags.length <= 2 && flags.every((f) => f === 'effects' || f === 'live') && new Set(flags).size === flags.length
           : raw === undefined;
         if (!who || !rawQuest || !okShape) return usage(rec, use);
-        const effects = sub === 'set' && flag !== undefined;
+        const effects = sub === 'set' && flags.includes('effects');
+        const wantLive = sub === 'set' && flags.includes('live');
         const questId = rawQuest.toLowerCase();
         const index = sub === 'set' ? Number(raw) : 0;
         if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) return rec.no('args', 'Index must be a whole number.');
         if (effects && !ctx.questEffects) return rec.no('unavailable', 'World changes (effects) are not available on this world.');
-        const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+        // OT3-323: `live` = no disconnect. The server already moves a journal down on a live client:
+        // JournalEntry { regress: true } (quests.lua applyJournalEntry, 1.7.1) sets the engine stage
+        // and the client's own cache to it, so its echo matches and nothing older is written back
+        // (quests.ts journal(): an equal index writes nothing, a lower one is refused). A player
+        // not in the world yet (loading, no JournalSync) cannot take it: the disconnect path runs.
+        let live: Player | undefined;
+        let fellBack = '';
+        if (wantLive) {
+          const t = await resolveTarget(ctx, actor, who, 'char');
+          if (refused(t)) return rec.miss(who, t);
+          if (t.online && t.online.inWorld !== false && t.online.journalSyncAt !== undefined) { live = t.online; rec.on(t); }
+          else fellBack = t.online ? `${t.name} is still loading (no journal on their client yet): disconnected instead, as without \`live\`.`
+            : `${t.name} is offline: edited on disk for their next login.`;
+        }
+        const got = live
+          ? { charKey: live.charId, label: live.name }
+          : await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
         if (typeof got === 'string') return got;
         ctx.chars!.edit(got.charKey, (doc) => {
           if (sub === 'set') {
@@ -430,14 +448,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const facts = ctx.facts ? await ctx.facts.clear(got.charKey, { scope: 'quest', questId, ...(sub === 'set' ? { indexAfter: index } : {}) }) : undefined;
         // OT3-295: opt-in, the world changes of every stage up to `index` as this character's facts.
         const applied = effects ? await ctx.questEffects!.apply(got.charKey, questId, index) : undefined;
-        audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}),
+        if (live) {
+          live.peer.sendEvent('JournalEntry', { questId, index, regress: true });
+          live.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} set your journal for ${questId} to stage ${index}.` });
+        }
+        audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}), ...(wantLive ? { live: live !== undefined } : {}),
           ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}),
           ...(applied ? { factsSet: applied.set, factsUndone: applied.cleared, factsFailed: applied.failed.length,
             effectsSkipped: applied.skipped } : {}) });
         const head = sub === 'set'
-          ? `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
+          ? live ? `Set ${got.label}'s ${questId} to ${index} live, no disconnect (spawn cooldowns cleared; their journal moved now).`
+            : `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
           : `Cleared ${got.label}'s ${questId} (applies on their next login).`;
-        const parts = [head];
+        const parts = fellBack ? [fellBack, head] : [head];
         if (facts && (facts.removed.length || facts.kept.length || facts.failed.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
         if (effects) parts.push(applied ? questEffectsSummary(got.label, applied) : 'No world changes applied: no effect tables on this world.');
         return parts.join('\n');
@@ -788,17 +811,39 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // /give stays the live tool; this one is for restitution and always leaves a trail.
   restoreitem: {
     minRank: 2,
-    usage: '/restoreitem <player|account|charKey> <recordId> <count> <reason>',
-    help: 'add an item to a character (online or offline); ledgered with the reason',
+    usage: '/restoreitem <player|account|charKey> <recordId> <count> [live] <reason>',
+    help: 'add an item to a character (online or offline); ledgered with the reason; `live` hands it to an online player without a disconnect',
     async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       const recordId = arg(args, 1)?.toLowerCase();
       const count = Number(args[2]);
-      const reason = args.slice(3).join(' ').slice(0, MAX_ARG);
-      if (!who || !recordId || !reason) return usage(rec, '/restoreitem <player|account|charKey> <recordId> <count> <reason>');
+      const wantLive = args[3]?.toLowerCase() === 'live';
+      const reason = args.slice(wantLive ? 4 : 3).join(' ').slice(0, MAX_ARG);
+      if (!who || !recordId || !reason) return usage(rec, '/restoreitem <player|account|charKey> <recordId> <count> [live] <reason>');
       rec.reason = reason;
       if (!Number.isInteger(count) || count < 1 || count > 10000) return rec.no('args', 'count must be an integer 1-10000.');
       if (!ctx.ledger) return rec.no('unavailable', 'The item ledger is not available on this world.');
+      // OT3-323: `live` = the /give path (AdminGive: the client creates the item, its inventory
+      // diff reports it, item sources credit it as staff), ledgered like the disk restore. A
+      // player not in the world (offline, loading) gets the disk edit below instead.
+      let fellBack = '';
+      if (wantLive) {
+        const t = await resolveTarget(ctx, actor, who, 'char');
+        if (refused(t)) return rec.miss(who, t);
+        if (t.online && t.online.inWorld !== false) {
+          rec.on(t);
+          const p = t.online;
+          if (recordId === GOLD_ID) hintGold(p, 'admin');
+          itemSources.credit(p, 'staff', recordId, count);
+          p.peer.sendEvent('AdminGive', { recordId, count, note: `${actor.name} gave you back ${count}x ${recordId}.` });
+          ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
+            a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
+            b: { char: p.charId, name: p.name, gave: [] } });
+          audit(rec, actor, 'restoreitem', { recordId, count, reason, live: true });
+          return `Gave ${count}x ${recordId} back to ${p.name} live, no disconnect (ledgered). Check with /inventory after their next sync.`;
+        }
+        fellBack = t.online ? `${t.name} is still loading: disconnected and edited on disk instead. ` : `${t.name} is offline: edited on disk. `;
+      }
       const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       ctx.chars!.edit(got.charKey, (doc) => {
@@ -810,8 +855,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
         a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
         b: { char: got.charKey, name: got.label, gave: [] } });
-      audit(rec, actor, 'restoreitem', { recordId, count, reason });
-      return `Restored ${count}x ${recordId} to ${got.label}; it is there on their next login.`;
+      audit(rec, actor, 'restoreitem', { recordId, count, reason, ...(wantLive ? { live: false } : {}) });
+      return `${fellBack}Restored ${count}x ${recordId} to ${got.label}; it is there on their next login.`;
     },
   },
   // OT3-159: a duplicated item (or a quest item that should not be there) comes off, the same

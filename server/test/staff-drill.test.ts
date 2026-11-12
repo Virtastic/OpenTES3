@@ -416,3 +416,55 @@ test('refstate clear: the sim peer holding the cell is sent ObjectEnabled with r
   assert.equal(peerGot?.body.enabled, true, 'a disable-only clear re-enables the peer\'s copy');
   assert.equal(peerGot?.body.revive, undefined, 'and carries no revive');
 });
+
+// OT3-323: the two fixes most likely mid-playtest, without the disconnect.
+test('quest set live: the journal moves on the online client (JournalEntry regress), no disconnect; a loading client falls back to the kick', async () => {
+  const docs: Record<string, { journal?: Record<string, number> }> = { 'ann#1': { journal: { ms_fargothring: 100 } }, 'bob#1': {} };
+  const disconnects: string[] = [];
+  const x = staffRig({
+    questRepair: { inspect: () => ({ journal: {}, globals: {} }), setStage: () => true, clearSpawnCooldowns: () => {} },
+    chars: { resolve: async () => undefined, edit: (k: string, fn: (d: unknown) => void) => fn(docs[k]), safePoint: () => ({ cellKey: 'x', x: 0, y: 0, z: 0 }) },
+  });
+  for (const p of x.players) p.peer.disconnect = (() => disconnects.push(p.name)) as never;
+  x.players[0]!.journalSyncAt = Date.now();
+  const r = await x.run('quest set Ann ms_fargothring 10 live');
+  assert.equal(r.outcome, 'ok', r.message);
+  assert.match(r.message, /to 10 live, no disconnect/);
+  assert.deepEqual(disconnects, []);
+  assert.equal(docs['ann#1']!.journal!.ms_fargothring, 10, 'the server doc (what arbitrates the echo) moved first');
+  const je = x.sent.find((e) => e.to === 'Ann' && e.name === 'JournalEntry');
+  assert.deepEqual(je?.body, { questId: 'ms_fargothring', index: 10, regress: true }, 'regress: the client sets the stage down and caches it, so it echoes 10, not 100');
+  assert.equal(x.rows().find((e) => e.cmd === 'quest')?.fields?.live, true);
+  // Bob never got his JournalSync (still loading): the disconnect path, said so.
+  const fb = await x.run('quest set Bob ms_fargothring 10 live');
+  assert.equal(fb.outcome, 'ok', fb.message);
+  assert.match(fb.message, /still loading .* disconnected instead/);
+  assert.deepEqual(disconnects, ['Bob']);
+  assert.equal(x.sent.filter((e) => e.name === 'JournalEntry').length, 1);
+  assert.equal((await x.run('quest set Ann q 1 live live')).outcome, 'error', 'a flag twice is a usage error');
+  assert.equal((await x.run('quest set Ann q 1 effects live')).outcome, 'error', 'effects without the tables: unavailable, as before');
+});
+
+test('restoreitem live: AdminGive to the online player, ledgered and credited as staff, no disconnect; offline falls back to the disk edit', async () => {
+  const docs: Record<string, { inventory: { id: string; n: number }[] }> = { 'bob#1': { inventory: [] } };
+  const ledger: { reason: string }[] = [];
+  const disconnects: string[] = [];
+  const x = staffRig({
+    ledger: (e: { reason: string }) => ledger.push(e),
+    chars: { resolve: async (w: string) => (w === 'bob#1' ? w : undefined), byName: () => undefined, nameOf: () => 'Bob', edit: (k: string, fn: (d: unknown) => void) => fn(docs[k]), safePoint: () => ({ cellKey: 'x', x: 0, y: 0, z: 0 }) },
+  }, ['Ann']);
+  x.players[0]!.peer.disconnect = (() => disconnects.push('Ann')) as never;
+  const admin = { ...x.staff, rank: 2 } as Player;
+  const r = await x.admin.execRec(admin, 'restoreitem', ['Ann', 'Daedric_Dagger', '2', 'live', 'lost', 'in', 'a', 'trade']);
+  assert.equal(r.outcome, 'ok', r.message);
+  assert.match(r.message, /back to Ann live, no disconnect/);
+  assert.deepEqual(disconnects, []);
+  assert.deepEqual(x.sent.find((e) => e.name === 'AdminGive')?.body.recordId, 'daedric_dagger');
+  assert.match(ledger[0]!.reason, /restore by Mod: lost in a trade/);
+  const row = x.rows().find((e) => e.cmd === 'restoreitem')!;
+  assert.equal(row.reason, 'lost in a trade');
+  assert.equal(row.fields?.live, true);
+  const off = await x.admin.execRec(admin, 'restoreitem', ['bob#1', 'iron_dagger', '1', 'live', 'crash']);
+  assert.match(off.message, /offline: edited on disk\. Restored 1x iron_dagger/);
+  assert.deepEqual(docs['bob#1']!.inventory, [{ id: 'iron_dagger', n: 1 }]);
+});
