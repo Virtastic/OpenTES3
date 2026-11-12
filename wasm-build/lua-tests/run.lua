@@ -5209,8 +5209,9 @@ do
   check('the probe fields and actorProbeOff are blanked out of the release bake',
     not strip(ac):find('row.fight', 1, true) and not strip(ac):find('actorProbeOff', 1, true)
     and strip(ac):find("mp.set('actorProbe', json.encode(probe))", 1, true) ~= nil)
-  check('player.lua mirrors MP_PhaseShift as phaseShift', pl:find('MP_PhaseShift = function(data)', 1, true) ~= nil
-    and pl:find("mp.set('phaseShift', json.encode({ viewing = ", 1, true) ~= nil)
+  -- The party-world UI (OT3-273) owns the handler; it writes the same four fields for the harness.
+  check('player.lua mirrors MP_PhaseShift as phaseShift', pl:find('MP_PhaseShift = pwOnShift', 1, true) ~= nil
+    and pl:find("mp.set('phaseShift', json.encode(partyworld.shiftView(pwState)))", 1, true) ~= nil)
   local lb = rd('./openmw/apps/openmw/mwmp/luabindings.cpp')
   local g, b = lb:find('#ifdef OMW_TEST_HOOKS\n        // OT3-278', 1, true), lb:find('api["testRunResult"]', 1, true)
   local e = b and lb:find('#endif', b, true)
