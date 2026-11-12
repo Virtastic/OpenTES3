@@ -13,10 +13,9 @@
 // core/manifest.ts already explains why a server-side content list cannot be authoritative.
 
 import { closeSync, openSync, readSync } from 'node:fs';
+import { parseMasters, TES3_HEAD, tes3BodySize } from '../modlib';
 
-/** How far in we are willing to look. The TES3 record is first and small; a plugin whose header
- *  runs past this is not one we can usefully reason about. */
-const MAX_HEADER = 1 << 20;
+// The parsing is src/modlib/esm.ts (bytes in, shared with the browser); this reads the bytes.
 
 /**
  * The masters a plugin declares, in the order it declares them.
@@ -29,33 +28,14 @@ export function readMasters(path: string): string[] {
   let fd: number;
   try { fd = openSync(path, 'r'); } catch { return []; }
   try {
-    const head = Buffer.alloc(16);
-    if (readSync(fd, head, 0, 16, 0) < 16) return [];
-    if (head.toString('latin1', 0, 4) !== 'TES3') return [];
-
-    // TES3 record: name(4) size(4) unused(4) flags(4), then `size` bytes of subrecords.
-    const size = Math.min(head.readUInt32LE(4), MAX_HEADER);
-    const body = Buffer.alloc(size);
-    const got = readSync(fd, body, 0, size, 16);
-
-    const masters: string[] = [];
-    let p = 0;
-    // Subrecord: name(4) size(4) data. MAST is a zero-terminated filename; the DATA that
-    // follows it is the master's file size, which nothing here needs.
-    while (p + 8 <= got) {
-      const name = body.toString('latin1', p, p + 4);
-      const len = body.readUInt32LE(p + 4);
-      p += 8;
-      if (len > got - p) break; // truncated
-      if (name === 'MAST') {
-        const raw = body.toString('latin1', p, p + len);
-        const end = raw.indexOf('\0');
-        const file = (end === -1 ? raw : raw.slice(0, end)).trim();
-        if (file !== '') masters.push(file);
-      }
-      p += len;
-    }
-    return masters;
+    const head = Buffer.alloc(TES3_HEAD);
+    if (readSync(fd, head, 0, TES3_HEAD, 0) < TES3_HEAD) return [];
+    const size = tes3BodySize(head);
+    if (size === null) return [];
+    const all = Buffer.alloc(TES3_HEAD + size);
+    head.copy(all, 0);
+    const got = readSync(fd, all, TES3_HEAD, size, TES3_HEAD);
+    return parseMasters(all.subarray(0, TES3_HEAD + got));
   } catch {
     return [];
   } finally {

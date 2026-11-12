@@ -39,3 +39,15 @@ await build({ ...common, entryPoints: ['src/testpeer.ts'], outfile: 'dist/testpe
 // The peer self-test: can a sim peer start on THIS box? Built like the other standalone
 // entry points so a deploy can run it out of the shipped image with no world and no player.
 await build({ ...common, entryPoints: ['src/peercheck.ts'], outfile: 'dist/peercheck.mjs' });
+// OT3-293: the shared mod module (src/modlib/) as ONE browser ES module, for the single-player
+// mod manager to import next to play/. platform 'browser' and no banner: it must not touch a
+// Node built-in, and test/modlib-bundle.test.ts fails the suite if it ever does.
+await build({
+  entryPoints: ['src/modlib/index.ts'],
+  outfile: 'dist/modlib.mjs',
+  bundle: true,
+  platform: 'browser',
+  target: 'es2022',
+  format: 'esm',
+  logLevel: 'info',
+});

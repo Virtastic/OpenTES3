@@ -16,26 +16,15 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileSet, pairConflicts, type Conflict } from '../modlib';
 import type { ModDoc } from './mods';
+
+// The rules are in src/modlib/ (masters.ts, conflicts.ts), shared with the browser. This file
+// reads each mod's parked file list from disk and caches it.
+export { missingMasters } from '../modlib';
 
 /** Where commitInstall parks each mod's file list. */
 export const MOD_META = 'mod-files';
-
-interface Conflict {
-  /** The mod that wins, i.e. the one latest in the list. */
-  winner: string;
-  /** The mod that loses to it. */
-  loser: string;
-  files: number;
-  /** A handful, for the UI. The full list is not worth sending: Tamriel Rebuilt is 40,000. */
-  sample: string[];
-}
-
-interface MissingMaster {
-  mod: string;
-  plugin: string;
-  master: string;
-}
 
 /**
  * Cached per file, keyed on its mtime.
@@ -55,7 +44,7 @@ const filesOf = (dataDir: string, slug: string): Set<string> => {
   if (hit && hit.at === at) return hit.files;
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8'));
-    const files = new Set(Array.isArray(raw) ? raw.map((f) => String(f).toLowerCase()) : []);
+    const files = fileSet(Array.isArray(raw) ? raw : []);
     fileCache.set(path, { at, files });
     return files;
   } catch {
@@ -64,62 +53,11 @@ const filesOf = (dataDir: string, slug: string): Set<string> => {
 };
 
 /**
- * Every pair of enabled mods that provide the same file.
- *
- * Pairwise rather than a flat "these files are contested" list, because the useful sentence is
- * about two named mods. The winner is whichever comes LATER in doc.mods, which is exactly what
- * OpenMW does with the data= lines built from that same order.
+ * Every pair of enabled mods that provide the same file. The winner is whichever comes LATER
+ * in doc.mods, which is exactly what OpenMW does with the data= lines built from that order.
  */
 export function computeConflicts(dataDir: string, doc: ModDoc): Conflict[] {
   const enabled = doc.mods.filter((m) => m.enabled);
   if (enabled.length < 2) return [];
-
-  const lists = new Map(enabled.map((m) => [m.slug, filesOf(dataDir, m.slug)]));
-  const out: Conflict[] = [];
-
-  for (let i = 0; i < enabled.length; i++) {
-    for (let j = i + 1; j < enabled.length; j++) {
-      const earlier = enabled[i]!.slug;
-      const later = enabled[j]!.slug;
-      const a = lists.get(earlier)!;
-      const b = lists.get(later)!;
-      if (a.size === 0 || b.size === 0) continue;
-      const shared: string[] = [];
-      // Walk the smaller set: a big mod against a small one should cost the small one.
-      const [small, big] = a.size <= b.size ? [a, b] : [b, a];
-      for (const f of small) if (big.has(f)) shared.push(f);
-      if (shared.length === 0) continue;
-      shared.sort();
-      out.push({ winner: later, loser: earlier, files: shared.length, sample: shared.slice(0, 8) });
-    }
-  }
-  return out;
-}
-
-/**
- * Plugins whose masters are not going to be loaded.
- *
- * `baseContent` is what the base game contributes (Morrowind.esm and any enabled expansion),
- * because most mod masters are exactly those. Comparison is case-insensitive: Morrowind's own
- * filenames vary in case between installs and a plugin's header records whatever it was built
- * against.
- */
-export function missingMasters(doc: ModDoc, baseContent: string[]): MissingMaster[] {
-  const available = new Set(baseContent.map((f) => f.toLowerCase()));
-  for (const m of doc.mods) {
-    if (!m.enabled) continue;
-    for (const p of m.plugins) if (p.enabled) available.add(p.file.toLowerCase());
-  }
-
-  const out: MissingMaster[] = [];
-  for (const m of doc.mods) {
-    if (!m.enabled) continue;
-    for (const p of m.plugins) {
-      if (!p.enabled) continue;
-      for (const need of p.masters ?? []) {
-        if (!available.has(need.toLowerCase())) out.push({ mod: m.slug, plugin: p.file, master: need });
-      }
-    }
-  }
-  return out;
+  return pairConflicts(enabled.map((m) => ({ slug: m.slug, files: filesOf(dataDir, m.slug) })));
 }
