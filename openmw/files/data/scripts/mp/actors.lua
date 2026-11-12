@@ -426,16 +426,17 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             end
         end
 
-        -- DISPOSITION. Shared, not personal: getBaseDisposition(npc, player) ignores its player
-        -- argument and reads one value off the NPC's stats, so persuading, bribing or
-        -- threatening someone changes how they feel about EVERYONE. Left unsynced it was
-        -- per-client, so a player could talk a guard down and their friend would still be
-        -- attacked by the same guard. Same slow beat as equipment; it moves rarely.
+        -- DISPOSITION: the SHARED BASE only (OT3-278). getBaseDisposition(npc, player) ignores
+        -- its player argument and reads one value off the NPC's stats; what the holder sends is
+        -- that base (a world script's ModDisposition, the record value). Each client adds its
+        -- own character's modifier on top (personalDisposition below), so this broadcast never
+        -- overwrites a bribe. A degraded browser holder subtracts its own modifier first.
+        -- Same slow beat as equipment; it moves rarely.
         if not tracked.nextDisp or now >= tracked.nextDisp then
             local ownPlayer = world.players[1]
             if ownPlayer and ownPlayer:isValid() then
                 local okD, disp = pcall(function()
-                    return types.NPC.getBaseDisposition(obj, ownPlayer)
+                    return types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj)
                 end)
                 local ai = actors.aiSettings(obj)
                 local dispFp = tostring(disp) .. '|' .. aiFp(ai)
@@ -544,7 +545,7 @@ local function snapshotCell(cellKey, epoch)
         -- the NPC that a fresh holder (a restarted peer) must inherit, not re-roll from the record.
         local disp = nil
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
-            pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) end)
+            pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj) end)
         end
         if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
@@ -814,6 +815,67 @@ actors.handlers.MP_ActorEffects = function(data)
     end
 end
 
+-- PERSONAL DISPOSITION (OT3-155, OT3-278): how an NPC feels about a character = the SHARED
+-- base (the holder's value: record, world scripts) + that character's own MODIFIER (their
+-- persuasion, bribes, the ModDisposition of their own dialogue results). The engine keeps one
+-- number per NPC, so this client writes base + its own modifier into it and remembers both.
+-- Racial/faction/clothing/crime terms are not in either: the engine derives them on each
+-- client against that client's own player.
+local dispBase = {}    -- refKey -> the shared base the holder last said
+local dispMod = {}     -- refKey -> this character's modifier
+local dispApplied = {} -- refKey -> the modifier currently written into the engine value
+local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for its AI)
+local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
+
+function actors.appliedModOf(obj)
+    return dispApplied[refKeyOf(obj)] or 0
+end
+
+-- The shared base, without our modifier: what the holder said, else the engine value less
+-- what we added to it.
+function actors.sharedDispositionOf(obj)
+    local key = refKeyOf(obj)
+    if dispBase[key] ~= nil then return dispBase[key] end
+    local ownPlayer = world.players[1]
+    if not (ownPlayer and ownPlayer:isValid()) then return nil end
+    local ok, d = pcall(function() return types.NPC.getBaseDisposition(obj, ownPlayer) end)
+    if not (ok and type(d) == 'number') then return nil end
+    return d - (dispApplied[key] or 0)
+end
+
+function actors.personalModOf(obj)
+    return dispMod[refKeyOf(obj)]
+end
+
+local function applyPersonal(obj)
+    local key = refKeyOf(obj)
+    local base = actors.sharedDispositionOf(obj)
+    local ownPlayer = world.players[1]
+    if base == nil or not (ownPlayer and ownPlayer:isValid()) then return end
+    dispBase[key] = base
+    local mod = dispMod[key] or 0
+    local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, clampDisp(base + mod)) end)
+    if ok then dispApplied[key] = mod end
+end
+
+-- Holder side: a character's modifier with this NPC, from the server.
+function actors.notePersonalFor(obj, playerId, mod)
+    local key = refKeyOf(obj)
+    local t = personalFor[key]
+    if not t then t = {}; personalFor[key] = t end
+    t[playerId] = math.max(-100, math.min(100, math.floor(mod + 0.5)))
+end
+
+-- How this NPC feels about one avatar on the holder: the shared base + that character's
+-- modifier when the server told us one. For AI decisions about a specific avatar (the engine
+-- does not read it yet: see PROTOCOL.md ActorDisposition `personalFor`).
+function actors.dispositionToward(obj, playerId)
+    local base = actors.sharedDispositionOf(obj)
+    if base == nil then return nil end
+    local t = personalFor[refKeyOf(obj)]
+    return clampDisp(base + ((t and t[playerId]) or 0))
+end
+
 -- The holder says what this actor is wearing. Handed to the puppet script, which already knows
 -- how to turn record ids into equipped objects and retry until the items exist (puppet.lua
 -- MP_Equip / pendingEquip) -- the same path a remote PLAYER's equipment takes.
@@ -823,12 +885,32 @@ end
 actors.handlers.MP_ActorDisposition = function(data)
     local obj = actorOf(data)
     if not obj then return end
+    -- OT3-278: the server tells the HOLDER each character's modifier, for its AI's decisions
+    -- about that avatar. Kept here only; never written into the shared value.
+    if data.personalFor ~= nil then
+        if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
+        return
+    end
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
-    -- OT3-155: absent when another player's conversation changed only the shared Fight/Flee/
-    -- Alarm; how the NPC feels about US is ours (replayed by the server on entering the cell).
-    if type(data.disposition) == 'number' then
-        pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, data.disposition) end)
+    -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server
+    -- replays it on entering the cell); `own` is an older record of our absolute value (turned
+    -- into a modifier against the shared base); a bare `disposition` is the holder's SHARED
+    -- base. Absent all three when another player's conversation changed only Fight/Flee/Alarm.
+    -- The engine always ends up holding base + our modifier.
+    local key = refKeyOf(obj)
+    if type(data.personal) == 'number' then
+        dispMod[key] = data.personal
+        applyPersonal(obj)
+    elseif type(data.own) == 'number' then
+        local base = actors.sharedDispositionOf(obj)
+        if base then
+            dispMod[key] = data.own - base
+            applyPersonal(obj)
+        end
+    elseif type(data.disposition) == 'number' then
+        dispBase[key] = data.disposition
+        applyPersonal(obj)
     end
     -- FIGHT/FLEE/ALARM ON THE ACTOR. Stat setters are Self-gated (mwlua/stats.cpp), unlike
     -- setBaseDisposition: written from here they threw inside the pcall and no AI setting
@@ -889,13 +971,27 @@ end
 -- PERSUASION, the sending half. Called by quests.lua when a conversation ends and the NPC's
 -- disposition is not what it was when it began. The server admits it from the player who
 -- held that NPC's dialogue lock (worldstate.ts), so this is sent BEFORE the lock is released.
-function actors.noteDisposition(obj, disposition, ai)
+function actors.noteDisposition(obj, disposition, ai, before)
     if not (obj and obj:isValid()) or type(disposition) ~= 'number' then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
+    -- OT3-278: what the conversation changed is OUR modifier: the value now, less the shared
+    -- base. Kept here at once, so the holder's next broadcast lands under it, not over it.
+    -- The base is what the holder said; failing that, the value the conversation began with
+    -- (`before`, quests.lua lockDisposition) less what we had added to it then.
+    local key = refKeyOf(obj)
+    local base = dispBase[key]
+    if base == nil and type(before) == 'number' then base = before - (dispApplied[key] or 0) end
+    if base == nil then base = actors.sharedDispositionOf(obj) end
+    local mod = nil
+    if base then
+        mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
+        dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
+    end
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
-        disposition = math.max(0, math.min(100, math.floor(disposition + 0.5))),
+        disposition = clampDisp(disposition), -- absolute: what an older server stores
+        mod = mod, -- OT3-278: this character's modifier over the shared base
         ai = ai, -- #229: Fight/Flee/Alarm the conversation changed (nil = unchanged)
     }, obj)
     if body then mp.sendEvent('ActorDisposition', body) end
@@ -1715,6 +1811,9 @@ function actors.reset()
         end
     end
     variants.reset() -- OT3-268
+    -- OT3-278: the modifiers were the session's character's; the server replays them on entry.
+    -- dispApplied stays: it is what the engine value still carries.
+    dispMod, personalFor = {}, {}
     held = {}
     holderOfCell = {}
     infoEpoch = {}

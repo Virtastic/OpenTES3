@@ -164,7 +164,7 @@ export interface PlayerDoc {
   topics?: string[];
   // OT3-155: how NPCs feel about THIS character after a conversation (bribe, admire, taunt),
   // by content-ref key, with the cell to replay it in. Capped (quests.ts MAX_DISPOSITIONS).
-  dispositions?: Record<string, { cellKey: string; d: number }>;
+  dispositions?: Record<string, { cellKey: string; d: number; m?: number }>; // m: OT3-278 modifier over the shared base
   // OT3-113: this character's NPC script locals (a quest flag kept in an NPC's local var):
   // cellKey -> content-ref key -> var name -> value. Replayed in WorldCellState to them alone.
   memberVars?: Record<string, Record<string, Record<string, number>>>;

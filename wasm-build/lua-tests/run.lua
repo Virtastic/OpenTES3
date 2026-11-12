@@ -1848,7 +1848,7 @@ do
     ac:find('disposition = disp, ai = ai }', 1, true) ~= nil
     and ac:find("obj:sendEvent('mpSetStats', { ai = ai })", 1, true) ~= nil
     and q:find('lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil', 1, true) ~= nil
-    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil)', 1, true) ~= nil
+    and q:find('deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)', 1, true) ~= nil
     and ws:find("const ai = body.get('ai');", 1, true) ~= nil)
   -- #227: the provoking shout on the puppet, through the new binding.
   check('MP_ActorAI combat rolls iVoiceAttackOdds into mp.say(obj, attack)',
@@ -9327,6 +9327,63 @@ do
       worst < 1e-9 and back < 1e-6, string.format('quat %.2g, angles %.2g', worst, back))
   end
   package.loaded['scripts.mp.scriptfx'] = nil
+end
+
+print('OT3-278 personal disposition: the holder broadcasts the shared base, each client keeps its own modifier')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  local me = { id = 'player', isValid = function() return true end }
+  env.world.players = { me }
+  local engine = {} -- obj.id -> the one disposition value the engine keeps per NPC
+  env.types.NPC.getBaseDisposition = function(o) return engine[o.id] end
+  env.types.NPC.setBaseDisposition = function(o, _, v) engine[o.id] = v end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local cell = { isExterior = true, gridX = 0, gridY = 0 }
+  local npc = { id = 'merchant', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  engine[npc.id] = 40
+  local function sent()
+    for i = #env.calls.events, 1, -1 do
+      local c = env.calls.events[i]
+      if c.name == 'ActorDisposition' then return c.body end
+    end
+  end
+  -- A bribes: the conversation ends at 80 on A's engine.
+  engine[npc.id] = 80
+  actors.noteDisposition(npc, 80, nil, 40) -- no base heard yet: the conversation began at 40
+  local b = sent()
+  check('the talker sends its modifier over the shared base with the absolute value',
+    b and b.mod == 40 and b.disposition == 80, b and ('mod=' .. tostring(b.mod)) or 'nothing sent')
+  -- B enters the cell: the holder re-sends the shared base 40 to the whole room.
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 40 })
+  check("B's arrival (the holder's re-broadcast of the base) leaves A's bribe standing", engine[npc.id] == 80, 'engine=' .. tostring(engine[npc.id]))
+  -- A world script raises the shared base by 5: A keeps the bribe on top of it.
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 45 })
+  check('a change to the shared base moves under the modifier', engine[npc.id] == 85, 'engine=' .. tostring(engine[npc.id]))
+  -- Taunt relay from another talker (ai only): the disposition is untouched.
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', ai = { fight = 90 } })
+  check("another player's taunt (ai only) does not touch our disposition", engine[npc.id] == 85)
+  -- Relog: a fresh session; the server replays our modifier on entry.
+  actors.reset()
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 80, own = 80, personal = 40 })
+  check('the replayed modifier lands on the shared base (relog)', engine[npc.id] == 85, 'engine=' .. tostring(engine[npc.id]))
+  -- An older record (absolute only): turned into a modifier against the base we know.
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 60, own = 60 })
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 45 })
+  check('an absolute-only replay becomes a modifier that survives the next base', engine[npc.id] == 60, 'engine=' .. tostring(engine[npc.id]))
+  -- The holder's own broadcast is the base without its modifier (a degraded browser holder).
+  check('sharedDispositionOf strips our own modifier', actors.sharedDispositionOf(npc) == 45)
+  -- The holder side: modifiers per avatar are kept apart and never written into the NPC.
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', personalFor = 3, personal = 40 })
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', personalFor = 4, personal = -10 })
+  check('the holder keeps one modifier per avatar and does not write them into the NPC',
+    actors.dispositionToward(npc, 3) == 85 and actors.dispositionToward(npc, 4) == 35
+    and actors.dispositionToward(npc, 5) == 45 and engine[npc.id] == 60)
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

@@ -707,7 +707,7 @@ function quests.releaseLock(why)
         local aiChanged = ai ~= nil and lockAi ~= nil
             and (ai.fight ~= lockAi.fight or ai.flee ~= lockAi.flee or ai.alarm ~= lockAi.alarm)
         if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged) then
-            deps.dispositionOutFn(obj, now, aiChanged and ai or nil)
+            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)
         end
     end
     lockDisposition = nil

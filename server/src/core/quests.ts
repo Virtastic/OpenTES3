@@ -1427,26 +1427,54 @@ export class Quests {
 
   // ------------------------------------------------- personal disposition (OT3-155)
 
+  /** OT3-278: the shared base the cell's holder last broadcast for an NPC (worldstate.ts),
+   *  to turn an older client's absolute value into a modifier. Wired in server.ts. */
+  sharedDispositionOf?: (refKey: string) => number | undefined;
+
   /** A conversation changed how an NPC feels about THIS character. Kept on their doc, keyed
-   *  by the content ref; runtime (net-id) actors do not outlive the session, so not kept. */
-  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number): void {
-    if (ref.kind !== 'ref' || player.system) return;
+   *  by the content ref; runtime (net-id) actors do not outlive the session, so not kept.
+   *  OT3-278: `mod` is the character's MODIFIER over the shared base (`d`, the absolute value,
+   *  stays for older clients). The holder hears the modifier too, for its AI about this avatar. */
+  notePersonalDisposition(player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number): void {
+    if (player.system) return;
+    const m = mod ?? this.modOf(ref.key, disposition);
+    if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
+    if (ref.kind !== 'ref') return;
     this.ctx.players.update(player.charId, (doc) => {
       const all = (doc.dispositions ??= {});
       delete all[ref.key]; // re-inserted last: the cap drops the least recently changed
-      all[ref.key] = { cellKey, d: disposition };
+      all[ref.key] = { cellKey, d: disposition, ...(m !== undefined ? { m } : {}) };
       const keys = Object.keys(all);
       for (const k of keys.slice(0, Math.max(0, keys.length - MAX_DISPOSITIONS))) delete all[k];
     });
   }
 
-  /** On entering a cell: reapply this character's own standing with the NPCs there. */
+  private modOf(refKey: string, d: number): number | undefined {
+    const base = this.sharedDispositionOf?.(refKey);
+    return base === undefined ? undefined : Math.max(-100, Math.min(100, Math.round(d - base)));
+  }
+
+  private tellHolderPersonal(player: Player, ref: ObjRef, cellKey: string, m: number): void {
+    const holderId = this.ctx.holderOf?.(cellKey);
+    const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
+    if (!holder?.inWorld || holder.id === player.id) return;
+    holder.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: player.id, personal: m });
+  }
+
+  /** On entering a cell: reapply this character's own standing with the NPCs there. OT3-278:
+   *  as a modifier (`personal`) the client adds to the shared base, so the holder's broadcast
+   *  of that base cannot overwrite it; `own` (absolute) when no modifier is known yet, and
+   *  `disposition` for clients older than OT3-278 (they overwrite, as they always did). */
   sendPersonalDispositions(player: Player, cellKey: string): void {
     const all = this.ctx.players.getCached(player.charId)?.dispositions;
     if (!all) return;
     for (const [key, e] of Object.entries(all)) {
       const ref = e.cellKey === cellKey ? parseRefKey(key) : null;
-      if (ref) player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d });
+      if (!ref) continue;
+      const m = e.m ?? this.modOf(key, e.d);
+      player.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, disposition: e.d, own: e.d,
+        ...(m !== undefined ? { personal: m } : {}) });
+      if (m !== undefined) this.tellHolderPersonal(player, ref, cellKey, m);
     }
   }
 }

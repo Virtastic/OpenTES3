@@ -1267,7 +1267,7 @@ local function start()
     -- global-gated in 0.52 (setCrimeLevel, world.mwscript).
     quests.init({
         playerFn = playerScript,
-        dispositionOutFn = function(obj, d, ai) actors.noteDisposition(obj, d, ai) end,
+        dispositionOutFn = function(obj, d, ai, before) actors.noteDisposition(obj, d, ai, before) end,
         aiSettingsFn = actors.aiSettings, -- #229: Fight/Flee/Alarm snapshot at lock grant
         netIdOf = objects.netIdOf, -- a script-placed quest NPC is a net actor; lock it like any other
         objOfNet = objects.objOfNet,

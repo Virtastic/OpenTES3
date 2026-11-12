@@ -748,6 +748,79 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   assert.deepEqual(fromHolder.ai, { fight: 90 }, "the holder's beat carries the AI settings too");
 });
 
+// OT3-278 (dialogue F1): the holder's disposition is the SHARED base; a talker's persuasion
+// is their own MODIFIER over it. The holder's re-broadcast (every time someone enters the
+// cell) carries only the base, the modifier is replayed per character on entry (and after a
+// relog), and the holder is told each character's modifier for its AI about that avatar.
+test('personal disposition: a modifier over the shared base, never overwritten by the holder (OT3-278)', async (t) => {
+  const { server, bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const fenceOn = async (from: TestClient, to: TestClient, tag: string) => {
+    from.sendEvent('ChatSend', { text: tag });
+    await to.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 40 });
+  await alice.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 40);
+
+  // Alice bribes: 40 -> 80, a modifier of +40. Kept for her; the holder hears it for Alice only.
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult');
+  bob.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 80, mod: 40 });
+  const toHolder = (await peer.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor !== undefined)).value as Record<string, unknown>;
+  assert.equal(toHolder['personalFor'], aliceId);
+  assert.equal(toHolder['personal'], 40);
+  assert.equal(toHolder['disposition'], undefined, 'the holder is never told to write a personal value into the shared one');
+  await fenceOn(alice, bob, 'bribe-fence');
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "alice's bribe is not bob's");
+
+  // Bob persuades the same NPC down to 30 (-10); an older client sends no `mod`: derived from the base.
+  bob.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await bob.waitEvent('DialogueLockResult');
+  peer.inbox.events.length = 0;
+  bob.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 30 });
+  const bobMod = (await peer.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor !== undefined)).value as Record<string, unknown>;
+  assert.equal(bobMod['personal'], -10, "an older client's absolute value becomes a modifier over the known base");
+  bob.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: false });
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: false });
+
+  // A third player enters: the holder re-sends the base. The relay is the base alone.
+  alice.inbox.events.length = 0;
+  const { c: carol } = await human('Carol');
+  void carol;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 40, personal: 99, personalFor: aliceId, own: 99 });
+  const rebroadcast = (await alice.waitEvent('ActorDisposition')).value as Record<string, unknown>;
+  assert.equal(rebroadcast['disposition'], 40);
+  assert.equal(rebroadcast['personal'], undefined, 'a holder never states anyone\'s modifier');
+  assert.equal(rebroadcast['own'], undefined);
+
+  // Re-entering: each character gets their own modifier back (and the holder hears it again).
+  const reenter = async (c: TestClient) => {
+    c.sendCellChange('5,5', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    c.inbox.events.length = 0;
+    c.sendCellChange('0,0', 0, 0, 0);
+    return (await c.waitEvent('ActorDisposition', (v) => (v as { own?: number }).own !== undefined)).value as Record<string, unknown>;
+  };
+  const a1 = await reenter(alice);
+  assert.equal(a1['personal'], 40);
+  assert.equal(a1['own'], 80);
+  assert.equal(a1['disposition'], 80, 'an older client still gets its absolute value');
+  assert.equal((await reenter(bob))['personal'], -10, "two players' persuasion of one NPC stays two values");
+
+  // Relog: the modifier is on the character.
+  alice.close();
+  await alice.closed;
+  const back = await TestClient.connect(server.port);
+  t.after(() => back.close());
+  await back.joinExisting('Alice');
+  await back.waitEvent('PlayerList');
+  back.sendCellChange('0,0', 0, 0, 0);
+  const relog = (await back.waitEvent('ActorDisposition', (v) => (v as { own?: number }).own !== undefined)).value as Record<string, unknown>;
+  assert.equal(relog['personal'], 40, 'the bribe survives a relog');
+});
+
 // #293: ActorRevive is ActorDeath's inverse. The doc forgets the death (worldstate.ts
 // `delete doc.actorDeaths[ref.key]`) and the room hears it; a later entrant is not told
 // the resurrected NPC is dead.

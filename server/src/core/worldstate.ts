@@ -614,7 +614,10 @@ export class WorldState {
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
-  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number) => void;
+  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
+  /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
+  private readonly sharedDisp = new Map<string, number>();
+  sharedDispositionOf(refKey: string): number | undefined { return this.sharedDisp.get(refKey); }
   // The cells simPeerPass has the peer holding right now (anchors and the ring around each
   // player). Set by server.ts; absent (tests, no peer) = none.
   peerHolds?: (cellKey: string) => boolean;
@@ -1833,13 +1836,17 @@ export class WorldState {
       const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
       const ref = parseObjRef(body);
       const disposition = finite(body.get('disposition'));
+      // OT3-278: the talker's modifier over the shared base (absent from older clients).
+      const rawMod = body.get('mod');
+      const mod = rawMod === undefined ? undefined : finite(rawMod);
       // `ai` (#229): the Fight/Flee/Alarm a result script or a taunt wrote, same trust, same bound.
       const ai = body.get('ai');
       const aiOk = ai === undefined || (ai instanceof Map && [...ai.values()].every((v) => {
         const n = finite(v);
         return n !== undefined && n >= 0 && n <= 100;
       }));
-      if (!cellKey || !ref || disposition === undefined || disposition < 0 || disposition > 100 || !aiOk) {
+      if (!cellKey || !ref || disposition === undefined || disposition < 0 || disposition > 100 || !aiOk
+        || (rawMod !== undefined && (mod === undefined || mod < -100 || mod > 100))) {
         this.invalid(player, name);
         return;
       }
@@ -1847,9 +1854,9 @@ export class WorldState {
         log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'disposition without the conversation' });
         return;
       }
-      this.personalDisposition?.(player, ref, cellKey, disposition);
+      this.personalDisposition?.(player, ref, cellKey, disposition, mod === undefined ? undefined : Math.round(mod));
       if (ai !== undefined) {
-        const { disposition: _mine, ...shared } = lToJs(body) as Record<string, JsLike>;
+        const { disposition: _mine, mod: _myMod, ...shared } = lToJs(body) as Record<string, JsLike>;
         this.relayActor(cellKey, player.id, name, shared, ref.key);
       }
       return;
@@ -1903,6 +1910,13 @@ export class WorldState {
       else this.combatOf.delete(ref.key);
     }
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
+    // OT3-278: the holder's disposition is the SHARED base; remembered to turn an older
+    // client's absolute value into a modifier. A holder never states anyone's modifier.
+    if (name === 'ActorDisposition') {
+      delete out['personal']; delete out['personalFor']; delete out['own']; delete out['mod'];
+      const d = out['disposition'];
+      if (typeof d === 'number' && Number.isFinite(d)) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
+    }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));
     // ActorSay (#217) is a script line the PEER's engine spoke: only the system peer sends it,
     // and its strings are bounded -- a human holder in degraded mode must not push free text
