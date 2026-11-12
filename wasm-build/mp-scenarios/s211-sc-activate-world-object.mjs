@@ -16,6 +16,9 @@
 //     screen and never on B's. Had the script run on A's client as well as the peer (or not run
 //     on the peer at all) the first activation would already open the chest, or the second
 //     would not.
+// THE LOCK. The chest is locked in Morrowind.esm (level 40, key_Sandas), so the default action
+// -- the same Container::activate single player runs -- opens it only for someone holding the
+// key (the key unlocks it, then it opens). A is given key_Sandas first; B never has it.
 // (A lever like sothalever1 or in_dwrv_crank_akula00 is world-class OnActivate too, but they
 // only rotate a part, which no harness mirror reads.)
 //
@@ -34,6 +37,7 @@ export const serverRules = SCRIPT_CLASSES_RULES;
 export const serverEnv = scriptClassesEnv;
 const CELL = 'Sandas Ancestral Tomb';
 const CHEST = 'chest_tomb_sandas';
+const KEY = 'key_sandas'; // the chest's content lock: level 40, this key (Morrowind.esm)
 const NEAR_CHEST = '-1080,1500,160'; // the chest stands at -1140,1567,157 (Morrowind.esm)
 const boot = { ...BOOT, startCell: CELL };
 const uiOf = async (c) => String(await c.eval('window.omw.state.uiMode||""'));
@@ -48,6 +52,16 @@ export default async function run(ctx) {
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, `${c.name}: the tomb has a holder (the managed peer anchors the interior)`);
     await c.cmd(`snapto:${NEAR_CHEST}`);
   }
+  // The chest is locked (40, key_Sandas): A carries its key, as a player who opens it must.
+  await a.cmd(`give:${KEY}`);
+  let held = 0;
+  for (const until = Date.now() + STEP; held < 1 && Date.now() < until; await ctx.sleep(1_000)) {
+    await a.eval("window.omw.state.count = null; 'cleared'");
+    await a.cmd(`count:${KEY}`);
+    await a.waitFor("typeof window.omw.state.count === 'string'", 10_000, `count of ${KEY} answered`);
+    held = Number(await a.eval('window.omw.state.count'));
+  }
+  assert.ok(held >= 1, `A was never given ${KEY}`);
   await ctx.sleep(3_000);
   const peerBefore = peerLines(ctx).length;
 
