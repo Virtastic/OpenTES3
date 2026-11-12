@@ -96,6 +96,44 @@ network, `omwmp_backpressure_dropped_total` by `kind`.
 Join p95 over 30 s for 15 min. First: whether the world is booting or its peer restarting
 (`omwmp_simpeer_*`), `omwmp_op_queue_wait_seconds`.
 
+### Economy (OT3-379)
+The thresholds are first guesses, set before any playtest. The stock figures (`omwmp_econ_*`)
+come from a pass over the saved characters and cells every 5 min (`econ.pass` in the log has
+the same numbers plus the five richest character keys); the flow figures are
+`omwmp_gold_in_total` / `omwmp_gold_out_total` by `source`.
+
+#### TradeShort
+A player trade where one client did not hold what it traded away, after the other side already
+received it. First: `trade.short` in the log (player name), the trade ledger for that player,
+and the moderation ledger entry `trade_short` on the account.
+
+#### MerchantPurseDrain
+Players took far more gold out of merchants than they paid in over 30 min (over 10000 per
+player online, and over 25000). Selling loot is normal; this is a rate nobody reaches by hand.
+First: `world.merchant_gold_anomaly` and `world.merchant_gold_refused` in the log (account,
+cell), `omwmp_merchant_gold_refused_total` by `why`, and `[economy] merchantGoldCheck`
+(must be "enforce"). A counter's very first value is not seen by `increase()`, so the first
+sale after a restart never trips this.
+
+#### MerchantGoldRefused
+Ten or more purse changes in 30 min that no barter makes (wrong merchant, no matching
+BarterDone, below zero). One account probing the purse path. First: `world.merchant_gold_refused`
+by `account`.
+
+#### RichestCharacterJump
+The top of `omwmp_econ_gold_per_character` rose by 100000 or more in an hour. First: the `top`
+field of the latest `econ.pass` line names the character keys; then that character's
+`omwmp_gold_in_total` source at the time (`other` = no server-seen cause).
+
+#### GoldSupplyJump
+All saved inventories together gained over 250000 gold and over 25% in an hour. Expected once
+when many players arrive on a fresh world; otherwise a faucet. First: `omwmp_gold_in_total` by
+`source` over the same hour and `omwmp_econ_sink_source_ratio` (far below 1 = gold only enters).
+
+#### EconScanStale
+No complete pass for 30 min. First: `econ.scan_failed` in the log (a locked or unreadable
+players.db / world.db); the event loop alerts.
+
 ### In-process notifications (notifyFromLog)
 The `[notifications]` mail/webhook tap is deduped: the same event (numbers masked) is sent once
 per 15 min, the next one carrying `repeats=N`, and no more than 20 go out per hour in total.

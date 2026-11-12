@@ -67,3 +67,78 @@ groups:
         annotations:
           summary: Join p95 {{ $value | humanizeDuration }} over 30 min (socket accept to in-world).
           runbook_url: deploy/monitoring/RUNBOOK.md#joinslow
+
+  # OT3-379: the economy. Thresholds are first guesses made before any playtest; tune them from
+  # the first weeks of omwmp_gold_*_total and omwmp_econ_* (RUNBOOK.md has what each one means).
+  - name: omwmp-ticket-economy
+    rules:
+      - alert: TradeShort
+        # A client was told to remove what it traded away and did not hold it, after the other
+        # side already received it server-side: the item or gold now exists twice.
+        expr: sum(increase(omwmp_trade_short_total{job="omwmp"}[1h])) >= 1
+        for: 1m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} player trade(s) in the last hour where one side did not hold what it traded away (possible dupe).'
+          runbook_url: deploy/monitoring/RUNBOOK.md#tradeshort
+
+      - alert: MerchantPurseDrain
+        # Gold players took out of merchant purses, net of what they paid in, over 30 min: above
+        # 10000 per player online and above 25000 in all.
+        expr: |
+          (
+            sum(increase(omwmp_gold_in_total{job="omwmp",source="merchant"}[30m]))
+            - (sum(increase(omwmp_gold_out_total{job="omwmp",source="merchant"}[30m])) or vector(0))
+          ) > 25000
+          and
+          (
+            sum(increase(omwmp_gold_in_total{job="omwmp",source="merchant"}[30m]))
+            - (sum(increase(omwmp_gold_out_total{job="omwmp",source="merchant"}[30m])) or vector(0))
+          ) > 10000 * clamp_min(max(omwmp_sessions_in_world{job="omwmp"}), 1)
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Players took {{ $value | humanize }} more gold out of merchants than they paid in over 30 min.'
+          runbook_url: deploy/monitoring/RUNBOOK.md#merchantpursedrain
+
+      - alert: MerchantGoldRefused
+        # Purse changes that failed the barter check (not the per-minute rate cap): a client
+        # stating purse deltas no barter makes.
+        expr: sum(increase(omwmp_merchant_gold_refused_total{job="omwmp",why!="rate"}[30m])) >= 10
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} merchant purse changes failed the barter check in 30 min.'
+          runbook_url: deploy/monitoring/RUNBOOK.md#merchantgoldrefused
+
+      - alert: RichestCharacterJump
+        expr: |
+          omwmp_econ_gold_per_character{job="omwmp",quantile="1"}
+            - (omwmp_econ_gold_per_character{job="omwmp",quantile="1"} offset 1h) >= 100000
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'The richest character holds {{ $value | humanize }} more gold than the richest did an hour ago.'
+          runbook_url: deploy/monitoring/RUNBOOK.md#richestcharacterjump
+
+      - alert: GoldSupplyJump
+        # The gold in all saved inventories grew by over a quarter, and by over 250000, in an hour.
+        expr: |
+          (omwmp_econ_gold_supply{job="omwmp"} - (omwmp_econ_gold_supply{job="omwmp"} offset 1h)) > 250000
+          and
+          (omwmp_econ_gold_supply{job="omwmp"} - (omwmp_econ_gold_supply{job="omwmp"} offset 1h))
+            > 0.25 * (omwmp_econ_gold_supply{job="omwmp"} offset 1h)
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Money supply up {{ $value | humanize }} gold in an hour.'
+          runbook_url: deploy/monitoring/RUNBOOK.md#goldsupplyjump
+
+      - alert: EconScanStale
+        # The pass runs every 5 min; -1 (none since boot) is not stale, a fresh process gets time.
+        expr: omwmp_econ_scan_age_seconds{job="omwmp"} > 1800
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: No complete economy pass for over 30 min; the omwmp_econ_* figures are old.
+          runbook_url: deploy/monitoring/RUNBOOK.md#econscanstale

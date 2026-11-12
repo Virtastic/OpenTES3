@@ -46,3 +46,57 @@ tests:
       - eval_time: 20m
         alertname: AuthFailureRate
         exp_alerts: []
+
+  # OT3-379: the economy rules.
+  - interval: 1m
+    input_series:
+      # One short trade at minute 11.
+      - series: omwmp_trade_short_total{job="omwmp"}
+        values: 0x10 1x80
+      # 2000 gold a minute out of merchants, nothing paid in, 2 players online.
+      - series: omwmp_gold_in_total{job="omwmp",source="merchant"}
+        values: 0+2000x90
+      - series: omwmp_sessions_in_world{job="omwmp"}
+        values: 2x90
+      # The richest character goes from 5000 to 400000 at minute 71.
+      - series: omwmp_econ_gold_per_character{job="omwmp",quantile="1"}
+        values: 5000x70 400000x20
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TradeShort
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: 1 player trade(s) in the last hour where one side did not hold what it traded away (possible dupe).
+              runbook_url: deploy/monitoring/RUNBOOK.md#tradeshort
+      - eval_time: 50m
+        alertname: MerchantPurseDrain
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: Players took 60k more gold out of merchants than they paid in over 30 min.
+              runbook_url: deploy/monitoring/RUNBOOK.md#merchantpursedrain
+      - eval_time: 85m
+        alertname: RichestCharacterJump
+        exp_alerts:
+          - exp_labels: { severity: ticket, quantile: '1', job: omwmp }
+            exp_annotations:
+              summary: The richest character holds 395k more gold than the richest did an hour ago.
+              runbook_url: deploy/monitoring/RUNBOOK.md#richestcharacterjump
+
+  # Ordinary selling (15000 net in 30 min, one player) and a clean hour of trades: no ticket.
+  - interval: 1m
+    input_series:
+      - series: omwmp_trade_short_total{job="omwmp"}
+        values: 0x60
+      - series: omwmp_gold_in_total{job="omwmp",source="merchant"}
+        values: 0+500x60
+      - series: omwmp_sessions_in_world{job="omwmp"}
+        values: 1x60
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: TradeShort
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: MerchantPurseDrain
+        exp_alerts: []
