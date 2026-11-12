@@ -1391,6 +1391,9 @@ namespace MWMechanics
             float dispTerm = isActorVictim ? dispVictim : disp;
 
             bool isActorGuard = actor.getClass().isClass(actor, "guard");
+            // MP: an avatar's crime changes nothing shared on the witness (Fight, disposition are
+            // every player's); the hostility is kept per character (MWMP::addAvatarGrudge).
+            const bool avatarCrime = MWMP::isAvatar(player.getCellRef().getRefNum());
 
             // MP: the witness's feelings toward the AVATAR that did it. Never the dummy itself:
             // an explicit `toward` reads the avatar registry's bounty, which is 0 for getPlayer().
@@ -1447,13 +1450,15 @@ namespace MWMechanics
                 setCrimeId = true;
                 dispositionModifier = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
                 int baseDisposition = observerStats.getBaseDisposition();
-                observerStats.setBaseDisposition(baseDisposition + dispositionModifier);
+                if (!avatarCrime)
+                    observerStats.setBaseDisposition(baseDisposition + dispositionModifier);
             }
             else if (dispositionModifier != 0 && !applyOnlyIfHostile)
             {
                 setCrimeId = true;
                 dispositionModifier = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
-                observerStats.modCrimeDispositionModifier(dispositionModifier);
+                if (!avatarCrime)
+                    observerStats.modCrimeDispositionModifier(dispositionModifier);
             }
 
             if (isActorGuard && alarm >= 100)
@@ -1494,7 +1499,7 @@ namespace MWMechanics
 
                 if (observerFightRating + fightTerm >= 100)
                 {
-                    if (dispositionModifier != 0 && applyOnlyIfHostile)
+                    if (dispositionModifier != 0 && applyOnlyIfHostile && !avatarCrime)
                     {
                         dispositionModifier
                             = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
@@ -1512,7 +1517,11 @@ namespace MWMechanics
 
                     // Apply aggression value to the base Fight rating, so that the actor can continue fighting
                     // after a Calm spell wears off
-                    observerStats.setAiSetting(AiSetting::Fight, observerFightRating + static_cast<int>(fightTerm));
+                    if (avatarCrime)
+                        MWMP::addAvatarGrudge(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(),
+                            static_cast<int>(fightTerm));
+                    else
+                        observerStats.setAiSetting(AiSetting::Fight, observerFightRating + static_cast<int>(fightTerm));
 
                     setCrimeId = true;
 
@@ -1544,6 +1553,8 @@ namespace MWMechanics
                 // Set the crime ID, which we will use to calm down participants
                 // once the bounty has been paid.
                 victim.getClass().getNpcStats(victim).setCrimeId(id);
+                if (MWMP::isAvatar(offender)) // its paid fine stops this fight (actors.cpp)
+                    MWMP::addAvatarGrudge(victim.getCellRef().getRefNum(), offender, 0);
             }
 
             if (MWMP::isAvatar(offender))

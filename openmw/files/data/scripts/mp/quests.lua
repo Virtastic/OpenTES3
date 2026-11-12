@@ -1165,6 +1165,10 @@ handlers.MP_CrimeUpdate = function(data)
             return
         end
         local obj = (data.byId ~= nil and deps.avatarObjFn) and deps.avatarObjFn(data.byId) or nil
+        -- crime-law F2: the body files its crime marks under its CHARACTER (they outlive a relog).
+        if obj and type(data.ck) == 'string' and data.ck ~= '' and mp.setAvatarKey then
+            pcall(mp.setAvatarKey, obj, data.ck)
+        end
         print(string.format('[mp] peer CrimeUpdate byId=%s level=%d avatar=%s',
             tostring(data.byId), level, obj and 'yes' or 'NO'))
         if obj then mp.setAvatarBounty(obj, level) end
@@ -1175,6 +1179,34 @@ handlers.MP_CrimeUpdate = function(data)
     if data.byId ~= nil and data.byId == deps.ownIdFn() then return end -- own echo
     bounty = level -- echo guard
     types.Player.setCrimeLevel(player, level) -- global-only setter; we ARE global
+end
+
+-- A CHARACTER'S CRIMES ARE PAID (crime-law F2/F4), said by the server, which owns the bounty
+-- (quests.ts crimeCleared). The drop inference above needs an earlier figure for that player,
+-- and a joiner's bounty arrives in AvatarState, so the first fine after a login calmed nobody.
+-- Keyed by character (`ck`): witnesses of a crime this character committed in an earlier
+-- session, with an earlier body, calm too. Peer only.
+handlers.MP_CrimeCleared = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' then return end
+    local ck = type(data.ck) == 'string' and data.ck ~= '' and data.ck or nil
+    local obj = (data.byId ~= nil and deps.avatarObjFn) and deps.avatarObjFn(data.byId) or nil
+    -- A string key needs the engine that knows it (setAvatarKey came with it); an older one
+    -- would read a string as "no avatar" and forgive everyone's crimes.
+    if ck and mp.setAvatarKey then
+        if obj then pcall(mp.setAvatarKey, obj, ck) end
+        pcall(mp.recordCrimePaid, ck)
+    elseif obj then
+        pcall(mp.recordCrimePaid, obj)
+    end
+    if data.byId ~= nil then
+        peerLevel[data.byId] = 0
+        quests.noteAvatarBounty(data.byId, 0)
+        if obj then pcall(mp.setAvatarBounty, obj, 0) end
+        -- F4: witnesses that fought this thief on its own client's claim (no crime id here).
+        if deps.crimeCalmFn then pcall(deps.crimeCalmFn, data.byId, obj) end
+    end
+    print(string.format('[mp] peer CrimeCleared byId=%s key=%s avatar=%s', tostring(data.byId),
+        ck and 'yes' or 'no', obj and 'yes' or 'NO'))
 end
 
 -- REJOIN RESTORE for standing. The server records faction rank/reputation/expulsion and

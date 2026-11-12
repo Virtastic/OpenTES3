@@ -589,6 +589,10 @@ namespace MWMechanics
         int fight = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight).getModified()
             + static_cast<int>(
                 getFightDistanceBias(actor, target) + getFightDispositionBias(static_cast<float>(disposition)));
+        // MP: a crime this avatar committed in front of the actor (kept per character, not on
+        // the shared Fight setting: mwmp/puppets.hpp addAvatarGrudge).
+        if (avatar)
+            fight += MWMP::avatarGrudge(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum());
 
         return fight;
     }

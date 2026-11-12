@@ -4902,6 +4902,53 @@ do
     package.loaded['scripts.mp.quests'] = nil
   end
 
+  do -- crime-law F2/F4: the server's CrimeCleared pays the CHARACTER and calms claim witnesses
+    package.loaded['scripts.mp.quests'] = nil
+    local qenv = stubs.install({})
+    qenv.mp.isSystem = function() return true end
+    local paid, keys, calmed = {}, {}, {}
+    qenv.mp.recordCrimePaid = function(o) paid[#paid + 1] = o or 'shared' end
+    qenv.mp.setAvatarBounty = function() end
+    qenv.mp.setAvatarKey = function(o, k) keys[#keys + 1] = k end
+    local q = require('scripts.mp.quests')
+    local av = { isValid = function() return true end }
+    q.init({ playerFn = function() return nil end, avatarObjFn = function(id) return id == 5 and av or nil end,
+      allAvatarsFn = function() return { av } end, ownIdFn = function() return nil end,
+      crimeCalmFn = function(id, body) calmed[#calmed + 1] = { id, body } end })
+    -- A joiner: the bounty came in AvatarState, never a CrimeUpdate; the first fine is paid.
+    q.handlers.MP_CrimeCleared({ byId = 5, ck = 'char-a' })
+    check('CrimeCleared pays by character key, with no earlier figure seen', #paid == 1 and paid[1] == 'char-a', tostring(paid[1]))
+    check('...files the body under that key', keys[1] == 'char-a')
+    check('...and calms the witnesses of that player\'s client-judged crimes', #calmed == 1 and calmed[1][1] == 5 and calmed[1][2] == av)
+    check('...and the bounty the peer reads is 0', q.avatarBountyFor(5, 99) == 0)
+    -- Before the rebake: an engine without setAvatarKey must never get a string (it would
+    -- read "no avatar" and forgive everyone): the body pays instead.
+    qenv.mp.setAvatarKey = false -- (nil falls back to the stub default)
+    q.handlers.MP_CrimeCleared({ byId = 5, ck = 'char-a' })
+    check('an older engine pays the body, never the shared mark', paid[2] == av, tostring(paid[2]))
+    q.handlers.MP_CrimeCleared({ byId = 6, ck = 'char-b' }) -- nobody here, old engine
+    check('...and pays nothing when the body is not here', #paid == 2)
+    package.loaded['scripts.mp.quests'] = nil
+  end
+  do -- crime-law F1/F2/F7: the engine keeps crime hostility per CHARACTER (source checks; C++)
+    local cb = src(ENG .. 'mwmechanics/combat.cpp')
+    check('getFightTerm adds the per-character grudge toward that avatar only',
+      cb:find('fight += MWMP::avatarGrudge(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum());', 1, true) ~= nil)
+    check('an avatar\'s crime writes no shared Fight or disposition on a witness',
+      mm:find('const bool avatarCrime = MWMP::isAvatar(player.getCellRef().getRefNum());', 1, true) ~= nil
+      and mm:find('if (!avatarCrime)\n                    observerStats.setBaseDisposition', 1, true) ~= nil
+      and mm:find('if (!avatarCrime)\n                    observerStats.modCrimeDispositionModifier', 1, true) ~= nil
+      and mm:find('MWMP::addAvatarGrudge(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(),', 1, true) ~= nil)
+    check('a paid avatar crime stops the fight with that avatar only',
+      ac:find('if (offender.empty())\n                    stopCombat(ptr);', 1, true) ~= nil
+      and ac:find('MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
+    check('crime marks are keyed by character and re-attach to a new body',
+      pc:find('crimeOffenders()[crimeId] = key;', 1, true) ~= nil and pc:find('void setAvatarKey(ESM::RefNum avatar, const std::string& character)', 1, true) ~= nil
+      and lb:find('api["setAvatarKey"]', 1, true) ~= nil and lb:find('recordCharacterCrimePaid(who->as<std::string>());', 1, true) ~= nil)
+    local avs = src('openmw/files/data/scripts/mp/avatars.lua')
+    check('avatars.lua files each body under its character key', avs:find('pcall(mp.setAvatarKey, obj, doc.ck)', 1, true) ~= nil)
+  end
+
   -- 5. guards defend players against creatures
   check('a guard measures a creature against the player it fights, not the dummy',
     ac:find('getCombatTarget(combatTarget) && isPlayerOrAvatar(combatTarget)', 1, true) ~= nil

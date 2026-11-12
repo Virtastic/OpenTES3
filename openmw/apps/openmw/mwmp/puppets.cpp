@@ -227,47 +227,133 @@ namespace MWMP
     {
         struct CrimeMarks
         {
-            int mLast = -1; // the newest crime id noted for this avatar
+            int mLast = -1; // the newest crime id noted for this character
             int mPaid = -1;
         };
-        std::unordered_map<int, ESM::RefNum>& crimeOffenders()
+        using Grudges = std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>; // witness -> fight
+        std::unordered_map<int, std::string>& crimeOffenders()
         {
-            static std::unordered_map<int, ESM::RefNum> sOffenders;
+            static std::unordered_map<int, std::string> sOffenders;
             return sOffenders;
         }
-        std::unordered_map<ESM::RefNum, CrimeMarks, RefNumHash, RefNumEq>& crimeMarks()
+        std::unordered_map<std::string, CrimeMarks>& crimeMarks()
         {
-            static std::unordered_map<ESM::RefNum, CrimeMarks, RefNumHash, RefNumEq> sMarks;
+            static std::unordered_map<std::string, CrimeMarks> sMarks;
             return sMarks;
         }
+        std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq>& avatarKeys()
+        {
+            static std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq> sKeys;
+            return sKeys;
+        }
+        std::unordered_map<std::string, ESM::RefNum>& keyBodies()
+        {
+            static std::unordered_map<std::string, ESM::RefNum> sBodies;
+            return sBodies;
+        }
+        std::unordered_map<std::string, Grudges>& grudges()
+        {
+            static std::unordered_map<std::string, Grudges> sGrudges;
+            return sGrudges;
+        }
+        std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq>& settled()
+        {
+            static std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq> sSettled;
+            return sSettled;
+        }
+        std::string keyOf(ESM::RefNum avatar)
+        {
+            const auto it = avatarKeys().find(avatar);
+            if (it != avatarKeys().end())
+                return it->second;
+            return "#" + std::to_string(avatar.mContentFile) + ":" + std::to_string(avatar.mIndex);
+        }
+    }
+
+    void setAvatarKey(ESM::RefNum avatar, const std::string& character)
+    {
+        if (character.empty())
+            return;
+        avatarKeys()[avatar] = character;
+        keyBodies()[character] = avatar;
+    }
+
+    ESM::RefNum avatarBodyOf(const std::string& character)
+    {
+        const auto it = keyBodies().find(character);
+        return it == keyBodies().end() ? ESM::RefNum() : it->second;
     }
 
     void noteCrimeOffender(int crimeId, ESM::RefNum offender)
     {
         // ponytail: one entry per witnessed crime, freed only on clearAvatars; ids are tiny
         // and a session sees hundreds, not millions.
-        crimeOffenders()[crimeId] = offender;
-        CrimeMarks& m = crimeMarks()[offender];
+        const std::string key = keyOf(offender);
+        crimeOffenders()[crimeId] = key;
+        CrimeMarks& m = crimeMarks()[key];
         m.mLast = std::max(m.mLast, crimeId);
     }
 
-    ESM::RefNum crimeOffender(int crimeId)
+    std::string crimeOffender(int crimeId)
     {
         const auto it = crimeOffenders().find(crimeId);
-        return it == crimeOffenders().end() ? ESM::RefNum() : it->second;
+        return it == crimeOffenders().end() ? std::string() : it->second;
     }
 
-    int avatarPaidCrimeId(ESM::RefNum avatar)
+    int avatarPaidCrimeId(const std::string& character)
     {
-        const auto it = crimeMarks().find(avatar);
+        const auto it = crimeMarks().find(character);
         return it == crimeMarks().end() ? -1 : it->second.mPaid;
+    }
+
+    void recordCharacterCrimePaid(const std::string& character)
+    {
+        const auto it = crimeMarks().find(character);
+        if (it != crimeMarks().end())
+            it->second.mPaid = it->second.mLast;
+        const auto g = grudges().find(character);
+        if (g == grudges().end())
+            return;
+        const ESM::RefNum body = avatarBodyOf(character);
+        if (body.isSet())
+            for (const auto& entry : g->second)
+                settled()[entry.first].push_back(body);
+        grudges().erase(g);
     }
 
     void recordAvatarCrimePaid(ESM::RefNum avatar)
     {
-        const auto it = crimeMarks().find(avatar);
-        if (it != crimeMarks().end())
-            it->second.mPaid = it->second.mLast;
+        recordCharacterCrimePaid(keyOf(avatar));
+    }
+
+    void addAvatarGrudge(ESM::RefNum witness, ESM::RefNum avatar, int fight)
+    {
+        int& g = grudges()[keyOf(avatar)][witness];
+        g = std::max(g, fight);
+    }
+
+    int avatarGrudge(ESM::RefNum witness, ESM::RefNum avatar)
+    {
+        if (grudges().empty())
+            return 0;
+        const auto g = grudges().find(keyOf(avatar));
+        if (g == grudges().end())
+            return 0;
+        const auto it = g->second.find(witness);
+        return it == g->second.end() ? 0 : it->second;
+    }
+
+    std::vector<ESM::RefNum> takeSettledGrudges(ESM::RefNum witness)
+    {
+        std::vector<ESM::RefNum> out;
+        if (settled().empty())
+            return out;
+        const auto it = settled().find(witness);
+        if (it == settled().end())
+            return out;
+        out.swap(it->second);
+        settled().erase(it);
+        return out;
     }
 
     void clearAvatars()
@@ -276,6 +362,10 @@ namespace MWMP
         unharmedAvatars().clear();
         crimeOffenders().clear();
         crimeMarks().clear();
+        avatarKeys().clear();
+        keyBodies().clear();
+        grudges().clear();
+        settled().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)

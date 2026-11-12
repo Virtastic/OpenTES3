@@ -1347,7 +1347,22 @@ export class Quests {
     // OT3-278: THE SERVER OWNS THE BOUNTY, so it says so to the peer now. Until the owner's own
     // CrimeUpdate round-tripped (and never, for a client that does not send one) the peer's
     // guards read the pre-crime figure, and only the next AvatarState carried the new one.
-    (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id });
+    (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player) });
+  }
+
+  /** The character key the peer files crime marks under (`ck`): stable across sessions/bodies. */
+  private charKey(player: Player): { ck?: string } {
+    return typeof player.charId === 'string' && player.charId.length > 0 ? { ck: player.charId } : {};
+  }
+
+  // CRIMES PAID, SAID BY THE OWNER OF THE BOUNTY (crime-law F2). The peer used to infer a paid
+  // fine from a drop between two CrimeUpdates it had seen; the first fine after a login had no
+  // earlier figure to drop from, so nobody calmed. Every peer hears it: a witness may stand in
+  // a cell another region peer simulates.
+  private crimeCleared(player: Player): void {
+    const body = { byId: player.id, ...this.charKey(player) };
+    const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
+    for (const pr of peers) pr.peer.sendEvent('CrimeCleared', body);
   }
 
   private crime(player: Player, body: LTable): void {
@@ -1388,10 +1403,12 @@ export class Quests {
       player.peer.sendEvent('CrimeUpdate', { bounty: have });
       return;
     }
-    if (bounty < (player.bounty ?? 0)) delete player.arrestBy; // paid: the arrest is over
+    const before = player.bounty ?? 0;
+    if (bounty < before) delete player.arrestBy; // paid: the arrest is over
     this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
     player.bounty = bounty;
-    (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...(typeof kind === 'string' ? { kind } : {}) });
+    (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
+    if (before > 0 && bounty === 0 && player.system !== true) this.crimeCleared(player);
   }
 
   // Dialogue topics: the character's own knowledge, persisted with its journal (OT3-51).

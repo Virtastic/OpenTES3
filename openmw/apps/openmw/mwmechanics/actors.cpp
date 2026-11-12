@@ -1253,7 +1253,11 @@ namespace MWMechanics
                 npcStats.setCrimeId(crimeId);
                 // MP: tie the id to the avatar, so ITS paid fine is the one that calms this guard.
                 if (MWMP::isAvatar(criminal.getCellRef().getRefNum()))
+                {
                     MWMP::noteCrimeOffender(crimeId, criminal.getCellRef().getRefNum());
+                    // Registered (no Fight bonus) so that avatar's paid fine stops this fight.
+                    MWMP::addAvatarGrudge(ptr.getCellRef().getRefNum(), criminal.getCellRef().getRefNum(), 0);
+                }
                 return true;
             };
 
@@ -1303,15 +1307,18 @@ namespace MWMechanics
             // MP: an avatar's crime is settled by that avatar's own payment (mwmp/puppets.hpp);
             // the shared mark (a party-wide fine, or no avatars at all) still settles everything.
             int paidCrimeId = world->getPlayer().getCrimeId();
-            const ESM::RefNum offender = MWMP::crimeOffender(npcStats.getCrimeId());
-            if (offender.isSet())
+            const std::string offender = MWMP::crimeOffender(npcStats.getCrimeId());
+            if (!offender.empty())
                 paidCrimeId = std::max(paidCrimeId, MWMP::avatarPaidCrimeId(offender));
             if (npcStats.getCrimeId() <= paidCrimeId)
             {
                 // Calm witness down
                 if (ptr.getClass().isClass(ptr, "Guard"))
                     creatureStats.getAiSequence().stopPursuit();
-                stopCombat(ptr);
+                // MP: an avatar's paid crime ends the fight with THAT avatar only (takeSettledGrudges
+                // below); a fight with another, unpaid criminal goes on.
+                if (offender.empty())
+                    stopCombat(ptr);
 
                 // Reset factors to attack
                 creatureStats.setAttacked(false);
@@ -1324,6 +1331,14 @@ namespace MWMechanics
                 // Update witness crime id
                 npcStats.setCrimeId(-1);
             }
+        }
+
+        // MP: characters whose crimes were just paid: stop fighting each of them, nobody else.
+        for (const ESM::RefNum& paid : MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum()))
+        {
+            const MWWorld::Ptr foe = MWBase::Environment::get().getWorldModel()->getPtr(paid);
+            if (!foe.isEmpty())
+                creatureStats.getAiSequence().stopCombat(std::vector<MWWorld::Ptr>{ foe });
         }
     }
 

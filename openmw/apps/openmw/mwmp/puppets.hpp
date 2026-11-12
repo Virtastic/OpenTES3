@@ -107,12 +107,28 @@ namespace MWMP
      *  and each avatar keeps its own paid mark. Only avatars are noted; the local player keeps
      *  the vanilla NpcStats mark. */
     void noteCrimeOffender(int crimeId, ESM::RefNum offender);
-    /** The avatar a crime id belongs to; an unset RefNum when it is not an avatar's. */
-    ESM::RefNum crimeOffender(int crimeId);
-    /** The last crime id that avatar has paid for, -1 when none. */
-    int avatarPaidCrimeId(ESM::RefNum avatar);
-    /** That avatar paid: every crime id noted for it so far counts as settled. */
+    /** The CHARACTER a crime id belongs to (see setAvatarKey); empty when not an avatar's. */
+    std::string crimeOffender(int crimeId);
+    /** The last crime id that character has paid for, -1 when none. */
+    int avatarPaidCrimeId(const std::string& character);
+    /** That avatar's character paid: every crime id noted for it so far counts as settled. */
     void recordAvatarCrimePaid(ESM::RefNum avatar);
+    /** The same, by character key (the server's CrimeCleared names the character). */
+    void recordCharacterCrimePaid(const std::string& character);
+    /** CRIME MARKS FOLLOW THE CHARACTER, NOT THE BODY. An avatar is a new body (a new RefNum)
+     *  every session, so marks keyed by the body were orphaned by a relog and the witnesses never
+     *  calmed. The server's character id is the key; a body with none uses its own RefNum. */
+    void setAvatarKey(ESM::RefNum avatar, const std::string& character);
+    /** The current body of that character, unset when none. */
+    ESM::RefNum avatarBodyOf(const std::string& character);
+    /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base
+     *  Fight, which on the peer is every player's Fight; for an avatar's crime the raise is kept
+     *  here per (witness, character) and getFightTerm adds it toward that avatar only. Settled
+     *  (and that fight stopped) when the character's crimes are paid. */
+    void addAvatarGrudge(ESM::RefNum witness, ESM::RefNum avatar, int fight);
+    int avatarGrudge(ESM::RefNum witness, ESM::RefNum avatar);
+    /** The bodies this witness should stop fighting because their crimes were just paid. */
+    std::vector<ESM::RefNum> takeSettledGrudges(ESM::RefNum witness);
 
     /** THE LEADER'S LEVEL SCALES THE WORLD. Levelled lists on the sim peer used to roll against
      *  the nearest avatar, so a level-3 friend helping a level-20 host met level-3 creatures

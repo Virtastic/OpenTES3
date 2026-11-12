@@ -2080,5 +2080,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     ...(() => { const v = itemStatesV(player, doc.itemStates); return v ? { itemStatesV: v } : {}; })(),
     ...(doc.factions ? { factions: doc.factions } : {}),
     ...(bounty !== undefined ? { bounty } : {}),
+    // crime-law F2: the character key the peer files this body's crime marks under.
+    ...(typeof player?.charId === 'string' && player.charId.length > 0 ? { ck: player.charId } : {}),
   } as unknown as JsLike;
 }

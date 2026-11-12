@@ -354,6 +354,35 @@ test('#366 a human lowers their bounty only out of a conversation', async (t) =>
   assert.equal(((await peer.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 0);
 });
 
+// crime-law F2: the peer is TOLD a character's crimes are paid (CrimeCleared, every peer, keyed
+// by character), instead of inferring it from a drop between two figures it happened to see.
+test('a paid fine reaches every peer as CrimeCleared for that character; a refused drop does not', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Thief');
+  const { c: b } = await join(t, server, 'Friend');
+  a.sendEvent('CrimeUpdate', { bounty: 40 });
+  const up = (await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40)).value as { ck?: string; byId?: number };
+  assert.equal(typeof up.ck, 'string', 'the peer hears the character key with the bounty');
+  const cleared = () => peer.inbox.events.filter((e) => e.name === 'CrimeCleared');
+  a.sendEvent('CrimeUpdate', { bounty: 0 }); // refused: no conversation
+  await a.waitEvent('CrimeUpdate');
+  await fence(a, b);
+  await settle();
+  assert.equal(cleared().length, 0, 'a refused drop clears nothing');
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  a.sendEvent('CrimeUpdate', { bounty: 0 }); // the fine is paid
+  const ev = (await peer.waitEvent('CrimeCleared')).value as { ck?: string; byId?: number };
+  assert.equal(ev.ck, up.ck, 'cleared for the same character');
+  assert.equal(ev.byId, up.byId);
+  a.sendEvent('CrimeUpdate', { bounty: 0 }); // nothing left to clear
+  await fence(a, b);
+  await settle();
+  assert.equal(cleared().length, 0, 'only a drop TO zero from a bounty clears (no second CrimeCleared)');
+});
+
 test('#396 the arrest window counts as the conversation the fine is paid in', async (t) => {
   const { server } = await boot(t);
   const peer = await TestClient.simPeer(server.port, PEER_PASS);

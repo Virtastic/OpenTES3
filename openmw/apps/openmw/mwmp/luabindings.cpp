@@ -268,6 +268,12 @@ namespace MWMP
             setAvatarBounty(obj.as<MWLua::Object>().id(), bounty);
         };
         api["clearAvatars"] = []() { clearAvatars(); };
+        // The character this body belongs to (AvatarState `ck`): crime marks follow it.
+        api["setAvatarKey"] = [](const sol::object& obj, std::string_view character) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setAvatarKey(obj.as<MWLua::Object>().id(), std::string(character));
+        };
         // OT3-206: PHASE TAGS (see phases.hpp). The keys this ref is present in; an empty list
         // makes it a base ref again (present in every phase), which is every ref until the
         // server sends a cell with active overlays.
@@ -342,7 +348,14 @@ namespace MWMP
         // actors.cpp compares against anyway.
         // With an avatar: THAT player's crimes are paid (witnesses of others' stay hostile).
         // Without: the shared mark, every crime so far (a party-wide fine; singleplayer).
+        // A string: that CHARACTER's crimes (the server's CrimeCleared; marks follow the
+        // character across bodies, puppets.hpp setAvatarKey).
         api["recordCrimePaid"] = [](sol::optional<sol::object> who) {
+            if (who && who->is<std::string>())
+            {
+                recordCharacterCrimePaid(who->as<std::string>());
+                return;
+            }
             if (who && who->is<MWLua::Object>())
             {
                 recordAvatarCrimePaid(who->as<MWLua::Object>().id());

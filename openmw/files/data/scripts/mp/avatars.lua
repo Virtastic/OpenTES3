@@ -146,6 +146,9 @@ local function applyAvatarDoc(id)
     -- The NEWEST server statement, not this doc's copy (OT3-278, quests.avatarBountyFor): the
     -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
     pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
+    -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
+    -- inherits them and a fine paid now calms the witnesses of the old one.
+    if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then
