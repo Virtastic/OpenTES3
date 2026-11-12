@@ -133,6 +133,10 @@ export const travelTo = (c, dest, opts = {}) => bot(c, `travel:${dest}`, { timeo
 /** The NPC's disposition toward this character, as the dialogue window would show it. */
 export const dispositionOf = async (c, npc) => (await bot(c, `disp:${npc}`)).disposition;
 
+/** The NPC's barter gold as THIS client's engine holds it now (per character with
+ *  `[economy] merchantPurse = "character"`). Works in any window. */
+export const purseOf = async (c, npc) => (await bot(c, `disp:${npc}`)).purse;
+
 /** Drop whatever window is up (cleanup in a failure path; a conversation ends with goodbye()). */
 export const closeAll = (c) => bot(c, 'close', { allowFail: true });
 
