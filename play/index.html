@@ -3948,9 +3948,29 @@ window.omw = (function(){
   border:1px dashed #c9bb9e; border-radius:11px; background:rgba(14,11,8,.6); color:#f4ecd9; font:12px/1.4 system-ui,sans-serif; pointer-events:none; }
 #omw-protect.on{ display:block; }
 .omw-sr{ position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+/* Part 3: everyone else -- the marker over a downed body, the revive prompt and centre ring. */
+#omw-dn-marks{ position:fixed; inset:0; z-index:39; pointer-events:none; overflow:hidden; }
+#omw-dn-marks .dm{ position:absolute; transform:translate(-50%,-100%); display:flex; flex-direction:column; align-items:center;
+  color:#f4ecd9; font:600 11px/1.2 system-ui,sans-serif; text-shadow:0 1px 2px #000; white-space:nowrap; }
+#omw-dn-marks .dm svg{ width:30px; height:30px; transform:rotate(-90deg); }
+#omw-dn-marks .dm .bg{ fill:rgba(0,0,0,.45); stroke:rgba(255,255,255,.2); stroke-width:7; }
+#omw-dn-marks .dm .fg{ fill:none; stroke:#f4ecd9; stroke-width:7; }
+#omw-dn-marks .dm.held .fg{ stroke:#e8c86a; stroke-dasharray:6 4; }
+#omw-dn-marks .dm.help .lab{ outline:2px solid #e8c86a; outline-offset:2px; border-radius:3px; background:rgba(0,0,0,.55); padding:0 4px; }
+#omw-revive{ position:fixed; left:50%; top:58%; transform:translateX(-50%); z-index:44; pointer-events:none; text-align:center;
+  color:#f4ecd9; font:600 14px/1.4 system-ui,sans-serif; text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
+#omw-revive .ring{ width:72px; height:72px; margin:0 auto 6px; }
+#omw-revive .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
+#omw-revive .ring .bg{ fill:none; stroke:rgba(255,255,255,.2); stroke-width:6; }
+#omw-revive .ring .fg{ fill:none; stroke:#e8c86a; stroke-width:6; stroke-linecap:round; }
+#omw-revive .txt:not(:empty){ display:inline-block; padding:4px 10px; background:rgba(14,11,8,.7); border:1px solid #8a6838; border-radius:6px; }
+#omw-revive .msg{ min-height:1.4em; margin-top:6px; color:#c9bb9e; }
+#omw-revive kbd{ font:600 11px/1 ui-monospace,monospace; padding:2px 5px; border:1px solid #c9bb9e; border-radius:3px; }
+#omw-compass .mk.dn{ font-weight:700; } #omw-compass .mk.dn.help{ outline:1px solid #e8c86a; border-radius:3px; background:rgba(0,0,0,.5); }
+#omw-party .dn{ font-weight:700; letter-spacing:.04em; }
 @media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:18px; } }
 @media (prefers-reduced-motion: reduce){
-  #omw-downed, #omw-downed *, #omw-protect{ animation:none !important; transition:none !important; }
+  #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *, #omw-dn-marks *{ animation:none !important; transition:none !important; }
 }
 /* ==== OT3-294 DOWNED CSS: END ==== */
 </style>
@@ -3980,6 +4000,12 @@ window.omw = (function(){
 </div>
 <div id="omw-protect" aria-hidden="true">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="omw-dn-marks" aria-hidden="true"></div>
+<div id="omw-revive" aria-hidden="true">
+  <div class="ring" id="omw-rv-ring" style="display:none"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg></div>
+  <div class="txt" id="omw-rv-txt"></div>
+  <div class="msg" id="omw-rv-msg"></div>
+</div>
 <!-- ==== OT3-294 DOWNED MARKUP: END ==== -->
 <div id="omw-chat"><div class="feed" id="omw-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
   <div class="bar">
@@ -5108,6 +5134,7 @@ window.omw = (function(){
       plRow.appendChild(el('div','setlbl','Nameplates'));
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
+      dnSettingsRow(sec); // OT3-294: revive hold / toggle
 
       // PRIVACY: who can see where you are. The server enforces it on every path that could
       // disclose a location or deliver an invite; this is just the switch. It used to live
@@ -5454,7 +5481,7 @@ window.omw = (function(){
     if (!pf || !cp) return;
     rows = Array.isArray(rows) ? rows : [];
     var me = pj(m.pose) || {}, myCell = m.cell || '';
-    var sig = JSON.stringify([rows, me.x|0, me.y|0, Math.round((me.yaw||0)*20)]);
+    var sig = JSON.stringify([rows, me.x|0, me.y|0, Math.round((me.yaw||0)*20), dnPartySig()]); // OT3-294: downed state re-renders
     if (sig === partySig) return;
     partySig = sig;
     pf.classList.toggle('on', rows.length > 0);
@@ -5462,15 +5489,16 @@ window.omw = (function(){
     function bar(c, v){ var t = v && v[1] > 0 ? Math.max(0, Math.min(100, v[0] / v[1] * 100)) : 0;
       return '<div class="bar '+c+'" role="meter" aria-label="'+c+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(t)+'"><i style="width:'+t+'%"></i></div>'; }
     pf.innerHTML = rows.map(function(r){
-      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' (busy)' : '')+'</span> <span class="pc">'+esc(r.cell == null ? 'offline' : r.cell)+'</span>'
+      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' (busy)' : '')+'</span>'+dnPartyTag(r)+' <span class="pc">'+esc(r.cell == null ? 'offline' : r.cell)+'</span>'
         + (r.hp ? bar('hp', r.hp) + bar('mp', r.mp) + bar('ft', r.ft) : '') + '</div>'; }).join('');
     var marks = '<span class="tick"></span>', hasMe = typeof me.x === 'number';
     rows.forEach(function(r){
+      if (dnIsDown(r)) return; // OT3-294: drawn by dnCompassMarks below, from where they fell
       if (!hasMe || typeof r.x !== 'number' || (myCell !== '' && r.cell !== myCell)) return; // other cell: frame only
       var b = partyBearing(me, r, me.yaw), s = compassSlot(b.rel);
       marks += '<span class="mk" style="left:'+s.pct+'%">'+s.edge+esc(String(r.name).slice(0,6))+' '+b.dist+'m</span>';
     });
-    cp.innerHTML = marks;
+    cp.innerHTML = marks + dnCompassMarks(me, myCell, rows); // OT3-294
   }
   setInterval(renderParty, 500);
   // ==== OT3-294 DOWNED JS: BEGIN -- one contiguous block ====
@@ -5579,6 +5607,99 @@ window.omw = (function(){
   }, true);
   window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g') dn.keyG = false; }, true);
   window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; });
+
+  // ---- part 3: everyone else's view of a downed player ----
+  // Revive input mode (Settings): hold (default) or toggle, remembered per browser like the
+  // nameplates and re-sent to the engine once the character exists.
+  function dnReviveMode(){ try { return localStorage.getItem('omw.reviveMode') === 'toggle' ? 'toggle' : 'hold'; } catch (e) { return 'hold'; } }
+  function dnSetReviveMode(m){ try { localStorage.setItem('omw.reviveMode', m); } catch (e) {} cmd('revive:' + m); }
+  var dnModeSent = false;
+  setInterval(function(){ if (ready && !dnModeSent){ dnModeSent = true; cmd('revive:' + dnReviveMode()); } if (!ready) dnModeSent = false; }, 500);
+  // The settings row (called from the Social > Settings tab).
+  function dnSettingsRow(sec){
+    var row = el('div', 'setrow'), seg = el('div', 'seg');
+    seg.setAttribute('data-t', 'revive-mode'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Revive input');
+    [['hold', 'Hold'], ['toggle', 'Press to start/stop']].forEach(function(o){
+      var b = el('button', 'btn' + (dnReviveMode() === o[0] ? ' on' : ''), o[1]);
+      b.setAttribute('aria-pressed', dnReviveMode() === o[0] ? 'true' : 'false');
+      b.onclick = function(){
+        dnSetReviveMode(o[0]);
+        Array.prototype.forEach.call(seg.children, function(c){ var on = c === b; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      };
+      seg.appendChild(b);
+    });
+    row.appendChild(el('div', 'setlbl', 'Revive'));
+    row.appendChild(seg);
+    sec.appendChild(row);
+    sec.appendChild(el('div', 'note', 'Reviving a downed player: hold Activate on them, or press it once to start and again to stop.'));
+  }
+  function dnOthers(){ return dn.snap && dn.snap.on && Array.isArray(dn.snap.others) ? dn.snap.others : []; }
+  function dnOther(id){ var o = dnOthers(); for (var i = 0; i < o.length; i++) if (o[i].id === id) return o[i]; return null; }
+  // Party frame: "DOWN 23 s" beside a member the server says is down (rows carry playerId).
+  function dnPartyTag(r){
+    var o = r && typeof r.playerId === 'number' ? dnOther(r.playerId) : null;
+    if (!o) return '';
+    var left = dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused);
+    return ' <span class="dn">DOWN ' + Math.ceil(left / 1000) + ' s' + (o.held ? ', being revived' : '') + '</span>';
+  }
+  function dnPartySig(){ return dnOthers().map(function(o){ return o.id + ':' + Math.ceil(dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused) / 1000) + (o.held ? 'h' : '') + ((o.helpAgoMs || 1e9) < 6000 ? 'p' : ''); }).join(','); }
+  function dnIsDown(r){ return !!(r && typeof r.playerId === 'number' && dnOther(r.playerId)); }
+  var DN_EXT = /^-?\d+,-?\d+$/;
+  // Compass marks for downed party members: from where they FELL (PlayerDowned), so a member in
+  // another cell still has a direction -- exteriors share one coordinate space; an interior only
+  // when we are in the same one (the frame row names the cell otherwise).
+  function dnCompassMarks(me, myCell, rows){
+    var out = '';
+    if (typeof me.x !== 'number') return out;
+    rows.forEach(function(r){
+      var o = typeof r.playerId === 'number' ? dnOther(r.playerId) : null;
+      if (!o || !o.cellKey) return;
+      var sameSpace = o.cellKey === myCell || (DN_EXT.test(o.cellKey) && DN_EXT.test(myCell || ''));
+      if (!sameSpace) return;
+      var b = partyBearing(me, o, me.yaw), sl = compassSlot(b.rel), help = (o.helpAgoMs || 1e9) + (performance.now() - dn.seenAt) < 6000;
+      out += '<span class="mk dn' + (help ? ' help' : '') + '" style="left:' + sl.pct + '%">' + sl.edge + '\u271A ' + esc(String(r.name).slice(0, 6)) + ' ' + b.dist + 'm</span>';
+    });
+    return out;
+  }
+  // Markers over the bodies (projected by player.lua, 10 Hz) and the prompt / centre ring.
+  var dnMarksRaw = null, dnMarks = [];
+  function dnFrame3(){
+    var now = performance.now(), m = mpState() || {}, age = now - dn.seenAt;
+    if (m.downedMarks !== dnMarksRaw){ dnMarksRaw = m.downedMarks; dnMarks = pj(dnMarksRaw) || []; }
+    var layer = dnEl('omw-dn-marks');
+    if (layer){
+      var html = '', W = window.innerWidth, H = window.innerHeight;
+      (dn.snap && dn.snap.on ? dnMarks : []).forEach(function(k){
+        var o = dnOther(k.id); if (!o) return;
+        var left = dnLeft(o.bleedMs, dn.seenAt, now, o.paused), tot = dn['max' + o.id] = Math.max(dn['max' + o.id] || 0, left) || 1;
+        var help = (o.helpAgoMs || 1e9) + age < 6000;
+        html += '<div class="dm' + (o.held ? ' held' : '') + (help ? ' help' : '') + '" style="left:' + Math.round(k.x * W) + 'px;top:' + Math.round(k.y * H) + 'px">'
+          + '<svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26" style="stroke-dasharray:' + DN_CIRC + ';stroke-dashoffset:' + dnRing(left / tot) + '"/></svg>'
+          + '<span class="lab">' + esc(o.name) + ' \u00b7 ' + (o.held ? 'being revived' : (help ? 'HELP! ' : '') + Math.ceil(left / 1000) + ' s') + '</span></div>';
+      });
+      if (layer.innerHTML !== html) layer.innerHTML = html;
+    }
+    var txt = dnEl('omw-rv-txt'), ring = dnEl('omw-rv-ring'), rv = dn.snap && dn.snap.on ? dn.snap.revive : null, pr = dn.snap && dn.snap.on ? dn.snap.prompt : null;
+    if (txt && ring){
+      var t = '';
+      if (rv && rv.state === 'holding'){
+        var el2 = Math.min(rv.holdMs, (rv.elapsedMs || 0) + age);
+        ring.style.display = '';
+        ring.querySelector('.fg').style.strokeDasharray = DN_CIRC;
+        ring.querySelector('.fg').style.strokeDashoffset = dnRing(el2 / rv.holdMs);
+        t = 'Reviving ' + esc(rv.name) + (dn.snap.mode === 'toggle' ? ' - press <kbd>Activate</kbd> to stop' : '');
+      } else {
+        ring.style.display = 'none';
+        if (rv) t = 'Reviving ' + esc(rv.name) + '\u2026';
+        else if (pr && !dnSelf()) t = (dn.snap.mode === 'toggle' ? 'Press' : 'Hold') + ' <kbd>Activate</kbd> to revive ' + esc(pr.name);
+      }
+      if (txt.innerHTML !== t){ txt.innerHTML = t; if (t) dnSay(txt.textContent); }
+    }
+    var mg = dnEl('omw-rv-msg'), msg = dn.snap && dn.snap.msg;
+    if (mg){ var mt = msg && !dnSelf() ? msg.text : ''; if (mg.textContent !== mt) mg.textContent = mt; }
+    requestAnimationFrame(dnFrame3);
+  }
+  requestAnimationFrame(dnFrame3);
   // ==== OT3-294 DOWNED JS: END ====
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal

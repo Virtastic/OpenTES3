@@ -1202,6 +1202,14 @@ local function start()
             local p = puppets[puppetBodies[obj.id] or false]
             return p ~= nil and p.obj.id == obj.id and p.obj:isValid()
         end,
+        -- OT3-294: Activate on a player's body (refused above, as always) is reported to the
+        -- player script, which starts a hold-to-revive when that player is downed. Nothing at
+        -- all without the session flag, and never on the peer.
+        puppetActivatedFn = function(obj)
+            if not (net.flags or {}).downed or mp.isSystem() then return end
+            local id = puppetBodies[obj.id]
+            if id then toPlayer('MP_PuppetActivated', { id = id }) end
+        end,
         -- The body that embodies a given player HERE. On the sim peer that is their avatar,
         -- which is what a bounty has to be attached to for the world to react to them.
         avatarObjFn = function(id)

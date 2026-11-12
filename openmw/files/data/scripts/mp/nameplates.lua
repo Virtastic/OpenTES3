@@ -17,8 +17,10 @@ M.MAX_DIST = 3500 -- game units (~50 m); beyond it a name is unreadable anyway
 M.RATE = 0.1
 M.HEAD_Z = 120 -- above the body's origin (feet) to above the head
 
-function M.label(name, title)
+-- OT3-294: `status` ("Downed") replaces the title line while it applies.
+function M.label(name, title, status)
     name = tostring(name or '?')
+    if status and status ~= '' then return name .. '\n' .. tostring(status) end
     if title and title ~= '' then return name .. '\n' .. tostring(title) end
     return name
 end
@@ -41,7 +43,10 @@ end
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil }
 function M.new(env)
-    local self = { enabled = true, list = {}, pool = {}, acc = 0 }
+    local self = { enabled = true, list = {}, pool = {}, acc = 0, status = {} }
+
+    -- OT3-294: id -> status line (downed players), set by player.lua.
+    function self.setStatus(map) self.status = map or {} end
 
     function self.setEnabled(on)
         self.enabled = on == true
@@ -64,7 +69,7 @@ function M.new(env)
         local live = {}
         for _, p in ipairs(self.list) do
             local pos = env.posOf(p.obj)
-            if pos then live[#live + 1] = { id = p.id, name = p.name, title = p.title, pos = { x = pos.x, y = pos.y, z = pos.z + M.HEAD_Z } } end
+            if pos then live[#live + 1] = { id = p.id, name = p.name, title = p.title, status = self.status[p.id], pos = { x = pos.x, y = pos.y, z = pos.z + M.HEAD_Z } } end
         end
         local sel = M.select(live, cam)
         local shown = 0
@@ -72,7 +77,7 @@ function M.new(env)
             local sx, sy = env.project(p.pos.x, p.pos.y, p.pos.z)
             local e = self.pool[i]
             if not e then e = env.create(); self.pool[i] = e end
-            if sx then e.show(M.label(p.name, p.title), sx, sy); shown = shown + 1 else e.hide() end
+            if sx then e.show(M.label(p.name, p.title, p.status), sx, sy); shown = shown + 1 else e.hide() end
         end
         for i = #sel + 1, #self.pool do self.pool[i].hide() end
         return shown

@@ -719,7 +719,12 @@ function quests.onNpcActivate(obj, actor)
     -- a dialogue window on a friend (blank: the puppet record has no dialogue) and, on a
     -- fallen friend, the LOOT window on their puppet -- a per-screen copy of their inventory
     -- that nothing on the wire backs. Player-to-player exchange is a drop and a pickup.
-    if deps.isMpPuppetFn and deps.isMpPuppetFn(obj) then return false end
+    -- OT3-294: still refused here (exactly as before), but the press is reported: on a DOWNED
+    -- player's body it is the start of a hold-to-revive (player.lua decides; flag-gated).
+    if deps.isMpPuppetFn and deps.isMpPuppetFn(obj) then
+        if deps.puppetActivatedFn then pcall(deps.puppetActivatedFn, obj) end
+        return false
+    end
     if not npcAddr(obj) then return end -- no portable ref: cannot be arbitrated
     -- A CORPSE IS LOOTED, NOT TALKED TO. Locked like a conversation, the loot window held the
     -- lock until the looter left the cell, and everyone else was told "talking to <them>".

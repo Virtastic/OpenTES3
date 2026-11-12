@@ -730,6 +730,7 @@ local DOWNED_SOUNDS = {
     down = 'Health Damage', other_down = 'Health Damage', complete = 'restoration hit',
     bleedout = 'Spell Failure Restoration', help = 'mysticism hit', loop = 'restoration cast',
 }
+local downedUi -- part 3 state, below
 local downedState = require('scripts.mp.downed').new({
     now = function() return core.getRealTime() end,
     send = function(name, body) mp.sendEvent(name, body) end,
@@ -740,23 +741,84 @@ local downedState = require('scripts.mp.downed').new({
         elseif kind == 'loop_stop' then pcall(ambient.stopSound, DOWNED_SOUNDS.loop)
         elseif DOWNED_SOUNDS[kind] then pcall(ambient.playSound, DOWNED_SOUNDS[kind]) end
     end,
-    publish = function(snap) mp.set('downed', json.encode(snap)) end,
+    publish = function(snap)
+        mp.set('downed', json.encode(snap))
+        -- OT3-294 part 3: the nameplate of a downed player reads "Downed".
+        local st = {}
+        for _, o in ipairs(snap.others or {}) do st[o.id] = o.held and 'Downed - being revived' or 'Downed' end
+        downedUi.status = st
+        if plates then plates.setStatus(st) end
+    end,
 })
+-- Part 3 state: the bodies in view (for the marker), the reviver's control override, the
+-- Activate edge (toggle mode), the marker mirror's last value and cadence.
+downedUi = { status = {}, bodies = {}, overridden = false, activateWas = false, marksSaid = nil, marksAt = 0, env = nil }
 local downedJoined = false
 local function downedTick()
     local joined = mp.status().state == 'Joined'
     -- A new session forgets the old one's downs; the server re-sends what is true on join.
     if joined ~= downedJoined then downedJoined = joined; if not joined then downedState.reset() end end
-    if not downedState.isOn() then downedState.flush(); return end
+    if not downedState.isOn() then
+        if downedUi.overridden then downedUi.overridden = false; pcall(I.Controls.overrideCombatControls, false) end
+        downedState.flush()
+        return
+    end
     local okD, dead = pcall(types.Actor.isDead, self)
     local pos = self.position
     local okY, yaw = pcall(function() return self.rotation:getYaw() end)
+    local okA, held = pcall(input.getBooleanActionValue, 'Activate')
+    held = okA and held == true
+    local now = core.getRealTime()
+    -- Toggle mode: a second press anywhere lets go (the module ignores the press that started it).
+    if held and not downedUi.activateWas then downedState.activatePressed() end
+    downedUi.activateWas = held
+    local okS, stance = pcall(types.Actor.getStance, self)
+    local okM, uiMode = pcall(function() return I.UI.getMode() end)
     downedState.tick({
         dead = okD and dead == true,
         pos = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
         yaw = okY and yaw or 0,
         cellKey = cellKey(),
+        activateHeld = held,
+        uiMode = okM and uiMode or nil,
+        -- DRAWING a weapon or spell (a stance change since the hold began -- one already out is
+        -- fine), or swinging, lets go. The override below blocks the keys; this catches the rest.
+        combat = (okS and stance ~= downedUi.stance0 and stance ~= types.Actor.STANCE.Nothing) or ((self.controls.use or 0) ~= 0),
+        knocked = now < knockedUntil,
     })
+    -- While we hold: no attack or cast, and walking speed at most.
+    local reviving = downedState.reviving()
+    if not reviving and okS then downedUi.stance0 = stance end
+    if reviving ~= downedUi.overridden then
+        downedUi.overridden = reviving
+        pcall(I.Controls.overrideCombatControls, reviving)
+    end
+    if reviving then self.controls.run = false end
+    -- The marker over each downed body: projected here (the engine has the camera), drawn by
+    -- the page. 10 Hz, and only while somebody is down.
+    if now - downedUi.marksAt >= 0.1 then
+        downedUi.marksAt = now
+        local list = {}
+        if next(downedState.others) then
+            if not downedUi.env then
+                local okE, env = pcall(nameplates.engineEnv)
+                if okE then
+                    env.screen = function() local okZ, z = pcall(ui.screenSize); if okZ and z then return z.x, z.y end end
+                    downedUi.env = env
+                end
+            end
+            local env = downedUi.env
+            local cam = env and env.cameraPos()
+            if cam then
+                list = require('scripts.mp.downed').marks(downedState.others, env, { x = cam.x, y = cam.y, z = cam.z }, function(id)
+                    local b = downedUi.bodies[id]
+                    return b and env.posOf(b) or nil
+                end)
+            end
+        end
+        local said = json.encode(list)
+        if said ~= downedUi.marksSaid then downedUi.marksSaid = said; mp.set('downedMarks', said) end
+    end
     downedState.flush()
 end
 
@@ -771,7 +833,7 @@ local TEST_HOOKS = (function()
 end)()
 local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
-    downed = true } -- OT3-294
+    downed = true, revive = true } -- OT3-294
 
 local function dispatch(cmd)
     if type(cmd) ~= 'string' then return end
@@ -779,6 +841,9 @@ local function dispatch(cmd)
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
     if cmd == 'downed:giveup' then downedState.giveUp(); return end
     if cmd == 'downed:help' then downedState.callHelp(); return end
+    -- OT3-294: Settings > Revive: hold (default) or toggle, persisted by the page.
+    local reviveMode = cmd:match('^revive:(%a+)$')
+    if reviveMode then downedState.setMode(reviveMode); return end
     do
         -- Phase C: 'social:<Op>:<arg>'. The arg is a display NAME for FriendRequest and
         -- BlockAdd (what a player types) and an ACCOUNT KEY for everything else, matching
@@ -1708,8 +1773,10 @@ local script = {
         MP_Nameplates = function(data)
             -- OT3-294: the downed events carry ids only; the bodies in view carry the names.
             local names = {}
-            for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name end end
+            local bodies = {}
+            for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name; bodies[p.id] = p.obj end end
             downedState.setNames(names)
+            downedUi.bodies = bodies
             if not plates then
                 local ok, env = pcall(nameplates.engineEnv)
                 if not ok then return end
@@ -1717,6 +1784,13 @@ local script = {
                 plates.setEnabled(platesOn)
             end
             plates.setPlates(data.plates)
+            plates.setStatus(downedUi.status)
+        end,
+        -- OT3-294 part 3: Activate went down on a player's body (global.lua, flag-gated). On a
+        -- downed player it starts (or, in toggle mode, ends) a hold; otherwise nothing, as before.
+        MP_PuppetActivated = function(data)
+            downedState.activate(data.id)
+            downedState.flush()
         end,
         UiModeChanged = function(data)
             -- OT3-105: in a menu or a conversation we are not playing: tell the server so the

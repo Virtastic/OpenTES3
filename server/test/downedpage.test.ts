@@ -22,7 +22,7 @@ function block(kind: string): string {
 test('downed overlay: one markup, one CSS and one JS block, each delimited', opts, () => {
   for (const k of ['MARKUP', 'CSS', 'JS']) block(k);
   const mk = block('MARKUP');
-  for (const id of ['omw-downed', 'omw-dn-bleed', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why', 'omw-dn-giveup', 'omw-dn-help', 'omw-protect', 'omw-dn-live']) {
+  for (const id of ['omw-dn-marks', 'omw-revive', 'omw-rv-ring', 'omw-rv-txt', 'omw-rv-msg', 'omw-downed', 'omw-dn-bleed', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why', 'omw-dn-giveup', 'omw-dn-help', 'omw-protect', 'omw-dn-live']) {
     assert.match(mk, new RegExp(`id="${id}"`), `#${id} present`);
   }
   assert.match(mk, /id="omw-dn-live" role="status" aria-live="polite"/, 'state changes are announced politely');
@@ -35,7 +35,7 @@ test('downed overlay: one markup, one CSS and one JS block, each delimited', opt
 
 test('downed overlay CSS: reduced motion, phone width, no colour-only cue', opts, () => {
   const css = block('CSS');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-protect\{ animation:none !important; transition:none !important; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-protect, #omw-revive, #omw-revive \*, #omw-dn-marks \*\{ animation:none !important; transition:none !important; \}/);
   assert.match(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'fits a phone with a 16px gutter');
   assert.match(css, /grayscale\(1\) brightness\(\.7\)/, 'edges are desaturated and darkened');
   assert.doesNotMatch(css, /@keyframes/, 'nothing pulses');
@@ -73,4 +73,34 @@ test('downed overlay math: timers animate from the snapshot, holds fire once', o
   assert.equal(dnHoldStep(h, true, 1700, 2000), 'holding');
   assert.equal(dnHoldStep(h, true, 3700, 2000), 'fire', 'two full seconds');
   assert.equal(dnHoldStep(h, true, 3800, 2000), 'done', 'fires once');
+});
+
+test('revivers: prompt, centre ring from the server, markers, party frame, compass, settings', opts, () => {
+  const js = block('JS');
+  assert.match(js, /'Hold'\) \+ ' <kbd>Activate<\/kbd> to revive ' \+ esc\(pr\.name\)/, 'the prompt names the downed player');
+  assert.match(js, /if \(rv && rv\.state === 'holding'\)\{/, 'the centre ring runs only once the server said the hold started');
+  assert.match(js, /m\.downedMarks !== dnMarksRaw/, 'markers come from player.lua\'s projection');
+  assert.match(js, /localStorage\.getItem\('omw\.reviveMode'\)/);
+  assert.match(js, /cmd\('revive:' \+ m\)/);
+  // the hooks outside the block are one call each
+  assert.match(html, /Math\.round\(\(me\.yaw\|\|0\)\*20\), dnPartySig\(\)\]\); \/\/ OT3-294/);
+  assert.match(html, /\+dnPartyTag\(r\)\+/);
+  assert.match(html, /if \(dnIsDown\(r\)\) return; \/\/ OT3-294/);
+  assert.match(html, /cp\.innerHTML = marks \+ dnCompassMarks\(me, myCell, rows\); \/\/ OT3-294/);
+  assert.match(html, /dnSettingsRow\(sec\); \/\/ OT3-294/);
+});
+
+test('compass: a downed member in another EXTERIOR cell still has a direction', opts, () => {
+  const m = /\/\*PARTYCOMPASS\*\/([\s\S]*?)\/\*END PARTYCOMPASS\*\//.exec(html)!;
+  const js = block('JS');
+  const fn = /function dnCompassMarks[\s\S]*?\n  \}\n/.exec(js)![0];
+  const ext = /var DN_EXT = [^\n]+\n/.exec(js)![0];
+  const others = [{ id: 7, name: 'Ann', cellKey: '3,4', x: 1000, y: 0, z: 0, bleedMs: 30000 }];
+  const marks = new Function('esc', 'dnOther', 'dn', 'performance', `${m[1]}; ${ext}; ${fn}; return dnCompassMarks;`)(
+    (x: string) => x, (id: number) => others.find((o) => o.id === id) ?? null, { seenAt: 0 }, { now: () => 0 },
+  ) as (me: object, cell: string, rows: object[]) => string;
+  const row = { playerId: 7, name: 'Ann', cell: '3,4' };
+  assert.match(marks({ x: 0, y: 0, yaw: 0 }, '2,4', [row]), /class="mk dn".*Ann 14m/, 'another exterior cell: east of us');
+  assert.equal(marks({ x: 0, y: 0, yaw: 0 }, 'balmora, guild of mages', [row]), '', 'we are inside elsewhere: frame only');
+  assert.equal(marks({ x: 0, y: 0, yaw: 0 }, '2,4', [{ playerId: 8, name: 'Bo' }]), '', 'not downed: none');
 });

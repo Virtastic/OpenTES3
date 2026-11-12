@@ -6938,7 +6938,10 @@ do
   check('no flag: a PlayerDowned changes nothing', not s.isOn() and not s.isDowned())
   check('no flag: give up and help send nothing', not s.giveUp() and not s.callHelp() and #sent == 0)
   s.flush()
-  check('no flag: the page is told off (no overlay)', pub and pub.on == false and pub.self == nil)
+  check('no flag: nothing is even mirrored to the page', pub == nil)
+  s.reset()
+  s.flush()
+  check('a session reset tells the page "off" (the overlay goes)', pub and pub.on == false and pub.self == nil)
 
   s = mk()
   s.onDowned(ev({ id = 1, bleedMs = 45000, downs = 1, cellKey = '0,0', x = 10, y = 20, z = 0 }))
@@ -7008,12 +7011,192 @@ do
   check('the stand-up sets fatigue to fatigueFraction x base, then clears the overlay',
     pl:find('f.current = math.max(0, math.floor(f.base * tonumber(data.fatigueFraction)))', 1, true) ~= nil
     and pl:find('downedState.onResurrect(data)', 1, true) ~= nil)
-  check('the page commands are allowed in a release build', pl:find('downed = true } -- OT3-294', 1, true) ~= nil
+  check('the page commands are allowed in a release build', pl:find('downed = true, revive = true } -- OT3-294', 1, true) ~= nil
     and pl:find("if cmd == 'downed:giveup' then downedState.giveUp(); return end", 1, true) ~= nil
     and pl:find("if cmd == 'downed:help' then downedState.callHelp(); return end", 1, true) ~= nil)
   check('the PlayerDeath resend is untouched', io.open(MP .. 'identity.lua'):read('*a'):find("if dead and wasDead and now - (deathSentAt or 0) >= 5 then", 1, true) ~= nil)
   check('downed.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/downed.lua', 1, true) ~= nil)
   package.loaded['scripts.mp.downed'] = nil
+end
+
+-- OT3-294 part 3: everyone else's client -- the reviver's intent, the prompt, the marker.
+print('OT3-294 revivers\' client')
+do
+  package.loaded['scripts.mp.downed'] = nil
+  local D = require('scripts.mp.downed')
+  local t, sent, sounds = 100, {}, {}
+  local function mk()
+    sent, sounds = {}, {}
+    return D.new({ now = function() return t end, send = function(n, b) sent[#sent + 1] = { n = n, b = b } end,
+      sound = function(k) sounds[#sounds + 1] = k end })
+  end
+  local FLAG = { holdMs = 5000, range = 150, protectMs = 3000, reviveBy = 'anyone' }
+  local function ev(tbl) tbl.me = 1; tbl.flag = FLAG; return tbl end
+  local function names() local o = {}; for _, x in ipairs(sent) do o[#o + 1] = x.n end; return table.concat(o, ',') end
+  local HERE = { pos = { x = 0, y = 0, z = 0 }, yaw = 0, cellKey = '0,0', activateHeld = true }
+  local function ctx(over) local c = {}; for k, v in pairs(HERE) do c[k] = v end; for k, v in pairs(over or {}) do c[k] = v end; return c end
+
+  local s = mk()
+  check('no flag: Activate on any body is not ours (today\'s behaviour)', s.activate(2) == nil and #sent == 0)
+  s.onDowned(ev({ id = 2, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 0, y = 100, z = 0 }))
+  s.names[2] = 'Ann'
+  check('a downed player is tracked, with a sound', s.others[2] ~= nil and sounds[1] == 'other_down')
+  check('Activate on a body that is NOT downed: nothing (as today)', s.activate(3) == nil and #sent == 0)
+  check('Activate on our own id: nothing', s.activate(1) == nil)
+  -- prompt: in range and in front; not behind, not far, not someone else's hold
+  s.tick(ctx({ activateHeld = false }))
+  check('in range and looking at the body: the prompt names them', s.prompt and s.prompt.id == 2 and s.prompt.name == 'Ann')
+  s.tick(ctx({ activateHeld = false, yaw = math.pi }))
+  check('looking away: no prompt', s.prompt == nil)
+  s.tick(ctx({ activateHeld = false, pos = { x = 0, y = -200, z = 0 } }))
+  check('out of range: no prompt', s.prompt == nil)
+
+  -- hold: key down -> ReviveStart; the ring waits for the server
+  check('Activate on a downed body: ReviveStart {id}', s.activate(2) == 'start' and sent[1].n == 'ReviveStart' and sent[1].b.id == 2)
+  check('pending until the server says so (no ring yet)', s.snapshot().revive.state == 'pending' and s.snapshot().prompt == nil)
+  t = t + 0.3
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 29000 }))
+  t = t + 2
+  local r = s.snapshot().revive
+  check('ReviveState byId = us: the ring runs from ITS arrival', r.state == 'holding' and r.elapsedMs == 2000 and sounds[#sounds] == 'loop_start')
+  check('looking away is NOT a cancel', s.tick(ctx({ yaw = math.pi })) == nil and s.reviving())
+  check('a repeat press while holding sends nothing', s.activate(2) == nil and #sent == 1)
+  for _, case in ipairs({
+    { 'releasing the key', { activateHeld = false }, 'released' },
+    { 'walking out of range', { pos = { x = 0, y = 300, z = 0 } }, 'too_far' },
+    { 'a different cell', { cellKey = '1,0' }, 'too_far' },
+    { 'opening a menu', { uiMode = 'Interface' }, 'menu' },
+    { 'drawing / attacking', { combat = true }, 'combat' },
+    { 'being knocked down', { knocked = true }, 'knocked' },
+  }) do
+    sent = {}
+    s.revive = { id = 2, state = 'holding', holdMs = 5000, at = t, pressedAt = t }
+    local cause = s.tick(ctx(case[2]))
+    check(case[1] .. ' cancels: ReviveCancel', cause == case[3] and names() == 'ReviveCancel' and not s.reviving(), tostring(cause) .. ' ' .. names())
+  end
+  sounds = {}
+  s.revive = { id = 2, state = 'holding', holdMs = 5000, at = t, pressedAt = t }
+  sent = {}
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'too_far' }))
+  check('the server cancelling our hold: stop, say why, no second cancel', not s.reviving() and #sent == 0 and s.msg.text == 'You moved too far away.' and sounds[1] == 'loop_stop')
+
+  -- someone else's hold: marker shows it, prompt hidden, our press refused locally
+  s.onReviveState(ev({ id = 2, byId = 5, holdMs = 5000, bleedMs = 25000 }))
+  s.names[5] = 'Cy'
+  s.tick(ctx({ activateHeld = false }))
+  local o = s.snapshot().others[1]
+  check('another reviver: the marker says being revived, the prompt is hidden', o.held and o.held.by == 'Cy' and o.paused and s.prompt == nil)
+  sent = {}
+  check('...and our press is answered locally', s.activate(2) == nil and #sent == 0 and s.msg.text == 'Ann is already being revived.')
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+
+  -- ReviveResult reasons, in plain words
+  for reason, text in pairs({ too_far = 'Too far away.', busy = 'Close the menu first.', already = 'Ann is already being revived.',
+      not_downed = 'Ann is not down any more.', not_allowed = 'You cannot revive Ann.', self = 'You cannot revive yourself.' }) do
+    s.revive = { id = 2, state = 'pending', holdMs = 5000, pressedAt = t }
+    s.onResult({ ok = false, id = 2, reason = reason, me = 1, flag = FLAG })
+    check('ReviveResult ' .. reason .. ': "' .. text .. '"', s.msg.text == text and not s.reviving())
+  end
+
+  -- toggle mode
+  s.setMode('toggle')
+  sent = {}
+  check('toggle: a press starts', s.activate(2) == 'start' and names() == 'ReviveStart')
+  t = t + 0.1
+  check('toggle: the same press seen as a key edge does not stop it', s.activatePressed() == nil and s.reviving())
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  check('toggle: letting go of the key is not a cancel', s.tick(ctx({ activateHeld = false })) == nil and s.reviving())
+  t = t + 1
+  check('toggle: a second press stops it', s.activatePressed() == 'cancel' and names() == 'ReviveStart,ReviveCancel')
+  check('toggle: ...and the activation event of that same press does not restart it', s.activate(2) == 'cancel' and names() == 'ReviveStart,ReviveCancel')
+  t = t + 1
+  check('toggle: pressing on the body again starts again', s.activate(2) == 'start')
+  check('toggle: pressing on the body while holding stops', s.activate(2) == 'cancel' and not s.reviving())
+  s.setMode('hold')
+
+  -- completion, DownedEnd, help ping, late joiner
+  sounds = {}
+  s.activate(2)
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 25000 }))
+  s.onRevived(ev({ id = 2, byId = 1, method = 'hold', protectMs = 3000 }))
+  check('PlayerRevived by us: marker gone, completion sound, said', s.others[2] == nil and not s.reviving()
+    and sounds[#sounds] == 'complete' and s.msg.text == 'You revived Ann.')
+  s.onDowned(ev({ id = 4, bleedMs = 20000, downs = 2, cellKey = '0,0', x = 50, y = 50, z = 0 }))
+  s.onHelp(ev({ id = 4, cellKey = '0,0', x = 50, y = 50, z = 0 }))
+  check('DownedHelp: a ping for the page and a sound', s.ping and s.ping.id == 4 and sounds[#sounds] == 'help' and s.snapshot().others[1].helpAgoMs == 0)
+  s.onDownedEnd(ev({ id = 4, reason = 'giveup' }))
+  check('PlayerDownedEnd: the marker clears', s.others[4] == nil)
+  -- a late joiner: PlayerDowned then ReviveState with the FULL holdMs
+  s = mk()
+  s.onDowned(ev({ id = 6, bleedMs = 12000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  s.onReviveState(ev({ id = 6, byId = 7, holdMs = 5000, bleedMs = 12000 }))
+  t = t + 1
+  o = s.snapshot().others[1]
+  check('late joiner: marker with the frozen bleed and the hold ring from arrival', o.bleedMs == 12000 and o.paused and o.held.elapsedMs == 1000)
+  s = mk()
+  s.onReviveState(ev({ id = 8, byId = 7, holdMs = 5000, bleedMs = 9000 }))
+  check('a ReviveState before any PlayerDowned still tracks them (no marker until placed)', s.others[8] and s.others[8].unplaced
+    and #D.marks(s.others, { screen = function() return 100, 100 end, project = function() return 50, 50 end }, { x = 0, y = 0, z = 0 }) == 0)
+  -- the marker projection
+  s.onDowned(ev({ id = 9, bleedMs = 9000, downs = 1, cellKey = '0,0', x = 100, y = 0, z = 0 }))
+  local mk2 = D.marks(s.others, { screen = function() return 800, 600 end, project = function() return 400, 150 end }, { x = 0, y = 0, z = 0 })
+  check('marks: normalised viewport position per downed body', #mk2 == 1 and mk2[1].id == 9 and mk2[1].x == 0.5 and mk2[1].y == 0.25)
+  check('marks: behind the camera / too far = none',
+    #D.marks(s.others, { screen = function() return 800, 600 end, project = function() return nil end }, { x = 0, y = 0, z = 0 }) == 0
+    and #D.marks(s.others, { screen = function() return 800, 600 end, project = function() return 1, 1 end }, { x = 9000, y = 0, z = 0 }) == 0)
+  -- a reviver who goes down stops holding (and the server cancels with reviver_down)
+  s = mk()
+  s.onDowned(ev({ id = 2, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.activate(2)
+  s.onDowned(ev({ id = 1, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  check('going down ourselves ends our hold', not s.reviving() and s.isDowned())
+  check('while down we cannot start one', s.activate(2) == nil)
+
+  -- nameplates
+  package.loaded['scripts.mp.nameplates'] = nil
+  local NP = require('scripts.mp.nameplates')
+  check('nameplate: "Downed" replaces the title line', NP.label('Ann', 'Journeyman', 'Downed') == 'Ann\nDowned' and NP.label('Ann', 'Journeyman') == 'Ann\nJourneyman')
+  local shown = {}
+  local pl = NP.new({ cameraPos = function() return { x = 0, y = 0, z = 0 } end, posOf = function(o) return o end,
+    project = function() return 1, 1 end, create = function() return { show = function(txt) shown[#shown + 1] = txt end, hide = function() end } end })
+  pl.setPlates({ { id = 2, name = 'Ann', title = 'Hireling', obj = { x = 10, y = 0, z = 0 } } })
+  pl.setStatus({ [2] = 'Downed' })
+  pl.update(1)
+  check('nameplate of a downed puppet reads Downed', shown[1] == 'Ann\nDowned')
+
+  -- wiring: the Activate intercept, flag-gated, only on puppets; NPCs untouched
+  local MP = './openmw/files/data/scripts/mp/'
+  local q, gl, pls = io.open(MP .. 'quests.lua'):read('*a'), io.open(MP .. 'global.lua'):read('*a'), io.open(MP .. 'player.lua'):read('*a')
+  check('quests.lua: a puppet activation is still refused, and reported first',
+    q:find("    if deps.isMpPuppetFn and deps.isMpPuppetFn(obj) then\n        if deps.puppetActivatedFn then pcall(deps.puppetActivatedFn, obj) end\n        return false\n    end", 1, true) ~= nil)
+  check('global.lua reports it only with the flag, never on the peer, by player id',
+    gl:find("if not (net.flags or {}).downed or mp.isSystem() then return end\n            local id = puppetBodies[obj.id]\n            if id then toPlayer('MP_PuppetActivated', { id = id }) end", 1, true) ~= nil)
+  check('player.lua hands it to the state machine', pls:find('MP_PuppetActivated = function(data)\n            downedState.activate(data.id)', 1, true) ~= nil)
+  check('the reviver cannot attack or cast, and walks', pls:find('pcall(I.Controls.overrideCombatControls, reviving)', 1, true) ~= nil
+    and pls:find('if reviving then self.controls.run = false end', 1, true) ~= nil)
+  check('release key state comes from the Activate action', pls:find("pcall(input.getBooleanActionValue, 'Activate')", 1, true) ~= nil)
+  check('Settings > Revive reaches the engine', pls:find("local reviveMode = cmd:match('^revive:(%a+)$')", 1, true) ~= nil)
+
+  -- the real quests handler: puppet -> reported + refused; NPC path unchanged
+  fresh()
+  local env = stubs.install({})
+  package.loaded['scripts.mp.quests'] = nil
+  local okQ, quests = pcall(require, 'scripts.mp.quests')
+  if okQ then
+    local reported = {}
+    local player = { id = 'P' }
+    pcall(quests.init, { playerFn = function() return player end, isMpPuppetFn = function(o) return o.puppet == true end,
+      puppetActivatedFn = function(o) reported[#reported + 1] = o.id end, ownCellKeyFn = function() return '0,0' end })
+    local r1 = quests.onNpcActivate({ id = 'body', puppet = true }, player)
+    check('Activate on a player puppet: refused (false) and reported', r1 == false and reported[1] == 'body')
+    local okN = pcall(quests.onNpcActivate, { id = 'npc', puppet = false, isValid = function() return true end }, player)
+    check('Activate on an NPC: not reported', #reported == 1, tostring(okN))
+  else
+    check('quests.lua loads under the stubs', false, tostring(quests))
+  end
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.downed'] = nil
+  package.loaded['scripts.mp.nameplates'] = nil
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

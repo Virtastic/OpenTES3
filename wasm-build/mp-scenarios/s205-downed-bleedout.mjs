@@ -1,0 +1,51 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s205 (OT3-294): NOBODY COMES, OR YOU GIVE UP. [rules] downed = true.
+//   (c) A is downed and B stays away: the bleed-out (30 s here) runs out and A respawns the
+//       usual way (PlayerDownedEnd bleedout, then the respawn teleport to the harness point).
+//   (d) A goes down again and holds G for 2 s: DownedGiveUp, an immediate respawn.
+// Written without a run (no client bake in the authoring session): see the ticket's checklist.
+import assert from 'node:assert/strict';
+import { DOWNED_RULES, G, STEP, twoPlayers, downA, downedOf } from './_downed.mjs';
+
+export const serverRules = DOWNED_RULES;
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+const RESPAWN = { x: 216831, y: 204909, z: 513 }; // the harness [rules] respawn point
+const near = (p) => p && Math.hypot(p.x - RESPAWN.x, p.y - RESPAWN.y) < 256;
+
+export default async function run(ctx) {
+  const p = await twoPlayers(ctx, 'bleeda', 'bleedb');
+  const { a, b } = p;
+  await b.waitFor('window.omw.state.pvp === "true"', STEP, 'pvp on');
+
+  // ---- (c) bleed out --------------------------------------------------------------------
+  await downA(ctx, p);
+  const t0 = Date.now();
+  // The ring counts down locally from the server's number.
+  const s1 = (await downedOf(a)).self.bleedMs;
+  await ctx.sleep(3_000);
+  const ring = Number(await a.eval('document.querySelector("#omw-dn-bleed .num").textContent'));
+  assert.ok(ring <= Math.ceil(s1 / 1000) - 2, `the bleed ring runs down (${s1} ms -> ${ring} s shown)`);
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 45_000, 'the overlay clears at the bleed-out');
+  ctx.log(`bled out after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(4000)), 'the server logged the bleed-out');
+  await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-${RESPAWN.x},p.y-${RESPAWN.y})<256;})()`, 20_000, 'the usual respawn followed');
+  await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the respawn');
+  await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).length===0;})()', 5_000, 'B\'s marker for A cleared');
+
+  // ---- (d) give up ------------------------------------------------------------------------
+  // B comes to A (A is at the respawn point now) so A is not alone, then downs A again.
+  const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  await b.cmd(`snapto:${Math.round(pa.x + 300)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
+  await ctx.sleep(3_000);
+  await downA(ctx, p);
+  const t1 = Date.now();
+  await a.keyHold(G, 2_400);
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 5_000, 'giving up clears the overlay');
+  assert.ok(Date.now() - t1 < 8_000, 'the give-up respawn was immediate, not the bleed-out');
+  assert.ok(/downed\.end.*giveup/.test(ctx.serverLogTail(4000)), 'the server logged the give-up');
+  await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the give-up respawn');
+  assert.ok(near(JSON.parse(await a.eval('window.omw.state.pose||"null"'))), 'respawned at the respawn point');
+  for (const c of [a, b]) assert.equal(c.luaErrors().length, 0, 'Lua errors:\n' + c.luaErrors().join('\n'));
+}

@@ -85,7 +85,7 @@ function M.new(deps)
         prompt = nil,
         msg = nil, msgSeq = 0,
         ping = nil, pingSeq = 0,
-        dirty = true,
+        dirty = false, -- nothing is mirrored to the page until the feature speaks
     }
 
     local function now() return deps.now() end
@@ -116,6 +116,7 @@ function M.new(deps)
     local function stopRevive(sendCancel)
         if not S.revive then return end
         if sendCancel then send('ReviveCancel', {}) end
+        if sendCancel and S.mode == 'toggle' then S.toggleCancelAt = now() end
         if S.revive.state == 'holding' then sound('loop_stop') end
         S.revive = nil
         S.dirty = true
@@ -277,6 +278,8 @@ function M.new(deps)
         local o = S.others[id]
         if not o then return nil end
         if S.self then say(M.REFUSE_TEXT.not_allowed:format(nameOf(id))); return nil end
+        -- Toggle: the same press can arrive twice (the key edge and the activation event).
+        if S.mode == 'toggle' and S.toggleCancelAt and now() - S.toggleCancelAt < 0.4 then return 'cancel' end
         local r = S.revive
         if r and r.id == id then
             if S.mode == 'toggle' then stopRevive(true); return 'cancel' end
