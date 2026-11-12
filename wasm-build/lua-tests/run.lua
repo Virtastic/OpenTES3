@@ -11075,6 +11075,16 @@ do
       and g:find('local revived = hpWas and hpWas <= 0 and hpNow and hpNow > 0', 1, true) ~= nil)
 end
 
+-- Finding 35: retry.teleport ran onLanded unguarded on the immediate path.
+do
+  package.loaded['scripts.mp.retry'] = nil
+  local retry = require('scripts.mp.retry')
+  local o = { id = 'r1', isValid = function() return true end, teleport = function() end }
+  local ok, r = pcall(retry.teleport, o, '', { x = 0, y = 0, z = 0 }, function() error('follower gone') end)
+  check('retry.teleport: a throwing onLanded on the immediate path does not throw out of the move', ok and r == true, tostring(r))
+  package.loaded['scripts.mp.retry'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

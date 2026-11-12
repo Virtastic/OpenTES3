@@ -53,7 +53,9 @@ function retry.teleport(obj, cellArg, pos, onLanded, opts)
     local ok, err = doTeleport(obj, cellArg, pos, opts)
     if ok then
         teleports[id] = nil
-        if onLanded then onLanded() end
+        -- OT3-278: guarded as the tick's path is: the caller's callback must not undo a move
+        -- that happened by throwing out of it.
+        if onLanded then pcall(onLanded) end
         return true
     end
     warn(id, obj, 'teleport', err)
