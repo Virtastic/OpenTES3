@@ -1106,8 +1106,18 @@ Identity is the **account key** (`acct`) throughout, never the player id: ids ar
 per-session, so an id-keyed friendship would expire on every reconnect. The live
 `playerId` rides alongside and only while the friend is online.
 
-Client → server (event tier). `name` is a typed display name; `acct` is an account key
-returned by a previous `FriendList`:
+Client → server (event tier). `name` is a typed display name; `acct` is an account id
+returned by a previous `FriendList`.
+
+OT3-278: every account id another client receives (`FriendList` rows, `PresenceUpdate.acct`,
+`PresenceDelta`, `FriendRequestReceived`/`InviteReceived`/`PartyInviteReceived.fromAcct`,
+`PartyState.leader`/`members[].acct`/`phase.anchor`, `PartyUpdate`, `PartyFinder`,
+`PartyFollowPrompt.leaderAcct`, `PhaseShift.anchor`, the `SocialResult.detail` of
+`PartyDecline`/`PartyFollowDecline`) is an OPAQUE id (`p` + 20 hex, an HMAC of the account key
+under a per-world-process secret): stable while that world process runs, meaningless outside
+it. It is never the account key, which for a password account is the login name. Clients
+echo it back in `acct` unchanged; the server maps it back (a raw key is still accepted). Display
+names never fall back to the key (`Someone`).
 
 - `FriendRequest{name}` · `FriendAccept{name|acct}` · `FriendRemove{acct}` — accept takes the
   sender's NAME from the panel (the account key is not on the wire) and resolves it against

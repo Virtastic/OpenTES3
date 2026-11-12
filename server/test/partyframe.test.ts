@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-114 / OT3-120: the low-rate PartyUpdate behind the party frame and the compass.
 
+import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ function world() {
     const p = {
       id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: '0,0',
       pose: { x, y: 2, z: 3 },
-      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: b }) },
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: unwire(social, b) }) },
     } as unknown as Player;
     players.set(acct, p);
     return p;

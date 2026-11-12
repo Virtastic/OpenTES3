@@ -12,6 +12,7 @@ import type { Player, Roster } from './players';
 import { SocialStore, type AccountKey, type PresenceRow } from './socialstore';
 import type { LValue, LTable, JsLike } from '../proto/lser';
 import { log } from '../log';
+import { createHmac, randomBytes } from 'node:crypto';
 import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
 
@@ -141,6 +142,28 @@ export class Social {
     this.d = deps;
     this.tuning = tuning;
   }
+
+  // OT3-278: WHAT ANOTHER CLIENT IS TOLD AN ACCOUNT IS. The account key is the login identifier
+  // (for a password account, the login name: half a credential), and it rode every friend row,
+  // party row, finder row and invite to other players. The wire now carries an opaque id: an
+  // HMAC of the key under a per-process secret, so it is stable for the life of this world
+  // process (a heartbeat snapshot matches the last one) and means nothing outside it. Inbound
+  // `acct` fields are mapped back (acctIn); a raw key is still accepted, as before, for older
+  // clients and the harness. Staff tools read accounts server-side and are unaffected.
+  private readonly wireSecret = randomBytes(32);
+  private readonly fromWire = new Map<string, AccountKey>();
+  wireId(acct: AccountKey): string {
+    if (acct === '') return '';
+    const id = 'p' + createHmac('sha256', this.wireSecret).update(acct).digest('hex').slice(0, 20);
+    if (!this.fromWire.has(id)) {
+      if (this.fromWire.size > 200_000) this.fromWire.clear(); // bounded; a stale id answers no_such_player
+      this.fromWire.set(id, acct);
+    }
+    return id;
+  }
+  acctIn(v: string): AccountKey { return this.fromWire.get(v) ?? v; }
+  /** A display name for the wire: never the account key as a fallback. */
+  private nameOf(acct: AccountKey): string { return this.d.displayName(acct) ?? 'Someone'; }
 
   // Reports are retained by TIME, not count, so one player could file thousands inside the
   // window. A real report takes longer than this to write. Keyed per reporter AND target:
@@ -286,7 +309,7 @@ export class Social {
     const showWhere = available && where.cellKey !== undefined && this.maySeeLocation(viewer, subject);
     return {
       acct: subject,
-      name: this.d.displayName(subject) ?? subject,
+      name: this.nameOf(subject),
       online: available,
       // playerId is a LOCAL connection id and only means anything in this world — a friend
       // elsewhere is online with no id here, which is exactly right: you cannot click
@@ -330,7 +353,7 @@ export class Social {
         list.push(this.presenceView(a, subject));
       }
     }
-    for (const [viewer, changes] of out) viewer.peer.sendEvent('PresenceDelta', { changes: changes as unknown as never });
+    for (const [viewer, changes] of out) viewer.peer.sendEvent('PresenceDelta', { changes: changes.map((c) => ({ ...c, acct: this.wireId(c.acct) })) as unknown as never });
     return changed.length;
   }
 
@@ -347,9 +370,9 @@ export class Social {
   // during a reconnect comes back with the next snapshot.
   private sendFriendList(player: Player): void {
     const acct = player.accountKey;
-    const named = (a: AccountKey): { acct: string; name: string } => ({ acct: a, name: this.d.displayName(a) ?? a });
+    const named = (a: AccountKey): { acct: string; name: string } => ({ acct: this.wireId(a), name: this.nameOf(a) });
     player.peer.sendEvent('FriendList', {
-      friends: this.friendList(acct) as unknown as never,
+      friends: this.friendList(acct).map((f) => ({ ...f, acct: this.wireId(f.acct) })) as unknown as never,
       blocked: this.d.store.blockedBy(acct).map(named) as unknown as never,
       muted: this.d.store.mutesOf(acct).map(named) as unknown as never,
       requests: this.d.store.pendingFor(acct, this.d.now()).map(named) as unknown as never,
@@ -378,7 +401,7 @@ export class Social {
       const peer = this.onlinePlayer(f.account);
       if (!peer) continue;
       peer.peer.sendEvent('PresenceUpdate', {
-        acct,
+        acct: this.wireId(acct),
         online,
         ...(p ? { playerId: p.id } : {}),
       });
@@ -466,7 +489,7 @@ export class Social {
     }
     this.d.store.addRequest(from, to, now, this.tuning.requestTtlMs);
     const target = this.onlinePlayer(to);
-    target?.peer.sendEvent('FriendRequestReceived', { fromAcct: from, fromName: player.name });
+    target?.peer.sendEvent('FriendRequestReceived', { fromAcct: this.wireId(from), fromName: player.name });
     return 'sent';
   }
 
@@ -536,19 +559,18 @@ export class Social {
   private deliverInvite(to: AccountKey, from: AccountKey, fromName: string): void {
     const p = this.onlinePlayer(to);
     if (!p) return;
-    p.peer.sendEvent('InviteReceived', { fromAcct: from, fromName });
+    p.peer.sendEvent('InviteReceived', { fromAcct: this.wireId(from), fromName });
   }
 
   // Everything addressed to this player while they were elsewhere (or offline).
   private drainInvites(player: Player): void {
     for (const inv of this.d.store.invitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, inv.from)) continue;
-      this.deliverInvite(player.accountKey, inv.from,
-        this.d.displayName(inv.from) ?? inv.from);
+      this.deliverInvite(player.accountKey, inv.from, this.nameOf(inv.from));
     }
     for (const from of this.d.store.partyInvitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, from)) continue;
-      player.peer.sendEvent('PartyInviteReceived', { fromAcct: from, fromName: this.d.displayName(from) ?? from });
+      player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
     }
   }
 
@@ -703,7 +725,7 @@ export class Social {
     // for a friend talking to you from another world. Broadening is safe because each op
     // gates itself — accept needs a request actually addressed to you, mute is self-scoped.
     if (nm !== '') return this.d.roster.findByName(nm)?.accountKey ?? this.d.resolveName(nm);
-    const acct = s('acct');
+    const acct = this.acctIn(s('acct'));
     if (acct === '') return undefined;
     return this.d.roster.inWorld().some((p) => p.accountKey === acct) ? acct : undefined;
   }
@@ -716,7 +738,8 @@ export class Social {
     const body = value instanceof Map ? value : undefined;
     const str = (k: string): string => {
       const v = body?.get(k);
-      return typeof v === 'string' ? v : '';
+      const out = typeof v === 'string' ? v : '';
+      return k === 'acct' ? this.acctIn(out) : out; // OT3-278: the wire carries wireId
     };
     switch (name) {
       case 'FriendRequest': {
@@ -843,7 +866,7 @@ export class Social {
       }
       case 'PartyFollowDecline':
         this.follows.delete(player.accountKey);
-        this.reply(player, 'PartyFollowDecline', true, str('acct'));
+        this.reply(player, 'PartyFollowDecline', true, this.wireId(str('acct')));
         return true;
       case 'MentorOptIn': {
         const state = str('state') || str('acct');
@@ -876,7 +899,7 @@ export class Social {
           default: r = this.partyLeave(player.accountKey);
         }
         // A decline echoes the inviter so the client can drop that card.
-        this.reply(player, name, r === 'ok', name === 'PartyDecline' ? who : r);
+        this.reply(player, name, r === 'ok', name === 'PartyDecline' ? this.wireId(who) : r);
         return true;
       }
       case 'InviteAccept': {
@@ -930,7 +953,7 @@ export class Social {
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
-    this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: from, fromName: player.name });
+    this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
     return 'ok';
   }
 
@@ -1018,7 +1041,7 @@ export class Social {
     if (!party) return undefined;
     const anchor = this.phaseAnchorOf(party);
     return {
-      anchor, anchorName: this.d.displayName(anchor) ?? anchor, youAnchor: anchor === acct,
+      anchor: this.wireId(anchor), anchorName: this.nameOf(anchor), youAnchor: anchor === acct,
       ...this.phaseFields(acct, anchor),
     };
   }
@@ -1085,7 +1108,7 @@ export class Social {
       const tell = (text: string): void => {
         for (const m of party.members) this.onlinePlayer(m)?.peer.sendEvent('ChatMessage', { channel: 'server', text });
       };
-      const name = (a: AccountKey): string => this.d.displayName(a) ?? a;
+      const name = (a: AccountKey): string => this.nameOf(a);
       if (party.anchor !== undefined && party.anchor !== party.leader && away(this.anchorAway, party.anchor)) {
         this.anchorAway.delete(party.id);
         this.d.store.setPartyAnchor(party.id, undefined);
@@ -1170,7 +1193,7 @@ export class Social {
         || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
       if (!near) continue;
       this.follows.set(m, { leader: me, fare, expires });
-      p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: me, leaderName: player.name, fare });
+      p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
   }
 
@@ -1195,7 +1218,7 @@ export class Social {
     player.peer.sendEvent('PartyFinder', {
       nudge,
       lfg: this.lfg.has(player.accountKey),
-      players: this.partyFinder(player) as unknown as never,
+      players: this.partyFinder(player).map((r) => ({ ...r, acct: this.wireId(r.acct) })) as unknown as never,
     });
   }
 
@@ -1225,9 +1248,9 @@ export class Social {
       const rows = party.members.map((m) => {
         const local = this.onlinePlayer(m);
         const v = local ? this.d.vitalsOf?.(local) : undefined;
-        return {
-          acct: m,
-          name: this.d.displayName(m) ?? m,
+ return {
+          acct: this.wireId(m),
+          name: this.nameOf(m),
           ...(local ? { playerId: local.id } : {}),
           ...(v ? { hp: v.hp, mp: v.mp, ft: v.ft } : {}),
           ...(local && this.d.busyOf?.(local) ? { busy: true } : {}),
@@ -1238,7 +1261,8 @@ export class Social {
       for (const m of party.members) {
         const to = this.onlinePlayer(m);
         if (!to) continue;
-        to.peer.sendEvent('PartyUpdate', { id: party.id, members: rows.filter((r) => r.acct !== m) as unknown as never });
+        const own = this.wireId(m);
+        to.peer.sendEvent('PartyUpdate', { id: party.id, members: rows.filter((r) => r.acct !== own) as unknown as never });
       }
     }
   }
@@ -1254,20 +1278,20 @@ export class Social {
     const anchor = this.phaseAnchorOf(party);
     p.peer.sendEvent('PartyState', {
       id: party.id,
-      leader: party.leader,
+      leader: this.wireId(party.leader),
       youLead: party.leader === acct, // the client does not know its own account key
       // OT3-84: whose progress the party is lined up on, and how far this member is from it.
       phase: {
-        anchor,
-        anchorName: this.d.displayName(anchor) ?? anchor,
+        anchor: this.wireId(anchor),
+        anchorName: this.nameOf(anchor),
         youAnchor: anchor === acct,
         ...this.phaseFields(acct, anchor),
       } as unknown as never,
       members: party.members.map((m) => {
         const local = this.onlinePlayer(m);
         return {
-          acct: m,
-          name: this.d.displayName(m) ?? m,
+          acct: this.wireId(m),
+          name: this.nameOf(m),
           online: this.presenceOf(m).online,
           ...(local ? { playerId: local.id } : {}),
         };

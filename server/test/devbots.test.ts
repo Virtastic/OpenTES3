@@ -46,7 +46,7 @@ test('a bot accepts a friend request', async (t) => {
   // FRIEND. The client sends a NAME (what a player types/clicks); the bot answers FriendAccept.
   a.sendEvent('FriendRequest', { name: 'Bot1' });
   const friends = await a.waitEvent('FriendList',
-    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => f.acct === 'bot1'));
+    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => (f as { name?: string }).name?.toLowerCase() === 'bot1' && f.acct !== 'bot1' /* OT3-278: opaque id on the wire */));
   assert.ok(friends, 'the bot never became a friend');
 });
 
@@ -184,10 +184,10 @@ test('bots survive repeat requests, several humans, and refusals', async (t) => 
   // 1. Two humans befriend the SAME bot. A bot is not exclusive.
   a.sendEvent('FriendRequest', { name: 'Bot1' });
   await a.waitEvent('FriendList',
-    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => f.acct === 'bot1'));
+    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => (f as { name?: string }).name?.toLowerCase() === 'bot1' && f.acct !== 'bot1' /* OT3-278: opaque id on the wire */));
   b.sendEvent('FriendRequest', { name: 'Bot1' });
   await b.waitEvent('FriendList',
-    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => f.acct === 'bot1'));
+    (v) => ((v as { friends?: { acct: string }[] }).friends ?? []).some((f) => (f as { name?: string }).name?.toLowerCase() === 'bot1' && f.acct !== 'bot1' /* OT3-278: opaque id on the wire */));
 
   // 2. Re-sending a request to a bot that is ALREADY a friend must not break anything.
   a.sendEvent('FriendRequest', { name: 'Bot1' });
@@ -197,7 +197,7 @@ test('bots survive repeat requests, several humans, and refusals', async (t) => 
   for (const n of ['Bot2', 'Bot3']) a.sendEvent('FriendRequest', { name: n });
   const full = await a.waitEvent('FriendList', (v) => {
     const f = (v as { friends?: { acct: string }[] }).friends ?? [];
-    return ['bot1', 'bot2', 'bot3'].every((x) => f.some((y) => y.acct === x));
+    return ['bot1', 'bot2', 'bot3'].every((x) => f.some((y) => (y as { name?: string }).name?.toLowerCase() === x));
   }, 15000);
   assert.ok(full, 'a friend request to a bot was lost along the way');
 

@@ -90,8 +90,8 @@ test('a name resolved in a world that never met the account is still the usernam
   const list = await b2.waitEvent('FriendList',
     (v) => ((v as { friends?: unknown[] }).friends?.length ?? 0) > 0, 8000);
   const wire = JSON.stringify(list.value);
-  assert.ok(wire.includes('"acct":"ada lovelace"'),
-    'wrong row — this assertion would prove nothing: ' + wire);
+  assert.ok(wire.includes('"name":"ada"') && !wire.includes('ada lovelace'),
+    'wrong row (or the login id on the wire, OT3-278) — this assertion would prove nothing: ' + wire);
   assert.ok(!wire.includes('Ada Lovelace'),
     'a world that never met the account named her by her login name: ' + wire);
   assert.ok(!wire.includes('"name":"ada lovelace"'),

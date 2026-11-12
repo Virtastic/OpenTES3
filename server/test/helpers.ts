@@ -339,3 +339,16 @@ export function listPlayerDocKeys(dataDir: string): string[] {
     db.close();
   }
 }
+
+/** OT3-278: social events carry opaque ids (Social.wireId) instead of account keys. Unit tests
+ *  that assert on WHO a row is map them back; the test that no raw key ships is in party.test.ts. */
+const WIRE_KEYS = new Set(['acct', 'fromAcct', 'leader', 'anchor', 'leaderAcct']);
+export function unwire<T>(social: { acctIn(v: string): string }, v: T): T {
+  if (Array.isArray(v)) return v.map((x) => unwire(social, x)) as T;
+  if (v && typeof v === 'object' && !(v instanceof Map)) {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) o[k] = WIRE_KEYS.has(k) && typeof x === 'string' ? social.acctIn(x) : unwire(social, x);
+    return o as T;
+  }
+  return v;
+}

@@ -1,5 +1,6 @@
 // OT3-76: the presence heartbeat sends a PresenceDelta to the friends and party mates of whoever
 // changed, and nothing at all when nobody did (it used to send every player a full PlayerList).
+import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Social } from '../src/core/social';
@@ -19,7 +20,7 @@ function world() {
     const p = {
       id: players.size + 1, name, accountKey: acct, inWorld: true, cellKey: '0,0',
       pose: { x: 1, y: 2, z: 3 },
-      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: b }) },
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: unwire(social, b) }) },
     } as unknown as Player;
     players.set(acct, p);
     return p;

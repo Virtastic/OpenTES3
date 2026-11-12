@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-106: persisted parties — invite/accept, leave, kick, pass lead, cap of 6, reconnect.
 
+import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Social, PARTY_MAX } from '../src/core/social';
@@ -19,7 +20,7 @@ function world(store = new SocialStore(':memory:')) {
     sent.set(acct, box);
     const p = {
       id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: '0,0',
-      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: b }) },
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: unwire(social, b) }) },
     } as unknown as Player;
     players.set(acct, p);
     return p;
@@ -224,7 +225,7 @@ function timedWorld(graceMs = 120_000) {
     sent.set(acct, box);
     const p = {
       id: players.size + 1, name: acct, accountKey: acct, inWorld: true, cellKey: '0,0',
-      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: b }) },
+      peer: { sendEvent: (n: string, b: Record<string, unknown>) => void box.push({ name: n, body: unwire(social, b) }) },
     } as unknown as Player;
     players.set(acct, p);
     return p;
@@ -333,4 +334,29 @@ test('party invites and friend requests: pair cooldown, sender cap, per-target c
   assert.equal(w.social.requestFriend(a, 'p'), 'private');
   assert.equal(w.social.requestFriend(f, 'a'), 'accepted', 'answering a request is never refused');
   w.stop();
+});
+
+test('OT3-278: no account key reaches another client; the opaque id round-trips inbound', () => {
+  const store = new SocialStore(':memory:');
+  const raw: string[] = [];
+  const players = new Map<string, Player>();
+  const add = (acct: string): Player => {
+    const p = { id: players.size + 1, name: acct.toUpperCase(), accountKey: acct, inWorld: true, cellKey: '0,0',
+      peer: { sendEvent: (n: string, b: unknown) => void raw.push(n + JSON.stringify(b)) } } as unknown as Player;
+    players.set(acct, p); return p;
+  };
+  const social = new Social({ store, displayName: (a) => a.toUpperCase(), resolveName: (n) => (players.has(n.toLowerCase()) ? n.toLowerCase() : undefined), now: () => 1,
+    roster: { activeForAccount: (a: string) => players.get(a), inWorld: () => [...players.values()], findByName: () => undefined } as unknown as Roster });
+  const a = add('login-alice'); const b = add('login-bob');
+  social.onJoin(a); social.onJoin(b);
+  social.requestFriend(a, 'login-bob');
+  assert.equal(social.partyInvite(a, 'login-bob'), 'ok');
+  // Bob answers with the id he was sent.
+  const id = social.wireId('login-alice');
+  social.handleEvent(b, 'PartyAccept', new Map([['acct', id]]));
+  assert.equal(store.partyOf('login-bob')?.leader, 'login-alice', 'the opaque id resolves back');
+  social.pushPartyUpdates(); social.handleEvent(a, 'SetLfg', new Map([['state', 'on']]));
+  const wire = raw.join('\n');
+  assert.ok(!/"login-(alice|bob)"/.test(wire), 'an account key went on the wire: ' + wire.slice(0, 400));
+  social.stop(); store.close();
 });
