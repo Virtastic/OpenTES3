@@ -85,7 +85,14 @@ import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
-import { parseExterior, isChargenCell } from './core/movement';
+import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
+import { PhaseIndex, setFact, clearFact, type Fact } from './phase/facts';
+
+export interface PhaseFacts {
+  set(charId: string, cellKey: string, refKey: string, fact: Fact): boolean;
+  clear(charId: string, cellKey: string, refKey: string): boolean;
+}
+import { avatarPhaseEvent } from './phase/peertags';
 import { worldMapFor } from './core/worldmap';
 import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSettings, hashContentFiles, type GameData } from './core/gamedata';
 
@@ -156,10 +163,14 @@ export interface RunningServer {
    *  production; the test suite goes through the gate directly, as the dashboard does. */
   admin: Admin;
   roster: Roster;
-  /** The world's cell state; its phase hooks (OT3-206/207) are set here until server phases wire them. */
+  /** The world's cell state; its phase hooks (OT3-206/207) are wired from `phases` (OT3-263); tests may override them. */
   world: WorldState;
   /** What the content scan decided at boot, including the operator's saved load order. */
   gameData: GameData;
+  /** OT3-263: the active-phase index behind world.phaseOverlays / playerPhaseKey. */
+  phases: PhaseIndex;
+  /** OT3-263: record / forget a character's world fact (the API P3 gameplay writes through). */
+  phaseFacts: PhaseFacts;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -1542,6 +1553,36 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // client puppets them (actors.lua attaches on the first ActorMoveBatch for an actor).
   const heldRing = new Map<string, number>();
   world.peerHolds = (cellKey) => heldAnchors.has(cellKey) || heldRing.has(cellKey);
+  // OT3-263: per-character world facts -> phase keys -> the peer's active overlays. Unset
+  // facts everywhere = both hooks answer undefined and every body is today's.
+  const phases = new PhaseIndex({
+    facts: (charId) => playerStore.getCached(charId)?.facts,
+    members: () => roster.inWorld(),
+    visible: cellsVisible,
+  });
+  world.phaseOverlays = (cellKey) => phases.overlays(cellKey);
+  world.playerPhaseKey = (charId, cellKey) => phases.keyOf(charId, cellKey);
+  // A fact write: re-derive that one (character, cell); when the key moved, the peer holding the
+  // cell retags the avatar standing in it (AvatarPhase) and gets the cell state again, so the
+  // overlay set it holds matches the members. A cell the peer does not hold needs nothing: its
+  // next WorldCellState is built from the index. (Not yet called from gameplay: P3.)
+  const changeFact = (charId: string, cellKey: string, write: () => boolean): boolean => {
+    const r = phases.change(charId, cellKey, write);
+    if (!r.ok || r.before === r.after || world.peerHolds?.(cellKey) !== true) return r.ok;
+    const peer = peerOfRegion(regionMap.regionOf(cellKey));
+    if (!peer) return r.ok;
+    const me = roster.inWorld().find((p) => p.charId === charId && p.system !== true);
+    if (!me || !cellsVisible(me.cellKey, cellKey)) return r.ok; // not an active member: nothing the peer holds changed
+    if (me.cellKey === cellKey) peer.peer.sendEvent(...avatarPhaseEvent(me.id, r.after));
+    void world.sendCellState(peer, cellKey);
+    return r.ok;
+  };
+  const phaseFacts: PhaseFacts = {
+    set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>
+      changeFact(charId, cellKey, () => setFact(playerStore, charId, cellKey, refKey, fact)),
+    clear: (charId: string, cellKey: string, refKey: string) =>
+      changeFact(charId, cellKey, () => clearFact(playerStore, charId, cellKey, refKey)),
+  };
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
     claimed: Set<string>;               // cells this region's peer holds authority for (diffed, not re-entered)
@@ -2192,6 +2233,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     roster,
     world,
     gameData,
+    phases,
+    phaseFacts,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.

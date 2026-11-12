@@ -98,6 +98,8 @@ export type DynamicStatDoc = {
 
 export type ItemStateDoc = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
 
+import type { Fact } from '../phase/facts';
+
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
@@ -180,6 +182,10 @@ export interface PlayerDoc {
   // OT3-199/201: once-per-character reward keys already paid (daily contracts, festival gifts).
   // Most recent last, capped (MAX_CLAIMS): a dropped old key is a day or a year long gone.
   claims?: string[];
+  // OT3-263: this character's world facts (phase/facts.ts): cellKey -> content-ref key -> Fact.
+  // Their hash per cell is the character's phase key there. Capped per field (MAX_FACT_CELLS,
+  // MAX_FACTS_PER_CELL); absent = the base world everywhere.
+  facts?: Record<string, Record<string, Fact>>;
 }
 
 export const MAX_CLAIMS = 256;
