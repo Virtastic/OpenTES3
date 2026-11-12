@@ -19,9 +19,9 @@ import { CellQueue } from '../world/cellqueue';
 import { CellStore, cellMapFull, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
-import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { hintGold } from './economy';
+import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
@@ -676,15 +676,24 @@ export class WorldState {
   isContained(player: Player): boolean { return this.contained(player); }
 
   private contained(player: Player): boolean {
-    return this.noDrop && (this.quarantined?.(player.accountKey) === true || this.onProbation(player));
+    if (!this.noDrop) return false;
+    if (this.quarantined?.(player.accountKey) === true) {
+      // OT3-278 (false-positives F10): say why, once a session, and how it ends.
+      refusals.refuse(player, 'quarantine', 'account_under_review', { client: false,
+        tell: 'Your account cannot drop items or put them in containers while a moderator reviews it. Ask a moderator if you think this is a mistake.' });
+      return true;
+    }
+    return this.onProbation(player);
   }
 
   private onProbation(player: Player): boolean {
-    if ((player.probationUntil ?? 0) <= Date.now()) return false;
-    if (!player.probationTold) {
-      player.probationTold = true;
-      serverWhisper(player, 'New accounts cannot drop items or leave them in containers for their first day.');
-    }
+    const until = player.probationUntil ?? 0;
+    const now = Date.now();
+    if (until <= now) return false;
+    // OT3-278 (F11): every refusal is counted; the player is told once, with WHEN it ends.
+    const hours = Math.max(1, Math.ceil((until - now) / 3_600_000));
+    refusals.refuse(player, 'probation', 'new_account', { client: false,
+      tell: `New accounts cannot drop items or put them in containers for their first day. This ends in about ${hours} hour${hours === 1 ? '' : 's'} (${new Date(until).toISOString().slice(0, 16).replace('T', ' ')} UTC).` });
     return true;
   }
 

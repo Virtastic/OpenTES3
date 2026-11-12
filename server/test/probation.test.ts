@@ -35,7 +35,8 @@ const told = (c: TestClient, re: RegExp) => c.waitEvent('ChatMessage', (v) => {
 
 test('H2: a new account cannot drop into the shared world and is told why', async (t) => {
   const c = await boot(t, 24);
-  const toldDrop = told(c, /first day/);
+  // OT3-278 (false-positives F11): ...and when it ends.
+  const toldDrop = told(c, /first day\. This ends in about 2[34] hours/);
   assert.equal(await drop(c, 1), null, 'a probation account dropped into the shared world');
   await toldDrop;
   c.close();
