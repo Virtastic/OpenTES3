@@ -320,7 +320,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.contentListAdoptedFor = () => contentTable.contentListAdopted;
   { const last = cellStore.contentList(); if (last?.length) { contentTable.adoptContentList(last); playerStore.adoptContentList(last, last); playerStore.warnMiskeyedFacts(last); } }
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
-  const binding = new Binding(contentTable.questItems, contentTable.notableItems);
+  const binding = new Binding(contentTable.questItems, contentTable.notableItems, Date.now, {
+    get: (charId) => playerStore.getCached(charId)?.lootWindows,
+    set: (charId, w) => playerStore.update(charId, (doc) => { doc.lootWindows = w; }),
+  });
   world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])
     .map((a) => roster.activeForAccount(a))
     .filter((m): m is Player => m !== undefined && m.inWorld && m.cellKey === p.cellKey)

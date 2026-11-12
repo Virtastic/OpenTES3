@@ -41,3 +41,17 @@ test('a trade offer with a bound item is refused before anything locks', () => {
   trades.handleEvent(players[0]!, 'TradeOffer', new Map([['payload', '[{"id":"puzzle_box","n":1}]']]));
   assert.equal(sent.at(-1)!.body.why, 'bound:puzzle_box');
 });
+
+test('economy fix 9: an open loot window survives a restart (a new Binding over the same store)', () => {
+  const docs = new Map<string, import('../src/core/binding').LootWindows>();
+  const store = { get: (c: string) => docs.get(c), set: (c: string, w: import('../src/core/binding').LootWindows) => { docs.set(c, w); } };
+  let now = 1000;
+  const first = new Binding(new Set(), new Set(['sunder']), () => now, store);
+  first.noteLoot('c1', 'Sunder', ['c2']);
+  const rebooted = new Binding(new Set(), new Set(['sunder']), () => now, store);
+  assert.equal(rebooted.mayTrade('c1', 'c2', 'sunder'), true, 'the window came back from the doc');
+  rebooted.handedOver('c1', 'c2', 'sunder');
+  assert.equal(new Binding(new Set(), new Set(['sunder']), () => now, store).mayTrade('c2', 'c1', 'sunder'), true);
+  now += 3 * 60 * 60 * 1000;
+  assert.equal(new Binding(new Set(), new Set(['sunder']), () => now, store).mayTrade('c1', 'c2', 'sunder'), false, 'and still expires');
+});

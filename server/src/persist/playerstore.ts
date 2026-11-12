@@ -153,6 +153,8 @@ export interface PlayerDoc {
   /** OT3-108: hours this character has rested/waited past the shared clock. Its own sky runs
    *  this far ahead of the world's; the world's clock never moves for a rest. */
   timeOffsetHours?: number;
+  // Economy fix 9 (binding.ts): open notable-item loot windows (record id -> until, party).
+  lootWindows?: Record<string, { until: number; party: string[] }>;
   // Phase 4: character-shadowed mwscript globals — quest progress variables that must NOT
   // travel between players (see quests.ts WORLD_GLOBALS). Restored on join/world-hop.
   globals?: Record<string, number>;
