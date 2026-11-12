@@ -600,6 +600,18 @@ namespace MWClass
 
         float hitchance = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)));
 
+        // s118: indoors every avatar swing at a forked copy rolled a miss (0 of ~90). What the roll
+        // was made from, once per swing, on the peer only.
+        if (ptr != MWMechanics::getPlayer() && MWMP::isAvatar(ptr.getCellRef().getRefNum()))
+        {
+            const MWMechanics::CreatureStats& own = getCreatureStats(ptr);
+            Log(Debug::Info) << "[mp] avatar hit roll: chance=" << hitchance << " skill=" << weapskill.toDebugString()
+                             << "=" << getSkill(ptr, weapskill) << " fatigue=" << own.getFatigue().getCurrent() << "/"
+                             << own.getFatigue().getModified() << " weapon="
+                             << (weapon.isEmpty() ? std::string("none") : weapon.getCellRef().getRefId().toDebugString())
+                             << " victim=" << victim.getCellRef().getRefId().toDebugString();
+        }
+
         return Misc::Rng::roll0to99(world->getPrng()) < hitchance;
     }
 
