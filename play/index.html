@@ -6718,7 +6718,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   //     bindingsmanager.cpp defaults). The Activate trigger is Lua-only -- the engine's own
   //     activation runs from its key action -- and Emscripten's SDL reads synthetic DOM key
   //     events like real ones (registerKeyEventCallback has no isTrusted check). A player who
-  //     rebinds Activate or the menu away from those keys loses these two buttons.
+  //     rebinds Activate or the menu away from those keys loses these two buttons. OT3-505:
+  //     only on an engine without mp.executeAction; with it they are touch:activate / touch:menu.
   // Every pointer is tracked by id: the stick finger, the look finger and each held button are
   // independent. Shown only in play (uiMode none, no HTML overlay, no pointer lock); while a
   // MyGUI window is open only Back stays, and taps fall through to the canvas, where SDL's own
@@ -6770,19 +6771,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     tc.last = ''; tc.look = null; tc.acc.x = tc.acc.y = 0;
     Object.keys(tc.held).forEach(function(op){ tcUp(op); });
   }
+  // OT3-505: an engine with mp.executeAction (the 'touchActions' mirror, set by player.lua)
+  // runs Activate and the menu as engine actions, whatever keys they are bound to; the held
+  // Activate button still counts as Activate held for a revive (revive:press/release, the
+  // same pair the Hold-to-revive button sends). An older engine keeps the key presses.
+  function tcActions(){ try { return String(window.omw.state.touchActions || '') === '1'; } catch (x) { return false; } }
   function tcDown(op){
-    if (op === 'activate'){ tcKey('keydown', TC_KEYS.activate); }
+    if (op === 'activate'){ if (tcActions()){ tc.actHeld = true; cmd('touch:activate'); cmd('revive:press'); } else tcKey('keydown', TC_KEYS.activate); }
     else if (op === 'use'){ cmd('touch:use:1'); }
   }
   function tcUp(op){
     var b = tc.root && tc.root.querySelector('[data-tc="' + op + '"]');
     delete tc.held[op];
     if (b) b.classList.remove('down');
-    if (op === 'activate') tcKey('keyup', TC_KEYS.activate);
+    if (op === 'activate'){ if (tc.actHeld){ tc.actHeld = false; cmd('revive:release:released'); } else tcKey('keyup', TC_KEYS.activate); }
     else if (op === 'use') cmd('touch:use:0');
   }
   function tcTap(op, b){
-    if (op === 'menu' || op === 'back'){ tcKey('keydown', TC_KEYS.menu); tcKey('keyup', TC_KEYS.menu); }
+    if (op === 'menu' || op === 'back'){ if (tcActions()) cmd('touch:menu'); else { tcKey('keydown', TC_KEYS.menu); tcKey('keyup', TC_KEYS.menu); } }
     else if (op === 'chat'){ if (typeof openChat === 'function') openChat(); }
     else if (op === 'sneak'){ cmd('touch:sneak'); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); }
     else cmd('touch:' + op); // jump, weapon, spell, inv, journal

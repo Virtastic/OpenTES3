@@ -130,6 +130,13 @@ test('touch JS: independent pointers, holds release on every path, bridge comman
   assert.match(js, /cmd\('touch:sneak'\)/);
   assert.match(js, /else cmd\('touch:' \+ op\); \/\/ jump, weapon, spell, inv, journal/);
   assert.match(js, /if \(document\.pointerLockElement \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
+  // OT3-505: with mp.executeAction (the touchActions mirror) Activate and Menu are bridge
+  // commands; without it the page still presses the keys.
+  assert.match(js, /function tcActions\(\)\{ try \{ return String\(window\.omw\.state\.touchActions \|\| ''\) === '1'; \}/);
+  assert.match(js, /if \(tcActions\(\)\)\{ tc\.actHeld = true; cmd\('touch:activate'\); cmd\('revive:press'\); \} else tcKey\('keydown', TC_KEYS\.activate\);/);
+  assert.match(js, /if \(tc\.actHeld\)\{ tc\.actHeld = false; cmd\('revive:release:released'\); \} else tcKey\('keyup', TC_KEYS\.activate\);/);
+  assert.match(js, /if \(tcActions\(\)\) cmd\('touch:menu'\); else \{ tcKey\('keydown', TC_KEYS\.menu\); tcKey\('keyup', TC_KEYS\.menu\); \}/);
+  assert.match(readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8'), /op == 'activate' or op == 'menu'/);
   // every op the page sends is one touch.lua understands
   const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8');
   for (const op of ['jump', 'weapon', 'spell', 'inv', 'journal']) assert.match(lua, new RegExp(`${op} = '`), `touch.lua maps ${op}`);

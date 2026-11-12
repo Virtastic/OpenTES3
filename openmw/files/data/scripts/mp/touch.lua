@@ -12,9 +12,11 @@
 --   * input.activateTrigger for Jump, ToggleWeapon, ToggleSpell, Inventory, Journal, which
 --     runs the builtin handlers with every check the key press runs (movement/combat/UI
 --     allowed, control switches, werewolf, chargen).
--- Activate and the game menu are NOT here: the Activate trigger is Lua-only (the engine's
--- activation runs from its own action, actionmanager.cpp executeAction A_Activate), so the
--- page presses the bound key instead (see the page block).
+-- Activate and the game menu: the Activate trigger is Lua-only (the engine's activation runs
+-- from its own action, actionmanager.cpp executeAction A_Activate), so 'touch:activate' and
+-- 'touch:menu' go through deps.executeAction (mp.executeAction, OT3-505), the same entry
+-- point as the keys whatever they are bound to. On an engine without that binding the page
+-- presses Space / Escape instead (see the page block; it reads the 'touchActions' mirror).
 -- Nothing is written while a menu is open, while the game says controls are off, or while
 -- the player is downed, and a stick that stops being refreshed lets go by itself.
 
@@ -36,7 +38,8 @@ local function num(s)
     return v
 end
 
--- deps: now() -> seconds; activateTrigger(key).
+-- deps: now() -> seconds; activateTrigger(key); executeAction('activate'|'menu') -> bool, or nil
+-- on an engine without mp.executeAction.
 function M.new(deps)
     local T = {
         fwd = 0, side = 0, run = false, stickAt = nil,
@@ -86,6 +89,12 @@ function M.new(deps)
         elseif op == 'off' then
             T.reset(); T.sneak = false
             return true
+        elseif op == 'activate' or op == 'menu' then
+            -- Not queued behind ctx.allowed: Back must work inside a window, and Activate in
+            -- one is the engine's own "confirm" (it presses Return there, as the key does).
+            if not deps.executeAction then return false end
+            local ok, done = pcall(deps.executeAction, op)
+            return ok and done == true
         elseif TRIGGERS[op] then
             T.pending[#T.pending + 1] = TRIGGERS[op]
             return true

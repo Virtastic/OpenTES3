@@ -1011,6 +1011,25 @@ namespace MWMP
             // same entry point the keybind uses.
             MWBase::Environment::get().getInputManager()->executeAction(MWInput::A_Console);
         };
+        // OT3-505 (OT3-321): the two engine actions the touch overlay needs and Lua's
+        // input.activateTrigger cannot reach -- Activate (the engine's own activation runs
+        // from its key action) and the game menu / back. Same entry point as the keys
+        // (ActionManager::executeAction), so every check a key press gets applies; nothing
+        // else is reachable. Queued like every other state-changing MP call. False for an
+        // unknown name and on the headless peer (no MyGUI there: toggleMainMenu reads it).
+        api["executeAction"] = [luaManager = context.mLuaManager](std::string_view name) -> bool {
+            int action = -1;
+            if (name == "activate")
+                action = MWInput::A_Activate;
+            else if (name == "menu")
+                action = MWInput::A_GameMenu;
+            if (action < 0 || std::getenv("OPENMW_HEADLESS") != nullptr)
+                return false;
+            luaManager->addAction(
+                [action] { MWBase::Environment::get().getInputManager()->executeAction(action); },
+                "MPExecuteAction");
+            return true;
+        };
         api["isConsoleOpen"] = []() {
             return MWBase::Environment::get().getWindowManager()->isConsoleMode();
         };

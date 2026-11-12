@@ -877,7 +877,10 @@ end
 local touchState = require('scripts.mp.touch').new({
     now = function() return core.getRealTime() end,
     activateTrigger = function(key) input.activateTrigger(key) end,
+    -- OT3-505: nil on an engine baked before the binding; the page then keeps pressing keys.
+    executeAction = mp.executeAction and function(op) return mp.executeAction(op) end or nil,
 })
+if mp.executeAction then pcall(mp.set, 'touchActions', '1') end
 local function touchTick()
     local okM, mode = pcall(function() return I.UI.getMode() end)
     local okC, ctl = pcall(types.Player.getControlSwitch, self, types.Player.CONTROL_SWITCH.Controls)

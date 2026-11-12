@@ -9895,6 +9895,22 @@ do
   check('...then leaves the keys\' sneak alone', c.sneak == true)
   T.command('m:1:1:1'); T.command('sneak'); T.command('use:1')
   check('off releases everything', T.command('off') and T.fwd == 0 and T.side == 0 and not T.useHeld and not T.sneak)
+  -- OT3-505: Activate and the menu as engine actions (mp.executeAction), behind its existence.
+  do
+    check('activate/menu are refused on an engine without the binding', not T.command('activate') and not T.command('menu'))
+    local ran = {}
+    local T2 = TM.new({ now = function() return now end, activateTrigger = function() end,
+      executeAction = function(op) ran[#ran + 1] = op; return op ~= 'refuse' end })
+    check('touch:activate and touch:menu run the engine action at once (also inside a window)',
+      T2.command('activate') == true and T2.command('menu') == true and table.concat(ran, ',') == 'activate,menu')
+    check('nothing else reaches executeAction', not T2.command('console') and not T2.command('quickload') and #ran == 2)
+    local T3 = TM.new({ now = function() return now end, activateTrigger = function() end, executeAction = function() error('boom') end })
+    check('a throwing binding is contained', T3.command('menu') == false)
+    local plSrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    check('player.lua hands mp.executeAction over only when the engine has it, and tells the page',
+      plSrc:find('executeAction = mp.executeAction and function(op) return mp.executeAction(op) end or nil', 1, true) ~= nil
+      and plSrc:find("if mp.executeAction then pcall(mp.set, 'touchActions', '1') end", 1, true) ~= nil)
+  end
   -- the release allow-list and the dispatcher route touch:, and the tick sits before the send
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua: touch is a page command', pl:find('touch = true }', 1, true) ~= nil)
