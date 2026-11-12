@@ -1,0 +1,220 @@
+-- OT3-278: the one-shot outbox (server/PROTOCOL.md "One-shot outbox", server/src/net/outbox.ts).
+--
+-- A one-shot progress event (a journal stage, a story global, a faction change, a container take)
+-- used to be sent once into the WebSocket. A connection that died without closing (WiFi, a NAT
+-- timeout) swallowed everything sent until the client noticed, and the rejoin's sync then rolled
+-- the client back to the server's older state: a quest step done just before the drop was undone.
+--
+-- Now each such event is stamped with `oseq`, a per-character counter, and kept here until the
+-- server acknowledges it (a cumulative Ack). After any reconnect or resume every un-acknowledged
+-- event is sent again, in order, before anything newer (the server drops the ones it already
+-- applied). The syncs that follow name the seq they include, so the receivers can keep the local
+-- state of anything still un-acknowledged instead of regressing it (quests.lua, global.lua).
+--
+-- Global-script context only (net.lua, quests.lua, objects.lua, world.lua, global.lua). A module
+-- required from a player script gets its own copy that is never enabled, and sends directly.
+--
+-- Sandbox: openmw.core / openmw.mp and plain Lua only.
+-- Looked up per use, not captured at load: the module outlives a test's engine stubs.
+local function mpApi() return require('openmw.mp') end
+local function now() return require('openmw.core').getRealTime() end
+
+local M = {}
+
+M.MAX_COUNT = 400                 -- events held at most
+M.MAX_BYTES = 192 * 1024          -- estimated body bytes held at most (bytesBurst is 256 KB)
+M.REPLAY_PER_SECOND = 20          -- the server's msgsPerSec is 60 for EVERYTHING this client sends
+M.REPLAY_BURST = 30
+
+-- Events whose replay changes what a cell shows: after their ack, the cell is asked for again so
+-- the state the resume sync put back (older) is replaced by the one the replay wrote.
+local CELL_EVENTS = { ObjectLock = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true,
+    ContainerOpRequest = true, BarterDone = true }
+
+local queue = {}      -- { seq, name, body, bytes }, oldest first
+local bytes = 0
+local nextSeq = 1
+local enabled = false -- the server speaks the outbox (Welcome flags.oseq)
+local live = false    -- in the world: entries may go on the wire
+local cursor = 1      -- queue index of the first entry not yet sent on THIS connection
+local tokens, tokensAt = M.REPLAY_BURST, nil
+local charId = nil
+local dropped = 0
+local resync = {}     -- cellKey -> the seq whose ack makes the cell worth asking for again
+local plain = nil     -- an older server: what to send once, unstamped, at Ready
+
+M.noticeFn = nil
+
+local function estimate(v, depth)
+    local t = type(v)
+    if t == 'string' then return #v + 2 end
+    if t ~= 'table' then return 9 end
+    if depth > 4 then return 16 end
+    local n = 2
+    for k, x in pairs(v) do n = n + estimate(k, depth + 1) + estimate(x, depth + 1) end
+    return n
+end
+
+local function mirror()
+    mpApi().set('outboxDepth', tostring(#queue))
+    mpApi().set('outboxNext', tostring(nextSeq))
+end
+
+local function dropOldest()
+    local e = table.remove(queue, 1)
+    bytes = bytes - e.bytes
+    if cursor > 1 then cursor = cursor - 1 end
+    dropped = dropped + 1
+    mpApi().set('outboxDropped', tostring(dropped))
+    print(string.format('[mp] outbox full: dropped %s #%d unacknowledged', e.name, e.seq))
+    if dropped == 1 or dropped % 50 == 0 then
+        if M.noticeFn then pcall(M.noticeFn, 'Connection trouble: some recent progress could not be kept for the server.') end
+    end
+end
+
+function M.enabled() return enabled end
+function M.depth() return #queue end
+function M.nextSeq() return nextSeq end
+
+-- Send what the cursor has reached, paced. Returns how many went out.
+function M.pump(t)
+    if not live then return 0 end
+    t = t or now()
+    if tokensAt then tokens = math.min(M.REPLAY_BURST, tokens + (t - tokensAt) * M.REPLAY_PER_SECOND) end
+    tokensAt = t
+    local sent = 0
+    while cursor <= #queue and tokens >= 1 do
+        local e = queue[cursor]
+        local ok, r = pcall(mpApi().sendEvent, e.name, e.body)
+        if ok and r == false then live = false; break end -- the socket is gone: keep it queued
+        if not ok then print('[mp] outbox: ' .. e.name .. ' #' .. e.seq .. ' could not be sent: ' .. tostring(r)) end
+        cursor = cursor + 1
+        tokens = tokens - 1
+        sent = sent + 1
+    end
+    return sent
+end
+
+-- The server applied every seq up to `seq` (cumulative).
+function M.ack(seq)
+    if type(seq) ~= 'number' then return end
+    local n = 0
+    while queue[1] and queue[1].seq <= seq do
+        bytes = bytes - queue[1].bytes
+        table.remove(queue, 1)
+        n = n + 1
+    end
+    cursor = math.max(1, cursor - n)
+    if nextSeq <= seq then nextSeq = seq + 1 end
+    for cellKey, at in pairs(resync) do
+        if seq >= at then
+            resync[cellKey] = nil
+            pcall(mpApi().sendEvent, 'ResyncRequest', { cellKey = cellKey })
+        end
+    end
+    mirror()
+end
+
+-- SessionWelcome. `ackSeq` = flags.oseq (nil from an older server); `character` = the session's.
+function M.onWelcome(ackSeq, character)
+    live = false
+    plain = nil
+    if character ~= charId then
+        -- Another character's events must never land on this one.
+        queue, bytes, resync = {}, 0, {}
+        charId = character
+    end
+    if type(ackSeq) == 'number' then
+        enabled = true
+        M.ack(ackSeq)
+    else
+        -- An older server: it cannot dedupe, so what is held goes once, unstamped, and the
+        -- outbox stays off for this session.
+        enabled = false
+        if #queue > 0 then plain = queue end
+        queue, bytes = {}, 0
+    end
+    cursor = 1
+    mirror()
+end
+
+-- SessionReady is on the wire: everything un-acknowledged goes again, oldest first, ahead of
+-- anything newer (send() appends behind the cursor).
+function M.onReady()
+    live = true
+    cursor = 1
+    tokensAt = nil
+    tokens = M.REPLAY_BURST
+    if plain then
+        for _, e in ipairs(plain) do
+            e.body.oseq = nil
+            pcall(mpApi().sendEvent, e.name, e.body)
+        end
+        plain = nil
+    end
+    if enabled and #queue > 0 then
+        print(string.format('[mp] outbox: replaying %d unacknowledged event(s) from #%d', #queue, queue[1].seq))
+        for _, e in ipairs(queue) do
+            local ck = CELL_EVENTS[e.name] and type(e.body) == 'table' and e.body.cellKey
+            if type(ck) == 'string' then resync[ck] = math.max(resync[ck] or 0, e.seq) end
+        end
+    end
+    M.pump()
+end
+
+-- The connection is gone or presumed dead: hold everything from here on.
+function M.onLost()
+    live = false
+end
+
+-- A one-shot event. Without the outbox (an older server, a player-script copy) it is sent
+-- directly, exactly as before.
+function M.send(name, body)
+    if not enabled then return mpApi().sendEvent(name, body) end
+    body = body or {}
+    body.oseq = nextSeq
+    local e = { seq = nextSeq, name = name, body = body, bytes = estimate(body, 0) + #name }
+    nextSeq = nextSeq + 1
+    queue[#queue + 1] = e
+    bytes = bytes + e.bytes
+    while #queue > M.MAX_COUNT or (bytes > M.MAX_BYTES and #queue > 1) do dropOldest() end
+    M.pump()
+    mirror()
+    return true
+end
+
+function M.tick(t)
+    M.pump(t)
+end
+
+-- The newest un-acknowledged body per `field` value for events called `name`, stamped above
+-- `since` (the seq a sync says it already includes; nil = all). For "keep mine, the server has
+-- not seen it yet" decisions.
+function M.pendingBy(name, field, since)
+    local out = {}
+    since = type(since) == 'number' and since or 0
+    for _, e in ipairs(queue) do
+        if e.name == name and e.seq > since and type(e.body) == 'table' then
+            local k = e.body[field]
+            if k ~= nil then out[k] = e.body end
+        end
+    end
+    return out
+end
+
+-- Any un-acknowledged event called `name` above `since`?
+function M.hasPending(name, since)
+    since = type(since) == 'number' and since or 0
+    for _, e in ipairs(queue) do
+        if e.name == name and e.seq > since then return true end
+    end
+    return false
+end
+
+-- Tests only: back to a fresh page.
+function M._reset()
+    queue, bytes, nextSeq, enabled, live, cursor = {}, 0, 1, false, false, 1
+    tokens, tokensAt, charId, dropped, resync, plain = M.REPLAY_BURST, nil, nil, 0, {}, nil
+end
+
+return M

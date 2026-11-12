@@ -119,6 +119,8 @@ end
 --                 doc is the truth); false: grant only (a player's own restore -- holding MORE
 --                 than the debounced doc is ordinary)
 --   keep          { [recordId] = true } never shed (what the owner has equipped)
+--   onlyListed    with shed: bring the listed records to their counts (n = 0 removes them all)
+--                 and leave every other record as it is
 --   log           optional function(message)
 -- Returns { added = n, removed = n, unresolved = {ids}, pending = bool }. `pending` means adds
 -- are in flight or a surplus is still on its way in: call again next frame, and it converges.
@@ -163,7 +165,8 @@ function R.reconcileInventory(opts)
             if done < surplus then out.pending = true end
         end
     end
-    if opts.shed then
+    -- onlyListed (OT3-278 warm resume): `items` names the only records to touch; nothing else is shed.
+    if opts.shed and not opts.onlyListed then
         local keep = opts.keep or {}
         for _, item in ipairs(inv:getAll()) do
             local rid = item.recordId

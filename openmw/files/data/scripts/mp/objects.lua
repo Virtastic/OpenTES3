@@ -80,6 +80,9 @@ local equipPending = {}
 -- Containers whose rewrite is not finished (adds in flight): rerun next frame (backlog R5).
 local containerRedo = {}
 local reconcile = require('scripts.mp.reconcile') -- global context only (see run.lua)
+-- OT3-278: one-shots that change saved state wait in the outbox until acknowledged.
+local outbox = require('scripts.mp.outbox')
+local ONE_SHOT = { ObjectLock = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true, BarterDone = true }
 local EQUIP_RESTORE_WINDOW = 3.0 -- give up after this; a permanent retry would leak the entry
 local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- Phase 4: obj.id -> last seen `enabled`. Unlike locks, an enable/disable is not tied to
@@ -267,7 +270,7 @@ local function sendAddressed(eventName, obj, extra)
         dropOut(eventName, 'chargen-cell', tostring(extra.cellKey))
         return false
     end
-    mp.sendEvent(eventName, extra)
+    if ONE_SHOT[eventName] then outbox.send(eventName, extra) else mp.sendEvent(eventName, extra) end
     return true
 end
 
@@ -957,7 +960,7 @@ function objects.flushPackGains(now)
             end
         end
     end
-    if #items > 0 then mp.sendEvent('ItemGain', { items = items }) end
+    if #items > 0 then outbox.send('ItemGain', { items = items }) end
 end
 
 function objects.onItemTransferred(container, recordId, count, added, script, scriptId)
@@ -2454,7 +2457,7 @@ function objects.sendContainerOp(obj, op, itemId, n)
     end
     local body = { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKeyOfObj(obj) }
     for k, v in pairs(addr) do body[k] = v end
-    mp.sendEvent('ContainerOpRequest', body)
+    outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter
 end
 
@@ -2472,14 +2475,14 @@ function objects.sendGoldOp(obj, delta)
     opCounter = opCounter + 1
     local body = { opId = opCounter, op = 'gold', goldDelta = delta, cellKey = cellKeyOfObj(obj) }
     for k, v in pairs(addr) do body[k] = v end
-    mp.sendEvent('ContainerOpRequest', body)
+    outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter
 end
 
 function objects.sendContainerOpByNet(netId, op, itemId, n, cellKey)
     opCounter = opCounter + 1
     pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = netKey(netId), obj = netToObj[netId], at = core.getRealTime() }
-    mp.sendEvent('ContainerOpRequest',
+    outbox.send('ContainerOpRequest',
         { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKey, net = netId })
     return opCounter
 end

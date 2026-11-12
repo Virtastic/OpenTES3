@@ -1075,30 +1075,63 @@ local function restoreTick()
     -- "Generated:0x3" and world B's are different records wearing the same string. Handing the
     -- doc's raw id to createObject in another world builds whatever that string happens to mean
     -- HERE, silently. The object path has guarded this since M7 (objects.lua:325).
+    -- OT3-278: A WARM RESUME -- this engine already holds this character (a redial, not a page
+    -- load) -- is not a restore. The pack here is the newest copy of everything the server did
+    -- not change itself, so those ids are left alone (the next declaration reports them through
+    -- the normal checks). Granting the "shortfall" gave back whatever was spent or dropped in the
+    -- seconds whose declaration the dead connection swallowed: a small duplication anyone could
+    -- trigger by pulling the cable. The ids the server DID change since its last declaration
+    -- (record.invSrv: a trade, a container take/put, a drop) take the server's count both ways.
+    -- An older server sends no invSrv: the grant below is as before.
+    local only = nil
+    if type(record.invSrv) == 'table' and net.restoredChar ~= nil and net.restoredChar == net.characterId then
+        only = {}
+        for _, id in ipairs(record.invSrv) do only[string.lower(tostring(id))] = false end
+    end
+    net.restoredChar = net.characterId
     local items = {}
     for _, entry in ipairs(record.inventory or {}) do
-        items[#items + 1] = { id = worldmp.toLocal(entry.id), n = entry.n or 1 }
-        -- A player-made item's restore, said once (s153 #148).
-        if tostring(entry.id or ''):sub(1, 3) == 'mp_' then
-            print(string.format('[mp] restore made item %s -> %s: doc %s',
-                tostring(entry.id), tostring(items[#items].id), tostring(items[#items].n)))
+        local lid = string.lower(tostring(entry.id or ''))
+        if only == nil or only[lid] ~= nil then
+            if only then only[lid] = true end
+            items[#items + 1] = { id = worldmp.toLocal(entry.id), n = entry.n or 1 }
+            -- A player-made item's restore, said once (s153 #148).
+            if lid:sub(1, 3) == 'mp_' then
+                print(string.format('[mp] restore made item %s -> %s: doc %s',
+                    tostring(entry.id), tostring(items[#items].id), tostring(items[#items].n)))
+            end
         end
     end
+    -- A changed id the doc no longer lists at all: the server took every one (a trade, a put).
+    for id, listed in pairs(only or {}) do
+        if not listed then items[#items + 1] = { id = worldmp.toLocal(id), n = 0 } end
+    end
     local r = reconcile.reconcileInventory({
-        inventory = inventory, items = items, key = 'self', shed = false,
+        inventory = inventory, items = items, key = 'self', shed = only ~= nil, onlyListed = only ~= nil,
         createObject = function(rid, n) return world.createObject(rid, n) end,
     })
     granted = r.added
+    mp.set('restoreMode', only and ('warm:' .. guard.int(#items)) or 'cold')
+    if only then print(string.format('[mp] warm resume: %s server-changed id(s) set, %s added, %s removed', guard.int(#items), guard.int(r.added), guard.int(r.removed))) end
     prog.granted = granted
+    prog.only = only -- the item-states step below reads the same warm set
     end)
     run('itemStates', function()
+    local only = prog.only
     -- PER-ITEM STATE, after the grant has LANDED. Without it every rejoin handed back fully
     -- repaired gear, fully charged enchantments and empty soul gems (createObject builds a
     -- FRESH object; the doc keeps the state). Applied in the grant's own frame it wrote onto
     -- stacks that were not there yet -- the adds land at the end of the frame -- and did the
     -- same thing silently. selfStatesTick applies it once the frame is over.
     if record.itemStates and next(record.itemStates) ~= nil then
-        pendingSelfStates = { states = record.itemStates, gen = reconcile.generation() }
+        local states = record.itemStates
+        if only then -- warm: only the stacks the server changed; the rest wear what they wear here
+            states = {}
+            for id, bucket in pairs(record.itemStates) do
+                if only[string.lower(tostring(id))] ~= nil then states[id] = bucket end
+            end
+        end
+        if next(states) ~= nil then pendingSelfStates = { states = states, gen = reconcile.generation() } end
     end
     end)
     run('position', function()
@@ -1132,7 +1165,7 @@ local function restoreTick()
     -- (mwlua gates local scripts to "self"). The doc has carried these all along and nothing
     -- ever read them back, so a guild rank or a bounty was recorded and then quietly lost on
     -- the next join.
-    quests.restoreStanding(record)
+    quests.restoreStanding(record, net.flags and net.flags.oseq) -- OT3-278: un-acked changes stay
     end)
     run('explored', function()
     -- Backlog 260: the world map the doc remembers (own discoveries, or the campaign's when
@@ -1432,6 +1465,8 @@ local function start()
                     .. ' as ' .. tostring(mp.getName() or '?'))
             end
             wasJoined = true
+            -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
+            if not net.playerRecord then net.restoredChar = net.characterId end
             if net.playerRecord then
                 pendingRestore = net.playerRecord -- applied by restoreTick once the player exists
                 net.playerRecord = nil
@@ -3276,7 +3311,13 @@ local eventHandlers = {
             if worldmp.creditOnRegister then worldmp.creditOnRegister(data.id, data.n) end
             return
         end
-        mp.sendEvent('PlayerItemAcquired', { id = netId, n = data.n })
+        net.outbox.send('PlayerItemAcquired', { id = netId, n = data.n }) -- OT3-278: a credit, one-shot
+    end,
+    -- OT3-278: a one-shot from the PLAYER script (identity.lua: the death edge, NPCs talked to,
+    -- books read). The outbox lives in this context; the player script's copy would be a
+    -- second counter the server could not order.
+    mpOutbox = function(data)
+        if type(data) == 'table' and type(data.name) == 'string' then net.outbox.send(data.name, data.body or {}) end
     end,
     mpInventoryOut = function(data)
         local pending = false
@@ -3345,7 +3386,7 @@ local eventHandlers = {
             end
             return out
         end
-        mp.sendEvent('PlayerSpellbook', { add = mapped(data.add), remove = mapped(data.remove) })
+        net.outbox.send('PlayerSpellbook', { add = mapped(data.add), remove = mapped(data.remove) }) -- OT3-278
         if #pending > 0 then toPlayer('MP_ForgetSpells', { ids = pending }) end
     end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

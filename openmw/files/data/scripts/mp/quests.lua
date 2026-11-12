@@ -25,6 +25,9 @@ local json = require('scripts.mp.json')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local scriptClasses = require('scripts.mp.scriptclasses')
+-- OT3-278: one-shot progress (journal, story globals, factions, crime, topics, NPC locals) is
+-- held until the server acknowledges it and replayed after a reconnect.
+local outbox = require('scripts.mp.outbox')
 
 local quests = {}
 
@@ -288,7 +291,7 @@ function quests.onQuestUpdate(questId, stage, by)
     journalSent = journalSent + 1
     -- OT3-283: on the peer, the player whose activation / started script / kill ran the
     -- script that wrote this entry (the server credits that character alone).
-    mp.sendEvent('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })
+    outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })
 end
 
 -- ================================================================== mwscript globals
@@ -325,7 +328,7 @@ local function diffGlobals()
         if value ~= nil then
             local seq = (globalSeq[name] or 0) + 1
             globalSeq[name] = seq
-            mp.sendEvent('GlobalVarUpdate', { name = name, value = value, seq = seq, by = globalCauser[name] })
+            outbox.send('GlobalVarUpdate', { name = name, value = value, seq = seq, by = globalCauser[name] })
             globalCauser[name] = nil
             sent = sent + 1
         end
@@ -375,7 +378,7 @@ local function diffFactions()
             if factions[id] ~= fp then
                 factions[id] = fp
                 if factionsSeeded then
-                    mp.sendEvent('FactionUpdate', {
+                    outbox.send('FactionUpdate', {
                         factionId = id, rank = rank, reputation = reputation, expelled = expelled,
                     })
                 end
@@ -395,7 +398,7 @@ local function diffCrime()
     if not first then
         -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
         -- peer-reported raise in flight is read relative to it, not as a drop.
-        mp.sendEvent('CrimeUpdate', { bounty = level, base = serverBounty })
+        outbox.send('CrimeUpdate', { bounty = level, base = serverBounty })
     end
 end
 -- The newest server statement of our own bounty (echo, restore, PlayerCrime total).
@@ -597,7 +600,7 @@ local function diffTopics()
         end
     end
     -- Topics are never UNLEARNED, so there is no removal half to carry.
-    if fresh then mp.sendEvent('TopicsLearned', { topics = fresh }) end
+    if fresh then outbox.send('TopicsLearned', { topics = fresh }) end
 end
 
 -- Applied from the server. Recorded in the baseline FIRST: addTopic makes it a local fact,
@@ -679,7 +682,7 @@ local function flushMemberVars(watch)
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
             local okk, key = pcall(function() return cellKeyOf(watch.obj.cell) end)
             local a = npcAddr(watch.obj)
-            if a then mp.sendEvent('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey }) end
+            if a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey }) end
         end
     end
 end
@@ -930,11 +933,21 @@ handlers.MP_JournalSync = function(data)
             guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1 })
         end
     end
+    -- OT3-278: a stage this client wrote that the sync does not include yet -- still in the
+    -- outbox above the seq the sync names, or observed while we were not connected -- is NEWER
+    -- than the server's: the replay is carrying it there. Keep it rather than regress to the
+    -- older stage (the engine never reports a stage it already has, so it would stay undone).
+    -- Without either, the server's stage wins as before (staff edits, party credit).
+    local mine = outbox.pendingBy('JournalEntry', 'questId', data.oseq)
     for questId, index in pairs(data.quests or {}) do
         local idx = asInt(index)
+        local held = mine[questId] or (pendingJournal[questId] ~= nil and { index = pendingJournal[questId] }) or nil
         -- The map is the campaign's CURRENT stage, restarts included: authoritative over the
         -- log above, which may hold later stages of a quest that was since restarted.
-        if type(questId) == 'string' and idx then guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, true) end
+        if held and type(questId) == 'string' then
+            journal[questId] = asInt(held.index) or journal[questId]
+            print('[mp] journal sync: kept ' .. questId .. ' ' .. tostring(held.index) .. ' over the server\'s ' .. tostring(idx) .. ' (not acknowledged yet)')
+        elseif type(questId) == 'string' and idx then guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, true) end
     end
     -- The campaign's learned topics (backlog 51), through the same path a live TopicsLearned
     -- takes -- so they land in the baseline and are never re-announced as a discovery.
@@ -947,7 +960,7 @@ handlers.MP_JournalSync = function(data)
         if journal[questId] ~= index then
             journal[questId] = index
             journalSent = journalSent + 1
-            mp.sendEvent('JournalEntry', { questId = questId, index = index })
+            outbox.send('JournalEntry', { questId = questId, index = index })
         end
     end
     pendingJournal = {}
@@ -998,8 +1011,14 @@ handlers.MP_GlobalVarSync = function(data)
     for name, seq in pairs(data.seqs or {}) do
         if type(name) == 'string' and type(seq) == 'number' then globalSeq[name] = math.max(globalSeq[name] or 0, seq) end
     end
+    -- OT3-278: a global this client wrote that the sync does not include yet stays ours.
+    local mine = outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)
     for name, value in pairs(data.globals or {}) do
-        if type(name) == 'string' and type(value) == 'number' and not TIME_GLOBALS[string.lower(name)] then
+        if mine[name] ~= nil then
+            globals[name] = mine[name].value
+            -- ...and its next write is stamped above the replay's, or the server refuses it.
+            if type(mine[name].seq) == 'number' then globalSeq[name] = math.max(globalSeq[name] or 0, mine[name].seq) end
+        elseif type(name) == 'string' and type(value) == 'number' and not TIME_GLOBALS[string.lower(name)] then
             globals[name] = value
             applying = true
             local ok, err = pcall(function() globalStore()[name] = value end)
@@ -1335,17 +1354,19 @@ end
 -- Deliberately reuses the live appliers rather than repeating the engine calls, so the
 -- restore path cannot drift from the update path (and inherits the same echo-guard caching,
 -- which is what stops the first diff after a join re-uploading everything we just applied).
-function quests.restoreStanding(record)
+function quests.restoreStanding(record, since)
     if type(record) ~= 'table' then return end
+    -- OT3-278: a faction change or bounty still in the outbox is newer than the doc's.
+    local mineF = outbox.pendingBy('FactionUpdate', 'factionId', since)
     for id, st in pairs(record.factions or {}) do
-        if type(st) == 'table' then
+        if type(st) == 'table' and not mineF[id] then
             handlers.MP_FactionUpdate({
                 factionId = id, rank = st.rank,
                 reputation = st.reputation, expelled = st.expelled,
             })
         end
     end
-    if record.bounty ~= nil then handlers.MP_CrimeUpdate({ bounty = record.bounty }) end
+    if record.bounty ~= nil and not outbox.hasPending('CrimeUpdate', since) then handlers.MP_CrimeUpdate({ bounty = record.bounty }) end
 end
 
 handlers.MP_DialogueLockResult = function(data)

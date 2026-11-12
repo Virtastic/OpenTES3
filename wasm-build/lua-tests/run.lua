@@ -80,7 +80,7 @@ do
   end
 end
 local function fresh()
-  for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json' }) do
+  for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json', 'scripts.mp.outbox' }) do
     package.loaded[m] = nil
   end
 end
@@ -2027,8 +2027,8 @@ do
   -- #33: the death edge closes the conversation client-side; the server drops the lock too
   -- (quests.test.ts "the holder dying releases the lock").
   check('identity.lua closes the Dialogue window on the death edge',
-    idn:find("mp.sendEvent('PlayerDeath', {})", 1, true) ~= nil
-    and idn:find("mp.sendEvent('PlayerDeath', {})", 1, true) < idn:find("pcall(function() I.UI.removeMode('Dialogue') end)", 1, true))
+    idn:find("oneShot('PlayerDeath', {})", 1, true) ~= nil -- OT3-278: the edge rides the outbox
+    and idn:find("oneShot('PlayerDeath', {})", 1, true) < idn:find("pcall(function() I.UI.removeMode('Dialogue') end)", 1, true))
   -- #34: svc:open:<Mode>[:<recordId>] / svc:close:<Mode>; barter:open/close stay as aliases.
   check('player.lua opens any service window through svc:open and keeps barter:open as its alias',
     p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true }', 1, true) ~= nil
@@ -2175,7 +2175,7 @@ do
   -- #230: TalkedToPc read/written through the binding, persisted, re-applied by object id.
   check('talked-to NPCs are reported, persisted and re-flagged on relog',
     lb:find('api["talkedTo"]', 1, true) ~= nil and lb:find('api["setTalkedTo"]', 1, true) ~= nil
-    and idn:find("mp.sendEvent('PlayerTalkedTo', { list = fresh })", 1, true) ~= nil
+    and idn:find("oneShot('PlayerTalkedTo', { list = fresh })", 1, true) ~= nil
     and idn:find('elseif ok and not said and talkedTo[obj.id] then', 1, true) ~= nil
     and idn:find('function identity.applyTalkedTo(list)', 1, true) ~= nil
     and ps:find('PlayerTalkedTo: handleTalkedTo,', 1, true) ~= nil
@@ -2190,7 +2190,7 @@ do
   -- OT3-16: skill books read are reported, persisted and flagged again at join.
   check('read skill books survive a relog (no second skill-up)',
     lb:find('api["usedIds"]', 1, true) ~= nil and lb:find('api["markUsed"]', 1, true) ~= nil
-    and idn:find("mp.sendEvent('PlayerBooksRead', { list = fresh })", 1, true) ~= nil
+    and idn:find("oneShot('PlayerBooksRead', { list = fresh })", 1, true) ~= nil
     and idn:find('pcall(mp.markUsed, id)', 1, true) ~= nil
     and ps:find('PlayerBooksRead: handleBooksRead,', 1, true) ~= nil)
   -- #221: the holder's package completion reaches the puppet's flag.
@@ -5130,7 +5130,7 @@ do
     check('MP_PlayerCrime with a total sets max(own, total), never adds it on top',
       gl:find("types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))", 1, true) ~= nil)
     check('the client CrimeUpdate carries the server base it last applied',
-      ql:find("mp.sendEvent('CrimeUpdate', { bounty = level, base = serverBounty })", 1, true) ~= nil)
+      ql:find("outbox.send('CrimeUpdate', { bounty = level, base = serverBounty })", 1, true) ~= nil)
   end
   check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
     mm:find('if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)', 1, true) ~= nil)
@@ -7230,7 +7230,7 @@ do
   check('the journal hook reads the causer inside the run and the global hook too',
     pl:find('mp.currentCauser and mp.currentCauser() or 0', 1, true) ~= nil
     and gl:find('quests.onQuestUpdate(data.questId, data.stage, data.by)', 1, true) ~= nil
-    and q:find("mp.sendEvent('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })", 1, true) ~= nil
+    and q:find("outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })", 1, true) ~= nil
     and q:find('by = globalCauser[name] })', 1, true) ~= nil)
 
   -- Behaviour: the peer stamps `by`; a human never does.
@@ -10965,7 +10965,7 @@ end
 -- a peer-only line); a wire or bar value goes through guard.int. A NEW %d fails here until it is
 -- reviewed and the count below raised.
 do
-  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4,
+  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4, ['outbox.lua'] = 2,
     ['json.lua'] = 1, ['net.lua'] = 6, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
     ['world.lua'] = 1 }
   local over = {}
@@ -11318,6 +11318,7 @@ do
   local pend, sentKeys, throwSend, flushes = { ['1,2'] = true }, {}, true, 0
   local names = { MAP_FLUSH = 1, lastMapFlush = -10, exploredPending = pend, exploredSent = sentKeys, pairs = pairs, ipairs = ipairs,
     mp = { sendEvent = function(_, body) flushes = flushes + 1; if throwSend then error('send refused') end end } }
+  names.outbox = { send = names.mp.sendEvent } -- integration: the one-shot outbox carries it
   local tm, terr = excerpt('./openmw/files/data/scripts/mp/world.lua', 'local function tickMap(now)\n', '\n-- ====', nil, 'return tickMap', names)
   check('tickMap is where this test expects it', tm ~= nil, tostring(terr))
   if tm then
@@ -11617,6 +11618,214 @@ do
     a:find("guard.step('avatar.equipTick', equipTick, core.getRealTime())", 1, true) ~= nil
       and a:find("guard.step('avatar.fallProbe', fallProbe)", 1, true) ~= nil
       and a:find("guard.step('avatar.registerHitVeto', registerHitVeto)", 1, true) ~= nil)
+end
+
+
+-- ============================================================ OT3-278: the one-shot outbox
+print('OT3-278 outbox.lua / net.lua -- one-shots held until acked, replayed in order before the sync, liveness on silence')
+do
+  -- A session driven through net.lua's real handlers, with ONE recorder for the JSON and the
+  -- events so their relative order can be asserted.
+  local function session(oseq, opts)
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local e = stubs.install(opts or {})
+    local json = require('scripts.mp.json')
+    local wire = {}
+    e.mp.sendJson = function(str) wire[#wire + 1] = { json = json.decode(str) } end
+    e.mp.sendEvent = function(name, body) wire[#wire + 1] = { name = name, body = body }; return true end
+    local net = require('scripts.mp.net')
+    local ob = require('scripts.mp.outbox')
+    local notices = {}
+    net.noticeFn = function(t) notices[#notices + 1] = t end
+    local function welcome(seq, char)
+      net.onOpen()
+      net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+      net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '',
+        characters = {}, characterId = char or 'c1', flags = { oseq = seq } }))
+    end
+    welcome(oseq)
+    local function events(name)
+      local out = {}
+      for _, w in ipairs(wire) do if w.name == name then out[#out + 1] = w.body end end
+      return out
+    end
+    local function ping(t) net.onJson(json.encode({ t = t or 'SessionPong', clientTime = 0, seq = 0 })) end
+    return { e = e, net = net, ob = ob, wire = wire, events = events, welcome = welcome, notices = notices, ping = ping }
+  end
+
+  -- The hello says so; an older server (no oseq in the Welcome) leaves it off: direct, unstamped.
+  local s = session(nil)
+  local hello
+  for _, w in ipairs(s.wire) do if w.json and w.json.t == 'SessionHello' then hello = w.json end end
+  check('the hello offers the outbox (outbox = 1)', hello ~= nil and hello.outbox == 1)
+  s.ob.send('JournalEntry', { questId = 'q', index = 10 })
+  local je = s.events('JournalEntry')
+  check('an older server: the event goes out directly, without a stamp, and nothing is held',
+    #je == 1 and je[1].oseq == nil and s.ob.depth() == 0 and not s.ob.enabled())
+  s = session(nil, { system = true })
+  hello = nil
+  for _, w in ipairs(s.wire) do if w.json and w.json.t == 'SessionHello' then hello = w.json end end
+  check('a sim peer does not offer it', hello ~= nil and hello.outbox == nil)
+
+  s = session(5)
+  s.ob.send('JournalEntry', { questId = 'q', index = 10 })
+  s.ob.send('GlobalVarUpdate', { name = 'g', value = 1, seq = 1 })
+  je = s.events('JournalEntry')
+  check("stamps continue above the Welcome's applied seq, and the event goes out at once",
+    #je == 1 and je[1].oseq == 6 and s.events('GlobalVarUpdate')[1].oseq == 7 and s.ob.depth() == 2)
+  s.net.onJson(require('scripts.mp.json').encode({ t = 'Ack', seq = 6 }))
+  check('a cumulative Ack drops what it covers', s.ob.depth() == 1)
+
+  -- Bounded: count (and bytes), oldest first, said once.
+  s.ob.MAX_COUNT = 5
+  for i = 1, 8 do s.ob.send('TopicsLearned', { topics = { 't' .. i } }) end
+  check('a full outbox drops the OLDEST and says so', s.ob.depth() == 5 and s.e.calls.testSet['outboxDropped'] == '4'
+    and #s.notices == 1, tostring(s.ob.depth()) .. ' ' .. tostring(s.e.calls.testSet['outboxDropped']))
+  s.ob.MAX_COUNT = 400
+  local big = string.rep('x', 4096)
+  for _ = 1, 60 do s.ob.send('ScriptEffect', { cellKey = 'c', kind = 'x', note = big }) end
+  check('...and by bytes: 60 x 4 KB do not all stay', s.ob.depth() < 65 and s.ob.depth() >= 1, tostring(s.ob.depth()))
+
+  -- REPLAY: the connection dies silently; one-shots keep coming (held, not into the dead socket);
+  -- the redial replays every un-acked one in order, after SessionReady, before anything newer.
+  s = session(0)
+  s.ob.send('JournalEntry', { questId = 'a', index = 10 })   -- 1, sent into the dead socket
+  s.net.onClose()                                             -- noticed: Reconnecting
+  s.ob.send('JournalEntry', { questId = 'a', index = 20 })   -- 2, held
+  s.ob.send('FactionUpdate', { factionId = 'f', rank = 2 })  -- 3, held
+  check('while not Joined nothing goes on the wire', #s.events('JournalEntry') == 1 and s.ob.depth() == 3)
+  local mark = #s.wire
+  s.welcome(1) -- the server applied #1 (its ack was lost)
+  local order = {}
+  for i = mark + 1, #s.wire do
+    local w = s.wire[i]
+    order[#order + 1] = w.json and w.json.t or (w.name .. '#' .. tostring(w.body.oseq))
+  end
+  local got = table.concat(order, ',')
+  check('the replay follows SessionReady, in seq order, without what the Welcome covers',
+    got:find('SessionReady,JournalEntry#2,FactionUpdate#3', 1, true) ~= nil and got:find('#1', 1, true) == nil, got)
+  s.ob.send('JournalEntry', { questId = 'a', index = 30 })
+  je = s.events('JournalEntry')
+  check('a new one-shot goes behind the replay (#4)', je[#je].oseq == 4)
+
+  -- No replay storm: pacing within the server's msg budget, and nothing sent twice per connection.
+  s = session(0)
+  s.net.onClose()
+  for i = 1, 70 do s.ob.send('ItemGain', { items = { { id = 'x', n = i } } }) end
+  s.welcome(0)
+  local n1 = #s.events('ItemGain')
+  for _ = 1, 10 do s.net.tick() end -- frames in the same instant: no new budget
+  local n2 = #s.events('ItemGain')
+  s.e.advance(1); s.net.tick()
+  local n3 = #s.events('ItemGain')
+  s.e.advance(5); s.net.tick()
+  local n4 = #s.events('ItemGain')
+  check('the replay is paced (a burst, then ~20/s) and never resends what this connection carried',
+    n1 == s.ob.REPLAY_BURST and n2 == n1 and n3 == n1 + 20 and n4 == 70, string.format('%d %d %d %d', n1, n2, n3, n4))
+
+  -- Another character's held events never reach this one.
+  s = session(0)
+  s.net.onClose()
+  s.ob.send('JournalEntry', { questId = 'a', index = 10 })
+  s.welcome(0, 'c2')
+  check('a Welcome for another character empties the outbox', s.ob.depth() == 0 and #s.events('JournalEntry') == 0)
+
+  -- An older server after a drop: what was held goes once, unstamped.
+  s = session(0)
+  s.net.onClose()
+  s.ob.send('JournalEntry', { questId = 'a', index = 10 })
+  s.welcome(nil)
+  je = s.events('JournalEntry')
+  check('rolled back to an older server: held events go once without a stamp', #je == 1 and je[1].oseq == nil and s.ob.depth() == 0)
+
+  -- After the ack, a replayed cell edit asks for the cell again (the resume sent the older one).
+  s = session(0)
+  s.net.onClose()
+  s.ob.send('ObjectLock', { cellKey = 'Balmora', lockLevel = 50 })
+  s.welcome(0)
+  check('no resync before the ack', #s.events('ResyncRequest') == 0)
+  s.net.onJson(require('scripts.mp.json').encode({ t = 'Ack', seq = 1 }))
+  local rs = s.events('ResyncRequest')
+  check('the ack covering a replayed cell edit asks for that cell again', #rs == 1 and rs[1].cellKey == 'Balmora')
+
+  -- LIVENESS. Silence, measured in capped real-time steps: a long frame or a throttled tab adds
+  -- at most 1 s per tick; only continuous silence reaches 12 s.
+  s = session(0)
+  local d0 = s.e.calls.disconnects
+  s.net.tick()
+  s.e.advance(9); s.net.tick()                    -- one 9 s frame (a cell load)
+  s.ping()                                        -- its pong lands
+  for _ = 1, 6 do s.e.advance(8); s.net.tick() end -- six more 8 s frames, nothing read in between
+  check('a 9 s frame and six 8 s frames (57 s, nothing received) are not 12 s of silence', s.e.calls.disconnects == d0)
+  s.ping()
+  for _ = 1, 30 do s.e.advance(60); s.net.tick(); s.ping() end -- its pong between ticks
+  check('a hidden tab answered between its ticks stays connected', s.e.calls.disconnects == d0)
+  local pings = 0
+  for _, w in ipairs(s.wire) do if w.json and w.json.t == 'SessionPing' then pings = pings + 1 end end
+  check('Joined: a SessionPing goes out every few seconds (the heartbeat any server answers)', pings >= 30, tostring(pings))
+  s.ob.send('JournalEntry', { questId = 'z', index = 5 })
+  for _ = 1, 26 do s.e.advance(0.5); s.net.tick() end -- 13 s of real silence at 2 fps
+  check('13 s of continuous silence hangs up (and the redial follows from onClose)', s.e.calls.disconnects == d0 + 1)
+  s.net.onClose()
+  check('...the one-shot sent into the dead socket is still held', s.ob.depth() == 1 and s.net.state == 'Reconnecting',
+    tostring(s.ob.depth()) .. ' ' .. tostring(s.net.state))
+end
+
+print('OT3-278 quests.lua -- the sync does not regress what the client still holds un-acked')
+do
+  local e, q, stages = questEnv()
+  local ob = require('scripts.mp.outbox')
+  ob.onWelcome(10, 'c1'); ob.onReady()
+  q.handlers.MP_JournalSync({ quests = {}, journalLog = {} }) -- this session's first sync
+  stages.mq = 40
+  q.onQuestUpdate('mq', 40) -- the player finishes a step; #11 goes into a socket that is already dead
+  ob.onLost()
+  q.reset()
+  ob.onWelcome(10, 'c1'); ob.onReady() -- the server never saw #11
+  q.handlers.MP_JournalSync({ quests = { mq = 20, other = 5 }, journalLog = {}, oseq = 10 })
+  check("a stage still in the outbox above the sync's seq is kept, not regressed", stages.mq == 40, tostring(stages.mq))
+  check("...while a quest with nothing pending takes the server's stage (staff edit, party credit)", stages.other == 5)
+  ob.ack(11)
+  q.handlers.MP_JournalSync({ quests = { mq = 20 }, journalLog = {}, oseq = 11 })
+  check("once the sync includes it (oseq >= the stamp) the server's word holds again", stages.mq == 20, tostring(stages.mq))
+  -- Story globals, the same rule.
+  ob.send('GlobalVarUpdate', { name = 'questglob', value = 3, seq = 9 })
+  q.handlers.MP_GlobalVarSync({ globals = { questglob = 1, otherglob = 7 }, oseq = 11 })
+  check('a story global with an un-acked write keeps its value; the others restore',
+    e.globals.questglob == nil and e.globals.otherglob == 7, tostring(e.globals.questglob) .. ' ' .. tostring(e.globals.otherglob))
+  -- Factions and the bounty from the Welcome's record, the same rule.
+  local ranks = {}
+  q.handlers.MP_FactionUpdate = function(d) ranks[d.factionId] = d.rank end
+  ob.send('FactionUpdate', { factionId = 'fg', rank = 3 })
+  q.restoreStanding({ factions = { fg = { rank = 1 }, mg = { rank = 2 } } }, 11)
+  check('restoreStanding skips a faction with an un-acked change and applies the others', ranks.fg == nil and ranks.mg == 2)
+end
+
+print('OT3-278 reconcile.lua -- a warm resume touches only the ids the server changed, both ways')
+do
+  fresh()
+  stubs.install({})
+  package.loaded['scripts.mp.reconcile'] = nil
+  local R = require('scripts.mp.reconcile')
+  local held = { potion = 2, sword = 1, arrow = 10 }
+  local inv = {
+    countOf = function(_, id) return held[id] or 0 end,
+    getAll = function()
+      local out = {}
+      for id, n in pairs(held) do
+        out[#out + 1] = { recordId = id, count = n, remove = function(_, k) held[id] = held[id] - k end }
+      end
+      return out
+    end,
+  }
+  local r = R.reconcileInventory({ inventory = inv, key = nil, shed = true, onlyListed = true,
+    items = { { id = 'arrow', n = 4 }, { id = 'sword', n = 0 } },
+    createObject = function() return nil end })
+  check('the listed ids take the doc count (down to 0); an unlisted spent potion is not granted back',
+    held.arrow == 4 and held.sword == 0 and held.potion == 2 and r.added == 0,
+    string.format('arrow %s sword %s potion %s', tostring(held.arrow), tostring(held.sword), tostring(held.potion)))
+  package.loaded['scripts.mp.reconcile'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

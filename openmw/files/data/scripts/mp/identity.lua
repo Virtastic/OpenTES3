@@ -600,6 +600,11 @@ end
 -- nothing in multiplayer saves it: every NPC greeted a returning character as a stranger.
 -- Read off the actors around us (a conversation happens within reach), sent as it is learned,
 -- persisted on the doc, and put back on every NPC we meet again after a relog.
+-- OT3-278: a one-shot goes through the global script's outbox (held until the server
+-- acknowledges it, replayed after a reconnect); this script's own copy could not be ordered.
+local function oneShot(name, body)
+    core.sendGlobalEvent('mpOutbox', { name = name, body = body })
+end
 local talkedTo = {} -- obj.id -> true (own doc's set; the record seeds it)
 local usedBooks = {} -- book record id -> true, already on the server's doc
 local function talkedToTick()
@@ -615,7 +620,7 @@ local function talkedToTick()
             end
         end
     end
-    if #fresh > 0 then mp.sendEvent('PlayerTalkedTo', { list = fresh }) end
+    if #fresh > 0 then oneShot('PlayerTalkedTo', { list = fresh }) end
 end
 -- The doc's set at join (SelfTalkedTo): keyed by object id, re-applied as they come near.
 function identity.applyTalkedTo(list)
@@ -684,7 +689,7 @@ function identity.tick(now)
             -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.
             last.dynamic = fingerprint(snapDynamic())
             mp.sendEvent('PlayerStatsDynamic', snapDynamic())
-            mp.sendEvent('PlayerDeath', {})
+            oneShot('PlayerDeath', {})
             -- The dead do not talk (backlog 33): close a conversation the killer interrupted,
             -- which also lets go of the DialogueLock this client holds; the server drops it on
             -- PlayerDeath too, so a corpse never keeps an NPC refused to everyone else.
@@ -829,7 +834,7 @@ function identity.tick(now)
                     for _, id in ipairs(ids) do
                         if not usedBooks[id] then usedBooks[id] = true; fresh[#fresh + 1] = id end
                     end
-                    if #fresh > 0 then mp.sendEvent('PlayerBooksRead', { list = fresh }) end
+                    if #fresh > 0 then oneShot('PlayerBooksRead', { list = fresh }) end
                 end
             end
             -- Spellbook add/remove diff on the same 1 s cadence.

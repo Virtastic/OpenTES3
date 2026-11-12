@@ -17,6 +17,7 @@ local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
+local outbox = require('scripts.mp.outbox') -- OT3-278: rest, map, pickup credit are one-shots
 
 local worldmp = {}
 
@@ -280,7 +281,7 @@ local function tickClock(now)
         local jump = localAbs - lastLocalAbs - expectedDrift
         if jump > LOCAL_JUMP_HOURS and jump <= MAX_REQUEST_HOURS then
             timeRequests = timeRequests + 1
-            mp.sendEvent('WorldTimeRequest', { advanceHours = jump, reason = 'rest' })
+            outbox.send('WorldTimeRequest', { advanceHours = jump, reason = 'rest' }) -- OT3-278
             -- Adopt it locally: the server will echo it back as WorldTime and the slew
             -- must not then treat our own rest as a gap to close twice.
             if targetAbs then targetAbs = targetAbs + jump end
@@ -768,7 +769,7 @@ handlers.MP_RecordCreateAck = function(data)
     localToNet[localId] = data.recordNetId
     local gained = pendingAcquired[localId]
     pendingAcquired[localId] = nil
-    if gained then mp.sendEvent('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
+    if gained then outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -881,7 +882,7 @@ local function tickMap(now)
     local keys = {}
     for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
-    mp.sendEvent('WorldMapExplored', { cellKeys = keys })
+    outbox.send('WorldMapExplored', { cellKeys = keys })
     -- OT3-278: remembered as sent only once the send went out (it is tried again at the next
     -- flush otherwise; the cells were marked sent and dropped before it).
     for _, key in ipairs(keys) do exploredSent[key] = true end

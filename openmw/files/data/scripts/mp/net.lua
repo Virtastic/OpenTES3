@@ -6,6 +6,8 @@ local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
+-- OT3-278: one-shot events held until the server acknowledges them, replayed after a reconnect.
+local outbox = require('scripts.mp.outbox')
 -- OT3-302: the same read as player.lua's TEST_HOOKS gate, so the hello and the hooks agree.
 local BUILD_TEST_HOOKS = (function()
     local ok, flags = pcall(require, 'scripts.mp.buildflags')
@@ -50,6 +52,18 @@ local lastSendTime = 0 -- real time; onUpdate dt pauses with the world, pings mu
 -- onClose then reconnects because state == Joined. 75 s = 2 missed 30 s pings + slack.
 local RECV_TIMEOUT_SECONDS = 75
 local lastRecvAt = 0
+-- OT3-278 LIVENESS. 75 s of a half-open socket swallowed every one-shot sent meanwhile. A
+-- SessionPing goes out every PING_EVERY_SECONDS while Joined (any server answers it) and the
+-- session is presumed dead after LIVENESS_SECONDS of SILENCE: each tick adds its real-time step,
+-- capped at LIVENESS_STEP_MAX, and any frame received resets it. A frame that took 8 s (a cell
+-- load) or a hidden tab ticking once a second or once a minute adds at most 1 s per tick, and
+-- the pong it was waiting for lands before the next one -- only real silence adds up.
+local PING_EVERY_SECONDS = 3
+local LIVENESS_SECONDS = 12
+local LIVENESS_STEP_MAX = 1
+local silence = 0
+local lastTickAt = nil
+local lastPingAt = 0
 -- F3: the world we are currently dialling. nil = the boot URL from the environment. Set by
 -- switchTo so that RECONNECTS after a world switch redial the new world, not the one the
 -- player originally launched into — otherwise a dropped connection would silently teleport
@@ -125,9 +139,11 @@ net.noticeFn = nil
 local function say(text)
     if net.noticeFn then pcall(net.noticeFn, text) end
 end
+outbox.noticeFn = say -- OT3-278: an outbox that had to drop events says so
 
 local function setState(s)
     if net.state == s then return end
+    if s ~= 'Joined' then outbox.onLost() end -- one-shots wait in the outbox, not in a dead socket
     net.state = s
     mp._setState(s)
     mp.set('state', s)
@@ -337,6 +353,7 @@ end
 
 function net.onOpen()
     lastRecvAt = core.getRealTime()
+    silence = 0
     send({
         t = 'SessionHello',
         proto = 3, -- the 2026-09-15 wire (2 = mp912026 overhaul: input tier, Solo/Party)
@@ -358,6 +375,9 @@ function net.onOpen()
         -- so, and a world that is not a harness world refuses it. Absent otherwise: json.lua
         -- drops a nil field, so a release hello keeps its exact old shape.
         testHooks = BUILD_TEST_HOOKS or nil,
+        -- OT3-278: this client keeps an outbox (stamps one-shots with `oseq`, replays them).
+        -- A sim peer does not: it is on the server's own host and holds no character.
+        outbox = (not mp.isSystem()) and 1 or nil,
     })
     setState('HelloSent')
 end
@@ -656,6 +676,8 @@ dispatch.SessionWelcome = function(msg)
         local okC, errC = pcall(net.onCharacters)
         if not okC then guard.log('handler', 'session.onCharacters', errC) end
     end
+    -- OT3-278: what the server has applied; nil from an older server (the outbox stays off).
+    outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId)
     mp.set('characterId', net.characterId)
     mp.set('characterCount', tostring(#net.characters))
     pcall(function() mp.set('characters', json.encode(net.characters)) end)
@@ -686,6 +708,9 @@ dispatch.SessionWelcome = function(msg)
     setupFailures = 0
     if net.lastError == 'CLIENT_ERROR' then net.lastError, net.lastErrorDetail = nil, nil end
     setState('Joined')
+    silence = 0
+    -- Behind Ready on the same socket: the server is in the world when these arrive.
+    outbox.onReady()
 end
 
 -- Onboarding: answer to ProfileSetup. On success while we were holding at ProfileNeeded,
@@ -702,6 +727,8 @@ dispatch.ProfileResult = function(msg)
         net.profile.required = false
         send({ t = 'SessionReady' })
         setState('Joined')
+        silence = 0
+        outbox.onReady()
     end
 end
 
@@ -714,6 +741,11 @@ dispatch.CharacterResult = function(msg)
     end
     mp.set('charCreateOk', tostring(msg.ok == true))
     if net.onCharacters then net.onCharacters(msg) end
+end
+
+-- OT3-278: every one-shot up to msg.seq is applied (cumulative; batched by the server).
+dispatch.Ack = function(msg)
+    outbox.ack(msg.seq)
 end
 
 dispatch.SessionPong = function(msg)
@@ -766,6 +798,7 @@ end
 
 function net.onJson(str)
     lastRecvAt = core.getRealTime()
+    silence = 0
     local ok, msg = pcall(json.decode, str)
     if not ok or type(msg) ~= 'table' or type(msg.t) ~= 'string' then
         print('[mp] bad session frame: ' .. tostring(msg))
@@ -801,6 +834,8 @@ function net.tick()
     -- NOT connected. Real time throughout — onUpdate dt pauses with the world, and a paused
     -- tab must still redial.
     local now = core.getRealTime()
+    local step = lastTickAt and math.max(0, now - lastTickAt) or 0
+    lastTickAt = now
     -- The page was asked for a fresh ticket and has not rebooted us. Headless clients, a
     -- lapsed locker session, or an exhausted rescue budget all land here: surface the old
     -- terminal failure instead of waiting on a rescue that is not coming.
@@ -829,9 +864,22 @@ function net.tick()
         mp.disconnect() -- onClose sees state == Joined and schedules the redial
         return
     end
-    if now - lastSendTime >= PING_IDLE_SECONDS then
+    silence = silence + math.min(step, LIVENESS_STEP_MAX)
+    mp.set('silence', string.format('%.1f', silence))
+    if silence > LIVENESS_SECONDS then
+        print(string.format('[mp] no answer for %.0f s of play -- connection presumed lost, reconnecting', silence))
+        silence = 0
+        outbox.onLost()
+        mp.disconnect() -- onClose sees state == Joined: "Connection lost", then the redial
+        return
+    end
+    outbox.tick(now)
+    if now - lastSendTime >= PING_IDLE_SECONDS or now - lastPingAt >= PING_EVERY_SECONDS then
+        lastPingAt = now
         send({ t = 'SessionPing', clientTime = nowMs() })
     end
 end
+
+net.outbox = outbox -- OT3-278: global.lua reaches it here (no new top-level local there)
 
 return net
