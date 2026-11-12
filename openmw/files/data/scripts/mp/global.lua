@@ -816,9 +816,14 @@ end
 local function nearestContentRef(recordId, ok)
     local player = playerScript()
     local best, bestD = nil, math.huge
-    pcall(function()
-        local rec = string.lower(tostring(recordId or ''))
-        local cells = { player.cell }
+    -- What the scan met of this record, said on a miss: s206 #3 had A's probe show the NPC
+    -- standing while this returned nothing, and one throw anywhere used to abort the whole scan
+    -- silently (a single pcall around every cell). Per object now, and each candidate's reason.
+    local seen, why = {}, nil
+    local rec = string.lower(tostring(recordId or ''))
+    local cells = {}
+    local okP = pcall(function()
+        cells = { player.cell }
         if player.cell.isExterior then
             cells = {}
             local gx, gy = player.cell.gridX, player.cell.gridY
@@ -829,15 +834,32 @@ local function nearestContentRef(recordId, ok)
                 end
             end
         end
-        for _, cell in ipairs(cells) do
-            for _, obj in ipairs(cell:getAll()) do
-                if obj:isValid() and string.lower(obj.recordId) == rec and obj.contentFile and ok(obj) then
+    end)
+    if not okP then why = 'no player cell' end
+    for _, cell in ipairs(cells) do
+        local okA, all = pcall(function() return cell:getAll() end)
+        if not okA then why = 'getAll threw: ' .. tostring(all); all = {} end
+        for _, obj in ipairs(all) do
+            local okO, err = pcall(function()
+                if not obj:isValid() or string.lower(obj.recordId) ~= rec then return end
+                local good = obj.contentFile ~= nil and ok(obj)
+                if #seen < 6 then
+                    seen[#seen + 1] = string.format('%s@%s enabled=%s content=%s', tostring(obj.id),
+                        tostring(obj.cell and (obj.cell.isExterior and (obj.cell.gridX .. ',' .. obj.cell.gridY) or obj.cell.name)),
+                        tostring(obj.enabled), tostring(obj.contentFile))
+                end
+                if good then
                     local d = (obj.position - player.position):length()
                     if d < bestD then best, bestD = obj, d end
                 end
-            end
+            end)
+            if not okO then why = 'object threw: ' .. tostring(err) end
         end
-    end)
+    end
+    if not best then
+        print(string.format('[mp] nearestContentRef %s: none of %d cells; saw [%s]%s', rec, #cells,
+            table.concat(seen, '; '), why and (' ' .. why) or ''))
+    end
     return best
 end
 -- @testhook end

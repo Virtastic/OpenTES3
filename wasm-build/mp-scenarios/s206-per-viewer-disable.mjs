@@ -52,7 +52,13 @@ export default async function run(ctx) {
     byScript = false;
     ctx.log('voduniusscript did not disable him within 15 s; using the setenabled: hook (the same ObjectEnabled a dialogue Disable sends)');
     await a.cmd(`setenabled:${V}:0`);
-    await a.waitFor(goneExpr(V), STEP, `${V} is gone from A's screen`);
+    try { await a.waitFor(goneExpr(V), STEP, `${V} is gone from A's screen`); }
+    catch (e) {
+      // Which body A's probe shows (id / puppet / net) and whether a disabled copy exists: run #3
+      // had the hook find no enabled content ref while the probe still listed him standing.
+      const row = await a.eval(`JSON.stringify([JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(V)}]||null, JSON.parse(window.omw.state.actorProbeOff||"{}")[${JSON.stringify(V)}]||null])`);
+      throw new Error(`${e.message} [A probe, probeOff: ${row}]`);
+    }
   }
   // Stricter than "absent": A's copy is DISABLED (actorProbeOff), not out of range or unloaded.
   await a.waitFor(disabledExpr(V), STEP, `${V} is disabled (not just absent) on A's screen`);
