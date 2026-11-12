@@ -3345,8 +3345,8 @@ end
 print('s175 a put racing a network apply reaches the server (the rebase expects the applied store)')
 do
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
-  check('setContainerContents and applyContainerDelta record what the store will hold',
-    select(2, o:gsub('watch%.expect, watch%.expectFrame = expect', '')) == 2)
+  check('setContainerContents, applyContainerDelta and a refused put\'s return (OT3-278) record what the store will hold',
+    select(2, o:gsub('watch%.expect, watch%.expectFrame = expect', '')) == 3)
   check('the rebase poll diffs against the expected store once the apply has had its frames',
     o:find('elseif frameNo < watch.expectFrame then', 1, true) ~= nil and o:find('watch.last = watch.expect', 1, true) ~= nil)
   check('objects.tick counts frames', o:find('function objects.tick(now)' .. string.char(10) .. '    frameNo = frameNo + 1', 1, true) ~= nil
@@ -4146,6 +4146,43 @@ do
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local _, n = o:gsub('cellArgFor%(data%.cellKey%)', '')
   check('ObjectPlace, ObjectMove and WorldCellState moves teleport into the named cell', n == 3, n .. ' of 3')
+end
+
+-- OT3-278 (containers): the holder seeds a first open on request; a refused put comes back; a
+-- barter's purse delta is settled against what the server accepted.
+print('objects.lua -- seed asks, refused puts and barter settlement (OT3-278)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end })
+  local function near(a, b) return math.abs(a - b) <= 1 end
+  -- Bought two items (values 100 and 50) for 300 gold; the 50 one was refused: 100 back.
+  local send, back = objects.barterSettle(300, { { op = 'take', value = 100 }, { op = 'take', value = 50, refused = true } })
+  check('a refused purchase is refunded at the trade\'s own price', near(back, 100) and near(send, 200), send .. ' / ' .. back)
+  -- Sold one item for 40 (merchant -40); refused: the player pays the 40 back.
+  send, back = objects.barterSettle(-40, { { op = 'put', value = 80, refused = true } })
+  check('a refused sale is paid back and the purse keeps its gold', back == -40 and send == 0, send .. ' / ' .. back)
+  send, back = objects.barterSettle(120, { { op = 'take', value = 60 } })
+  check('an accepted trade sends its whole delta', send == 120 and back == 0)
+  send, back = objects.barterSettle(10, { { op = 'take', value = 1000, refused = true }, { op = 'take', value = 0 } })
+  check('a refund never exceeds what the trade paid', back <= 10 and send >= 0, send .. ' / ' .. back)
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local h = o:sub((o:find('handlers.MP_ContainerSeedAsk', 1, true)))
+  check('only the peer answers a seed ask, with a one-shot first-opener read',
+    h:find('if not mp.isSystem() then return end', 1, true) ~= nil
+    and h:find('containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }', 1, true) ~= nil)
+  objects.handlers.MP_ContainerSeedAsk({ cellKey = '0,0', ref = { __refnum = { index = 1, contentFile = 0 } } })
+  check('a browser ignores a seed ask', true)
+  local r = o:sub((o:find('handlers.MP_ContainerOpResult', 1, true)))
+  check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
+    and r:find('piece:moveInto(inv)', 1, true) ~= nil)
+  check('the purse delta waits for the trade\'s ops', o:find('objects.barterSettleCheck(watch)', 1, true) ~= nil
+    and o:find('objects.sendGoldOp(watch.obj, math.floor(nowGold - watch.gold))', 1, true) == nil)
 end
 
 -- A corpse's loot window and a pickpocket's Container window held the dialogue lock until the

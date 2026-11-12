@@ -969,6 +969,95 @@ function objects.flushScriptItemOps(now)
     end
 end
 
+-- OT3-278: A BARTER'S PURSE DELTA IS SETTLED AGAINST WHAT THE SERVER ACCEPTED. The engine moved
+-- the gold and the items at once; the server answers each item op on its own, and a refused one
+-- is undone (a bought item leaves the pack again, a sold one comes back). Its price is the
+-- trade's own: the delta split over the record values of what moved (exact for a buy-only or
+-- sell-only trade, up to rounding; a mixed trade assumes one factor for both sides).
+local BARTER_SETTLE_S = 10
+local barterOpen = {} -- watch -> true: closed trades waiting for their ops
+local function recordValue(id)
+    for _, name in ipairs({ 'Weapon', 'Armor', 'Clothing', 'Potion', 'Ingredient', 'Book', 'Miscellaneous', 'Light', 'Lockpick', 'Probe', 'Apparatus', 'Repair' }) do
+        local T = types[name]
+        if T and T.record then
+            local ok, r = pcall(T.record, id)
+            if ok and r then return math.max(0, tonumber(r.value) or 0) end
+        end
+    end
+    return 0
+end
+-- (pure) The purse delta to send and the player's gold change for a settled trade: `moved` lists
+-- every op of the trade { op=, value=, refused= }; `delta` is the merchant's gain.
+function objects.barterSettle(delta, moved)
+    local vb, vs = 0, 0
+    for _, m in ipairs(moved) do
+        if m.op == 'take' then vb = vb + m.value else vs = vs + m.value end
+    end
+    local f = 1
+    if vs == 0 and vb > 0 then f = delta / vb
+    elseif vb == 0 and vs > 0 then f = -delta / vs
+    elseif vb ~= vs then f = delta / (vb - vs) end
+    if not (f > 0) then f = 1 end -- also NaN
+    f = math.min(f, 10)
+    local player = 0
+    for _, m in ipairs(moved) do
+        if m.refused then
+            local p = math.floor(m.value * f + 0.5)
+            if m.op == 'take' then player = player + p else player = player - p end
+        end
+    end
+    -- Never refund more than the trade paid in, nor claw back more than it paid out.
+    if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
+    return delta - player, player
+end
+local function settleBarter(w)
+    barterOpen[w] = nil
+    if w.settled then return end
+    w.settled = true
+    local moved = {}
+    for _, m in ipairs(w.moved or {}) do moved[#moved + 1] = m end
+    local send, toPlayer = objects.barterSettle(w.goldDelta or 0, moved)
+    if toPlayer ~= 0 then
+        local player = deps.playerFn()
+        pcall(function()
+            local inv = types.Actor.inventory(player)
+            if toPlayer > 0 then
+                world.createObject('gold_001', toPlayer):moveInto(inv)
+            else
+                local left = -toPlayer
+                for _, item in ipairs(inv:getAll()) do
+                    if item.recordId == 'gold_001' and left > 0 then
+                        local take = math.min(left, item.count)
+                        item:remove(take)
+                        left = left - take
+                    end
+                end
+            end
+        end)
+        if w.obj and w.obj:isValid() then
+            pcall(function() types.Actor.setBarterGold(w.obj, math.max(0, math.floor(w.gold + send))) end)
+        end
+        print(string.format('[mp] barter settled: purse %+d, %+d gold back to the player for refused items', send, toPlayer))
+        if deps.noticeFn and toPlayer > 0 then deps.noticeFn(string.format('%d gold returned.', toPlayer)) end
+    end
+    if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send) end
+end
+function objects.barterSettleCheck(w)
+    if not w or not w.closed or w.settled then return end
+    for _, id in ipairs(w.ops or {}) do
+        local p = pendingOps[id]
+        if p and not p.resolved then barterOpen[w] = true return end
+    end
+    settleBarter(w)
+end
+local function noteBarterOp(op, refused)
+    local w = op.barter
+    if not w then return end
+    w.moved = w.moved or {}
+    w.moved[#w.moved + 1] = { op = op.op, value = recordValue(worldmp.toLocal(op.itemId)) * (op.n or 1), refused = refused }
+    objects.barterSettleCheck(w)
+end
+
 -- Closing the window is the moment to reconcile: the engine has finished moving items both
 -- ways, so one final diff reports the whole trade rather than a stream of intermediate states.
 function objects.onBarterClose()
@@ -986,10 +1075,15 @@ function objects.onBarterClose()
             -- total: two players trading with one merchant at the same time would each compute
             -- a different absolute from their own view and the later write would erase the
             -- earlier trade. Deltas commute, so both land.
+            -- OT3-278: SENT ONCE EVERY ITEM OP OF THE TRADE IS ANSWERED (settleBarter), so a
+            -- purchase the server refused ("Somebody else took that first") is refunded and a
+            -- refused sale is paid back, instead of the purse keeping the whole delta.
             if watch.gold ~= nil then
                 local okg, nowGold = pcall(function() return types.Actor.getBarterGold(watch.obj) end)
-                if okg and type(nowGold) == 'number' and nowGold ~= watch.gold then
-                    objects.sendGoldOp(watch.obj, math.floor(nowGold - watch.gold))
+                if okg and type(nowGold) == 'number' then
+                    watch.closed, watch.goldDelta = true, math.floor(nowGold - watch.gold)
+                    watch.deadline = now + BARTER_SETTLE_S
+                    objects.barterSettleCheck(watch)
                 end
             end
             containerWatch[id] = nil
@@ -1475,6 +1569,7 @@ handlers.MP_ContainerOpResult = function(data)
         -- the Update-consume can recognize our own echo (removing it here made the echo
         -- re-apply physically, which the watch re-diffed into a fresh op — runaway loop).
         op.resolved = true
+        noteBarterOp(op, false)
         return
     end
     pendingOps[data.opId] = nil
@@ -1519,7 +1614,40 @@ handlers.MP_ContainerOpResult = function(data)
                 end
             end)
         end
+    elseif op.op == 'put' then
+        -- OT3-278: A REFUSED PUT COMES BACK. The item already left the pack, and the resync below
+        -- trues the container up to the server's copy, which never had it: it vanished (a sale
+        -- to a full merchant, a bound item into a chest). The object itself moves back, so its
+        -- condition and charge come with it.
+        local player = deps.playerFn()
+        local store = lootStore(op.obj, true)
+        if player and store then
+            local localId = worldmp.toLocal(op.itemId)
+            local watch = op.obj and containerWatch[op.obj.id]
+            if watch then
+                -- Not a take of ours: the watch's next baseline is the store without it.
+                local expect = {}
+                for id, n in pairs(watch.last or snapshotContainer(op.obj, watch.live) or {}) do expect[id] = n end
+                expect[localId] = math.max(0, (expect[localId] or 0) - op.n)
+                if expect[localId] == 0 then expect[localId] = nil end
+                watch.last = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+                watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
+            end
+            pcall(function()
+                local inv = types.Actor.inventory(player)
+                local left = op.n
+                for _, item in ipairs(store:getAll()) do
+                    if item.recordId == localId and left > 0 then
+                        local take = math.min(left, item.count)
+                        local piece = take < item.count and item:split(take) or item
+                        piece:moveInto(inv)
+                        left = left - take
+                    end
+                end
+            end)
+        end
     end
+    noteBarterOp(op, true)
     mp.sendEvent('ResyncRequest', { cellKey = deps.ownCellKeyFn() })
 end
 
@@ -2007,6 +2135,9 @@ function objects.tick(now)
         end
     end
     objects.flushScriptItemOps(now)
+    for w in pairs(barterOpen) do
+        if now >= (w.deadline or 0) then settleBarter(w) end -- an op never answered: settle what we know
+    end
 
     -- Put equipment back once the recreated items have landed. Applied the moment they are
     -- all present, and abandoned at the deadline so a record that never rematerialises (a
@@ -2148,6 +2279,13 @@ function objects.sendContainerOp(obj, op, itemId, n)
     end
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
     pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime() }
+    -- OT3-278: an op a barter window made settles with that barter's purse delta (settleBarter).
+    local bw = containerWatch[obj.id]
+    if bw and bw.live and bw.gold ~= nil then
+        pendingOps[opCounter].barter = bw
+        bw.ops = bw.ops or {}
+        bw.ops[#bw.ops + 1] = opCounter
+    end
     local body = { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKeyOfObj(obj) }
     for k, v in pairs(addr) do body[k] = v end
     mp.sendEvent('ContainerOpRequest', body)
@@ -2224,6 +2362,7 @@ function objects.reset()
     containerOpenPending = {}
     scriptItemOps = {}
     barterSession = nil -- OT3-314
+    barterOpen = {} -- OT3-278
     packGains = {}
     packCandidates = {}
     packGainAt = nil
