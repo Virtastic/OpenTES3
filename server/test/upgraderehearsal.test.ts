@@ -13,7 +13,7 @@
 //
 // Timing: UPGRADE_REHEARSAL_N=3000 node --import tsx --test test/upgraderehearsal.test.ts
 // (default 300 bulk characters). Results are logged as `rehearsal.*` lines on stdout.
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
@@ -25,6 +25,11 @@ import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
+
+// The fixture is written by OLD builds taken from git history (`git archive <commit>`). The image
+// build runs this suite on a copy of server/ with no repository: skip everything there.
+const HAVE_HISTORY = spawnSync('git', ['rev-parse', '--verify', '--quiet', '250907dd^{commit}'], { cwd: import.meta.dirname }).status === 0;
+const test = (HAVE_HISTORY ? nodeTest : nodeTest.skip) as typeof nodeTest;
 import { TestClient } from './helpers';
 import {
   generateOldDataDir, runOld, writeTables, OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, WORLD_ID, PEER_PASS, PASSWORD,
