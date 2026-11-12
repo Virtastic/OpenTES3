@@ -136,8 +136,17 @@ local function applyAvatarDoc(id)
     local st = { doc = true }
     for k, v in pairs(doc.stats or {}) do st[k] = v end
     pcall(function() obj:sendEvent('mpAvatarStats', st) end)
+    -- ADDED ONCE (OT3-278): a spell an earlier doc already granted THIS body and the body no
+    -- longer has was taken off here -- a disease cured by the owner's relayed Cure effect --
+    -- and the record lists it until the owner's own spellbook report lands; re-adding it gave
+    -- the disease back for that window. So: everything on a body's first doc, afterwards only
+    -- what is new to the doc (reconcile.spellsToShed is the other half).
+    local prevG = avatarDocGranted[id]
+    local prevGrant = (prevG and prevG.obj == obj.id) and prevG.spells or nil
     for _, sid in ipairs(doc.spells or {}) do
-        pcall(function() types.Actor.spells(obj):add(sid) end)
+        if prevGrant == nil or not prevGrant[sid] then
+            pcall(function() types.Actor.spells(obj):add(sid) end)
+        end
     end
     -- INVENTORY: the doc is the avatar's truth. reconcile.lua grants the shortfall and sheds the
     -- surplus and every record the doc does not list -- the template NPC's own kit included (the
@@ -232,6 +241,25 @@ local function applyAvatarDoc(id)
     -- real stack beside it. An avatar whose quiver slot still pointed at that lone arrow
     -- loosed exactly one shot and then stood there with 19 in the pack (s138).
     pushEquipmentToPuppet(id)
+end
+
+-- What a body that is about to be rebuilt holds that only the peer knows (OT3-278): its current
+-- bars and its attribute damage, as an mpAvatarStats body (not marked `doc`, so it lands on the
+-- new body after the doc's seed). global.lua rebuildPuppet hands it to the replacement.
+local CARRY_ATTRS = { 'strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck' }
+function M.carryBodyState(obj)
+    local out = { dynamic = {}, attributes = {} }
+    local ok = pcall(function()
+        local d = types.Actor.stats.dynamic
+        out.dynamic.hp = { c = d.health(obj).current }
+        out.dynamic.mp = { c = d.magicka(obj).current }
+        out.dynamic.ft = { c = d.fatigue(obj).current }
+        for _, a in ipairs(CARRY_ATTRS) do
+            local st = types.Actor.stats.attributes[a]
+            if st then out.attributes[a .. '_damage'] = st(obj).damage or 0 end
+        end
+    end)
+    return ok and out or nil
 end
 
 -- One apply per avatar per frame, with the latest doc (MP_AvatarState only marks). Keys are

@@ -8405,5 +8405,47 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('avatars.lua -- a re-applied doc does not give back a spell the peer took off the body (OT3-278)')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local book = {}
+    T.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = { id = sid } end
+      return setmetatable(t, { __index = { add = function(_, sid) book[sid] = true end, remove = function(_, sid) book[sid] = nil end } })
+    end
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local body = { id = 'sb1', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [3] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.avatarDocs[3] = { spells = { 'fireball', 'rust chancre' } }
+    av.applyAvatarDoc(3)
+    check('the first doc grants every spell', book.fireball and book['rust chancre'])
+    book['rust chancre'] = nil -- the owner's Cure Common Disease, relayed, cured the body here
+    av.applyAvatarDoc(3) -- a doc built before the owner's spellbook report
+    check('the stale doc does not give the disease back', book['rust chancre'] == nil and book.fireball == true)
+    av.avatarDocs[3] = { spells = { 'fireball', 'rust chancre', 'frostbite' } }
+    av.applyAvatarDoc(3)
+    check('a spell new to the doc (learned) is granted', book.frostbite == true and book['rust chancre'] == nil)
+    av.init({ puppets = { [3] = { obj = { id = 'sb2', isValid = function() return true end, sendEvent = function() end } } },
+      remoteIdentity = {}, pushEquipmentToPuppet = function() end, kit = { idKey = tostring }, applyItemStates = function() end })
+    book = {}
+    av.applyAvatarDoc(3)
+    check('a new body gets the whole list', book.fireball and book['rust chancre'] and book.frostbite)
+    -- rebuild carry-over (global.lua rebuildPuppet): the old body's bars and damage, as a non-doc stats body
+    local stats = { health = { current = 31 }, magicka = { current = 7 }, fatigue = { current = 55 } }
+    T.Actor.stats = T.Actor.stats or {}
+    T.Actor.stats.dynamic = { health = function() return stats.health end, magicka = function() return stats.magicka end,
+      fatigue = function() return stats.fatigue end }
+    T.Actor.stats.attributes = { speed = function() return { damage = 12 } end }
+    local carry = av.carryBodyState({})
+    check('a rebuilt body is handed the old body\'s bars and damage, not marked as a doc',
+      carry and carry.doc == nil and carry.dynamic.hp.c == 31 and carry.dynamic.ft.c == 55 and carry.attributes.speed_damage == 12)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

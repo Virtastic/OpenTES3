@@ -691,8 +691,17 @@ local function rebuildPuppet(id)
     -- despawn, which drops the queued move.
     local queued = retry.pendingTeleport(p.obj)
     local pos = (queued and queued.pos) or lastPose[id] or p.obj.position
+    -- ON THE PEER THE OLD BODY'S OWN STATE GOES WITH IT (OT3-278). Its bars and attribute damage
+    -- are the peer's, and the stored doc a rebuild re-applies is a mid-session one that carries
+    -- neither (the server's copy would be a report old): the new body came up at the template's
+    -- full bars -- a free heal for a look change -- and with every Damage Attribute gone.
+    local carry = mp.isSystem() and av.carryBodyState(p.obj) or nil
     despawnPuppet(id)
     spawnPuppet(id, { x = pos.x, y = pos.y, z = pos.z })
+    local np = puppets[id]
+    if carry and np and np.obj and np.obj:isValid() then
+        pcall(function() np.obj:sendEvent('mpAvatarStats', carry) end)
+    end
 end
 
 -- A dead puppet/avatar stands back up where its owner respawned (backlog 138). Per-actor
