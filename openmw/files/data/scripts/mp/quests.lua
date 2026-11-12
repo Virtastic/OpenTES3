@@ -527,6 +527,56 @@ function quests.applyTopicEntries(list)
     return n
 end
 
+-- OT3-278 (state F7): FACTION REACTIONS A SCRIPT CHANGED (ModFactionReaction / SetFactionReaction:
+-- 19 calls in 8 Morrowind.esm records, one script and seven dialogue results). The engine keeps
+-- them in DialogueManager memory only, so every relog forgot them. Read through the faction
+-- records' `reactions` (factionbindings.cpp: the record's value with the override on top),
+-- diffed against what this session saw FIRST (the record's, before any replay), sent as the
+-- changed pairs, stored on the character, and replayed at join as SetFactionReaction through the
+-- console runner (mp.runConsole: there is no Lua setter).
+local reactionBase = nil -- 'a|b' -> value first seen this session
+local reactionSent = {}  -- 'a|b' -> value last sent
+local REACTION_EVERY = 10
+local nextReactionAt = 0
+local function readReactions()
+    local out = {}
+    local ok = pcall(function()
+        for _, rec in pairs(core.factions.records) do
+            for other, v in pairs(rec.reactions) do out[string.lower(rec.id) .. '|' .. string.lower(other)] = v end
+        end
+    end)
+    return ok and out or nil
+end
+function quests.diffReactions(now)
+    if mp.isSystem() or now < nextReactionAt then return end
+    nextReactionAt = now + REACTION_EVERY
+    local cur = readReactions()
+    if not cur then return end
+    if reactionBase == nil then reactionBase = cur; return end
+    local list = nil
+    for k, v in pairs(cur) do
+        if v ~= reactionBase[k] and reactionSent[k] ~= v then
+            local a, b = k:match('^(.-)|(.*)$')
+            list = list or {}
+            if #list < 64 then list[#list + 1] = { a = a, b = b, v = v }; reactionSent[k] = v end
+        end
+    end
+    if list then mp.sendEvent('FactionReactions', { list = list }) end
+end
+function quests.applyReactions(list)
+    if type(list) ~= 'table' then return 0 end
+    if reactionBase == nil then reactionBase = readReactions() end -- the record's, before the replay
+    local n = 0
+    for _, e in ipairs(list) do
+        if type(e) == 'table' and type(e.a) == 'string' and type(e.b) == 'string' and type(e.v) == 'number'
+            and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) then
+            reactionSent[e.a .. '|' .. e.b] = e.v
+            if pcall(mp.runConsole, string.format('SetFactionReaction "%s" "%s" %d', e.a, e.b, math.floor(e.v))) then n = n + 1 end
+        end
+    end
+    return n
+end
+
 local function diffTopics()
     local entries = journalSynced and freshTopicEntries() or nil
     if entries then mp.sendEvent('TopicsLearned', { topics = {}, entries = entries }) end
@@ -877,6 +927,7 @@ handlers.MP_JournalSync = function(data)
     -- takes -- so they land in the baseline and are never re-announced as a discovery.
     if type(data.topics) == 'table' then quests.applyTopics(data.topics) end
     if type(data.topicLog) == 'table' then quests.applyTopicEntries(data.topicLog) end -- OT3-278 (state F4)
+    if type(data.factionReactions) == 'table' then quests.applyReactions(data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
     -- Anything we observed locally before the sync landed is now diffed AGAINST it.
     for questId, index in pairs(pendingJournal) do
@@ -1585,6 +1636,7 @@ function quests.tick(now)
         diffCrime()
         diffTopics()
     end
+    if journalSynced then quests.diffReactions(now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
         nextScriptsAt = now + SCRIPTS_INTERVAL
         diffGlobalScripts()

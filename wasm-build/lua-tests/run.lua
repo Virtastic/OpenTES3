@@ -2386,6 +2386,33 @@ do
   package.loaded['scripts.mp.restoregate'] = nil
 end
 
+print('OT3-278 state F7: script-changed faction reactions are reported and replayed')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local env = stubs.install({})
+  local fg = { id = 'Fighters Guild', reactions = { ['thieves guild'] = 0 } }
+  env.core.factions = { records = { fg } }
+  local consoled = {}
+  env.mp.runConsole = function(line) consoled[#consoled + 1] = line end
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return {} end })
+  check('the replay runs SetFactionReaction for each stored pair',
+    q.applyReactions({ { a = 'fighters guild', b = 'mages guild', v = 2 } }) == 1
+    and consoled[1] == 'SetFactionReaction "fighters guild" "mages guild" 2', tostring(consoled[1]))
+  local function sent() local n = {} for _, ev in ipairs(env.calls.events) do if ev.name == 'FactionReactions' then n[#n + 1] = ev.body end end return n end
+  q.diffReactions(0)
+  check('an unchanged reaction is not reported', #sent() == 0)
+  fg.reactions['thieves guild'] = -3 -- ModFactionReaction from a dialogue result
+  q.diffReactions(11)
+  local s1 = sent()
+  check('a script change is reported as the pair and its value', #s1 == 1 and s1[1].list[1].a == 'fighters guild'
+    and s1[1].list[1].b == 'thieves guild' and s1[1].list[1].v == -3)
+  q.diffReactions(22)
+  check('...once', #sent() == 1)
+  package.loaded['scripts.mp.quests'] = nil
+end
+
 print('220 a guest does not carry Dagoth Gares\' curse home from another campaign')
 do
   fresh()

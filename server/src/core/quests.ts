@@ -95,6 +95,8 @@ const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
 const MAX_TOPIC_LOG = 2000; // OT3-278 (state F4): Topics-tab entries kept, most recent last
 const MAX_TOPIC_ENTRIES_PER_EVENT = 64;
+const MAX_REACTIONS = 512; // OT3-278 (state F7)
+const MAX_REACTIONS_PER_EVENT = 64;
 
 // OT3-51/OT3-113: only the map is still a shared family; progression is per character.
 export type ShareFamily = 'map';
@@ -107,6 +109,7 @@ export const QUEST_EVENTS = new Set([
   'CrimeUpdate',
   'DialogueLock',
   'TopicsLearned',
+  'FactionReactions', // OT3-278 (state F7)
   'GlobalScriptsUpdate',
   'GlobalScriptVars', // OT3-278: a running global script's locals, per character
   'ObjectActivated',
@@ -366,6 +369,7 @@ export class Quests {
       case 'FactionUpdate': this.faction(player, body); break;
       case 'CrimeUpdate': this.crime(player, body); break;
       case 'TopicsLearned': this.topics(player, body); break;
+      case 'FactionReactions': this.factionReactions(player, body); break;
       case 'DialogueLock': this.dialogueLock(player, body); break;
       case 'GlobalScriptsUpdate': this.scripts(player, body); break;
       case 'GlobalScriptVars': this.scriptVars(player, body); break;
@@ -844,7 +848,13 @@ export class Quests {
     // OT3-278 (state F4): the journal's Topics-tab entries, as INFO references.
     const topicLog = (this.ctx.players.getCached(player.charId)?.topicLog ?? []).map((e) => ({ ...e }));
     player.journalSyncAt = Date.now(); // opens the replay window (journal() backlog 335)
-    player.peer.sendEvent('JournalSync', { quests, journalLog, topics, ...(topicLog.length > 0 ? { topicLog } : {}) });
+    // OT3-278 (state F7): the faction reactions this character's scripts changed.
+    const factionReactions = Object.entries(this.ctx.players.getCached(player.charId)?.factionReactions ?? {}).map(([k, v]) => {
+      const [a, b] = k.split('|');
+      return { a, b, v };
+    });
+    player.peer.sendEvent('JournalSync', { quests, journalLog, topics, ...(topicLog.length > 0 ? { topicLog } : {}),
+      ...(factionReactions.length > 0 ? { factionReactions } : {}) });
   }
 
   // ---------------------------------------------------------------- globals
@@ -1427,6 +1437,30 @@ export class Quests {
   }
 
   // Dialogue topics: the character's own knowledge, persisted with its journal (OT3-51).
+  // OT3-278 (state F7): faction reactions a script changed (ModFactionReaction/SetFactionReaction),
+  // per character: 'a|b' -> value, capped. Replayed in JournalSync.factionReactions. A reaction is
+  // a dialogue modifier of this character's own engine; shape and range only.
+  private factionReactions(player: Player, body: LTable): void {
+    const list = body.get('list');
+    if (!(list instanceof Map) || list.size === 0 || list.size > MAX_REACTIONS_PER_EVENT) {
+      this.drop(player, 'FactionReactions', 'invalid shape');
+      return;
+    }
+    const got: [string, number][] = [];
+    for (const [, v] of list) {
+      if (!(v instanceof Map)) continue;
+      const a = str(v.get('a'), MAX_TOPIC_ID), b = str(v.get('b'), MAX_TOPIC_ID), n = v.get('v');
+      if (!a || !b || a.includes('"') || b.includes('"') || typeof n !== 'number' || !Number.isInteger(n) || Math.abs(n) > 1000) continue;
+      got.push([`${a}|${b}`, n]);
+    }
+    if (got.length === 0) return;
+    this.ctx.players.update(player.charId, (doc) => {
+      const m: Record<string, number> = Object.assign(Object.create(null), doc.factionReactions ?? {});
+      for (const [k, n] of got) if (k in m || Object.keys(m).length < MAX_REACTIONS) m[k] = n;
+      doc.factionReactions = { ...m };
+    });
+  }
+
   private topics(player: Player, body: LTable): void {
     const list = body.get('topics');
     // OT3-278 (state F4): the Topics-tab entries ride along (an entry under a topic already

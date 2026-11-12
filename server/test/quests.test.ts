@@ -64,6 +64,8 @@ test('journal, factions and crime are per character', async (t) => {
     // twice (deduped); a malformed one is skipped.
     a.sendEvent('TopicsLearned', { topics: [], entries: [{ t: 'background', i: '1234567890', a: 'Fargoth' }, { t: '', i: 'x' }] });
     a.sendEvent('TopicsLearned', { topics: [], entries: [{ t: 'background', i: '1234567890', a: 'Fargoth' }] });
+    // OT3-278 (state F7): a script-changed faction reaction; a quote-bearing id is refused.
+    a.sendEvent('FactionReactions', { list: [{ a: 'fighters guild', b: 'thieves guild', v: -3 }, { a: 'x"; quit', b: 'y', v: 1 }] });
     await fence(a, b);
     assert.equal(b.inbox.events.filter((e) => ['JournalEntry', 'FactionUpdate', 'CrimeUpdate', 'TopicsLearned'].includes(e.name)).length, 0);
   });
@@ -91,6 +93,8 @@ test('journal, factions and crime are per character', async (t) => {
     assert.deepEqual((sync.value as { quests: Record<string, number> }).quests, { a1_1_thelefthanded: 10 });
     assert.deepEqual((sync.value as { topicLog?: unknown }).topicLog, [{ t: 'background', i: '1234567890', a: 'Fargoth' }],
       'the Topics-tab entries come back once each');
+    assert.deepEqual((sync.value as { factionReactions?: unknown }).factionReactions, [{ a: 'fighters guild', b: 'thieves guild', v: -3 }],
+      'the script-changed faction reaction comes back');
     // Bob, who reported nothing, gets an empty map (not Alice's).
     b.sendEvent('ResyncRequest', { cellKey: '0,0' }); // any round-trip to keep b alive
     back.close();

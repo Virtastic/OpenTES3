@@ -306,6 +306,9 @@ export interface PlayerDoc {
   // update that failed the plausibility check under [limits] factionCheck = "observe". The
   // stored rank is kept for the owner; the nameplate title shows at most the verified one.
   factionsUnverified?: Record<string, number>;
+  // OT3-278 (state F7): faction reactions this character's scripts changed, 'a|b' -> value
+  // (faction ids lowercased). Replayed as SetFactionReaction at join. Capped (MAX_REACTIONS).
+  factionReactions?: Record<string, number>;
   bounty?: number;
   // OT3-51: this character's GetDeadCount, per base recordId (worldstate.ts ActorDeath).
   kills?: Record<string, number>;
