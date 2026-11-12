@@ -61,6 +61,18 @@ import { log } from '../log';
 
 const MAX_CHAT_CHARS = 1024;
 
+// OT3-278 (wire F9): what a chat line may carry. Control characters (C0, DEL, C1) fake a line
+// break or a second speaker in the feed and the moderation log; bidi overrides, embeddings,
+// isolates and marks turn "evil.exe" around or put another player's name at the start of a line;
+// zero-width spaces hide words from the filter. Stripped, and runs of whitespace (newlines and
+// tabs included) collapsed to one space. The zero-width JOINER stays: emoji sequences use it.
+// Character names and handles have their own letters-only rules (accounts.ts).
+// eslint-disable-next-line no-control-regex
+const CHAT_STRIP = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+export function sanitizeChatText(text: string): string {
+  return text.replace(CHAT_STRIP, '').replace(/[\s\u0085\u2028\u2029]+/g, ' ');
+}
+
 /** Lines the server replays on join. MUST equal the client buffer (CHAT_LOG_MAX in
  *  scripts/mp/player.lua), or the oldest part of a replay is dropped on arrival. Whispers and
  *  'say' are deliberately not stored, so they do not survive a reconnect (OT3-127 decision:
@@ -241,7 +253,8 @@ export function handleChatSend(
     ? (body.get('channel') as string) : '';
   const whisperTo = body instanceof Map && typeof body.get('to') === 'string'
     ? (body.get('to') as string) : '';
-  const trimmed = text.slice(0, MAX_CHAT_CHARS);
+  const trimmed = sanitizeChatText(text.slice(0, MAX_CHAT_CHARS));
+  if (trimmed.trim() === '') return;
   // NO SLASH COMMANDS. A line starting with "/" is chat like any other line -- there is no
   // typed command path any more. Operators act from the dashboard (one gate, Admin.exec, an
   // audit line per action); players report, mute, block and set their privacy from the
