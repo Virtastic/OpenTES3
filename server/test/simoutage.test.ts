@@ -257,3 +257,26 @@ test('on the wire: entering the world from the menu during an outage is refused 
   await redial.waitEvent('PlayerList');
   assert.equal(redial.ws.readyState, redial.ws.OPEN, 'in the world, no action by the player');
 });
+
+// OT3-301 item 5: the operator alert fires ONCE per outage after alertAfterMs of recovering, and
+// ONE recovery line follows it; an outage that never reached the alert says nothing on recovery.
+test('SimHealth: one sim.outage_alert after alertAfterMs recovering, one sim.outage_recovered after it', () => {
+  const { h, advance } = clockHealth({ refuseJoinsAfterMs: 120_000, alertAfterMs: 600_000, region: 'east' });
+  const lines: Record<string, unknown>[] = [];
+  const off = onLog((e) => { if (e.event === 'sim.outage_alert' || e.event === 'sim.outage_recovered') lines.push(e); });
+  try {
+    h.update(true, undefined);
+    h.update(false, undefined);
+    for (let i = 0; i < 60; i++) { advance(10_000); h.update(false, undefined); } // 600 s down, 480 s recovering
+    assert.equal(lines.length, 0, 'not before alertAfterMs of RECOVERING (the restart window does not count)');
+    for (let i = 0; i < 60; i++) { advance(10_000); h.update(false, undefined); }
+    assert.deepEqual(lines.map((e) => e.event), ['sim.outage_alert'], 'once, however long it lasts');
+    assert.equal(lines[0]!['region'], 'east');
+    h.update(true, undefined);
+    h.update(true, undefined);
+    assert.deepEqual(lines.map((e) => e.event), ['sim.outage_alert', 'sim.outage_recovered']);
+    // A short outage: recovering briefly, back before the alert: silent both ways.
+    h.update(false, undefined); advance(130_000); h.update(false, undefined); h.update(true, undefined);
+    assert.equal(lines.length, 2);
+  } finally { off(); }
+});

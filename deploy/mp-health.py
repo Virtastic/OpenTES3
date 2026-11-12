@@ -242,7 +242,8 @@ print('frame time by tier (visible play windows; frameMs high = CPU-bound, low w
 print(f"facing: walking NPCs drawn turned round (>120 deg off the server) {facing_bad}/{facing_n} samples" + (f" ({100 * facing_bad / facing_n:.1f}%)" if facing_n else ''))
 print(f'Lua errors (peer + clients): {lua_errors}')
 print(f"sim outages (OT3-278): disabled {ev['simpeer.disabled']}, recovered {ev['simpeer.recovered']}, failed recovery attempts {ev['simpeer.recovery_failed']}, "
-      f"joins refused (logged, rate-limited) {ev['sim.join_refused']}, players evicted after the grace {ev['sim.outage_evict']}, world exits {ev['sim.outage_exit']}")
+      f"joins refused (logged, rate-limited) {ev['sim.join_refused']}, players evicted after the grace {ev['sim.outage_evict']}, world exits {ev['sim.outage_exit']}, "
+      f"operator alerts {ev['sim.outage_alert']} (recovered after one {ev['sim.outage_recovered']}), slow-peer restarts {ev['simpeer.restart_slow']}")
 print(f"sim peer start failures: {ev['simpeer.start_timeout']}   peer errors:\n{top(peer_err, 8)}")
 print(f"refused player actions (a thing a player did that did nothing):\n{top(drops)}")
 print(f"streamed files the game waited on (>300 ms), by file:\n{top(slow_reads)}")

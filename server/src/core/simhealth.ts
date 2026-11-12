@@ -30,6 +30,10 @@ export interface SimHealthSettings {
   /** OT3-301: this instance judges ONE region of a [[simPeer.regions]] world, not the world.
    *  Logged on every line, and named in the refusal. Absent = the world-level instance. */
   region?: string;
+  /** OT3-301: recovering this long = ONE `sim.outage_alert` line (and, once it is simulated
+   *  again, one `sim.outage_recovered`). [notifications].events turns them into mail/webhooks.
+   *  0 / absent = no alert lines. */
+  alertAfterMs?: number;
   now?: () => number;
 }
 
@@ -46,6 +50,8 @@ export class SimHealth {
   private exitRequested = false;
   private lastRefusalLog = -Infinity;
   private refusalsSuppressed = 0;
+  private recoveringSince?: number;
+  private alerted = false;
 
   constructor(private readonly s: SimHealthSettings) {
     this.now = s.now ?? Date.now;
@@ -73,6 +79,22 @@ export class SimHealth {
         ...this.tag(), from: prev, to: next,
         ...(next === 'up' && prev !== 'off' ? { outageMs: now - this.outageSince } : {}),
         ...(next !== 'up' && next !== 'off' ? { unsimulatedMs: now - this.outageSince } : {}),
+        ...(disabled ? { reason: disabled.reason, kind: disabled.kind } : {}),
+      });
+      if (next === 'recovering') this.recoveringSince = now;
+      if (next === 'up' || next === 'off') {
+        if (this.alerted) log('warn', 'sim.outage_recovered', { ...this.tag(), outageMs: now - this.outageSince });
+        this.alerted = false;
+        this.recoveringSince = undefined;
+      }
+    }
+    // OT3-301: the off-box alert, once per outage (time alone crosses it: update runs every 2 s).
+    const alertMs = this.s.alertAfterMs ?? 0;
+    if (alertMs > 0 && !this.alerted && this.stateNow === 'recovering' && this.recoveringSince !== undefined
+        && now - this.recoveringSince >= alertMs) {
+      this.alerted = true;
+      log('error', 'sim.outage_alert', {
+        ...this.tag(), recoveringMs: now - this.recoveringSince, unsimulatedMs: now - this.outageSince,
         ...(disabled ? { reason: disabled.reason, kind: disabled.kind } : {}),
       });
     }

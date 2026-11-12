@@ -632,6 +632,8 @@ events = [
   "world.crashed",
   "world.at_cap",
   "simpeer.cells_unsimulated",
+  "sim.outage_alert",
+  "sim.outage_recovered",
   "server.crash",
 ]
 
@@ -774,6 +776,12 @@ exitAfterUnsimulatedSec = 3600
 # "evict" sends them to the reconnect screen after the grace (they rejoin in place once its peer
 # is back); "keep" leaves them in with frozen NPCs. One region down never exits the process.
 # regionOutageAction = "evict"
+# OT3-301: THE OPERATOR ALERT. Recovering (joins refused) for this long logs ONE sim.outage_alert
+# (per outage; per region too, with `region`), and the world being simulated again then logs ONE
+# sim.outage_recovered. Both are in [notifications].events below, so with a webhook or mail
+# configured they reach you off the box; an existing config needs them added to its list.
+# 0 = no alert lines.
+alertAfterRecoveringSec = 600
 # OT3-301: ALIVE BUT FAR TOO SLOW. Opt-in (off by default): restart a region's peer whose frame
 # cadence has collapsed for a long, continuous window (omwmp_peer_sim_real_ratio below
 # slowRestartSimRealBelow AND frame p99 above slowRestartFrameP99Ms, judged every 2 s over the

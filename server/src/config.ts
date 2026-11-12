@@ -73,6 +73,8 @@ export interface Config {
      *  down past outageGraceSec. 'evict' (default) = the reconnect screen, as for the world;
      *  'keep' = they stay, with frozen NPCs, until the region's peer is back. */
     regionOutageAction?: 'evict' | 'keep';
+    /** OT3-301: recovering this long = one sim.outage_alert (and sim.outage_recovered after). 0 = never. */
+    alertAfterRecoveringSec?: number;
     /** OT3-301: restart a region's peer that is alive but far too slow (core/slowpeer.ts). Opt-in. */
     slowRestart?: boolean;
     slowRestartSimRealBelow?: number;
@@ -715,6 +717,7 @@ function validate(t: Tree): Config {
       refuseJoinsAfterSec: optNum(t, 'simPeer', 'refuseJoinsAfterSec', 120),
       outageGraceSec: optNum(t, 'simPeer', 'outageGraceSec', 300),
       exitAfterUnsimulatedSec: optNum(t, 'simPeer', 'exitAfterUnsimulatedSec', 3600),
+      alertAfterRecoveringSec: optNum(t, 'simPeer', 'alertAfterRecoveringSec', 600),
       slowRestart: optBool(t, 'simPeer', 'slowRestart', false),
       slowRestartSimRealBelow: optNum(t, 'simPeer', 'slowRestartSimRealBelow', 0.1),
       slowRestartFrameP99Ms: optNum(t, 'simPeer', 'slowRestartFrameP99Ms', 2000),

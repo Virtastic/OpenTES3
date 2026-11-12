@@ -692,6 +692,13 @@ The container healthcheck (gateway `/healthz`) stays 200: the gateway is healthy
 the container would not fix a peer the world process can restart itself. `/healthz` reports
 `recovering: <n worlds>`.
 
+**Alerting** (OT3-301). Recovering for `alertAfterRecoveringSec` (600; 0 = never) logs one
+`sim.outage_alert` per outage (per region too, with `region`), and the first moment it is
+simulated again after one logs one `sim.outage_recovered`. Both are in the default
+`[notifications].events`, so the existing webhook/mail notifier (net/admin/notify.ts) sends them
+off the box; an older config.toml must add them to its own list. `deploy/mp-health.py` counts
+them, and `--probe` already exits 1 while a world is recovering.
+
 **What needs a human**: only a `misconfig` outage (a peer image or game data that does not match
 the server). It keeps retrying every 15 minutes, so fixing the files is enough; no restart.
 

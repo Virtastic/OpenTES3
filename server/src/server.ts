@@ -2431,6 +2431,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refuseJoinsAfterMs: Math.max(0, config.simPeer.refuseJoinsAfterSec ?? 120) * 1000,
     outageGraceMs: Math.max(0, config.simPeer.outageGraceSec ?? 300) * 1000,
     exitAfterMs: Math.max(0, config.simPeer.exitAfterUnsimulatedSec ?? 3600) * 1000,
+    alertAfterMs: Math.max(0, config.simPeer.alertAfterRecoveringSec ?? 600) * 1000, // OT3-301
   });
   const feedSimHealth = (): void => simHealth.update(
     roster.inWorld().some((p) => p.system === true && simPeers.keyOfAccount(p.name) !== SPARE_KEY),
@@ -2450,6 +2451,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       refuseJoinsAfterMs: Math.max(0, config.simPeer.refuseJoinsAfterSec ?? 120) * 1000,
       outageGraceMs: config.simPeer.regionOutageAction === 'keep' ? 0 : Math.max(0, config.simPeer.outageGraceSec ?? 300) * 1000,
       exitAfterMs: 0, // one region down never restarts the world process
+      alertAfterMs: Math.max(0, config.simPeer.alertAfterRecoveringSec ?? 600) * 1000,
       region: r,
     }));
   }
