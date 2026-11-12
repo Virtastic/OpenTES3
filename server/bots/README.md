@@ -45,7 +45,7 @@ npx tsx bots/soak.ts $A --mixed 0.5 --bots 40 --minutes 5 --quests --quest-npc <
 - `--content` must equal the server log's `content.authoritative` list, in order, or every bot
   is refused `BAD_CONTENT`.
 - NEVER pass `--server-password` against a real peer: it stands up a fake system peer, and one
-  with the wrong content list gets the real peer `simpeer.disabled_permanently`.
+  with the wrong content list gets the real peer `simpeer.disabled`.
 - Use a fresh `--prefix` per run (bot names are accounts; a reused name supersedes).
 - Each step prints `[step]`, a `[peer]` line (worst region frame p99, sim/real, held cells, peer
   and node RSS/CPU, loop p99, bytes/session) and, with `--mixed`, one `[group]` line per group.

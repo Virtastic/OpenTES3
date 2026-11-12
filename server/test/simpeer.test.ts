@@ -264,7 +264,7 @@ test('sim peer: its account is ephemeral — no player doc is ever written', asy
   }
 });
 
-test('sim peer: a content refusal is TERMINAL, not a crash to retry', async () => {
+test('sim peer: a content refusal is not a crash to retry at the crash cadence', async () => {
   // The live bug this fixes: a peer whose data disagrees with the world is refused at hello,
   // exits, and restartBackoffMs respawns it forever at ~360 MB a time — while players sit
   // with frozen NPCs and only a `warn` explains it. Retrying cannot fix a misconfiguration.
@@ -278,11 +278,11 @@ test('sim peer: a content refusal is TERMINAL, not a crash to retry', async () =
   assert.match(String(sup.disabledReason), /Tribunal\.esm/,
     'the reason is kept so an operator can see WHY simulation is off');
 
-  // No amount of time or re-ensuring brings it back.
+  // OT3-278: not never -- but not on the crash backoff either (misconfigRetrySec, 900 s default).
   advance(60_000);
   sup.ensure('world');
   sup.ensure('world');
-  assert.equal(spawned.length, 1, 'a permanently disabled peer is never respawned');
+  assert.equal(spawned.length, 1, 'a refused peer is not respawned at the crash cadence');
 });
 
 test('sim peer: one wedged before hello is reaped, one that reported hello is not', async () => {
@@ -449,7 +449,7 @@ test('sim peer: HOME points at a directory this process owns, never the inherite
 test('sim peer: consecutive early crashes escalate the backoff and then disable the peer', () => {
   const { sup, spawned, advance } = harness();
   const waits: number[] = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     sup.ensure('world');
     assert.equal(spawned.length, i + 1, `spawn ${i + 1}`);
     spawned[i]!.child.emit('exit', 1, null); // crashed a moment after spawn
@@ -460,10 +460,76 @@ test('sim peer: consecutive early crashes escalate the backoff and then disable 
     advance(1);
     waits.push(expected);
   }
-  assert.deepEqual(waits, [15_000, 30_000, 60_000, 120_000, 300_000]);
+  assert.deepEqual(waits, [15_000, 30_000, 60_000, 120_000]);
   sup.ensure('world');
-  assert.equal(spawned.length, 5, 'the fifth early crash disables the peer permanently');
+  spawned[4]!.child.emit('exit', 1, null);
+  sup.ensure('world');
+  assert.equal(spawned.length, 5, 'the fifth early crash disables the peer');
   assert.match(sup.disabledReason ?? '', /crash loop/);
+  assert.equal(sup.disabledState?.kind, 'crash_loop');
+});
+
+// OT3-278: "disabled" is not permanent. A crash loop is retried on a capped exponential backoff,
+// one full start + hello at a time, for ever; the first hello clears it.
+test('sim peer: a crash-looped peer is retried with capped backoff and recovers on hello', async () => {
+  const { sup, spawned, advance } = harness({ recoverRetryMinSec: 60, recoverRetryMaxSec: 240 });
+  const events: Record<string, unknown>[] = [];
+  const off = onLog((e) => { if (String(e.event).startsWith('simpeer.')) events.push(e); });
+  try {
+    sup.disablePermanently('crash loop: 5 early exits in a row');
+    const gaps: number[] = [];
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const before = spawned.length;
+      let waited = 0;
+      while (spawned.length === before) { advance(1_000); waited += 1_000; sup.ensure('world'); sup.ensure('spare'); }
+      gaps.push(waited);
+      assert.equal(spawned.length, before + 1, `attempt ${attempt}: ONE probe, not one per key`);
+      spawned.at(-1)!.child.emit('exit', 1, null); // the probe died too
+    }
+    assert.deepEqual(gaps, [60_000, 60_000, 120_000, 240_000, 240_000], 'doubling, capped at recoverRetryMaxSec');
+    assert.ok(sup.disabledReason, 'still disabled after failed probes');
+    while (spawned.length === 5) { advance(1_000); sup.ensure('world'); }
+    sup.noteHello('world');
+    assert.equal(sup.disabledReason, undefined, 'a successful hello clears the disabled state');
+    assert.ok(events.some((e) => e.event === 'simpeer.recovered'), 'the recovery is logged');
+    sup.ensure('spare');
+    assert.equal(spawned.length, 7, 'with the outage over the other keys start again as usual');
+  } finally { off(); }
+});
+
+test('sim peer: a hello refusal (misconfig) retries slowly, never hot-loops, and names the fix', async () => {
+  const { sup, spawned, advance } = harness({ misconfigRetrySec: 900 });
+  const events: Record<string, unknown>[] = [];
+  const off = onLog((e) => { if (e.event === 'simpeer.disabled' || e.event === 'simpeer.recovery_failed') events.push(e); });
+  try {
+    sup.ensure('world');
+    sup.disablePermanently('BAD_PROTO: unsupported protocol version 2 (server speaks 3)');
+    await tick();
+    for (let s = 0; s < 899; s++) { advance(1_000); sup.ensure('world'); }
+    assert.equal(spawned.length, 1, 'nothing respawned inside misconfigRetrySec');
+    advance(1_000); sup.ensure('world');
+    assert.equal(spawned.length, 2, 'one slow retry after misconfigRetrySec');
+    sup.disablePermanently('BAD_PROTO: unsupported protocol version 2 (server speaks 3)'); // refused again
+    await tick();
+    for (let s = 0; s < 899; s++) { advance(1_000); sup.ensure('world'); }
+    assert.equal(spawned.length, 2, 'still slow after a second refusal');
+    assert.equal(sup.disabledState?.kind, 'misconfig');
+    assert.match(String(events[0]?.['operator']), /protocol/, 'the log says what the operator must fix');
+    assert.equal(events[0]?.['event'], 'simpeer.disabled');
+    assert.equal(events[1]?.['event'], 'simpeer.recovery_failed', 'one line per change, not a second "disabled"');
+  } finally { off(); }
+});
+
+test('sim peer: a recovery probe that hangs before hello is not retried at once', async () => {
+  const { sup, spawned, advance } = harness({ recoverRetryMinSec: 60 });
+  sup.disablePermanently('crash loop: 5 early exits in a row');
+  advance(60_000); sup.ensure('world');
+  assert.equal(spawned.length, 1);
+  advance(SETTINGS.startTimeoutMs); sup.sweep(); // wedged: reaped by the start timeout
+  await tick();
+  assert.equal(sup.running, 0);
+  sup.ensure('world');
+  assert.equal(spawned.length, 1, 'the next probe waits its backoff even though the reaped one reported nothing');
 });
 
 test('sim peer: a peer that outlived its start window resets the streak', () => {

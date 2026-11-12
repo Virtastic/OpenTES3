@@ -122,14 +122,14 @@ test('a pre-proto-3 PEER is refused by name and the supervisor stops retrying', 
   });
   t.after(() => server.close());
   const seen: Record<string, unknown>[] = [];
-  t.after(onLog((e) => { if (e.event === 'simpeer.bad_proto' || e.event === 'simpeer.disabled_permanently') seen.push(e); }));
+  t.after(onLog((e) => { if (e.event === 'simpeer.bad_proto' || e.event === 'simpeer.disabled') seen.push(e); }));
   const c = await TestClient.connect(server.port);
   c.sendJson({ t: 'SessionHello', proto: 2, engineHash: '', lserVersion: 0, manifest: [], system: true, simulatesActors: true });
   const bye = await c.waitJson('SessionDisconnect');
   assert.equal((bye as { code?: string }).code, 'BAD_PROTO');
   const bad = seen.find((e) => e.event === 'simpeer.bad_proto');
   assert.deepEqual([bad?.peerProto, bad?.serverProto], [2, 3], 'the event names both versions');
-  assert.match(String(seen.find((e) => e.event === 'simpeer.disabled_permanently')?.reason ?? ''), /BAD_PROTO/,
+  assert.match(String(seen.find((e) => e.event === 'simpeer.disabled')?.reason ?? ''), /BAD_PROTO/,
     'the supervisor was left to crash-loop the old image');
   c.close();
 });

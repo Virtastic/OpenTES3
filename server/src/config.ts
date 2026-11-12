@@ -58,6 +58,17 @@ export interface Config {
     regions?: RegionDef[];
     /** With 2+ regions, keep one started-and-idle peer to promote on demand (default true). */
     warmSpare?: boolean;
+    /** OT3-278 recovery (see "When the sim peer dies" in README): first / largest gap between
+     *  attempts to bring a disabled peer back, and the slow gap for a hello refusal. */
+    recoverRetryMinSec?: number;
+    recoverRetryMaxSec?: number;
+    misconfigRetrySec?: number;
+    /** Unsimulated this long (or disabled): new joiners are refused, retryably. */
+    refuseJoinsAfterSec?: number;
+    /** Unsimulated this long: players already in are sent to the reconnect screen. 0 = never. */
+    outageGraceSec?: number;
+    /** Unsimulated this long: the world process exits cleanly so it is started fresh. 0 = never. */
+    exitAfterUnsimulatedSec?: number;
     /** E1 measurement: path for OPENMW_OSG_STATS_FILE on the peer (resource-cache counts).
      *  Empty = off. Set it for a measurement run, read the file, turn it back off. */
     osgStatsFile: string;
@@ -681,6 +692,12 @@ function validate(t: Tree): Config {
       scriptRangeGate: optBool(t, 'simPeer', 'scriptRangeGate', true),
       regions: (() => { try { return parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']); } catch (e) { return fail('[[simPeer.regions]]', String((e as Error).message)); } })(),
       warmSpare: optBool(t, 'simPeer', 'warmSpare', true),
+      recoverRetryMinSec: optNum(t, 'simPeer', 'recoverRetryMinSec', 60),
+      recoverRetryMaxSec: optNum(t, 'simPeer', 'recoverRetryMaxSec', 300),
+      misconfigRetrySec: optNum(t, 'simPeer', 'misconfigRetrySec', 900),
+      refuseJoinsAfterSec: optNum(t, 'simPeer', 'refuseJoinsAfterSec', 120),
+      outageGraceSec: optNum(t, 'simPeer', 'outageGraceSec', 300),
+      exitAfterUnsimulatedSec: optNum(t, 'simPeer', 'exitAfterUnsimulatedSec', 3600),
       osgStatsFile: optStr(t, 'simPeer', 'osgStatsFile', ''),
       idleReapMs: reqNum(t, 'simPeer', 'idleReapMs'),
       startTimeoutMs: reqNum(t, 'simPeer', 'startTimeoutMs'),

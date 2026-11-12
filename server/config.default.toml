@@ -733,6 +733,30 @@ idleReapMs = 120000               # shut down a peer whose region has had no pla
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.
 startTimeoutMs = 300000
 restartBackoffMs = 15000          # after a crash, wait before respawning (no hot crash loop)
+# OT3-278: WHEN THE PEER DIES (server/README.md "When the sim peer dies"). Nothing simulating the
+# world means frozen NPCs and quests that cannot progress, so players are refused rather than let
+# into it, and the server recovers by itself instead of waiting for a human.
+# A peer that crash-loops (5 early exits) or is refused at hello is DISABLED, but never for good:
+# it is retried with the full start + hello handshake, one probe at a time, waiting
+# recoverRetryMinSec, doubling per failed attempt up to recoverRetryMaxSec. A hello refusal
+# (BAD_PROTO / BAD_ENGINE / BAD_CONTENT: wrong image, scripts or content) repeats until the
+# operator fixes it, so it is retried only every misconfigRetrySec; simpeer.disabled says what
+# to fix. The first successful hello clears it and the world reopens on its own.
+recoverRetryMinSec = 60
+recoverRetryMaxSec = 300
+misconfigRetrySec = 900
+# New joiners are refused (SHUTDOWN, retryable: their client keeps redialling and gets in once
+# the world is simulated again) while the peer is disabled, or once nothing has simulated the
+# world for this long. Shorter outages (an ordinary restart, ~11 s) admit them as before.
+refuseJoinsAfterSec = 120
+# Players ALREADY in the world keep their session through an outage (they see "the world's
+# simulation is restarting"); past this they are disconnected to the reconnect screen, which
+# redials and puts them back in place once the world is simulated. 0 = never disconnect them.
+outageGraceSec = 300
+# Last resort: unsimulated for this long (counted from boot if a peer never came up), the world
+# process shuts down cleanly (flushes, SHUTDOWN to everyone) and the gateway starts it fresh on
+# the next dial. At most once per this period, so it cannot become a restart storm. 0 = never.
+exitAfterUnsimulatedSec = 3600
 # MEASUREMENT ONLY: a path the peer writes per-frame engine timings to (Script, Mechanics,
 # Physics, World ...; passed as OPENMW_OSG_STATS_FILE). Empty = off. The file is appended every
 # frame and GROWS FOR THE PEER'S WHOLE LIFETIME (20 frames/s, never rotated): set it for a

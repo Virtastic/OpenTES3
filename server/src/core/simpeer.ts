@@ -35,6 +35,34 @@ export interface SimPeerSettings {
   osgStatsFile?: string;
   /** OT3-288: OPENMW_MP_SCRIPT_RANGE_GATE for the peer; absent = on. */
   scriptRangeGate?: boolean;
+  /** OT3-278 recovery: first / largest wait between attempts to bring a DISABLED peer back
+   *  (crash loop, start timeouts). Doubles per failed attempt. Absent = 60 s / 300 s. */
+  recoverRetryMinSec?: number;
+  recoverRetryMaxSec?: number;
+  /** A refusal that repeats identically until the operator changes something (BAD_PROTO /
+   *  BAD_ENGINE / BAD_CONTENT) is retried this slowly instead. Absent = 900 s. */
+  misconfigRetrySec?: number;
+}
+
+/** Why simulation is off, and when the supervisor tries again by itself (OT3-278). */
+export interface SimPeerDisabled {
+  reason: string;
+  /** 'misconfig' = the peer was refused at hello and will be again until a human fixes it;
+   *  'crash_loop' = it kept dying (memory, a bad cell, a transient host fault): may heal. */
+  kind: 'misconfig' | 'crash_loop';
+  since: number;
+  /** Recovery attempts started so far in this outage. */
+  attempts: number;
+  /** When the next attempt may start. */
+  retryAt: number;
+}
+
+/** What the operator must do, per refusal class. Logged with every disable. */
+function operatorHint(reason: string): string {
+  if (reason.startsWith('BAD_PROTO')) return 'the peer image speaks another protocol: rebuild/redeploy the engine image so the peer and server match';
+  if (reason.startsWith('BAD_ENGINE')) return 'the peer engine build (or its scripts) differs from what this server pins: redeploy the engine, or fix [engine] pin';
+  if (reason.startsWith('BAD_CONTENT')) return "the peer's content list differs from the world's: fix the game data / mod list on the server";
+  return 'the peer keeps dying: read the simpeer.crashed lines (fatal/lastOutput) and the host memory; retried automatically';
 }
 
 // Injected so tests can drive the supervisor without launching a real engine.
@@ -98,9 +126,11 @@ export class SimPeerSupervisor {
   static readonly CRASH_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
   static readonly CRASH_LOOP_LIMIT = 5;
   private byAccount = new Map<string, string>(); // sanitised account name -> peer key
-  // Set once a peer is refused for a reason that will not change on retry (bad content, bad
-  // engine hash). Distinct from blockedUntil, which is a temporary crash backoff.
-  private permanentlyDisabled?: string;
+  // Set once a peer is refused at hello (bad content / engine / proto) or crash-loops. NOT
+  // permanent any more (OT3-278): ensure() retries on a capped exponential backoff (slowly for a
+  // refusal), and the first successful hello clears it. Distinct from blockedUntil, which is
+  // the ordinary per-key crash backoff.
+  private disabled?: SimPeerDisabled;
   private sweepTimer?: NodeJS.Timeout;
   private readonly now: () => number;
 
@@ -119,14 +149,42 @@ export class SimPeerSupervisor {
   // A peer refused for CONTENT or ENGINE reasons is not a crash to retry — it is a
   // misconfiguration that will refuse identically every time. Retrying would respawn a
   // ~360 MB process forever while players sit with frozen NPCs and nothing says why.
+  //
+  // OT3-278: "permanently" is now "until it heals or a human fixes it". The name is kept for the
+  // callers (connection.ts refuseSetup). Each call during an outage is a failed recovery attempt
+  // and pushes the next one out; the process is never respawned faster than the backoff.
   disablePermanently(reason: string): void {
-    this.permanentlyDisabled = reason;
-    log('error', 'simpeer.disabled_permanently', { reason });
+    const now = this.now();
+    const kind: SimPeerDisabled['kind'] = /^BAD_(PROTO|ENGINE|CONTENT)/.test(reason) ? 'misconfig' : 'crash_loop';
+    const d = this.disabled ?? { reason, kind, since: now, attempts: 0, retryAt: now };
+    d.reason = reason;
+    d.kind = kind;
+    d.retryAt = Math.max(d.retryAt, now + this.retryDelay(d));
+    const first = this.disabled === undefined;
+    this.disabled = d;
+    if (first) {
+      log('error', 'simpeer.disabled', { reason, kind, retryInMs: d.retryAt - now, operator: operatorHint(reason) });
+    } else {
+      log('warn', 'simpeer.recovery_failed', { reason, kind, attempts: d.attempts, retryInMs: d.retryAt - now, operator: operatorHint(reason) });
+    }
     for (const key of [...this.peers.keys()]) this.stop(key);
   }
 
+  private retryDelay(d: SimPeerDisabled): number {
+    const s = this.deps.settings;
+    if (d.kind === 'misconfig') return (s.misconfigRetrySec ?? 900) * 1000;
+    const min = (s.recoverRetryMinSec ?? 60) * 1000;
+    const max = Math.max(min, (s.recoverRetryMaxSec ?? 300) * 1000);
+    return Math.min(max, min * 2 ** Math.max(0, d.attempts - 1));
+  }
+
   get disabledReason(): string | undefined {
-    return this.permanentlyDisabled;
+    return this.disabled?.reason;
+  }
+
+  /** The whole outage record (status / admin / tests), or undefined while not disabled. */
+  get disabledState(): Readonly<SimPeerDisabled> | undefined {
+    return this.disabled;
   }
 
   // Called when a human is present in the world. Idempotent: it either starts the peer,
@@ -146,8 +204,21 @@ export class SimPeerSupervisor {
 
   ensure(key: string, anchor?: { cellKey: string; x: number; y: number; z: number }): void {
     if (!this.deps.settings.enabled) return;
-    if (this.permanentlyDisabled !== undefined) return;
     if (anchor) this.anchors.set(key, anchor);
+    if (this.disabled !== undefined) {
+      // RECOVERY PROBE (OT3-278): one peer, the full start + hello handshake, no sooner than
+      // retryAt. Only one at a time: a disabled supervisor running a probe for every region
+      // and the spare at once would be the memory spike that may have caused the outage.
+      if (this.peers.size > 0 || this.now() < this.disabled.retryAt) return;
+      this.disabled.attempts++;
+      // Armed NOW, not on failure: a probe that hangs and is reaped by the start timeout
+      // exits as `stopping` and reports nothing, and must still not be retried at once.
+      this.disabled.retryAt = this.now() + this.retryDelay(this.disabled);
+      this.blockedUntil.delete(key);
+      log('info', 'simpeer.recovery_attempt', { key, attempt: this.disabled.attempts, reason: this.disabled.reason, downMs: this.now() - this.disabled.since });
+      this.start(key);
+      return;
+    }
     const existing = this.peers.get(key);
     if (existing) {
       existing.idleSince = undefined; // humans are back; cancel any pending reap
@@ -419,7 +490,9 @@ export class SimPeerSupervisor {
     const backoff = Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
     this.blockedUntil.set(key, this.now() + backoff);
     log('error', 'simpeer.crashed', { key, streak, backoffMs: backoff, ...why });
-    if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {
+    if (this.disabled !== undefined) {
+      this.disablePermanently(this.disabled.reason); // a failed recovery probe: back off further
+    } else if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {
       log('error', 'simpeer.crash_loop', { key, streak });
       this.disablePermanently(`crash loop: ${streak} early exits in a row`);
     }
@@ -434,6 +507,14 @@ export class SimPeerSupervisor {
     if (peer && peer.helloAt === undefined) {
       peer.helloAt = this.now();
       log('info', 'simpeer.ready', { key, startupMs: peer.helloAt - peer.startedAt });
+      if (this.disabled !== undefined) {
+        // OT3-278: a peer made it all the way in. The outage is over; the next pass starts the
+        // other regions and the spare as usual.
+        log('info', 'simpeer.recovered', { key, reason: this.disabled.reason, attempts: this.disabled.attempts, downMs: peer.helloAt - this.disabled.since });
+        this.disabled = undefined;
+        this.crashStreak.clear();
+        this.blockedUntil.clear();
+      }
     }
   }
 
@@ -450,6 +531,8 @@ export class SimPeerSupervisor {
           key: peer.key, waitedMs: this.now() - peer.startedAt,
         });
         this.stop(peer.key);
+        // A wedged recovery probe is a failed attempt: back off from NOW (OT3-278).
+        if (this.disabled !== undefined) this.disablePermanently(this.disabled.reason);
       }
     }
     for (const peer of [...this.peers.values()]) {
