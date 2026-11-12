@@ -21,6 +21,8 @@
 
 #include "../mwmechanics/npcstats.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "globalscripts.hpp"
 #include "locals.hpp"
 
@@ -193,7 +195,22 @@ namespace MWScript
     void InterpreterContext::messageBox(std::string_view message, const std::vector<std::string>& buttons)
     {
         if (buttons.empty())
+        {
             MWBase::Environment::get().getWindowManager()->messageBox(message);
+            // OT3-307: a WORLD script's message on the sim peer ("This door is blocked.") was shown
+            // to a headless engine. Noted with the text as mCellName (puppets.hpp ScriptNote);
+            // scripts/mp sends it as ScriptMessage and the server shows it to the causing player.
+            // A message with buttons is a menu: those scripts are client-class (scan-quests.mjs).
+            if (MWMP::worldScriptRunning())
+            {
+                MWMP::ScriptNote note;
+                if (!mReference.isEmpty() && mReference.isInCell())
+                    note = MWMP::effectNote("messagebox", mReference);
+                note.mKind = "messagebox";
+                note.mCellName = std::string(message);
+                MWMP::recordScriptNote(std::move(note));
+            }
+        }
         else
             MWBase::Environment::get().getWindowManager()->interactiveMessageBox(message, buttons);
     }

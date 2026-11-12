@@ -9082,12 +9082,15 @@ do
   check('PlaySound3D / loops / StopSound / 2D PlaySound are noted',
     select(2, se:gsub('noteSound3D%(TLoop %? "soundloop" : "sound3d"', '')) == 2 and se:find('noteSound3D("soundstop"', 1, true) ~= nil
     and select(2, se:gsub('noteSound2D%(sound, ', '')) == 2)
+  check('a world script MessageBox without buttons is noted with its text',
+    ic:find('if (MWMP::worldScriptRunning())', 1, true) ~= nil and ic:find('note.mCellName = std::string(message);', 1, true) ~= nil)
   check('scriptfx.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptfx.lua', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller settles poses before the meter and routes the fx kinds',
     av:find('if not (fx and fx.take(n, now)) then queueNote(n) end', 1, true) ~= nil
     and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now) end', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('the player script shows a script message', pl:find('MP_ScriptMessage = function(data)', 1, true) ~= nil)
 
   -- Behaviour: the peer side.
   fresh()

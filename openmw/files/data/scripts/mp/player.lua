@@ -1851,6 +1851,10 @@ local script = {
         MP_CloseDialogue = function()
             pcall(function() I.UI.removeMode('Dialogue') end)
         end,
+        -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
+        MP_ScriptMessage = function(data)
+            if type(data.text) == 'string' and data.text ~= '' then pcall(ui.showMessage, data.text) end
+        end,
         -- M2 respawn: global.lua already teleported us; revive + optionally top up stats.
         MP_DoResurrect = function(data)
             -- A refused death: stand up at the peer's health. Baseline first, so the per-frame
