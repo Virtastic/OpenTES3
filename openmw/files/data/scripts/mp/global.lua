@@ -3751,7 +3751,7 @@ return guard.script({
             tickStep('selfStatesTick', selfStatesTick) -- a restore's item states, once its grant has landed
             -- LAST: every event handler and onUpdate of this frame has run; the adds they
             -- queued land in applyDelayedActions right after (luamanagerimp.cpp).
-            reconcile.nextFrame()
+            tickStep('reconcile.nextFrame', reconcile.nextFrame)
         end,
     },
     eventHandlers = eventHandlers,

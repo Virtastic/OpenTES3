@@ -451,12 +451,14 @@ return guard.script({
                     sinceDone = sinceDone + stepVel
                 end
             end
-            equipTick(core.getRealTime())
-            fallProbe()
+            -- OT3-278: the helpers beside the motion run isolated (said, rate-limited): the
+            -- body still plays its owner's input when one of them throws.
+            guard.step('avatar.equipTick', equipTick, core.getRealTime())
+            guard.step('avatar.fallProbe', fallProbe)
             -- I.Combat comes from the builtin combat script on this body; if it was not up
             -- at onActive, register on a later tick rather than losing the veto (puppet.lua
             -- learned the same lesson).
-            if not hitHandlerRegistered then registerHitVeto() end
+            if not hitHandlerRegistered then guard.step('avatar.registerHitVeto', registerHitVeto) end
             local now = core.getRealTime()
             if dn.on then
                 if now >= dn.deadline then

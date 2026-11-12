@@ -1875,7 +1875,7 @@ do
   check('avatar.lua reads isOnGround on self and reports the landing (341)',
     av:find('pcall(types.Actor.isOnGround, self)', 1, true) ~= nil
     and av:find("core.sendGlobalEvent('mpAvatarLanded', { obj = self.object, top = fallTop, z = z })", 1, true) ~= nil
-    and av:find('\n            fallProbe()\n', 1, true) ~= nil)
+    and av:find("\n            guard.step('avatar.fallProbe', fallProbe)\n", 1, true) ~= nil) -- OT3-278: an isolated step
   check('global.lua no longer calls isOnGround on a GObject and prints from mpAvatarLanded (341)',
     not g:find('pcall(types.Actor.isOnGround, p.obj)', 1, true) and g:find('mpAvatarLanded = av.avatarLanded', 1, true) ~= nil
     and g:find("'[mp] avatar #%s landed from z=%s at z=%s (fell %s) hp=%s'", 1, true) ~= nil) -- OT3-278: guard.int, not %d
@@ -3845,7 +3845,7 @@ do
   end
   local g = globalSrc()
   check('reconcile.lua is required only in the global context, and the global onUpdate ends the frame',
-    #offenders == 0 and g:find('reconcile.nextFrame()', 1, true) ~= nil, table.concat(offenders, ', '))
+    #offenders == 0 and g:find("tickStep('reconcile.nextFrame', reconcile.nextFrame)\n        end,", 1, true) ~= nil, table.concat(offenders, ', '))
   -- The call sites the behavioural cases below stand for: revert any of them and this fails.
   local ad = g:match('local function applyAvatarDoc%(id%)(.-)\nend\n') or ''
   local pe = g:match('local function pushEquipmentToPuppet%(id%)(.-)\nend\n') or ''
@@ -11264,7 +11264,172 @@ do
     q:find("guard.entry('ScriptClasses', applyScriptClasses, t)", 1, true) ~= nil)
 end
 
+-- THE COUNT (OT3-278): every entry script of mp.omwscripts is LOADED here under permissive
+-- stubs and each function of its engineHandlers / eventHandlers is asked guard.isGuarded (a
+-- handler outside the dispatcher is a FAIL). The tick steps are counted from the source: a step
+-- is isolated when it runs through guard.step / tickStep / the onFrame step(); a frame handler
+-- with no isolated step inside is one chain (a throw skips the rest of that body, that frame).
+local guardSummary
+do
+  local MP = './openmw/files/data/scripts/mp/'
+  local OPENMW = { 'core', 'types', 'util', 'interfaces', 'mp', 'self', 'ui', 'async', 'input', 'nearby', 'world', 'storage',
+    'camera', 'ambient', 'debug', 'postprocessing', 'animation', 'vfs', 'markup', 'menu' }
+  local function loadEntry(file, system)
+    for k in pairs(package.loaded) do if type(k) == 'string' and k:find('^scripts%.mp%.') then package.loaded[k] = nil end end
+    stubs.install({ system = system })
+    local anything = anythingValue()
+    local seen = {}
+    local function permissive(t)
+      if type(t) ~= 'table' or seen[t] then return end
+      seen[t] = true
+      for _, v in pairs(t) do permissive(v) end
+      local old = getmetatable(t)
+      local oldIndex = old and old.__index
+      setmetatable(t, { __index = function(tbl, k)
+        if oldIndex then
+          local v
+          if type(oldIndex) == 'function' then v = oldIndex(tbl, k) else v = oldIndex[k] end
+          if v ~= nil then return v end
+        end
+        return anything
+      end })
+    end
+    for _, n in ipairs(OPENMW) do
+      local name = 'openmw.' .. n
+      if type(package.loaded[name]) == 'table' then permissive(package.loaded[name]) else package.loaded[name] = anything end
+    end
+    local guard = require('scripts.mp.guard')
+    local script
+    local _, ok, err = captureLog(function() script = dofile(MP .. file) end)
+    return ok and script or nil, guard, err
+  end
+  local entries = {}
+  for line in io.open('./openmw/files/data/mp.omwscripts'):read('*a'):gmatch('[^\n]+') do
+    local kind, f = line:match('^([%u,]+):%s*scripts/mp/([%w_]+%.lua)')
+    if f then entries[#entries + 1] = { file = f, kind = kind } end
+  end
+  local hG, hU, bare, notLoaded, perScript = 0, 0, {}, {}, {}
+  for _, e in ipairs(entries) do
+    local script, guard, err = loadEntry(e.file, e.kind == 'GLOBAL')
+    if type(script) ~= 'table' then notLoaded[#notLoaded + 1] = e.file .. ': ' .. tostring(err)
+    else
+      local g, u = 0, 0
+      for _, tname in ipairs({ 'engineHandlers', 'eventHandlers' }) do
+        for name, fn in pairs(script[tname] or {}) do
+          if type(fn) == 'function' then
+            if guard.isGuarded(fn) then g = g + 1 else u = u + 1; bare[#bare + 1] = e.file .. ' ' .. tname .. '.' .. tostring(name) end
+          end
+        end
+      end
+      hG, hU = hG + g, hU + u
+      perScript[#perScript + 1] = string.format('%s %d', e.file:gsub('%.lua$', ''), g)
+    end
+  end
+  for k in pairs(package.loaded) do if type(k) == 'string' and k:find('^scripts%.mp%.') then package.loaded[k] = nil end end
+  check('every entry script of mp.omwscripts loads whole under the stubs (the handler count is of the real tables)',
+    #notLoaded == 0, table.concat(notLoaded, ' | '))
+  check('every engine and event handler of every entry script runs through the guarded dispatcher', hU == 0, table.concat(bare, ', '))
+
+  -- Tick steps, from the source.
+  local stepSites, perFrame, bareTotal = 0, {}, 0
+  local files = {}
+  local p = io.popen('ls ' .. MP .. '*.lua')
+  for f in p:lines() do files[#files + 1] = f end
+  p:close()
+  local function isStep(l)
+    return l:find('^%s*tickStep%(') or l:find('^%s*step%(') or l:find('guard%.step%(') or l:find("guard%.log%('onUpdate tick'")
+  end
+  for _, path in ipairs(files) do
+    for l in io.open(path):read('*a'):gmatch('[^\n]+') do
+      if not l:find('^%s*%-%-') and not l:find('^function guard%.step') and not l:find('^local tickStep') and isStep(l) then
+        stepSites = stepSites + 1
+      end
+    end
+  end
+  -- The frame handlers of the entry scripts (onUpdate / onFrame bodies): the steps each runs
+  -- isolated, and the call statements it runs bare (neither a step nor a pcall; a throw in one
+  -- skips the rest of that body for that frame -- the handler itself is still guarded).
+  local unparsed = {}
+  for _, e in ipairs(entries) do
+    local src = io.open(MP .. e.file):read('*a')
+    for _, h in ipairs({ 'onUpdate', 'onFrame' }) do
+      local body
+      local fnName = src:match('\n%s+' .. h .. ' = ([%w_]+),')
+      if fnName then body = src:match('\nlocal function ' .. fnName .. '%(.-\n(.-)\nend\n')
+      else
+        local indent, rest = src:match('\n(%s+)' .. h .. ' = [^\n]*\n(.*)')
+        if indent then body = rest:match('^(.-)\n' .. indent .. 'end') end
+      end
+      local name = e.file:gsub('%.lua$', '') .. '.' .. h
+      if body then
+        local steps, calls = 0, 0
+        for l in body:gmatch('[^\n]+') do
+          if l:find('^%s*%-%-') then -- a comment
+          elseif isStep(l) then steps = steps + 1
+          elseif (l:find('^%s*[%w_.:]+%(.*%)%s*$') or l:find('^%s*[%w_.:]+%(.*%)%s*%-%-'))
+            and not l:find('^%s*pcall%(') and not l:find('^%s*print%(') then calls = calls + 1 end
+        end
+        bareTotal = bareTotal + calls
+        perFrame[#perFrame + 1] = string.format('%s %d/%d', name, steps, calls)
+      elseif src:find('\n%s+' .. h .. ' = ') then unparsed[#unparsed + 1] = name end
+    end
+  end
+  check('the tick count found the body of every onUpdate / onFrame of the entry scripts', #unparsed == 0, table.concat(unparsed, ', '))
+  local gsrc, psrc = io.open(MP .. 'global.lua'):read('*a'), io.open(MP .. 'player.lua'):read('*a')
+  check('global.onUpdate and player.onFrame run no tick bare: every one is a step',
+    (table.concat(perFrame, ' '):find('global.onUpdate %d+/0 ')) ~= nil and (table.concat(perFrame, ' ') .. ' '):find('player.onFrame %d+/0 ') ~= nil
+      and gsrc:find("tickStep('reconcile.nextFrame', reconcile.nextFrame)", 1, true) ~= nil and psrc:find("step('movementTick', movementTick)", 1, true) ~= nil,
+    table.concat(perFrame, ', '))
+  guardSummary = string.format(
+    'handlers: %d guarded, %d unguarded  (%s)\nticks:    %d guarded step sites (guard.step / tickStep / onFrame step), %d unguarded call statements in frame-handler bodies\n          per frame handler, steps/bare calls: %s',
+    hG, hU, table.concat(perScript, ', '), stepSites, bareTotal, table.concat(perFrame, ', '))
+end
+
+-- The helpers beside a puppet's / an avatar's motion run isolated: a helper that throws every
+-- frame no longer freezes the body (the rest of onUpdate was skipped, frame after frame).
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation', 'scripts.mp.interp', 'scripts.mp.guard' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local played, now = {}, 10
+  local vec = function(x, y, z) return { x = x, y = y, z = z } end
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sendGlobalEvent = function() end,
+    sound = { playSound3d = function() end } }
+  package.loaded['openmw.self'] = { object = {}, controls = {}, position = vec(0, 0, 0),
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end }, enableAI = function() end }
+  package.loaded['openmw.types'] = {
+    Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 1 end, setStance = function() end,
+      stats = { dynamic = { health = function() return { base = 20, current = 20 } end, magicka = function() return nil end, fatigue = function() return nil end } } },
+    Creature = { objectIsInstance = function() return true end },
+  }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({ set = function() end, takeMagicHits = function() return 5 end }) -- '#hits' of a number throws
+  package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, Hit = 4, WeaponLowerBody = 1 }, BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 }, hasGroup = function(_, g) return g == 'attack1' end,
+    playBlended = function(_, group) played[#played + 1] = group end }
+  package.loaded['scripts.mp.interp'] = nil
+  package.loaded['scripts.mp.guard'] = nil
+  local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+  pup.engineHandlers.onInit({ actorKey = 'o:rat' })
+  local pose = function(fl) return { x = 0, y = 0, z = 0, yaw = 0, pitch = 0, flags = fl, t = now } end
+  local logged, ok, err = captureLog(function()
+    pup.eventHandlers.MP_Pose(pose(16)); pup.engineHandlers.onUpdate(0.5)
+    now = now + 0.05; pup.eventHandlers.MP_Pose(pose(24))
+    now = now + 0.05; pup.eventHandlers.MP_Pose(pose(16))
+    now = now + 0.5; pup.engineHandlers.onUpdate(0.5)
+  end)
+  check('puppet.onUpdate: a helper that throws every frame (forwardMagicHits) is said as a tick, and the body still plays its poses',
+    ok and saidLine(logged, '[mp] onUpdate tick puppet.forwardMagicHits failed') and not saidLine(logged, '[mp] handler onUpdate failed')
+      and #played == 1 and played[1] == 'attack1', tostring(err) .. ' played=' .. table.concat(played, ' ') .. ' | ' .. table.concat(logged, ' | '))
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  local a = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  check('avatar.onUpdate runs equipTick, fallProbe and the hit-veto registration as isolated steps',
+    a:find("guard.step('avatar.equipTick', equipTick, core.getRealTime())", 1, true) ~= nil
+      and a:find("guard.step('avatar.fallProbe', fallProbe)", 1, true) ~= nil
+      and a:find("guard.step('avatar.registerHitVeto', registerHitVeto)", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
+print('\n' .. guardSummary)
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

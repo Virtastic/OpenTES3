@@ -511,8 +511,10 @@ local PUPPET_MAX_SPEED = 1.25
 local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
 
 local function onUpdate(dt)
-    ensureHitHandler()
-    forwardMagicHits()
+    -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
+    -- (rate-limited) and the body still follows its poses.
+    guard.step('puppet.ensureHitHandler', ensureHitHandler)
+    guard.step('puppet.forwardMagicHits', forwardMagicHits)
     if dt <= 0 or (not playerId and not actorKey) then return end
     if dead then
         zeroControls()
@@ -541,8 +543,8 @@ local function onUpdate(dt)
                 startKey = 'chop small follow start', stopKey = 'chop small follow stop' })
         end)
     end
-    while swingProbes[1] and now >= swingProbes[1].at do probeSwing(table.remove(swingProbes, 1).label) end
-    equipTick(now)
+    while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
+    guard.step('puppet.equipTick', equipTick, now)
     -- IDLE MEANS "NOTHING NEW TO CHASE", NOT "STOP WHERE YOU STAND".
     --
     -- The server only relays a pose when it CHANGES, so a player who stops walking stops
