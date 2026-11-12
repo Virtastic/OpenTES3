@@ -115,6 +115,20 @@ function minSpellCost(effects: Record<string, unknown>[]): number {
   }
   return Math.max(1, Math.floor(sum));
 }
+// ECONOMY FIX 4: a player-made item's `value` (its price at every merchant) was uncapped. It is
+// CLAMPED rather than refused -- the author's own engine already made the item, and refusing
+// the record loses it -- to the retail ceilings: a potion is worth at most MAX_POTION_VALUE
+// (vanilla's best brews are a few hundred), anything else at most MAX_ITEM_VALUE (above the
+// dearest retail enchanted artifacts). Weight may not go negative either.
+const MAX_POTION_VALUE = 2000;
+const MAX_ITEM_VALUE = 100_000;
+export function clampRecordValue(data: unknown, kind?: string): void {
+  if (!data || typeof data !== 'object') return;
+  const d = data as Record<string, unknown>;
+  const cap = kind === 'potion' ? MAX_POTION_VALUE : MAX_ITEM_VALUE;
+  if (typeof d['value'] === 'number') d['value'] = Math.max(0, Math.min(cap, Math.floor(d['value'])));
+  if (typeof d['weight'] === 'number' && d['weight'] < 0) d['weight'] = 0;
+}
 function recordWithinCaps(data: unknown, kind?: string): boolean {
   if (!data || typeof data !== 'object') return true;
   const d = data as Record<string, unknown>;
@@ -372,6 +386,7 @@ export class WorldM7 {
     const playerId = player.id;
     const accountKey = player.accountKey;
     const jsData = lToJs(data) as JsLike;
+    clampRecordValue(jsData, kind); // economy fix 4: a 1e6-gold potion sells for any purse
     if (!recordWithinCaps(jsData, kind)) {
       // Same refusal as a malformed body: logged, counted, no ack (the client treats an
       // unacked tempId as a failed creation).

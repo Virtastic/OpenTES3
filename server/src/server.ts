@@ -299,7 +299,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setStashes(contentTable.stashes); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
-  world.isKnownItem = (id) => contentTable.isKnownItem(id); // OT3-314
+  // ECONOMY FIX 4: a player-made item is named by its server record id (mp_<kind>_<n>), which no
+  // content file lists: with an `items` whitelist in content-table.json every brewed potion and
+  // enchanted ring was dropped from the declaration (inventory_unknown_record) and lost on relog.
+  // A record this world's RecordStore minted is as known as a content id.
+  const knownItem = (id: string): boolean => contentTable.isKnownItem(id)
+    || (/^mp_[a-z]+_\d+$/i.test(id) && recordStore.get(id.toLowerCase()) !== undefined);
+  world.isKnownItem = (id) => knownItem(id); // OT3-314
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
   // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.
@@ -894,7 +900,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     clientAuthority: config.limits.clientAuthority, // the WoW model: the owner's fall damage (hp.fall) is taken
     holderOf: (cellKey) => world.holderOf(cellKey), // bars only from an avatar the peer simulates
     recordOf: (id) => recordStore.get(id), // #359: active-effect adds budgeted by real magnitude
-    isKnownItem: (id) => contentTable.isKnownItem(id), // P4: invented record ids are dropped
+    isKnownItem: (id) => knownItem(id), // P4: invented record ids are dropped
     isKnownSpell: (id) => contentTable.isKnownSpell(id), // OT3-9: invented spell ids are refused
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
