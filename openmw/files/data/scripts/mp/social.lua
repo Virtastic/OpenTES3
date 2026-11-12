@@ -389,7 +389,6 @@ return {
                         f.online = c.online == true
                         f.playerId = c.playerId
                         f.cellKey = c.cellKey
-                        f.joinable = c.joinable
                     end
                 end
                 for _, m in ipairs(party.members or {}) do

@@ -36,7 +36,7 @@ export interface PresenceRow {
   name: string;
   cellKey?: string;
   isBot: boolean;
-  /** The world's solo/party mode, as its own process last wrote it: 'private' | 'party'. */
+  /** Legacy column from the solo/party world modes; always 'public' now and read by nothing. */
   mode?: string;
 }
 

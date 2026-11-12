@@ -38,9 +38,6 @@ interface FriendView {
   online: boolean;
   playerId?: number;
   cellKey?: string;
-  /** Online in a world you could dial into: not this one, and its owner has opened it (party).
-   *  The page offers "join" on this alone; the join itself is still authorised by joinFriend. */
-  joinable?: boolean;
 }
 
 // Who may see where you are, and who may invite you.
@@ -148,11 +145,11 @@ export class Social {
    *  friend in MY process?" — the front door and a restarting world each hold their own
    *  roster. Local first (it is authoritative and current), then the
    *  shared presence table for everyone else. */
-  private presenceOf(acct: AccountKey): { online: boolean; cellKey?: string; world?: string; mode?: string } {
+  private presenceOf(acct: AccountKey): { online: boolean; cellKey?: string; world?: string } {
     const local = this.onlinePlayer(acct);
-    if (local) return { online: true, cellKey: local.cellKey, world: this.d.worldId, mode: 'public' };
+    if (local) return { online: true, cellKey: local.cellKey, world: this.d.worldId };
     const row = this.presentRows().find((r) => r.account === acct);
-    return row ? { online: true, cellKey: row.cellKey, world: row.world, mode: row.mode } : { online: false };
+    return row ? { online: true, cellKey: row.cellKey, world: row.world } : { online: false };
   }
 
   /** Cached for one tick of calls: a friend list of N asks N times, and this is a table scan. */
@@ -253,9 +250,6 @@ export class Social {
       // presence, so it is correct wherever they are.
       ...(available && p ? { playerId: p.id } : {}),
       ...(showWhere ? { cellKey: where.cellKey } : {}),
-      // Presence says which world they are IN; joinFriend follows them there (and refuses,
-      // in place, a party whose host is not your friend).
-      ...(available && where.world !== this.d.worldId && where.mode === 'party' ? { joinable: true } : {}),
     };
   }
 
