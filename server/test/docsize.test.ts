@@ -19,7 +19,7 @@ test('past the soft cap a join notes a doc_size anomaly; under it, none', () => 
   const notes: string[] = [];
   const who = { charId: 'c1', name: 'Big', accountKey: 'acct' };
   checkDocSize(doc, who, 1_000_000, (_, k) => notes.push(k));
-  assert.deepEqual(notes, []);
+  assert.deepEqual(notes, [] as string[]); // typed: strict deepEqual narrows `notes` to never[] otherwise
   checkDocSize(doc, who, 1_000, (_, k) => notes.push(k));
   assert.deepEqual(notes, ['doc_size']);
   checkDocSize(doc, who, 0, (_, k) => notes.push(k));
