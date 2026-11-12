@@ -1370,6 +1370,8 @@ local function start()
             if net.playerRecord then
                 pendingRestore = net.playerRecord -- applied by restoreTick once the player exists
                 net.playerRecord = nil
+                -- OT3-278 (state F9): a returning character's MWScript waits for its restore.
+                if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end
             end
         elseif state == 'Failed' then
             local why = FAIL_TEXT[net.lastError] or net.lastError or 'connection failed'
@@ -1620,6 +1622,10 @@ local eventHandlers = {
 
     -- Who this character has talked to (backlog 230), refs decoded here; identity.lua keeps
     -- the set and re-flags each NPC as it comes near.
+    -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
+    MP_RestoreDone = function()
+        toPlayer('MP_ScriptGate', { done = true })
+    end,
     MP_SelfTalkedTo = function(data)
         local player = playerScript()
         if player and type(data) == 'table' then player:sendEvent('MP_SelfTalkedTo', data) end

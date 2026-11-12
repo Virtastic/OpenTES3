@@ -2357,6 +2357,35 @@ do
   package.loaded['scripts.mp.quests'] = nil
 end
 
+print('OT3-278 state F9: MWScript is held for a returning character until its restore set is applied')
+do
+  stubs.install({})
+  local enabled, toggles = true, 0
+  package.loaded['openmw.debug'] = { isMWScriptEnabled = function() return enabled end,
+    toggleMWScript = function() enabled = not enabled; toggles = toggles + 1 end }
+  package.loaded['scripts.mp.restoregate'] = nil
+  local gate = require('scripts.mp.restoregate')
+  gate.close(0, 'welcome with record')
+  check('the Welcome of a character with a record switches MWScript off', enabled == false)
+  gate.tick(0.1, 0)
+  gate.note('server', 0.2)
+  check('...the server having sent the syncs is not enough: the record pass must have run', enabled == false)
+  gate.tick(0.6, 1)
+  check('...both landed: MWScript runs again', enabled == true and not gate.isClosed())
+  check('...and the order was logged once', gate._state.log[#gate._state.log] == 'open(restored)')
+  gate.close(10, 'again')
+  gate.tick(10.1, 1)
+  gate.tick(10 + gate.TIMEOUT_S, 1)
+  check('a gate whose restore never completes opens on the timeout (never a frozen world)', enabled == true
+    and gate._state.log[#gate._state.log] == 'open(timeout)')
+  local p = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local c = io.open('./server/src/net/connection.ts'):read('*a')
+  check('only a character WITH a record is gated, never the sim peer', p:find("if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end", 1, true) ~= nil)
+  check('the server says RestoreDone after the three syncs', (c:find("sendEvent('RestoreDone'", 1, true) or 0) > (c:find('sendScriptsSync(this.player)', 1, true) or math.huge))
+  package.loaded['openmw.debug'] = nil
+  package.loaded['scripts.mp.restoregate'] = nil
+end
+
 print('220 a guest does not carry Dagoth Gares\' curse home from another campaign')
 do
   fresh()

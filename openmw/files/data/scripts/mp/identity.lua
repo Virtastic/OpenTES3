@@ -1285,11 +1285,17 @@ local function applyPhase2(record)
     mp.set('restored', '1')
 end
 
+-- OT3-278 (state F9): the record's stats pass has run (restoregate.lua waits for it).
+-- A COUNT, not a flag: before any record arrives there is nothing pending either.
+local phase2Runs = 0
+function identity.phase2Runs() return phase2Runs end
+
 function identity.equipRetryTick(now)
     if pendingPhase2 and now >= phase2At then
         local record = pendingPhase2
         pendingPhase2 = nil
         applyPhase2(record)
+        phase2Runs = phase2Runs + 1
         if type(record.selection) == 'table' then pendingSelection, selectionAt = record.selection, now + 3 end
     end
     tryApplyEquipment(now)

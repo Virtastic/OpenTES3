@@ -16,6 +16,7 @@ local nearby = require('openmw.nearby')
 
 local json = require('scripts.mp.json')
 local identity = require('scripts.mp.identity')
+local restoregate = require('scripts.mp.restoregate') -- OT3-278 (state F9)
 local shared = require('scripts.mp.shared')
 local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
@@ -1739,6 +1740,8 @@ local script = {
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0
                 step('pollCommands', pollCommands)
+                -- OT3-278 (state F9): the restore gate, isolated like every other step
+                step('restoreGate', function() restoregate.tick(core.getRealTime(), identity.phase2Runs()) end)
                 step('faceTick', faceTick)
                 step('walkTick', walkTick)
                 step('testEquipTick', testEquipTick)
@@ -1882,6 +1885,12 @@ local script = {
         MP_UiChatMessage = pushMessage,
         -- M2 rejoin restore: global.lua forwards SessionWelcome.playerRecord here (after
         -- granting the inventory and teleporting us to record.position).
+        -- OT3-278 (state F9): MWScript held until the restore set is applied (restoregate.lua).
+        MP_ScriptGate = function(data)
+            if type(data) ~= 'table' or mp.isSystem() then return end
+            if data.on == true then restoregate.close(core.getRealTime(), 'welcome with record')
+            elseif data.done == true then restoregate.note('server', core.getRealTime()) end
+        end,
         MP_ApplyRecord = function(record)
             identity.applyRecord(record)
         end,

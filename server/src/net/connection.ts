@@ -2506,6 +2506,9 @@ export class Connection implements Peer {
     this.ctx.quests.sendJournalSync(this.player); // M6 full journal state at join
     this.ctx.quests.sendGlobalSync(this.player); // Phase 4 character-shadowed quest globals
     this.ctx.quests.sendScriptsSync(this.player); // backlog 219: the campaign's running global scripts
+    // OT3-278 (state F9): the restore set is out. The client holds MWScript shut for a returning
+    // character until this (and its own record pass) has landed; same socket, so in order.
+    this.player.peer.sendEvent('RestoreDone', {});
     this.ctx.social.onJoin(this.player); // Phase C FriendList + presence to friends
     // M8 resume completeness: a rejoin-in-place gets everything a fresh join gets
     // (PlayerList, M2 appearance/equipment/stats, JournalSync, WorldTime, weather,
