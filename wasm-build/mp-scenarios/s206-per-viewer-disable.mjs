@@ -22,6 +22,9 @@ import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SEYDA, STEP, VODUNIUS, disabledExpr, factsOf, goneExpr, hasFact, ownerToken, relog, seydaPair, standingExpr, tablesNote, tinyTables } from './_phase.mjs';
 
 export const serverEnv = () => ({ OMW_PHASE_TABLES: tinyTables({
+  // The scanner's file names behind the c:<n>:<i> index, as a real scan writes them (OT3-278),
+  // so the re-key is by name and not the i-th-plugin fallback.
+  'phase-load-order.json': ['Morrowind.esm'],
   'phase-refs.json': { [SEYDA]: { [VODUNIUS.ref]: { id: VODUNIUS.id, ops: ['disable', 'removeitem'], stages: [`${VODUNIUS.quest}:${VODUNIUS.stage}`] } } },
 }) });
 
