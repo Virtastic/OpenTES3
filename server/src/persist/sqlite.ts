@@ -46,6 +46,19 @@ const checked = new Set<string>();
 // Open a database, apply pragmas, and run any migrations not yet applied. Idempotent: the
 // applied set is recorded in schema_migrations, so re-running is a no-op.
 export function openDb(path: string, migrations: Migration[] = []): DatabaseSync {
+  try {
+    return openDbInner(path, migrations);
+  } catch (err) {
+    // A damaged header or page can fail any pragma before quick_check runs: same refusal.
+    if (/malformed|not a database|SQLITE_CORRUPT|SQLITE_NOTADB/i.test(String(err)) && !/Refusing to start/.test(String(err))) {
+      log('error', 'sqlite.corrupt', { db: path, detail: String(err) });
+      throw new Error(corruptDbMessage(path, String(err)));
+    }
+    throw err;
+  }
+}
+
+function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
   const created = path !== ':memory:' && !existsSync(path);
   const db = new DatabaseSync(path);
