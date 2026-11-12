@@ -818,6 +818,70 @@ Install two mods that overlap (the Morrowind Optimization Patch and Weapon Sheat
       pause, wait/rest and save/load behave as vanilla. Online: those stay gated, and no
       single-player save is listed.
 
+## 14. Mixed-progress party on the v2 test server (per-character world, OT3-263..297)
+
+Server checklist and runbook: `docs/QA-PLAYTEST-V2.md` section 0. Before anyone joins, the world
+log must show `content_table.phase_refs` and `content_table.phase_ref_effects` with non-zero
+counts and **no** `content_table.phase_tables_missing`: without the tables nothing below is
+per-character and the session tests nothing new. Use accounts made a day ahead, or set
+`[limits] probationHours = 0` for the session: a fresh account can drop nothing and put nothing in a
+shared container for 24 h (H2), which looks like a container bug.
+
+Cast (at least A and B; C and D make it better), all in **Seyda Neen** first:
+A = fresh level 1, has not spoken to Fargoth. B = has Fargoth's ring quest done (or the
+`/quest set` staff command moves them there). C = mid Fighters Guild or Thieves Guild, a
+different stage of a quest A also takes. D = an alt of A's player with a different handle.
+
+- [ ] **Same NPC, different stages.** A and B talk to Fargoth at the same time. Each gets their
+      own topics and journal; finishing A's stage does not move B's. Arrille's, the lighthouse:
+      each sees the NPCs and items *their* story has (an NPC removed by B's quest is still there
+      for A).
+- [ ] **Private fights and ghosts.** B fights an NPC that exists only in B's story (or only in
+      B's copy of a fight). A sees B translucent and the NPC as an inert translucent **ghost**: A
+      cannot hit it, it cannot hit A, and A is not pulled into the fight. Players in the same
+      phase see each other solid. One viewer sees at most `[phases] maxGhostTargetsPerViewer` (6).
+- [ ] **Per-character deaths and corpses.** B kills a story NPC that is phased for B. B sees the
+      corpse and can loot it; A still sees the NPC alive and can talk to them. A relog keeps both.
+      A **non-story** death (a mudcrab) stays shared: everyone sees that corpse.
+- [ ] **Party follows the anchor's world.** A invites B; whoever leads is the anchor. The party
+      frame says whose story the party is in; the others see the anchor's version of the cell
+      (the NPC B's quest removed is gone for A while A follows B). Switch the leader: everyone
+      shifts with a fade. Leave the party: you are back in your own world.
+- [ ] **Keys, locks, containers.** A door/chest locked in the content and opened only by a quest
+      (or a key, e.g. a tomb chest with its key) stays locked for a character without the key or
+      the stage, even after another character opened it. A lockpicked shared door stays open for
+      everyone. A quest gift put in a chest reaches its owner after a relog, nobody else.
+- [ ] **Handle change mid-session.** D changes their handle on the sign-in page while in game:
+      chat, party frame, nameplate and the staff roster show the new handle within a few seconds,
+      never the account key; no disconnect.
+- [ ] **Death.** A dies alone: respawn at the nearest shrine/temple, own corpse/loot only. If the
+      server runs `[rules] downed = true`: a party member holds the revive key beside the downed
+      body (5 s) and stands them up; bleed-out goes to respawn; Restore Health revives at once.
+      (Ships `false`; say which one the session ran.)
+- [ ] **Reconnect.** Close the tab mid-fight and reopen within 5 minutes: same place, same journal,
+      same per-character world (the NPC you killed is still dead for you), the party restored.
+- [ ] **Single player from the chooser.** One tester opens `/` in a fresh window, picks
+      Morrowind (single player), runs the demo or their own files, and goes back to Online: the
+      online character is untouched and no single-player save appears there.
+
+**Watch while it runs** (operator; `python3 deploy/mp-health.py` on the box summarises the logs):
+log events `phase.fork` / `phase.fork_end` (private fights), `phase.party_shift` (anchor
+follow), `phase.capped`, `phase.cell_over_alert`, `phase.refused`, `phase.effect_unexpected`,
+`phase.capture_unattributed`, `quest.peer_journal_unattributed`, `quest.ondeath_grant`,
+`downed.*`, `world.content_remapped` / `players.content_remapped` (must not appear after the
+first boot), `simpeer.crashed`, `authority.silent_peer`, `simpeer.cells_unsimulated`,
+`players.flush_failed`. Metrics (`[metrics] enabled` with a token): `omwmp_phase_active_peer_phases`,
+`omwmp_phase_max_per_cell`, `omwmp_phase_capped_total`, `omwmp_phase_cells_over_alert` (> 0 is a
+problem), `omwmp_phase_ghost_targets_max_per_viewer`, `omwmp_quest_effect_checks_total{result}`,
+`omwmp_peer_frame_interval_ms` (p99 > 50 = the peer is behind), `omwmp_peer_sim_real_ratio`,
+`omwmp_simpeer_crashed_total`, `omwmp_disconnects_total`, `omwmp_persist_flush_failed_total`.
+
+**Reporting.** There is no in-game bug report (the Social panel's report is for reporting a
+*player*, and refuses yourself). One line per problem in the session channel: time (UTC), both
+character names, the cell, what each player saw, and a screenshot from each side for anything
+visual; the operator finds the server side by time and name. The browser's own errors reach the server by themselves (`/clientlog`); press
+the backtick key and copy the dev log for a stuck or broken client before reloading.
+
 ## Known open (already triaged — not bugs to re-report)
 - Some textures skip mipmaps (`glGenerateMipmap` warning) → slight distant shimmer — OSG fix pending
 - Hardware MSAA is off on WebGL. Options → Video → Antialiasing drives supersampling (SSAA)
