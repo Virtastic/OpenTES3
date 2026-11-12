@@ -352,6 +352,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get downed() { return downed; }, // OT3-159
     get forks() { return forks; },
     refs: world,
+    liveConfig: config,
     itemSourceOf: (charKey) => itemSources.tally(charKey),
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
     questRepair,

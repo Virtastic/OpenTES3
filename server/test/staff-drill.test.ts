@@ -308,3 +308,20 @@ test('items: /inventory reads the saved record with the item-source tally; /take
   assert.equal((await x.run('takeitem Ann gold_001 1 x')).outcome, 'refused', 'rank 2, like /restoreitem');
   assert.equal(x.rows().find((e) => e.cmd === 'takeitem' && e.outcome === 'ok')?.fields?.count, 1);
 });
+
+// ----------------------------------------------------------------------------- 9. server-wide
+
+test('live: the owner changes max players, registration and probation hours in memory; audited with before/after', async () => {
+  const cfg = { server: { maxPlayers: 30 }, login: { allowRegistration: true }, limits: { probationHours: 24 } };
+  const x = staffRig({ liveConfig: cfg });
+  const owner = { ...x.staff, rank: 3 } as Player;
+  assert.equal((await x.run('live maxPlayers 40')).outcome, 'refused', 'owner only, like the settings page');
+  assert.equal((await x.admin.execRec(owner, 'live', [])).message, 'Live: maxPlayers 30, registration open, probationHours 24.');
+  assert.equal((await x.admin.execRec(owner, 'live', ['maxPlayers', '40'])).outcome, 'ok');
+  assert.equal((await x.admin.execRec(owner, 'live', ['registration', 'closed'])).outcome, 'ok');
+  assert.equal((await x.admin.execRec(owner, 'live', ['probationHours', '0'])).outcome, 'ok');
+  assert.deepEqual(cfg, { server: { maxPlayers: 40 }, login: { allowRegistration: false }, limits: { probationHours: 0 } });
+  assert.equal((await x.admin.execRec(owner, 'live', ['downed', 'on'])).outcome, 'error', 'downed is built at boot: not live');
+  const row = x.rows().find((e) => e.cmd === 'live' && e.targetKey === 'live:maxPlayers' && e.outcome === 'ok');
+  assert.equal(row?.fields?.before, 30);
+});

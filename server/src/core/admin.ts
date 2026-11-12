@@ -137,6 +137,8 @@ interface AdminCtx {
       writers: { event: string; at: number; by: string; byChar: string; killer?: string; killerChar?: string }[] }>;
     staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined>;
   };
+  // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
+  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number } };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -1095,6 +1097,40 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       for (const p of ctx.roster.inWorld()) if (p.ip === ip) p.peer.disconnect('BANNED', reason);
       audit(rec, actor, 'ipban', { ip, reason, until: until ? new Date(until).toISOString() : 'perm' });
       return `IP-banned ${ip}${forSpan(until)}: ${reason}`;
+    },
+  },
+  // OT3-159: the dashboard's settings save needs a restart for everything. These three are read
+  // at use time, so they can change mid-session: not saved (also save them in Settings, or the
+  // restart puts config.toml's value back). Everything else ([rules] downed included: built at
+  // boot) needs the settings page and a restart.
+  live: {
+    minRank: 3,
+    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h>',
+    help: 'show or change, until the next restart, the max players, in-world registration and probation hours (owner)',
+    run(ctx, actor, args, rec) {
+      const c = ctx.liveConfig;
+      if (!c) return rec.no('unavailable', 'Live settings are not available here.');
+      const now = () => `maxPlayers ${c.server.maxPlayers}, registration ${c.login.allowRegistration ? 'open' : 'closed'}, probationHours ${c.limits.probationHours}`;
+      const [key, raw] = args;
+      if (key === undefined) return `Live: ${now()}.`;
+      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h>';
+      rec.targetKey = `live:${key}`;
+      let before: unknown;
+      if (key === 'maxPlayers') {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1 || n > 10000) return usage(rec, use);
+        before = c.server.maxPlayers; c.server.maxPlayers = n;
+      } else if (key === 'registration') {
+        if (raw !== 'open' && raw !== 'closed') return usage(rec, use);
+        before = c.login.allowRegistration ? 'open' : 'closed'; c.login.allowRegistration = raw === 'open';
+      } else if (key === 'probationHours') {
+        const h = Number(raw);
+        if (!Number.isFinite(h) || h < 0 || h > 24 * 30) return usage(rec, use);
+        before = c.limits.probationHours; c.limits.probationHours = h;
+      } else return usage(rec, use);
+      audit(rec, actor, 'live', { key, before, after: raw });
+      return `Changed ${key} from ${String(before)} to ${raw} until the next restart (save it in Settings to keep it). Now: ${now()}.`
+        + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.' : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
     },
   },
   setrank: {
