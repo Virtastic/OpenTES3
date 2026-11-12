@@ -22,6 +22,7 @@ import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, type PhaseOverlay } from '../phase/peertags';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -207,7 +208,7 @@ function takenBy(doc: CellDoc, charId: string | undefined): string[] {
 }
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
-  charId?: string, ownMemberVars?: Record<string, Record<string, number>>): Record<string, JsLike> {
+  charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   const body: Record<string, JsLike> = {
@@ -238,6 +239,8 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     for (const [ref, vars] of Object.entries(ownMemberVars ?? {})) mv[ref] = { ...(mv[ref] ?? {}), ...vars };
     body['memberVars'] = mv;
   }
+  // OT3-266: the viewer's own facts over the shared base (phase/facts.ts). None: untouched.
+  applyViewerFacts(cellKey, body, facts);
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -270,6 +273,16 @@ export function withPeerPhases(body: Record<string, JsLike>, overlays: Record<st
   body['enabled'] = view.enabled;
   body['disabled'] = view.disabled;
   body['phaseRefs'] = view.phaseRefs;
+}
+
+/** OT3-266: the ref a shared ObjectEnabled / ObjectMove / ObjectLock relay names, as a refKey. */
+const FACT_RELAYS = new Set(['ObjectEnabled', 'ObjectMove', 'ObjectLock']);
+function factRelayRef(name: string, body: JsLike): string | undefined {
+  if (!FACT_RELAYS.has(name) || !body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const b = body as Record<string, JsLike>;
+  const rn = (b['ref'] as { __refnum?: { index: number; contentFile: number } } | undefined)?.__refnum;
+  if (rn) return contentRefKey(rn.index, rn.contentFile);
+  return typeof b['net'] === 'number' ? netRefKey(b['net']) : undefined;
 }
 
 const disabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === false);
@@ -506,6 +519,47 @@ export class WorldState {
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** OT3-266: one character's facts for one cell (PlayerDoc.facts). Unset/undefined = none. */
+  viewerFacts?: (charId: string, cellKey: string) => CellFacts | undefined;
+
+  /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's). */
+  private viewerOf(p: Player, cellKey: string): string | undefined {
+    return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? p.charId);
+  }
+  private factsFor(p: Player, cellKey: string): CellFacts | undefined {
+    const c = this.viewerOf(p, cellKey);
+    return c === undefined ? undefined : this.viewerFacts?.(c, cellKey);
+  }
+
+  /** OT3-266: a fact of `charId` about `refKey` in `cellKey` went from `before` to `after`.
+   *  Everyone who sees the cell AS that character (themselves, or a stronghold guest of theirs)
+   *  and can see it now gets the minimal live events; nobody else gets anything. */
+  pushFactDelta(charId: string, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): Promise<void> {
+    return this.inCellQueue(cellKey, async () => {
+      const ref = parseRefKey(refKey);
+      if (!ref) return;
+      const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
+      if (viewers.length === 0) return;
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      const placed = doc.placed[refKey];
+      const lock = doc.locks[refKey];
+      const { events, unrestorable } = factDelta(cellKey, {
+        enabled: doc.enabled?.[refKey],
+        dead: doc.actorDeaths?.[refKey] !== undefined,
+        pose: doc.moved[refKey] ?? (placed ? { x: placed.x, y: placed.y, z: placed.z, rotZ: placed.rotZ ?? 0 } : undefined),
+        lock: lock === undefined ? undefined : lock,
+      }, before, after);
+      if (unrestorable.length) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: unrestorable });
+      const at = { ...objRefToJs(ref), cellKey, byId: 0 };
+      for (const p of viewers) {
+        for (const e of events) {
+          if (e.name === 'ObjectEnabled') p.peer.sendEvent('ObjectEnabled', { ...at, enabled: e.enabled });
+          else if (e.name === 'ObjectMove') p.peer.sendEvent('ObjectMove', { ...at, ...e.pose });
+          else p.peer.sendEvent('ObjectLock', { ...at, ...(e.lockLevel === null ? {} : { lockLevel: e.lockLevel }) });
+        }
+      }
+    });
+  }
 
   /** Backlog 298: the peer's manifest just became the world's content list (connection.ts
    *  handleHello, ContentGate.setAuthoritative). Every c:<index>:<contentFile> key in the cell
@@ -621,7 +675,13 @@ export class WorldState {
   // OT3-69: relays go through the interest index -- the 3x3 around the cell plus any sim peer that
   // holds it -- never a scan of the whole roster.
   private relayCell(cellKey: string, name: string, body: JsLike): void {
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => p.peer.sendEvent(name, body));
+    const refKey = this.viewerFacts ? factRelayRef(name, body) : undefined;
+    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      // OT3-266: a shared change to a ref the viewer holds a fact about must not overwrite the
+      // fact on their screen (the doc still records it for everyone else and the base).
+      if (refKey !== undefined && factGoverns(this.factsFor(p, cellKey)?.[refKey], name, cellKey)) return;
+      p.peer.sendEvent(name, body);
+    });
   }
 
   // Actor relays exclude the sender: the holder simulates locally and doesn't puppet its
@@ -2200,8 +2260,10 @@ export class WorldState {
       // MemberVarUpdate and never read back, so a joiner's copy started from the defaults).
       // Not to a character still in creation (prod 2026-10-26): a stored dock-guard `state`
       // of -1 skipped the race menu for every new character after the first (quests.ts memberVar).
-      const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, player.system ? undefined : (this.viewAs?.(player, cellKey)?.charId ?? player.charId),
-        player.system ? undefined : this.charMemberVars?.(player.charId, cellKey));
+      const viewer = this.viewerOf(player, cellKey);
+      const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, viewer,
+        player.system ? undefined : this.charMemberVars?.(player.charId, cellKey),
+        viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey));
       if (player.system) withPeerPhases(body, this.phaseOverlays?.(cellKey));
       player.peer.sendEvent('WorldCellState', body);
     }
@@ -2265,8 +2327,26 @@ export class WorldState {
     // locks: a reset re-locks what the doc says (nothing, after a reset) -- it used to leave
     // stale locks standing. Built once; every viewer gets the same frame.
     const body = cellStateBody(cellKey, doc, deaths, false);
+    // OT3-266: one frame per VIEW, not per player: recipients are grouped by the phase key of
+    // the facts they see the cell with (a guest by the host's). No facts = today's base frame.
+    // The peer gets the base with its active phases side by side, as in sendCellState.
+    const groups = new Map<string, Record<string, JsLike>>([['', body]]);
+    const frameFor = (p: Player): Record<string, JsLike> => {
+      if (p.system) {
+        const overlays = this.phaseOverlays?.(cellKey);
+        if (!overlays) return body;
+        let b = groups.get('\0peer');
+        if (!b) { b = cellStateBody(cellKey, doc, deaths, false); withPeerPhases(b, overlays); groups.set('\0peer', b); }
+        return b;
+      }
+      const facts = this.factsFor(p, cellKey);
+      const key = phaseKeyOf(facts) ?? '';
+      let b = groups.get(key);
+      if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts); groups.set(key, b); }
+      return b;
+    };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => p.peer.sendEvent('CellSnapshotReplace', body));
+    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => p.peer.sendEvent('CellSnapshotReplace', frameFor(p)));
     log('info', 'world.cell_snapshot_replace', { cellKey, containers: Object.keys(doc.containers).length });
   }
 

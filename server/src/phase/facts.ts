@@ -204,3 +204,123 @@ export class PhaseIndex {
   /** A character went offline: forget their derived entries (facts stay on the doc). */
   forget(charId: string): void { this.cache.delete(charId); }
 }
+
+// ---------------------------------------------------------------------------------------
+// OT3-266: THE VIEWER'S CELL. A human's WorldCellState / CellSnapshotReplace is the shared
+// base with the viewing character's facts for that cell laid over it, and a fact that changes
+// while they can see the cell reaches them (only them) as the live object events the client
+// already applies in place (objects.lua MP_ObjectEnabled / MP_ObjectMove / MP_ObjectLock).
+//
+// How each kind is presented, and why:
+//   dead     -> `disabled` (hidden). NOT `deaths`/`deleted`: both are one-way on the client
+//               (a puppet is killed via MP_Kill, a deleted ref is removed), so clearing the
+//               fact could not bring the actor back without a reload; and the peer still
+//               simulates the base (alive) actor and streams it, which a disabled ref ignores
+//               (actors.lua never re-enables) while a killed puppet would slide around as a
+//               corpse. A ref already dead in the base stays in `deaths` untouched.
+//   disabled -> `disabled`, removed from `enabled`.   enabled -> the reverse.
+//   moved    -> same cell (fact.cell === cellKey): `moved[ref]` = {x,y,z,rotZ: rot[2]} (the
+//               wire carries yaw only). To another cell: hidden here (`disabled`). The
+//               destination side is not expressed: the client resolves a content ref only
+//               while its ORIGIN cell is loaded, so a `moved` row in the destination's body
+//               would not find it (needs a client-side spawn-a-copy path, later ticket).
+//   lock     -> `locks[ref]` = {} (level 0) | {lockLevel}.
+//   invDelta -> not presented yet (P10: per-character container deltas). It stays in the
+//               fact set and the phase key; it is deliberately not dropped from the doc.
+// ---------------------------------------------------------------------------------------
+
+export type Pose = { x: number; y: number; z: number; rotZ: number };
+type Body = Record<string, unknown>;
+
+/** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
+ *  (byte-identical to the base frame). */
+export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined): void {
+  if (!facts) return;
+  const refs = Object.keys(facts);
+  if (refs.length === 0) return;
+  const enabled = new Set(body['enabled'] as string[]);
+  const disabled = new Set(body['disabled'] as string[]);
+  const deaths = new Set(body['deaths'] as string[]);
+  const moved = body['moved'] as Record<string, unknown>;
+  const locks = body['locks'] as Record<string, unknown>;
+  const hide = (r: string) => { enabled.delete(r); disabled.add(r); };
+  for (const r of refs.sort()) {
+    const f = facts[r]!;
+    switch (f.t) {
+      case 'dead': if (!deaths.has(r)) hide(r); break;
+      case 'disabled': hide(r); break;
+      case 'enabled': disabled.delete(r); enabled.add(r); break;
+      case 'moved':
+        if (f.cell === cellKey) moved[r] = { x: f.pos[0], y: f.pos[1], z: f.pos[2], rotZ: f.rot[2] };
+        else { delete moved[r]; hide(r); }
+        break;
+      case 'lock': locks[r] = f.level === 0 ? {} : { lockLevel: f.level }; break;
+      case 'invDelta': break; // P10 (see the header): kept on the doc, not presented yet
+    }
+  }
+  body['enabled'] = [...enabled];
+  body['disabled'] = [...disabled];
+}
+
+/** The shared state of one ref, as the cell doc has it (undefined = what the content files say,
+ *  which the server does not know). */
+export interface RefBase { enabled?: boolean; dead: boolean; pose?: Pose; lock?: number | null }
+interface RefView { on?: boolean; pose?: Pose; lock?: number | null }
+
+function viewOf(cellKey: string, base: RefBase, f: Fact | undefined): RefView {
+  const v: RefView = { on: base.enabled, pose: base.pose, lock: base.lock };
+  switch (f?.t) {
+    case 'dead': if (!base.dead) v.on = false; break;
+    case 'disabled': v.on = false; break;
+    case 'enabled': v.on = true; break;
+    case 'moved':
+      if (f.cell === cellKey) v.pose = { x: f.pos[0], y: f.pos[1], z: f.pos[2], rotZ: f.rot[2] };
+      else v.on = false;
+      break;
+    case 'lock': v.lock = f.level === 0 ? null : f.level; break;
+    default: break; // invDelta (P10) / no fact
+  }
+  return v;
+}
+
+/** One live event that moves a viewer's screen from one fact to the next. */
+export type FactDeltaEvent =
+  | { name: 'ObjectEnabled'; enabled: boolean }
+  | { name: 'ObjectMove'; pose: Pose }
+  | { name: 'ObjectLock'; lockLevel: number | null };
+
+/** The minimal events taking a viewer from `before` to `after` for one ref. `unrestorable`
+ *  names what returned to a content-file value the server does not hold (a content ref's
+ *  original pose or lock): the client keeps the fact's value until its next cell load.
+ *  A visibility return to an unknown base assumes the base is the opposite of what the fact
+ *  said (a fact is written because it differs from the world). */
+export function factDelta(cellKey: string, base: RefBase, before: Fact | undefined, after: Fact | undefined):
+  { events: FactDeltaEvent[]; unrestorable: string[] } {
+  const a = viewOf(cellKey, base, before);
+  const b = viewOf(cellKey, base, after);
+  const events: FactDeltaEvent[] = [];
+  const unrestorable: string[] = [];
+  const pa = a.pose ? canonical(a.pose) : undefined;
+  const pb = b.pose ? canonical(b.pose) : undefined;
+  if (pa !== pb) {
+    if (b.pose) events.push({ name: 'ObjectMove', pose: b.pose });
+    else unrestorable.push('pose');
+  }
+  if (a.lock !== b.lock) {
+    if (b.lock !== undefined) events.push({ name: 'ObjectLock', lockLevel: b.lock });
+    else unrestorable.push('lock');
+  }
+  if (a.on !== b.on) events.push({ name: 'ObjectEnabled', enabled: b.on ?? !a.on });
+  return { events, unrestorable };
+}
+
+/** Does this fact own the field a shared relay of `name` would change on the viewer's screen? */
+export function factGoverns(f: Fact | undefined, name: string, cellKey: string): boolean {
+  if (!f) return false;
+  switch (name) {
+    case 'ObjectEnabled': return f.t === 'dead' || f.t === 'disabled' || f.t === 'enabled' || (f.t === 'moved' && f.cell !== cellKey);
+    case 'ObjectMove': return f.t === 'moved';
+    case 'ObjectLock': return f.t === 'lock';
+    default: return false;
+  }
+}

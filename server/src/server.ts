@@ -86,7 +86,7 @@ import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
-import { PhaseIndex, setFact, clearFact, type Fact } from './phase/facts';
+import { PhaseIndex, setFact, clearFact, canonical, type Fact } from './phase/facts';
 
 export interface PhaseFacts {
   set(charId: string, cellKey: string, refKey: string, fact: Fact): boolean;
@@ -1567,8 +1567,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // cell retags the avatar standing in it (AvatarPhase) and gets the cell state again, so the
   // overlay set it holds matches the members. A cell the peer does not hold needs nothing: its
   // next WorldCellState is built from the index. (Not yet called from gameplay: P3.)
-  const changeFact = (charId: string, cellKey: string, write: () => boolean): boolean => {
+  // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
+  // who sees their world) as live object events: world.pushFactDelta, nobody else.
+  world.viewerFacts = (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey];
+  const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean): boolean => {
+    const was = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
     const r = phases.change(charId, cellKey, write);
+    const now = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
+    if (r.ok && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now);
     if (!r.ok || r.before === r.after || world.peerHolds?.(cellKey) !== true) return r.ok;
     const peer = peerOfRegion(regionMap.regionOf(cellKey));
     if (!peer) return r.ok;
@@ -1580,9 +1586,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   const phaseFacts: PhaseFacts = {
     set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>
-      changeFact(charId, cellKey, () => setFact(playerStore, charId, cellKey, refKey, fact)),
+      changeFact(charId, cellKey, refKey, () => setFact(playerStore, charId, cellKey, refKey, fact)),
     clear: (charId: string, cellKey: string, refKey: string) =>
-      changeFact(charId, cellKey, () => clearFact(playerStore, charId, cellKey, refKey)),
+      changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey)),
   };
   // Per-region peer bookkeeping (each peer is diffed against its own last pass).
   const regionRt = new Map<string, {
