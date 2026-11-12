@@ -93,6 +93,22 @@ shared world). Single player can use the free demo world with no account, your o
 folder (read in the browser, nothing uploaded), or, once you have passed the ownership check, the
 server's copy.
 
+### Mods in single player
+
+Open **Mods** on the Morrowind step of the front page. **Add a folder** or **Add a .zip**
+(7z and rar are not supported: unpack them first); the mod is copied into this browser's
+private storage, never uploaded. Switch mods and individual plugins on or off, drag them (or
+use Up/Down) to set the load order, and fix what the page flags: a plugin whose master is
+missing is left out and named, a wrong order can be fixed in one click, and files that two
+mods both provide are listed with the winner. Profiles keep several mod lists (Vanilla always
+loads none of your mods); each save remembers the profile that made it. Remove a mod to free
+its space. Your mods and single-player saves never affect Morrowind Online, which always
+loads the server's own mod list.
+
+If a mod stops the game from starting, the next visit offers **safe mode** (or open
+`/?play=sp&safe=1`): it starts without your mods, so you can switch the bad one off. Removing
+a mod or deleting a save is refused while that game is open in another tab; close it first.
+
 ## The world
 
 There is one online world and everyone is in it: no instances, no private servers, no world to

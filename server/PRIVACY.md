@@ -30,6 +30,20 @@ Everything lives under the data directory (`--data`, `/data` in the container).
 case — an **IP ban** — and it is written to your **logs** (see below). Lifting the ban erases
 the address.
 
+## Single player (stored in the browser, not on the server)
+
+Single-player Morrowind (the **Morrowind** card on the front page, OT3-293) keeps its saves,
+settings, key bindings and mods **in the player's own browser** (IndexedDB databases
+`/omwsp/demo` and `/omwsp/mw`, and the origin-private file system `omw-sp-mods/`). None of it
+is sent to the server: there is no endpoint that accepts a single-player save or mod, and the
+mod flow makes no network request with mod files (`server/test/spmods.test.ts`). The server
+therefore holds nothing to erase for single player; a player clears it by removing their mods
+on the Mods page, deleting saves from the Saves panel, or clearing the site's data in the
+browser. A small amount of bookkeeping (the last choice on the chooser, which mod profile made
+each save, whether the last boot reached its first frame) is kept in the browser's
+`localStorage` for the same reason. Signing in for the hosted copy uses the account and
+locker records above, unchanged.
+
 ## Logs
 
 The server writes single-line JSON to **stdout** and never manages log files itself, so

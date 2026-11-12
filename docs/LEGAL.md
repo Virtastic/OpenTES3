@@ -127,6 +127,15 @@ terms are the operative right, and this community treats violating them as radio
 regardless of legality. **Action item:** confirm redistribution permission from the MOP
 and Project Atlas authors before public launch.
 
+**A player's own mods in single player** (OT3-293) are a different case: the player adds
+them from a folder or a .zip on their own computer, they are stored in that browser's private
+storage and read by the engine there, and they are **never uploaded**: no endpoint accepts
+them and the mod flow makes no request carrying their files (`server/test/spmods.test.ts`
+checks the modules and pages for any fetch, XHR, beacon or socket). The host therefore neither
+receives nor redistributes them, whatever their licence. They never reach Morrowind Online
+either: an online session loads exactly the server's mod list. Operator-shipped mods offered
+to single player (`singlePlayerDefault`) are hosted mods and fall under the paragraphs above.
+
 Any future mod that is **derivative of Bethesda assets** (upscaled or repacked textures)
 stays bring-your-own permanently: author permission does not clear §1's first pattern.
 

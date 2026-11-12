@@ -789,6 +789,35 @@ Install two mods that overlap (the Morrowind Optimization Patch and Weapon Sheat
       index.html untouched); retrying succeeds
 - [ ] A newer release out: the nav shows a badge on Updates and Overview says so in one line
 
+## 13. Single player beside Morrowind Online (OT3-293)
+
+- [ ] `/` in a fresh browser shows **Morrowind** and **Morrowind Online** before any sign-in
+      or download; nothing launches on its own. A reload remembers the last card;
+      `/?play=sp` and `/?play=online` skip the chooser. `[setup] singlePlayer = false` hides
+      the Morrowind card.
+- [ ] No account: the demo starts in one click; "my own Data Files" starts the full game and
+      the network panel shows no upload of game files.
+- [ ] Signed in but not verified: the hosted copy is not offered, and `/mwdata/Morrowind.esm`
+      answers 404. Verified: the hosted copy starts with no file picking.
+- [ ] Quicksave, reload the page, the save is there. Download one save and all saves from the
+      Saves panel; import a .omwsave (a name clash is renamed). The panel says whether the
+      browser granted durable storage.
+- [ ] With the game running in one tab, import, delete a save, or remove a mod in another:
+      each is refused, naming the running game. Close the game tab and retry: it works.
+- [ ] Mods: add a folder and a .zip (plugin, BSA, loose files, an .omwscripts mod), reorder,
+      start, see them in game. Restart the browser: list and files are still there. Remove
+      one: the storage figure drops. A missing master and a conflict are shown before play.
+- [ ] Network panel during the whole mod flow: no request carries a mod file. Open Morrowind
+      Online in the same browser: it loads exactly the server's mod list.
+- [ ] Add a mod that breaks the boot; next visit offers safe mode, naming what changed; it
+      boots. `/?play=sp&safe=1` does the same directly.
+- [ ] Load a save made under another profile: the save list flags it and names the plugins.
+- [ ] Stop the gateway and the peer: the chooser still renders, the demo and own-disk routes
+      start, the Online card says unavailable.
+- [ ] Single player: no WebSocket to the gateway, no `[mp]` lines in the log; console (`~`),
+      pause, wait/rest and save/load behave as vanilla. Online: those stay gated, and no
+      single-player save is listed.
+
 ## Known open (already triaged — not bugs to re-report)
 - Some textures skip mipmaps (`glGenerateMipmap` warning) → slight distant shimmer — OSG fix pending
 - Hardware MSAA is off on WebGL. Options → Video → Antialiasing drives supersampling (SSAA)
