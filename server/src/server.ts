@@ -824,6 +824,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
   });
   world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
+  world.setPutEnforcement(config.economy.refuseUnownedPuts);
+  world.creditBack = (player, recordId, count) => {
+    playerStore.update(player.charId, (doc) => {
+      const inv = (doc.inventory ??= []);
+      const hit = inv.find((i) => i.id === recordId);
+      if (hit) hit.n += count; else inv.push({ id: recordId, n: count });
+    });
+  };
 
   // THE world peer, one resolver for every caller (input, avatar batches, bar/item reports,
   // AvatarState, PvP, anchors/authority). Assigned once simPeers exists (below); until then
@@ -1169,7 +1177,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     binding,
     now: () => Date.now(),
     downed: (id) => downed?.isDowned(id) ?? false, // OT3-294
+    contained: (p) => config.economy.containTrade && world.isContained(p),
+    foldPending: (p) => {
+      const led = p.pendingAcquired;
+      if (!led || led.size === 0) return;
+      playerStore.update(p.charId, (doc) => {
+        const inv = (doc.inventory ??= []);
+        for (const [id, n] of led) {
+          const hit = inv.find((i) => i.id === id);
+          if (hit) hit.n += n; else inv.push({ id, n });
+        }
+      });
+      led.clear();
+    },
   });
+  world.tradeLock = (p, id) => trades.lockedFor(p, id);
 
   const contentGate = new ContentGate(config.content.enforce);
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing

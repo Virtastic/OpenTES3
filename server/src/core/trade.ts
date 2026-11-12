@@ -10,9 +10,10 @@
 // Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} opens it; TradeOffer{payload:
 // JSON [{id,n}]} sets your side and resets BOTH confirms; TradeConfirm twice each (1 = lock,
 // 2 = accept, only once both locked); TradeCancel / leaving / a cell change ends it.
-// ponytail: an offer is checked against the doc, which trails the client by up to one 2 s
-// declaration. An item dropped in that window still reaches the other side; the giver's apply
-// then reports it short and it is logged as an anomaly. A real fix is client-side escrow.
+// Economy fix 2: the doc no longer trails a put/sale/drop -- each takes its item off the doc at
+// its request, in wire order -- and an offered stack cannot leave the pack while the trade is
+// open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read) in the lag: the
+// giver's apply then reports it short, which is logged as an anomaly.
 
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -37,6 +38,12 @@ export interface TradeDeps {
   now(): number;
   /** OT3-294: a downed player cannot trade or be traded with. */
   downed?(id: number): boolean;
+  /** Economy fix 2: fold this player's per-event acquisitions (pendingAcquired, newer than the
+   *  doc) into the doc, so the check and the swap see the pack as it is now. */
+  foldPending?(p: Player): void;
+  /** Economy fix 5 ([economy] containTrade): a quarantined or probation account cannot trade,
+   *  as it cannot drop or put. */
+  contained?(p: Player): boolean;
 }
 
 export interface LedgerEntry {
@@ -111,6 +118,11 @@ export class Trades {
     if (!t) return this.fail(p, 'no_trade');
     const items = parseOffer(payload);
     if (!items) return this.fail(p, 'bad_offer');
+    if (items.length > 0 && this.d.contained?.(p)) {
+      log('warn', 'contain.trade_refused', { player: p.name, account: p.accountKey });
+      return this.fail(p, 'contained');
+    }
+    this.d.foldPending?.(p);
     const short = shortOf(items, this.d.inventoryOf(p.charId));
     if (short) return this.fail(p, `not_held:${short}`);
     const to = theirs(t, p).p.charId;
@@ -136,7 +148,18 @@ export class Trades {
   /** Both sides accepted the locked deal: check, swap both docs in one step, ledger, apply. */
   private execute(t: Trade): void {
     this.close(t);
+    // Puts, sales and drops already came off the doc at their request (worldstate prePut /
+    // the drop debit), and offered stacks could not leave while the trade was open (lockedFor):
+    // the doc plus the folded acquisitions is the pack as it stands.
+    this.d.foldPending?.(t.a.p);
+    this.d.foldPending?.(t.b.p);
     const invA = this.d.inventoryOf(t.a.p.charId), invB = this.d.inventoryOf(t.b.p.charId);
+    const caught = [t.a, t.b].find((s) => s.offer.length > 0 && this.d.contained?.(s.p));
+    if (caught) {
+      log('warn', 'contain.trade_refused', { player: caught.p.name, account: caught.p.accountKey });
+      for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why: 'contained' });
+      return;
+    }
     const short = shortOf(t.a.offer, invA) ?? shortOf(t.b.offer, invB);
     if (short) {
       for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why: `not_held:${short}` });
@@ -151,9 +174,7 @@ export class Trades {
       a: { char: t.a.p.charId, name: t.a.p.name, gave: t.a.offer },
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
     };
-    this.d.ledger(entry);
-    this.d.setInventory(t.a.p.charId, nextA);
-    this.d.setInventory(t.b.p.charId, nextB);
+    this.commitTrade(entry, nextA, nextB);
     countTrade([t.a.offer, t.b.offer]); // OT3-189
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
@@ -166,6 +187,14 @@ export class Trades {
       this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer });
       this.d.send(s.p, 'TradeEnd', { ok: true });
     }
+  }
+
+  /** THE COMMIT OF A TRADE: the ledger row and both sides' docs, in one synchronous step. The
+   *  single call site that persists a swap (durability work hooks here). */
+  private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[]): void {
+    this.d.ledger(entry);
+    this.d.setInventory(entry.a.char, nextA);
+    this.d.setInventory(entry.b.char, nextB);
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
@@ -197,6 +226,15 @@ export class Trades {
   }
 
   private fail(p: Player, why: string): void { this.d.send(p, 'TradeEnd', { ok: false, why }); }
+
+  /** Economy fix 2: how many of `id` this player has on the table in an open trade. A put, a
+   *  sale or a drop that would eat into it is refused for the trade's duration (worldstate). */
+  lockedFor(p: Player, id: string): number {
+    const t = this.byPlayer.get(p.id);
+    if (!t) return 0;
+    const k = id.toLowerCase();
+    return mine(t, p).offer.find((i) => i.id === k)?.n ?? 0;
+  }
 
   /** Test seam. */
   activeTrades(): number { return new Set(this.byPlayer.values()).size; }

@@ -1236,3 +1236,8 @@ silently skipped every one of them.
   (`mp.emit('ack', {id, ok, detail})`), so the returned promise resolves once the command
   has actually run; `window.omw.on(name, fn)` hears any event Lua emits;
   `&mpauto=1&mpuser=<account>` auto-registers/logs in with a fixed harness password.
+
+### Economy fixes 2, 5, 6 (item moves vs. trade)
+- `ContainerOpRequest op="put"` takes the item off the server's copy of the pack when it ARRIVES (wire order); a refused put gives it back. New refusals: `reason="trade_locked"` (the stack is offered in your open trade), `reason="unowned"` (a put into a shared merchant row of an item the pack does not hold or an unknown id, `[economy] refuseUnownedPuts`; or into any container during a trade's apply hold).
+- `ObjectSpawnRequest` with `fromInventory` of an offered stack: `ObjectSpawnRefused{reason="trade_locked"}`.
+- `TradeEnd{ok=false, why="contained"}`: a quarantined/probation account offered items (`[economy] containTrade`).

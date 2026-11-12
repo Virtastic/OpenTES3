@@ -592,6 +592,41 @@ export class WorldState {
 
   private moderationNote?: (accountKey: string, kind: string) => void;
 
+  /** Economy fix 2: how many of `recordId` this player has on the table in an open trade
+   *  (trade.ts lockedFor). Unset = no trades. */
+  tradeLock?: (player: Player, recordId: string) => number;
+  /** Give back a put's synchronous debit when the put did not land (server.ts). */
+  creditBack?: (player: Player, recordId: string, count: number) => void;
+  private refuseUnownedPuts = true;
+  setPutEnforcement(on: boolean): void { this.refuseUnownedPuts = on; }
+
+  /** Would moving `count` of `recordId` out of the pack eat into what is offered in a trade? */
+  private tradeBlocks(player: Player, recordId: string, count: number): boolean {
+    const locked = this.tradeLock?.(player, recordId) ?? 0;
+    if (locked <= 0) return false;
+    const held = this.heldCount?.(player, recordId);
+    return held === undefined || held - count < locked;
+  }
+
+  /** The synchronous half of a human put (see handleEvent): the trade lock, then the debit. */
+  private prePut(player: Player, body: LTable): { itemId: string; n: number; held?: number; debited: boolean; refuse?: string } | undefined {
+    if (player.system || body.get('op') !== 'put') return undefined;
+    const itemId = str(body.get('itemId'), MAX_RECORD_ID);
+    const n = itemCount(body.get('n'), itemId);
+    if (!itemId || n === undefined) return undefined;
+    if (this.tradeBlocks(player, itemId, n)) {
+      metrics.tradeLocked.inc({ action: 'put' });
+      log('info', 'trade.locked_put', { player: player.name, itemId, n });
+      return { itemId, n, debited: false, refuse: 'trade_locked' };
+    }
+    const held = this.heldCount?.(player, itemId);
+    // Only what the pack has comes off it, and only that is given back on a refusal.
+    const take = held === undefined ? 0 : Math.min(n, held);
+    if (take > 0) this.debitAcquired?.(player, itemId, take);
+    return { itemId, n: take, held, debited: take > 0 && this.debitAcquired !== undefined };
+  }
+
+
   setModerationNote(fn: (accountKey: string, kind: string) => void): void {
     this.moderationNote = fn;
   }
@@ -615,6 +650,9 @@ export class WorldState {
   // Shared world only: `noDrop` is already "this world enforces public-economy rules".
   // H2: a brand-new account is contained too, until its probation ends -- a throwaway account
   // made to mule items to another is exactly what probation exists to slow down.
+  /** Economy fix 5: the same rule, for trade (server.ts). */
+  isContained(player: Player): boolean { return this.contained(player); }
+
   private contained(player: Player): boolean {
     return this.noDrop && (this.quarantined?.(player.accountKey) === true || this.onProbation(player));
   }
@@ -1357,7 +1395,21 @@ export class WorldState {
       return true;
     }
     switch (name) {
-      case 'ObjectSpawnRequest': this.enqueue(() => this.spawn(player, body), this.laneOf(body)); break;
+      case 'ObjectSpawnRequest': {
+        // ECONOMY FIX 2: an item offered in an open trade cannot leave the pack (wire order).
+        const recordId = str(body.get('recordId'), MAX_RECORD_ID);
+        const count = itemCount(body.get('count'), recordId);
+        const tempId = finite(body.get('tempId'));
+        if (!player.system && body.get('fromInventory') === true && recordId && count !== undefined
+            && this.tradeBlocks(player, recordId, count)) {
+          metrics.tradeLocked.inc({ action: 'drop' });
+          log('info', 'trade.locked_drop', { player: player.name, recordId, count });
+          player.peer.sendEvent('ObjectSpawnRefused', { tempId: tempId ?? 0, ok: false, reason: 'trade_locked' });
+          break;
+        }
+        this.enqueue(() => this.spawn(player, body), this.laneOf(body));
+        break;
+      }
       case 'ObjectDelete': this.enqueue(() => this.delete(player, body), this.laneOf(body)); break;
       case 'ObjectTakeRequest': this.enqueue(() => this.take(player, body), this.laneOf(body)); break;
       case 'ObjectMove': this.enqueue(() => this.move(player, body), this.laneOf(body)); break;
@@ -1367,7 +1419,24 @@ export class WorldState {
       case 'ScriptEffect': this.scriptEffect(player, body); break;
       case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
-      case 'ContainerOpRequest': this.enqueue(() => this.containerOp(player, body), this.laneOf(body)); break;
+      case 'ContainerOpRequest': {
+        // ECONOMY FIX 2: a put takes the item out of the server's copy of the pack NOW, in wire
+        // order, not when the cell lane gets to it: a trade confirmed in between was checked
+        // against a pack that still listed it (the chest/trade dupe). A refused put gives it back.
+        const pre = this.prePut(player, body);
+        if (pre?.refuse) {
+          const opId = finite(body.get('opId'));
+          if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
+          break;
+        }
+        this.enqueue(async () => {
+          let landed = false;
+          try { landed = (await this.containerOp(player, body, false, pre)) === true; } finally {
+            if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n);
+          }
+        }, this.laneOf(body));
+        break;
+      }
       case 'ResyncRequest': {
         const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
         // #370: a resync reads (and creates) a cell doc, so it is reach-gated like an edit.
@@ -3410,7 +3479,9 @@ export class WorldState {
     return undefined;
   }
 
-  private async containerOp(player: Player, body: LTable, held = false): Promise<void> {
+  /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
+  private async containerOp(player: Player, body: LTable, held = false,
+    pre?: { held?: number }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -3451,11 +3522,11 @@ export class WorldState {
         log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
         if (op === 'take') itemSources.credit(player, 'script', itemId, n, cellKey); // OT3-278
         reply(true, undefined, cont?.stateSeq ?? 0);
-        return;
+        return true;
       }
       if (player.system === true && !held) {
         // Its attributed copy may still be on its way: decide one window from now.
-        const t = setTimeout(() => this.enqueue(() => this.containerOp(player, body, true), cellKey), this.phaseCapture.windowMs);
+        const t = setTimeout(() => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
         (t as { unref?: () => void }).unref?.();
         return;
       }
@@ -3506,6 +3577,26 @@ export class WorldState {
     }
     // OT3-82: take/put land on this character's own copy (shared for merchants and the peer).
     if (itemId.toLowerCase() === GOLD) hintGold(player, 'loot'); // OT3-189
+    const sharedRow = player.system === true || !player.charId || cont.gold !== undefined; // containerView returns the row
+    // ECONOMY FIX 6: a put into a SHARED row (merchant stock everyone buys from) of an item the
+    // server's copy of the pack does not hold, or of an id nothing defines, is a mint into the
+    // shared economy. A private chest only counts it -- except during a trade's apply, where a
+    // put of a traded-away item is exactly the trade dupe (fix 2).
+    if (op === 'put' && !player.system && pre) {
+      const unknown = this.isKnownItem !== undefined && !this.isKnownItem(itemId);
+      const unowned = pre.held !== undefined && pre.held < n;
+      if (unknown || unowned) {
+        const tradeHeld = player.tradeHoldUntil !== undefined && Date.now() < player.tradeHoldUntil;
+        const refuse = this.refuseUnownedPuts && (sharedRow || tradeHeld);
+        metrics.unownedPuts.inc({ row: sharedRow ? 'shared' : 'private', result: refuse ? 'refused' : 'counted' });
+        this.moderationNote?.(player.accountKey, 'unowned_put');
+        log('warn', 'world.unowned_put', { player: player.name, account: player.accountKey, cellKey, key: ref.key, itemId, n, held: pre.held ?? null, unknown, shared: sharedRow, tradeHeld, refused: refuse });
+        if (refuse) {
+          reply(false, 'unowned', cont.stateSeq);
+          return;
+        }
+      }
+    }
     const view = containerView(cont, player.charId, player.system === true, true);
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);
@@ -3590,6 +3681,7 @@ export class WorldState {
       player.peer.sendEvent('ContainerUpdate', update);
     } else if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
     else player.peer.sendEvent('ContainerUpdate', update);
+    return true;
   }
 
   // ------------------------------------------------------------- cell state
