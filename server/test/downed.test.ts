@@ -609,3 +609,99 @@ test('server.ts drops a repeat death before any death consequence', async () => 
   const hook = src.indexOf('hooks.playerDeath(', at);
   assert.ok(at > 0 && gate > at && gate < logAt && gate < hook, 'gate before the log and the plugins');
 });
+
+// ---------------------------------------------------------------- OT3-294 polish: several players at once
+
+test('the reviver disconnects mid-hold: the hold ends, someone else can still revive, the bleed kept its pause', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50), mk(3, '0,0', 60));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(10_000);
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(3000);
+  r.players.delete(2);
+  r.d.onDisconnect(2);
+  assert.equal(r.d.reviverOf(1), undefined);
+  assert.equal(r.named('ReviveState').at(-1)!.body.reason, 'reviver_left');
+  assert.equal(r.d.bleedLeft(1), 35_000, 'the 3 s held did not bleed');
+  r.d.start(r.players.get(3)!, 1);
+  assert.equal(r.d.reviverOf(1), 3, 'a second reviver may start at once');
+  r.advance(5000);
+  assert.equal(r.d.isDowned(1), false);
+  assert.equal(r.named('PlayerRevived').at(-1)!.body.byId, 3);
+  assert.equal(r.respawns.length, 0);
+});
+
+test('the reviver disconnects mid-hold and nobody else comes: a normal bleed-out at the paused remainder', () => {
+  const r = rig({ whenAlone: true });
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(10_000);
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(3000);
+  r.players.delete(2);
+  r.d.onDisconnect(2);
+  r.advance(34_999);
+  assert.equal(r.d.isDowned(1), true);
+  r.advance(1);
+  assert.deepEqual(r.respawns.map((e) => e.reason), ['bleedout']);
+});
+
+test('both down at once, a third player revives one: the wipe is called off and the other can be revived too', () => {
+  const r = rig({}, { party: [[1, 2]] });
+  r.add(mk(1), mk(2, '0,0', 30));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.onDeath(r.players.get(2)!);
+  assert.ok(r.d.isDowned(1) && r.d.isDowned(2));
+  r.add(mk(3, '0,0', 40));
+  r.d.onCellChange(r.players.get(3)!); // walks in: the wipe check sees a rescuer
+  r.advance(WIPE_NOTICE_MS + 1);
+  assert.equal(r.respawns.length, 0, 'no wipe with a rescuer in the cell');
+  r.d.start(r.players.get(3)!, 1);
+  r.advance(5000);
+  r.d.start(r.players.get(3)!, 2);
+  r.advance(5000);
+  assert.ok(!r.d.isDowned(1) && !r.d.isDowned(2));
+  assert.equal(r.respawns.length, 0);
+});
+
+test('the reviver goes down mid-hold: the hold ends as reviver_down and both are downed', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50), mk(3, '9,9'));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  assert.equal(r.d.onDeath(r.players.get(2)!), 'down');
+  assert.equal(r.named('ReviveState').at(-1)!.body.reason, 'reviver_down');
+  assert.equal(r.d.reviverOf(1), undefined);
+  assert.ok(r.d.isDowned(1) && r.d.isDowned(2));
+});
+
+test('the downed player disconnects mid-hold: the reviver is told and the hold is gone', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  r.players.delete(1);
+  r.d.onDisconnect(1);
+  const toReviver = r.sent.filter((e) => e.to === 2).map((e) => e.name);
+  assert.deepEqual(toReviver.slice(-2), ['ReviveState', 'PlayerDownedEnd']);
+  r.advance(10_000);
+  assert.equal(r.credits.length, 0, 'no completion fires later');
+});
+
+test('a protected player can revive someone; going down right after the window is the next, shorter down', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(5000);
+  assert.equal(r.d.isProtected(1), true);
+  r.d.onDeath(r.players.get(2)!);
+  r.d.start(r.players.get(1)!, 2);
+  assert.equal(r.d.reviverOf(2), 1, 'protection does not stop you reviving');
+  r.advance(3000);
+  assert.equal(r.d.isProtected(1), false);
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'down', 'the reviver goes down: their hold on 2 is cancelled');
+  assert.equal(r.d.reviverOf(2), undefined);
+  assert.equal(r.named('PlayerDowned').filter((e) => e.body.id === 1).at(-1)!.body.bleedTotalMs, 30_000, 'second down in the window');
+});
