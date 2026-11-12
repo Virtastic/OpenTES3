@@ -7434,6 +7434,22 @@ do
     and pls:find("pcall(I.Camera.enableModeControl, 'mpdowned')", 1, true) ~= nil
     and pls:find('    downedCamera(okD and dead == true)\n', 1, true) ~= nil)
   check('Settings > Revive reaches the engine', pls:find("local reviveMode = cmd:match('^revive:(%a+)$')", 1, true) ~= nil)
+  -- OT3-294 polish: no death music while merely downed; the engine never pushes the main menu in MP.
+  check('Died is swallowed while we are downed (no death music), passed on otherwise',
+    pls:find('Died = function()\n            if downedState.isDowned() then return false end\n        end,', 1, true) ~= nil)
+  local mus = io.open('./openmw/files/data-mw/scripts/omw/music/music.lua')
+  if mus then
+    local mt = mus:read('*a'); mus:close()
+    check('the builtin music script is what plays the death music on Died', mt:find('Died = playerDied', 1, true) ~= nil)
+  end
+  local smf = io.open('./openmw/apps/openmw/mwstate/statemanagerimp.cpp')
+  if smf then
+    local sm = smf:read('*a'); smf:close()
+    local a = sm:find('void MWState::StateManager::askLoadRecent()', 1, true)
+    local g = a and sm:find('MWMP::NetManager::State::Joined)\n        return;', a, true)
+    local m = a and sm:find('pushGuiMode(MWGui::GM_MainMenu)', a, true)
+    check('askLoadRecent returns early when joined (no main menu over a downed body)', g ~= nil and m ~= nil and g < m)
+  end
 
   -- the real quests handler: puppet -> reported + refused; NPC path unchanged
   fresh()

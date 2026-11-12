@@ -129,6 +129,12 @@ void MWState::StateManager::askLoadRecent()
 {
     if (MWBase::Environment::get().getWindowManager()->getMode() == MWGui::GM_MainMenu)
         return;
+    // OT3-294: in multiplayer the server answers a death (respawn, or downed until a revive or
+    // a bleed-out), never a save. With no save this pushed the MAIN MENU over a downed player
+    // once the death animation ended (~5 s), for the rest of the down. mp.resurrect still pops
+    // one that is already up (luabindings.cpp), e.g. on an engine without this check.
+    if (MWMP::NetManager::instance().state() == MWMP::NetManager::State::Joined)
+        return;
 
     if (!mAskLoadRecent)
     {

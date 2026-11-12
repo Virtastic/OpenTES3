@@ -779,6 +779,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }));
     },
     onPlayerDeath: (player) => {
+      // OT3-294: going down is ONE death event. The 5 s resend while downed (or racing the
+      // stand-up) changes nothing: core/downed.ts already answers it 'resend', and nothing
+      // else may count it either. downed is undefined with [rules] downed = false.
+      if (downed?.isRepeatDeath(player.id)) {
+        log('debug', 'downed.death_resend', { id: player.id });
+        return;
+      }
       // #35: PvP attribution -- the last player to land a harmful hit, if within 10 s.
       const hit = player.lastHitBy;
       const killedBy = hit && Date.now() - hit.at < 10_000 ? { id: hit.id, name: hit.name } : undefined;

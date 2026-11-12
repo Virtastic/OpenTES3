@@ -575,3 +575,37 @@ test('trade: a downed player cannot be traded with nor start one', () => {
   tr.handleEvent(p1, 'TradeRequest', new Map([['name', 'B']]) as never);
   assert.ok(sent.some((e) => e.event === 'TradeAsk'), 'control');
 });
+
+// ---------------------------------------------------------------- OT3-294 polish: one death per down
+
+test('the 5 s PlayerDeath resend while down (or racing the stand-up) is a repeat, not a new death', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  assert.equal(r.d.isRepeatDeath(1), false, 'alive: a death is a death');
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'down');
+  const downedEvents = r.named('PlayerDowned').length;
+  for (let i = 0; i < 5; i++) {
+    r.advance(5000);
+    assert.equal(r.d.isRepeatDeath(1), true);
+    assert.equal(r.d.onDeath(r.players.get(1)!), 'resend');
+  }
+  assert.equal(r.named('PlayerDowned').length, downedEvents, 'no second PlayerDowned');
+  assert.equal(r.respawns.length, 0);
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(5000);
+  assert.equal(r.d.isDowned(1), false);
+  assert.equal(r.d.isRepeatDeath(1), true, 'the protection window still swallows a late resend');
+  r.advance(3000);
+  assert.equal(r.d.isRepeatDeath(1), false, 'after the window a death is real again');
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'down');
+});
+
+test('server.ts drops a repeat death before any death consequence', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(join(import.meta.dirname, '../src/server.ts'), 'utf8');
+  const at = src.indexOf('onPlayerDeath: (player) => {');
+  const gate = src.indexOf('downed?.isRepeatDeath(player.id)', at);
+  const logAt = src.indexOf("'player.death'", at);
+  const hook = src.indexOf('hooks.playerDeath(', at);
+  assert.ok(at > 0 && gate > at && gate < logAt && gate < hook, 'gate before the log and the plugins');
+});

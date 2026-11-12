@@ -1692,6 +1692,14 @@ local script = {
         end,
     },
     eventHandlers = {
+        -- OT3-294: DOWNED IS NOT DEAD. The engine holds a downed body dead, and when its death
+        -- animation ends (~5 s) it fires Died, which the builtin music script answers with the
+        -- death music (data-mw scripts/omw/music/music.lua). mp.omwscripts is attached after
+        -- the builtins, so this handler runs first; false stops the event there. A real death
+        -- (no PlayerDowned about us) still plays it.
+        Died = function()
+            if downedState.isDowned() then return false end
+        end,
         -- OT3-273: whose story we are in. MP_PartyState is ALSO handled by social.lua (the
         -- party mirror); neither returns false, so both run.
         MP_PhaseShift = pwOnShift,

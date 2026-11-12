@@ -117,6 +117,12 @@ export class Downed {
   /** No harmful hit lands: downed, or inside the post-revive protection window. */
   untouchable(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
   reviverOf(id: number): number | undefined { return this.downed.get(id)?.hold?.byId; }
+  /** A PlayerDeath that is not a new death: the client re-sends it every 5 s while its engine
+   *  holds the body dead (identity.lua), and a downed player's engine does for the whole down;
+   *  the stand-up can race one too (protection window). server.ts drops these before ANY death
+   *  consequence (player.death log, killedBy, dialogue locks, every plugin's onPlayerDeath:
+   *  duel result, operator death counters). OT3-294: s204/s205 logged player.death every 5 s. */
+  isRepeatDeath(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
   bleedLeft(id: number): number | undefined {
     const s = this.downed.get(id);
     return s ? this.left(s) : undefined;
