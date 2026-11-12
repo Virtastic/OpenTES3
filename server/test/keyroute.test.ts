@@ -13,7 +13,7 @@ const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the serve
 const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
 
 type Ev = { code?: string; key?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number };
-type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean };
+type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean; engineMode?: string };
 function route(): (e: Ev, s: St) => string | null {
   const m = /\/\*KEYROUTE\*\/([\s\S]*?)\/\*END KEYROUTE\*\//.exec(html);
   assert.ok(m, 'route block present');
@@ -99,4 +99,39 @@ test('OT3-278: a session reset closes the page overlays that held the Interface 
   const blk = html.slice(i, i + 300);
   assert.match(blk, /omwPromptClear\(\); if \(socialOpen\) closeSocial\(\); if \(chatOpen\) closeChat\(\);/);
   assert.match(blk, /var first = seenSessionReset === null/, 'the first poll after load is not a reset');
+});
+
+test('OT3-278: Enter opens chat over shopping/looting/inventory/journal, never over dialogue, books, name fields or a message box', opts, () => {
+  const r = route();
+  const enter = { code: 'Enter', key: 'Enter' };
+  for (const m of ['Barter', 'Container', 'Interface', 'Journal']) assert.equal(r(enter, { ...world, engineWindow: true, engineMode: m }), 'chat', m);
+  for (const m of ['Dialogue', 'Book', 'Scroll', 'MessageBox', 'ChargenName', 'SpellCreation', 'Enchanting']) assert.equal(r(enter, { ...world, engineWindow: true, engineMode: m }), null, m);
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ...world, engineWindow: true, engineMode: 'Barter' }), null, 'Social stays out of engine windows');
+});
+
+function layout(): (s: Record<string, unknown>) => { engineWindow: boolean; scale: number; reserveBottom: number; reserveLeft: number } {
+  const m = /\/\*HUDLAYOUT\*\/([\s\S]*?)\/\*END HUDLAYOUT\*\//.exec(html);
+  assert.ok(m, 'layout block present');
+  return new Function(`${m[1]}; return omwHudLayout;`)() as never;
+}
+
+test('OT3-278 layout contract: overlays yield to engine windows, not to our own Interface hold; reserves scale with the GUI', opts, () => {
+  const l = layout();
+  assert.equal(l({ uiMode: 'none' }).engineWindow, false);
+  assert.equal(l({ uiMode: 'Barter' }).engineWindow, true);
+  assert.equal(l({ uiMode: 'Interface', ourOverlay: true }).engineWindow, false, 'the chat/social panel is ours');
+  assert.equal(l({ uiMode: 'Interface' }).engineWindow, true, 'the real inventory');
+  const one = l({ uiMode: 'none', guiScale: 1, pageScale: 1 });
+  assert.equal(one.reserveBottom, 84, 'above the 65-unit minimap at 12 from the bottom, plus a gap');
+  const big = l({ uiMode: 'none', guiScale: 3, pageScale: 1.5 });
+  assert.equal(big.scale, 2);
+  assert.equal(big.reserveBottom, 168, 'a 2x GUI doubles the reserve');
+  assert.equal(l({ uiMode: 'none', guiScale: 'x' }).scale, 1, 'no engine report: 1');
+  assert.equal(l({ uiMode: 'none', guiScale: 100, pageScale: 1 }).scale, 4, 'clamped');
+  // the CSS reads the reserve and hides the party frame / compass in an engine window
+  assert.match(html, /bottom:calc\(14px \+ var\(--omw-hud-reserve-b, 84px\)\)/);
+  assert.match(html, /body\.omw-engine-window #omw-party\.on, body\.omw-engine-window #omw-compass\.on\{ display:none; \}/);
+  // 1366x768: the feed stays inside 42vw and 24vh
+  assert.match(html, /width:min\(440px, 42vw\)/);
+  assert.match(html, /height:min\(190px, 24vh\)/);
 });

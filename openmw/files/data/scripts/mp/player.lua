@@ -568,6 +568,21 @@ local function cannotHandleItems()
     local okP, para = pcall(function() return types.Actor.activeEffects(self):getEffect(core.magic.EFFECT_TYPE.Paralyze).magnitude > 0 end)
     return okP and para == true
 end
+-- OT3-278: the engine's GUI scale (render px per GUI unit = resolution / a UI layer's size) for
+-- the page's overlay layout contract (index.html omwHudLayout). Once a second, on change only.
+local guiScaleAt, guiScaleSaid = -1e9, nil
+local function guiScaleTick()
+    local t = core.getRealTime()
+    if t - guiScaleAt < 1 then return end
+    guiScaleAt = t
+    local ok, s = pcall(function()
+        local res, layer = ui.screenSize(), ui.layers[1]
+        if not layer or not layer.size or layer.size.x <= 0 then return nil end
+        return string.format('%.3f', res.x / layer.size.x)
+    end)
+    if ok and s and s ~= guiScaleSaid then guiScaleSaid = s; mp.set('guiScale', s) end
+end
+
 local function deadGuardTick()
     local ok, mode = pcall(function() return I.UI.getMode() end)
     if not ok or mode == nil or not ITEM_MODES[mode] then return end
@@ -603,6 +618,7 @@ local function movementTick()
     identity.equipRetryTick(now)
     uiModeMirrorTick()
     deadGuardTick() -- OT3-278
+    guiScaleTick()
 
     -- PlayerCellChange: immediately once Joined (before it we are invisible and receive no
     -- batches), then on every cell change -- AND on any single-frame position jump. A jump

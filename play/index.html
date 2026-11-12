@@ -4327,9 +4327,9 @@ window.omw = (function(){
 #omwPrompt.show{ opacity:1; }
 
 /* ================= CHAT — MMO style, bottom-right ================= */
-#omw-chat{ position:fixed; right:14px; bottom:14px; width:440px; max-width:calc(100vw - 28px);
+#omw-chat{ position:fixed; right:14px; bottom:calc(14px + var(--omw-hud-reserve-b, 84px)); width:min(440px, 42vw); min-width:min(300px, calc(100vw - 28px)); max-width:calc(100vw - 28px);
   z-index:50; display:flex; flex-direction:column; color:var(--ink); pointer-events:none; }
-#omw-chat .feed{ height:190px; overflow:hidden; padding:4px 10px 6px; display:flex; flex-direction:column;
+#omw-chat .feed{ height:min(190px, 24vh); overflow:hidden; padding:4px 10px 6px; display:flex; flex-direction:column;
   justify-content:flex-end; scrollbar-width:none; transition:background .18s ease, height .18s ease; }
 #omw-chat .feed::-webkit-scrollbar{ width:0; }
 #omw-chat .ln{ margin:1.5px 0; text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7);
@@ -4525,6 +4525,10 @@ window.omw = (function(){
   background:rgba(14,11,8,.72); border:1px solid #5a4a32; border-radius:6px; padding:6px 8px; color:#e9dcc3;
   font:12px/1.3 system-ui,sans-serif; pointer-events:none; }
 #omw-party.on{ display:block; }
+/* OT3-278 layout contract: overlays step aside while a full engine window is open, and the chat
+   feed sits above the HUD's minimap + effect icons (--omw-hud-reserve-b, from omwHudLayout). */
+body.omw-engine-window #omw-party.on, body.omw-engine-window #omw-compass.on{ display:none; }
+body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }
 #omw-party .pm{ margin:4px 0; } #omw-party .pn{ font-weight:600; } #omw-party .pc{ opacity:.7; font-size:11px; }
 #omw-party .bar{ height:5px; margin-top:2px; background:#2a2118; border-radius:2px; overflow:hidden; }
 #omw-party .bar i{ display:block; height:100%; }
@@ -6907,6 +6911,13 @@ window.omw = (function(){
     // Before creation: say WHY the online parts are missing, rather than leaving a player to
     // wonder. Gated on being in-world so it lands on the game, not on a black boot screen.
     if (!ready && (m.state || '') === 'Joined' && !tourSeen('intro')) openTour('intro');
+    try {
+      var hl = omwHudLayout({ uiMode: m.uiMode, ourOverlay: socialOpen || chatOpen, guiScale: m.guiScale, pageScale: window.__guiScale });
+      document.body.classList.toggle('omw-engine-window', hl.engineWindow);
+      var rs = document.documentElement.style;
+      rs.setProperty('--omw-ui-scale', String(hl.scale));
+      rs.setProperty('--omw-hud-reserve-b', hl.reserveBottom + 'px');
+    } catch (e) {}
     // OT3-278: the session reset (player.lua MP_SessionReset) closed every engine window, our
     // Interface hold included: drop the overlays that relied on it and any stale prompt.
     if ((m.sessionReset || '') !== seenSessionReset){ var first = seenSessionReset === null; seenSessionReset = m.sessionReset || '';
@@ -7174,6 +7185,20 @@ window.omw = (function(){
   // Shortcuts match the PHYSICAL key (e.code), the way the engine's scancodes do, so the same
   // key works on AZERTY, Dvorak or a Cyrillic layout; e.key is only the fallback for an event
   // without a code. Typed text is never routed here (typing() returns first).
+  /*HUDLAYOUT*/
+  // OT3-278: the overlay layout contract. s = {uiMode, ourOverlay (chat/social open: the
+  // Interface mode is ours), guiScale (render px per GUI unit, player.lua mirror), pageScale
+  // (render px per CSS px, window.__guiScale)}. The engine HUD (openmw_hud.layout, 300x200
+  // design units, bottom-anchored) keeps the minimap at right/bottom 12..77 and the effect icons
+  // in a 20-unit row left of it; the bars at left/bottom 13..198 x 12..82.
+  function omwHudLayout(s){
+    var mode = String(s.uiMode || 'none');
+    var engineWindow = mode !== 'none' && !(mode === 'Interface' && s.ourOverlay);
+    var u = (Number(s.guiScale) > 0 && Number(s.pageScale) > 0) ? Number(s.guiScale) / Number(s.pageScale) : 1;
+    u = Math.max(0.5, Math.min(4, u));
+    return { engineWindow: engineWindow, scale: u, reserveBottom: Math.round((77 + 7) * u), reserveLeft: Math.round(200 * u) };
+  }
+  /*END HUDLAYOUT*/
   /*KEYROUTE*/
   function omwKeyRoute(e, s){
     var code = e.code || '', key = String(e.key || '').toLowerCase();
@@ -7186,7 +7211,13 @@ window.omw = (function(){
     if (!s.ready || s.netHold) return null;
     // An engine window (dialogue, Rest, a message box, a name field) owns Enter and O, unless
     // the window the engine reports is the Interface mode one of OUR overlays pushed.
-    if (!s.chatOpen && !s.socialOpen && s.engineWindow) return null;
+    // OT3-278: Enter opens chat over the windows that take no typing (shopping, looting, the
+    // inventory, the journal); dialogue, books, name fields and message boxes keep Enter.
+    var CHAT_OK = { Interface: 1, Container: 1, Barter: 1, Companion: 1, Journal: 1, Training: 1, Travel: 1, SpellBuying: 1, MerchantRepair: 1 };
+    if (!s.chatOpen && !s.socialOpen && s.engineWindow){
+      if (CHAT_OK[s.engineMode] && (code === 'Enter' || code === 'NumpadEnter' || (!code && key === 'enter'))) return 'chat';
+      return null;
+    }
     // OT3-278: a live trade toast answers to Y / N (unbound in Morrowind's defaults), in the world only.
     if (s.prompt && !s.chatOpen && !s.socialOpen){
       if (is('KeyY', 'y')) return 'accept';
@@ -7246,7 +7277,7 @@ window.omw = (function(){
     var justReleased = Date.now() - (window.__omwUiReleasedAt || 0) < 5000;
     var act = omwKeyRoute(e, { ready: ready, netHold: netHold, chatOpen: chatOpen, socialOpen: socialOpen,
       downed: false, engineWindow: !!(um && um !== 'none' && !(um === 'Interface' && justReleased)),
-      prompt: !!(window.__omwPrompt && window.__omwPrompt.kind === 'trade') });
+      prompt: !!(window.__omwPrompt && window.__omwPrompt.kind === 'trade'), engineMode: um });
     if (act === 'accept' || act === 'decline'){ e.preventDefault(); e.stopPropagation(); try { window.__omwPromptAnswer(act === 'accept'); } catch (err) {} return; }
     if (act !== 'chat' && act !== 'social') return;
     e.preventDefault(); e.stopPropagation(); suppressSignals();
