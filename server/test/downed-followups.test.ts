@@ -226,3 +226,48 @@ test('PlayerArrest for a downed player is dropped; for anyone else it still reac
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(a.inbox.events.filter((e) => e.name === 'PlayerArrest').length, 0, 'a downed player was arrested');
 });
+
+// OT3-294 resume, end to end: the real resume path (parked ticket, new session id, handleReady).
+test('a downed player whose connection drops and resumes is still down, with less bleed, and the viewer sees the new id', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { rules: { downed: true } as never },
+  });
+  t.after(() => server.close());
+  const join = async (name: string, x: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId, welcome } = await c.joinAsNew(name);
+    c.playerId = playerId;
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', x, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === playerId);
+    c.sendMove({ x, y: 0, z: 0 });
+    return { c, welcome };
+  };
+  const { c: a, welcome } = await join('Dropper', 0);
+  const { c: b } = await join('Watcher', 100);
+  await new Promise((r) => setTimeout(r, 200));
+  // The death edge: hp 0 to the doc, then the death (identity.lua's order).
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 0, b: 50 }, mp: { c: 10, b: 10 }, ft: { c: 10, b: 10 } });
+  await new Promise((r) => setTimeout(r, 100));
+  a.sendEvent('PlayerDeath', {});
+  const first = (await a.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === a.playerId, 3000) as unknown as { value: { bleedMs: number } }).value;
+  await new Promise((r) => setTimeout(r, 1200));
+  a.close();
+  await a.closed;
+  await b.waitEvent('PlayerDownedEnd', (v) => (v as { id?: number; reason?: string }).id === a.playerId, 3000);
+  const back = await TestClient.connect(server.port);
+  t.after(() => back.close());
+  back.hello();
+  await back.waitJson('SessionHelloOk');
+  back.sendJson({ t: 'SessionResume', token: welcome['sessionToken'] });
+  const wr = await back.waitJson('SessionWelcome');
+  back.sendJson({ t: 'SessionReady' });
+  const newId = wr['playerId'] as number;
+  assert.notEqual(newId, a.playerId);
+  const again = (await back.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === newId, 3000) as unknown as { value: { bleedMs: number; resumed?: boolean } }).value;
+  assert.equal(again.resumed, true);
+  assert.ok(again.bleedMs <= first.bleedMs - 1000, `the clock ran while away (${first.bleedMs} -> ${again.bleedMs})`);
+  await b.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === newId, 3000);
+});
