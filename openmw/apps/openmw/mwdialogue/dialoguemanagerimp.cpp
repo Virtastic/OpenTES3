@@ -269,8 +269,9 @@ namespace MWDialogue
                 MWScript::InterpreterContext interpreterContext(&actor.getRefData().getLocals(), actor);
                 Interpreter::Interpreter interpreter;
                 MWScript::installOpcodes(interpreter);
-                // OT3-286: a dialogue result has no script id; its notes name the speaker.
-                MWMP::ScriptRunScope runScope("@dialogue:" + actor.getCellRef().getRefId().getRefIdString());
+                // OT3-286: a dialogue result has no script id; its notes name the speaker. toString,
+                // not getRefIdString: an avatar or variant speaker has a Generated id (which throws).
+                MWMP::ScriptRunScope runScope("@dialogue:" + actor.getCellRef().getRefId().toString());
                 interpreter.run(*program, interpreterContext);
             }
             catch (const std::exception& error)
