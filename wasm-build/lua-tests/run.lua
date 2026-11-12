@@ -7707,5 +7707,73 @@ do
   package.loaded['scripts.mp.ghosts'] = nil
 end
 
+-- ============================================ OT3-273 client pass: partyWorld for the page
+print('partyworld.lua -- whose story we are in, from PhaseShift and PartyState')
+do
+  package.loaded['scripts.mp.partyworld'] = nil
+  local pw = require('scripts.mp.partyworld')
+  local names = { a1_1_findspymaster = 'Report to Caius Cosades' }
+  local lookup = function(id) return names[id] end
+  local mine = function(id) return id == 'ms_fargothring' and 7 or 0 end
+  check('known quest: its journal name', pw.questName('a1_1_findspymaster', lookup) == 'Report to Caius Cosades')
+  check('unknown quest: a cleaned id', pw.questName('ms_fargothring', lookup) == 'Ms fargothring')
+  check('a throwing lookup falls back too', pw.questName('x_y', function() error('no') end) == 'X y')
+  check('empty id', pw.cleanId('') == 'Unknown quest')
+
+  local st = pw.new()
+  check('fresh: not in a party, own story, seq 0', not st.inParty and st.viewing == 'own' and st.seq == 0)
+  pw.fromPartyState(st, { id = 3, leader = 'ann', phase = { anchor = 'ann', anchorName = 'Ann', youAnchor = false,
+    offBy = 7, quests = { 'a1_1_findspymaster', 'ms_fargothring' }, stages = { a1_1_findspymaster = { 1, 10 } } } }, lookup, mine)
+  local q1, q2 = st.differingQuests[1], st.differingQuests[2]
+  check('PartyState: in party, anchor named, still own world until a shift', st.inParty and st.anchorName == 'Ann'
+    and st.anchorId == 'ann' and st.viewing == 'own' and st.seq == 0 and st.offBy == 7)
+  check('PartyState: stages from the server, names mapped', q1.name == 'Report to Caius Cosades' and q1.mine == 1 and q1.theirs == 10)
+  check('no server stage: ours from the journal, theirs unknown', q2.name == 'Ms fargothring' and q2.mine == 7 and q2.theirs == nil)
+
+  pw.fromShift(st, { reason = 'joined', viewing = 'party', anchor = 'ann', anchorName = 'Ann', youAnchor = false }, 12, lookup, mine)
+  check('joined: viewing party, seq 1, at', st.viewing == 'party' and st.seq == 1 and st.at == 12 and st.reason == 'joined')
+  check('shiftView carries the four harness fields', (function() local v = pw.shiftView(st)
+    return v.viewing == 'party' and v.anchorName == 'Ann' and v.reason == 'joined' and v.at == 12 end)())
+  check('refusal while in the party story: recorded', pw.refused(st, 'Fargoth') and st.refused.target == 'Fargoth' and st.refused.n == 1)
+  pw.refused(st, 'Fargoth')
+  check('each refusal bumps n (the page shows one hint per target)', st.refused.n == 2)
+  pw.fromShift(st, { reason = 'anchor_changed', viewing = 'party', anchor = 'bo', anchorName = 'Bo', youAnchor = false }, 13, lookup, mine)
+  check('anchor_changed: the new anchor', st.anchorName == 'Bo' and st.seq == 2 and st.viewing == 'party')
+  pw.fromShift(st, { reason = 'apart', viewing = 'own', anchor = 'bo', anchorName = 'Bo', youAnchor = false }, 14, lookup, mine)
+  check('apart: own world, still in the party, refusal cleared', st.viewing == 'own' and st.inParty and st.refused == nil)
+  check('refusal in our own story: not a party-story hint', not pw.refused(st, 'Fargoth'))
+  pw.fromShift(st, { reason = 'you_anchor', viewing = 'own', anchor = 'me', anchorName = 'Me', youAnchor = true }, 15, lookup, mine)
+  check('you_anchor: we are the story', st.youAnchor and st.viewing == 'own' and st.reason == 'you_anchor')
+  pw.fromShift(st, { reason = 'left_party', viewing = 'own' }, 16, lookup, mine)
+  check('left_party: out, anchor forgotten, seq still bumps', not st.inParty and st.anchorName == nil and st.seq == 5)
+  pw.fromShift(st, { reason = 'anchor_offline', viewing = 'own', anchor = 'ann', anchorName = 'Ann' }, 17)
+  check('anchor_offline: own world, in party', st.viewing == 'own' and st.inParty)
+  pw.fromPartyState(st, { id = 0, leader = '', members = {} })
+  check('PartyState id 0: out of the party', not st.inParty and st.viewing == 'own' and #st.differingQuests == 0)
+  local old = pw.new()
+  pw.fromPartyState(old, { id = 4, leader = 'ann', members = {} }) -- an older server: no phase
+  pw.fromShift(old, nil); pw.fromPartyState(old, nil)
+  check('older server / malformed: in party, no anchor, nothing thrown', old.inParty and old.anchorName == nil and old.seq == 0)
+  pw.fromShift(old, { reason = 'weird', viewing = 'party' })
+  check('unknown reason reads as joined', old.reason == 'joined')
+
+  local MP = './openmw/files/data/scripts/mp/'
+  local pl = io.open(MP .. 'player.lua'):read('*a')
+  local ob = io.open(MP .. 'objects.lua'):read('*a')
+  local qu = io.open(MP .. 'quests.lua'):read('*a')
+  local gl = io.open(MP .. 'global.lua'):read('*a')
+  check('player.lua handles MP_PhaseShift, MP_PartyState and MP_PhaseRefused',
+    pl:find('MP_PhaseShift = pwOnShift,', 1, true) and pl:find('MP_PartyState = pwOnPartyState,', 1, true)
+    and pl:find('MP_PhaseRefused = pwOnRefused,', 1, true) ~= nil)
+  check('player.lua mirrors partyWorld and phaseShift', pl:find("mp.set('partyWorld', json.encode(pwState))", 1, true)
+    and pl:find("mp.set('phaseShift', json.encode(partyworld.shiftView(pwState)))", 1, true) ~= nil)
+  check('absent_in_phase refusals trigger the hint (take, container, dialogue)',
+    select(2, ob:gsub("if data.reason == 'absent_in_phase' then phaseRefused%(op.obj%) end", '')) == 2
+    and qu:find("if deps.phaseRefusedFn then deps.phaseRefusedFn(refName(obj)) end", 1, true) ~= nil)
+  check('global.lua wires phaseRefusedFn to the player script twice',
+    select(2, gl:gsub("phaseRefusedFn = function%(target%) toPlayer%('MP_PhaseRefused'", '')) == 2)
+  package.loaded['scripts.mp.partyworld'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

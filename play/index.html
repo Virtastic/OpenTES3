@@ -4313,6 +4313,32 @@ window.omw = (function(){
 #omw-compass.on{ display:block; }
 #omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:#8a6838; left:50%; }
 #omw-compass .mk{ position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-shadow:0 1px 2px #000; }
+/* ==== OT3-273 PARTY WORLD CSS: BEGIN -- whose story the party is in (frame line, toast, fade, hint, Stories) ==== */
+#omw-party .pw-line{ font-weight:600; font-size:11px; letter-spacing:.03em; color:#e8c86a; padding-bottom:3px; margin-bottom:2px;
+  border-bottom:1px solid #5a4a32; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#omw-party .pw-anc{ font-size:10px; font-weight:600; border:1px solid #e8c86a; border-radius:3px; padding:0 3px; }
+#omw-party .pw-apart{ font-size:10px; font-style:italic; border:1px dashed #c9bb9e; border-radius:3px; padding:0 3px; }
+#omw-pw-fade{ position:fixed; inset:0; z-index:39; background:#000; opacity:0; pointer-events:none; transition:opacity 250ms ease; }
+#omw-pw-fade.on{ opacity:.85; }
+#omw-pw-toast{ position:fixed; left:50%; top:40px; transform:translateX(-50%); z-index:45; box-sizing:border-box;
+  width:max-content; max-width:min(460px, calc(100vw - 32px)); padding:8px 14px; border:1px solid #8a6838; border-radius:6px;
+  background:rgba(14,11,8,.88); color:#f4ecd9; font:600 13px/1.4 system-ui,sans-serif; text-align:center; pointer-events:none;
+  opacity:0; visibility:hidden; transition:opacity 200ms ease, visibility 0s linear 200ms; }
+#omw-pw-toast.on{ opacity:1; visibility:visible; transition:opacity 200ms ease; }
+#omw-pw-hint{ position:fixed; left:50%; bottom:max(96px, 14vh); transform:translateX(-50%); z-index:45; display:none; box-sizing:border-box;
+  max-width:min(460px, calc(100vw - 32px)); padding:6px 8px 6px 12px; border:1px solid #8a6838; border-radius:6px; background:rgba(14,11,8,.88);
+  color:#f4ecd9; font:13px/1.4 system-ui,sans-serif; align-items:center; gap:10px; flex-wrap:wrap; }
+#omw-pw-hint.on{ display:flex; }
+#omw-pw-hint button, #omw-social .pw-btn{ min-height:32px; padding:4px 10px; border:1px solid #8a6838; border-radius:4px; cursor:pointer;
+  background:rgba(0,0,0,.35); color:#f4ecd9; font:600 12px/1.2 system-ui,sans-serif; }
+#omw-pw-hint button:focus-visible, #omw-social .pw-btn:focus-visible, #omw-pw-stories:focus-visible{ outline:2px solid #e8c86a; outline-offset:2px; }
+#omw-social .pw-now{ font-weight:600; margin:2px 0 6px; }
+#omw-social .pw-qs{ margin:4px 0 6px; padding-left:18px; } #omw-social .pw-qs .qn{ font-weight:600; }
+#omw-social .pw-why{ margin:4px 0 8px; opacity:.85; font-size:12.5px; }
+#omw-social .pw-acts{ display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 10px; }
+@media (max-width:480px){ #omw-party .pw-line{ white-space:normal; } #omw-social .pw-btn{ flex:1 1 100%; min-height:44px; } #omw-pw-hint button{ min-height:44px; } }
+@media (prefers-reduced-motion: reduce){ #omw-pw-fade{ display:none !important; } #omw-pw-toast, #omw-pw-hint{ transition:none !important; } }
+/* ==== OT3-273 PARTY WORLD CSS: END ==== */
 /* ==== OT3-294 DOWNED CSS: BEGIN -- one contiguous block (downed overlay, revive prompt/ring, markers) ==== */
 #omw-downed{ --dn-ink:#f4ecd9; --dn-muted:#c9bb9e; --dn-line:#8a6838; --dn-gold:#e8c86a; --dn-panel:rgba(14,11,8,.82);
   position:fixed; inset:0; z-index:44; display:none; pointer-events:none; color:var(--dn-ink);
@@ -4370,6 +4396,12 @@ window.omw = (function(){
 </style>
 <div id="omw-party" role="region" aria-label="Party members"></div>
 <div id="omw-compass" role="img" aria-label="Party compass"></div>
+<!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN ==== -->
+<div id="omw-pw-fade" aria-hidden="true"></div>
+<div id="omw-pw-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<div class="omw-sr" id="omw-pw-live" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="omw-pw-hint" role="status" aria-live="polite"><span class="tx"></span><button type="button" id="omw-pw-why">Why?</button><button type="button" id="omw-pw-hint-x" aria-label="Dismiss">&times;</button></div>
+<!-- ==== OT3-273 PARTY WORLD MARKUP: END ==== -->
 <!-- ==== OT3-294 DOWNED MARKUP: BEGIN -- one contiguous block ==== -->
 <div id="omw-downed" aria-hidden="true">
   <div class="edge"></div>
@@ -5233,7 +5265,7 @@ window.omw = (function(){
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq].join(' ')
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -5365,19 +5397,17 @@ window.omw = (function(){
         sec.appendChild(c); });
       if (party.id){
         sec.appendChild(el('h3',null,'Party <span class="n">'+partyMembers.length+'/6</span>'));
-        // OT3-84: whose progress the party is lined up on, and a hint when you are not on it.
+        // OT3-84/OT3-273: whose story the party is in; the switch lives in the Stories section below.
         var ph = party.phase || {};
-        if (ph.offBy > 0) sec.appendChild(el('div','empty','Out of phase with '+esc(ph.anchorName)+' on '+ph.offBy+' quest'+(ph.offBy>1?'s':'')
-          +' ('+(ph.quests||[]).map(esc).join(', ')+(ph.offBy>5?', …':'')+'). People and doors they see may differ from yours.'));
         partyMembers.forEach(function(pm){
           var acts = [], isLead = pm.acct === party.leader, isAnchor = pm.acct === ph.anchor;
-          if (party.youLead && !isAnchor && pm.online) acts.push(['sync to', function(){ cmd('social:PartySync:'+pm.acct); }]);
           if (party.youLead && !isLead){
             acts.push(['make leader', function(){ cmd('social:PartyLead:'+pm.acct); }]);
             acts.push(['kick', function(){ cmd('social:PartyKick:'+pm.acct); }]);
           }
-          sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Party phase · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
+          sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Story · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
         });
+        pwStoriesSection(sec, party, partyMembers); // OT3-273
         var lv = el('button','btn','Leave party'); lv.onclick = function(){ lv.disabled = true; cmd('social:PartyLeave:'); };
         sec.appendChild(lv);
       }
@@ -5875,14 +5905,15 @@ window.omw = (function(){
     rows = Array.isArray(rows) ? rows : [];
     var me = pj(m.pose) || {}, myCell = m.cell || '';
     var sig = JSON.stringify([rows, me.x|0, me.y|0, Math.round((me.yaw||0)*20), dnPartySig()]); // OT3-294: downed state re-renders
+    var pwW = pwParse(m.partyWorld); sig += '|' + (m.partyWorld || '') + '|' + myCell; // OT3-273
     if (sig === partySig) return;
     partySig = sig;
     pf.classList.toggle('on', rows.length > 0);
     cp.classList.toggle('on', rows.length > 0);
     function bar(c, v){ var t = v && v[1] > 0 ? Math.max(0, Math.min(100, v[0] / v[1] * 100)) : 0;
       return '<div class="bar '+c+'" role="meter" aria-label="'+c+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(t)+'"><i style="width:'+t+'%"></i></div>'; }
-    pf.innerHTML = rows.map(function(r){
-      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' (busy)' : '')+'</span>'+dnPartyTag(r)+' <span class="pc">'+esc(r.cell == null ? 'offline' : r.cell)+'</span>'
+    pf.innerHTML = pwFrameLine(pwW) + rows.map(function(r){ // OT3-273: whose story, first
+      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' (busy)' : '')+'</span>'+dnPartyTag(r)+pwRowTag(r, pwW, rows, myCell)+' <span class="pc">'+esc(r.cell == null ? 'offline' : r.cell)+'</span>'
         + (r.hp ? bar('hp', r.hp) + bar('mp', r.mp) + bar('ft', r.ft) : '') + '</div>'; }).join('');
     var marks = '<span class="tick"></span>', hasMe = typeof me.x === 'number';
     rows.forEach(function(r){
@@ -5894,6 +5925,158 @@ window.omw = (function(){
     cp.innerHTML = marks + dnCompassMarks(me, myCell, rows); // OT3-294
   }
   setInterval(renderParty, 500);
+  // ==== OT3-273 PARTY WORLD JS: BEGIN -- one contiguous block ====
+  // WHOSE STORY YOU ARE IN. player.lua (scripts/mp/partyworld.lua) folds the server's PhaseShift
+  // and PartyState.phase into ONE value, `partyWorld`, on the same window.omw.state bridge as the
+  // party frame. This block draws it: the frame's first line and row tags, a toast plus a short
+  // fade on every shift (seq bump), the "isn't here" hint, and the Stories section of the Party
+  // tab. Every read is guarded: no party, or a server that sends none of this, draws nothing.
+  /*PARTYWORLD*/
+  function pwParse(raw){ var w = typeof raw === 'string' && raw ? pj(raw) : null; return w && typeof w === 'object' ? w : null; }
+  function pwName(w){ return w && typeof w.anchorName === 'string' ? w.anchorName : ''; }
+  function pwWhose(w){ var n = pwName(w); return n ? n + "'s" : "the party's"; }
+  // The server's co-presence rule (partyphase.ts partyNear = cellsVisible): same cell, or
+  // exteriors ("x,y") at most one cell apart.
+  function pwNear(a, b){
+    if (a == null || b == null || a === '' || b === '') return false;
+    a = String(a); b = String(b);
+    if (a === b) return true;
+    var ea = /^(-?\d+),(-?\d+)$/.exec(a), eb = /^(-?\d+),(-?\d+)$/.exec(b);
+    return !!(ea && eb && Math.abs(ea[1] - eb[1]) <= 1 && Math.abs(ea[2] - eb[2]) <= 1);
+  }
+  function pwLine(w){
+    if (!w || !w.inParty) return '';
+    if (w.youAnchor === true) return 'In your story';
+    if (w.viewing === 'party') return 'In ' + pwWhose(w) + ' story';
+    return pwName(w) ? 'In your own story' : '';
+  }
+  function pwToastText(w){
+    if (!w) return '';
+    if (w.viewing === 'party'){
+      if (w.reason === 'anchor_changed') return (pwName(w) || 'Someone') + ' now leads the story.';
+      return 'You are now in ' + pwWhose(w) + ' story. Your own progress is unchanged.';
+    }
+    if (w.reason === 'you_anchor') return 'The party is now in your story.';
+    if (w.reason === 'apart' && pwName(w) && w.inParty) return 'Back in your own story. Walk back to ' + pwName(w) + ' to share theirs.';
+    return 'Back in your own story.';
+  }
+  function pwRelation(q, n){
+    var whose = n ? n + "'s" : "the party's";
+    if (!q || typeof q.theirs !== 'number') return 'Different in ' + whose + ' story';
+    if (q.theirs === 0) return 'Not started in ' + whose + ' story';
+    if (typeof q.mine !== 'number') return 'Different in ' + whose + ' story';
+    return q.theirs > q.mine ? 'Further along than you' : 'Behind you';
+  }
+  function pwFrameLine(w){ var t = pwLine(w); return t ? '<div class="pw-line">' + esc(t) + '</div>' : ''; }
+  // A row of the frame: the anchor's marker (text, not colour), or "apart" when that member is
+  // too far from the anchor to share its story.
+  function pwRowTag(r, w, rows, myCell){
+    if (!r || !w || !w.inParty || !w.anchorId) return '';
+    if (r.acct === w.anchorId) return ' <span class="pw-anc" title="The party is in this story">&#9670; story</span>';
+    var ac = w.youAnchor === true ? myCell : null;
+    if (w.youAnchor !== true) (rows || []).forEach(function(x){ if (x && x.acct === w.anchorId) ac = x.cell; });
+    if (!ac || r.cell == null) return '';
+    return pwNear(r.cell, ac) ? '' : ' <span class="pw-apart">apart</span>';
+  }
+  /*END PARTYWORLD*/
+  var pw = { raw: null, seq: 0, refusedN: 0, hinted: {}, said: '', toastT: 0, hintT: 0, fadeT: 0 };
+  function pwReduced(){ try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e){ return false; } }
+  function pwToast(text){
+    var t = document.getElementById('omw-pw-toast');
+    if (!t || !text) return;
+    t.textContent = text; t.classList.add('on');
+    clearTimeout(pw.toastT); pw.toastT = setTimeout(function(){ t.classList.remove('on'); }, 6000);
+  }
+  // ~250 ms out and back in, so NPCs appearing or vanishing reads as a change, not a glitch.
+  // Reduced motion: no fade (the CSS hides the layer too), the toast alone says it.
+  function pwFade(){
+    var f = document.getElementById('omw-pw-fade');
+    if (!f || pwReduced()) return;
+    f.classList.add('on');
+    clearTimeout(pw.fadeT); pw.fadeT = setTimeout(function(){ f.classList.remove('on'); }, 250);
+  }
+  function pwHint(target, w){
+    var h = document.getElementById('omw-pw-hint');
+    if (!h) return;
+    h.querySelector('.tx').textContent = target + " isn't here in " + pwWhose(w) + ' story.';
+    h.classList.add('on');
+    clearTimeout(pw.hintT); pw.hintT = setTimeout(function(){ h.classList.remove('on'); }, 12000);
+  }
+  function pwOpenStories(){
+    var h = document.getElementById('omw-pw-hint');
+    if (h) h.classList.remove('on');
+    sTab = 'friends';
+    if (!socialOpen) openSocial(); else renderSocial(true);
+    setTimeout(function(){ var s = document.getElementById('omw-pw-stories'); if (s){ try { s.scrollIntoView({ block: 'start' }); } catch (e) {} s.focus(); } }, 50);
+  }
+  function pwPoll(){
+    var m = mpState() || {}, raw = m.partyWorld || '';
+    if (raw === pw.raw) return;
+    pw.raw = raw;
+    var w = pwParse(raw);
+    if (!w) return;
+    if (typeof w.seq === 'number' && w.seq !== pw.seq){
+      pw.seq = w.seq; pw.hinted = {};
+      pwFade(); pwToast(pwToastText(w));
+    }
+    var r = w.refused;
+    if (r && typeof r.target === 'string' && r.n !== pw.refusedN){
+      pw.refusedN = r.n;
+      if (!pw.hinted[r.target]){ pw.hinted[r.target] = true; pwHint(r.target, w); }
+    }
+    var line = pwLine(w), live = document.getElementById('omw-pw-live');
+    if (live && line !== pw.said){ pw.said = line; live.textContent = line; }
+  }
+  setInterval(pwPoll, 150);
+  (function(){
+    var why = document.getElementById('omw-pw-why'), x = document.getElementById('omw-pw-hint-x');
+    if (why) why.addEventListener('click', pwOpenStories);
+    if (x) x.addEventListener('click', function(){ var h = document.getElementById('omw-pw-hint'); if (h) h.classList.remove('on'); });
+  })();
+  function pwBtn(label, fn){ var b = el('button', 'pw-btn', esc(label)); b.type = 'button'; b.onclick = function(){ fn(b); }; return b; }
+  // The Party tab's Stories section. Leaders get the switch; everyone else can ask in party chat.
+  function pwStoriesSection(sec, party, members){
+    var w = pwParse((mpState() || {}).partyWorld) || {}, ph = (party && party.phase) || {};
+    var n = pwName(w) || (typeof ph.anchorName === 'string' ? ph.anchorName : '');
+    var anchor = w.anchorId || ph.anchor, youAnchor = w.anchorName ? w.youAnchor === true : ph.youAnchor === true;
+    if (!n || !anchor) return; // a server with no story facts: nothing to explain
+    members = Array.isArray(members) ? members : [];
+    var h = el('h3', null, 'Stories'); h.id = 'omw-pw-stories'; h.tabIndex = -1; sec.appendChild(h);
+    sec.appendChild(el('div', 'pw-now', esc(pwLine(w) || (youAnchor ? 'In your story' : 'In ' + n + "'s story"))));
+    var qs = Array.isArray(w.differingQuests) ? w.differingQuests : [];
+    var offBy = typeof w.offBy === 'number' ? w.offBy : (typeof ph.offBy === 'number' ? ph.offBy : null);
+    if (!youAnchor && qs.length){
+      var ul = el('ul', 'pw-qs');
+      qs.forEach(function(q){ ul.appendChild(el('li', null, '<span class="qn">' + esc(q.name || q.id) + '</span> &mdash; ' + esc(pwRelation(q, n)))); });
+      if (offBy > qs.length) ul.appendChild(el('li', null, esc('and ' + (offBy - qs.length) + ' more')));
+      sec.appendChild(ul);
+      sec.appendChild(el('p', 'pw-why', esc('While you are in ' + n + "'s story, people and places are as " + n + ' left them. Steps you still need may be unavailable.')
+        + (party.youLead ? '' : ' ' + esc('To do them, ask the leader to play your story, or leave the party.'))));
+    } else if (!youAnchor && offBy === 0){
+      sec.appendChild(el('p', 'pw-why', esc('Your quests are at the same steps as ' + n + "'s.")));
+    }
+    var acts = el('div', 'pw-acts');
+    if (party.youLead === true){
+      var sure = function(title, who, acct, b){
+        askConfirm(title, esc('Everyone standing with ' + who + ' will see people and places as ' + who + ' left them. Nobody\u2019s own progress changes.'), GLYPH_PARTY, 'Switch')
+          .then(function(ok){ if (ok){ b.disabled = true; cmd('social:PartySync:' + acct); } });
+      };
+      members.forEach(function(pm){
+        if (!pm || pm.acct === party.leader || pm.acct === anchor || !pm.online) return;
+        acts.appendChild(pwBtn('Play in ' + pm.name + "'s story", function(b){ sure('Play in ' + pm.name + "'s story?", pm.name, pm.acct, b); }));
+      });
+      if (anchor !== party.leader) acts.appendChild(pwBtn('Back to my story', function(b){ sure('Back to your story?', 'you', party.leader, b); }));
+    } else if (!youAnchor){
+      var lead = members.filter(function(pm){ return pm && pm.acct === party.leader; })[0], ln = lead && lead.name ? lead.name : 'the leader';
+      acts.appendChild(pwBtn('Ask ' + ln + ' to play my story', function(b){
+        b.disabled = true;
+        cmd('chatx:party::Could we play in my story? (Social > Party > Stories)');
+        setStatus('Asked ' + ln + ' in party chat.');
+      }));
+    }
+    if (acts.childNodes.length) sec.appendChild(acts);
+  }
+  // ==== OT3-273 PARTY WORLD JS: END ====
   // ==== OT3-294 DOWNED JS: BEGIN -- one contiguous block ====
   // DOWNED, NOT DEAD. player.lua (scripts/mp/downed.lua) mirrors the server's word as one JSON
   // value, `downed`, through the same window.omw.state bridge as chat and the party frame, and

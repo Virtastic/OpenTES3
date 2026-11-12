@@ -20,6 +20,31 @@ local shared = require('scripts.mp.shared')
 local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
+-- ==== OT3-273 PARTY WORLD: BEGIN -- whose story we are in (scripts/mp/partyworld.lua) ====
+-- One table for the page, folded from PhaseShift and PartyState.phase; mirrored as partyWorld
+-- (the page's party-frame line, toast and Stories panel) and phaseShift (the scenario harness).
+local partyworld = require('scripts.mp.partyworld')
+local pwState = partyworld.new()
+local function pwMyStage(id)
+    local q = types.Player.quests(self)[id]
+    return q and q.stage or 0
+end
+local function pwMirror(shift)
+    mp.set('partyWorld', json.encode(pwState))
+    if shift then mp.set('phaseShift', json.encode(partyworld.shiftView(pwState))) end
+end
+local function pwOnShift(data)
+    partyworld.fromShift(pwState, data, core.getRealTime(), nil, pwMyStage)
+    pwMirror(true)
+end
+local function pwOnPartyState(data)
+    partyworld.fromPartyState(pwState, data, nil, pwMyStage)
+    pwMirror(false)
+end
+local function pwOnRefused(data)
+    if partyworld.refused(pwState, data.target) then pwMirror(false) end
+end
+-- ==== OT3-273 PARTY WORLD: END ====
 
 local HISTORY_MAX = 8
 
@@ -1654,6 +1679,11 @@ local script = {
         end,
     },
     eventHandlers = {
+        -- OT3-273: whose story we are in. MP_PartyState is ALSO handled by social.lua (the
+        -- party mirror); neither returns false, so both run.
+        MP_PhaseShift = pwOnShift,
+        MP_PartyState = pwOnPartyState,
+        MP_PhaseRefused = pwOnRefused,
         -- Phase 3: our authoritative pose from the peer (own entry of PlayerStateBatch).
         MP_SelfState = onSelfState,
         -- Phase 4A: our authoritative bars, as the peer simulated them (NPC swings, falls,

@@ -1137,6 +1137,7 @@ local function start()
         -- notice() is queued and flushed against the player script, so it is a no-op on the
         -- headless sim peer rather than something that needs guarding at the call site.
         noticeFn = notice,
+        phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
     })
     -- M4 shared-NPC authority hub (see scripts/mp/actors.lua). isMpPuppetFn tells the actor
     -- sampler which active actors are remote-PLAYER puppets (driven by player move frames) so
@@ -1228,6 +1229,7 @@ local function start()
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         noticeFn = notice,
+        phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
         rosterNameFn = rosterName,
         chargenReportedFn = function() return chargenReported end, -- past chargen, record applied
         isMpPuppetFn = function(obj)
@@ -1394,8 +1396,8 @@ local eventHandlers = {
     MP_FriendRequestReceived = function(data) toPlayer('MP_FriendRequestReceived', data) end,
     MP_InviteReceived = function(data) toPlayer('MP_InviteReceived', data) end,
     MP_PartyState = function(data) toPlayer('MP_PartyState', data) end,
-    -- OT3-273: the world this player sees moved (party anchor). Forwarded so a player script can
-    -- fade or say why; nothing handles it yet (the server already sent the deltas).
+    -- OT3-273: the world this player sees moved (party anchor). player.lua folds it into the
+    -- page's partyWorld (toast, fade, Stories panel); the server already sent the deltas.
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,
     MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end, -- OT3-114
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,

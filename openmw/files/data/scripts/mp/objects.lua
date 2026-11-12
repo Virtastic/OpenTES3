@@ -1082,6 +1082,17 @@ end
 
 -- (Lives here, below `local handlers = {}`, on purpose: a `handlers.X = ...` placed ABOVE that
 -- declaration indexes a nil GLOBAL at module load and takes the whole script down.)
+-- OT3-273: the server refused because the target is absent in the story this player is in
+-- (absent_in_phase). The player script turns it into the page's one-line "isn't here" hint.
+local function phaseRefused(obj)
+    if not deps.phaseRefusedFn then return end
+    local ok, name = pcall(function()
+        local rec = obj.type.records[obj.recordId]
+        return rec and rec.name ~= '' and rec.name or obj.recordId
+    end)
+    deps.phaseRefusedFn(ok and type(name) == 'string' and name or 'That')
+end
+
 handlers.MP_ObjectTakeResult = function(data)
     local op = data and pendingTakes[data.opId]
     if not op then return end
@@ -1096,9 +1107,11 @@ handlers.MP_ObjectTakeResult = function(data)
                 unreachable = 'You cannot reach that.',
                 cell_full = 'This place has seen too much taken; it cannot be picked up here.',
                 guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
+                absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
             }
             deps.noticeFn(why[tostring(data.reason or '')] or 'You cannot take that right now.')
         end
+        if data.reason == 'absent_in_phase' then phaseRefused(op.obj) end
         return -- the relayed ObjectDelete tidies the view if somebody else took it
     end
     local player = deps.playerFn()
@@ -1288,10 +1301,12 @@ handlers.MP_ContainerOpResult = function(data)
             nostate = 'That container is still opening — try again.',
             guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
             locked = 'It is locked.', -- OT3-272: locked in your world by your quest
+            absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
         }
         deps.noticeFn(why[tostring(data.reason or '')]
             or (op.op == 'take' and 'You could not take that.' or 'That would not go in.'))
     end
+    if data.reason == 'absent_in_phase' then phaseRefused(op.obj) end
     if op.op == 'take' then
         local player = deps.playerFn()
         if player then

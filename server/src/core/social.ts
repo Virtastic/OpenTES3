@@ -971,15 +971,30 @@ export class Social {
 
   /** OT3-273: whose world `acct` is lined up on and the quests where they differ, for the
    *  PhaseShift event (the same fields as PartyState.phase). Undefined when unpartied. */
-  phaseHint(acct: AccountKey): { anchor: AccountKey; anchorName: string; youAnchor: boolean; offBy?: number; quests?: string[] } | undefined {
+  phaseHint(acct: AccountKey): { anchor: AccountKey; anchorName: string; youAnchor: boolean; offBy?: number; quests?: string[]; stages?: Record<string, [number, number]> } | undefined {
     const party = this.d.store.partyOf(acct);
     if (!party) return undefined;
     const anchor = this.phaseAnchorOf(party);
-    const diff = this.phaseDiff(acct, anchor);
     return {
       anchor, anchorName: this.d.displayName(anchor) ?? anchor, youAnchor: anchor === acct,
-      ...(diff !== undefined ? { offBy: diff.length, quests: diff.slice(0, 5) } : {}),
+      ...this.phaseFields(acct, anchor),
     };
+  }
+
+  /** offBy/quests (the first 5 differing ids) and, OT3-273 client pass, `stages`: for each of
+   *  those ids [this member's stage, the anchor's stage], so the Stories panel can say "further
+   *  along than you" / "not started" without the client seeing the anchor's journal. Additive:
+   *  an older client ignores it. Empty when the diff is unknown (either journal offline). */
+  private phaseFields(acct: AccountKey, anchor: AccountKey): { offBy?: number; quests?: string[]; stages?: Record<string, [number, number]> } {
+    const diff = this.phaseDiff(acct, anchor);
+    if (diff === undefined) return {};
+    const quests = diff.slice(0, 5);
+    const me = this.onlinePlayer(acct), them = this.onlinePlayer(anchor);
+    if (quests.length === 0 || !me || !them || !this.d.journalOf) return { offBy: diff.length, quests };
+    const a = this.d.journalOf(me), b = this.d.journalOf(them);
+    const stages: Record<string, [number, number]> = {};
+    for (const q of quests) stages[q] = [a[q] ?? 0, b[q] ?? 0];
+    return { offBy: diff.length, quests, stages };
   }
 
   /** Quests where `acct` and the anchor stand at different stages. Undefined when either is
@@ -1134,7 +1149,6 @@ export class Social {
       return;
     }
     const anchor = this.phaseAnchorOf(party);
-    const diff = this.phaseDiff(acct, anchor);
     p.peer.sendEvent('PartyState', {
       id: party.id,
       leader: party.leader,
@@ -1144,7 +1158,7 @@ export class Social {
         anchor,
         anchorName: this.d.displayName(anchor) ?? anchor,
         youAnchor: anchor === acct,
-        ...(diff !== undefined ? { offBy: diff.length, quests: diff.slice(0, 5) } : {}),
+        ...this.phaseFields(acct, anchor),
       } as unknown as never,
       members: party.members.map((m) => {
         const local = this.onlinePlayer(m);

@@ -191,6 +191,9 @@ test('party phase: lined up on the leader; out-of-phase members get a hint; sync
   assert.equal(phase('b').offBy, 0);
   assert.equal(phase('c').offBy, 2);
   assert.deepEqual(phase('c').quests, ['a1_1_findspymaster', 'ms_fargothring']);
+  // OT3-273 client pass: [member's stage, anchor's stage] per listed quest, for the Stories panel.
+  assert.deepEqual((phase('c') as { stages?: unknown }).stages, { a1_1_findspymaster: [1, 10], ms_fargothring: [100, 0] });
+  assert.equal((phase('b') as { stages?: unknown }).stages, undefined, 'nothing differs: no stages');
   // Only the leader syncs, and only to a member.
   assert.equal(w.social.partySync(b, 'c'), 'not_leader');
   assert.equal(w.social.partySync(a, 'nobody'), 'not_in_party');

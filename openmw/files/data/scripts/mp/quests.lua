@@ -1147,6 +1147,13 @@ handlers.MP_DialogueLockResult = function(data)
             local player = playerObj()
             if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
         end
+        -- OT3-273: not "talking to someone else": absent in the story this player is in.
+        if data.reason == 'absent_in_phase' then
+            mirrorLock({ ref = obj.recordId, granted = false, reason = 'absent_in_phase' })
+            notice(refName(obj) .. ' is not here in the story you are in.')
+            if deps.phaseRefusedFn then deps.phaseRefusedFn(refName(obj)) end
+            return
+        end
         local holder = data.holderId and deps.rosterNameFn and deps.rosterNameFn(data.holderId)
         local who = holder or (data.holderId and ('player ' .. string.format('%.0f', data.holderId)))
             or 'someone else'

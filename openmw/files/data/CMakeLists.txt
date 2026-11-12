@@ -156,6 +156,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/selfkill.lua
     scripts/mp/variants.lua
     scripts/mp/ghosts.lua
+    scripts/mp/partyworld.lua
     scripts/mp/forkrule.lua
     scripts/mp/world.lua
 
