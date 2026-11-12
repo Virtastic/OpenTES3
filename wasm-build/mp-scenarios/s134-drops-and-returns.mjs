@@ -50,8 +50,8 @@ export default async function run(ctx) {
       await cli.waitFor('window.omw.state.state === "Joined"', 60_000, `the guest is joined ${what}`);
       await cli.waitFor('String(window.omw.state.restored||"") === "1" || String(window.omw.state.baselineReady||"") === "1"', 60_000, `the guest is settled ${what}`);
     };
-    await joinFriend(guest.client, 'in the host world');
-    ctx.log("ok: the guest is in the host's world");
+    await joinFriend(guest.client, 'in the world');
+    ctx.log("ok: the guest is in the world");
 
     // Loot before the drop: the host hands over a real item, the guest takes it.
     const ITEM = 'iron dagger', NAME = 'Iron Dagger';
@@ -64,8 +64,8 @@ export default async function run(ctx) {
     await guest.client.cmd(`takenet:${netId}`);
     await guest.client.waitFor(`${netCount} === 0`, STEP, 'the guest took it');
     await ctx.sleep(3_000); // the guest's inventory diff (2 s) writes it to THEIR character
-    assert.equal(await countOf(guest.client, NAME), had + 1, 'the guest holds the item in the host world');
-    ctx.log(`ok: the guest holds ${had + 1} "${NAME}" in the host's world`);
+    assert.equal(await countOf(guest.client, NAME), had + 1, 'the guest holds the item in the world');
+    ctx.log(`ok: the guest holds ${had + 1} "${NAME}" in the world`);
 
     // THE TAB DIES. No goodbye, no flip: the socket just closes.
     guest.client.close();

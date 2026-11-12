@@ -14,7 +14,7 @@ const netCount = 'Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).len
 
 // By NAME: the host minted the test item, and a minted record wears a different local id
 // in every world (M7 maps server ids per world) -- counting by the host's id on the guest,
-// let alone on the guest at home, asks for a record that does not exist there.
+// asks for a record that does not exist there.
 async function countOf(c, name) {
   await c.eval("if (window.omw.state) window.omw.state.countName = null; 'cleared';");
   await c.cmd(`countname:${name}`);
@@ -47,10 +47,10 @@ export default async function run(ctx) {
     await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, 'guest is joined and knows its id');
     const guestId = String(await guest.client.eval('window.omw.state.selfId'));
     const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
-    // A RETAIL reload: the page reboots into the host's world and streams the game data again,
+    // A RETAIL reload: the page reboots into the world and streams the game data again,
     // and the socket is dialled only once the world is up (global.lua: first frame). Minutes.
     try {
-      await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the host's world");
+      await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the world");
     } catch (e) {
       const lines = (guest.client.logTail ? guest.client.logTail(4000) : '').split(String.fromCharCode(10))
         .filter((l) => /session state|Starting a new game|Loading cell|changing world|world change|ticket|Joined|locker/i.test(l)).slice(-25);
@@ -60,12 +60,12 @@ export default async function run(ctx) {
       ctx.log(`guest page: state=${await guest.client.eval('window.omw.state.state')} href=${await guest.client.eval('location.href.slice(0,200)')} jsErrors=${JSON.stringify((guest.client.jsErrors ? guest.client.jsErrors() : []).slice(-3))}`);
       throw e;
     }
-    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined (after the redial)');
+    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined');
     // The switch reloaded the page; the harness's locker session lives on window and must be
     // granted again or the way HOME dies at "no locker session" (a real player's fragment
     // carries it). This is what left the guest kicked and stranded on the first runs.
     await grantLockerSession(guest.client, GW_PORT, guest.account);
-    ctx.log("ok: the guest is in the host's world");
+    ctx.log("ok: the guest is in the world");
 
     // The host hands over a real item: an iron dagger, granted then dropped; the guest picks it up.
     const ITEM = 'iron dagger', NAME = 'Iron Dagger';
@@ -81,7 +81,7 @@ export default async function run(ctx) {
     await guest.client.waitFor(`${netCount} === 0`, STEP, 'the guest took it');
     await ctx.sleep(3_000); // the guest's inventory diff (2 s) writes it to THEIR character
     assert.equal(await countOf(guest.client, name), had + 1, 'the guest holds the item');
-    ctx.log(`ok: the guest picked up "${name}" in the host's world`);
+    ctx.log(`ok: the guest picked up "${name}" in the world`);
 
     // The guest's tab reloads (a relog); their character is theirs, so the dagger must still
     // be in the pack after the restore (v2: no host to close up and no own world to go home to).
@@ -90,7 +90,7 @@ export default async function run(ctx) {
     await guest.client.waitFor('String(window.omw.state.restored||"") === "1" || String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the guest character is restored');
     await ctx.sleep(2_000);
     const home = await countOf(guest.client, name);
-    ctx.log(`after the relog the guest holds ${home} of "${name}" (had ${had} before the visit)`);
+    ctx.log(`after the relog the guest holds ${home} of "${name}" (had ${had} before)`);
     assert.equal(home, had + 1, 'the loot did not come home: it was written to the wrong character, or the restore dropped it');
     ctx.log('PASS: a guest keeps what they carried out of a friend\'s world');
   } finally {

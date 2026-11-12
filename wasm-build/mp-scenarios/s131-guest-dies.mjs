@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { startGatewayAndClient, addClient, grantLockerSession } from './_gateway.mjs';
 import { drown } from './_death.mjs';
 
-// The host's world spawns its own peer (the gateway config carries simPeer under
+// The world spawns its own peer (the gateway config carries simPeer under
 // managedPeer, s128/s143): a peer-ruled world where the guest's body can actually drown.
 export const managedPeer = true;
 const STEP = 30_000;
@@ -39,17 +39,17 @@ export default async function run(ctx) {
     await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, 'guest is joined and knows its id');
     const guestId = String(await guest.client.eval('window.omw.state.selfId'));
     const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
-    await host.client.waitFor(`${guestRow}.id !== undefined`, 120_000, "the guest is inside the host's world");
-    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined after the redial');
+    await host.client.waitFor(`${guestRow}.id !== undefined`, 120_000, "the guest is inside the world");
+    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined');
     await grantLockerSession(guest.client, GW_PORT, guest.account);
-    ctx.log("ok: the guest is in the host's world");
+    ctx.log("ok: the guest is in the world");
 
     // The guest dies BY DAMAGE, on the world's own peer (backlog 241; sethp:0 was a client
     // claim, and a peer-ruled world with no peer in the scenario proved nothing): drowned on
     // the sea bed west of town -- which is also far from the spawn point, so the respawn is
     // a visible move (s22's lesson).
     await guest.client.waitFor('Number(window.omw.state.hp||"0") > 0', STEP, 'the guest has health');
-    await guest.client.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, "the host's world is peer-held around the guest");
+    await guest.client.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, "the world is peer-held around the guest");
     const at = await poseOf(guest.client);
     await drown(guest.client, ctx);
     const before = await poseOf(guest.client);
@@ -63,7 +63,7 @@ export default async function run(ctx) {
     // culling before, during or after the fall, and 'puppet.dead' / a counter of it passed one run in two
     // (#179, #181, #183, #186). The server's line reaches the host whatever the geometry.
     await host.client.waitFor(`String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(guestHandle + ' has fallen')}) >= 0`, 300_000, 'the host is told the guest died (20 s of breath, then 3 hp/s on the peer)');
-    // Respawn: moved, alive again, and STILL in the host's world with the host watching.
+    // Respawn: moved, alive again, and STILL in the world with the host watching.
     let pose = before;
     const by = Date.now() + 90_000;
     while (Date.now() < by) {
@@ -75,7 +75,7 @@ export default async function run(ctx) {
     await guest.client.waitFor('Number(window.omw.state.hp||"0") > 0', 15_000, 'health restored after the respawn');
     assert.equal(await guest.client.eval('window.omw.state.state'), 'Joined', 'the guest must still be connected after dying');
     await host.client.waitFor(`${guestRow}.id !== undefined`, STEP, "the host still sees the guest after the respawn");
-    ctx.log(`PASS: the guest died and respawned inside the host's world (${Math.round(Math.hypot(pose.x - before.x, pose.y - before.y))} units away), still a guest the host can see`);
+    ctx.log(`PASS: the guest died and respawned inside the world (${Math.round(Math.hypot(pose.x - before.x, pose.y - before.y))} units away), still a guest the host can see`);
   } finally {
     host.stop();
   }

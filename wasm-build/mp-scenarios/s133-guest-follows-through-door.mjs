@@ -39,8 +39,8 @@ export default async function run(ctx) {
     await host.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, 'host is joined and knows its id');
     const hostId = String(await host.client.eval('window.omw.state.selfId'));
     const hostRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(hostId)}; }) || {})`;
-    await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the host world");
-    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined after the redial');
+    await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the world");
+    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined');
     await grantLockerSession(guest.client, GW_PORT, guest.account);
     for (const [who, cli] of [['host', host.client], ['guest', guest.client]]) {
       await cli.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${who} puppets the cell (the peer holds it)`);

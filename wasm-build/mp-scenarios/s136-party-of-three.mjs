@@ -79,7 +79,7 @@ export default async function run(ctx) {
     }
     ctx.log("ok: a guest's chat reached the host and the other guest");
 
-    // Guest-to-guest trade inside the host's world: A drops, B takes, exactly one holder after.
+    // Guest-to-guest trade inside the world: A drops, B takes, exactly one holder after.
     await ga.client.cmd('equiptest');
     await ga.client.waitFor('(window.omw.state.equippedIds||"") !== ""', 12_000, 'A holds the test item');
     const itemId = (await ga.client.eval('window.omw.state.equippedIds')).split(',')[0];
@@ -100,7 +100,7 @@ export default async function run(ctx) {
     ctx.log(`trade: A holds ${aNow}, B holds ${bNow} (had ${bHad})`);
     assert.equal(aNow, 0, 'A still holds what it gave B');
     assert.equal(bNow, bHad + 1, "B did not receive A's item");
-    ctx.log("ok: two guests traded inside the host's world");
+    ctx.log("ok: two guests traded inside the world");
 
     // One of them leaves: the other two see them go and stay put.
     ga.client.close();

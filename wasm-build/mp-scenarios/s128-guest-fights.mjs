@@ -45,19 +45,19 @@ export default async function run(ctx) {
     await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 60_000, 'the guest is joined');
     const guestId = String(await guest.client.eval('window.omw.state.selfId'));
     const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
-    await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the host's world");
+    await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the world");
     await grantLockerSession(guest.client, GW_PORT, guest.account);
-    ctx.log("ok: the guest is in the host's world");
+    ctx.log("ok: the guest is in the world");
 
-    // The host's world is simulated by its own peer: a holder that is neither of them.
+    // The world is simulated by its own peer: a holder that is neither of them.
     for (const [who, cli] of [['host', host.client], ['guest', guest.client]]) {
-      await cli.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, `${who}: the host's world has a peer holding the cell`);
+      await cli.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, `${who}: the world has a peer holding the cell`);
       await cli.waitFor('window.omw.state.isHolder === "false"', STEP, `${who} does not hold it`);
       await cli.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, `${who} puppets the cell actors`);
     }
-    ctx.log(`ok: the host's peer holds the cell (holder=${await host.client.eval('window.omw.state.authorityHolder')})`);
+    ctx.log(`ok: the world's peer holds the cell (holder=${await host.client.eval('window.omw.state.authorityHolder')})`);
 
-    // Both hit the same NPC in the host's world; it dies once, for both.
+    // Both hit the same NPC in the world; it dies once, for both.
     let pa, pb, victim;
     ({ found: victim, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(host.client), probeOf(guest.client)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|fargoth/.test(r))));
     assert.ok(victim, `need a living NPC both see: host=${JSON.stringify(Object.keys(pa))} guest=${JSON.stringify(Object.keys(pb))}`);
@@ -75,7 +75,7 @@ export default async function run(ctx) {
     ctx.log(`hitFwd host=${await host.client.eval('window.omw.state.hitFwd')} guest=${await guest.client.eval('window.omw.state.hitFwd')}`);
     assert.ok(await isDeadOn(host.client)(), `"${victim}" never died on the host's screen: the host's hits are not reaching the world's peer`);
     assert.ok(await isDeadOn(guest.client)(), `"${victim}" never died on the guest's screen: the guest's hits are not reaching the world's peer`);
-    ctx.log(`PASS: host and guest each killed their own "${victim}" in the host's world`);
+    ctx.log(`PASS: host and guest each killed their own "${victim}" in the world`);
   } finally {
     host.stop();
   }

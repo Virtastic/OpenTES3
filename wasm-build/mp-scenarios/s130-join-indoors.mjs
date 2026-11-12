@@ -32,12 +32,12 @@ export default async function run(ctx) {
     }
     await befriend(host.client, guest.client, hostHandle, guestHandle, STEP);
 
-    // The host goes indoors FIRST, and their world's peer must already hold the room.
+    // The host goes indoors FIRST, and the world's peer must already hold the room.
     const outside = await cellOf(host.client);
     await host.client.cmd('door:enter');
     await host.client.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(outside)}`, STEP, 'the host went through a door');
     const room = await cellOf(host.client);
-    await host.client.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, "the host's peer holds the room");
+    await host.client.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, "the world's peer holds the room");
     await host.client.waitFor('window.omw.state.isHolder === "false"', STEP, 'the host does not hold it');
     ctx.log(`host is inside "${room}" (holder=${await host.client.eval('window.omw.state.authorityHolder')})`);
 

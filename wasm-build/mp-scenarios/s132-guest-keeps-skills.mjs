@@ -23,7 +23,7 @@ async function skillOf(c) {
 
 // The shared players.db, read directly: this is the row every world process writes, and the
 // failure this scenario caught was exactly a stale write-back to it (a world that never let
-// go of the guest's doc when they left flushed its pre-visit copy over the host world's).
+// go of the guest's doc when they left flushed its older copy over the newer one).
 function docSkill(ctx) {
   try {
     const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
@@ -45,10 +45,10 @@ export default async function run(ctx) {
       await cli.waitFor('window.omw.state.profileOk !== undefined', STEP, `${who} profile answered`);
       assert.equal(await cli.eval('window.omw.state.profileOk'), 'true', `${who} needs a handle`);
     }
-    // No "home before" read: in a private ?nomw world the bot's character is an unclassed
-    // template until the party world's chargen gate classes it on arrival (measured: 5 at
-    // home, 35 on arrival). The claim under test is the DELTA the visit adds, so the baseline
-    // is what the guest arrives with.
+    // No read before the join: in a ?nomw world the bot's character is an unclassed template
+    // until the world's chargen gate classes it on arrival (measured: 5 before, 35 on
+    // arrival). The claim under test is the DELTA training adds, so the baseline is what the
+    // guest arrives with.
     await host.client.cmd(`social:FriendRequest:${guestHandle}`);
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
@@ -59,23 +59,23 @@ export default async function run(ctx) {
     await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, 'guest is joined and knows its id');
     const guestId = String(await guest.client.eval('window.omw.state.selfId'));
     const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
-    await host.client.waitFor(`${guestRow}.id !== undefined`, 120_000, "the guest is inside the host world");
-    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined after the redial');
+    await host.client.waitFor(`${guestRow}.id !== undefined`, 120_000, "the guest is inside the world");
+    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined');
     await grantLockerSession(guest.client, GW_PORT, guest.account);
-    await guest.client.waitFor('String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the guest character is settled in the host world');
+    await guest.client.waitFor('String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the guest character is settled in the world');
     let visiting = 5;
     for (const by = Date.now() + 60_000; Date.now() < by && visiting <= 5;) { visiting = await skillOf(guest.client); if (visiting <= 5) await ctx.sleep(1_000); }
-    assert.ok(visiting > 5, `the guest character never got a class in the host world (${SKILL} stayed at the template 5)`);
+    assert.ok(visiting > 5, `the guest character never got a class in the world (${SKILL} stayed at the template 5)`);
     ctx.log(`guest ${SKILL} on arrival: ${visiting} | docs: ${docSkill(ctx)}`);
 
-    // The evening's training: the skill rises by 5 in the host world -- one window's budget
+    // The evening's training: the skill rises by 5 in the world -- one window's budget
     // (#369: +5 per 10 s per key), so this passes under the production rule, not just the
     // harness seam.
     const want = visiting + 5;
     await guest.client.cmd(`setskill:${SKILL}:${want}`);
     await ctx.sleep(4_000); // the 1 s progression diff writes it to the GUEST character
-    assert.equal(await skillOf(guest.client), want, 'the skill rose in the host world');
-    ctx.log(`ok: ${SKILL} ${visiting} -> ${want} while visiting | docs: ${docSkill(ctx)}`);
+    assert.equal(await skillOf(guest.client), want, 'the skill rose in the world');
+    ctx.log(`ok: ${SKILL} ${visiting} -> ${want} in the world | docs: ${docSkill(ctx)}`);
 
     // A relog, and it stuck (v2: no host to close up and no own world to go home to).
     await guest.client.reload();
@@ -85,7 +85,7 @@ export default async function run(ctx) {
     ctx.log(`docs after the relog: ${docSkill(ctx)}`);
     const home = await skillOf(guest.client);
     ctx.log(`guest ${SKILL} after the relog: ${home}`);
-    assert.equal(home, want, 'the skill learned on the visit did not survive the relog: progression was written to the wrong character, or the restore dropped it');
+    assert.equal(home, want, 'the skill learned in the world did not survive the relog: progression was written to the wrong character, or the restore dropped it');
     ctx.log('PASS: what a player learns is theirs after a relog');
   } finally {
     host.stop();
