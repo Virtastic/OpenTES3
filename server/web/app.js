@@ -2950,8 +2950,51 @@ async function pageMods() {
     ${raw(!m.exists ? html`<div class="alert alert-warning">
       Morrowind is not installed on this server yet, so there is nothing for a mod to sit on
       top of. Add it under <a href="#gamefiles">Game files</a> first.</div>` : '')}
+    ${raw(tablesCard(m.tables, editable))}
     ${raw(modsCard(m, editable))}`;
   if (editable) wireMods(m);
+  wireTables();
+}
+
+/**
+ * OT3-278 (tables): the quest tables are built from ONE load order and stamped with it. After a
+ * mod change they no longer describe the world: its quests run shared, or the server refuses
+ * players ([phases] requireMatchingTables). Say so here, where the change was made.
+ */
+function tablesCard(t, editable) {
+  if (!t) return '';
+  const s = t.stamp;
+  const bad = (t.problems || []).length > 0;
+  const stale = t.matchesCurrent === false;
+  const cls = bad || stale || !s ? 'alert-warning' : 'alert-light';
+  const lines = [
+    s ? `Quest tables built ${esc(s.builtAt)} by ${esc(s.tool)} for ${esc(s.content.map((c) => c.name).join(', '))} (${esc(s.encoding)}, schema ${esc(s.schema)}).`
+      : 'The quest tables carry no stamp (built before stamps existed, or missing): nothing can tell whether they fit this world.',
+    stale ? `<b>The installed mods no longer match these tables</b> (now: ${esc((t.current || []).join(', '))}). Regenerate them, then restart the world.` : '',
+    ...(t.problems || []).map((p) => `<b>Mismatch:</b> ${esc(p)}`),
+    t.refusingPlayers ? '<b>Players are refused until the tables are regenerated</b> ([phases] requireMatchingTables).' : '',
+    (t.missingSections || []).length ? `Content table sections missing: ${esc(t.missingSections.join(', '))}.` : '',
+  ].filter(Boolean);
+  return `<div class="alert ${cls}" id="tables-card">${lines.join('<br>')}
+    ${editable ? '<div class="mt-2"><button class="btn btn-sm btn-primary" id="tables-regen">Regenerate tables for the current load order</button> <span id="tables-regen-msg" class="small"></span></div>' : ''}</div>`;
+}
+
+function wireTables() {
+  const b = document.getElementById('tables-regen');
+  if (!b) return;
+  b.addEventListener('click', async () => {
+    const msg = document.getElementById('tables-regen-msg');
+    b.disabled = true;
+    msg.textContent = 'Building (a few seconds per plugin)...';
+    try {
+      const r = await api('/tables/regenerate', { method: 'POST', body: {} });
+      msg.textContent = r.message;
+    } catch (err) {
+      msg.textContent = String(err.message || err);
+    } finally {
+      b.disabled = false;
+    }
+  });
 }
 
 /**

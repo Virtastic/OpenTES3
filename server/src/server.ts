@@ -21,6 +21,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { orderedContent } from './net/admin/api-mods';
+import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
 import { notifyFromLog, type MailConfig } from './net/admin/notify';
 import { SetupToken } from './net/admin/setup-token';
@@ -302,6 +303,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278 (tables): OMW_PHASE_TABLES, else a set regenerated for the load order, else the image's.
   const phaseTablesDir = resolveTablesDir(sharedDir);
   let tablesStatus: () => Record<string, unknown> = () => ({ dir: phaseTablesDir });
+  let tablesListNow: () => { name: string; path: string }[] = () => [];
   const contentTable = await ContentTable.load(sharedDir, phaseTablesDir);
   // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
   logProfileCheck(config, log, phaseTablesDir);
@@ -1523,6 +1525,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       };
     },
 
+    // OT3-278 (tables): the mods page's stamp warning and "Regenerate tables".
+    tables: {
+      status: () => tablesStatus(),
+      regenerate: () => regenerateTables({ sharedDir, dataDir: gameDataDir(sharedDir), list: tablesListNow(), buildId: `server-${VERSION}` }),
+    },
     overview: async () => ({
       world: { id: worldId, mode: 'public' },
       // OT3-278 (tables): which table set runs and whether it fits this world.
@@ -1754,6 +1761,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278 (tables): the load order the tables must have been built from, read per call (a
   // dashboard mod change lands without a restart), and the sizes of the server's own copies.
   const tablesList = () => tableContentList(gameData, modStack());
+  tablesListNow = tablesList;
   tablesStatus = () => ({
     dir: phaseTablesDir,
     stamp: contentTable.stamp ?? null,

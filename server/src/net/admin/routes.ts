@@ -34,6 +34,7 @@
 //   POST /admin/api/mods/install       [owner]     a mod .zip -> staged, with its candidates
 //   POST /admin/api/mods/install/commit[owner]     which candidates to extract
 //   DEL  /admin/api/mods/:slug         [owner]     uninstall
+//   POST /admin/api/tables/regenerate  [owner]     rebuild every table for the current load order (OT3-278)
 //   GET  /admin/api/saves?account=     [moderator] one account's savegames
 //   GET  /admin/api/saves/file         [owner]     -> { url } for a presigned download
 //   POST /admin/api/saves/upload-url   [owner]     -> a presigned PUT for an import
@@ -133,6 +134,8 @@ export interface AdminDeps {
   // --- the original moderation surface, unchanged ---
   /** `role` is the caller's, for fields only some roles may see (the invite link). */
   overview(role: DashboardRole): unknown | Promise<unknown>;
+  /** OT3-278 (tables): the table set's stamp vs. the current load order, and the rebuild. */
+  tables?: { status(): unknown; regenerate(): Promise<{ ok: boolean; message: string; output?: string }> };
   reports(limit: number): Promise<unknown>;
   /** `by` is the signed-in operator's account name, so a ban row names who issued it. */
   action(kind: string, target: string, detail: string, by: string): Promise<{ ok: boolean; message: string; live?: boolean }>;
@@ -891,7 +894,17 @@ export function adminRoutes(deps: AdminDeps) {
         ...(modsView(deps.gameDataDir, deps.dataDir, url.searchParams.get('profile') ?? undefined,
           (deps.config() as { content?: { allowStockSwap?: boolean } }).content?.allowStockSwap === true) as object),
         writable: gameDataWritable(deps.gameDataDir),
+        // OT3-278 (tables): matchesCurrent false = the installed set no longer matches the stamp.
+        tables: deps.tables?.status() ?? null,
       });
+      return true;
+    }
+    if (method === 'POST' && path === '/admin/api/tables/regenerate') {
+      const ctx = await gate(req, res, auth, 'owner');
+      if (!ctx) return true;
+      if (!deps.tables) { json(res, 404, { error: 'not available in this mode' }); return true; }
+      const r = await deps.tables.regenerate();
+      json(res, r.ok ? 200 : 500, r);
       return true;
     }
     // Upload streams straight to disk, so it must NOT go through readJson's buffering, a

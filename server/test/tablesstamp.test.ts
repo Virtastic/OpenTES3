@@ -67,7 +67,7 @@ test('ContentTable: stamp read with the set, mismatch on adopt, sections and mis
   t.adoptContentList(WORLD);
   assert.deepEqual(t.stampProblems, []);
   t.adoptContentList([...WORLD, 'QuestMod.esp']);
-  assert.equal(t.stampProblems[0]?.kind, 'only_in_world');
+  assert.equal((t.stampProblems as { kind: string }[])[0]?.kind, 'only_in_world');
   const none = await ContentTable.load(mkdtempSync(join(tmpdir(), 'tstamp-none-')), mkdtempSync(join(tmpdir(), 'tstamp-none2-')));
   assert.equal(none.stamp, undefined);
   assert.ok(none.missingSections.includes('items'));
@@ -131,4 +131,26 @@ test('[phases] requireMatchingTables: on by default, off under harness auth, exp
   assert.equal(loadConfig(dir('')).phases.requireMatchingTables, true);
   assert.equal(loadConfig(dir('[login]\nallowHarnessAuth = true\n')).phases.requireMatchingTables, false);
   assert.equal(loadConfig(dir('[login]\nallowHarnessAuth = true\n[phases]\nrequireMatchingTables = true\n')).phases.requireMatchingTables, true);
+});
+
+test('tableContentList: the masters, then the mods\' plugins from their data= dirs (last dir wins), no omwscripts', async () => {
+  const { tableContentList } = await import('../src/core/tables');
+  const d = dataDir();
+  const list = tableContentList({ ok: true, dir: d, contentFiles: ['Morrowind.esm'], archives: [], missing: [], reason: '' },
+    { dataDirs: ['mods/m'], content: ['Mod.esp', 'x.omwscripts'] });
+  assert.deepEqual(list.map((e) => [e.name, e.path]), [['Morrowind.esm', join(d, 'Morrowind.esm')], ['Mod.esp', join(d, 'mods', 'm', 'Mod.esp')]]);
+});
+
+test('regenerateTables: builds into a new dir and swaps tables/current; a failed build leaves it alone', async () => {
+  const { regenerateTables } = await import('../src/core/tablebuild');
+  const d = dataDir();
+  const shared = mkdtempSync(join(tmpdir(), 'tstamp-regen-'));
+  const list = [{ name: 'Morrowind.esm', path: join(d, 'Morrowind.esm') }, { name: 'Mod.esp', path: join(d, 'mods', 'm', 'Mod.esp') }];
+  const r = await regenerateTables({ sharedDir: shared, dataDir: d, list, toolsDir: TOOLS, now: new Date(1) });
+  assert.ok(r.ok, r.output);
+  assert.equal(resolveTablesDir(shared, {}, '/app'), join(shared, 'tables', 'current'));
+  assert.deepEqual(readStamp(join(shared, 'tables', 'current')).stamp?.content.map((c) => c.name), ['Morrowind.esm', 'Mod.esp']);
+  const bad = await regenerateTables({ sharedDir: shared, dataDir: d, list: [{ name: 'Gone.esp', path: join(d, 'Gone.esp') }], toolsDir: TOOLS, now: new Date(2) });
+  assert.equal(bad.ok, false);
+  assert.deepEqual(readStamp(join(shared, 'tables', 'current')).stamp?.content.map((c) => c.name), ['Morrowind.esm', 'Mod.esp']);
 });
