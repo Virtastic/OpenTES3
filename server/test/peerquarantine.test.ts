@@ -76,3 +76,18 @@ test('the supervisor reports an unexpected exit to onCrash, and a stop is not a 
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(crashes, ['world']);
 });
+
+test('combat bodies re-serialised to the peer are bounded (OT3-278 schema check)', async () => {
+  const { Combat } = await import('../src/core/combat');
+  const dropped: string[] = [];
+  const c = Object.create(Combat.prototype) as { boundedBody(p: unknown, n: string, b: Map<string, unknown>): boolean; drop(...a: unknown[]): void };
+  c.drop = (_p: unknown, _n: unknown, why: unknown) => void dropped.push(String(why));
+  const honest = new Map<string, unknown>([['sourceType', 'melee'], ['damage', new Map([['health', 5]])], ['successful', true]]);
+  assert.equal(c.boundedBody({}, 'CombatHit', honest), true);
+  assert.equal(c.boundedBody({}, 'CombatHit', new Map([['x', 'y'.repeat(300)]])), false);
+  let deep: Map<string, unknown> = new Map([['a', 1]]);
+  for (let i = 0; i < 4; i++) deep = new Map([['n', deep]]);
+  assert.equal(c.boundedBody({}, 'CombatHit', deep), false);
+  assert.equal(c.boundedBody({}, 'CombatHit', new Map([...Array(30).keys()].map((i) => [`k${i}`, i]))), false);
+  assert.equal(dropped.length, 3);
+});

@@ -408,6 +408,25 @@ export class Combat {
     return true;
   }
 
+  /** OT3-278: these bodies are re-serialised WHOLE to the peer (and viewers), so the fields the
+   *  handlers do not check are bounded here: at most 24 keys per table, 3 levels deep, strings
+   *  of 256 chars, finite numbers. An honest hit/cast body is a handful of short fields. */
+  private boundedBody(player: Player, name: string, body: LTable): boolean {
+    const ok = (v: LValue, depth: number): boolean => {
+      if (typeof v === 'string') return v.length <= 256;
+      if (typeof v === 'number') return Number.isFinite(v);
+      if (v instanceof Map) {
+        if (depth >= 3 || v.size > 24) return false;
+        for (const [k, x] of v) if ((typeof k === 'string' && k.length > 64) || !ok(x as LValue, depth + 1)) return false;
+        return true;
+      }
+      return true; // booleans, nil
+    };
+    if (ok(body, 0)) return true;
+    this.drop(player, name, 'body out of bounds');
+    return false;
+  }
+
   private hit(player: Player, body: LTable): void {
     if (!this.hitAllowed(player)) {
       this.drop(player, 'CombatHit', 'hit rate above any real client');
@@ -472,6 +491,7 @@ export class Combat {
     }
     const owner = this.resolveOwner(player, target, 'CombatHit');
     if (!owner) return;
+    if (!this.boundedBody(player, 'CombatHit', body)) return;
     owner.peer.sendEvent('CombatHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, ...this.routedField() });
     if (target.kind === 'actor' && !player.system) this.ctx.actorHit?.(player, target.cellKey, target.ref.key); // OT3-319
   }
@@ -553,6 +573,7 @@ export class Combat {
     if (!owner) return;
     // A heal on a downed party member stands them up; a corpse has nothing to apply it to.
     if (target.kind === 'player' && beneficial && heals && this.ctx.revive?.(player, target.playerId)) return;
+    if (!this.boundedBody(player, 'CombatSpellHit', body)) return;
     owner.peer.sendEvent('CombatSpellHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, beneficial, ...this.routedField() });
     if (target.kind === 'actor' && !beneficial && !player.system) this.ctx.actorHit?.(player, target.cellKey, target.ref.key); // OT3-319
   }
@@ -561,7 +582,7 @@ export class Combat {
   // played the animation locally). No target ownership involved.
   private relayCosmetic(player: Player, name: string, body: LTable): void {
     const cellKey = player.cellKey;
-    if (!cellKey) return;
+    if (!cellKey || !this.boundedBody(player, name, body)) return;
     const out = { ...(lToJs(body) as Record<string, JsLike>), fromId: player.id };
     for (const p of this.ctx.roster.inWorld()) {
       if (p.id !== player.id && cellsVisible(p.cellKey, cellKey)) p.peer.sendEvent(name, out);
