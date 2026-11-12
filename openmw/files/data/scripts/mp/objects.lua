@@ -337,7 +337,11 @@ end
 local function itemsToCounts(items)
     local counts = {}
     for _, entry in ipairs(items or {}) do
-        counts[entry.id] = (counts[entry.id] or 0) + entry.n
+        -- OT3-278: `n` is optional on the wire (setContainerContents reads `entry.n or 1`): a
+        -- missing one threw on the arithmetic and dropped the whole ContainerState.
+        if type(entry) == 'table' and entry.id ~= nil then
+            counts[entry.id] = (counts[entry.id] or 0) + (tonumber(entry.n) or 1)
+        end
     end
     return counts
 end
@@ -406,8 +410,8 @@ local function setContainerContents(obj, items)
         -- pack and never reached the server's chest (s175).
         local expect = {}
         for _, entry in ipairs(items or {}) do
-            local id = worldmp.toLocal(entry.id)
-            expect[id] = (expect[id] or 0) + entry.n
+            local id = type(entry) == 'table' and entry.id ~= nil and worldmp.toLocal(entry.id) or nil
+            if id ~= nil then expect[id] = (expect[id] or 0) + (tonumber(entry.n) or 1) end -- OT3-278: as itemsToCounts
         end
         watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
     end
@@ -1635,7 +1639,9 @@ handlers.MP_ContainerUpdate = function(data)
             return
         end
     end
-    if obj then applyContainerDelta(obj, delta.itemId, delta.dn or 0) end
+    -- OT3-278: and nothing to apply. A purse-only update during an open barter reached
+    -- applyContainerDelta with no item and threw "table index is nil" on the watch's expect.
+    if obj and type(delta.itemId) == 'string' then applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0) end
 end
 
 handlers.MP_ContainerOpResult = function(data)

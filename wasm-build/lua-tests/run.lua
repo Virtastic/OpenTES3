@@ -10799,6 +10799,36 @@ do
       and not q:find('last = scriptVarSnapshot(script)', 1, true))
 end
 
+-- Findings 18 + 19: container items without `n`; a purse-only ContainerUpdate during a barter.
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local fn, err = excerpt(OB, 'local function itemsToCounts(items)\n', '\n-- Force a real local container', nil,
+    'return itemsToCounts', {})
+  check('itemsToCounts is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local itemsToCounts = fn()
+    local ok, c = pcall(itemsToCounts, { { id = 'a', n = 2 }, { id = 'b' }, { n = 3 }, 'x', { id = 'a', n = 1 } })
+    check('a container item with no n counts as 1; malformed entries are skipped, the rest still count',
+      ok and c.a == 3 and c.b == 1, tostring(c))
+  end
+  local applied = {}
+  local h, err2 = excerpt(OB, 'handlers.MP_ContainerUpdate = function(data)\n', '\nhandlers.MP_ContainerOpResult', 'local handlers = {}',
+    'return handlers.MP_ContainerUpdate', { resolveBody = function() return { id = 'merchant' } end, netKey = tostring,
+      refKeyOfObj = function() return 'c:1:1' end, applyMerchantGold = function() end, containerData = {}, pendingOps = {},
+      applyContainerDelta = function(_, itemId, dn) applied[#applied + 1] = tostring(itemId) .. ':' .. tostring(dn) end })
+  check('MP_ContainerUpdate is where this test expects it', h ~= nil, tostring(err2))
+  if h then
+    local upd = h()
+    local ok = pcall(function()
+      upd({ net = 7, gold = 500 }) -- purse only
+      upd({ net = 7, gold = 500, delta = { dn = 2 } }) -- no item
+      upd({ net = 7, delta = { itemId = 'iron dagger', dn = -1 } })
+    end)
+    check('a purse-only ContainerUpdate applies no item delta (it threw "table index is nil" in a barter); an item one still does',
+      ok and #applied == 1 and applied[1] == 'iron dagger:-1', table.concat(applied, ','))
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
