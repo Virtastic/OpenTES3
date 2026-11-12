@@ -48,6 +48,14 @@ echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # The harness itself exits 1 on any FAIL, which fails the stage.
 # HARNESS_DOCKER_ARGS: extra `docker run` flags for a wrapper that needs more environment in
 # the container (run-fresh-install.sh points the play server at its own gateway).
+# OT3-307: HARNESS_SCRIPT_CLASSES=1 (the "script classes ON" pass), HARNESS_PHASE_TABLES and
+# HARNESS_EXTRA_CONFIG are passed through by name when set on the host, so a pass needs no
+# hand-quoted TOML in HARNESS_DOCKER_ARGS:
+#   HARNESS_SCRIPT_CLASSES=1 SCENARIOS="s184 s206" ... bash ci/jenkins/run-harness.sh
+PASS_ENV=""
+for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG; do
+  eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
+done
 PEER_RES=/usr/local/share/openmw/resources/vfs
 # THE BOX'S GPU, when it has one (the builder LXC carries a Tesla M40 since 2026-09-24). Without
 # it every client rendered on SwiftShader at a frame every ~2 s, and scenarios failed on the
@@ -106,7 +114,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

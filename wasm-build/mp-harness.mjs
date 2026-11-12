@@ -77,6 +77,17 @@ async function waitHttp(url, timeoutMs, what) {
 // OMWMP_NET_DELAY_MS). It may be a function receiving the run id, because account names carry
 // the run-id suffix. (v1 also used it for OMW_WORLD_OWNER / OMW_WORLD_MODE; there is one world
 // and no owner now, OT3-31.)
+// HARNESS_SCRIPT_CLASSES=1 (OT3-307): the "script classes ON" pass in one switch, instead of a
+// TOML fragment smuggled through `docker run -e` (HARNESS_EXTRA_CONFIG still works and merges
+// too). It adds `[sharing] scriptClasses = true` to every scenario's config and, unless
+// HARNESS_PHASE_TABLES says otherwise, generates the real tables from play/mwdata ("auto").
+const RUN_SCRIPT_CLASSES = /^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '');
+if (RUN_SCRIPT_CLASSES && !process.env.HARNESS_PHASE_TABLES) process.env.HARNESS_PHASE_TABLES = 'auto';
+/** The run-level TOML merged over every scenario (a literal "\n" stands for a newline). */
+function runExtraConfig() {
+  const extra = (process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n');
+  return RUN_SCRIPT_CLASSES ? `${extra}\n[sharing]\nscriptClasses = true\n` : extra;
+}
 let phaseTablesCache = null;
 function harnessPhaseTables() {
   const want = process.env.HARNESS_PHASE_TABLES;
@@ -184,7 +195,7 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // after the scenario's own serverRules (last writer wins per key), e.g. a second pass with
   // `[sharing]\nscriptClasses = true`. A literal "\n" stands for a newline, so the value can
   // ride `docker run -e` (run-harness.sh HARNESS_DOCKER_ARGS). Each chunk starts in [rules].
-  const runExtra = (process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n');
+  const runExtra = runExtraConfig();
   if (runExtra.trim()) console.log(`[harness] HARNESS_EXTRA_CONFIG merged over this scenario: ${JSON.stringify(runExtra)}`);
   for (const chunk of [extraRules ?? '', runExtra]) {
   let current = 'rules';
@@ -212,6 +223,20 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // value is a directory that already holds them. Unset = no tables, as before.
   if (process.env.HARNESS_PHASE_TABLES && !extraEnv.OMW_PHASE_TABLES) {
     extraEnv = { ...extraEnv, OMW_PHASE_TABLES: harnessPhaseTables() };
+  }
+  // OT3-307: is the switch on in the config as finally written (last writer wins per key)?
+  const scriptClassesOn = (sections.get('sharing') ?? []).some((l) => /^scriptClasses\s*=\s*true\b/.test(l));
+  // A scenario that brings its OWN hand-written tables (s200, s206: one story kill, one phase
+  // ref) has no script-classes.json in them, so with the switch on the server shipped no table
+  // and the scenario silently ran with classes OFF. Lay the real table in beside its own files.
+  if (scriptClassesOn && extraEnv.OMW_PHASE_TABLES && !existsSync(join(extraEnv.OMW_PHASE_TABLES, 'script-classes.json'))) {
+    const real = process.env.HARNESS_PHASE_TABLES ? harnessPhaseTables() : undefined;
+    if (real && existsSync(join(real, 'script-classes.json'))) {
+      cpSync(join(real, 'script-classes.json'), join(extraEnv.OMW_PHASE_TABLES, 'script-classes.json'));
+      console.log(`[harness] scriptClasses on: script-classes.json added to the scenario's own tables (${extraEnv.OMW_PHASE_TABLES})`);
+    } else {
+      console.log('[harness] WARNING: scriptClasses on but the scenario\'s own tables have no script-classes.json and no real tables are available (set HARNESS_PHASE_TABLES): it runs with classes OFF');
+    }
   }
   writeFileSync(join(dataDir, 'config.toml'),
     [...sections].map(([name, lines]) => `[${name}]\n${lines.join('\n')}\n`).join(''));
@@ -272,7 +297,7 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
       + 'talking to the wrong world.\nserver output:\n' + out.join(''));
   }
   return {
-    port,
+    port, scriptClassesOn,
     // Scenarios that spawn a gateway must point it at THIS dir: accounts, friends and
     // parties live here, and a world that cannot see them refuses its own members.
     dataDir, motd,
@@ -1339,11 +1364,21 @@ for (const file of files) {
       // log lines (core/simpeer.ts forwards every "[mp]" line at info). Read them too, but only
       // when this run turned script classes on (the scenario's serverRules or
       // HARNESS_EXTRA_CONFIG names scriptClasses), so runs without the switch are unchanged.
-      ...(/scriptClasses\s*=\s*true/.test(`${rulesText}\n${(process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n')}`) && server
+      ...((server?.scriptClassesOn ?? /scriptClasses\s*=\s*true/.test(`${rulesText}\n${runExtraConfig()}`)) && server
         ? String(server.logTail(400_000)).split(NL).filter((l) => l.includes('"simpeer.output"') && l.includes('UNCLASSIFIED SCRIPT '))
           .map((l) => l.slice(l.indexOf('UNCLASSIFIED SCRIPT ')).replace(/\\?"[,}].*$/, ''))
         : []),
     ].map((l) => l.replace(/^.*UNCLASSIFIED SCRIPT /, '').trim()))];
+    // OT3-307: A RUN-LEVEL "CLASSES ON" PASS THAT NEVER APPLIED A TABLE TESTED NOTHING. With the
+    // switch set for the whole run (HARNESS_SCRIPT_CLASSES / HARNESS_EXTRA_CONFIG), every client
+    // that reached a world must have logged the table it applied ("[mp] script classes: ...").
+    if (!err && server?.scriptClassesOn && runExtraConfig().includes('scriptClasses')) {
+      const blind = clients.filter((c) => c.logMatches && !c.logMatches(/\[mp\] script classes: \d+ world/).length);
+      if (clients.length > 0 && blind.length === clients.length) {
+        err = new Error(`scriptClasses is on for this run but no client applied a script-class table (${blind.map((c) => c.name).join(', ')}):`
+          + ' the server shipped none -- is script-classes.json in OMW_PHASE_TABLES (HARNESS_PHASE_TABLES)?');
+      }
+    }
     if (!err && unclassified.length) {
       err = new Error(`${unclassified.length} script(s) ran that scripts/mp/scriptclasses.lua does not classify: `
         + unclassified.slice(0, 20).join(', '));
