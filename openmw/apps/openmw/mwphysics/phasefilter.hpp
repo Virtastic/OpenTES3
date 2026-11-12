@@ -6,6 +6,8 @@
 
 #include "ptrholder.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 namespace MWPhysics
 {
     // OT3-207: PER-VIEWER COLLISION. On the sim peer a cell holds every active phase side by side
@@ -31,6 +33,27 @@ namespace MWPhysics
     inline bool phasesCollide(const btCollisionObject* me, const btBroadphaseProxy* proxy)
     {
         return phasesCollide(me, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+    }
+
+    // OT3-505: PLAYERS DO NOT BLOCK PLAYERS, on the sim peer too. A client makes a stranger's
+    // body intangible on its own engine (scripts/mp/ghosts.lua); the peer's avatars still
+    // blocked each other, so a body standing in a doorway held everyone on the peer and each
+    // owner was pulled back to it. Both bodies avatars and the rule off (mp.setPlayerCollision,
+    // from the server's flags): they pass. MOVEMENT ONLY -- projectiles and melee keep
+    // phasesCollide, so a duel's bolts and a party heal still land.
+    inline bool avatarBodiesPass(const btCollisionObject* me, const btCollisionObject* other)
+    {
+        const auto* mine = static_cast<const PtrHolder*>(me->getUserPointer());
+        if (mine == nullptr || !mine->isAvatarBody())
+            return false;
+        const auto* theirs = static_cast<const PtrHolder*>(other->getUserPointer());
+        return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();
+    }
+
+    inline bool bodiesCollide(const btCollisionObject* me, const btBroadphaseProxy* proxy)
+    {
+        const auto* other = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+        return phasesCollide(me, other) && !avatarBodiesPass(me, other);
     }
 }
 

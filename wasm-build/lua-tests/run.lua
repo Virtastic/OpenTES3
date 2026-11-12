@@ -1110,6 +1110,21 @@ check('the purge happens BEFORE the spells are re-added',
   seq:find('clearActive', 1, true) < (seq:find('add:', 1, true) or math.huge),
   'seq=' .. seq)
 
+-- OT3-505: the peer's avatar bodies follow the server's player-collision rule.
+print('net.lua -- OT3-505 players do not block players on the peer (mp.setPlayerCollision)')
+do
+  local nl = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
+  local body = nl:match('function net%.playerBodiesCollide%(flags%)\n(.-)\nend')
+  local f = body and (loadstring or load)('return function(flags)\n' .. body .. '\nend')
+  f = f and f()
+  check('bodies pass only with playerCollision off and world pvp off',
+    f ~= nil and f({ playerCollision = false }) == false and f({ playerCollision = false, pvp = false }) == false
+    and f({ playerCollision = false, pvp = true }) == true and f({ playerCollision = true }) == true
+    and f({}) == true and f(nil) == true)
+  check('the welcome hands the rule to the engine behind an existence check',
+    nl:find('if mp.setPlayerCollision then pcall(mp.setPlayerCollision, net.playerBodiesCollide(net.flags)) end', 1, true) ~= nil)
+end
+
 -- OT3-505: the stolen-items registry is reported on change, restored from the record, and
 -- replaced by a trade; all behind the bindings' existence.
 print('identity.lua -- OT3-505 stolen status: reported on change, restored at join')
@@ -6575,7 +6590,14 @@ do
   local ps = io.open('./openmw/apps/openmw/mwphysics/physicssystem.cpp'):read('*a')
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('the actor sweep and the unstuck contact test both skip other phases',
-    cb:find('&& phasesCollide(mMe, proxy)', 1, true) ~= nil and ms:find('&& phasesCollide(mMe, proxy)', 1, true) ~= nil)
+    -- OT3-505: both go through bodiesCollide, which is phasesCollide plus the avatar-body rule.
+    cb:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil and ms:find('&& bodiesCollide(mMe, proxy)', 1, true) ~= nil
+    and pf:find('return phasesCollide(me, other) && !avatarBodiesPass(me, other);', 1, true) ~= nil)
+  check('OT3-505: two avatar bodies pass only when the rule says so; projectiles keep the phase test alone',
+    pf:find('return theirs != nullptr && theirs->isAvatarBody() && !MWMP::playerCollision();', 1, true) ~= nil
+    and io.open('./openmw/apps/openmw/mwphysics/projectileconvexcallback.hpp'):read('*a'):find('phasesCollide(mCaster, proxy)', 1, true) ~= nil
+    and ps:find('actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505', 1, true) ~= nil
+    and ps:find('foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));', 1, true) ~= nil)
   check('an untagged mover collides with everything', pf:find('if (mine == 0)\n            return true;', 1, true) ~= nil)
   check('objects and actors read their tag when added',
     select(2, ps:gsub('setPhaseMask%(MWMP::phaseMaskOf%(ptr%.getCellRef%(%)%.getRefNum%(%)%)%)', '')) == 2)

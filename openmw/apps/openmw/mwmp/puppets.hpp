@@ -377,6 +377,11 @@ namespace MWMP
     void noteRefCause(ESM::RefNum ref, CauseTrigger trigger, int playerId);
     /** Makes a pending cause current for the running script; false when none was pending. */
     bool consumeRefCause(ESM::RefNum ref, CauseTrigger trigger);
+    /** OT3-505, SIM PEER: do player bodies block each other (mp.setPlayerCollision, from the
+     *  server's flags)? Default true = as before. Read by the physics workers: atomic.
+     *  mwphysics/phasefilter.hpp lets two avatar bodies pass when false. */
+    void setPlayerCollision(bool on);
+    bool playerCollision();
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);

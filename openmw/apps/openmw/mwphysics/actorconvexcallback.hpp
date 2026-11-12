@@ -27,7 +27,7 @@ namespace MWPhysics
         // OT3-207: a ref only present in another phase is not there for this actor.
         bool needsCollision(btBroadphaseProxy* proxy) const override
         {
-            return btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy) && phasesCollide(mMe, proxy);
+            return btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy) && bodiesCollide(mMe, proxy);
         }
 
     protected:

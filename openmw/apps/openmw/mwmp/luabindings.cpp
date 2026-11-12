@@ -286,7 +286,17 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             setAvatar(obj.as<MWLua::Object>().id(), on);
+            // OT3-505: the live physics body learns it is (or is no longer) an avatar through
+            // the phase refresh (PhysicsSystem::setPhaseMask); one added later reads the
+            // registry (PhysicsSystem::addActor).
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (!ptr.isEmpty())
+                MWBase::Environment::get().getWorld()->phaseTagChanged(
+                    ptr, phaseMaskOf(ptr.getCellRef().getRefNum()));
         };
+        // OT3-505, sim peer: the server's rule ([rules] playerCollision, world pvp) for avatar
+        // bodies blocking each other. true = they block (the default, as before).
+        api["setPlayerCollision"] = [](bool on) { setPlayerCollision(on); };
         // OT3-105: the avatar's player is busy (menu/dialogue) -- peer AI starts no fight with it.
         api["setAvatarBusy"] = [](const sol::object& obj, bool busy) {
             if (!obj.is<MWLua::Object>())

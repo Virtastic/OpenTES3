@@ -49,7 +49,7 @@ namespace MWPhysics
             // OT3-207: overlaps with another phase's refs do not push us out.
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
-                return btCollisionWorld::ContactResultCallback::needsCollision(proxy) && phasesCollide(mMe, proxy);
+                return btCollisionWorld::ContactResultCallback::needsCollision(proxy) && bodiesCollide(mMe, proxy);
             }
 
             btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper* colObj0Wrap,

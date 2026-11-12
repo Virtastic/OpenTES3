@@ -57,6 +57,7 @@
 #include "projectile.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/puppets.hpp"
 
 namespace
 {
@@ -488,7 +489,11 @@ namespace MWPhysics
         if (auto found = mObjects.find(ptr.mRef); found != mObjects.end())
             found->second->setPhaseMask(mask);
         else if (auto foundActor = mActors.find(ptr.mRef); foundActor != mActors.end())
+        {
             foundActor->second->setPhaseMask(mask);
+            // OT3-505: the avatar flag rides the same refresh (mp.setAvatar calls it).
+            foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));
+        }
         else
             return false;
         return true;
@@ -598,6 +603,7 @@ namespace MWPhysics
             ptr, shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
 
         actor->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
+        actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505
         mActors.emplace(ptr.mRef, std::move(actor));
     }
 

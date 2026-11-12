@@ -58,6 +58,13 @@ namespace MWPhysics
 
         std::uint64_t getPhaseMask() const { return mPhaseMask.load(std::memory_order_relaxed); }
 
+        /// OT3-505: this body is a remote player's AVATAR on the sim peer (mwmp/puppets.hpp
+        /// setAvatar). Two avatar bodies do not block each other when the server's rule says
+        /// players do not collide (phasefilter.hpp bodiesCollide). Atomic like the mask.
+        void setAvatarBody(bool avatar) { mAvatarBody.store(avatar, std::memory_order_relaxed); }
+
+        bool isAvatarBody() const { return mAvatarBody.load(std::memory_order_relaxed); }
+
     protected:
         MWWorld::Ptr mPtr;
         std::unique_ptr<btCollisionObject> mCollisionObject;
@@ -66,6 +73,7 @@ namespace MWPhysics
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;
         std::atomic<std::uint64_t> mPhaseMask{ 0 };
+        std::atomic<bool> mAvatarBody{ false };
     };
 }
 

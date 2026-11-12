@@ -80,6 +80,10 @@ do
     local boot = mp.getBootCharacter()
     if type(boot) == 'string' and boot ~= '' then desiredCharId = boot end
 end
+-- OT3-505: do player bodies block each other under these SessionWelcome flags? (absent = yes)
+function net.playerBodiesCollide(flags)
+    return not (type(flags) == 'table' and flags.playerCollision == false and flags.pvp ~= true)
+end
 function net.setCharacter(id)
     desiredCharId = (type(id) == 'string' and id ~= '') and id or nil
 end
@@ -648,6 +652,11 @@ dispatch.SessionWelcome = function(msg)
     -- OT3-88: the server's difficulty is the one combat scales with, on this side and the peer's
     -- (whichever rules the body). The engine prefers it over the local slider from here on.
     if type(net.flags.difficulty) == 'number' then pcall(mp.setDifficulty, net.flags.difficulty) end
+    -- OT3-505: players do not block players on the SIM PEER either. The same rule the client
+    -- applies to a stranger's puppet (ghosts.lua bodyKey), world-wide: bodies pass only when
+    -- the server says so and world pvp is off. The engine applies it to avatar bodies only
+    -- (movement; blows and bolts still land), so on a client it changes nothing.
+    if mp.setPlayerCollision then pcall(mp.setPlayerCollision, net.playerBodiesCollide(net.flags)) end
     -- Which movement model this world runs (the WoW model: the client owns its position), so a
     -- scenario asserts the right thing: under it there is no reconcile stream to wait for.
     mp.set('clientAuthority', tostring(net.flags.clientAuthority == true))

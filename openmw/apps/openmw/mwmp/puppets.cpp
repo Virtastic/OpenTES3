@@ -1,6 +1,7 @@
 #include "puppets.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -558,6 +559,21 @@ namespace MWMP
     {
         bool sDifficultySet = false;
         int sDifficulty = 0;
+    }
+
+    namespace
+    {
+        std::atomic<bool> sPlayerCollision{ true };
+    }
+
+    void setPlayerCollision(bool on)
+    {
+        sPlayerCollision.store(on, std::memory_order_relaxed);
+    }
+
+    bool playerCollision()
+    {
+        return sPlayerCollision.load(std::memory_order_relaxed);
     }
 
     void setDifficultyOverride(int difficulty)
