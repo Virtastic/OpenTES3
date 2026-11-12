@@ -2180,7 +2180,36 @@ local eventHandlers = {
     MP_PlayerResurrect = function(data)
         -- standUp: a death the peer never confirmed (playerstate.ts) -- up where we lie.
         if not data.standUp then teleportPlayerTo(data) end
-        toPlayer('MP_DoResurrect', { restoreHp = data.restoreHp == true, standUp = data.standUp == true, hp = data.hp, weakened = data.weakened == true })
+        toPlayer('MP_DoResurrect', { restoreHp = data.restoreHp == true, standUp = data.standUp == true, hp = data.hp, weakened = data.weakened == true,
+            fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }) -- OT3-294: a hold revive's stand-up
+    end,
+
+    -- OT3-294: downed and hold-to-revive (PROTOCOL.md). player.lua (scripts/mp/downed.lua) owns
+    -- the client state; each event is stamped with our id and the session flag, and nothing is
+    -- forwarded at all without the flag ([rules] downed = false: today's behaviour).
+    MP_PlayerDowned = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerDowned', data) end
+    end,
+    MP_ReviveState = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_ReviveState', data) end
+    end,
+    MP_PlayerRevived = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerRevived', data) end
+    end,
+    MP_PlayerDownedEnd = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_PlayerDownedEnd', data) end
+    end,
+    MP_DownedHelp = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_DownedHelp', data) end
+    end,
+    MP_ReviveResult = function(data)
+        local f = (net.flags or {}).downed
+        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_ReviveResult', data) end
     end,
 
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

@@ -3912,9 +3912,75 @@ window.omw = (function(){
 #omw-compass.on{ display:block; }
 #omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:#8a6838; left:50%; }
 #omw-compass .mk{ position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-shadow:0 1px 2px #000; }
+/* ==== OT3-294 DOWNED CSS: BEGIN -- one contiguous block (downed overlay, revive prompt/ring, markers) ==== */
+#omw-downed{ --dn-ink:#f4ecd9; --dn-muted:#c9bb9e; --dn-line:#8a6838; --dn-gold:#e8c86a; --dn-panel:rgba(14,11,8,.82);
+  position:fixed; inset:0; z-index:44; display:none; pointer-events:none; color:var(--dn-ink);
+  font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+#omw-downed.on{ display:block; }
+/* Desaturated, darkened edges: luminance and saturation only, never a red/green cue. */
+#omw-downed .edge{ position:absolute; inset:0; background:radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(0,0,0,.72) 100%);
+  -webkit-backdrop-filter:grayscale(1) brightness(.7); backdrop-filter:grayscale(1) brightness(.7);
+  -webkit-mask-image:radial-gradient(ellipse at center, transparent 40%, #000 85%); mask-image:radial-gradient(ellipse at center, transparent 40%, #000 85%); }
+#omw-downed .panel{ position:absolute; left:50%; bottom:max(16px, 9vh); transform:translateX(-50%); width:min(420px, calc(100vw - 32px));
+  box-sizing:border-box; padding:14px 16px; background:var(--dn-panel); border:1px solid var(--dn-line); border-radius:10px;
+  text-align:center; pointer-events:auto; }
+#omw-downed h2{ margin:0 0 8px; font:600 20px/1.2 Georgia,"Hoefler Text",serif; letter-spacing:.04em; }
+#omw-downed .rings{ display:flex; justify-content:center; align-items:center; gap:14px; margin:4px 0 8px; }
+#omw-downed .ring{ position:relative; width:64px; height:64px; flex:none; }
+#omw-downed .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
+#omw-downed .ring .bg{ fill:none; stroke:rgba(255,255,255,.16); stroke-width:6; }
+#omw-downed .ring .fg{ fill:none; stroke:var(--dn-ink); stroke-width:6; stroke-linecap:round; }
+#omw-downed .ring.hold .fg{ stroke:var(--dn-gold); stroke-dasharray:4 3; }
+#omw-downed .ring .num{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font:700 18px/1 system-ui,sans-serif; }
+#omw-downed .ring.paused .num::after{ content:"II"; font-size:10px; margin-left:3px; opacity:.8; }
+#omw-downed .who{ min-height:1.4em; color:var(--dn-gold); font-weight:600; }
+#omw-downed .why{ min-height:1.4em; color:var(--dn-muted); }
+#omw-downed .acts{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:8px; }
+#omw-downed button{ position:relative; overflow:hidden; min-height:44px; padding:8px 14px; border-radius:6px; cursor:pointer;
+  font:600 13px/1.2 system-ui,sans-serif; color:var(--dn-ink); background:rgba(0,0,0,.35); border:1px solid var(--dn-line);
+  touch-action:none; -webkit-user-select:none; user-select:none; }
+#omw-downed button:focus-visible{ outline:2px solid var(--dn-gold); outline-offset:2px; }
+#omw-downed button[disabled]{ opacity:.55; cursor:default; }
+#omw-downed button .fill{ position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(232,200,106,.28); pointer-events:none; }
+#omw-downed button .lb{ position:relative; }
+#omw-downed kbd{ font:600 11px/1 ui-monospace,monospace; padding:2px 5px; border:1px solid var(--dn-muted); border-radius:3px; }
+#omw-protect{ position:fixed; left:50%; top:38px; transform:translateX(-50%); z-index:44; display:none; padding:3px 10px;
+  border:1px dashed #c9bb9e; border-radius:11px; background:rgba(14,11,8,.6); color:#f4ecd9; font:12px/1.4 system-ui,sans-serif; pointer-events:none; }
+#omw-protect.on{ display:block; }
+.omw-sr{ position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+@media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:18px; } }
+@media (prefers-reduced-motion: reduce){
+  #omw-downed, #omw-downed *, #omw-protect{ animation:none !important; transition:none !important; }
+}
+/* ==== OT3-294 DOWNED CSS: END ==== */
 </style>
 <div id="omw-party" role="region" aria-label="Party members"></div>
 <div id="omw-compass" role="img" aria-label="Party compass"></div>
+<!-- ==== OT3-294 DOWNED MARKUP: BEGIN -- one contiguous block ==== -->
+<div id="omw-downed" aria-hidden="true">
+  <div class="edge"></div>
+  <div class="panel" role="group" aria-labelledby="omw-downed-title">
+    <h2 id="omw-downed-title">You are down</h2>
+    <div class="rings">
+      <div class="ring" id="omw-dn-bleed" role="timer" aria-label="Time until you bleed out">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg>
+        <span class="num" aria-hidden="true"></span></div>
+      <div class="ring hold" id="omw-dn-hold" style="display:none" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg>
+        <span class="num"></span></div>
+    </div>
+    <div class="who" id="omw-dn-who"></div>
+    <div class="why" id="omw-dn-why"></div>
+    <div class="acts">
+      <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d"><span class="fill"></span><span class="lb">Hold <kbd>G</kbd> to give up</span></button>
+      <button type="button" id="omw-dn-help"><span class="lb">Help! <kbd>H</kbd></span></button>
+    </div>
+    <span class="omw-sr" id="omw-dn-giveup-d">Hold for two seconds to respawn now.</span>
+  </div>
+</div>
+<div id="omw-protect" aria-hidden="true">Protected</div>
+<div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
+<!-- ==== OT3-294 DOWNED MARKUP: END ==== -->
 <div id="omw-chat"><div class="feed" id="omw-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
   <div class="bar">
     <div class="chans" id="omw-chans" role="tablist" aria-label="Chat channel"></div>
@@ -5407,6 +5473,113 @@ window.omw = (function(){
     cp.innerHTML = marks;
   }
   setInterval(renderParty, 500);
+  // ==== OT3-294 DOWNED JS: BEGIN -- one contiguous block ====
+  // DOWNED, NOT DEAD. player.lua (scripts/mp/downed.lua) mirrors the server's word as one JSON
+  // value, `downed`, through the same window.omw.state bridge as chat and the party frame, and
+  // this block draws it. The server owns every timer: we only animate from the numbers in the
+  // snapshot, counting from the moment we first saw it (performance.now). No snapshot, or one
+  // without `self`, means we are not down, whatever we drew a moment ago.
+  /*DOWNEDMATH*/
+  var DN_CIRC = 2 * Math.PI * 26;
+  // Remaining ms of a timer the snapshot said was `ms` at `seenAt` (paused: frozen).
+  function dnLeft(ms, seenAt, now, paused){ ms = +ms || 0; return paused ? ms : Math.max(0, ms - (now - seenAt)); }
+  // Dash offset of a ring filled to `frac` (0..1).
+  function dnRing(frac){ return DN_CIRC * (1 - Math.max(0, Math.min(1, +frac || 0))); }
+  // A client-timed hold (the give-up key/button): {at} while held; returns 'fire' once when it completes.
+  function dnHoldStep(h, held, now, ms){
+    if (!held){ h.at = 0; h.fired = false; return 'idle'; }
+    if (!h.at){ h.at = now; h.fired = false; }
+    if (!h.fired && now - h.at >= ms){ h.fired = true; return 'fire'; }
+    return h.fired ? 'done' : 'holding';
+  }
+  /*END DOWNEDMATH*/
+  var DN_GIVEUP_MS = 2000;
+  var dn = { raw: null, snap: null, seenAt: 0, said: '', lastMsg: 0, give: { at: 0, fired: false },
+    keyG: false, btnG: false, padG: false, padH: false };
+  function dnEl(id){ return document.getElementById(id); }
+  function dnSay(text){ var l = dnEl('omw-dn-live'); if (l && text && text !== dn.said){ dn.said = text; l.textContent = text; } }
+  function dnSelf(){ return dn.snap && dn.snap.on && dn.snap.self ? dn.snap.self : null; }
+  function dnPoll(){
+    var m = mpState() || {}, raw = m.downed || '';
+    if (raw === dn.raw) return;
+    dn.raw = raw; dn.snap = pj(raw); dn.seenAt = performance.now();
+    var s = dnSelf(), root = dnEl('omw-downed');
+    if (!root) return;
+    var was = root.classList.contains('on');
+    root.classList.toggle('on', !!s);
+    root.setAttribute('aria-hidden', s ? 'false' : 'true');
+    if (s && !was){ dnSay('You are down. Wait for someone to revive you, hold G to give up, or press H to call for help.'); }
+    if (!s){ dn.give.at = 0; dn.keyG = dn.btnG = dn.padG = false; }
+    if (s){
+      dnEl('omw-dn-who').textContent = s.held ? (s.held.by + ' is reviving you') : '';
+      dnEl('omw-dn-hold').style.display = s.held ? '' : 'none';
+      if (s.held) dnSay(s.held.by + ' is reviving you.');
+    }
+    var msg = dn.snap && dn.snap.msg;
+    if (msg && msg.seq !== dn.lastMsg){ dn.lastMsg = msg.seq; var w = dnEl('omw-dn-why'); if (w) w.textContent = msg.text; dnSay(msg.text); }
+    if (!msg){ var w2 = dnEl('omw-dn-why'); if (w2) w2.textContent = ''; }
+  }
+  setInterval(dnPoll, 100);
+  function dnFrame(){
+    var now = performance.now(), s = dnSelf(), age = now - dn.seenAt;
+    var pr = dnEl('omw-protect'), pms = dn.snap && dn.snap.on ? dnLeft(dn.snap.protectMs, dn.seenAt, now, false) : 0;
+    if (pr){ pr.classList.toggle('on', pms > 0); if (pms > 0) pr.textContent = 'Protected ' + Math.ceil(pms / 1000) + ' s'; }
+    if (s){
+      var left = dnLeft(s.bleedMs, dn.seenAt, now, s.paused), b = dnEl('omw-dn-bleed');
+      // The ring is relative to the most this down has had left (the first PlayerDowned).
+      if (left > (dn.bleedMax || 0)) dn.bleedMax = left;
+      var total = dn.bleedMax || 1;
+      b.querySelector('.fg').style.strokeDasharray = DN_CIRC;
+      b.querySelector('.fg').style.strokeDashoffset = dnRing(left / total);
+      b.querySelector('.num').textContent = Math.ceil(left / 1000);
+      b.classList.toggle('paused', !!s.paused);
+      b.setAttribute('aria-label', Math.ceil(left / 1000) + ' seconds until you bleed out' + (s.paused ? ' (paused while you are being revived)' : ''));
+      if (s.held){
+        var hc = dnEl('omw-dn-hold'), el = Math.min(s.held.holdMs, (s.held.elapsedMs || 0) + age);
+        hc.querySelector('.fg').style.strokeDasharray = DN_CIRC;
+        hc.querySelector('.fg').style.strokeDashoffset = dnRing(1 - el / s.held.holdMs);
+        hc.querySelector('.num').textContent = Math.ceil((s.held.holdMs - el) / 1000);
+      }
+      // Gamepad (if any): Y held gives up, X calls for help (standard mapping).
+      var pads = navigator.getGamepads ? navigator.getGamepads() : [], g = false, h = false;
+      for (var i = 0; pads && i < pads.length; i++){ var p = pads[i]; if (p && p.buttons){ g = g || !!(p.buttons[3] && p.buttons[3].pressed); h = h || !!(p.buttons[2] && p.buttons[2].pressed); } }
+      dn.padG = g;
+      if (h && !dn.padH) dnHelp();
+      dn.padH = h;
+      var st = dnHoldStep(dn.give, dn.keyG || dn.btnG || dn.padG, now, DN_GIVEUP_MS);
+      if (st === 'fire'){ cmd('downed:giveup'); dnSay('Giving up.'); }
+      var fill = dnEl('omw-dn-giveup').querySelector('.fill');
+      fill.style.width = (dn.give.at ? Math.min(100, (now - dn.give.at) / DN_GIVEUP_MS * 100) : 0) + '%';
+      var hb = dnEl('omw-dn-help'), cd = dnLeft(s.helpReadyMs, dn.seenAt, now, false);
+      hb.disabled = cd > 0;
+      hb.querySelector('.lb').innerHTML = cd > 0 ? ('Help again in ' + Math.ceil(cd / 1000) + ' s') : 'Help! <kbd>H</kbd>';
+    } else { dn.bleedMax = 0; }
+    requestAnimationFrame(dnFrame);
+  }
+  requestAnimationFrame(dnFrame);
+  function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay('You called for help.'); } }
+  (function(){
+    var gb = dnEl('omw-dn-giveup'), hb = dnEl('omw-dn-help');
+    if (!gb || !hb) return;
+    // Touch and mouse: press and hold the button. Keyboard focus: hold Space or Enter on it.
+    gb.addEventListener('pointerdown', function(e){ e.preventDefault(); dn.btnG = true; try { gb.setPointerCapture(e.pointerId); } catch (x) {} });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(t){ gb.addEventListener(t, function(){ dn.btnG = false; }); });
+    gb.addEventListener('keydown', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); dn.btnG = true; } });
+    gb.addEventListener('keyup', function(e){ if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); dn.btnG = false; } });
+    gb.addEventListener('click', function(e){ e.preventDefault(); });
+    hb.addEventListener('click', function(){ dnHelp(); });
+  })();
+  // G / H while down, in the capture phase like the T/O keys below (the engine never sees them).
+  window.addEventListener('keydown', function(e){
+    if (!dnSelf() || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var k = (e.key || '').toLowerCase();
+    if (k === 'g'){ e.preventDefault(); e.stopImmediatePropagation(); dn.keyG = true; }
+    else if (k === 'h' && !e.repeat){ e.preventDefault(); e.stopImmediatePropagation(); dnHelp(); }
+  }, true);
+  window.addEventListener('keyup', function(e){ if ((e.key || '').toLowerCase() === 'g') dn.keyG = false; }, true);
+  window.addEventListener('blur', function(){ dn.keyG = false; dn.btnG = false; });
+  // ==== OT3-294 DOWNED JS: END ====
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal
   // (the engine's A_Social action also fires on O). The Lua one lands a frame later, so

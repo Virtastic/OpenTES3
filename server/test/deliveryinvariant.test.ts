@@ -32,7 +32,14 @@ function tsFiles(dir: string): string[] {
 function serverSentEvents(): Map<string, string> {
   const sent = new Map<string, string>();
   for (const f of tsFiles(join(ROOT, 'server', 'src'))) {
-    for (const m of readFileSync(f, 'utf8').matchAll(/\.sendEvent\(\s*['"]([A-Za-z0-9_]+)['"]/g)) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/\.sendEvent\(\s*['"]([A-Za-z0-9_]+)['"]/g)) {
+      if (!sent.has(m[1]!)) sent.set(m[1]!, f);
+    }
+    // Modules with an injected sender (core/downed.ts, core/trade.ts): `this.d.send(p, 'Name'`
+    // and downed.ts's audience helper `this.tell(s, 'Name'`. OT3-294's events went out only this
+    // way, so the scan above never saw them.
+    for (const m of src.matchAll(/this\.(?:d\.send|tell)\(\s*\w+,\s*['"]([A-Za-z0-9_]+)['"]/g)) {
       if (!sent.has(m[1]!)) sent.set(m[1]!, f);
     }
   }
@@ -66,6 +73,13 @@ test('every event the server sends is handled in the global context (global.lua 
   assert.ok(sent.size > 40 && handled.size > 40, `the scan found too little to mean anything (${sent.size} sent, ${handled.size} handled)`);
   const missing = [...sent].filter(([name]) => !handled.has('MP_' + name)).map(([name, f]) => `${name} (${f})`);
   assert.deepEqual(missing, [], 'server events that land nowhere: ' + missing.join(', '));
+});
+
+test('the scan sees the injected senders (OT3-294 downed events)', { skip }, () => {
+  const sent = serverSentEvents();
+  for (const n of ['PlayerDowned', 'ReviveState', 'PlayerRevived', 'PlayerDownedEnd', 'DownedHelp', 'ReviveResult']) {
+    assert.ok(sent.has(n), `${n} is found as sent`);
+  }
 });
 
 test('the scan would catch the SelfSkillUse gap (negative control)', { skip }, () => {

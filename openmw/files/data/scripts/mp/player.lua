@@ -720,6 +720,46 @@ local function testEquipTick()
     end
 end
 
+-- OT3-294: DOWNED, NOT DEAD. The client state lives in scripts/mp/downed.lua (pure, tested);
+-- this is its wiring. The server owns the timers: what we keep is what it last said, mirrored
+-- to the page as one JSON value (`downed`, the same window.omw.state bridge chat and the party
+-- frame use) whenever it changes. The engine's own dead state still blocks movement, attack,
+-- magic, items and the inventory while we are down; the page draws the overlay.
+-- Existing game sounds only, through openmw.ambient (UI-level, no position).
+local DOWNED_SOUNDS = {
+    down = 'Health Damage', other_down = 'Health Damage', complete = 'restoration hit',
+    bleedout = 'Spell Failure Restoration', help = 'mysticism hit', loop = 'restoration cast',
+}
+local downedState = require('scripts.mp.downed').new({
+    now = function() return core.getRealTime() end,
+    send = function(name, body) mp.sendEvent(name, body) end,
+    sound = function(kind)
+        local okA, ambient = pcall(require, 'openmw.ambient')
+        if not okA or not ambient then return end
+        if kind == 'loop_start' then pcall(ambient.playSound, DOWNED_SOUNDS.loop, { loop = true, volume = 0.6 })
+        elseif kind == 'loop_stop' then pcall(ambient.stopSound, DOWNED_SOUNDS.loop)
+        elseif DOWNED_SOUNDS[kind] then pcall(ambient.playSound, DOWNED_SOUNDS[kind]) end
+    end,
+    publish = function(snap) mp.set('downed', json.encode(snap)) end,
+})
+local downedJoined = false
+local function downedTick()
+    local joined = mp.status().state == 'Joined'
+    -- A new session forgets the old one's downs; the server re-sends what is true on join.
+    if joined ~= downedJoined then downedJoined = joined; if not joined then downedState.reset() end end
+    if not downedState.isOn() then downedState.flush(); return end
+    local okD, dead = pcall(types.Actor.isDead, self)
+    local pos = self.position
+    local okY, yaw = pcall(function() return self.rotation:getYaw() end)
+    downedState.tick({
+        dead = okD and dead == true,
+        pos = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
+        yaw = okY and yaw or 0,
+        cellKey = cellKey(),
+    })
+    downedState.flush()
+end
+
 -- One command from the page. Everything the overlays and the harness can ask for is a
 -- string matched here; the caller acks each one back to the page (see pollCommands).
 -- OT3-6: a release build answers only what the page itself sends. Everything else here is a
@@ -730,11 +770,15 @@ local TEST_HOOKS = (function()
     return ok and type(flags) == 'table' and flags.testHooks == true
 end)()
 local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
-    pause = true, profile = true, social = true, uimode = true, where = true, plates = true }
+    pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
+    downed = true } -- OT3-294
 
 local function dispatch(cmd)
     if type(cmd) ~= 'string' then return end
     if not TEST_HOOKS and not PAGE_COMMANDS[cmd:match('^[^:]*')] then return end
+    -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
+    if cmd == 'downed:giveup' then downedState.giveUp(); return end
+    if cmd == 'downed:help' then downedState.callHelp(); return end
     do
         -- Phase C: 'social:<Op>:<arg>'. The arg is a display NAME for FriendRequest and
         -- BlockAdd (what a player types) and an ACCOUNT KEY for everything else, matching
@@ -1518,6 +1562,7 @@ local script = {
             testEquipTick()
             barterMirrorTick()
             movementTick()
+            downedTick() -- OT3-294
         end,
     },
     eventHandlers = {
@@ -1630,6 +1675,15 @@ local script = {
             if hp then identity.notePeerBars(hp) end
             mp.resurrect()
             if hp then types.Actor.stats.dynamic.health(self).current = hp end
+            -- OT3-294: a hold revive stands us up tired (fatigueFraction of base) and protected.
+            if data and data.standUp and tonumber(data.fatigueFraction) then
+                pcall(function()
+                    local f = types.Actor.stats.dynamic.fatigue(self)
+                    f.current = math.max(0, math.floor(f.base * tonumber(data.fatigueFraction)))
+                end)
+            end
+            downedState.onResurrect(data)
+            downedState.flush()
             if data and data.restoreHp then
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
@@ -1643,8 +1697,19 @@ local script = {
                 end
             end
         end,
+        -- OT3-294: downed and hold-to-revive, forwarded by global.lua only with flags.downed.
+        MP_PlayerDowned = function(data) downedState.onDowned(data); downedState.flush() end,
+        MP_ReviveState = function(data) downedState.onReviveState(data); downedState.flush() end,
+        MP_PlayerRevived = function(data) downedState.onRevived(data); downedState.flush() end,
+        MP_PlayerDownedEnd = function(data) downedState.onDownedEnd(data); downedState.flush() end,
+        MP_DownedHelp = function(data) downedState.onHelp(data); downedState.flush() end,
+        MP_ReviveResult = function(data) downedState.onResult(data); downedState.flush() end,
         -- OT3-99: bodies to plate, from global.lua pushNameplates (re-sent when they change).
         MP_Nameplates = function(data)
+            -- OT3-294: the downed events carry ids only; the bodies in view carry the names.
+            local names = {}
+            for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name end end
+            downedState.setNames(names)
             if not plates then
                 local ok, env = pcall(nameplates.engineEnv)
                 if not ok then return end

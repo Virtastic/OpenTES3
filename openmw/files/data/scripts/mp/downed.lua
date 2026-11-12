@@ -1,0 +1,471 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+--
+-- OT3-294: DOWNED, NOT DEAD -- the client half (PROTOCOL.md "Downed and hold-to-revive").
+-- The server owns every timer, the range check and completion (server/src/core/downed.ts);
+-- this module only keeps what the server last said, animates nothing itself (the page does,
+-- from the numbers in the snapshot) and turns the player's input into intent:
+--   ReviveStart {id} / ReviveCancel {} / DownedGiveUp {} / DownedHelp {}.
+--
+-- One instance lives in player.lua. It holds three things:
+--   self    -- the LOCAL player's down (bleed-out, who is reviving us, the reason a hold ended)
+--   others  -- every other downed player the server told us about (marker, prompt, party frame)
+--   revive  -- the hold WE are doing on someone (pending until the server's ReviveState says
+--              it started; the ring runs from that moment, not from the key press)
+-- Nothing happens without the session flag (`flags.downed`): global.lua forwards the events
+-- only when it is present and stamps it on each one (data.flag), and every entry point here
+-- checks it, so a world with `[rules] downed = false` behaves exactly as before.
+--
+-- Pure: every engine touch (clock, wire, sound, page) is injected, so wasm-build/lua-tests/run.lua
+-- executes the state machine directly.
+local M = {}
+
+M.HELP_BURST = 2      -- = server HELP_BURST (core/downed.ts)
+M.HELP_EVERY = 5      -- seconds per token, = HELP_EVERY_MS
+M.RANGE_SLACK = 24    -- units past flags.downed.range before WE let go (the server re-checks anyway)
+M.FACING_COS = 0.77   -- ~40 degrees either side of where the camera looks
+M.MSG_SECONDS = 4
+
+-- Why a hold on US ended, in plain words (ReviveState without byId).
+M.CANCEL_TEXT = {
+    released = '%s let go.',
+    too_far = '%s moved too far away.',
+    reviver_down = '%s went down.',
+    reviver_moved_cell = '%s left the area.',
+    reviver_left = '%s disconnected.',
+    busy = '%s opened a menu.',
+    replaced = '%s stopped reviving you.',
+}
+-- Why OUR ReviveStart was refused (ReviveResult).
+M.REFUSE_TEXT = {
+    too_far = 'Too far away.',
+    busy = 'Close the menu first.',
+    already = '%s is already being revived.',
+    not_downed = '%s is not down any more.',
+    not_allowed = 'You cannot revive %s.',
+    self = 'You cannot revive yourself.',
+}
+M.END_TEXT = {
+    bleedout = 'You bled out.',
+    giveup = 'You gave up.',
+    wipe = 'Nobody can reach you.',
+}
+-- Why WE let go (tick causes): only the ones worth saying.
+M.LETGO_TEXT = {
+    too_far = 'You moved too far away.',
+    menu = 'Revive cancelled.',
+    combat = 'Revive cancelled.',
+    knocked = 'You were knocked down.',
+    down = nil,
+}
+
+local function num(v, d)
+    v = tonumber(v)
+    if v == nil or v ~= v then return d end
+    return v
+end
+
+local function fmt(t, name)
+    if not t then return nil end
+    if t:find('%s', 1, true) then return string.format(t, name) end
+    return t
+end
+
+-- deps = { now() -> seconds, send(name, body), sound(kind), publish(snapshotTable) }
+function M.new(deps)
+    local S = {
+        flag = nil, me = nil,
+        self = nil,          -- { bleedMs, at, downs, held = {byId, holdMs, at} | nil }
+        others = {},         -- id -> { id, bleedMs, at, cellKey, x, y, z, held = {byId, holdMs, at}, helpAt }
+        revive = nil,        -- { id, state = 'pending'|'holding', holdMs, at, pressedAt }
+        protectUntil = 0,
+        help = { tokens = M.HELP_BURST, at = nil },
+        names = {},
+        mode = 'hold',
+        prompt = nil,
+        msg = nil, msgSeq = 0,
+        ping = nil, pingSeq = 0,
+        dirty = true,
+    }
+
+    local function now() return deps.now() end
+    local function nameOf(id)
+        local n = S.names[id]
+        if n and n ~= '' then return n end
+        return 'Someone'
+    end
+    local function say(text)
+        if not text or text == '' then return end
+        S.msgSeq = S.msgSeq + 1
+        S.msg = { seq = S.msgSeq, text = text, at = now() }
+        S.dirty = true
+    end
+    local function sound(kind) if deps.sound then pcall(deps.sound, kind) end end
+    local function send(name, body) deps.send(name, body or {}) end
+    local function isMe(id) return S.me ~= nil and id == S.me end
+    local function on() return S.flag ~= nil end
+
+    -- Every forwarded event carries the session flag and our own id (global.lua).
+    local function take(d)
+        if type(d) ~= 'table' then return false end
+        if type(d.flag) == 'table' then S.flag = d.flag elseif d.flag == nil then return false end
+        if type(d.me) == 'number' then S.me = d.me end
+        return type(d.id) == 'number'
+    end
+
+    local function stopRevive(sendCancel)
+        if not S.revive then return end
+        if sendCancel then send('ReviveCancel', {}) end
+        if S.revive.state == 'holding' then sound('loop_stop') end
+        S.revive = nil
+        S.dirty = true
+    end
+
+    function S.setNames(map)
+        for id, n in pairs(map or {}) do S.names[id] = n end
+    end
+    function S.setMode(mode)
+        S.mode = (mode == 'toggle') and 'toggle' or 'hold'
+        S.dirty = true
+    end
+    function S.isOn() return on() end
+    function S.isDowned() return S.self ~= nil end
+    function S.reviving() return S.revive ~= nil end
+
+    -- A new session: nothing the old one said is true any more; the server re-syncs on join.
+    function S.reset()
+        S.flag, S.self, S.others, S.revive, S.prompt = nil, nil, {}, nil, nil
+        S.protectUntil = 0
+        S.dirty = true
+    end
+
+    -- PlayerDowned {id, bleedMs, downs, cellKey, x, y, z} (bleedMs = remaining NOW)
+    function S.onDowned(d)
+        if not take(d) then return end
+        local bleed = math.max(0, num(d.bleedMs, 0))
+        if isMe(d.id) then
+            local fresh = S.self == nil
+            S.self = { bleedMs = bleed, at = now(), downs = num(d.downs, 1), held = nil }
+            S.protectUntil = 0
+            stopRevive(false) -- going down ends our own hold (the server cancels it too)
+            if fresh then sound('down') end
+        else
+            local o = S.others[d.id] or {}
+            o.id, o.bleedMs, o.at = d.id, bleed, now()
+            o.cellKey, o.x, o.y, o.z = d.cellKey, num(d.x, 0), num(d.y, 0), num(d.z, 0)
+            o.held = nil
+            if not S.others[d.id] then sound('other_down') end
+            S.others[d.id] = o
+        end
+        S.dirty = true
+    end
+
+    -- ReviveState {id, byId?, holdMs?, bleedMs, reason?}
+    function S.onReviveState(d)
+        if not take(d) then return end
+        local bleed = math.max(0, num(d.bleedMs, 0))
+        local by = type(d.byId) == 'number' and d.byId or nil
+        if isMe(d.id) then
+            -- The server says we are down: we are, whatever we thought.
+            S.self = S.self or { downs = 1 }
+            S.self.bleedMs, S.self.at = bleed, now()
+            if by then
+                S.self.held = { byId = by, holdMs = math.max(1, num(d.holdMs, 5000)), at = now() }
+                say(nameOf(by) .. ' is reviving you.')
+            else
+                local was = S.self.held
+                S.self.held = nil
+                if was then say(fmt(M.CANCEL_TEXT[d.reason or ''] or M.CANCEL_TEXT.replaced, nameOf(was.byId))) end
+            end
+        else
+            local o = S.others[d.id]
+            if not o then
+                -- A ReviveState for someone we never saw go down: the server says they are.
+                o = { id = d.id, cellKey = nil, x = 0, y = 0, z = 0, unplaced = true }
+                S.others[d.id] = o
+            end
+            o.bleedMs, o.at = bleed, now()
+            o.held = by and { byId = by, holdMs = math.max(1, num(d.holdMs, 5000)), at = now() } or nil
+            local r = S.revive
+            if r and r.id == d.id then
+                if by and isMe(by) then
+                    if r.state ~= 'holding' then sound('loop_start') end
+                    r.state, r.holdMs, r.at = 'holding', math.max(1, num(d.holdMs, 5000)), now()
+                elseif by then
+                    stopRevive(false) -- someone else got there first
+                    say(fmt(M.REFUSE_TEXT.already, nameOf(d.id)))
+                else
+                    local cause = d.reason
+                    stopRevive(false)
+                    if cause and cause ~= 'released' and cause ~= 'replaced' then
+                        say(cause == 'too_far' and 'You moved too far away.' or 'Revive cancelled.')
+                    end
+                end
+            end
+        end
+        S.dirty = true
+    end
+
+    -- PlayerRevived {id, byId, method, protectMs}
+    function S.onRevived(d)
+        if not take(d) then return end
+        if isMe(d.id) then
+            S.self = nil
+            S.protectUntil = now() + math.max(0, num(d.protectMs, 0)) / 1000
+            sound('complete')
+            say(d.method == 'spell' and (nameOf(d.byId) .. ' healed you back up.') or (nameOf(d.byId) .. ' revived you.'))
+        else
+            S.others[d.id] = nil
+            if S.revive and S.revive.id == d.id then stopRevive(false) end
+            if isMe(d.byId) then
+                sound('complete')
+                say('You revived ' .. nameOf(d.id) .. '.')
+            end
+        end
+        S.dirty = true
+    end
+
+    -- PlayerDownedEnd {id, reason}
+    function S.onDownedEnd(d)
+        if not take(d) then return end
+        if isMe(d.id) then
+            S.self = nil
+            if d.reason == 'bleedout' or d.reason == 'wipe' then sound('bleedout') end
+            say(M.END_TEXT[d.reason or ''])
+        else
+            S.others[d.id] = nil
+            if S.revive and S.revive.id == d.id then stopRevive(false) end
+        end
+        S.dirty = true
+    end
+
+    -- DownedHelp {id, cellKey, x, y, z} (never to the sender)
+    function S.onHelp(d)
+        if not take(d) or isMe(d.id) then return end
+        local o = S.others[d.id]
+        if o then
+            o.helpAt = now()
+            if d.cellKey then o.cellKey, o.x, o.y, o.z = d.cellKey, num(d.x, o.x), num(d.y, o.y), num(d.z, o.z); o.unplaced = nil end
+        end
+        S.pingSeq = S.pingSeq + 1
+        S.ping = { seq = S.pingSeq, id = d.id, name = nameOf(d.id) }
+        sound('help')
+        say(nameOf(d.id) .. ' calls for help!')
+    end
+
+    -- ReviveResult {ok: false, id, reason} -- to us only
+    function S.onResult(d)
+        if not on() or type(d) ~= 'table' or d.ok == true then return end
+        if S.revive and (d.id == nil or d.id == 0 or d.id == S.revive.id) then stopRevive(false) end
+        say(fmt(M.REFUSE_TEXT[d.reason or ''] or 'You cannot revive them now.', nameOf(d.id)))
+    end
+
+    -- PlayerResurrect (via MP_DoResurrect): ANY resurrect means we are up -- the server's word.
+    function S.onResurrect(d)
+        local was = S.self ~= nil
+        S.self = nil
+        if type(d) == 'table' and d.standUp and num(d.protectMs, 0) > 0 then
+            S.protectUntil = now() + num(d.protectMs, 0) / 1000
+        end
+        if was or S.protectUntil > 0 then S.dirty = true end
+    end
+
+    -- The Activate key went down on a player's body (global.lua: MP_PuppetActivated {id}).
+    -- Returns what it did: 'start' | 'cancel' | nil (not ours to handle -- today's behaviour).
+    function S.activate(id, pressedAt)
+        if not on() or type(id) ~= 'number' or isMe(id) then return nil end
+        local o = S.others[id]
+        if not o then return nil end
+        if S.self then say(M.REFUSE_TEXT.not_allowed:format(nameOf(id))); return nil end
+        local r = S.revive
+        if r and r.id == id then
+            if S.mode == 'toggle' then stopRevive(true); return 'cancel' end
+            return nil -- a repeat press while holding (the server ignores it too)
+        end
+        if o.held and not isMe(o.held.byId) then
+            say(fmt(M.REFUSE_TEXT.already, nameOf(id)))
+            return nil
+        end
+        if r then stopRevive(true) end
+        S.revive = { id = id, state = 'pending', holdMs = num(S.flag.holdMs, 5000), at = nil, pressedAt = pressedAt or now() }
+        send('ReviveStart', { id = id })
+        S.dirty = true
+        return 'start'
+    end
+
+    -- Toggle mode: a second press anywhere (not only on the body) lets go.
+    function S.activatePressed()
+        if S.revive and S.mode == 'toggle' and now() - (S.revive.pressedAt or 0) > 0.25 then
+            stopRevive(true)
+            return 'cancel'
+        end
+        return nil
+    end
+
+    local function dist(o, pos)
+        local dx, dy, dz = o.x - pos.x, o.y - pos.y, o.z - pos.z
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+    end
+    S.dist = dist
+
+    -- Why our hold must end this frame, or nil. ctx = { activateHeld, pos = {x,y,z}, cellKey,
+    -- uiMode, combat (weapon/spell drawn or attacking), knocked, dead }. Looking away is NOT
+    -- a cause: the server checks range only, and so do we.
+    function S.cancelCause(ctx)
+        local r = S.revive
+        if not r then return nil end
+        local o = S.others[r.id]
+        if not o then return 'gone' end
+        if ctx.dead or S.self then return 'down' end
+        if S.mode == 'hold' and not ctx.activateHeld then return 'released' end
+        if ctx.uiMode ~= nil then return 'menu' end
+        if ctx.combat then return 'combat' end
+        if ctx.knocked then return 'knocked' end
+        if ctx.pos and not o.unplaced then
+            if o.cellKey and ctx.cellKey and o.cellKey ~= ctx.cellKey then return 'too_far' end
+            if dist(o, ctx.pos) > num(S.flag.range, 150) + M.RANGE_SLACK then return 'too_far' end
+        end
+        return nil
+    end
+
+    -- The prompt: the nearest downed player in range, in front of the camera, nobody else
+    -- holding them. ctx = { pos, yaw, cellKey }. Returns {id, name} or nil.
+    function S.pickPrompt(ctx)
+        if not on() or S.self or S.revive or not ctx.pos then return nil end
+        local best, bestD = nil, nil
+        local range = num(S.flag.range, 150)
+        for id, o in pairs(S.others) do
+            if not o.unplaced and not o.held and (not o.cellKey or not ctx.cellKey or o.cellKey == ctx.cellKey) then
+                local d = dist(o, ctx.pos)
+                if d <= range then
+                    local dx, dy = o.x - ctx.pos.x, o.y - ctx.pos.y
+                    local h = math.sqrt(dx * dx + dy * dy)
+                    -- Standing on top of the body counts as looking at it.
+                    local facing = h < 40 or ((dx * math.sin(ctx.yaw or 0) + dy * math.cos(ctx.yaw or 0)) / h) >= M.FACING_COS
+                    if facing and (not bestD or d < bestD) then best, bestD = id, d end
+                end
+            end
+        end
+        return best and { id = best, name = nameOf(best) } or nil
+    end
+
+    -- One frame. Returns the cancel cause it acted on (tests read it).
+    function S.tick(ctx)
+        local cause = S.cancelCause(ctx)
+        if cause then
+            stopRevive(cause ~= 'gone')
+            say(M.LETGO_TEXT[cause])
+        end
+        local p = S.pickPrompt(ctx)
+        local key = p and (p.id .. ':' .. p.name) or nil
+        local was = S.prompt and (S.prompt.id .. ':' .. S.prompt.name) or nil
+        if key ~= was then S.prompt = p; S.dirty = true end
+        if S.protectUntil > 0 and now() >= S.protectUntil then S.protectUntil = 0; S.dirty = true end
+        if S.msg and now() - S.msg.at > M.MSG_SECONDS then S.msg = nil; S.dirty = true end
+        return cause
+    end
+
+    -- The give-up hold completed on the page (client-timed 2 s).
+    function S.giveUp()
+        if not on() or not S.self then return false end
+        send('DownedGiveUp', {})
+        return true
+    end
+
+    -- Help: mirrors the server's bucket (2, one back per 5 s) so the button shows the cooldown.
+    function S.helpReadyIn()
+        local h = S.help
+        if h.at == nil then return 0 end
+        local tokens = math.min(M.HELP_BURST, h.tokens + (now() - h.at) / M.HELP_EVERY)
+        if tokens >= 1 then return 0 end
+        return (1 - tokens) * M.HELP_EVERY
+    end
+    function S.callHelp()
+        if not on() or not S.self then return false end
+        local h, t = S.help, now()
+        h.tokens = math.min(M.HELP_BURST, h.tokens + (h.at and (t - h.at) / M.HELP_EVERY or 0))
+        h.at = t
+        if h.tokens < 1 then S.dirty = true; return false end
+        h.tokens = h.tokens - 1
+        send('DownedHelp', {})
+        S.dirty = true
+        return true
+    end
+
+    local function heldView(held, t)
+        if not held then return nil end
+        return { by = nameOf(held.byId), byMe = isMe(held.byId) or nil, holdMs = held.holdMs,
+            elapsedMs = math.floor((t - held.at) * 1000) }
+    end
+    local function bleedLeft(e, t)
+        if e.held then return e.bleedMs end
+        return math.max(0, e.bleedMs - math.floor((t - (e.at or t)) * 1000))
+    end
+
+    -- What the page draws (play/index.html, the OT3-294 block). Times are "as of now"; the page
+    -- animates from the moment it sees a new seq.
+    function S.snapshot()
+        local t = now()
+        local out = { on = on(), mode = S.mode, me = S.me }
+        if not on() then return out end
+        if S.self then
+            out.self = { bleedMs = bleedLeft(S.self, t), paused = S.self.held ~= nil, downs = S.self.downs,
+                held = heldView(S.self.held, t), helpReadyMs = math.floor(S.helpReadyIn() * 1000) }
+        end
+        if S.protectUntil > t then out.protectMs = math.floor((S.protectUntil - t) * 1000) end
+        local list = {}
+        for id, o in pairs(S.others) do
+            list[#list + 1] = { id = id, name = nameOf(id), bleedMs = bleedLeft(o, t), paused = o.held ~= nil,
+                held = heldView(o.held, t), cellKey = o.cellKey, x = o.x, y = o.y, z = o.z,
+                helpAgoMs = o.helpAt and math.floor((t - o.helpAt) * 1000) or nil }
+        end
+        table.sort(list, function(a, b) return a.id < b.id end)
+        out.others = list
+        if S.revive then
+            out.revive = { id = S.revive.id, name = nameOf(S.revive.id), state = S.revive.state, holdMs = S.revive.holdMs,
+                elapsedMs = S.revive.at and math.floor((t - S.revive.at) * 1000) or 0 }
+        end
+        out.prompt = S.prompt
+        out.msg = S.msg and { seq = S.msg.seq, text = S.msg.text } or nil
+        out.ping = S.ping
+        return out
+    end
+
+    -- Publish on change only (a page call per state change, not per frame).
+    function S.flush()
+        if not S.dirty then return false end
+        S.dirty = false
+        if deps.publish then deps.publish(S.snapshot()) end
+        return true
+    end
+
+    return S
+end
+
+-- The 3D marker over each downed body, projected to the viewport for the page.
+-- env = { project(x,y,z) -> sx, sy | nil, screen() -> w, h }. posOf(id) may return the body's
+-- live position (the puppet) or nil (fall back to where the server says they fell).
+M.MARK_DIST = 3500
+function M.marks(others, env, cam, posOf)
+    local out = {}
+    local w, h = env.screen()
+    if not (w and h and w > 0 and h > 0) then return out end
+    for id, o in pairs(others) do
+        if not o.unplaced then
+            local p = posOf and posOf(id) or nil
+            local x, y, z = (p and p.x) or o.x, (p and p.y) or o.y, ((p and p.z) or o.z) + 60
+            local dx, dy, dz = x - cam.x, y - cam.y, z - cam.z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d <= M.MARK_DIST then
+                local sx, sy = env.project(x, y, z)
+                if sx then
+                    out[#out + 1] = { id = id, x = math.floor(sx / w * 1000) / 1000, y = math.floor(sy / h * 1000) / 1000, d = math.floor(d) }
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
+return M

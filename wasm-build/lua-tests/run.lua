@@ -6916,5 +6916,105 @@ do
     avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if pvpEnabled then return end', 1, true) ~= nil)
 end
 
+-- OT3-294: downed, not dead -- the downed player's own client (scripts/mp/downed.lua, wired in
+-- player.lua, drawn by play/index.html). The server owns the timers; this is what we keep.
+print('OT3-294 downed player\'s client')
+do
+  package.loaded['scripts.mp.downed'] = nil
+  local D = require('scripts.mp.downed')
+  local t, sent, sounds, pub = 100, {}, {}, nil
+  local function mk()
+    sent, sounds, pub = {}, {}, nil
+    return D.new({ now = function() return t end, send = function(n, b) sent[#sent + 1] = { n = n, b = b } end,
+      sound = function(k) sounds[#sounds + 1] = k end, publish = function(s) pub = s end })
+  end
+  local FLAG = { holdMs = 5000, range = 150, protectMs = 3000, reviveBy = 'anyone' }
+  local function ev(tbl) tbl.me = 1; tbl.flag = FLAG; return tbl end
+  local function lastSent() return sent[#sent] and sent[#sent].n end
+
+  -- flag absent: nothing, ever (global.lua does not even forward; the module refuses too)
+  local s = mk()
+  s.onDowned({ id = 1, bleedMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0, me = 1 })
+  check('no flag: a PlayerDowned changes nothing', not s.isOn() and not s.isDowned())
+  check('no flag: give up and help send nothing', not s.giveUp() and not s.callHelp() and #sent == 0)
+  s.flush()
+  check('no flag: the page is told off (no overlay)', pub and pub.on == false and pub.self == nil)
+
+  s = mk()
+  s.onDowned(ev({ id = 1, bleedMs = 45000, downs = 1, cellKey = '0,0', x = 10, y = 20, z = 0 }))
+  check('PlayerDowned with our id: we are down', s.isDowned() and sounds[1] == 'down')
+  t = t + 10
+  local snap = s.snapshot()
+  check('the bleed runs down locally from the server\'s number', snap.self.bleedMs == 35000 and snap.self.paused == false)
+  s.names[2] = 'Bob'
+  s.onReviveState(ev({ id = 1, byId = 2, holdMs = 5000, bleedMs = 34000 }))
+  t = t + 3
+  snap = s.snapshot()
+  check('ReviveState with byId: bleed frozen at the server\'s bleedMs, hold ring running',
+    snap.self.bleedMs == 34000 and snap.self.paused and snap.self.held.by == 'Bob' and snap.self.held.holdMs == 5000 and snap.self.held.elapsedMs == 3000)
+  check('"<Name> is reviving you" said', s.msg and s.msg.text == 'Bob is reviving you.')
+  s.onReviveState(ev({ id = 1, bleedMs = 34000, reason = 'released' }))
+  t = t + 4
+  snap = s.snapshot()
+  check('cancel: the hold ring goes, the bleed resumes from the server\'s bleedMs',
+    snap.self.held == nil and not snap.self.paused and snap.self.bleedMs == 30000)
+  check('the reason is said in plain words', s.msg and s.msg.text == 'Bob let go.')
+  s.onReviveState(ev({ id = 1, byId = 2, holdMs = 5000, bleedMs = 30000 }))
+  s.onReviveState(ev({ id = 1, bleedMs = 30000, reason = 'too_far' }))
+  check('too_far reads as moved away', s.msg.text == 'Bob moved too far away.')
+  s.onRevived(ev({ id = 1, byId = 2, method = 'hold', protectMs = 3000 }))
+  snap = s.snapshot()
+  check('PlayerRevived: the overlay goes, protection for protectMs', snap.self == nil and snap.protectMs == 3000 and sounds[#sounds] == 'complete')
+  t = t + 3.1
+  s.tick({ pos = { x = 0, y = 0, z = 0 } })
+  check('protection ends on time', s.snapshot().protectMs == nil)
+
+  -- server says not downed: any resurrect, a DownedEnd; and a ReviveState for us implies downed
+  s = mk()
+  s.onDowned(ev({ id = 1, bleedMs = 15000, downs = 3, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  s.onResurrect({ restoreHp = true })
+  check('a respawn PlayerResurrect clears the overlay whatever we thought', not s.isDowned())
+  s.onReviveState(ev({ id = 1, byId = 2, holdMs = 5000, bleedMs = 9000 }))
+  check('a ReviveState about us means we ARE down (missed PlayerDowned)', s.isDowned() and s.snapshot().self.bleedMs == 9000)
+  s.onDownedEnd(ev({ id = 1, reason = 'bleedout' }))
+  check('PlayerDownedEnd bleedout: overlay gone, said, bleed-out sound', not s.isDowned() and s.msg.text == 'You bled out.' and sounds[#sounds] == 'bleedout')
+  s.onDowned(ev({ id = 1, bleedMs = 15000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  s.reset()
+  check('a new session forgets the down (the server re-syncs on join)', not s.isDowned() and not s.isOn())
+  s.onResurrect({ standUp = true, protectMs = 3000, hp = 10 })
+  check('a stand-up PlayerResurrect alone starts the protection indicator', s.protectUntil > t)
+
+  -- give up (the 2 s hold is timed on the page; the command fires once) and help's bucket
+  s = mk()
+  check('give up while not down sends nothing', not s.giveUp())
+  s.onDowned(ev({ id = 1, bleedMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  check('give up while down sends DownedGiveUp', s.giveUp() and lastSent() == 'DownedGiveUp')
+  sent = {}
+  check('help: two at once (the server\'s burst)', s.callHelp() and s.callHelp() and #sent == 2 and sent[1].n == 'DownedHelp')
+  check('help: the third is held back, with the cooldown shown', not s.callHelp() and #sent == 2 and s.snapshot().self.helpReadyMs > 0)
+  t = t + 5
+  check('help: one back after 5 s', s.helpReadyIn() == 0 and s.callHelp() and #sent == 3)
+
+  -- wiring: player.lua / global.lua / page
+  local MP = './openmw/files/data/scripts/mp/'
+  local pl, gl = io.open(MP .. 'player.lua'):read('*a'), io.open(MP .. 'global.lua'):read('*a')
+  for _, n in ipairs({ 'PlayerDowned', 'ReviveState', 'PlayerRevived', 'PlayerDownedEnd', 'DownedHelp', 'ReviveResult' }) do
+    check('global.lua routes MP_' .. n .. ' to the player only with the flag',
+      gl:find('    MP_' .. n .. " = function(data)\n        local f = (net.flags or {}).downed\n        if f then data.me, data.flag = net.playerId, f; toPlayer('MP_" .. n .. "', data) end", 1, true) ~= nil)
+    check('player.lua handles MP_' .. n, pl:find('        MP_' .. n .. ' = function(data) downedState.', 1, true) ~= nil)
+  end
+  check('PlayerResurrect forwards fatigueFraction and protectMs',
+    gl:find('fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }', 1, true) ~= nil)
+  check('the stand-up sets fatigue to fatigueFraction x base, then clears the overlay',
+    pl:find('f.current = math.max(0, math.floor(f.base * tonumber(data.fatigueFraction)))', 1, true) ~= nil
+    and pl:find('downedState.onResurrect(data)', 1, true) ~= nil)
+  check('the page commands are allowed in a release build', pl:find('downed = true } -- OT3-294', 1, true) ~= nil
+    and pl:find("if cmd == 'downed:giveup' then downedState.giveUp(); return end", 1, true) ~= nil
+    and pl:find("if cmd == 'downed:help' then downedState.callHelp(); return end", 1, true) ~= nil)
+  check('the PlayerDeath resend is untouched', io.open(MP .. 'identity.lua'):read('*a'):find("if dead and wasDead and now - (deathSentAt or 0) >= 5 then", 1, true) ~= nil)
+  check('downed.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/downed.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.downed'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
