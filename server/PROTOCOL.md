@@ -483,8 +483,8 @@ a comment above `applyAvatarDoc` (avatars.lua).
 |---|---|---|
 | level, attribute / skill bases, bar bases | client | applied as sent |
 | bar currents (`dynamic.*.c`) | peer | not sent mid-session; ignored on a later doc; restores carry a gain `g`; a rebuilt body (look change) gets the old body's |
-| attribute damage (`<attr>_damage`) | peer | not sent mid-session; ignored on a later doc; cures reach the body as the relayed effect; a rebuilt body gets the old body's |
-| `spells` | client (learn, forget) and peer (a disease, blight or curse caught there; reported back once) | added only when new to the doc; shed only when an earlier doc granted it |
+| attribute damage (`<attr>_damage`) | peer | not sent mid-session; ignored on a later doc; cures reach the body as the relayed effect, or as `AvatarRestore.ad` when the owner's damage fell without one (OT3-300); a rebuilt body gets the old body's |
+| `spells` | client (learn, forget) and peer (a disease, blight or curse caught there; reported back once) | added only when new to the doc; shed only when an earlier doc granted it, or on `AvatarRestore.cure` (the owner's book dropped it, OT3-300) |
 | `inventory` counts | client | as listed — except ammunition and thrown weapons, which the body spends itself: they may fall to the doc but rise only by what the doc gained since the previous doc |
 | `itemStates` (condition, charge, soul) | peer (wear, cast-on-strike drain, soul) and client (repair, recharge, cast from the item, a new stack) | only stacks whose `itemStatesV` stamp is newer than the body applied |
 | `factions` | client (stored by the server) | applied as sent |
@@ -1175,7 +1175,7 @@ silently skipped every one of them.
 | `QuestSpawn` | S→C on cell entry, or on a client's actor spawn request | `{recordId=string, questId=string?, cellKey=string, forId=u16?, x=, y=, z=, count=?}` — the operator's quest-repair rules replacing an object the character still needs; or (backlog 214) a client's `ObjectSpawnRequest{actor=true, …}` (a `PlaceAtPC` its engine declined to build) forwarded to the cell's holder with its spot, 10/min per player, refused with `ObjectSpawnRefused{reason='rate'}` past that |
 | `SimReady` | S→C | `{ready=bool}` — whether a world peer is simulating yet |
 | `SimAnchors` | S→PEER | `{anchors={{x,y,z,idle=true?}, …}, interiors={cellKey, …}, place={cellKey, x,y,z}?}` — the cells the peer is to simulate (exterior anchor points + interior names) and where its dummy stands. A live anchor loads and ticks the 3x3 around it; one flagged `idle` (OT3-288: an exterior empty for `[simPeer].anchorRingIdleSec`, still within `anchorIdleSec`) keeps only its own cell loaded, with no ring, no navmesh grid and no processing range |
-| `AvatarRestore` | S→PEER | `{id=int, hp?, mp?, ft?}` — restore an avatar's bars from the stored doc |
+| `AvatarRestore` | S→PEER | `{id=int, hp?, mp?, ft?, kd?, ad?, cure?}` — a client restore the peer applies explicitly: bars as `{c, b, g}` (the avatar ADDS the gain `g`); `kd` the owner's fall knocked them down; `ad={[attr]={to, by}}` (OT3-300) the owner's `<attr>_damage` fell without a relayed effect (a shrine, a dialogue service, a script) — the body lowers it by at most `by` and never below `to`; `cure={spellId, …}` (OT3-300) spells the owner's book dropped that the record held — taken off the body whoever granted them, and a peer `spellsAdd` of one within 5 s is dropped as taken before the cure. With no body built yet (a handover) the peer folds all of it into the held doc's seed |
 | `AvatarResurrect` | S→PEER | `{id=int, …}` — the peer-side half of a respawn |
 | `AvatarActiveSpells` / `SelfActiveSpells` / `SelfSpells` / `SelfSkillUse` / `SelfItemStates` / `SelfStats` | S→C | see §M2 and §Phase 4A/4D — the owner-only (`Self*`) and observer (`Avatar*`) halves of the peer's reports |
 | `ActorStripLoot` | S→C cell-wide | `{ref|net, cellKey, reason="unique"}` — see §M4 `ActorDeath` |

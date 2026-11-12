@@ -813,3 +813,44 @@ test("a peer report for an avatar in a cell the peer does not hold never reaches
       && (v as { hp?: { c?: number } }).hp?.c === 30);
   assert.ok(seen, 'the client simulates this cell, so its bars rule');
 });
+
+// OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or
+// restore bought in dialogue, a quest script) reaches the avatar as an explicit AvatarRestore.
+test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise does not', async (t) => {
+  const { peer, a } = await world(t);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 8, speed: 40, speed_damage: 0 });
+  await new Promise((r) => setTimeout(r, 200));
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 2, speed: 40, speed_damage: 3 });
+  const got = await peer.waitEvent('AvatarRestore', (v) => (v as { ad?: unknown }).ad !== undefined, 4000);
+  const ad = (got.value as { id: number; ad: Record<string, { to: number; by: number }> });
+  assert.equal(ad.id, a.playerId);
+  assert.deepEqual(ad.ad, { strength: { to: 2, by: 6 } }, 'only the fall travels; the speed rise is the peer\'s own damage coming back');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 2, speed: 40, speed_damage: 5 });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore' && (e.value as { ad?: unknown }).ad),
+    'a rise of damage sends no cure');
+});
+
+test('a spell the owner drops is cured on the avatar; a peer report of it in flight does not bring it back', async (t) => {
+  const { server, peer, a } = await world(t);
+  // Order 1: the peer's bite report lands first, then the owner cures at a shrine.
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await a.waitEvent('SelfSpells');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['ataxia'] });
+  const cure = await peer.waitEvent('AvatarRestore', (v) => Array.isArray((v as { cure?: unknown }).cure), 4000);
+  assert.deepEqual((cure.value as { cure: string[] }).cure, ['ataxia']);
+  // Order 2: a report the peer took before the cure reached the body arrives after it.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!a.inbox.events.some((e) => e.name === 'SelfSpells'), 'the stale report did not give the owner the disease back');
+  await server.flush();
+  // A spell the record never held is not "cured" (nothing to say to the peer).
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['never had it'] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore'), 'no cure for a spell the record lacked');
+});

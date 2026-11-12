@@ -482,9 +482,28 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       }
     }
   }
+  // OT3-300: A CURE THAT IS NOT A RELAYED EFFECT. The avatar takes attribute damage from a body's
+  // first doc only, so a restore the owner's engine did without a magic effect the relay carries
+  // (a quest script's RestoreAttribute-style line, a temple / NPC service bought in dialogue, a
+  // console command) never reached it: the body fought on drained. A FALL of `<attr>_damage`
+  // against the record is said to the peer explicitly, as "reduce by at most `by`, never below
+  // `to`": a relayed Restore that already healed the body is not counted twice, and damage the
+  // body took since (not yet mirrored here) is not cured with it. Lowers only -- a rise is the
+  // peer's Damage Attribute coming back through the owner -- and bounded by what the record held.
+  const cures: Record<string, { to: number; by: number }> = {};
+  if (field === 'attributes' && had) {
+    for (const [k, v] of Object.entries(map)) {
+      if (!k.endsWith('_damage')) continue;
+      const before = had[k] ?? 0;
+      if (v < before - 0.01) cures[k.slice(0, -'_damage'.length)] = { to: v, by: before - v };
+    }
+  }
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, [field]: map };
   });
+  if (Object.keys(cures).length > 0) {
+    ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, ad: cures });
+  }
   return true;
 }
 
@@ -685,6 +704,13 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
       return false;
     }
   }
+  // OT3-300: A SPELL THE OWNER LOST IS CURED ON THE BODY TOO, explicitly. The avatar sheds only
+  // what an earlier doc granted, so a disease the PEER gave the body (no doc granted it) and the
+  // owner then cured without a relayed effect (a shrine, a temple's cure in dialogue, a script's
+  // RemoveSpell) stayed on the body that fights. Only ids the record held: the cure removes what
+  // the owner's own book already says is gone, nothing a client could not already drop.
+  const recordHad = new Set(ctx.store.getCached(player.charId)?.spells ?? []);
+  const cured = remove.filter((id) => recordHad.has(id));
   ctx.store.update(player.charId, (doc) => {
     const spells = new Set(doc.spells ?? []);
     // A LOCAL dynamic id ("$dynamic3", "Generated:0x1") is one engine's private name for a
@@ -695,8 +721,19 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     for (const id of remove) spells.delete(id);
     doc.spells = [...spells].slice(0, MAX_SPELLS);
   });
+  if (cured.length > 0) {
+    const now = Date.now();
+    const at = (player.spellCuredAt ??= new Map());
+    for (const id of cured) at.set(id, now);
+    if (at.size > 256) for (const [k, t] of at) if (now - t > CURE_RACE_MS) at.delete(k);
+    // Sent before the AvatarState the router sends after this handler, on the same channel.
+    ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, cure: cured });
+  }
   return true;
 }
+// A peer report of a spell the owner cured this recently was taken before the cure reached the
+// body (OT3-300): it is not a new catch, and taking it gave the disease straight back.
+export const CURE_RACE_MS = 5_000;
 
 // Deliberately absurd-only thresholds, exactly like the movement envelope: Morrowind has
 // legitimate bulk (a merchant's stock bought out, 400 arrows, a hoard moved in one go), and a
@@ -1393,6 +1430,15 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     };
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
+    // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
+    const nowMs = Date.now();
+    for (let i = spellsAdd.length - 1; i >= 0; i--) {
+      const t = p.spellCuredAt?.get(spellsAdd[i]!);
+      if (t !== undefined && nowMs - t <= CURE_RACE_MS) {
+        log('info', 'state.peer_spell_after_cure', { player: p.name, spell: spellsAdd[i], msAgo: nowMs - t });
+        spellsAdd.splice(i, 1);
+      }
+    }
     if (spellsAdd.length > 0) {
       ctx.store.update(p.charId, (doc) => {
         const have = new Set(doc.spells ?? []);

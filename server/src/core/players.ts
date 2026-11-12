@@ -156,6 +156,9 @@ export interface Player {
   // When this player's time skip (a rest) was refused: the rest still healed their LOCAL body
   // for hours that never passed, and the raise claim that follows must not land (playerstate).
   restRefusedAt?: number;
+  // OT3-300: spell id -> when the owner's spellbook dropped it (a cure), so a peer disease report
+  // taken before the cure reached the avatar does not give it back (playerstate.ts CURE_RACE_MS).
+  spellCuredAt?: Map<string, number>;
   // #35: the last player whose harmful hit/spell was relayed at this player (PvP kill
   // attribution in server.ts onPlayerDeath, when fresh).
   lastHitBy?: { id: number; name: string; at: number };

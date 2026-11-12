@@ -646,6 +646,15 @@ return {
                         if stats.doc then damageSeeded = true end
                     elseif a then a(self).base = v end
                 end
+                -- A cure the owner's engine did without a relayed effect (OT3-300, avatars.lua
+                -- applyRestore): lower the damage by at most `by`, never below `to`.
+                for name, c in pairs(type(stats.damageCure) == 'table' and stats.damageCure or {}) do
+                    local a = types.Actor.stats.attributes[name]
+                    if a and type(c) == 'table' then
+                        local st = a(self)
+                        st.damage = shared.damageAfterCure(st.damage or 0, c.to, c.by)
+                    end
+                end
                 if types.NPC.objectIsInstance(self) then
                     for name, v in pairs(stats.skills or {}) do
                         local s = types.NPC.stats.skills[name]

@@ -8492,5 +8492,98 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('shared.damageAfterCure -- a cure without a relayed effect, never counted twice (OT3-300)')
+do
+  local R = require('scripts.mp.shared')
+  check('a scripted restore with nothing relayed clears what the owner cleared', R.damageAfterCure(10, 0, 10) == 0)
+  check('a relayed Restore that already healed the body is not counted again', R.damageAfterCure(5, 5, 5) == 5)
+  check('damage the body took since (not mirrored yet) stays', R.damageAfterCure(8, 0, 5) == 3)
+  check('a body below `to` is left alone', R.damageAfterCure(2, 4, 6) == 2)
+  check('no `by`, no change', R.damageAfterCure(7, 0, 0) == 7)
+end
+
+print('avatar.lua -- damageCure lowers attribute damage on the body (OT3-300)')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local a = select(2, av:find('mpAvatarStats = function(stats)', 1, true))
+  local b = a and av:find('\n        end,\n', a, true)
+  check('mpAvatarStats is where this test expects it', a ~= nil and b ~= nil)
+  if a and b then
+    local attrs = {}
+    local function attr(k) attrs[k] = attrs[k] or { base = 40, damage = 0, modifier = 0 }; return function() return attrs[k] end end
+    local env = setmetatable({
+      self = {}, print = function() end, shared = require('scripts.mp.shared'),
+      types = { NPC = { objectIsInstance = function() return false end }, Actor = { stats = {
+        level = function() return {} end,
+        attributes = { strength = attr('strength'), speed = attr('speed') },
+        dynamic = {},
+      } } },
+    }, { __index = _G })
+    local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
+    setfenv(chunk, env)
+    local apply = chunk()
+    apply({ doc = true, attributes = { strength = 50, strength_damage = 10, speed = 40, speed_damage = 6 } })
+    apply({ damageCure = { strength = { to = 0, by = 10 } } }) -- a shrine's restore, no effect relayed
+    check('the scripted restore reaches the body', attrs.strength.damage == 0, tostring(attrs.strength.damage))
+    attrs.speed.damage = 3 -- the relayed Restore Speed healed 3 here already; the owner went 6 -> 3
+    apply({ damageCure = { speed = { to = 3, by = 3 } } })
+    check('...a relayed restore is not counted twice', attrs.speed.damage == 3, tostring(attrs.speed.damage))
+    apply({ doc = true, attributes = { strength = 50, strength_damage = 10 } }) -- a stale doc after the cure
+    check('...and a later doc does not re-drain it', attrs.strength.damage == 0)
+  end
+end
+
+print('avatars.lua -- applyRestore: cures reach the body and the held doc, in either order (OT3-300)')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local book = {}
+    T.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = { id = sid } end
+      return setmetatable(t, { __index = { add = function(_, sid) book[sid] = true end, remove = function(_, sid) book[sid] = nil end } })
+    end
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local events = {}
+    local body = { id = 'rb1', isValid = function() return true end,
+      sendEvent = function(_, name, data) events[#events + 1] = { name = name, data = data } end }
+    local function init(puppets)
+      av.init({ puppets = puppets, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+        kit = { idKey = tostring }, applyItemStates = function() end })
+    end
+    -- A HANDOVER: the seed is held, no body yet. A potion's gain and a shrine's cure land now.
+    init({})
+    av.avatarDocs[5] = { spells = { 'fireball', 'ataxia' },
+      stats = { dynamic = { hp = { c = 30, b = 80 } }, attributes = { strength = 50, strength_damage = 8 } } }
+    av.applyRestore(5, { hp = { c = 70, b = 80, g = 40 }, ad = { strength = { to = 0, by = 8 } }, cure = { 'ataxia' } })
+    local d = av.avatarDocs[5]
+    check('the held seed takes the gain', d.stats.dynamic.hp.c == 70, tostring(d.stats.dynamic.hp.c))
+    check('...the attribute cure', d.stats.attributes.strength_damage == 0)
+    check('...and the spell cure', #d.spells == 1 and d.spells[1] == 'fireball')
+    init({ [5] = { obj = body } })
+    av.applyAvatarDoc(5)
+    check('the body built from it comes up restored and cured', events[1] and events[1].data.dynamic.hp.c == 70
+      and book.ataxia == nil and book.fireball == true)
+    -- A disease the PEER gave this body (no doc granted it), cured by the owner at a shrine.
+    book['rust chancre'] = true
+    events = {}
+    av.applyRestore(5, { cure = { 'rust chancre' } })
+    check('a cure takes a peer-caught spell off the body', book['rust chancre'] == nil and book.fireball == true)
+    av.applyAvatarDoc(5)
+    check('...and a re-applied doc does not bring it back', book['rust chancre'] == nil)
+    -- The other order: the doc that drops a granted spell lands first, the cure after (a no-op).
+    av.avatarDocs[5] = { spells = {} }
+    av.applyAvatarDoc(5)
+    av.applyRestore(5, { cure = { 'fireball' } })
+    check('a cure after the doc already shed it is harmless', book.fireball == nil)
+    events = {}
+    av.applyRestore(5, { ad = { speed = { to = 1, by = 2 } } })
+    check('an attribute cure goes to the body as damageCure', events[1] and events[1].name == 'mpAvatarStats'
+      and events[1].data.damageCure.speed.by == 2 and events[1].data.doc == nil)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -1724,6 +1724,10 @@ local eventHandlers = {
     -- avatar so the peer's next report does not overwrite the heal with the un-restored body.
     MP_AvatarRestore = function(data)
         if not (mp.isSystem()) or not data or not data.id then return end
+        -- OT3-300: the held doc takes it too (a body built from it later -- a cell handover, a
+        -- rebuild -- would otherwise come up without it), and the cures (`ad` attribute damage,
+        -- `cure` spells) land on the body here (avatars.lua applyRestore).
+        av.applyRestore(data.id, data)
         local p = puppets[data.id]
         if not p or not p.obj or not p.obj:isValid() then return end
         -- The owner's fall knocked them down (playerstate.ts hp.kd): so is the avatar.

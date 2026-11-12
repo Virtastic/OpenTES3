@@ -16,6 +16,7 @@ local actors = require('scripts.mp.actors')
 local worldmp = require('scripts.mp.world')
 local quests = require('scripts.mp.quests')
 local reconcile = require('scripts.mp.reconcile')
+local shared = require('scripts.mp.shared')
 
 local M = {}
 -- From global.lua: puppets / remoteIdentity (shared tables), applyItemStates,
@@ -113,10 +114,15 @@ local shedProbeAt = {}
 --   bars current (hp/mp/ft)                       peer    first doc only (avatar.lua barsSeeded); restores
 --                                                         add a gain `g`; a rebuild carries the old body's
 --   attribute damage (<attr>_damage)              peer    first doc only (avatar.lua damageSeeded); cures
---                                                         arrive as the relayed effect; a rebuild carries it
+--                                                         arrive as the relayed effect, or (no effect: a
+--                                                         shrine, a service, a script) as AvatarRestore `ad`
+--                                                         {to, by} (OT3-300, M.applyRestore); a rebuild carries it
 --   spells                                        both    first doc: grant all, shed the template kit; then
 --                                                         add only what is new to the doc, shed only what a
---                                                         doc granted (a disease caught/cured here stands)
+--                                                         doc granted (a disease caught here stands); a spell
+--                                                         the owner's book drops comes off as AvatarRestore
+--                                                         `cure` (OT3-300) whoever granted it
+--   (a gain/cure that lands with no body yet -- a handover -- is folded into the held doc's seed)
 --   inventory counts                              client  as listed, except ammunition / thrown weapons
 --                                                         (the body looses them): fall to the doc, rise only
 --                                                         by what the doc gained (reconcile.spendableWant)
@@ -266,6 +272,63 @@ local function applyAvatarDoc(id)
     -- real stack beside it. An avatar whose quiver slot still pointed at that lone arrow
     -- loosed exactly one shot and then stood there with 19 in the pack (s138).
     pushEquipmentToPuppet(id)
+end
+
+-- A RESTORE OR CURE THE OWNER'S ENGINE DID (OT3-300; playerstate.ts AvatarRestore). Two halves:
+--  * the HELD DOC: its current bars and attribute damage only ever seed a body's first doc, so a
+--    gain or cure that lands while no body is built from it yet (a cell handover: the seed came,
+--    the body spawns next frame) went nowhere and the new body came up at the pre-restore bars.
+--    Folded into the doc, it is in the seed; a body already seeded ignores the doc's `c` anyway.
+--  * the BODY: `ad` = { attr = { to, by } } lowers that attribute's damage by at most `by` and
+--    not below `to` (avatar.lua damageCure: a relayed Restore that already healed it is not
+--    counted twice); `cure` = { spellId, ... } takes those spells off the body whether or not a
+--    doc granted them (a disease caught here and cured by a shrine or a dialogue service).
+function M.applyRestore(id, data)
+    if type(data) ~= 'table' then return end
+    local doc = avatarDocs[id]
+    if doc then
+        local dyn = doc.stats and doc.stats.dynamic
+        for _, k in ipairs({ 'hp', 'mp', 'ft' }) do
+            local r, d = data[k], dyn and dyn[k]
+            if type(r) == 'table' and type(r.g) == 'number' and type(d) == 'table' and type(d.c) == 'number' then
+                local cap = (type(r.b) == 'number' and r.b) or d.b or math.huge
+                d.c = math.max(0, math.min(cap, d.c + r.g))
+            end
+        end
+        local attrs = doc.stats and doc.stats.attributes
+        if type(data.ad) == 'table' and type(attrs) == 'table' then
+            for a, c in pairs(data.ad) do
+                local cur = attrs[a .. '_damage']
+                if type(cur) == 'number' and type(c) == 'table' then
+                    attrs[a .. '_damage'] = shared.damageAfterCure(cur, c.to, c.by)
+                end
+            end
+        end
+        if type(data.cure) == 'table' and type(doc.spells) == 'table' then
+            local gone = {}
+            for _, sid in ipairs(data.cure) do gone[sid] = true end
+            local keep = {}
+            for _, sid in ipairs(doc.spells) do if not gone[sid] then keep[#keep + 1] = sid end end
+            doc.spells = keep
+        end
+    end
+    local p = puppets and puppets[id]
+    if not (p and p.obj and p.obj:isValid()) then return end
+    if type(data.ad) == 'table' then
+        pcall(function() p.obj:sendEvent('mpAvatarStats', { damageCure = data.ad }) end)
+    end
+    if type(data.cure) == 'table' then
+        local obj = p.obj
+        local granted = avatarDocGranted[id]
+        for _, net in ipairs(data.cure) do
+            local sid = worldmp.toLocal(net)
+            pcall(function() types.Actor.spells(obj):remove(sid) end)
+            if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil end
+            -- Reportable again if the world gives it back later (avatarEffectsTick).
+            local rep = M.avatarSpellsReported and M.avatarSpellsReported[id]
+            if rep then rep[sid] = nil end
+        end
+    end
 end
 
 -- What a body that is about to be rebuilt holds that only the peer knows (OT3-278): its current

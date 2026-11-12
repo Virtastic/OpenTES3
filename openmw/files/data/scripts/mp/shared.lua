@@ -57,4 +57,14 @@ function shared.equipWhenReady(types, actor, pending, deadline, now, tag)
     return true
 end
 
+-- What an attribute's damage becomes when the owner's engine lowered theirs from `cur`-ish to `to`
+-- by `by` without an effect the relay carries (OT3-300, playerstate.ts AvatarRestore `ad`): lowered
+-- by at most `by` (damage this body took since, not mirrored by the owner yet, stays) and never
+-- below `to` (a relayed Restore Attribute that already healed this body is not counted twice).
+function shared.damageAfterCure(cur, to, by)
+    cur, to, by = tonumber(cur) or 0, tonumber(to) or 0, tonumber(by) or 0
+    if by <= 0 or cur <= to then return cur end
+    return math.max(0, cur - math.min(by, cur - to))
+end
+
 return shared
