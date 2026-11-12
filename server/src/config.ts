@@ -416,6 +416,8 @@ export interface Config {
     positionClaimCheck: 'enforce' | 'observe' | 'off';
     /** OT3-278 (wire F3): reach against content ref positions. */
     reachCheck: 'observe' | 'enforce' | 'off';
+    /** OT3-278 (false-positives F1): an unexplained same-cell jump over 1024 u: enforce = snap back + cell_jump anomaly; observe = count only. */
+    sameCellJump: 'observe' | 'enforce';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -1055,6 +1057,7 @@ function validate(t: Tree): Config {
       castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
       positionClaimCheck: optEnum(t, 'limits', 'positionClaimCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       reachCheck: optEnum(t, 'limits', 'reachCheck', ['observe', 'enforce', 'off'] as const, 'observe'),
+      sameCellJump: optEnum(t, 'limits', 'sameCellJump', ['observe', 'enforce'] as const, 'enforce'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

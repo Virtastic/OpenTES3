@@ -1914,6 +1914,12 @@ local eventHandlers = {
         if mp.isSystem() then return end
         if data and type(data.kind) == 'string' then toPlayer('MP_ForgetDeclared', { kind = data.kind }) end
     end,
+    -- OT3-278: one surface for any claim the server did not take or held back. The player-
+    -- relevant ones also arrive as a one-time server chat line; this is the dev log trace.
+    MP_Refused = function(data)
+        if type(data) ~= 'table' then return end
+        print(string.format('[mp] refused %s: %s%s', tostring(data.what), tostring(data.why), data.held and ' (held, lands later)' or ''))
+    end,
     MP_SimReady = function(data)
         av.lastSimReady = (data and data.ready) == true
         mp.set('simReady', av.lastSimReady and '1' or '0')

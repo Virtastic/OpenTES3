@@ -543,6 +543,10 @@ positionClaimCheck = "enforce"
 # from the player's last pose is counted (omwmp_wire_checks_total{check="reach"}) and logged;
 # "enforce" also refuses one past 3000 units (beyond any Telekinesis). "off" = known positions only.
 reachCheck = "observe"
+# OT3-278: a same-cell jump over 1024 u with no door activation, cast, conversation, staff move,
+# respawn or join behind it. enforce = refused, snapped back, a cell_jump anomaly; observe =
+# counted (omwmp_refused_total{check="same_cell_jump"}) and let through.
+sameCellJump = "enforce"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

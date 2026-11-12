@@ -880,4 +880,38 @@ test('OT3-278 a skill raise reaches disk within the debounce, without a sweep or
   await new Promise((r) => setTimeout(r, 10_800));
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
   assert.equal(sk?.alchemy, 11, 'the raise was still only in memory');
+// OT3-278 (false-positives F1): a same-cell load door (Vivec Justice Offices trapdoor) sends no
+// DoorState; the client now reports DoorUsed, and a landing on a retail same-cell door
+// destination right after it is not a teleport. A landing elsewhere still is.
+test('a same-cell trapdoor lands; a DoorUsed does not explain a jump to anywhere', async (t) => {
+  const { server } = await boot(t);
+  const CELL = 'Vivec, Justice Offices';
+  const { c: a } = await join(t, server, 'Trapdoor', CELL, 3282, -1885, 400);
+  const { c: b } = await join(t, server, 'Clerk', CELL, 0, 0, 0);
+  const me = server.roster.get(a.playerId)!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  me.lastDeclared = { x: 3282, y: -1885, z: 400, at: Date.now() - 60_000 };
+  a.sendEvent('DoorUsed', { ref: NPC_REF, cellKey: CELL });
+  a.sendCellChange(CELL, -450, -791, -30); // the trapdoor's DODT
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === a.playerId && (v as { x?: number }).x === -450);
+  me.lastDeclared = { x: -450, y: -791, z: -30, at: Date.now() - 60_000 };
+  b.inbox.events.length = 0;
+  a.sendEvent('DoorUsed', { ref: NPC_REF, cellKey: CELL });
+  a.sendCellChange(CELL, 2500, 2500, 0); // nowhere a door leads
+  await fence(a, b);
+  assert.equal(b.inbox.events.filter((e) => e.name === 'PlayerCellChange' && (e.value as { id?: number }).id === a.playerId).length, 0,
+    'a DoorUsed explained a jump to a spot no door leads');
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'trapdoor')).cell_jump, 1);
+});
+
+test('sameCellJump = observe counts an unexplained jump and lets it through', async (t) => {
+  const { server } = await boot(t, {}, { limits: { maxConnsPerIp: 16, sameCellJump: 'observe' } });
+  const { c: a } = await join(t, server, 'Observed');
+  const { c: b } = await join(t, server, 'Seer');
+  const me = server.roster.get(a.playerId)!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  me.lastDeclared = { x: 0, y: 0, z: 0, at: Date.now() - 60_000 };
+  a.sendCellChange('0,0', 3000, 0, 0);
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === a.playerId && (v as { x?: number }).x === 3000);
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'observed')).cell_jump ?? 0, 0);
 });

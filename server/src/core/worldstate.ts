@@ -206,6 +206,7 @@ const WORLD_EVENTS = new Set([
   'ObjectLock',
   'ObjectEnabled',
   'DoorState',
+  'DoorUsed',
   'ContainerOpen',
   'ContainerOpRequest',
   'ObjectTakeRequest',
@@ -1451,6 +1452,8 @@ export class WorldState {
       case 'ObjectLock': this.enqueue(() => this.lock(player, body), this.laneOf(body)); break;
       case 'ObjectEnabled': this.enqueue(() => this.enabled(player, body), this.laneOf(body)); break;
       case 'DoorState': this.enqueue(() => this.door(player, body), this.laneOf(body)); break;
+      // OT3-278 (F1): a LOAD door was activated (a same-cell trapdoor's jump is then explained).
+      case 'DoorUsed': if (!player.system) player.lastTeleportDoorAt = Date.now(); break;
       case 'ScriptEffect': this.scriptEffect(player, body); break;
       case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;

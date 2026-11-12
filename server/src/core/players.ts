@@ -207,6 +207,10 @@ export interface Player {
   lastCastAt?: number;
   casts?: Map<string, number>; // OT3-8: spell id (lowercase) -> when this player last cast it
   lastDoorAt?: number;
+  // OT3-278 (false-positives F1/F2): a LOAD door activated (DoorUsed; it sends no DoorState),
+  // and a move the server itself ordered (staff /goto /summon /send): where to, and when.
+  lastTeleportDoorAt?: number;
+  serverMove?: { cellKey: string; x: number; y: number; z: number; at: number };
   lastDialogueAt?: number;
   // Economy fix 8: an open arrest (the guard's ref key, when), and the NPC last talked to.
   arrestBy?: { key: string; at: number };

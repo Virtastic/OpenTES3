@@ -149,6 +149,8 @@ import { log } from '../log';
 import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { metrics } from '../metrics';
+import { refusals } from '../core/refusals';
+import sameCellDoorTable from '../core/same-cell-doors.json';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
@@ -269,6 +271,29 @@ export const FRIENDLY_SETTLEMENTS = new Set([
 export function settlementOf(cellKey: string): string | undefined {
   const town = cellKey.split(/[,:]/)[0]!.trim().toLowerCase();
   return FRIENDLY_SETTLEMENTS.has(town) ? town : undefined;
+}
+
+// OT3-278 (false-positives F1/F2): what explains a same-cell jump beyond the generic list.
+const SERVER_MOVE_MS = 10_000;
+const DOOR_MS = 5_000;
+const DEST_SLOP = 256;
+const sameCellDoors = new Map<string, number[][]>(
+  Object.entries(sameCellDoorTable as Record<string, number[][]>).map(([k, v]) => [k.toLowerCase(), v]));
+
+/** A move the server itself ordered (staff /goto /summon /send), landing where it said. */
+export function serverMoveExplains(m: Player['serverMove'], cellKey: string, x: number, y: number, z: number, now: number): boolean {
+  return m !== undefined && now - m.at <= SERVER_MOVE_MS && m.cellKey === cellKey
+    && Math.hypot(x - m.x, y - m.y, z - m.z) <= SAME_CELL_JUMP;
+}
+
+/** A load door activated in the last few seconds, landing on a retail same-cell door destination
+ *  (tools/same-cell-doors.mjs). A cell the table does not list (mod content) is taken on the
+ *  activation alone and counted, never refused: the honest case cannot be told apart there. */
+export function doorExplains(at: number | undefined, cellKey: string, x: number, y: number, z: number, now: number): boolean {
+  if (at === undefined || now - at > DOOR_MS) return false;
+  const dests = sameCellDoors.get(cellKey.toLowerCase());
+  if (!dests) { metrics.refused.inc({ check: 'same_cell_door_unlisted' }); return true; }
+  return dests.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP);
 }
 
 export class Connection implements Peer {
@@ -1595,8 +1620,12 @@ export class Connection implements Peer {
         const explained = moving || (player.inChargen === true && isChargenArea(cellKey)) || recent(player.lastCastAt) || recent(player.lastDoorAt)
           // Travel (silt strider, boat, guild guide) fires from a conversation that may have been
           // open far longer than 5 s: an open one explains the jump too (prod 2026-10-20, 53 ku).
-          || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000);
-        if (!explained) {
+          || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
+          || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now);
+        if (!explained && this.ctx.config.limits.sameCellJump === 'observe') {
+          refusals.refuse(player, 'same_cell_jump', 'observed', { client: false, detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
+        } else if (!explained) {
+          refusals.refuse(player, 'same_cell_jump', 'unexplained_teleport', { detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
           metrics.cellChangeRefused.inc();
           this.ctx.moderation.noteAnomaly(player.accountKey, 'cell_jump');
           log('warn', 'conn.cell_change_refused', { player: player.name, account: player.accountKey, cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) });

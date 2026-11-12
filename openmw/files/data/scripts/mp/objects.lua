@@ -630,6 +630,13 @@ function objects.onActivate(object, actor)
         sendAddressed('ObjectLock', object, { lockLevel = nil })
     end
 
+    -- OT3-278 (false-positives F1): a LOAD door sends no DoorState, so a trapdoor whose destination
+    -- is in the same cell looked like a declared teleport and was snapped back. Say it was used;
+    -- the server matches the landing against the retail same-cell door destinations.
+    if types.Door.objectIsInstance(object) and types.Door.isTeleport(object) then
+        sendAddressed('DoorUsed', object, {})
+    end
+
     if types.Door.objectIsInstance(object) and not types.Door.isTeleport(object) then
         -- Rotating door: the builtin activation handler ran before us, so the swing has
         -- already STARTED -- send the intended state now (#199: waiting ~1-1.5 s for Idle
