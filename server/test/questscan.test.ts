@@ -202,6 +202,7 @@ test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);
+const acti = (id: string, script: string) => record('ACTI', [['NAME', z(id)], ['SCRI', z(script)]]);
 const runRecs = () => [
   glob('q_stage'), glob('gamehour'), glob('weather'), glob('shadowed'),
   scpt('playerread', 'Begin PlayerRead\nif ( player->GetItemCount "gold_001" > 5 )\n  "door"->Unlock\nendif\nEnd'), npc('a', 'PlayerRead'),
@@ -218,6 +219,14 @@ const runRecs = () => [
   scpt('chaintail', 'Begin ChainTail\n"crate2"->Disable\nEnd'),
   dial('greeting', 0), info({ id: 'g1', result: 'StartScript FromDialogue' }),
   scpt('loner', 'Begin Loner\nif ( player->GetLevel > 2 )\n  Disable\nendif\nEnd'),
+  // OT3-307: ambience each engine may run for itself, and the near misses that stay world.
+  scpt('drip', 'Begin Drip\nif ( CellChanged == 0 )\n  if ( GetSoundPlaying "Cave Drip" == 0 )\n    PlayLoopSound3DVP "Cave Drip", 1.0, 1.0\n  endif\nendif\nEnd'), acti('drip00', 'Drip'),
+  scpt('banner', 'Begin Banner\nshort ran\nif ( MenuMode == 0 )\n  set ran to random 100\n  if ( ran < 30 )\n    PlayGroup, Idle2\n  endif\nendif\nEnd'), acti('flag', 'Banner'),
+  scpt('hotlava', 'Begin HotLava\nif ( GetSoundPlaying "lava layer" == 0 )\n  PlayLoopSound3DVP "lava layer", 1.0, 1.0\nendif\nHurtStandingActor, 20.0\nEnd'), acti('lava00', 'HotLava'),
+  scpt('flies', 'Begin Flies\nif ( GetSoundPlaying "Flies" == 0 )\n  PlayLoopSound3DVP "Flies", 0.5, 1.0\nendif\nEnd'), npc('corpse', 'Flies'),
+  scpt('creak', 'Begin Creak\nif ( OnActivate == 1 )\n  PlaySound3D "Door Creaky Open"\nendif\nEnd'), acti('gate', 'Creak'),
+  scpt('steam', 'Begin Steam\nif ( machine.state == 1 )\n  PlayGroup Idle2\nendif\nEnd'), acti('steam00', 'Steam'),
+  scpt('blocked', 'Begin Blocked\nif ( GetCollidingPC == 1 )\n  MessageBox "You may not leave."\nendif\nEnd'), acti('wall', 'Blocked'),
 ];
 
 test('run classes: player reads, story globals and dialogue starts are client', () => {
@@ -257,6 +266,26 @@ test('run classes: a script nothing attaches or starts runs on both', () => {
   assert.deepEqual(c.loner.analysis.readsPlayer, ['player-ref']);
 });
 
+test('run classes: a sound / animation group on its own object and nothing else runs on both (OT3-307)', () => {
+  const c = run([runRecs()]).classes;
+  assert.deepEqual([c.drip.run, c.drip.why, c.drip.analysis.cosmetic], ['both', ['ambient'], ['playloopsound3dvp']]);
+  assert.deepEqual([c.banner.run, c.banner.why, c.banner.analysis.cosmetic], ['both', ['ambient'], ['playgroup']]);
+  // HurtStandingActor hurts whoever stands there: run twice it would hurt twice.
+  assert.deepEqual([c.hotlava.run, c.hotlava.why], ['world', ['world-only']]);
+  // carried by an actor: the peer animates it, a client copy is a puppet
+  assert.deepEqual([c.flies.run, c.flies.why], ['world', ['world-only']]);
+  // an activation is forwarded for one player; the sound travels as a ScriptNote instead
+  assert.deepEqual([c.creak.run, c.creak.why], ['world', ['world-only', 'on-activate']]);
+  // reads another ref's script state, which only the peer's copy keeps
+  assert.deepEqual([c.steam.run, c.steam.why], ['world', ['world-only']]);
+  assert.equal(c.steam.analysis.selfOnly, false);
+});
+
+test('run classes: GetCollidingPC / GetStandingPC read the player (OT3-307)', () => {
+  const c = run([runRecs()]).classes;
+  assert.deepEqual([c.blocked.run, c.blocked.why, c.blocked.analysis.readsPlayer], ['client', ['reads-player'], ['pc-func:getcollidingpc']]);
+});
+
 test('run classes: the overrides file is applied last', () => {
   const c = run([runRecs()], { _comment: 'x', overrides: { PlayerRead: { run: 'world', reason: 'test' } } }).classes;
   assert.deepEqual([c.playerread.run, c.playerread.why], ['world', ['override', 'reads-player']]);
@@ -273,7 +302,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
     counts[t.classes[id].run] = (counts[t.classes[id].run] ?? 0) + 1;
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
-  assert.equal(t.report.scriptRun.reasons.unreferenced, counts.both);
+  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0), counts.both);
   assert.match(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 

@@ -84,12 +84,25 @@ const PLAYER_FUNCS = new Set([
   'enableplayermagic', 'disableplayerjumping', 'enableplayerjumping', 'disableplayerlooking',
   'enableplayerlooking', 'disableplayerviewswitch', 'enableplayerviewswitch', 'getplayercontrolsdisabled',
   'fadein', 'fadeout', 'fadeto', 'playbink', 'streammusic', 'wakeuppc', 'getpcinjail', 'getpctraveling',
+  // OT3-307: the player is the one colliding / standing (the pc pattern needs pc first)
+  'getcollidingpc', 'getstandingpc',
 ]);
 const JOURNAL_FUNCS = new Set(['journal', 'setjournalindex', 'getjournalindex', 'addtopic']);
 // Commands that change a reference (the world a player sees): EFFECTS plus combat and AI.
 const REF_WRITES = new Set([...EFFECTS, 'sethealth', 'modhealth', 'startcombat', 'stopcombat', 'aifollowcell', 'aiescortcell', 'setatstart', 'rotate', 'rotateworld', 'setangle', 'setscale', 'equip', 'drop', 'cast', 'explodespell']);
 REF_WRITES.delete('set'); REF_WRITES.delete('journal'); REF_WRITES.delete('setjournalindex'); REF_WRITES.delete('addtopic');
 const isPlayerFunc = (w) => PLAYER_FUNCS.has(w) || /^(get|set|mod|on)?pc[a-z]/.test(w);
+// OT3-307: what only the senses perceive -- a sound or an animation group on the script's OWN
+// object. A script whose every effect is one of these (an ambient loop, a waving banner) reads
+// nothing shared and changes nothing anyone else keeps: each engine can run it for itself.
+const COSMETIC_OPS = new Set(['playsound3d', 'playsound3dvp', 'playloopsound3d', 'playloopsound3dvp', 'stopsound',
+  'playgroup', 'loopgroup']);
+// ...and the ONLY other words such a script may use: control flow and reads of the engine's own
+// local state. A whitelist on purpose: anything else (HurtStandingActor in `lava`, a Rotate, a
+// MessageBox) makes the script a world one, so a new command is never run twice by accident.
+const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif', 'while', 'endwhile', 'set', 'to',
+  'return', 'and', 'or', 'menumode', 'cellchanged', 'getsoundplaying', 'getsecondspassed', 'random',
+  'getcurrentweather', 'getdisabled', 'idle', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']);
 
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
@@ -101,7 +114,8 @@ const isPlayerFunc = (w) => PLAYER_FUNCS.has(w) || /^(get|set|mod|on)?pc[a-z]/.t
 export function analyzeScript(text, globalNames) {
   const locals = new Set();
   const player = new Set(), gRead = new Set(), gWrite = new Set(), writes = new Set(), starts = new Set();
-  let onActivate = false, onDeath = false;
+  const cosmetic = new Set();
+  let onActivate = false, onDeath = false, other = false; // other: a word no ambient script uses
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
   for (const line of lines) {
     const m = line.match(/^(short|long|float)\s+([^\s,;]+)/i);
@@ -127,6 +141,14 @@ export function analyzeScript(text, globalNames) {
       if (!tgt.includes('.') && isGlobal(tgt)) gWrite.add(tgt);
     }
     if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
+    // OT3-307: a command on another ref (`x->Cmd`): the peer's copy of that ref is the one
+    // that counts, so the script is not one each engine can run alone.
+    if (line.includes('->')) other = true;
+    if (cmd && COSMETIC_OPS.has(cmd)) cosmetic.add(cmd);
+    for (const x of toks) {
+      if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w)) continue;
+      other = true; // a ref.var read, a global, any other function or command
+    }
     const arg1 = toks[head + 1];
     if (cmd === 'startscript' && arg1) starts.add(arg1.w ?? arg1.s);
     if (cmd === 'messagebox' && toks.slice(head + 2).some((x) => x.s !== undefined)) player.add('menu');
@@ -148,7 +170,18 @@ export function analyzeScript(text, globalNames) {
     });
   }
   const sorted = (s) => [...s].sort();
-  return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, starts: sorted(starts) };
+  return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, starts: sorted(starts),
+    cosmetic: sorted(cosmetic), selfOnly: !other };
+}
+
+/** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
+ *  animation group on its own object and nothing else a player could tell apart -- no ref
+ *  write, no global write, no StartScript, no command on another ref, no message or 2D sound
+ *  (those need a causer), no OnActivate / OnDeath (those are forwarded for one player), and it
+ *  is not carried by an actor (the peer animates actors; a client copy is a puppet). */
+export function isAmbient(a, onActor) {
+  return a.cosmetic.length > 0 && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
+    && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
 export const isStoryGlobal = (g) => !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g);
@@ -320,6 +353,7 @@ export function load(files) {
   const startup = new Set();      // SSCR targets
   const globals = new Map();      // id -> value
   const attached = new Map();     // script id -> [object ids]
+  const actorAttached = new Set(); // OT3-307: scripts some NPC_ / CREA record carries
   const dials = new Map();        // dial id -> { type, infos: Map(infoId -> info) }
   const cells = new Map();        // cell key -> { refs: Set(objId) }
   const refCells = new Map();     // obj id -> Set(cell key)
@@ -429,6 +463,7 @@ export function load(files) {
           const sid = zstr(s).toLowerCase();
           if (!attached.has(sid)) attached.set(sid, []);
           attached.get(sid).push(id);
+          if (t === 'NPC_' || t === 'CREA') actorAttached.add(sid);
         }
       }
       if (t !== 'INFO' && t !== 'DIAL') dial = null;
@@ -439,7 +474,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, dials, cells, refCells, refsById, interiors, placed };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed };
 }
 
 /** OT3-272: is a placed ref locked in the content files (ESM::CellRef::mIsLocked on load)? */
@@ -474,6 +509,10 @@ export function phaseLocks(placed, refs) {
  *           started by a dialogue result, directly or through a StartScript chain from one (why:
  *           dialogue-started). These evaluate against one character's quest state, which only that
  *           character's client has; the peer has a dummy player and no story globals.
+ *   both    (OT3-307, why: ambient) a world-only script whose only effects are sounds or
+ *           animation groups on its own object (isAmbient): the 30-odd sound_* loops, a waving
+ *           banner. Run on the peer only, nobody would hear or see them; every engine runs its
+ *           own copy instead, and nothing travels.
  *   world   everything else that runs (why: world-only, plus on-activate / on-death when used).
  *           OnActivate alone is NOT a player read: activation is forwarded to the peer, which
  *           runs the object's script for whoever activated. Writes to references (Enable,
@@ -509,6 +548,7 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (story.length) why.push('story-global');
       if (fromDialogue.has(id)) why.push('dialogue-started');
       if (why.length) run = 'client';
+      else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = ['ambient']; }
       else {
         run = 'world'; why = ['world-only'];
         if (a.onActivate) why.push('on-activate');
