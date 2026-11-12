@@ -810,6 +810,38 @@ local function nearestDoor()
     return best
 end
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- OT3-278: the nearest content ref of `recordId` around the player (the 3x3 outdoors, the room
+-- indoors) for which ok(obj) holds. Used by the setenabled: / activate: harness hooks.
+local function nearestContentRef(recordId, ok)
+    local player = playerScript()
+    local best, bestD = nil, math.huge
+    pcall(function()
+        local rec = string.lower(tostring(recordId or ''))
+        local cells = { player.cell }
+        if player.cell.isExterior then
+            cells = {}
+            local gx, gy = player.cell.gridX, player.cell.gridY
+            for dx = -1, 1 do
+                for dy = -1, 1 do
+                    local okc, c = pcall(world.getExteriorCell, gx + dx, gy + dy)
+                    if okc and c then cells[#cells + 1] = c end
+                end
+            end
+        end
+        for _, cell in ipairs(cells) do
+            for _, obj in ipairs(cell:getAll()) do
+                if obj:isValid() and string.lower(obj.recordId) == rec and obj.contentFile and ok(obj) then
+                    local d = (obj.position - player.position):length()
+                    if d < bestD then best, bestD = obj, d end
+                end
+            end
+        end
+    end)
+    return best
+end
+-- @testhook end
+
 local function mirrorDoor(now)
     if now - lastDoorMirror < 0.5 then return end
     lastDoorMirror = now
@@ -2558,6 +2590,31 @@ local eventHandlers = {
         if type(data.id) == 'string' and not actors.killActorByRecord(data.id) then
             print('[mp] mpKillNpc: no actor with record ' .. data.id .. ' in cell')
         end
+    end,
+
+    -- OT3-278: setenabled:<recordId>:<0|1> -- what a dialogue result's Disable/Enable does on
+    -- THIS client: the nearest content ref of that record (any type, the 3x3 around the player)
+    -- is toggled locally, and the engine's own enable note reports it (objects.onScriptNote ->
+    -- ObjectEnabled), so the server sees exactly the event a quest script would cause (s206).
+    mpTestSetEnabled = function(data)
+        local want = data.on == true
+        local best = nearestContentRef(data.id, function(obj) return obj.enabled ~= want end)
+        if not best then
+            print('[mp] mpTestSetEnabled: no ' .. (want and 'disabled' or 'enabled') .. ' ref of ' .. tostring(data.id))
+            return
+        end
+        best.enabled = want
+        print(string.format('[mp] mpTestSetEnabled: %s id=%s enabled=%s', tostring(best.recordId), tostring(best.id), tostring(want)))
+    end,
+    -- OT3-278: activate:<recordId> -- the hand's Activate on the nearest enabled content object of
+    -- that record, through the engine's own activation (activateBy): a world-class OnActivate
+    -- script then takes the ScriptActivate route exactly as a click does (s211).
+    mpTestActivate = function(data)
+        local player = playerScript()
+        local best = nearestContentRef(data.id, function(obj) return obj.enabled end)
+        if not (best and player) then print('[mp] mpTestActivate: no ref of ' .. tostring(data.id)); return end
+        print(string.format('[mp] mpTestActivate: %s id=%s', tostring(best.recordId), tostring(best.id)))
+        best:activateBy(player)
     end,
 
     -- Toggle/lock/unlock the nearest content-file door (the real ref path).

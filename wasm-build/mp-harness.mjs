@@ -77,6 +77,18 @@ async function waitHttp(url, timeoutMs, what) {
 // OMWMP_NET_DELAY_MS). It may be a function receiving the run id, because account names carry
 // the run-id suffix. (v1 also used it for OMW_WORLD_OWNER / OMW_WORLD_MODE; there is one world
 // and no owner now, OT3-31.)
+let phaseTablesCache = null;
+function harnessPhaseTables() {
+  const want = process.env.HARNESS_PHASE_TABLES;
+  if (want !== 'auto') return want;
+  if (phaseTablesCache) return phaseTablesCache;
+  const out = mkdtempSync(join(tmpdir(), 'omw-phase-tables-'));
+  execSync(`sh ${JSON.stringify(join(ROOT, 'server', 'tools', 'build-phase-tables.sh'))} ${JSON.stringify(join(ROOT, 'play', 'mwdata'))} ${JSON.stringify(out)}`, { stdio: 'inherit' });
+  console.log(`[harness] HARNESS_PHASE_TABLES=auto: tables generated in ${out}`);
+  phaseTablesCache = out;
+  return out;
+}
+
 async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // testhost.mjs, NOT server.mjs. main.ts refuses to boot without real game data, a peer
   // binary and a server password (the tier-2 mandate) — right for a deployment, fatal for a
@@ -158,8 +170,15 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // [rules] table. Honour that implicit contract rather than throwing — otherwise those
   // scenarios die before boot with a config error that surfaces as an instant, mystifying
   // 0.0s failure.
+  // HARNESS_EXTRA_CONFIG (OT3-278): TOML merged over EVERY scenario's config for the whole run,
+  // after the scenario's own serverRules (last writer wins per key), e.g. a second pass with
+  // `[sharing]\nscriptClasses = true`. A literal "\n" stands for a newline, so the value can
+  // ride `docker run -e` (run-harness.sh HARNESS_DOCKER_ARGS). Each chunk starts in [rules].
+  const runExtra = (process.env.HARNESS_EXTRA_CONFIG ?? '').replace(/\\n/g, '\n');
+  if (runExtra.trim()) console.log(`[harness] HARNESS_EXTRA_CONFIG merged over this scenario: ${JSON.stringify(runExtra)}`);
+  for (const chunk of [extraRules ?? '', runExtra]) {
   let current = 'rules';
-  for (const raw of (extraRules ?? '').split('\n')) {
+  for (const raw of chunk.split('\n')) {
     const line = raw.trim();
     if (!line) continue;
     const header = /^\[([^\]]+)\]$/.exec(line);
@@ -175,6 +194,14 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     const bucket = sections.get(current);
     const at = key ? bucket.findIndex((l) => new RegExp(`^${key}\\s*=`).test(l)) : -1;
     if (at >= 0) bucket[at] = line; else bucket.push(line);
+  }
+  }
+  // HARNESS_PHASE_TABLES (OT3-278): the scanner's phase tables for every scenario of the run
+  // that does not bring its own OMW_PHASE_TABLES. "auto" = generate them once from play/mwdata
+  // (server/tools/build-phase-tables.sh, ~5 s, into a temp dir, never into the repo); any other
+  // value is a directory that already holds them. Unset = no tables, as before.
+  if (process.env.HARNESS_PHASE_TABLES && !extraEnv.OMW_PHASE_TABLES) {
+    extraEnv = { ...extraEnv, OMW_PHASE_TABLES: harnessPhaseTables() };
   }
   writeFileSync(join(dataDir, 'config.toml'),
     [...sections].map(([name, lines]) => `[${name}]\n${lines.join('\n')}\n`).join(''));
@@ -473,7 +500,10 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // processes this harness drives, and nothing else in CI ever loaded it in a browser -- so
   // a scenario may point a client at it and use the same eval/waitFor/jsErrors machinery.
   // Pair it with opts.waitExpr, since such a page never reaches Joined.
-  const url = opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
+  // opts.rawPath (OT3-278, s300): a page path on the play server opened AS IS -- no world
+  // query, no mp=/mpauto, no fragment -- e.g. '/' (the chooser). Pair with opts.noJoin, which
+  // waits only for the document (single player never joins) and skips the loading-screen gate.
+  const url = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
   const chrome = spawn(CHROME, [
@@ -942,8 +972,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     console.log(`[harness] ${name}: booting ${url}`);
     const boot0 = Date.now();
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
-    const waitExpr = opts.waitExpr ?? 'window.omw.state.state === "Joined"';
-    const waitWhat = opts.waitWhat ?? 'omw.state.state === Joined';
+    const waitExpr = opts.waitExpr ?? (opts.noJoin ? 'document.readyState === "complete"' : 'window.omw.state.state === "Joined"');
+    const waitWhat = opts.waitWhat ?? (opts.noJoin ? 'the page loaded (noJoin)' : 'omw.state.state === Joined');
     // Retail boots stream ~hundreds of MB of game data before the world exists.
     await handle.waitFor(waitExpr, opts.joinTimeoutMs ?? JOIN_TIMEOUT_MS, waitWhat);
     console.log(`[harness] ${name}: reached [${waitWhat}] in ${((Date.now() - boot0) / 1000).toFixed(1)}s`);
@@ -962,7 +992,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // asks the one question the mirrors cannot: is the player actually looking at the game?
     // Deliberately harness-wide rather than one scenario's assertion — a boot that cannot be
     // seen through is never what a scenario meant to test.
-    if (opts.expectStuckLoading !== true) {
+    if (opts.expectStuckLoading !== true && !opts.noJoin) {
       await handle.waitFor(
         "(function(){var el=document.getElementById('loading');"
         + "return !el || el.classList.contains('hide') || el.style.display === 'none';})()",

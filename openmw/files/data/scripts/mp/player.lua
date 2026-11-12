@@ -1371,6 +1371,13 @@ local function dispatch(cmd)
         end
         local killNpc = cmd:match('^killnpc:(.+)$')
         if killNpc then core.sendGlobalEvent('mpKillNpc', { id = killNpc }) end
+        -- setenabled:<recordId>:<0|1>: a dialogue result's Disable/Enable on our copy (s206).
+        local enRec, enOn = cmd:match('^setenabled:(.+):([01])$')
+        if enRec then core.sendGlobalEvent('mpTestSetEnabled', { id = enRec, on = enOn == '1' }) end
+        -- activate:<recordId>: the hand's Activate on the nearest content object of that record
+        -- (a lever, a crank, a chest), through the engine's own activation (s211).
+        local actRec = cmd:match('^activate:(.+)$')
+        if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
         if cmd == 'door:toggle' then core.sendGlobalEvent('mpDoorToggle', {}) end
         -- door:enter: walk through the nearest LOAD door, the way a player does (s117).
         if cmd == 'door:enter' then core.sendGlobalEvent('mpDoorEnter', {}) end
