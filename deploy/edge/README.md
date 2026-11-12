@@ -92,7 +92,10 @@ CDN's published list when it does.
 7. **OAuth redirect URIs**: `https://<PUBLIC_HOST>/auth/google/callback` and
    `https://<PUBLIC_HOST>/auth/discord/callback` at the providers and in
    `[auth.google].redirectUri` / `[auth.discord].redirectUri` (several may be listed, OT3-96).
-8. **Deploy gate**: `deploy/deploy-compose.sh` runs `ci/jenkins/host-gate.sh <PUBLIC_HOST> <APEX_HOST>`
+8. **Config check**: start from `deploy/config.playtest.example.toml` and pass
+   `--config-path <DATA_DIR>/config.toml --config-profile playtest` to `deploy/deploy-compose.sh`:
+   its pre-flight checks the host's file (read-only) and refuses on an ERROR.
+   **Deploy gate**: `deploy/deploy-compose.sh` runs `ci/jenkins/host-gate.sh <PUBLIC_HOST> <APEX_HOST>`
    (including `sp-gate.sh`; `SP_GATE=0` skips it) and `deploy/mp-health.py --probe`.
 9. **No year-long caches on root-level scripts.** Only `/e/<hash>/` and the data archives may
    be `immutable`; the edge and the CDN must not add caching of their own. `sp-gate.sh` fails a

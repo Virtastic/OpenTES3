@@ -12,6 +12,11 @@ spaces goes in double quotes (`"Seyda Neen, Arrille's Tradehouse"`). A dashboard
 (`GET /admin/api/audit`), refusals included. The reply tells you what changed. Staff cannot
 act on someone of equal or higher rank.
 
+**Config.** Before the session, the deployed config.toml passes
+`check-config.mjs --profile playtest` with no ERROR (server/README.md "Configuration for the
+playtest"; `deploy/config.playtest.example.toml`), and the boot log's `config.profile_check`
+line lists only the warnings you accepted.
+
 **Marks.** **T** = covered by a test (most are in `server/test/staff-drill.test.ts`). **R** =
 checked by reading the code only.
 

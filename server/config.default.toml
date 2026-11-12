@@ -717,7 +717,7 @@ returnUrl = ""
 
 # Per provider: register `redirectUri` with the provider EXACTLY as written here.
 # Serving several domains: list one callback per domain, space separated, and register each
-# ("https://a.example/auth/callback/google https://b.example/auth/callback/google"). The one
+# ("https://a.example/auth/google/callback https://b.example/auth/google/callback"). The one
 # on the domain the player came from is used; returnUrl = "" keeps them on that domain.
 #   discord   -> https://discord.com/developers/applications  (OAuth2 -> Redirects)
 #   google    -> https://console.cloud.google.com/apis/credentials  (OAuth client, type "Web")

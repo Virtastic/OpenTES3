@@ -186,6 +186,32 @@ engine-hash check follows the same pin.
 The table above lists the older keys only. Every key, with its default and meaning, is in
 [`config.default.toml`](config.default.toml), which is the reference.
 
+### Configuration for the playtest (OT3-304)
+
+[`deploy/config.playtest.example.toml`](../deploy/config.playtest.example.toml) is the overlay
+for a human playtest behind the CDN -> edge -> engine -> gateway chain: what must be set
+(`[limits] trustedProxies`, `[engine] pin`, SSO-only with the providers' https redirect URIs,
+`[locker] hosts` / `publicBase`, `[admin] allowFrom`, `[server] maxPlayers`, a notification
+target), the open decisions with a recommended value (revive, sign-up, probation, engine
+enforce, kill-effect check), and the defaults to leave alone. Placeholders only.
+
+Check a config before deploying it, through the real loader:
+
+```sh
+node dist/tools/check-config.mjs <config.toml | -> [--profile playtest|production] [--phase-tables <dir>] [--json]
+# in the shipped image (it has the phase tables in /app/phase-tables):
+docker run --rm -i --network none --entrypoint node <PEER_TAG> dist/tools/check-config.mjs - --profile playtest < config.toml
+```
+
+It prints every rule (`src/configcheck.ts`) as ERROR / WARN / INFO / OK with the reason, the
+code that reads the key and the fix; exit 1 on any ERROR, 2 when the loader refuses the file
+(the server would not boot). It never prints a secret. It also flags keys this build does not
+read (a typo, or a key from another branch such as `[limits] cureCheck`) and `<PLACEHOLDER>`
+values left from the example. `deploy/deploy-compose.sh --config-path <host path>` runs it as
+a pre-flight step. At boot the same rules are logged as one `config.profile_check` line (rule
+ids only); `OMW_CONFIG_PROFILE=playtest` selects the profile (default `production`). Boot
+behaviour does not change.
+
 ## Single sign-on (optional)
 
 SSO runs **alongside** account+password — a self-hoster who ignores `[auth]` sees no
