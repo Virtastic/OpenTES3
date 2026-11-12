@@ -8,6 +8,7 @@
 // whose bars come back to the victim as SelfStats. PvP on.
 import assert from 'node:assert/strict';
 import { prepareCast, castAt, FIRE_BITE } from './_spell.mjs';
+import { duel } from './_downed.mjs';
 
 export const serverRules = `
 [content]
@@ -35,6 +36,8 @@ export default async function run(ctx) {
   const at = JSON.parse(await attacker.eval(`JSON.stringify(${puppetOf})`));
   await attacker.cmd(`snapto:${Math.round(at.x + 60)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
   await ctx.sleep(3_000);
+  // OT3-163: a harmful spell on a player also needs consent (pvp.blocked 'no consent'): a duel.
+  await duel(ctx, { a: victim, b: attacker });
   await prepareCast(attacker, ctx, FIRE_BITE, 'destruction');
   const before = parseBars(await victim.eval('window.omw.state.selfStats'));
   ctx.log(`victim id=${victimId}, bars ${before.c}/${before.b}; the attacker casts ${FIRE_BITE} at the puppet`);

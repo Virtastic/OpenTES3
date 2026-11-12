@@ -6,6 +6,7 @@
 //
 // Runs on the demo content: player-vs-player needs no NPCs (unlike s51).
 import assert from 'node:assert/strict';
+import { duel } from './_downed.mjs';
 
 // PvP is OFF by default server-side; this scenario is the enabled path (s52 covers the gate).
 export const serverRules = 'pvp = true';
@@ -25,6 +26,9 @@ export default async function run(ctx) {
   await b.waitFor('Number(window.omw.state.hp||"0") > 0', STEP_TIMEOUT, 'B hp mirror live');
 
   await b.waitFor('window.omw.state.pvp === "true"', STEP_TIMEOUT, 'B sees pvp enabled');
+  // OT3-163: rules.pvp is only the master switch; a player hit also needs consent, so the two
+  // agree to a duel first (the pvp builtin drops the hitp: as "no consent" otherwise).
+  await duel(ctx, { a, b });
   const hpBefore = await hpOf(b);
   const hpAOnBefore = await hpOf(a);
 

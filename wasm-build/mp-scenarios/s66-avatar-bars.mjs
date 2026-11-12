@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { focus, armMelee, swingUntil } from './_realfight.mjs';
+import { duel } from './_downed.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
@@ -76,7 +77,9 @@ export default async function run(ctx) {
   await attacker.waitFor(
     `Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(String(${victimId}))`,
     STEP_TIMEOUT, 'attacker is puppeting the victim (hitp needs a puppet to intercept)');
-  ctx.log(`victim id=${victimId}; attacker puppets it and pvp is on; hitting`);
+  // OT3-163: a player blow also needs consent (pvp.blocked 'no consent' otherwise): a duel.
+  await duel(ctx, { a: victim, b: attacker });
+  ctx.log(`victim id=${victimId}; attacker puppets it, pvp is on and they duel; hitting`);
 
   // Repeat until the peer-reported bars drop BELOW WHERE THEY STOOD: one hit can race the
   // input-tier warmup, and a character already under full (a landing scratch) must not
