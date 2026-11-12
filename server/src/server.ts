@@ -276,6 +276,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setQuestItems(contentTable.questItems);
   world.setStashes(contentTable.stashes); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
+  // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
+  world.onContentList = (names) => contentTable.adoptContentList(names);
+  { const last = cellStore.contentList(); if (last?.length) contentTable.adoptContentList(last); }
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
   const binding = new Binding(contentTable.questItems, contentTable.notableItems);
   world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])

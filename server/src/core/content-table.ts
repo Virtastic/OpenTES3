@@ -24,6 +24,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { log } from '../log';
 import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
+import { remapRefKey } from '../proto/ref';
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -169,6 +170,8 @@ export class ContentTable {
   /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys
    *  matter here; the record id of each ref is kept for the S7 effect check. */
   setPhaseRefs(table: Record<string, Record<string, { id?: unknown; stages?: unknown }>>): void {
+    this.rawPhaseRefs = table;
+    table = remapTableKeys(table, this.scanIdxMap);
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
     this.phaseRefStages = new Map();
@@ -224,6 +227,8 @@ export class ContentTable {
    *  phase-relevant ref that is locked in the content files. Empty = no table: no content locks. */
   private phaseLocks = new Map<string, ContentLock>();
   setPhaseLocks(table: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>>): void {
+    this.rawPhaseLocks = table;
+    table = remapTableKeys(table, this.scanIdxMap);
     this.phaseLocks = new Map();
     for (const [cell, refs] of Object.entries(table ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
@@ -241,6 +246,35 @@ export class ContentTable {
     return this.phaseLocks.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
   get phaseLockCount(): number { return this.phaseLocks.size; }
+
+  // OT3-278: THE SCANNER'S FILE INDEX IS NOT THE ENGINE'S. scan-quests.mjs keys a ref
+  // "c:<refnum>:<i>" with i its position among the .esm/.esp/.omwaddon files it read; the
+  // engine's contentFile index counts its whole content list, which starts with the implicit
+  // builtin.omwscripts (and may hold more .omwscripts). On retail Morrowind.esm is 0 in the
+  // tables and 1 on the wire (Fargoth: c:128964:0 vs c:128964:1), so no ref was ever
+  // phase-relevant and every quest effect took the shared path. adoptContentList maps the
+  // tables into the world's list: by file name when the scan wrote phase-load-order.json, else
+  // the i-th content plugin of the list (exact when the data dir held the world's plugins).
+  private rawPhaseRefs: Record<string, Record<string, { id?: unknown; stages?: unknown }>> = {};
+  private rawPhaseLocks: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>> = {};
+  /** The scanner's content file names in its index order (phase-load-order.json); undefined = old tables. */
+  scanOrder: string[] | undefined = undefined;
+  /** scanner file index -> the world's contentFile index; undefined = no list yet (keys as scanned). */
+  private scanIdxMap: Map<number, number> | undefined = undefined;
+
+  /** The world's content list (names in contentFile order): re-key the phase tables into it. */
+  adoptContentList(names: readonly string[]): void {
+    const map = scanIndexMap(this.scanOrder, names);
+    const same = this.scanIdxMap !== undefined && map.size === this.scanIdxMap.size
+      && [...map].every(([k, v]) => this.scanIdxMap!.get(k) === v);
+    if (same) return;
+    this.scanIdxMap = map;
+    this.setPhaseRefs(this.rawPhaseRefs);
+    this.setPhaseLocks(this.rawPhaseLocks);
+    if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
+      log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
+    }
+  }
 
   /** OT3-265: can some quest change this ref? (false for everything without a table) */
   isPhaseRef(cellKey: string, refKey: string): boolean {
@@ -358,6 +392,11 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_script_classes', { error: String(err) });
       }
+      // OT3-278: the file names behind the tables' content file indexes (optional: older scans).
+      try {
+        const order = JSON.parse(await readFile(join(phaseDir, 'phase-load-order.json'), 'utf8')) as unknown;
+        if (Array.isArray(order) && order.every((n) => typeof n === 'string')) table.scanOrder = order as string[];
+      } catch { /* optional */ }
       // OT3-265: the refs a quest can change. Missing = none: every object event is shared, as before.
       try {
         table.setPhaseRefs(JSON.parse(await readFile(join(phaseDir, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: unknown }>>);
@@ -416,4 +455,37 @@ export class ContentTable {
   static defaults(): ContentTable {
     return new ContentTable({});
   }
+}
+
+const PLUGIN = /\.(esm|esp|omwaddon)$/i;
+/** OT3-278: scanner file index -> the world's contentFile index (see ContentTable.adoptContentList).
+ *  With the scan's names: by name, case-insensitively (a file the world lacks has no entry).
+ *  Without: the i-th content plugin (.esm/.esp/.omwaddon) of the world's list. */
+export function scanIndexMap(scanOrder: readonly string[] | undefined, world: readonly string[]): Map<number, number> {
+  const map = new Map<number, number>();
+  if (scanOrder) {
+    const at = new Map(world.map((n, i) => [n.toLowerCase(), i]));
+    scanOrder.forEach((n, i) => { const to = at.get(n.toLowerCase()); if (to !== undefined) map.set(i, to); });
+    return map;
+  }
+  let i = 0;
+  world.forEach((n, to) => { if (PLUGIN.test(n)) map.set(i++, to); });
+  return map;
+}
+
+/** A {cellKey: {refKey: row}} table with every "c:" key re-indexed through `map` (undefined =
+ *  as is). A key whose file is not in the world's list is dropped: no ref there can be named. */
+function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<number, number> | undefined): Record<string, Record<string, T>> {
+  if (!map) return table;
+  const out: Record<string, Record<string, T>> = {};
+  for (const [cell, refs] of Object.entries(table ?? {})) {
+    if (!refs || typeof refs !== 'object') continue;
+    const o: Record<string, T> = {};
+    for (const [k, row] of Object.entries(refs)) {
+      const r = remapRefKey(k, map);
+      if (r !== null) o[r] = row;
+    }
+    out[cell] = o;
+  }
+  return out;
 }

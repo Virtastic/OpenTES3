@@ -1,0 +1,58 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278: the phase tables key refs by the SCANNER's file index; the wire keys them by the
+// world's content list, which starts with builtin.omwscripts. ContentTable.adoptContentList
+// re-keys the tables into that list (s206/s209: Fargoth c:128964:0 in the table, c:128964:1 on
+// the wire, so nothing was ever phase-relevant).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ContentTable, scanIndexMap } from '../src/core/content-table';
+
+const WORLD = ['builtin.omwscripts', 'Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm', 'mp.omwscripts'];
+
+function tables(order?: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pt-rekey-'));
+  writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify({
+    '-2,-9': { 'c:128964:0': { id: 'fargoth', ops: ['additem'], stages: ['ms_fargothring:100'] } },
+    'mournhold': { 'c:7:1': { id: 'trib_npc', ops: ['disable'], stages: [] } },
+  }));
+  writeFileSync(join(dir, 'phase-locks.json'), JSON.stringify({ '-2,-9': { 'c:113836:0': { level: 70 } } }));
+  if (order) writeFileSync(join(dir, 'phase-load-order.json'), JSON.stringify(order));
+  return dir;
+}
+
+test('without a content list the tables keep the scanner keys', async () => {
+  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  assert.equal(t.isPhaseRef('-2,-9', 'c:128964:0'), true);
+});
+
+test('the world list re-keys refs, locks and the by-id rows (no load-order file: the i-th plugin)', async () => {
+  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  t.adoptContentList(WORLD);
+  assert.equal(t.isPhaseRef('-2,-9', 'c:128964:1'), true, 'Fargoth as the wire names him');
+  assert.equal(t.isPhaseRef('-2,-9', 'c:128964:0'), false);
+  assert.equal(t.isPhaseRef('Mournhold', 'c:7:2'), true, 'a Tribunal ref');
+  assert.equal(t.phaseRefId('-2,-9', 'c:128964:1'), 'fargoth');
+  assert.deepEqual(t.phaseRefStagesOf('-2,-9', 'c:128964:1'), ['ms_fargothring:100']);
+  assert.deepEqual(t.phaseRefsOf('fargoth').map((r) => r.refKey), ['c:128964:1']);
+  assert.equal(t.phaseLock('-2,-9', 'c:113836:1')?.level, 70);
+  assert.equal(t.phaseLock('-2,-9', 'c:113836:0'), undefined);
+  t.adoptContentList(WORLD); // the same list again: idempotent, not shifted twice
+  assert.equal(t.isPhaseRef('-2,-9', 'c:128964:1'), true);
+});
+
+test('with phase-load-order.json the map is by file name; a file the world lacks drops its refs', async () => {
+  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables(['Morrowind.esm', 'Tribunal.esm']));
+  t.adoptContentList(['builtin.omwscripts', 'Morrowind.esm', 'mp.omwscripts']);
+  assert.equal(t.isPhaseRef('-2,-9', 'c:128964:1'), true);
+  assert.equal(t.isPhaseRef('mournhold', 'c:7:2'), false);
+  assert.equal(t.isPhaseRef('mournhold', 'c:7:1'), false, 'not left under a wrong index');
+});
+
+test('scanIndexMap', () => {
+  assert.deepEqual([...scanIndexMap(undefined, WORLD)], [[0, 1], [1, 2], [2, 3]]);
+  assert.deepEqual([...scanIndexMap(['tribunal.esm', 'Morrowind.esm'], WORLD)], [[0, 2], [1, 1]]);
+});

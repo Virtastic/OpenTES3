@@ -59,11 +59,11 @@ export default async function run(ctx) {
   let fa = null;
   for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
     fa = await factsOf(ctx, token, `pv-a-${ctx.runId}`);
-    if (hasFact(fa, SEYDA, VODUNIUS.ref, 'disabled')) break;
+    if (hasFact(fa, SEYDA, VODUNIUS.key, 'disabled')) break;
   }
-  assert.ok(hasFact(fa, SEYDA, VODUNIUS.ref, 'disabled'), `the server holds no 'disabled' fact for A on ${VODUNIUS.ref}: ${JSON.stringify(fa).slice(0, 600)}`);
+  assert.ok(hasFact(fa, SEYDA, VODUNIUS.key, 'disabled'), `the server holds no 'disabled' fact for A on ${VODUNIUS.key}: ${JSON.stringify(fa).slice(0, 600)}`);
   const fb = await factsOf(ctx, token, `pv-b-${ctx.runId}`);
-  assert.ok(!hasFact(fb, SEYDA, VODUNIUS.ref), `B holds a fact on ${VODUNIUS.ref} that only A's quest caused: ${JSON.stringify(fb).slice(0, 600)}`);
+  assert.ok(!hasFact(fb, SEYDA, VODUNIUS.key), `B holds a fact on ${VODUNIUS.key} that only A's quest caused: ${JSON.stringify(fb).slice(0, 600)}`);
 
   // --- 3. B still sees him and can talk to him.
   for (let i = 0; i < 15; i++) {

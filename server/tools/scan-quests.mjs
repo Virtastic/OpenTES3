@@ -956,6 +956,9 @@ export function writeTables(outDir, t) {
   w('phase-refs.json', t.refs);
   w('phase-ref-effects.json', t.refEffects);
   if (t.locks) w('phase-locks.json', t.locks);
+  // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
+  // tables into the world's content list (which also counts builtin.omwscripts).
+  if (t.loadOrder) w('phase-load-order.json', t.loadOrder);
   w('phase-scan-report.json', t.report);
 }
 
@@ -969,6 +972,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const files = dataDir ? loadOrderFrom(dataDir) : args;
   if (!files.length) { console.error('no content files given'); process.exit(2); }
   const t = scan(files, { overrides });
+  t.loadOrder = files.map((f) => f.replace(/^.*[\\/]/, ''));
   writeTables(outDir, t);
   const r = t.report;
   console.log(`${files.length} files: ${Object.keys(t.quests).length} quests, ${Object.keys(t.stages).length} stages, ${Object.keys(t.cells).length} phased cells, ${Object.keys(t.scriptClasses).length} scripts`);

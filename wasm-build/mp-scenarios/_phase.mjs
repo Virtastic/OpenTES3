@@ -84,10 +84,14 @@ export function realTables() {
 }
 
 // ---------------------------------------------------------------- Seyda Neen (-2,-9), Morrowind.esm
-// Content refs as the scanner keys them (phase-refs.json "c:<refnum>:<file index>").
+// Content refs as the scanner keys them (`ref`: phase-refs.json "c:<refnum>:<file index>", for
+// tables a scenario writes) and as the wire, the server's log and the facts name them (`key`).
+// They differ (OT3-278): the engine's content list starts with builtin.omwscripts, so
+// Morrowind.esm is file 0 to the scanner and contentFile 1 everywhere else; the server re-keys
+// the tables into the world's list (ContentTable.adoptContentList).
 export const SEYDA = '-2,-9';
-export const VODUNIUS = { id: 'vodunius nuccius', ref: 'c:128962:0', quest: 'ms_nuccius', stage: 100 };
-export const FARGOTH = { id: 'fargoth', ref: 'c:128964:0' };
+export const VODUNIUS = { id: 'vodunius nuccius', ref: 'c:128962:0', key: 'c:128962:1', quest: 'ms_nuccius', stage: 100 };
+export const FARGOTH = { id: 'fargoth', ref: 'c:128964:0', key: 'c:128964:1' };
 // Peaceful unique townsfolk no quest names (Fight 30-40, not Respawn-flagged): a player's blow
 // FORKS (forkrule.lua). In order of preference; none is a guard or behind a counter.
 export const PEACEFUL = ['darvame hleran', 'eldafire', 'erene llenim', 'teleri helvi', 'indrele rathryon'];

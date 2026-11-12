@@ -741,7 +741,10 @@ export class WorldState {
   adoptContentList(manifest: { name: string; idx: number }[]): void {
     const names = [...manifest].sort((a, b) => a.idx - b.idx).map((e) => e.name);
     this.cells.setContentList(names);
+    this.onContentList?.(names); // OT3-278: the phase tables are re-keyed into the same list
   }
+  /** OT3-278: the world's content list was adopted (server.ts: ContentTable.adoptContentList). */
+  onContentList?: (names: string[]) => void;
 
   constructor(
     private readonly roster: Roster,

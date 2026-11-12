@@ -46,7 +46,7 @@ export const serverRules = '\n[sharing]\nquestEffectCheck = "observe"\n';
 export const serverEnv = () => { const d = lockTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 const ITEM = 'ingred_moon_sugar_01';
 // Arrille's Tradehouse back door (see the header): content lock 70, no key, a load door.
-const DOOR = { id: 'ex_nord_door_01-back', ref: 'c:113836:0', level: 70, into: "Seyda Neen, Arrille's Tradehouse" };
+const DOOR = { id: 'ex_nord_door_01-back', ref: 'c:113836:0', key: 'c:113836:1', level: 70, into: "Seyda Neen, Arrille's Tradehouse" };
 
 /** realTables() plus DOOR as a quest-unlocked, content-locked ref; null without tables. */
 let lockDir;
@@ -88,23 +88,23 @@ export default async function run(ctx) {
   // --- 1. A's quest gives Fargoth an item.
   await a.cmd(`mwscript:${FARGOTH.id}:AddItem "${ITEM}" 1`);
   assert.ok(!a.logMatches(/mpTestRunScript: engine built without OMW_TEST_HOOKS/).length, 'the engine has no mp.testRunResult: bake it with TEST_HOOKS=1');
-  const cap = await waitSrv(ctx, 'phase.capture', (es) => es.find((e) => e.kind === 'additem' && e.refKey === FARGOTH.ref), STEP,
+  const cap = await waitSrv(ctx, 'phase.capture', (es) => es.find((e) => e.kind === 'additem' && e.refKey === FARGOTH.key), STEP,
     "A's AddItem on Fargoth was captured as a fact");
   ctx.log(`captured: ${JSON.stringify(cap)}`);
   assert.equal(String(cap.script ?? '').toLowerCase(), `@dialogue:${FARGOTH.id}`, `the effect did not come from the dialogue-result path: ${JSON.stringify(cap)}`);
   assert.equal(cap.from, 'human', `the gift was reported by the peer, not A's engine: ${JSON.stringify(cap)}`);
-  const fa = await waitFact(ctx, token, nameA, FARGOTH.ref, (f) => f?.t === 'invDelta' && (f.items?.[ITEM] ?? 0) === 1, `A holds no invDelta {${ITEM}: 1} on Fargoth`);
-  assert.ok(hasFact(fa, SEYDA, FARGOTH.ref, 'invDelta'));
+  const fa = await waitFact(ctx, token, nameA, FARGOTH.key, (f) => f?.t === 'invDelta' && (f.items?.[ITEM] ?? 0) === 1, `A holds no invDelta {${ITEM}: 1} on Fargoth`);
+  assert.ok(hasFact(fa, SEYDA, FARGOTH.key, 'invDelta'));
   await ctx.sleep(3_000);
-  assert.equal(factOf(await factsOf(ctx, token, nameB), FARGOTH.ref), undefined, "B holds a fact on Fargoth that only A's quest caused");
-  assert.equal(srvEvents(ctx, 'phase.capture').filter((e) => e.refKey === FARGOTH.ref && e.charId !== cap.charId).length, 0,
+  assert.equal(factOf(await factsOf(ctx, token, nameB), FARGOTH.key), undefined, "B holds a fact on Fargoth that only A's quest caused");
+  assert.equal(srvEvents(ctx, 'phase.capture').filter((e) => e.refKey === FARGOTH.key && e.charId !== cap.charId).length, 0,
     'a second character was credited with the gift');
   ctx.log('ok: the gift is A\'s fact alone');
 
   // --- 2. A's quest takes it back: recovered once, the fact is gone.
   await a.cmd(`mwscript:${FARGOTH.id}:RemoveItem "${ITEM}" 1`);
-  await waitFact(ctx, token, nameA, FARGOTH.ref, (f) => f === undefined, 'A\'s fact on Fargoth survived the recovery');
-  assert.equal(factOf(await factsOf(ctx, token, nameB), FARGOTH.ref), undefined, 'the recovery wrote a fact for B');
+  await waitFact(ctx, token, nameA, FARGOTH.key, (f) => f === undefined, 'A\'s fact on Fargoth survived the recovery');
+  assert.equal(factOf(await factsOf(ctx, token, nameB), FARGOTH.key), undefined, 'the recovery wrote a fact for B');
   ctx.log('ok: the gift was recovered once and A\'s fact cleared');
 
   // --- 3. A's quest unlocks a door that is locked in the content files.
@@ -112,11 +112,11 @@ export default async function run(ctx) {
   const outside = await cellOf(b);
   // The hooks find the nearest ref of the record in the 3x3 around the player: no walk needed.
   await a.cmd(`mwscript:${DOOR.id}:Unlock`);
-  await waitFact(ctx, token, nameA, DOOR.ref, (f) => f?.t === 'lock' && f.level === 0, `A holds no lock{0} on ${DOOR.ref}`);
-  const unl = srvEvents(ctx, 'phase.capture').find((e) => e.kind === 'unlock' && e.refKey === DOOR.ref);
+  await waitFact(ctx, token, nameA, DOOR.key, (f) => f?.t === 'lock' && f.level === 0, `A holds no lock{0} on ${DOOR.key}`);
+  const unl = srvEvents(ctx, 'phase.capture').find((e) => e.kind === 'unlock' && e.refKey === DOOR.key);
   assert.ok(unl && unl.from === 'human' && unl.charId === cap.charId, `the unlock was not captured as A's: ${JSON.stringify(unl)}`);
   await ctx.sleep(3_000); // past the window A's own poll report of the unlock is deduplicated in
-  assert.equal(factOf(await factsOf(ctx, token, nameB), DOOR.ref), undefined, "B holds a lock fact that only A's quest caused");
+  assert.equal(factOf(await factsOf(ctx, token, nameB), DOOR.key), undefined, "B holds a lock fact that only A's quest caused");
   await b.cmd(`activate:${DOOR.id}`);
   await ctx.sleep(4_000);
   assert.equal(await cellOf(b), outside, `B went through ${DOOR.id}: A's quest unlock reached B's world`);
