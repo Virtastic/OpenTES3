@@ -767,3 +767,17 @@ test('OT3-278 a base over 100 after creation is clamped per key, the rest lands'
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
   assert.deepEqual(sk, { acrobatics: 100, longblade: 31 });
 });
+
+// F13: a skill raise used to wait for the 45 s sweep, so a world-process crash lost it. It is
+// written within the 10 s debounce now -- read straight from disk, no flush() in between.
+test('OT3-278 a skill raise reaches disk within the debounce, without a sweep or a flush', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await join(t, server, 'Diligent');
+  c.sendEvent('PlayerSkills', { alchemy: 10 });
+  await settle();
+  await server.flush();
+  c.sendEvent('PlayerSkills', { alchemy: 11 });
+  await new Promise((r) => setTimeout(r, 10_800));
+  const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
+  assert.equal(sk?.alchemy, 11, 'the raise was still only in memory');
+});

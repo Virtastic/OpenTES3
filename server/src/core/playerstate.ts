@@ -610,9 +610,12 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       else { map[k] = before; if (verdict === 'refuse') refused[attr] = before; }
     }
   }
+  // OT3-278 (F13): a RAISE is progress a world-process crash should not cost (the 45 s sweep
+  // lost it); debounced, so a burst of gains is one write. Damage-only and unchanged maps sweep.
+  const rose = !!had && Object.entries(map).some(([k, v]) => !k.endsWith('_damage') && v > (had[k] ?? 0));
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, [field]: map };
-  });
+  }, rose ? 'debounced' : 'sweep');
   if (Object.keys(cures).length > 0) {
     ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, ad: cures });
   }
@@ -644,7 +647,7 @@ export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
       if (grant > 0) { next[k] = from + grant; changed = true; }
       if (from + grant < v) left = true;
     }
-    if (changed) ctx.store.update(player.charId, (doc) => { doc.stats = { ...doc.stats, [field]: next }; });
+    if (changed) ctx.store.update(player.charId, (doc) => { doc.stats = { ...doc.stats, [field]: next }; }, 'debounced');
     if (!left) delete pend[field];
   }
   if (!pend.attributes && !pend.skills) delete player.statPending;
