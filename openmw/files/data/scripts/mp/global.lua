@@ -1879,7 +1879,18 @@ local eventHandlers = {
 
     MP_PlayerJoinWorld = function(data)
         for _, p in ipairs(roster) do
-            if p.id == data.id then return end
+            if p.id == data.id then
+                -- OT3-297: a known id re-announced is a RENAME (a handle chosen or changed
+                -- mid-session). Update the roster (player list), the puppet's plate name, and
+                -- drop the plate signature so the nameplate is re-sent. No "joined" line.
+                if type(data.name) == 'string' and data.name ~= '' and data.name ~= p.name then
+                    p.name = data.name
+                    if puppets[data.id] then puppets[data.id].name = data.name end
+                    plateState.sig = nil
+                    mirrorRoster()
+                end
+                return
+            end
         end
         roster[#roster + 1] = { id = data.id, name = data.name }
         mirrorRoster()

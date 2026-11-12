@@ -118,3 +118,44 @@ test('requireProfile gates Ready until the profile is complete', async (t) => {
   c.close();
 });
 
+
+// OT3-297: a handle chosen mid-session reaches players already in-world, as a re-sent
+// PlayerJoinWorld for the known id (clients treat that as a rename). A refused choice sends
+// nothing, and the email never rides along.
+test('ProfileSetup mid-session: other in-world players learn the new handle at once', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+
+  const a = await TestClient.connect(server.port);
+  const { playerId: aId } = await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  const b = await TestClient.connect(server.port);
+  await b.joinAsNew('Bob');
+  await b.waitEvent('PlayerList');
+  // B joined after A, so A reached B in PlayerList, never as a PlayerJoinWorld.
+  const renamesSeenByB = (): number => b.inbox.events.filter((e) =>
+    e.name === 'PlayerJoinWorld' && (e.value as { id: number }).id === aId).length;
+
+  // Refused (reserved word): nothing is announced.
+  profile(a, 'alice@example.com', 'Moderator');
+  assert.equal((await a.waitJson('ProfileResult'))['ok'], false);
+  assert.equal(renamesSeenByB(), 0, 'a refused handle announces nothing');
+
+  profile(a, 'alice@example.com', 'AliceTheBrave');
+  assert.equal((await a.waitJson('ProfileResult'))['ok'], true);
+  const seen = await b.waitEvent('PlayerJoinWorld', (v) => (v as { id: number }).id === aId
+    && (v as { name: string }).name === 'AliceTheBrave');
+  assert.deepEqual(seen.value, { id: aId, name: 'AliceTheBrave' });
+  // The renamer hears it too (their own list), and only one announcement went out.
+  await a.waitEvent('PlayerJoinWorld', (v) => (v as { name: string }).name === 'AliceTheBrave');
+  assert.equal(renamesSeenByB(), 0, 'one announcement per rename (the one consumed above)');
+
+  // Subsequent chat is attributed to the new handle.
+  a.sendEvent('ChatSend', { text: 'hi' });
+  const chat = await b.waitEvent('ChatMessage', (v) => (v as { channel: string }).channel === 'say');
+  assert.equal((chat.value as { from: string }).from, 'AliceTheBrave');
+
+  assert.ok(!JSON.stringify(b.inbox).includes('alice@example.com'), 'the email is never on the wire');
+  a.close(); b.close();
+});

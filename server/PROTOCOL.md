@@ -343,7 +343,7 @@ Client → server:
   "reserved-word"|"taken"|"cooldown"|"profile-required"|"internal"?}`. Under
   `[login] requireProfile` a `SessionReady` before email+username are set is refused with
   `ProfileResult{error:"profile-required"}` and the session stays alive. The public username
-  becomes the display name (live in the roster).
+  becomes the display name (live in the roster, and announced to in-world players as a re-sent `PlayerJoinWorld`).
 - `{"t":"SessionReady"}` — after the client has applied `SessionWelcome` and is in-game.
 - `{"t":"SessionPing", "clientTime":<ms>}` — allowed in any state.
 
@@ -402,7 +402,7 @@ Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omit
 |---|---|---|
 | `ChatSend` | C→S | `{text=string, channel="say"\|"party"\|"global"\|"whisper"?, to=string?}` — without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
 | `ChatMessage` | S→C | `{channel="say"\|"party"\|"global"\|"server"\|"whisper", from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
-| `PlayerJoinWorld` | S→C | `{id=u16, name=string}` |
+| `PlayerJoinWorld` | S→C | `{id=u16, name=string}` — also RE-SENT for an id already in-world when that player's display name changes mid-session (OT3-297: a `ProfileSetup` handle chosen or changed after joining), to the same audience as the join (every in-world session, the renamer included). A client that already knows the id treats it as a rename: it updates its roster, player list and that player's nameplate, and posts no join line. Later `ChatMessage.from` carries the new name |
 | `PlayerLeaveWorld` | S→C | `{id=u16}` |
 | `PlayerList` | S→C | `{players={{id=u16, name=string}, …}}` — humans only (system peers are omitted) |
 | `PresenceDelta` | S→C | `{changes={{acct, name, online, playerId?, cellKey?, joinable?}, …}}` — friends and party mates only: sent on the presence heartbeat for each account that joined, left or changed cell since the last beat (same row shape and location rules as `FriendList.friends`). There is no periodic full `PlayerList`; an idle server sends nothing |

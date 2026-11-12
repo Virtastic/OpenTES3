@@ -1695,6 +1695,41 @@ do
     and despawn ~= '' and despawn:find('appliedSeq[', 1, true) == nil)
 end
 
+print('global.lua -- a PlayerJoinWorld for a known id is a rename (OT3-297)')
+do
+  local g = globalSrc()
+  local body = g:match('\n    MP_PlayerJoinWorld = (function%(data%).-\n    end),')
+  check('global.lua MP_PlayerJoinWorld is extractable', body ~= nil)
+  if body then
+    local env = {
+      roster = { { id = 7, name = 'player7' }, { id = 9, name = 'Bob' } },
+      puppets = { [7] = { name = 'player7' } },
+      plateState = { sig = 'old' },
+      net = { playerId = 9 },
+      mirrored = 0, chats = {},
+    }
+    env.mirrorRoster = function() env.mirrored = env.mirrored + 1 end
+    env.toPlayer = function(ev, d) env.chats[#env.chats + 1] = d.text end
+    setmetatable(env, { __index = _G })
+    local chunk = assert((loadstring or load)('return ' .. body, 'joinworld'))
+    if setfenv then setfenv(chunk, env) end
+    local f = chunk()
+    f({ id = 7, name = 'Alice' })
+    check('a rename updates the roster entry in place (player list)',
+      #env.roster == 2 and env.roster[1].name == 'Alice')
+    check('a rename updates the puppet name and invalidates the plate signature (nameplate)',
+      env.puppets[7].name == 'Alice' and env.plateState.sig == nil)
+    check('a rename re-mirrors the roster and posts no "joined" line',
+      env.mirrored == 1 and #env.chats == 0)
+    env.plateState.sig = 'x'
+    f({ id = 7, name = 'Alice' })
+    check('the same name again changes nothing', env.mirrored == 1 and env.plateState.sig == 'x')
+    f({ id = 11, name = 'Carol' })
+    check('an unknown id still joins and is announced',
+      #env.roster == 3 and env.roster[3].name == 'Carol' and env.mirrored == 2 and #env.chats == 1)
+  end
+end
+
 print('global.lua -- a stored cell that no longer exists falls back to the Welcome respawn (backlog 317)')
 do
   local g = globalSrc()

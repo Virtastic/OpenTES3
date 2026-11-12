@@ -836,7 +836,18 @@ export class Connection implements Peer {
     this.ctx.accounts.setEmail(this.account, email, msg.marketingOptIn === true, email === this.account.email && this.account.emailVerified === true);
     // The public handle IS the display name from now on; a session already in the roster
     // updates live so nametags/chat pick it up on the next frame they render it.
-    if (this.player) this.ctx.roster.rename(this.player, this.account.username ?? this.player.name);
+    // OT3-297: and everyone already in-world learns it NOW. Clients take a player's name from
+    // PlayerJoinWorld/PlayerList only, so without this the nameplate and the player list kept
+    // the old name until a reconnect. Same message and audience as the join itself (a join
+    // already shows this name to all in-world), so nothing new is revealed; clients treat a
+    // PlayerJoinWorld for a known id as a rename (global.lua MP_PlayerJoinWorld).
+    if (this.player) {
+      const before = this.player.name;
+      this.ctx.roster.rename(this.player, this.account.username ?? this.player.name);
+      if (this.player.inWorld && !this.player.system && this.player.name !== before) {
+        for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: this.player.id, name: this.player.name });
+      }
+    }
     log('info', 'player.profile_set', {
       account: this.account.name, username: this.account.username ?? msg.username,
     });
