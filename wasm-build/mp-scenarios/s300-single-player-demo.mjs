@@ -74,4 +74,20 @@ export default async function run(ctx) {
   const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''"));
   assert.doesNotMatch(log, /Loading is disabled in multiplayer|Saving is disabled in multiplayer/);
   assert.doesNotMatch(log, /\[mp\]/, 'no multiplayer lines in a single-player boot');
+
+  // 5. "Download save" from inside the running game (OT3-293): the single-player-only button
+  //    is there, a real click produces the newest save as a download. The harness has no
+  //    download capture, so the page's test hook (window.__omwSpLastExport, set right after the
+  //    Blob is built and the <a download> clicked) is read and checked against the FS file.
+  await c.waitFor("!!document.getElementById('sp-dl-save')", STEP, 'the in-game "Download save" button (single player only)');
+  await c.click('#sp-dl-save');
+  await c.waitFor('!!window.__omwSpLastExport', 10_000, 'the download-save hook reports a result');
+  const ex = JSON.parse(await c.eval('JSON.stringify(window.__omwSpLastExport)'));
+  assert.equal(ex.ok, true, `download save refused: ${ex.why}`);
+  assert.match(ex.name, /\.omwsave$/, `downloaded file name is not an .omwsave: ${ex.name}`);
+  assert.ok(ex.key.startsWith(SAVES + '/'), `exported from outside the single-player store: ${ex.key}`);
+  const fsSize = await c.eval(`FS.stat(${JSON.stringify(ex.key)}).size`);
+  assert.ok(ex.size > 1024 && ex.size === fsSize, `implausible download: ${ex.size} bytes (file on FS: ${fsSize})`);
+  assert.equal(await c.eval(`(function(){ var b = FS.readFile(${JSON.stringify(ex.key)}); return String.fromCharCode(b[0],b[1],b[2],b[3]); })()`), 'TES3');
+  ctx.log(`  downloaded ${ex.name} (${ex.size} bytes, player ${ex.player})`);
 }

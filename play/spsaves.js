@@ -366,6 +366,38 @@
     }, locks);
   }
 
+  // ---- "Download save" from inside the running game -----------------------------------------
+  // The running tab's in-memory FS is the truth (IndexedDB lags it until the next sync), so the
+  // export reads the newest .omwsave under <root>/saves from the FS the engine writes. `fs` is
+  // Emscripten's FS (or a test double with readdir/stat/isDir/readFile/analyzePath). Returns
+  // { name, bytes, key, character, info } or null when there is no save yet; refuses a file
+  // that does not parse as an OpenMW save ({ ok: false, why }).
+  function newestInFs(fs, root){
+    var sv = root + '/saves', best = null;
+    try { if (!fs.analyzePath(sv).exists) return null; } catch (e) { return null; }
+    fs.readdir(sv).forEach(function(d){
+      if (d === '.' || d === '..') return;
+      var dir = sv + '/' + d, st;
+      try { st = fs.stat(dir); } catch (e) { return; }
+      if (!fs.isDir(st.mode)) return;
+      fs.readdir(dir).forEach(function(f){
+        if (!/\.omwsave$/i.test(f)) return;
+        var fst; try { fst = fs.stat(dir + '/' + f); } catch (e) { return; }
+        var t = fst.mtime instanceof Date ? fst.mtime.getTime() : +fst.mtime || 0;
+        if (!best || t > best.time) best = { key: dir + '/' + f, file: f, character: d, time: t };
+      });
+    });
+    return best;
+  }
+  function exportFromFs(fs, root){
+    var n = newestInFs(fs, root);
+    if (!n) return null;
+    var bytes = fs.readFile(n.key);
+    var info = parseSave(bytes);
+    if (!info.ok) return { ok: false, why: info.why, key: n.key };
+    return { ok: true, name: safeSegment(n.file, 'save.omwsave'), bytes: bytes, key: n.key, character: n.character, info: info };
+  }
+
   // ---- a store-only zip, for "download all" ------------------------------------------------
   var CRC = null;
   function crc32(b){
@@ -437,7 +469,7 @@
     parseSave: parseSave, sourceOfSave: sourceOfSave, uniqueName: uniqueName, importTarget: importTarget,
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
     migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
-    deleteSave: deleteSave, askPersist: askPersist, usage: usage,
+    deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, usage: usage,
     runningLock: runningLock, holdRunning: holdRunning, whenNotRunning: whenNotRunning, importDecision: importDecision,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

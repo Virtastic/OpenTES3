@@ -329,3 +329,60 @@ test('mods.html: removing a mod or all mods goes through the running guard', { s
   assert.match(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeAll\(\)\)/);
   assert.doesNotMatch(html.replace(/=> M\.remove(Mod|All)\(/g, ''), /M\.remove(Mod|All)\(/, 'no unguarded removal');
 });
+
+// ---- "Download save" from the running game (OT3-293) ---------------------------------------
+// A fake Emscripten FS: { path: { dir } | { bytes, mtime } }.
+function fakeFs(tree: Record<string, { bytes?: Uint8Array; mtime?: number }>) {
+  const isDirPath = (p: string) => Object.keys(tree).some((k) => k.startsWith(p + '/'));
+  return {
+    analyzePath: (p: string) => ({ exists: p in tree || isDirPath(p) }),
+    readdir: (p: string) => ['.', '..', ...new Set(Object.keys(tree).filter((k) => k.startsWith(p + '/')).map((k) => k.slice(p.length + 1).split('/')[0]!))],
+    stat: (p: string) => {
+      if (p in tree) return { mode: 0o100666, mtime: new Date(tree[p]!.mtime ?? 0) };
+      if (isDirPath(p)) return { mode: 0o40777, mtime: new Date(0) };
+      throw new Error('ENOENT ' + p);
+    },
+    isDir: (m: number) => (m & 0o170000) === 0o40000,
+    readFile: (p: string) => tree[p]!.bytes!,
+  };
+}
+
+test('download save: the newest .omwsave in the running FS, across characters; none -> null; junk refused', opts, () => {
+  const S = loadRaw() as unknown as { exportFromFs(fs: unknown, root: string): null | { ok: boolean; name?: string; key?: string; bytes?: Uint8Array; why?: string; info?: { player: string } } };
+  const root = '/omwsp/demo';
+  assert.equal(S.exportFromFs(fakeFs({}), root), null, 'no saves folder');
+  const a = fakeSave({ masters: ['template.omwgame'], player: 'Ann' });
+  const b = fakeSave({ masters: ['template.omwgame'], player: 'Bob' });
+  const fs = fakeFs({
+    [root + '/saves/Ann/1.omwsave']: { bytes: a, mtime: 1000 },
+    [root + '/saves/Bob/Quicksave.omwsave']: { bytes: b, mtime: 5000 },
+    [root + '/saves/Bob/notes.txt']: { bytes: new Uint8Array(3), mtime: 9000 },
+  });
+  const r = S.exportFromFs(fs, root)!;
+  assert.equal(r.ok, true);
+  assert.equal(r.name, 'Quicksave.omwsave');
+  assert.equal(r.key, root + '/saves/Bob/Quicksave.omwsave');
+  assert.equal(r.info!.player, 'Bob');
+  assert.equal(r.bytes!.length, b.length);
+  const bad = S.exportFromFs(fakeFs({ [root + '/saves/X/x.omwsave']: { bytes: new Uint8Array(64), mtime: 1 } }), root)!;
+  assert.equal(bad.ok, false);
+  assert.match(bad.why!, /not an OpenMW save/);
+});
+
+test('index.html: "Download save" is single player only, a real button, synced first, reads the running FS', { skip: page ? false : 'no play/' }, () => {
+  const m = /\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(end\) ----/.exec(page);
+  assert.ok(m, 'the delimited download-save region');
+  const r = m[1]!;
+  assert.match(r, /if \(!window\.__omwSpSource \|\| window\.__omwMPEnabled\) return;/, 'refuses online');
+  assert.match(r, /if \(window\.__omwSpSource\) \(function spSaveButton\(\)/, 'the button exists only in single player');
+  assert.match(r, /if \(window\.__omwSpSource\) window\.__omwSpDownloadSave = /);
+  assert.match(r, /createElement\('button'\)/, 'keyboard reachable: a real button');
+  assert.match(r, /b\.type = 'button'/);
+  assert.match(r, /setAttribute\('aria-label'/);
+  assert.ok(r.indexOf('__omwSync()') < r.indexOf('exportFromFs('), 'sync before reading');
+  assert.match(r, /exportFromFs\(FS, __userRoot\)/, 'the single-player root, never /userdata');
+  assert.doesNotMatch(r, /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|omw\.send/, 'nothing leaves the browser');
+  // The whole region sits inside the single-player storage region (gated on no multiplayer).
+  const sp = /\/\/ ---- OT3-293 SP STORAGE \(begin\) ----[\s\S]*?\/\/ ---- OT3-293 SP STORAGE \(end\) ----/.exec(page)![0];
+  assert.ok(sp.includes(m[0]));
+});
