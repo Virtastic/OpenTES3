@@ -8,6 +8,8 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "duration.hpp"
 #include "globals.hpp"
 #include "timestamp.hpp"
@@ -256,7 +258,12 @@ namespace MWWorld
     {
         auto stateManager = MWBase::Environment::get().getStateManager();
         auto wm = MWBase::Environment::get().getWindowManager();
-        mPaused = !mPausedTags.empty() || wm->isConsoleMode() || wm->isPostProcessorHudVisible()
-            || wm->isInteractiveMessageBoxActive() || stateManager->getState() == MWBase::StateManager::State_NoGame;
+        // OT3-505: a button message box or the post-processor HUD must not stop the local game
+        // while a peer simulates the world (localSpawnsEnabled is false then): everyone else
+        // keeps moving, and the frozen client only fell behind. Singleplayer, the sim peer
+        // (no UI) and a client with no holder keep the vanilla pause.
+        mPaused = !mPausedTags.empty() || wm->isConsoleMode()
+            || (MWMP::localSpawnsEnabled() && (wm->isPostProcessorHudVisible() || wm->isInteractiveMessageBoxActive()))
+            || stateManager->getState() == MWBase::StateManager::State_NoGame;
     }
 }
