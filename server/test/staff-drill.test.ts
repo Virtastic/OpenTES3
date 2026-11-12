@@ -246,3 +246,22 @@ test('refstate: shows a leaked shared death/disable with who wrote it; clear (ra
   assert.equal(row?.fields?.wasDead, true);
   assert.equal(row?.targetKey, `${CELL}|c:50:1`);
 });
+
+// ----------------------------------------------------------------------------- 1. stuck
+
+test('send: a dashboard operator (no body) moves one player to another or to the respawn point, live, audited', async () => {
+  const x = staffRig({ chars: { safePoint: () => ({ cellKey: '-2,-9', x: 1, y: 2, z: 3 }), resolve: async () => undefined, edit: () => {} } });
+  const dash = { ...x.staff, id: -1, cellKey: undefined, pose: undefined } as unknown as Player;
+  const r = await x.admin.execRec(dash, 'send', ['Ann', 'Bob', 'fell', 'through', 'the', 'floor']);
+  assert.equal(r.outcome, 'ok', r.message);
+  const tp = x.sent.find((e) => e.to === 'Ann' && e.name === 'AdminTeleport');
+  assert.deepEqual(tp?.body, { cellKey: 'Seyda Neen', x: 20, y: 2, z: 3 });
+  assert.ok(x.sent.some((e) => e.to === 'Ann' && e.name === 'ChatMessage' && /moving you to Bob/.test(String(e.body.text))));
+  const home = await x.admin.execRec(dash, 'send', ['Bob', '@respawn']);
+  assert.match(home.message, /Teleporting Bob to the respawn point \(-2,-9\)/);
+  assert.deepEqual(x.sent.filter((e) => e.name === 'AdminTeleport').at(-1)?.body, { cellKey: '-2,-9', x: 1, y: 2, z: 3 });
+  assert.equal((await x.admin.execRec(dash, 'send', ['Ann', 'Nobody'])).outcome, 'error');
+  assert.equal((await x.admin.execRec(dash, 'send', ['Ann', 'ann'])).outcome, 'error');
+  const row = x.rows().find((e) => e.cmd === 'send' && e.outcome === 'ok' && e.targetName === 'Ann');
+  assert.equal(row?.reason, 'fell through the floor');
+});

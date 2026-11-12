@@ -804,6 +804,40 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       return `Teleporting you to ${target.name}.`;
     },
   },
+  // OT3-159: /tp and /tpto move the ACTOR's body, so a dashboard operator (no body) could not
+  // move anybody. This moves one player to another, or to the respawn point, live: the client
+  // loads the cell itself (works with the player's cell unsimulated; /unstick is the offline one).
+  send: {
+    minRank: 1,
+    usage: '/send <player> <toPlayer|@respawn> [reason]',
+    help: 'teleport a player to another player, or to the respawn point, without disconnecting them',
+    async run(ctx, actor, args, rec) {
+      const name = arg(args, 0), dest = arg(args, 1);
+      if (!name || !dest) return usage(rec, '/send <player> <toPlayer|@respawn> [reason]');
+      rec.reason = args.slice(2).join(' ').slice(0, MAX_ARG);
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      let at: { cellKey: string; x: number; y: number; z: number };
+      let label: string;
+      if (dest.toLowerCase() === '@respawn') {
+        if (!ctx.chars) return rec.no('unavailable', 'The respawn point is not known on this world.');
+        at = ctx.chars.safePoint();
+        label = `the respawn point (${at.cellKey})`;
+      } else {
+        const to = ctx.roster.findByName(dest);
+        if (!to) return rec.no('notfound', `No player named "${dest}".`);
+        if (to.id === t.online!.id) return rec.no('invalid', 'That is the same player.');
+        if (!to.cellKey || !to.pose) return rec.no('invalid', `${to.name} is not in a cell yet.`);
+        at = { cellKey: to.cellKey, x: to.pose.x, y: to.pose.y, z: to.pose.z };
+        label = `${to.name} (${to.cellKey})`;
+      }
+      sendTeleport(t.online!, at.cellKey, at);
+      t.online!.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} is moving you to ${label}.` });
+      audit(rec, actor, 'send', { to: dest, cellKey: at.cellKey });
+      return `Teleporting ${t.name} to ${label}. If they do not arrive (still loading, client stuck), /unstick moves their saved position.`;
+    },
+  },
   give: {
     minRank: 2,
     usage: '/give <player> <recordId> <count> <reason>',

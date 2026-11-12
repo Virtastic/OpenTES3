@@ -89,6 +89,7 @@ type Case = { cmd: string; args: (who: string) => string[]; offline: boolean; ta
 const CASES: Case[] = [
   { cmd: 'kick', args: (w) => [w, 'spam'], offline: false, target: 'char' },
   { cmd: 'tp', args: (w) => [w], offline: false, target: 'char' },
+  { cmd: 'send', args: (w) => [w, '@respawn'], offline: false, target: 'char' },
   { cmd: 'mentor', args: (w) => [w, 'revoke'], offline: false, target: 'char' },
   { cmd: 'give', args: (w) => [w, 'gold_001', '5', 'event prize'], offline: false, target: 'char' },
   { cmd: 'console', args: (w) => [w, 'print(1)'], offline: false, target: 'char' },
