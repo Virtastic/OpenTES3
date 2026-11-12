@@ -31,8 +31,8 @@ import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
-import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, privateSwing, doorOpenRelayed,
-  refHiddenFor, variantInvDelta } from '../phase/inventory';
+import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
+  refHiddenFor, variantInvDelta, type ContentLock } from '../phase/inventory';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -594,6 +594,9 @@ export class WorldState {
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[]) => void;
   /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
   storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
+  /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
+   *  Unset/undefined = unknown: only a lock FACT is enforced on it, as before. */
+  contentLock?: (cellKey: string, refKey: string) => ContentLock | undefined;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -2697,8 +2700,16 @@ export class WorldState {
     // stored; an OPEN swing reaches the sim peer (their avatar must pass, #199) and only the
     // viewers it can be open for (inventory.ts doorOpenRelayed).
     const mine = player.system ? undefined : this.factsFor(player, cellKey)?.[ref.key];
+    const content = this.contentLock?.(cellKey, ref.key);
+    // Locked for the swinger (their quest lock, or a content lock only someone else's quest
+    // opened): refused, stored and relayed nowhere (inventory.ts lockRefused).
+    if (open && !player.system && lockRefused(doc.locks[ref.key], mine, content)) {
+      metrics.phaseRefused.inc({ event: 'DoorState' });
+      log('info', 'world.door_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
+      return;
+    }
     const skip = !open ? undefined : (p: Player) => p.system !== true && p.id !== player.id
-      && !doorOpenRelayed(doc.locks[ref.key], mine, this.factsFor(p, cellKey)?.[ref.key]);
+      && !doorOpenRelayed(doc.locks[ref.key], mine, this.factsFor(p, cellKey)?.[ref.key], content);
     if (privateSwing(mine)) {
       this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
       return;
@@ -2717,8 +2728,9 @@ export class WorldState {
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
-    // OT3-272: their quest locked it: no contents for them (a hand unlock clears that fact first).
-    if (!player.system && lockedByFact(this.factsFor(player, cellKey)?.[ref.key])) {
+    // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
+    // quest opened): no contents for them. A hand unlock clears / overrides both first.
+    if (!player.system && lockRefused(doc.locks[ref.key], this.factsFor(player, cellKey)?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
       log('info', 'world.container_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
       return;
     }
@@ -2864,7 +2876,7 @@ export class WorldState {
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
     const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
-    if (!isGold && lockedByFact(viewerFacts?.[ref.key])) {
+    if (!isGold && !player.system && lockRefused(doc.locks[ref.key], viewerFacts?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }

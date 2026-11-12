@@ -49,12 +49,27 @@
 //     taken back out (a gift added, a removal restored).
 //
 // LOCKS (effectiveLock). The lock a viewer's requests are judged by = their world's lock fact,
-// else the shared doc's level (null = unlocked, undefined = the content file's, unknown to the
-// server). The server enforces only what it knows from a FACT: a ref their quest locked refuses
-// their ContainerOpen state and take/put ('locked'). A lock known only from the shared doc is
-// left to the engine, as before this ticket (no server path checked locks at all). A hand unlock
-// (lockpick, key, Open spell: capture.ts "hands") stays shared, and additionally clears the
-// hand's own lock>0 fact so their view and their requests follow what they just did.
+// else the shared doc's level (null = unlocked), else the CONTENT DEFAULT from the build-time
+// table phase-locks.json (content-table.ts phaseLock: every phase-relevant ref that is locked in
+// the content files), else unknown. HOW LOCK STATE REACHES THE SERVER: only as ObjectLock, which
+// a client sends for a CHANGE it saw (objects.lua: the activation watch for a pick / key / Open
+// spell, and the 1 s script-lock poll, whose first sighting of a ref is a silent baseline). So a
+// ref nobody has changed has no doc row, and without the table the server cannot know that it
+// is locked in the content files.
+// ENFORCED (lockRefused): a ref their world's FACT locks (level > 0) refuses their ContainerOpen
+// state, take/put ('locked') and open swing; and on a ref the table lists, with no fact of
+// theirs, the doc row (else the content default) decides the same. So a chest or door that is
+// locked in the content files and unlocked only by A's quest (A's lock{0} fact) is refused
+// server-side to B, allowed to A. Honest clients never needed this: A's quest unlock is A's fact,
+// never written to the doc or relayed (capture.ts), so B's engine keeps the content lock and B's
+// own activation fails; this closes the hole for a modified client. A ref NOT in the table keeps
+// the old rule (a shared or content lock is the engine's). No table = exactly the old behaviour.
+// A hand unlock (lockpick, key, Open spell: capture.ts "hands") stays shared (doc null: opens it
+// for everyone), and additionally clears the hand's own lock>0 fact.
+// KNOWN GAP: a key-holder's activation unlocks and swings a door in one frame, and objects.lua
+// sends the DoorState before the poll's ObjectLock; on a tabled door that first swing is refused
+// (not stored or relayed; the holder still walks through, movement is client-authoritative).
+// A teleport door's use is never seen by the server at all.
 // DOORS: a door's swing is shared state (doc.doors, relayed). A swing by someone whose world has
 // a lock fact on that door is PRIVATE: not stored, relayed open only to viewers it could be open
 // for (doorOpenRelayed) and to the sim peer, whose avatar of the opener must not be stopped by a
@@ -153,22 +168,41 @@ export function variantInvDelta(memberDeltas: readonly (InvDelta | undefined)[])
 
 // ------------------------------------------------------------------------------- locks
 
-/** A viewer's lock on a ref: level > 0 locked, null unlocked, undefined = the content file's
- *  (unknown to the server). Their world's lock fact wins over the shared doc. */
-export function effectiveLock(docLock: number | null | undefined, fact: Fact | undefined): number | null | undefined {
-  if (fact?.t === 'lock') return fact.level === 0 ? null : fact.level;
-  return docLock;
+/** A ref's lock in the content files (phase-locks.json row). Locked when level > 0 or a key is
+ *  named (ESM::CellRef::mIsLocked on load). */
+export type ContentLock = { level: number; key?: string; trap?: string };
+
+/** Is a content-lock row a lock? */
+export function contentLocked(c: ContentLock | undefined): boolean {
+  return c !== undefined && (c.level > 0 || c.key !== undefined);
 }
 
-/** Does the server refuse this viewer's open / take on the ref? Only a lock their own world's
- *  FACT puts there (see the header: a shared or content lock is the engine's to enforce). */
+/** A viewer's lock on a ref: level > 0 locked, null unlocked, undefined = unknown to the server.
+ *  Their world's lock fact, else the shared doc's row, else the content default (see the header). */
+export function effectiveLock(docLock: number | null | undefined, fact: Fact | undefined, content?: ContentLock): number | null | undefined {
+  if (fact?.t === 'lock') return fact.level === 0 ? null : fact.level;
+  if (docLock !== undefined) return docLock;
+  if (content) return contentLocked(content) ? Math.max(1, content.level) : null;
+  return undefined;
+}
+
+/** Does the server refuse this viewer's open / take / open swing on the ref? A lock fact of
+ *  their world decides; else, only on a ref the content table lists, the effective lock. */
+export function lockRefused(docLock: number | null | undefined, fact: Fact | undefined, content?: ContentLock): boolean {
+  if (fact?.t === 'lock') return fact.level > 0;
+  if (!content) return false;
+  const l = effectiveLock(docLock, undefined, content);
+  return l !== null && l !== undefined && l > 0;
+}
+
+/** Is this fact a quest lock (level > 0)? (A hand unlock clears such a fact.) */
 export function lockedByFact(fact: Fact | undefined): boolean {
   return fact?.t === 'lock' && fact.level > 0;
 }
 
 type Locked = boolean | 'unknown';
-function lockedFor(docLock: number | null | undefined, fact: Fact | undefined): Locked {
-  const l = effectiveLock(docLock, fact);
+function lockedFor(docLock: number | null | undefined, fact: Fact | undefined, content?: ContentLock): Locked {
+  const l = effectiveLock(docLock, fact, content);
   return l === undefined ? 'unknown' : l !== null && l > 0;
 }
 
@@ -181,8 +215,8 @@ export function privateSwing(reporterFact: Fact | undefined): boolean {
  *  `reporterFact` (undefined for the sim peer: it holds the shared lock)? Not when the door is
  *  locked for V, and not when V's lock is unknown while the reporter could only open it through
  *  their own unlock fact (the base is then presumably locked). Closing swings always pass. */
-export function doorOpenRelayed(docLock: number | null | undefined, reporterFact: Fact | undefined, viewerFact: Fact | undefined): boolean {
-  const v = lockedFor(docLock, viewerFact);
+export function doorOpenRelayed(docLock: number | null | undefined, reporterFact: Fact | undefined, viewerFact: Fact | undefined, content?: ContentLock): boolean {
+  const v = lockedFor(docLock, viewerFact, content);
   if (v === true) return false;
   if (v === 'unknown' && reporterFact?.t === 'lock' && reporterFact.level === 0) return false;
   return true;

@@ -19,6 +19,7 @@
 // A missing table is not an error: every lookup answers "no", which is precisely vanilla
 // behaviour. Rules degrade to permissive, never to broken.
 
+import type { ContentLock } from '../phase/inventory';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { log } from '../log';
@@ -202,6 +203,28 @@ export class ContentTable {
   /** OT3-287: phase-ref-effects.json indexed by (op, target); undefined = no table, nothing checked. */
   effectTables: EffectTables | undefined = undefined;
 
+  /** OT3-272: phase-locks.json -- "<lowercased cellKey>|<refKey>" -> the content lock of a
+   *  phase-relevant ref that is locked in the content files. Empty = no table: no content locks. */
+  private phaseLocks = new Map<string, ContentLock>();
+  setPhaseLocks(table: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>>): void {
+    this.phaseLocks = new Map();
+    for (const [cell, refs] of Object.entries(table ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, row] of Object.entries(refs)) {
+        const level = typeof row?.level === 'number' && Number.isFinite(row.level) ? Math.max(0, Math.round(row.level)) : 0;
+        const key = typeof row?.key === 'string' && row.key ? row.key.toLowerCase() : undefined;
+        const trap = typeof row?.trap === 'string' && row.trap ? row.trap.toLowerCase() : undefined;
+        if (level <= 0 && key === undefined) continue;
+        this.phaseLocks.set(`${cell.toLowerCase()}|${r}`, { level, ...(key ? { key } : {}), ...(trap ? { trap } : {}) });
+      }
+    }
+  }
+  /** OT3-272: the content lock of a ref (undefined = not locked in the content files, or unknown). */
+  phaseLock(cellKey: string, refKey: string): ContentLock | undefined {
+    return this.phaseLocks.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+  get phaseLockCount(): number { return this.phaseLocks.size; }
+
   /** OT3-265: can some quest change this ref? (false for everything without a table) */
   isPhaseRef(cellKey: string, refKey: string): boolean {
     return this.phaseRefs.get(cellKey.toLowerCase())?.has(refKey) === true;
@@ -324,6 +347,13 @@ export class ContentTable {
         log('info', 'content_table.phase_refs', { cells: table.phaseRefs.size, refs: table.phaseRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_refs', { error: String(err) });
+      }
+      // OT3-272: the content locks of the phase-relevant refs. Missing = none: locks as before.
+      try {
+        table.setPhaseLocks(JSON.parse(await readFile(join(phaseDir, 'phase-locks.json'), 'utf8')) as Record<string, Record<string, { level?: unknown }>>);
+        log('info', 'content_table.phase_locks', { refs: table.phaseLockCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_locks', { error: String(err) });
       }
       // OT3-287: every quest effect the scan found, by stage (and the quests' stage lists, for "one step from").
       try {

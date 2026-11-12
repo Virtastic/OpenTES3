@@ -68,7 +68,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), report: j('phase-scan-report.json') };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json') };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -374,4 +374,35 @@ test('ref effects: an effect no stage reaches is kept as unattributed; a global 
   assert.equal(u.find((x) => x.site === 'script:qwatch:5')!.unresolved, 'script-no-object');
   assert.equal(t.report.refEffects.unattributed, u.length);
   assert.ok(t.report.refEffects.unresolved.byReason['script-no-object'] >= 1);
+});
+
+// OT3-272: the content lock of each phase-relevant ref (phase-locks.json).
+test('phase locks: FLTV / KNAM / TNAM of phase-relevant refs only; a plugin edit without a lock unlocks', () => {
+  const locked = (name: string, refs: [number, string, { lvl?: number; key?: string; trap?: string }?][]): Buffer => {
+    const subs: Sub[] = [['NAME', z(name)], ['DATA', i32(1, 0, 0)]];
+    for (const [n, id, l] of refs) {
+      const f = Buffer.alloc(4); f.writeUInt32LE(n >>> 0, 0);
+      subs.push(['FRMR', f], ['NAME', z(id)]);
+      if (l?.lvl !== undefined) subs.push(['FLTV', i32(l.lvl)]);
+      if (l?.key) subs.push(['KNAM', z(l.key)]);
+      if (l?.trap) subs.push(['TNAM', z(l.trap)]);
+      subs.push(['DATA', Buffer.alloc(24)]);
+    }
+    return record('CELL', subs);
+  };
+  const recs = refRecs().filter((_, i, a) => i !== a.length - 3); // the plain Home cell is replaced below
+  recs.push(locked('Home', HOME.map((id, i): [number, string, { lvl?: number; key?: string; trap?: string }?] =>
+    [i + 1, id, id === 'door_a' ? { lvl: 50, trap: 'trap_fire' } : id === 'chest_a' ? { lvl: 0, key: 'Key_A' } : id === 'untouched' ? { lvl: 10 } : id === 'pebble' ? { lvl: 5 } : undefined])));
+  const t = run([recs]);
+  assert.deepEqual(t.locks.home[rk('door_a')], { level: 50, trap: 'trap_fire' });
+  assert.deepEqual(t.locks.home[rk('chest_a')], { level: 0, key: 'key_a' }, 'a key alone locks it');
+  assert.equal(t.locks.home[rk('untouched')], undefined, 'a ref no quest touches is not in the table');
+  assert.equal(t.locks.home[rk('giver')], undefined, 'an unlocked phase ref is not in the table');
+  assert.ok(t.report.locks.allLocked >= 4 && t.report.locks.phaseLocked === 3, JSON.stringify(t.report.locks));
+  assert.match(t.stdout, /Content locks: 3 phase-relevant refs locked/);
+  // A plugin re-places the pebble without a lock: the later file's ref replaces the master's.
+  const plugin = [locked('Home', [[(1 << 24) | (HOME.indexOf('pebble') + 1), 'pebble']])];
+  const t2 = run([recs, plugin], undefined, [[], ['f0.esm']]);
+  assert.equal(t2.locks.home[rk('pebble')], undefined);
+  assert.ok(t2.locks.home[rk('door_a')]);
 });

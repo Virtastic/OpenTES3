@@ -148,9 +148,24 @@ A quest's AddItem/RemoveItem on a ref becomes the causer's `invDelta`. The viewe
 a party follower, can only take what the base holds. So a gift leaves the world exactly once. A
 quest item's base copy never depletes (OT3-165), but the delta part is still consumed.
 
-The server enforces a lock only from a **fact**: a container a player's quest locked refuses
-their open and take/put requests. A hand unlock (lockpick, key, Open spell) stays shared. A door
-swing by someone whose world has a lock fact on that door is private.
+Lock state reaches the server only as `ObjectLock`, which a client sends for a change it saw (a
+pick, key or Open spell, or its 1 s script-lock poll; a ref's first sighting is a silent
+baseline). So the server learns a content lock from the build-time table `phase-locks.json`
+(scan-quests.mjs: the FLTV/KNAM/TNAM of every phase-relevant ref that is locked in the content
+files; 7 refs on retail, out of 1733 locked refs in all; content-table.ts `phaseLock`). The lock a
+viewer's requests are judged by is their world's lock fact, else the shared doc's row, else that
+content default (`inventory.ts` `effectiveLock` / `lockRefused`). It is enforced on
+`ContainerOpen` (no state), `ContainerOpRequest` (`locked`) and open `DoorState` swings (dropped)
+when a fact of theirs locks the ref, or, on a ref in the table, when no fact of theirs unlocks it.
+So a chest or door that is locked in the content files and unlocked only by A's quest is
+refused to B and allowed to A. Honest clients were already correct: A's quest unlock is A's fact,
+never stored in the shared doc or relayed, so B's engine keeps the content lock. The table closes
+the gap for a modified client. A ref outside the table keeps the old rule (a shared or content lock
+is the engine's), and with no table nothing changes. A hand unlock (lockpick, key, Open spell)
+stays shared and opens the ref for everyone. A door swing by someone whose world has a lock fact
+on that door is private. Still not enforceable without engine work: walking through a teleport
+door (the server never sees it), pickpocketing, and a key holder's first swing of a tabled door
+(the swing is sent before the unlock it caused, so it is dropped).
 
 ## Parties (`src/phase/partyphase.ts`, `src/core/social.ts`)
 

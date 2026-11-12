@@ -396,7 +396,7 @@ export function load(files) {
         if (flags & 1) interiors.add(key);
         // References: after each FRMR, the NAME that follows is the object id. MVRF/CNDT before
         // a FRMR moves that ref to the exterior cell CNDT names.
-        let inRef = false, refKey = null, moveTo = null;
+        let inRef = false, refKey = null, moveTo = null, cur = null;
         for (const [k, v] of rec.subs) {
           if (k === 'MVRF') moveTo = null;
           else if (k === 'CNDT' && v.length >= 8) moveTo = `${v.readInt32LE(0)},${v.readInt32LE(4)}`;
@@ -410,10 +410,16 @@ export function load(files) {
             cell.refs.add(obj);
             if (!refCells.has(obj)) refCells.set(obj, new Set());
             refCells.get(obj).add(key);
-            placed.set(refKey, { id: obj, cell: moveTo ?? key });
+            cur = { id: obj, cell: moveTo ?? key };
+            placed.set(refKey, cur);
             moveTo = null;
             inRef = false;
-          } else if (k === 'DELE' && refKey) placed.delete(refKey);
+          } else if (k === 'DELE' && refKey) { placed.delete(refKey); cur = null; }
+          // OT3-272: the ref's content lock (ESM::CellRef: FLTV level, KNAM key, TNAM trap; it
+          // is locked when the level is > 0 or a key is named).
+          else if (cur && k === 'FLTV' && v.length >= 4) cur.lock = v.readInt32LE(0);
+          else if (cur && k === 'KNAM') cur.key = zstr(v).toLowerCase() || undefined;
+          else if (cur && k === 'TNAM') cur.trap = zstr(v).toLowerCase() || undefined;
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
@@ -433,7 +439,24 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, dials, cells, refCells, refsById, interiors };
+  return { scripts, startup, globals, attached, dials, cells, refCells, refsById, interiors, placed };
+}
+
+/** OT3-272: is a placed ref locked in the content files (ESM::CellRef::mIsLocked on load)? */
+const contentLocked = (p) => (p.lock ?? 0) > 0 || p.key !== undefined;
+
+/** OT3-272: phase-locks.json -- cellKey -> refKey -> {level, key?, trap?} for every
+ *  phase-relevant ref (phase-refs.json) that is locked in the content files. */
+export function phaseLocks(placed, refs) {
+  const out = {};
+  for (const [cell, rows] of Object.entries(refs)) {
+    for (const refKey of Object.keys(rows).sort()) {
+      const p = placed.get(refKey);
+      if (!p || !contentLocked(p)) continue;
+      (out[cell] ??= {})[refKey] = { level: Math.max(0, p.lock ?? 0), ...(p.key ? { key: p.key } : {}), ...(p.trap ? { trap: p.trap } : {}) };
+    }
+  }
+  return out;
 }
 
 /*
@@ -705,7 +728,11 @@ export function scan(files, opts = {}) {
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, report };
+  // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").
+  const locks = phaseLocks(db.placed, refTables.refs);
+  report.locks = { phaseLocked: Object.values(locks).reduce((n, c) => n + Object.keys(c).length, 0),
+    allLocked: [...db.placed.values()].filter(contentLocked).length };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, report };
 }
 
 /*
@@ -928,6 +955,7 @@ export function writeTables(outDir, t) {
   w('story-kills.json', t.storyKills);
   w('phase-refs.json', t.refs);
   w('phase-ref-effects.json', t.refEffects);
+  if (t.locks) w('phase-locks.json', t.locks);
   w('phase-scan-report.json', t.report);
 }
 
@@ -950,6 +978,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const re = r.refEffects;
   console.log(`Ref effects (${re.definition}): ${re.total} (${re.character} on the player); ${Object.entries(re.byOp).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   console.log(`Phase-relevant refs: ${re.phaseRefs} in ${re.phaseCells} cells; refs/cell max ${re.refsPerCell.max} (${re.refsPerCell.maxCell}), p95 ${re.refsPerCell.p95}, median ${re.refsPerCell.median}`);
+  if (r.locks) console.log(`Content locks: ${r.locks.phaseLocked} phase-relevant refs locked (phase-locks.json); ${r.locks.allLocked} locked refs in all`);
   console.log(`Unresolved targets: ${re.unresolved.total} (${Object.entries(re.unresolved.byReason).map(([k, v]) => `${k} ${v}`).join(', ')}); unattributed effects: ${re.unattributed}`);
   for (const [d, v] of Object.entries(re.definitions)) console.log(`  definition ${d}: ${v.effects} effects, ${v.refs} refs, ${v.cells} cells, refs/cell max ${v.refsPerCellMax} p95 ${v.refsPerCellP95}`);
   for (const u of r.unresolved) console.log(`  unresolved: ${u.target} (from ${u.from} line ${u.line})`);

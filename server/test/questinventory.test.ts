@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  InvEcho, consumeDelta, deltaCount, doorOpenRelayed, effectiveLock, lockedByFact, planTake, privateSwing, refHiddenFor,
+  InvEcho, consumeDelta, contentLocked, deltaCount, doorOpenRelayed, effectiveLock, lockRefused, lockedByFact, planTake, privateSwing, refHiddenFor,
   variantInvDelta, withInvDelta,
 } from '../src/phase/inventory';
 import { applyViewerFacts, type CellFacts } from '../src/phase/facts';
@@ -24,6 +24,8 @@ const NPC = 'c:100:0';
 const CHEST = 'c:101:0';
 const DOOR = 'c:102:0';
 const NOTE = 'c:103:0';
+const LOCKED_CHEST = 'c:104:0'; // locked in the content files (phase-locks.json in the gap-1 test)
+const LOCKED_DOOR = 'c:105:0';
 const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
 const PEER_PASS = 'peer-secret-p10';
 type Items = { id: string; n: number }[];
@@ -101,6 +103,30 @@ test('pure: locks -- one effective lock, enforcement from facts only, door swing
   assert.equal(refHiddenFor(CELL, true, { t: 'moved', cell: 'Elsewhere', pos: [0, 0, 0], rot: [0, 0, 0] }), true);
 });
 
+test('pure: content locks -- fact, else doc row, else the table; enforced only from a fact or a tabled ref', () => {
+  const c50 = { level: 50 }, keyOnly = { level: 0, key: 'key_x' };
+  assert.equal(contentLocked(c50), true);
+  assert.equal(contentLocked(keyOnly), true, 'a key alone locks it (ESM::CellRef::mIsLocked)');
+  assert.equal(contentLocked({ level: 0 }), false);
+  assert.equal(effectiveLock(undefined, undefined, c50), 50);
+  assert.equal(effectiveLock(undefined, undefined, keyOnly), 1);
+  assert.equal(effectiveLock(null, undefined, c50), null, 'a hand unlock (doc null) beats the content default');
+  assert.equal(effectiveLock(undefined, { t: 'lock', level: 0 }, c50), null, 'their quest unlock beats it');
+  // The enforcement rule.
+  assert.equal(lockRefused(undefined, undefined, c50), true, 'B: content-locked, unlocked only by A\'s fact');
+  assert.equal(lockRefused(undefined, { t: 'lock', level: 0 }, c50), false, 'A: their quest unlocked it');
+  assert.equal(lockRefused(null, undefined, c50), false, 'picked by hand: open for everyone');
+  assert.equal(lockRefused(30, undefined, c50), true, 'relocked in the shared world');
+  assert.equal(lockRefused(null, { t: 'lock', level: 20 }, c50), true, 'their quest lock wins over everything');
+  assert.equal(lockRefused(50, undefined, undefined), false, 'not in the table: a doc lock stays the engine\'s, as before');
+  assert.equal(lockRefused(undefined, undefined, undefined), false, 'no table: as before');
+  // Door relays: B learns of no open swing of a door the table says is locked for B.
+  const open0 = { t: 'lock', level: 0 } as const;
+  assert.equal(doorOpenRelayed(undefined, open0, undefined, c50), false);
+  assert.equal(doorOpenRelayed(undefined, undefined, undefined, c50), false, 'even from a reporter without a fact');
+  assert.equal(doorOpenRelayed(null, undefined, undefined, c50), true, 'picked: shared');
+});
+
 test('pure: InvEcho -- one gift per effect, swallowed once per engine, seeds corrected', () => {
   let t = 0;
   const e = new InvEcho(() => 300, () => t);
@@ -145,11 +171,12 @@ test('pure: cellStateBody lays the viewer\'s delta over a row; no facts = byte-i
 
 // ------------------------------------------------------------------ wired
 
-function tables(): string {
+function tables(locks?: Record<string, { level: number; key?: string }>): string {
   const dir = join(tmpDataDir(), 'phase-tables');
   mkdirSync(dir, { recursive: true });
-  const refs = Object.fromEntries([NPC, CHEST, DOOR, NOTE].map((r) => [r, { id: `rec${r}` }]));
+  const refs = Object.fromEntries([NPC, CHEST, DOOR, NOTE, LOCKED_CHEST, LOCKED_DOOR].map((r) => [r, { id: `rec${r}` }]));
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify({ [CELL]: refs }));
+  if (locks) writeFileSync(join(dir, 'phase-locks.json'), JSON.stringify({ [CELL]: locks }));
   return dir;
 }
 
@@ -174,8 +201,8 @@ async function enter(server: RunningServer, c: TestClient, name: string): Promis
   return { c, charId: me.charId, id: me.id };
 }
 
-async function world(t: test.TestContext) {
-  const server = await boot(tmpDataDir(), tables());
+async function world(t: test.TestContext, locks?: Record<string, { level: number; key?: string }>) {
+  const server = await boot(tmpDataDir(), tables(locks));
   t.after(() => server.close());
   const join_ = async (name: string): Promise<Who> => {
     const c = await TestClient.connect(server.port);
@@ -401,4 +428,64 @@ test('wired: gifts and locks survive a restart', async () => {
   } finally {
     await server.close();
   }
+});
+
+test('wired: gap 1 -- A\'s quest UNLOCKS a content-locked chest and door: open for A, refused to B (server-side), nothing shared; a hand pick opens it for all', async (t) => {
+  const { server, join } = await world(t, { [LOCKED_CHEST]: { level: 50 }, [LOCKED_DOOR]: { level: 40, key: 'key_y' } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  const doc = await seedRow(server, LOCKED_CHEST, [{ id: 'gold_001', n: 9 }]);
+  // Before any quest: the content lock refuses everyone's open and take (a modified client).
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(refIdx(LOCKED_CHEST)), cellKey: CELL, contents: [] });
+  await settle();
+  assert.equal(b.c.inbox.events.some((e) => e.name === 'ContainerState'), false);
+
+  b.c.inbox.events.length = 0;
+  for (const ref of [LOCKED_CHEST, LOCKED_DOOR]) {
+    a.c.sendEvent('ScriptEffect', { ref: R(refIdx(ref)), cellKey: CELL, kind: 'unlock', args: { level: 0 }, script: 'q' });
+    await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[ref] !== undefined, 'unlock fact');
+    // A's own poll then reports the state its script left: a duplicate of the capture.
+    a.c.sendEvent('ObjectLock', { ref: R(refIdx(ref)), cellKey: CELL });
+  }
+  await settle();
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL)?.[LOCKED_CHEST], { t: 'lock', level: 0 });
+  assert.equal(LOCKED_CHEST in doc.locks || LOCKED_DOOR in doc.locks, false, 'no shared locks row was written');
+  assert.equal(b.c.inbox.events.some((e) => e.name === 'ObjectLock'), false, 'no ObjectLock reached B');
+  const bBody = await cellBody(b.c);
+  assert.equal(LOCKED_CHEST in bBody['locks'] || LOCKED_DOOR in bBody['locks'], false, 'B\'s cell state carries no unlock: B\'s engine keeps the content lock');
+  assert.ok(unlocked((await cellBody(a.c))['locks'][LOCKED_CHEST]), 'A\'s cell state carries A\'s unlock');
+
+  // The chest: A opens and takes; B is refused (no state, 'locked').
+  assert.deepEqual(await open(a.c, LOCKED_CHEST), [{ id: 'gold_001', n: 9 }]);
+  assert.equal((await op(a.c, LOCKED_CHEST, 'take', 'gold_001', 1)).ok, true);
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(refIdx(LOCKED_CHEST)), cellKey: CELL, contents: [] });
+  await settle();
+  assert.equal(b.c.inbox.events.some((e) => e.name === 'ContainerState'), false, 'no contents for B');
+  assert.equal((await op(b.c, LOCKED_CHEST, 'take', 'gold_001', 1)).reason, 'locked');
+
+  // The door: B's open swing is refused (not stored, relayed to nobody, the peer included);
+  // A's is private (the peer only).
+  a.c.inbox.events.length = peer.inbox.events.length = 0;
+  b.c.sendEvent('DoorState', { ref: R(refIdx(LOCKED_DOOR)), cellKey: CELL, open: true });
+  await settle();
+  assert.equal(doc.doors[LOCKED_DOOR], undefined);
+  assert.equal(a.c.inbox.events.some((e) => e.name === 'DoorState') || peer.inbox.events.some((e) => e.name === 'DoorState'), false, 'B\'s swing went nowhere');
+  b.c.inbox.events.length = 0;
+  a.c.sendEvent('DoorState', { ref: R(refIdx(LOCKED_DOOR)), cellKey: CELL, open: true });
+  await peer.waitEvent('DoorState');
+  await settle();
+  assert.equal(b.c.inbox.events.some((e) => e.name === 'DoorState'), false, 'B never sees it swing open');
+  assert.equal(doc.doors[LOCKED_DOOR], undefined);
+
+  // B picks the chest by hand: the world's unlock, open for B from then on.
+  b.c.sendEvent('ObjectLock', { ref: R(refIdx(LOCKED_CHEST)), cellKey: CELL });
+  await until(() => doc.locks[LOCKED_CHEST] === null, 'the shared unlock');
+  assert.deepEqual(await open(b.c, LOCKED_CHEST), [{ id: 'gold_001', n: 9 }], 'B\'s own copy (OT3-82): A took from A\'s');
+  assert.equal((await op(b.c, LOCKED_CHEST, 'take', 'gold_001', 1)).ok, true);
 });

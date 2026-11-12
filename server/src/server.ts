@@ -275,6 +275,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const contentTable = await ContentTable.load(sharedDir, process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables'));
   world.setQuestItems(contentTable.questItems);
   world.setStashes(contentTable.stashes); // OT3-179
+  world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
   const binding = new Binding(contentTable.questItems, contentTable.notableItems);
   world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])

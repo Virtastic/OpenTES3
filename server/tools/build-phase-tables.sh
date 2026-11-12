@@ -16,6 +16,6 @@ if [ ! -d "$DATA" ] || ! find "$DATA" -maxdepth 1 -type f -iname '*.esm' | grep 
   exit 0
 fi
 node "$(dirname "$0")/scan-quests.mjs" --out-dir "$OUT" --data-dir "$DATA"
-for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json script-classes.json story-kills.json; do
+for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json; do
   [ -s "$OUT/$f" ] || { echo "phase tables: $f missing after the scan" >&2; exit 1; }
 done
