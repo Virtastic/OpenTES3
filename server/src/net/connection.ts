@@ -72,6 +72,9 @@ export function noteTestBuildRefused(ip: string, now = Date.now()): void {
 const USER_ACTIVITY_EVENTS = new Set([
   'UiBusy', 'DialogueLock', 'TopicsLearned', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend',
 ]);
+// OT3-278: item handling refused while downed. ObjectSpawnRequest (script PlaceItem shares it)
+// and BarterDone (the close of a barter the down itself closed) are counted only.
+const DOWNED_ITEM_EVENTS = new Set(['ObjectTakeRequest', 'ContainerOpen', 'ContainerOpRequest', 'BarterDone', 'ObjectSpawnRequest']);
 const CHAT_PER_SEC = 5;
 const CHAT_BURST = 20;
 
@@ -971,6 +974,16 @@ export class Connection implements Peer {
     if (this.ctx.social.handleEvent(this.player, name, value)) return; // Phase C family
     if (this.ctx.quests.handleEvent(this.player, name, value)) return; // M6 family
     if (this.ctx.combat.handleEvent(this.player, name, value)) return; // M5 family
+    // OT3-278: a downed (locally dead) player handles no items: take, loot, container and barter
+    // ops are refused (their client closes those windows on the down: player.lua deadGuardTick).
+    if (!this.isSystem && this.ctx.downed?.isDowned(this.player.id) && DOWNED_ITEM_EVENTS.has(name)) {
+      metrics.protocolErrors.inc({ kind: 'downed_item_op' });
+      if (name !== 'ObjectSpawnRequest' && name !== 'BarterDone') {
+        log('info', 'conn.downed_item_refused', { player: this.player.name, name });
+        return;
+      }
+      log('info', 'conn.downed_item_observed', { player: this.player.name, name });
+    }
     if (this.ctx.world.handleEvent(this.player, name, value)) return; // M3/M4 family
     if (name === 'AvatarStatsBatch') {
       // Phase 4A: the peer's avatar bar reports (system-only; forgeries dropped inside).

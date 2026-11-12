@@ -6098,6 +6098,10 @@ do
   local leave = gl:match("if state ~= 'Joined' then(.-)\n        end\n    end") or ''
   check('leaving Joined sends the reset after the module resets', leave:find("toPlayer('MP_SessionReset'", 1, true) ~= nil
     and leave:find('quests.reset()', 1, true) ~= nil)
+  check('item windows close while dead/downed/paralysed; a page overlay hold is spared',
+    pls:find('if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end', 1, true) ~= nil
+    and pls:find("if mode == 'Interface' and pageHold then return end", 1, true) ~= nil
+    and pls:find('    deadGuardTick() -- OT3-278', 1, true) ~= nil and (pls:match('local ITEM_MODES = (%b{})') or ''):find('Barter = true', 1, true) ~= nil)
   check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.

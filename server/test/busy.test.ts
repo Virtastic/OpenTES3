@@ -290,3 +290,12 @@ test('trade requests: per-sender cooldown, per-target cap, block, busy target an
   ask(1, 3);
   assert.equal(asks(3), before + 1, 'control');
 });
+
+test('OT3-278 wiring: a downed player\'s take/loot/container ops are refused, a drop or barter close only counted', () => {
+  const conn = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
+  const set = /const DOWNED_ITEM_EVENTS = new Set\(\[([^\]]*)\]\)/.exec(conn)?.[1] ?? '';
+  for (const n of ['ObjectTakeRequest', 'ContainerOpen', 'ContainerOpRequest']) assert.ok(set.includes(`'${n}'`), n);
+  assert.match(conn, /this\.ctx\.downed\?\.isDowned\(this\.player\.id\) && DOWNED_ITEM_EVENTS\.has\(name\)/);
+  assert.match(conn, /name !== 'ObjectSpawnRequest' && name !== 'BarterDone'/);
+  assert.ok(conn.indexOf('DOWNED_ITEM_EVENTS.has(name)') < conn.indexOf('this.ctx.world.handleEvent(this.player, name, value)'), 'before the world handles it');
+});

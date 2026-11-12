@@ -552,6 +552,29 @@ local function uiModeMirrorTick()
     end
 end
 
+-- OT3-278: NO ITEMS WHILE DEAD, DOWNED OR PARALYSED. Vanilla never needed this (the inventory
+-- paused the world); online the window stays usable under a corpse, and the inventory window's
+-- use/equip path (mwgui/inventorywindow.cpp useItem) has no dead/paralysed check and does not
+-- pass through I.ItemUsage. So the windows that handle items are closed while that lasts (a
+-- page overlay's Interface hold is left alone: chat and Social stay usable while downed). The
+-- server refuses take/loot/container ops from a downed player (connection.ts DOWNED_ITEM_EVENTS).
+local ITEM_MODES = {
+    Interface = true, Container = true, Barter = true, Companion = true, Alchemy = true,
+    Repair = true, Recharge = true, Enchanting = true, QuickKeysMenu = true, Inventory = true,
+}
+local function cannotHandleItems()
+    local okD, dead = pcall(function() return types.Actor.isDead(self) end)
+    if okD and dead then return true end
+    local okP, para = pcall(function() return types.Actor.activeEffects(self):getEffect(core.magic.EFFECT_TYPE.Paralyze).magnitude > 0 end)
+    return okP and para == true
+end
+local function deadGuardTick()
+    local ok, mode = pcall(function() return I.UI.getMode() end)
+    if not ok or mode == nil or not ITEM_MODES[mode] then return end
+    if mode == 'Interface' and pageHold then return end
+    if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end
+end
+
 local function movementTick()
     if mp.status().state ~= 'Joined' then
         lastCellKey = nil -- rejoin resends PlayerCellChange (required to become visible)
@@ -579,6 +602,7 @@ local function movementTick()
     identity.tick(now) -- M2: appearance/equipment/stats/inventory diff broadcasts
     identity.equipRetryTick(now)
     uiModeMirrorTick()
+    deadGuardTick() -- OT3-278
 
     -- PlayerCellChange: immediately once Joined (before it we are invisible and receive no
     -- batches), then on every cell change -- AND on any single-frame position jump. A jump
