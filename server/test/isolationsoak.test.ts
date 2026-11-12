@@ -1,0 +1,104 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278 (P16/C4): the isolation soak (bots/isolation.ts) against an in-process server with the
+// synthetic quest table. A clean run passes; a crossover injected through a test-only path (a
+// fact written onto the wrong character, a journal entry pushed to the wrong session) is caught
+// and attributed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { startServer } from '../src/server';
+import { tmpDataDir } from './helpers';
+import { isoPlan, isoTableFromPhaseDir, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
+
+const CELL = '0,0';
+const TOKEN = 'iso-metrics';
+
+async function world(t: test.TestContext, withTable = true) {
+  const table = syntheticIsoTable([CELL]);
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = withTable ? writeIsoTableDir(join(tmpDataDir(), 'phase-tables'), table) : join(tmpDataDir(), 'none');
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { metrics: { enabled: true, token: TOKEN }, sharing: { questEffectCheck: 'enforce' },
+      limits: { maxConnsPerIp: 200, loginPerMinPerIp: 10_000 } },
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  return { server, table };
+}
+
+const opts = (port: number, table: ReturnType<typeof syntheticIsoTable>, prefix: string) => ({
+  port, table, bots: 8, durationMs: 0, minRounds: 2, prefix, metricsToken: TOKEN, adminToken: 'auto', log: () => {},
+});
+
+const brief = (r: IsoReport) => JSON.stringify({ ...r, violations: r.violations.slice(0, 5) });
+
+test('plan: 8 bots cover both quests at every cohort, stage 0 included', () => {
+  const t = syntheticIsoTable([CELL]);
+  const seen = new Set(Array.from({ length: 8 }, (_, i) => { const p = isoPlan(i, t); return `${p.quest}@${p.stage}`; }));
+  assert.deepEqual([...seen].sort(), ['isoq_a@0', 'isoq_a@10', 'isoq_a@20', 'isoq_a@30', 'isoq_b@0', 'isoq_b@10', 'isoq_b@20', 'isoq_b@30']);
+});
+
+test('retail-shaped tables: single-stage refs with one supported op, re-keyed into the world list', () => {
+  const dir = join(tmpDataDir(), 'pt');
+  mkdirSync(dir, { recursive: true });
+  const w = (f: string, b: unknown) => writeFileSync(join(dir, f), JSON.stringify(b));
+  w('phase-refs.json', { '-2,-9': {
+    'c:100:0': { id: 'npc_a', stages: ['q1:10'] }, 'c:101:0': { id: 'door_a', stages: ['q1:20'] },
+    'c:102:0': { id: 'npc_b', stages: ['q1:10', 'q2:5'] }, 'c:103:0': { id: 'npc_c', stages: ['q2:5'] } },
+    '0,0': { 'c:200:0': { id: 'npc_far', stages: ['q1:10'] } } });
+  w('phase-ref-effects.json', { stages: { 'q1:10': [{ op: 'Kill', target: 'npc_a' }, { op: 'kill', target: 'npc_far' }],
+    'q1:20': [{ op: 'lock', target: 'door_a' }], 'q2:5': [{ op: 'move', target: 'npc_c' }] } });
+  w('phase-load-order.json', ['Morrowind.esm']);
+  const t = isoTableFromPhaseDir(dir, ['-2,-9'], ['builtin.omwscripts', 'Morrowind.esm'])!;
+  assert.deepEqual(t.quests, [{ id: 'q1', stages: [10, 20] }]);
+  assert.deepEqual(t.refs.map((r) => `${r.refKey} ${r.op} ${r.quest}:${r.stage}`).sort(), ['c:100:1 kill q1:10', 'c:101:1 lock q1:20']);
+  assert.equal(isoTableFromPhaseDir(join(dir, 'nope'), ['-2,-9'], undefined), null);
+});
+
+test('clean: bots at different stages share a cell, act, and nothing crosses (S7 enforce)', async (t) => {
+  const { server, table } = await world(t);
+  const r = await runIsoSoak(opts(server.port, table, 'isoc'));
+  assert.equal(r.crossovers, 0, brief(r));
+  assert.equal(r.persistence, 0, brief(r));
+  assert.deepEqual(r.failures, [], brief(r));
+  assert.ok(r.actions.effects > 0 && r.checks.snapshots > 0 && r.checks.readbacks === 8 && r.checks.adminListings === 8, brief(r));
+  assert.ok((r.metrics.captured ?? 0) > 0, 'the effects became facts');
+  assert.equal(r.metrics.effectUnexpected, 0);
+});
+
+test('injected: a fact on the wrong character and a foreign journal entry are caught and attributed', async (t) => {
+  const { server, table } = await world(t);
+  const killRef = table.refs.find((x) => x.quest === 'isoq_a' && x.op === 'kill')!;
+  const r = await runIsoSoak({
+    ...opts(server.port, table, 'isox'),
+    minRounds: 3,
+    afterRound: async (round) => {
+      if (round !== 1) return;
+      // isox0 is on isoq_a and has NOT started it; isox3 (isoq_a@30) is the one who kills.
+      const seer = server.roster.inWorld().find((p) => p.name === 'isox0')!;
+      server.world.writeFact!(seer.charId, CELL, killRef.refKey, { t: 'dead' });
+      // isox4 is on isoq_b: isoq_a's journal must never reach it.
+      server.roster.inWorld().find((p) => p.name === 'isox4')!.peer.sendEvent('JournalEntry', { questId: 'isoq_a', index: 20 });
+    },
+  });
+  const fact = r.violations.filter((v) => v.kind === 'crossover' && v.seer === 'isox0' && v.key === `${CELL}|${killRef.refKey}`);
+  assert.ok(fact.some((v) => v.source === 'snapshot' || v.source === 'live'), `seen live: ${brief(r)}`);
+  assert.ok(fact.some((v) => v.source === 'admin'), `seen in the staff listing: ${brief(r)}`);
+  assert.ok(fact.some((v) => v.source === 'readback'), `seen after relog: ${brief(r)}`);
+  assert.ok(fact.every((v) => v.causers.includes('isox3')), 'attributed to the bot whose plan kills it');
+  const j = r.violations.find((v) => v.seer === 'isox4' && v.key === 'journal isoq_a');
+  assert.ok(j && j.source === 'live' && j.causers.includes('isox2'), brief(r));
+  assert.ok(r.crossovers >= 4);
+});
+
+test('control: a server WITHOUT the table shares the refs, and the soak says so instead of passing', async (t) => {
+  const { server, table } = await world(t, false);
+  const r = await runIsoSoak(opts(server.port, table, 'ison'));
+  assert.ok(r.crossovers > 0, brief(r));
+  assert.ok(r.failures.some((f) => f.includes('no quest effect was captured')), brief(r));
+  const live = r.violations.find((v) => v.source === 'live' && v.seer === 'ison0');
+  assert.ok(live && ['ison1', 'ison2', 'ison3'].includes(live.causers[0]!), `the relay's byId names the causer first: ${brief(r)}`);
+});

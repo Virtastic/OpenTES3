@@ -37,6 +37,19 @@
 //                        real peer use a real NPC of the cell; the default is synthetic.
 //   --join-batch 8       bots registered concurrently per batch (argon2 is the join cost);
 //                        bot numbering and placement do not depend on it. 1 = the old serial join.
+//   --isolation          (OT3-278, off by default) bots on a small set of quests at DIFFERENT
+//                        stages (cohort i % (stages+1), stage 0 = not started) act in shared
+//                        cells: journal, story global, quest effects on phase-relevant refs
+//                        (disable / kill / lock / unlock / additem). Every state crossing
+//                        between characters -- seen live, in a resync, in the staff facts
+//                        listing or after relog -- fails the run (bots/isolation.ts).
+//   --iso-tables <dir>   phase tables to pick the quests from (the dir the server loads as
+//                        OMW_PHASE_TABLES). Standalone default: a synthetic built-in table,
+//                        written to a temp dir and handed to the spawned server. REQUIRED with
+//                        --attach (a server without the table shares the refs).
+//   --iso-quests a,b     quest ids to use from --iso-tables (default: the 3 with most refs here).
+//   --admin-token <t>    admin API bearer token for the facts listing under --attach
+//                        (standalone creates the first-run owner itself).
 //   --layout with --cellkeys/--mixed: cluster = every bot within 1800 of its cell centre,
 //                        spread = within 3800 (still inside the cell); unset = the legacy 2500.
 //                        --layout on synthetic multi-cell keys is refused (it would do nothing).
@@ -54,6 +67,7 @@ import { TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, questPlan, SOAK_MEMBER_VAR, type QuestPlan } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
+import { formatViolation, IsoSession, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -231,6 +245,10 @@ const QUEST_NPC = (() => {
 const QUEST_NPC_REF = { __refnum: QUEST_NPC };
 const QUEST_NPC_KEY = `c:${QUEST_NPC.index}:${QUEST_NPC.contentFile}`;
 const JOIN_BATCH = Math.max(1, Math.floor(arg('join-batch', 8)));
+const ISOLATION = flag('isolation');
+const ISO_TABLES = strArg('iso-tables');
+const ISO_QUESTS = strArg('iso-quests') ? strArg('iso-quests').split(',').map((q) => q.trim()).filter(Boolean) : [];
+const ADMIN_TOKEN = strArg('admin-token');
 const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
 // Where bot i starts, and the cell keys its hops cycle through. `keys` null = the synthetic
 // "k,0" keys (no world grid to anchor to).
@@ -553,6 +571,28 @@ async function main(): Promise<void> {
   // The attached server's memory belongs to someone else, so RSS/CPU rows read NaN and the
   // leak/RSS gates below are skipped — this mode measures the CLIENTS, not the host.
   const ATTACH = arg('attach', 0);
+  // --isolation: the quest table, over every cell a bot can stand in (homes and hop cycles).
+  let isoTable: IsoTable | null = null;
+  let isoTableDir = '';
+  if (ISOLATION) {
+    const keys = new Set<string>();
+    for (let i = 0; i < MAX_BOTS; i++) {
+      const h = botHome(i);
+      for (let c = 0; c < (ONECELL ? 1 : cellCount(h.keys)); c++) keys.add(keyAt(h.keys, ONECELL ? 0 : c));
+    }
+    if (ISO_TABLES) {
+      isoTable = isoTableFromPhaseDir(ISO_TABLES, [...keys], CONTENT_MANIFEST?.map((m) => m.name), ISO_QUESTS);
+      if (!isoTable) throw new Error(`--iso-tables ${ISO_TABLES}: no phase-refs.json / phase-ref-effects.json there`);
+      if (!isoTable.refs.length) throw new Error(`--iso-tables: no single-stage quest ref with a supported op in the bots' cells (${[...keys].slice(0, 6).join('; ')}...); pick other --cellkeys or --iso-quests`);
+      isoTableDir = ISO_TABLES;
+    } else if (ATTACH) {
+      throw new Error('--isolation with --attach needs --iso-tables <the dir the server loaded as OMW_PHASE_TABLES>: a server without the table treats the refs as shared world');
+    } else {
+      isoTable = syntheticIsoTable([...keys]);
+      isoTableDir = writeIsoTableDir(mkdtempSync(join(tmpdir(), 'omw-mp-iso-tables-')), isoTable);
+    }
+    console.log(`[iso] table ${isoTable.source}: quests ${isoTable.quests.map((q) => `${q.id}[${q.stages.join(',')}]`).join(' ')}, ${isoTable.refs.length} refs in ${new Set(isoTable.refs.map((r) => r.cellKey)).size} cells`);
+  }
   let dataDir = '';
   let server: ChildProcess | null = null;
   let port = ATTACH;
@@ -582,6 +622,7 @@ async function main(): Promise<void> {
     server = spawn(process.execPath, [...profArgs, dist, '--data', dataDir, '--port', String(port)], {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: isoTableDir ? { ...process.env, OMW_PHASE_TABLES: isoTableDir } : process.env,
     });
     const serverLog: string[] = [];
     server.stdout?.on('data', (d) => serverLog.push(String(d)));
@@ -592,12 +633,13 @@ async function main(): Promise<void> {
   const failures: string[] = [];
   const bots: Bot[] = [];
   let fakePeer: TestClient | null = null;
+  let iso: IsoSession | null = null;
 
   try {
     await waitHealth(port, 15_000);
     console.log(
       `[soak] server pid=${serverPid ?? 'attached'} port=${port} steps=${STEPS.join('->')} stepMinutes=${STEP_MINUTES} ` +
-      `cells=${ONECELL ? `1 (${ONE_CELL_KEY})` : MIXED ? `mixed (hub ${MIXED} on balmora, rest on spread20)` : CELLS}${RAMP ? ' [ramp]' : ''}${QUESTS ? ' [quests]' : ''} joinBatch=${JOIN_BATCH}`,
+      `cells=${ONECELL ? `1 (${ONE_CELL_KEY})` : MIXED ? `mixed (hub ${MIXED} on balmora, rest on spread20)` : CELLS}${RAMP ? ' [ramp]' : ''}${QUESTS ? ' [quests]' : ''}${ISOLATION ? ' [isolation]' : ''} joinBatch=${JOIN_BATCH}`,
     );
     // --server-password <pw>: stand up a FAKE system peer holding the soak cell, so the
     // bots' object/container traffic also crosses the peer relay (backlog 87). Only with a
@@ -612,6 +654,14 @@ async function main(): Promise<void> {
         + 'PLAYER fan-out of a crowded cell (backlog 492)');
     }
 
+    if (isoTable) {
+      iso = new IsoSession({
+        port, table: isoTable, manifest: CONTENT_MANIFEST,
+        metricsToken: ATTACH ? (SCRAPE_TOKEN_ARG || undefined) : METRICS_TOKEN,
+        adminToken: ATTACH ? (ADMIN_TOKEN || undefined) : 'auto',
+      });
+      await iso.baseline(); // before any bot acts
+    }
     const samples: { t: number; rss: number; latency: number }[] = [];
     const rows: StepRow[] = [];
     const t0 = Date.now();
@@ -660,6 +710,7 @@ async function main(): Promise<void> {
         sendersSeen: new Set(), actors: new Map(), seqsSeen: new Set(), badEpoch: 0,
       };
       instrument(bot);
+      iso?.add(i, name, client, () => bot.cellKey, playerId);
       bots[i] = bot; // by index, not push: joins run in parallel batches
       client.closed.then(() => { bot.disconnected = true; });
       return welcomeMs;
@@ -696,6 +747,7 @@ async function main(): Promise<void> {
     // progression while holding it, release. A refused lock (another bot is talking to the
     // same NPC) is the normal contended case: the bot tries again on its next turn.
     let questCursor = 0;
+    let isoCursor = 0;
     const questStats = { granted: 0, refused: 0, timeouts: 0, cycles: 0 };
     const questTurn = async (b: Bot): Promise<void> => {
       const q = b.quest!;
@@ -846,6 +898,12 @@ async function main(): Promise<void> {
             b.questBusy = true;
             void questTurn(b).finally(() => { b.questBusy = false; });
           }
+        }
+
+        // --isolation: one bot every 3 ticks (offset from --quests) takes its quest turn.
+        if (iso && tick % 3 === 1 && bots.length) {
+          const b = bots[isoCursor++ % bots.length];
+          if (b && !b.disconnected) void iso.turn(b.index);
         }
 
         // --- metrics -------------------------------------------------------------------
@@ -1319,6 +1377,23 @@ async function main(): Promise<void> {
         + `leaks=${leakCount} mismatches=${mismatchCount} (locks granted=${questStats.granted} refused=${questStats.refused})`);
       if (done.length === 0) failures.push('--quests: no bot completed a lock -> write -> release cycle, so nothing was checked');
     }
+
+    // --- ISOLATION (--isolation) ---------------------------------------------------------
+    // Last: it logs every bot out, reads the staff facts listing, and logs each back in.
+    if (iso) {
+      const r = await iso.finish(JOIN_BATCH);
+      console.log(`[iso] ${r.bots} bots ${JSON.stringify(r.cohorts)}; turns=${r.actions.turns} journal=${r.actions.journal} globals=${r.actions.globals} `
+        + `effects=${r.actions.effects}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
+        + `readbacks=${r.checks.readbacks} (own-lag ${r.checks.ownLag}); crossovers=${r.crossovers} persistence=${r.persistence}; metrics ${JSON.stringify(r.metrics)}`);
+      for (const l of r.limits) console.log(`[iso] limit: ${l}`);
+      for (const v of r.violations.slice(0, 50)) failures.push(`ISOLATION ${formatViolation(v)}`);
+      if (r.violations.length > 50) failures.push(`ISOLATION ... and ${r.violations.length - 50} more violations (--json has them all)`);
+      failures.push(...r.failures.map((f) => `ISOLATION ${f}`));
+      if (JSON_OUT) {
+        const { appendFileSync } = await import('node:fs');
+        appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), isolation: r }) + '\n');
+      }
+    }
   } finally {
     for (const b of bots) { try { b.client.ws.close(); } catch {} }
     try { fakePeer?.ws.close(); } catch {}
@@ -1334,6 +1409,7 @@ async function main(): Promise<void> {
     }
     server?.kill('SIGKILL');
     if (dataDir) { try { rmSync(dataDir, { recursive: true, force: true }); } catch {} }
+    if (isoTableDir && !ISO_TABLES) { try { rmSync(isoTableDir, { recursive: true, force: true }); } catch {} }
   }
 
   if (failures.length) {

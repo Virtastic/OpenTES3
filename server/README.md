@@ -441,6 +441,46 @@ the region; spread over all 519 phase-relevant cells, 2 per cell and 20 in the r
 region is enough for spread populations; a dense crowd in one heavily scripted cell (Raven
 Rock) is what the per-cell cap (8) is for.
 
+#### Isolation soak (OT3-278, P16/C4): no state crosses between characters under load
+
+`--isolation` (bots/isolation.ts; composes with `--bots`, `--minutes`, `--cellkeys`, `--onecell`,
+`--mixed`, `--json`) puts bots at DIFFERENT stages of the same quests into shared cells: bot i is
+on quest `floor(i/C) % Q` at cohort `i % C` (cohort 0 = not started). Each turn a bot writes its
+journal stages (plus a stale one), a story global `<quest>_iso` = 10000+i, and the quest effects
+of its reached stages on the cell's phase-relevant refs (ObjectEnabled disable, ScriptEffect
+kill / lock{1+i%100} / unlock / additem{1+i%50, once}), then resyncs the cell. The run FAILS on
+any crossover, seen by the bot itself (live events, WorldCellState after each turn, JournalSync /
+GlobalVarSync / WorldCellState after relog) or by staff (`GET /admin/api/facts?who=` after
+logout), and on a lost own state at read-back. Each violation names the seer and its stage, the
+key, what it saw vs. expected, the candidate causers (the relay's `byId` first) and the time;
+`--json` gets one `{"isolation": report}` row with all of them. With metrics it also fails if
+`omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` moves (a staged effect judged
+unexpected: the server's journal is not what the bot wrote) or if
+`omwmp_phase_captures_total{result="captured"}` does NOT move (the server lacks the table, so the
+refs are shared world and every "crossover" is by design).
+
+Gate invocations (standalone uses a synthetic built-in table it hands the spawned server as
+`OMW_PHASE_TABLES`; `npm run build` first):
+
+```sh
+npx tsx bots/soak.ts --isolation --onecell --bots 16 --minutes 3 --json iso.jsonl          # one hub cell
+npx tsx bots/soak.ts --isolation --bots 24 --cells 4 --minutes 5 --json iso.jsonl          # + cell hops
+# against a real peer: the SAME tables the server loaded (server/phase-tables, from retail data, not in git)
+npx tsx bots/soak.ts $A --isolation --iso-tables <phase-tables> --cellkeys spread20 --bots 40 \
+  --minutes 5 --admin-token <owner token> --prefix iso_ --json iso.jsonl
+```
+
+What it does NOT prove: kills are quest-script kills (ScriptEffect kill), not combat. Per-character
+combat deaths (OT3-270) and private-fight forks (OT3-269) need the sim peer to resolve a blow, a
+protocol bot's CombatHit on an actor is refused while a peer holds the cell (#362), and the
+standalone testhost has no peer. Peer-side story attribution (`omwmp_peer_story_dropped_total`,
+the `quest.peer_journal_unattributed` log line, which is not a metric) only moves with a peer
+attached, and the bots never party, so the documented party exception (members see the anchor's
+world, partyphase.ts) is not modelled. Retail quests need `--iso-tables`: it picks refs one stage
+of one quest changes with one supported op in the bots' cells (`--iso-quests` to choose), re-keyed
+through `phase-load-order.json` into the `--content` list. Tests: `test/isolationsoak.test.ts`
+(clean pass, injected crossover caught, no-table control).
+
 ### Client cost per avatar (render LOD)
 
 Measured with `wasm-build/measure-avatar-cost.sh` (removed in OT3-240; in git history), which runs all three arms back to back so

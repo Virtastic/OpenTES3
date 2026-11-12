@@ -82,6 +82,15 @@ NPC hits are NOT simulated: while a peer holds the cell a human `CombatHit` on a
 refused server-side (#362), and the honest path (the input tier's `use` bit swinging the avatar
 on the peer) needs the bot to drive its avatar through `PlayerInput`, which the soak does not do.
 
+### Isolation (`--isolation`, off by default, OT3-278)
+
+Cohorts at different stages of the same quests share cells and act (journal, story global, quest
+effects on phase-relevant refs); any state crossing between characters fails the run. Standalone
+uses a built-in synthetic table; `--attach` needs `--iso-tables <the server's phase tables>` and
+optionally `--admin-token`. Details, gate invocations and limits: server/README.md "Isolation
+soak". Library and in-process runner: `bots/isolation.ts` (`runIsoSoak`), tested by
+`test/isolationsoak.test.ts`.
+
 # Test companions
 
 `soak.ts` proves the server survives load. `companion-bots.ts` gives you players to
