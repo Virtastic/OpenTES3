@@ -85,10 +85,20 @@ lighter hardware.
 
 More help: [Discord](https://discord.gg/PzFfDkbSue).
 
+## Two games, one deployment
+
+The front page offers **Morrowind** (single player: it runs entirely in your browser, with its
+own saves and mods, and keeps working when the server is down) and **Morrowind Online** (the
+shared world). Single player can use the free demo world with no account, your own Data Files
+folder (read in the browser, nothing uploaded), or, once you have passed the ownership check, the
+server's copy.
+
 ## The world
 
-There is one world and everyone is in it: no instances, no private servers, no world to
-create. You can group up with friends, whisper, mute, block and report in-game.
+There is one online world and everyone is in it: no instances, no private servers, no world to
+create. You can group up with friends, whisper, mute, block and report in-game. What your
+character has done (a quest NPC you killed, a door your quest locked) is yours. Other players
+see their own version of those things ([`server/docs/WORLD-MODEL.md`](server/docs/WORLD-MODEL.md)).
 
 The server owns the world: NPCs, combat resolution and loot are simulated server-side by a
 headless copy of the engine, so a modified client cannot author what an NPC did.
@@ -113,8 +123,8 @@ in a browser tab is written up in [`WASM_ADAPTATIONS.md`](WASM_ADAPTATIONS.md).
 
 - Server: `cd server && npm test` (TypeScript check plus the unit suite).
 - Lua: `bash wasm-build/lua-tests/run.sh` (needs Docker).
-- End to end: the multiplayer browser harness (`server/bots/`), run on the build server by
-  the `openmw-web-dev` Jenkins job with `BRANCH=OpenTES3` - see [`AGENTS.md`](AGENTS.md).
+- End to end: the multiplayer browser harness (`ci/jenkins/run-harness.sh`, with
+  `server/bots/`). It runs locally in Docker; Jenkins is retired. See [`CLAUDE.md`](CLAUDE.md).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what changed.
 

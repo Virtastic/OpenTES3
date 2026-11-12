@@ -2,6 +2,27 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web -->
 # openmw-web multiplayer — state of play
 
+> **Historical log; read the dated note first (2026-11-12).** This file is a log, newest entry at
+> the top as of 2026-09-04, and it has not been kept up since. Superseded statements are left as
+> written. What is current:
+>
+> - **Movement authority.** The "server authoritative for movement / input authority / players
+>   send raw input, peer avatars produce the poses" design below (2026-09-02) was replaced on
+>   2026-10-22: each client owns its own character's position and the server checks it (speed
+>   over a 200 ms window, a correction on an impossible move); the peer places the avatar where
+>   the client put it. Switch: `[limits] clientAuthority` (default `true`; `false` brings back
+>   the input-driven peer copy). See `server/config.default.toml` and `server/src/core/movement.ts`.
+> - **Worlds.** "Solo/Party", "no public world", private/party worlds booted on demand, the
+>   lobby and the per-world memory governor are gone. One public world (`vvardenfell`, OT3-28)
+>   runs, supervised by the gateway (`server/src/gateway/worlds.ts`), capped by `[server] maxPlayers`.
+> - **The world as each character sees it** (facts, phases, variants, parties, ghosts, script
+>   routing): `server/docs/WORLD-MODEL.md`.
+> - **Peer memory.** The 468-487 MB figures below (2026-08-24, idle host, one anchored cell)
+>   are the last idle measurement. Under load on a contended host the peer read 239-460 MB
+>   (server/README.md "With the peer in the loop", indicative only). Nothing with the peer has
+>   been measured on an idle machine since.
+> - **Capacity and config defaults:** `server/README.md` and `server/config.default.toml`.
+
 ## 2026-09-04 (cont.) — Phase 2 closed; picking up an item is a request
 
 **Phase 2 engine generalisation is done.** Four real gaps closed (crime pursuit, levelled-list

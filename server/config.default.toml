@@ -39,8 +39,9 @@ requireProfile = false            # true -> SessionReady is refused until email 
 allowHarnessAuth = false
 
 [content]
-# "names"  - M0: name+size+order must match the first player's manifest (session-canonical)
-# "strict" - M1+: adds per-file sha256 (stubbed in M0, behaves like "names")
+# "names"  - name+size+order must match the world's manifest, pinned from the sim peer's content
+#            list (core/manifest.ts; the first player's manifest only before the peer reports)
+# "strict" - adds per-file sha256 against the server's own files
 # "off"    - no manifest check
 enforce = "names"
 # Let an installed mod REPLACE a stock file (Morrowind/Tribunal/Bloodmoon .esm or .bsa) with a
@@ -76,9 +77,11 @@ pin = ""
 meshCleanup = true
 
 [rules]
-# Where the respawn plugin sends the dead (M2). Empty = where you fell (health restored in
-# place, no warning). Operators who want a fixed point set a cell key + coordinates in
-# <dataDir>/config.toml; the browser harness sets the Example Suite village
+# A fixed respawn point for the respawn plugin (src/plugins/builtin/respawn.ts). Order a dead
+# player comes back in: the last town with a temple or chapel they entered a building of
+# (outside that door; this beats the point below), then this point if set, then the nearest
+# temple/shrine they visited, then where they fell (surfaced if under water). Empty (the
+# default) = skip this step. The browser harness sets the Example Suite village
 # (wasm-build/mp-harness.mjs) so `?nomw` runs keep their respawn.
 respawnCellKey = ""
 respawnX = 0.0
@@ -153,8 +156,8 @@ regressAllowlist = []
 # here.
 #
 # partyCredit IS GONE, not merely defaulted off. It advanced co-present party members' OWN
-# journals, which the instance-owned model forbids outright: one log per world, and it belongs
-# to that world's owner (core/quests.ts). The implementation was deleted; the knob outlived it
+# journals, which the per-character model forbids outright: every character keeps its own
+# journal (core/quests.ts). The implementation was deleted; the knob outlived it
 # and was still parsed and documented here while nothing read it, and CHANGELOG 1.1.0 went on
 # advertising the feature. A setting that does nothing is worse than a missing one — it reads
 # as a promise. Setting it now is simply ignored, as any unknown key is.
@@ -233,8 +236,9 @@ refuseUnownedDrops = true
 msgsPerSec = 60                   # per-session message token bucket (burst = rate)
 moveMsgsPerSec = 40               # separate budget for the player's OWN PlayerMove frames; bypasses msgsPerSec
 # Cell actor authority: the holder simulates every NPC in its cell and streams ActorMoveBatch
-# for everyone else, ON TOP of its own pose. Sharing one budget meant the busiest, most
-# useful client tripped the limit first — so the actor stream gets its own. Nominal is 15 Hz;
+# for everyone else. Since 1.1.0 the holder is the sim peer (a session too, so this budget
+# applies to it); it was a player's client before, where sharing one budget with its own pose
+# made the busiest client trip the limit first, hence the separate bucket. Nominal is 15 Hz;
 # 60 leaves room for a hitching client catching up and for a re-broadcast after a handoff.
 actorMoveMsgsPerSec = 60
 bytesPerSec = 65536               # per-session sustained byte rate
@@ -259,14 +263,15 @@ maxConnsPerIp = 8
 # Non-adjacent EXTERIOR cell changes allowed per minute, per player. 0 disables.
 #
 # The speed envelope deliberately forgives a cell change, because a door is a teleport — which
-# leaves declaring cell changes as the way around it. The server ships no game data and cannot
-# tell a real door from an invented one, but it does not need to: walking is always into an
+# leaves declaring cell changes as the way around it. The server does not check a door against
+# the game data, and it does not need to: walking is always into an
 # ADJACENT exterior cell, and a door goes through an interior. An exterior-to-exterior jump
 # across the grid is a teleport spell, a silt strider, or a lie.
 #
-# Legitimate ones are rare (Recall and Intervention cost magicka and have somewhere to be), so
-# this bounds the rate rather than refusing the act. Six a minute leaves a real player alone and
-# makes map-hopping useless. Enforced in the shared lobby; counted everywhere else.
+# Legitimate ones are rare (Recall and Intervention cost magicka and have somewhere to be).
+# Over the cap is a SIGNAL, never an action (net/connection.ts): it counts
+# omwmp_far_travel_refused_total, notes a moderation anomaly and logs conn.far_travel_flood;
+# the move itself is not refused. Six a minute leaves a real player out of the log.
 farTravelPerMin = 6
 maxMsgBytes = 262144              # ws maxPayload; larger frames drop the socket
 # SessionHello deadline. Generous on purpose: the browser client opens its socket from Lua,
@@ -327,16 +332,17 @@ lodFarHz = 1
 #   "tiered" - near avatars are fully simulated; mid/far stop driving the character
 #              controller and are repositioned instead. Everyone stays visible.
 #   "full"   - every avatar fully simulated regardless of distance (pre-G2 behaviour).
-#              Costs ~1.3 ms of client frame time per co-located avatar; kept as the
-#              control for capacity measurements.
+#              Measured ~0.18 ms of client frame time per co-located avatar (server/README.md
+#              "Client cost per avatar"); kept as the control for capacity measurements.
 renderLod = "tiered"
 # Hard ceiling on how many avatars a client fully simulates, whatever the radius says.
 # 0 disables the cap. The radius alone does not bound cost in the case that matters: in a
 # tight crowd everyone is inside the near radius, so everyone stays fully simulated and
-# frame time scales with the crowd again. With the cap, worst-case client cost is
-# lodNearMaxAvatars * ~1.2ms + (everyone else) * ~0.06ms, independent of clustering.
-# 12 keeps a co-located 64 inside a 30fps budget; raise it for small co-op sessions where
-# fidelity matters more than headroom.
+# frame time scales with the crowd again. Measured at 64 co-located avatars (server/README.md):
+# 0.177 ms per avatar with every avatar full, 0.139 ms tiered without the cap, 0.086 ms with
+# this cap at 12 (48 fps). The ~1.2 ms per avatar this comment used to quote was taken on an
+# overloaded host and is wrong. Raise it for small co-op sessions where fidelity matters more
+# than headroom.
 lodNearMaxAvatars = 12
 # OT3-197 DISPLAY CAP: the most OTHER players one client is ever sent, nearest first, party
 # members always included. Busy hubs overload clients before they overload the server; this is
@@ -652,12 +658,11 @@ redirectUri = ""
 issuer = ""
 scope = ""
 
-# Phase H — on-demand headless simulation peer.
+# Phase H — the headless simulation peer.
 # A real (rendering-disabled) OpenMW that connects like a client and holds cell authority,
 # so NPCs are simulated on the operator's machine instead of in a player's browser. This is
-# what stops a modified client authoring NPC state for everyone else.
-# OFF by default: it needs a native openmw binary AND game data on the server, which a
-# self-hoster may not have. With it off, the existing client-authority election is unchanged.
+# what stops a modified client authoring NPC state for everyone else. (It was optional and off
+# by default before 1.1.0; it is mandatory now, see below.)
 [simPeer]
 # The sim peer is MANDATORY and always on: it is the only thing permitted to simulate NPCs,
 # so there is no mode to choose. A server that cannot run one refuses to boot rather than
@@ -683,8 +688,8 @@ startCell = "Seyda Neen"
 #
 # 0 = UNLIMITED, and that is the right default. A region without a peer is not shed load: its
 # players get frozen NPCs and melee that never lands while health checks stay green. A finite
-# cap that bites logs simpeer.at_cap as an ERROR. Run out of capacity at world CREATION
-# instead (platform_full, and the player is told).
+# cap that bites logs simpeer.at_cap as an ERROR (and counts omwmp_simpeer_refused_total
+# {reason="at_cap"}). There is one public world, so there is no world creation to refuse instead.
 #
 # Each peer measured 487 MB RSS with full retail Morrowind + Tribunal + Bloodmoon, headless on
 # Linux, anchoring one exterior cell (2026-08-24), about 20% of a core while busy; startup to
@@ -711,7 +716,7 @@ anchorRingIdleSec = 120
 # the actors there. This differs from vanilla, which runs every loaded cell's scripts; set false
 # to get that back (passed to the peer as OPENMW_MP_SCRIPT_RANGE_GATE, read once at start).
 scriptRangeGate = true
-idleReapMs = 120000               # reap a peer whose world has had no humans this long
+idleReapMs = 120000               # shut down a peer whose region has had no players this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.
 startTimeoutMs = 300000
@@ -738,9 +743,6 @@ restartBackoffMs = 15000          # after a crash, wait before respawning (no ho
 # id = "vvardenfell-east"
 # rects = [[1, -30, 30, 30]]
 
-# F3 — the world directory this world's players can browse from the in-game Social menu.
-# Empty means no gateway: the Worlds tab says so and everything else works normally, which
-# is the right experience for a single self-hosted world.
 # OT3-275: THE PHASE BUDGET. Each character holds per-cell facts (the smuggler is dead for them);
 # the peer simulates every ACTIVE phase of a cell side by side, refs tagged by phase key, and
 # interns those keys into a 64-bit mask PER PEER PROCESS (= per region). Past 64 keys, two
@@ -764,6 +766,8 @@ maxGhostTargetsPerViewer = 6      # OT3-274: ghost NPCs (another phase's fight/t
 # 0 = off. Refused at boot unless [login] allowHarnessAuth = true. Never on a real server.
 soakVariantsPerCell = 0
 
+# F3 — the gateway this world registers with (directory, shared login, rolling restarts).
+# Empty means no gateway: a standalone world, which works normally.
 [gateway]
 url = ""
 # How a WORLD PROCESS proves to the gateway that it is part of the platform rather than a

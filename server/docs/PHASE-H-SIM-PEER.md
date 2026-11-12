@@ -2,6 +2,20 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web -->
 # Phase H — server-side simulation (headless authority peer)
 
+> **Historical design document (2026-11-12 note).** Phase H is built and the peer is MANDATORY
+> (since 1.1.0). Parts of this plan are superseded and are kept as written:
+>
+> - "public worlds, private sessions and parties alike, spun up on demand" and the H4
+>   orchestration (one peer per private/party world): there is one public world now
+>   (`server/src/gateway/worlds.ts`), and one peer per REGION of it (`[simPeer]` in
+>   `server/config.default.toml`, `server/src/peers/regions.ts`).
+> - Movement: the peer does NOT own player positions. Since 2026-10-22 each client owns its own
+>   character's position, checked by the server (`[limits] clientAuthority = true`); the peer
+>   owns NPCs, combat against them, loot and the world.
+> - Peer RSS: ~360 MB (2026-07-27) was superseded by 468-487 MB (2026-08-24, idle host); later
+>   readings under load were taken on a contended host and are indicative only (server/README.md).
+> - How the peer simulates per-character phases: `server/docs/WORLD-MODEL.md`.
+
 **Goal.** Actor simulation moves off players' browsers and onto a machine the operator
 controls, for public worlds, private sessions and parties alike, spun up on demand.
 

@@ -72,7 +72,11 @@ ticket to a different hostname. Forward to the gateway:
 /auth/*             # OAuth sign-in
 /locker/*           # game-data upload/stream
 /worlds /worlds/*
+/mwdata/* /mwdata-manifest.json /mwdata-mods.json   # the server's game data and mods, for verified owners (online and single player's hosted route)
+/clientlog /admin /admin/* /play /robots.txt /sitemap.xml
 ```
+
+(This is the `@gateway` matcher in `deploy/Caddyfile`; keep the two in step.)
 
 [`../deploy/Caddyfile`](../deploy/Caddyfile) is a working reference. Non-negotiables it
 encodes: **strip `X-Omw-Client-IP`, `True-Client-IP` and any CDN client-IP header from client
@@ -137,15 +141,30 @@ OOM kill.
 
 ## Sizing a gateway
 
-**Every occupied world costs a sim peer** - worlds multiply the cost. Measured (Linux
-x86-64, full retail data, one player): peer 487 MB + world 136 MB ≈ **640 MB per occupied
-world**. Re-measure on your hardware with `server/bots/soak.ts --attach` (see server/bots/README.md).
+The gateway runs **one** world process, and that world runs one sim peer per configured region
+(one region, `world`, unless `[[simPeer.regions]]` is set; plus a warm spare when there are two
+or more). Last idle measurement (2026-08-24, Linux x86-64, full retail data, one player, one
+anchored cell): peer 487 MB + world 136 MB ≈ **623 MB**. A peer anchoring many busy cells costs
+more, and nothing with the peer has been measured on an idle machine since. Re-measure on your
+hardware with `server/bots/soak.ts --attach` (see server/bots/README.md).
 
 One world runs; there is no per-world memory governor. Size the host for the peers the
 occupied cells need. A leftover `[worlds]` table in an old config.toml is ignored with a
 `config.ignored_worlds` warning.
 
-**Rolling restart: `kill -HUP` the gateway.** Worlds restart one at a time, emptiest first,
-each drained and verified back before the next - a world-code deploy is not an outage.
-`--idle-reap-ms` (default 120000) controls how long a world may sit empty before
-it is stopped; its data survives and it revives when its owner returns.
+**Restart the world: `kill -HUP` the gateway.** The world process is stopped, its replacement
+started and checked back up (`WorldSupervisor.rollingRestart`). With one world this disconnects
+the players on it while it restarts. Clients reconnect, and `[login] resumeWindowSec` lets them
+rejoin in place. The world is never stopped for being empty. Each region peer can be restarted
+on its own from the dashboard (OT3-37).
+
+## Single player from the same deployment
+
+The front page (`play/launcher.html`) offers **Morrowind** (single player) beside **Morrowind
+Online**, unless `[setup] singlePlayer = false`, which only hides that card. Single player runs
+entirely in the browser with its own saves and mods (`play/spsaves.js`, `play/spmods.js`). It has
+three data routes:
+- the free Example Suite demo (`index.html?nomw`, no account);
+- the player's own Data Files folder, read in the browser and never uploaded;
+- the server's hosted copy, only for an account whose ESMs passed the ownership check (the same
+  `/mwdata` gate as online).

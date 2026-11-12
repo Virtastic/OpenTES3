@@ -1,0 +1,263 @@
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web -->
+# The per-character world, as built
+
+**Status, 2026-11-12.** At the time of writing, everything described here is unit-tested
+(`cd server && npm test`) and the engine compiles. None of it has passed a harness sweep yet.
+Read it as the design the code implements, not as verified play. The source comments are the
+authority. Each section names its files, and their header comments go into more detail than
+this page.
+
+One public world runs (`vvardenfell`, `src/gateway/worlds.ts`). Every player is in it. What
+differs between players is **what their character has done to it**.
+
+## Facts (`src/phase/facts.ts`, `src/phase/capture.ts`)
+
+A quest-caused change to a *phase-relevant* ref is stored on the character, not in the shared
+cell document: `PlayerDoc.facts[cellKey][refKey] = Fact`. A ref is phase-relevant when the build
+step's `phase-tables/phase-refs.json` lists it, meaning some quest can change it. Every other
+ref keeps the old shared behaviour.
+
+The fact kinds are:
+- `dead`
+- `disabled`
+- `enabled`
+- `moved{cell, pos, rot, id?}`
+- `lock{level}` (0 = unlocked)
+- `invDelta{items}`
+- `forked{id}` (a private fight or escort; see Variants)
+
+`capture.ts` maps each accepted object event or ScriptEffect to a fact for its **causer**:
+
+| event | fact |
+|---|---|
+| disable / SetDelete | `disabled` |
+| enable | `enabled` |
+| kill | `dead` |
+| move | `moved` |
+| lock / unlock | `lock` |
+| AddItem / RemoveItem | `invDelta` |
+| ai / combat | no fact (these become orders; see Script routing) |
+
+Two rules keep the fact list small:
+- A visibility fact that flips back is cleared.
+- A fact that equals the shared document's row is not written.
+
+## Viewer key and peer key (`facts.ts`)
+
+Each (character, cell) has two keys. Both are stable hashes of a canonical serialisation.
+
+- **Viewer key**: built from every fact. It groups the per-viewer cell frames a browser gets,
+  where a lock or a moved crate is a visible difference.
+- **Peer key**: built only from what the sim peer can hold differently per phase. That is the
+  overlay projection: dead/disabled become `disabled`, enabled stays `enabled`, a cross-cell
+  `moved` becomes `disabled` at home and `arrived` at the destination, and `forked` is
+  included. Characters whose peer-visible differences are equal share one peer phase. An empty
+  projection is the base phase.
+
+Keys are derived once and cached until that character's facts change. Nothing here runs per tick.
+
+## How a browser's cell view is built (`facts.ts` applyViewerFacts, `relocate.ts`, `inventory.ts`)
+
+A human's `WorldCellState` or `CellSnapshotReplace` is the shared base with the viewing
+character's facts laid over it. The viewing character is resolved in this order: a stronghold
+host when the player is a guest there, else the party anchor when the player follows one, else
+the player's own character. The facts map onto the frame like this:
+
+| fact | in the frame |
+|---|---|
+| `dead` / `disabled` | `disabled` (not `deaths`, so clearing the fact can bring the actor back) |
+| `moved`, same cell | `moved[ref]` |
+| `moved`, to another cell | hidden here; the destination frame lists it in `foreign`, and the client moves its own content object there, keeping its identity for dialogue and scripts |
+| `lock` | `locks` |
+| `invDelta` | added into container contents on the paths that reach one human: the cell state, the `ContainerState` sent on open, and the take arithmetic |
+
+A fact that changes while the player can see the cell reaches only that player, as
+`ObjectEnabled` / `ObjectMove` / `ObjectLock` / `ObjectRelocate`.
+
+## How the peer simulates phases (`peertags.ts`, `budget.ts`, `stream.ts`)
+
+The peer loads one copy of each cell: the base plus every **active** overlay at once. Each ref
+that differs between phases is tagged with the peer keys it is present in. The engine masks
+collision and AI by those tags (mwmp/phases.cpp). Actor batches are split by tag set. The server
+assigns the tag-set ids (sent as `ActorPhaseSets`) and relays a batch only to the viewers whose
+key is in that set.
+
+**The 64-key limit and the budget.** The engine interns phase keys into a 64-bit mask per peer
+process, which means per region. Past 64, two phases share a bit and collide, so the server
+admits phases under caps:
+- `[phases] maxActivePerRegion` (default 60, at most 64)
+- `[phases] maxActivePerCell` (default 8)
+
+An admitted key is never taken away from players who are near it. Free slots go to the most
+players first, then to whoever has waited longest.
+
+**What a capped player experiences.** The player's own screen is unchanged, because their viewer
+key still builds their cell. On the peer, though, they are simulated in the base phase:
+- An NPC that is dead for them is alive there. It is an invisible obstacle and can attack them.
+- An NPC that only their facts enable is not on the peer at all, so it stands inert on their
+  screen and requests on it are refused.
+
+This lasts until a slot frees. The metrics are `omwmp_phase_capped_total` and
+`omwmp_phase_capped_players`.
+
+## Private copies of actors: variants (`variants.ts`, `fork.ts`, `escort.ts`, `relocate.ts`)
+
+A **variant** is a runtime copy of a content actor on the peer, tagged only with phase K. The
+original is tagged "every active phase but K".
+- It is addressed everywhere as (original ref, K), never by a net id.
+- Its poses go out under the original's ref in the K-tagged batch.
+- Requests from K viewers are routed to it, with `vphase` added by the server.
+
+Per `scripts/mp/variants.lua`, the copy gets the original's inventory, equipment, bars,
+Fight/Flee/Alarm and disposition.
+
+- **A fight forks** on the first blow from a player on a non-hostile unique actor (AI Fight < 80),
+  or on a story actor the player is licensed for. The blow is withheld from the shared original.
+  The attacker, plus eligible party members, gets a `forked{id}` fact and a variant seeded with
+  the original's health minus that blow. Walking away drops the fork: the original never took a
+  hit. With no budget slot, the fork is refused, the blow stays withheld, and the player is told
+  "too many stories unfolding here".
+- **An escort forks** when a client-class quest script orders a phase-relevant NPC to
+  AiFollow/AiEscort the player. The copy follows them through doors (`VariantRehome` re-files it
+  per cell). The escort ends in one of three ways: the quest positions the NPC, gives it a
+  non-follow order, or the copy dies. Abandoned past the grace period, it ends as an at-rest
+  `moved` fact at its last crossing point.
+- **A relocated NPC** (a quest moved it to another cell) is hidden at home for that character.
+  An at-rest variant stands at the destination for them.
+
+## Deaths (`fork.ts`, `src/core/worldstate.ts` actorDeath)
+
+- **Per character:** every death inside a fork (a non-hostile unique actor, or a licensed story
+  fight). Each fork member gets `dead`, and the shared actor is untouched.
+- **Shared, with respawn:** hostile-by-default unique actors (Fight >= 80) fight in the shared
+  world. There are **two delays**, both in game hours:
+  - **2 h** (`UNIQUE_RESET_HOURS`, about four real minutes at timescale 30) when the actor is
+    phase-relevant or a story actor. Every credited witness also gets their own `dead` fact, so
+    it stays dead for them.
+  - **72 h** (`UNIQUE_OPEN_WORLD_HOURS` = the vanilla corpse delay) for an actor no quest needs.
+    No fact is written for anyone, so this is an open-world mob with a shared lootable corpse,
+    back for everyone afterwards. Kill tallies stay per character.
+- Levelled spawns, Respawn-flagged actors and summons keep the old shared rules.
+- With no phase tables loaded, every non-story unique actor takes the 72 h rule.
+
+## Quest items and locks (`src/phase/inventory.ts`)
+
+A quest's AddItem/RemoveItem on a ref becomes the causer's `invDelta`. The viewer sees
+`max(0, base + delta)`. The owner's takes consume the delta first. Others in that world, such as
+a party follower, can only take what the base holds. So a gift leaves the world exactly once. A
+quest item's base copy never depletes (OT3-165), but the delta part is still consumed.
+
+The server enforces a lock only from a **fact**: a container a player's quest locked refuses
+their open and take/put requests. A hand unlock (lockpick, key, Open spell) stays shared. A door
+swing by someone whose world has a lock fact on that door is private.
+
+## Parties (`src/phase/partyphase.ts`, `src/core/social.ts`)
+
+A party together shares one world: the **anchor's**. The anchor is the member the leader synced
+to with `PartySync`, else the leader. A member **follows** the anchor while both are co-present
+(same cell or adjacent exteriors, with a grace period before following ends) and the anchor is
+online. While following, the member's view, peer tag, stream groups and variant routing all read
+the anchor's facts. The member's own facts are never touched. A change of world sends
+`PhaseShift` and the minimal deltas.
+
+**What is written to whom:** an effect a member causes is written to the causer. It is also
+written to every other co-present, online, active member whose own journal is at a stage the
+effect applies to (`effectcheck` judgeEffect). In the inventory rules, a follower cannot take an
+item that exists only through the anchor's quest.
+
+## Ghosts (`src/phase/ghosts.ts`)
+
+Players always see each other. While player A is engaged with a ref that is not in viewer V's
+phase (fighting a variant, talking, escorting, looting, activating), V sees:
+- A as a translucent ghost player (`PlayerGhost`);
+- for an actor, an inert translucent ghost copy (`GhostActor`), driven by a copy of the variant's
+  pose batch.
+
+The cap is `[phases] maxGhostTargetsPerViewer` (default 6), nearest first. Engagements linger
+1.5 s after they end. Nobody is ever hidden.
+
+## Script routing (`src/core/content-table.ts`, `src/core/quests.ts`, `src/core/scriptorders.ts`)
+
+The build step classifies every MWScript as **world** (runs on the sim peer), **client** (runs on
+the owning player's client: it reads the player, the journal or a story global) or both
+(`phase-tables/script-classes.json`). Three mechanisms make client-run scripts work against
+peer-owned actors:
+
+1. **Activation round trip (OT3-95/290).** A client activating an object with a world-class
+   script sends `ScriptActivate`. The server forwards it to the peer holding the cell, stamped
+   with the activating player. If the script asks for the default action, the peer answers with
+   `ScriptDefaultActivate`, and that player's client performs it (a conversation, loot, a book, a
+   door).
+2. **Orders (OT3-291).** An AI, combat or health effect that a client-class script issues on a
+   puppet is withheld locally and reported. If admitted (reach, rate, the actor is in the
+   player's phase, follow-claim arbitration), it goes to the holder as `ScriptOrder`, with
+   "player" = the reporter. A follow/escort of a phase-relevant NPC forks it instead.
+3. **OnDeath grants (OT3-292).** An NPC dies on the peer. Only the credited characters' clients
+   get `ActorOnDeath`, so a client-class script there reads OnDeath for them only.
+
+**`[sharing] scriptClasses` is OFF by default.** Turning it on moves about 886 scripts off the
+peer and about 199 off the clients, and the follow-up tickets that make that safe are not done.
+With it off, or with no table in the image, every engine runs every script as before. The three
+mechanisms above are built either way. OnDeath grants are sent only when it is on.
+
+## Attribution and effect checking (`src/core/causer.ts`, `src/phase/effectcheck.ts`)
+
+Every quest or object event has a `causerCharId`:
+- A human sender is always its own causer. A `by` it sends is ignored.
+- The peer stamps `by` from its script-run scope (the forwarded activation or avatar that
+  started the script).
+- A peer event with no `by` is accepted but counted as unattributed.
+
+A human's effect on a phase-relevant ref is checked against `phase-ref-effects.json`. It is
+accepted when the character's journal has reached that stage, or is one step before it, or when
+the effect is gated by globals the scan cannot pin. `[sharing] questEffectCheck` defaults to
+**observe**: the check counts (`omwmp_quest_effect_checks_total`), logs one line, and applies the
+effect anyway. The reason is that the scan has known false positives (non-journal gates,
+StartScript inner gates, about 193 unresolved targets). `questEffectAllow` lists record ids that
+are always accepted.
+
+## The migration tool (`server/tools/migrate-quest-facts.ts`)
+
+This tool is for worlds that ran before facts existed. It is offline only. It moves quest-caused
+changes out of the shared cell documents and onto the characters whose journals say they did
+them, then restores the base ref. Its default is a dry run that writes a report. The runbook is
+in server/README.md ("Runbook: migrating old quest effects into characters' facts").
+
+## Staff tools (`src/phase/factadmin.ts`, `src/core/admin.ts`)
+
+- `/facts` on the dashboard console and the World facts panel on the Players page list and clear
+  a character's facts, by ref or by quest.
+- `/quest set|clear` also clears that quest's facts. Facts that another reached quest would have
+  produced anyway are kept.
+- Writes go through the same path as play, so an online character's screen and the peer update
+  at once. An offline character's document is edited on disk.
+- Staff always address the character's own facts, even when that character is following a party
+  anchor.
+
+## Not built, or known-limited
+
+These come from code comments unless marked "unverified". "Unverified" means the item was
+reported, but no code comment states it.
+
+- A variant copies inventory, equipment, bars, Fight/Flee/Alarm and disposition
+  (variants.lua). AI packages and script locals are not in that list, so a copy does not carry
+  them.
+- A dead variant's corpse cannot be looted: container requests on the original stay
+  phase-checked (variants.ts, P10 note).
+- An abandoned escort ends at its last cell crossing, the only pose the server holds, and after a
+  restart a live escort also stays at its last crossing point for that character (escort.ts).
+- An escort that never left its home cell is simply dropped on abandonment, because the peer
+  cannot hold a same-cell `moved` (escort.ts).
+- There is no "AiEscort completed" signal. Only the quest script's next position or order ends an
+  escort (escort.ts).
+- A per-viewer `moved` to another cell is expressed as hidden at home plus `foreign` at the
+  destination. A same-cell `moved` projects to nothing on the peer (facts.ts).
+- Pickpocketing a live NPC is not arbitrated: it reads the viewer's local copy (inventory.ts).
+- Variants are runtime state: a server restart loses every fork and escort, and the fact sweep
+  resets them as above.
+- A relocated NPC's return home needing a relog: **unverified**.
+- `invDelta` on an unseeded live NPC after a relog: **unverified**.
+- The stale-cache window between a phase's admission and its cell state reaching the peer's lane
+  (budget.ts, the OT3-267 note).
+- Movement is client-authoritative (`[limits] clientAuthority`). Phases do not change that.

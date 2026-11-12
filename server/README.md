@@ -5,8 +5,10 @@ server** (`dist/server.mjs`) validates and relays play, enforces the session rul
 [PROTOCOL.md](PROTOCOL.md), persists accounts and world state, and supervises a **sim
 peer** — a headless OpenMW that holds cell authority and is the only thing simulating
 NPCs (mandatory since 1.1.0; the server refuses to boot without a peer binary and usable
-game data). The **gateway** (`dist/gateway.mjs`) fronts many world processes:
-private/party worlds booted on demand, all reachable through a single port.
+game data). The **gateway** (`dist/gateway.mjs`) fronts ONE public world process (`vvardenfell`,
+OT3-28; `src/gateway/worlds.ts`): it starts it at boot, restarts it on a crash, and serves
+login, the directory, the dashboard and single player's data through a single port. There
+are no private/party worlds any more.
 It ships **no game data** — operators supply their own (see
 [`../README.md`](../README.md#running-the-world-v2)).
 
@@ -125,21 +127,21 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 
 | key | default | meaning |
 |---|---|---|
-| `plugins` | `["motd", "respawn", "death-penalty", "pvp", "sharing"]` | built-in plugins to load, in order |
+| `plugins` | `["motd", "respawn", "death-penalty", "pvp", "sharing", "cell-reset", "admin", "bounty-board", "festivals", "world-events", "strongholds"]` | built-in plugins to load, in order |
 | `[sharing] map` | `true` | shared explored map (M7). Journal, quest globals, factions and crime are per character (OT3-51/113); the old `journal/questVars/factions/crime` keys are ignored with a warning |
 | `[sharing] regressAllowlist` | `[]` | quest ids allowed to move backwards; everything else is monotonic-max |
-| `[rules] respawnCellKey/X/Y/Z` | `"village"`, `0,0,0` | where the respawn plugin sends the dead (placeholder demo coords) |
+| `[rules] respawnCellKey/X/Y/Z` | `""`, `0,0,0` | where the respawn plugin sends the dead; empty = see the comment in config.default.toml (temple town / where you fell) |
 | `[rules] deathPenalty` | `"none"` | death-penalty plugin mode (`"none"` = no-op seed) |
 | `[rules] pvp` | `false` | `false` → the pvp plugin drops player-targeted combat hits (actor targets unaffected) |
 | `[rules] difficulty` | `0` | surfaced in `SessionWelcome.flags`; applied client-side by the victim |
 | `[limits] maxHitDamage` | `1000` | sanity bound on relayed damage / effect magnitudes (not balance) |
-| `[server] name` | `"openmw-mp"` | shown in `SessionHelloOk` and `/status` |
-| `[server] motd` | `"Welcome to openmw-mp."` | sent in `SessionWelcome` + as a server chat line on join |
-| `[server] maxPlayers` | `16` | sessions past Hello are counted |
+| `[server] name` | `"OpenMW-Web server"` | shown in `SessionHelloOk` and `/status` |
+| `[server] motd` | `"Welcome."` | sent in `SessionWelcome` + as a server chat line on join |
+| `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
 | `[server] password` | `""` | non-empty: Register/Login must carry a matching `serverPassword` |
 | `[login] allowRegistration` | `true` | `false` refuses `SessionRegister` |
-| `[login] resumeWindowSec` | `300` | reserved for M1 session resume |
-| `[content] enforce` | `"names"` | `"names"` \| `"strict"` (M0: stub, behaves like names) \| `"off"` |
+| `[login] resumeWindowSec` | `300` | how long a dropped player can resume in place without logging in again (`core/resume.ts`) |
+| `[content] enforce` | `"names"` | `"names"` \| `"strict"` (also compares per-file sha256 against the server's own files) \| `"off"` |
 | `[engine] enforce` | `"warn"` | engineHash mismatch: `"warn"` logs, `"refuse"` -> `BAD_ENGINE`, `"off"` skips |
 | `[limits] msgsPerSec` | `60` | per-session message token bucket (burst = one second) |
 | `[limits] moveMsgsPerSec` | `40` | separate budget for the player's own `PlayerMove` frames; over it, frames are dropped (not a kick) |
@@ -147,7 +149,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[limits] bytesPerSec` | `65536` | per-session byte token bucket |
 | `[limits] maxBufferedBytes` | `262144` | outbound queue soft limit; over it, movement/actor frames to that client are dropped |
 | `[limits] maxBufferedBytesHard` | `1048576` | outbound queue hard ceiling; over it the session is disconnected (`RATE`) |
-| `[limits] maxConnsPerIp` | `3` | further connections refused (`RATE`) |
+| `[limits] maxConnsPerIp` | `8` | further connections refused (`RATE`) |
 | `[limits] maxMsgBytes` | `262144` | ws `maxPayload` |
 | `[limits] helloTimeoutMs` | `45000` | `SessionHello` deadline (generous: the client can only send it on a Lua tick, which stalls while the engine streams/loads a retail world) |
 | `[limits] loginPerMinPerIp` | `5` | auth attempts per IP per minute |
@@ -161,10 +163,15 @@ the target's current cell and the last `contextLines` chat lines; `reports [n]` 
 entry point every operator command has (`Admin.exec`). There are no typed `/slash`
 commands. Chat logs and reports are **personal data** — see [PRIVACY.md](PRIVACY.md).
 
-Content policy in M0 (`names`): the server has no game data, so the **first** player's
-manifest becomes the session's canonical manifest (exact name+size+order); it is dropped
-once no session that passed the check remains connected. The engine-hash check uses the
-same adopt-first rule.
+Content policy: the sim peer runs the server's own game data, and once it reports its content
+list that list is pinned as the world's canonical manifest (exact name+size+order; `strict`
+adds sha256 from the server's files) and never adopted from a client (`core/manifest.ts`
+setAuthoritative). The old adopt-first rule (the first player's manifest wins until the server
+empties) only applies before the peer has reported, and in the peer-less test host. The
+engine-hash check follows the same pin.
+
+The table above lists the older keys only. Every key, with its default and meaning, is in
+[`config.default.toml`](config.default.toml), which is the reference.
 
 ## Single sign-on (optional)
 
@@ -207,15 +214,39 @@ refused. Linked identities are **personal data** — see [PRIVACY.md](PRIVACY.md
 
 ## Trust model (read this before opening the port)
 
-Clients run the simulation; the server only relays, bounds-checks sizes/rates, and
-enforces session rules. A modified client can lie about anything gameplay-related —
-position, stats, inventory, combat outcomes — and the server cannot detect it, because
-it has no game data and no simulation to check against. The design target is
-**password-gated co-op with people you trust**, not anonymous public play. Keep
-`[server] password` set for anything internet-facing, and treat kick + banned as
-social tools, not security boundaries.
+The server runs the game itself. The sim peer (a headless OpenMW on the operator's game data)
+is mandatory and authoritative for the world: NPCs, their AI, combat against NPCs, loot,
+containers, locks and the world's scripts run there, and the server pins the content list
+from it. Browsers draw the result and send intents. What a client still owns:
+
+- **Its own position** (`[limits] clientAuthority = true`, since 2026-10-22): the client says
+  where its character is; the server checks the speed over a 200 ms window, refuses an
+  impossible move with a correction, and the peer places the avatar where the client put it.
+  A modified client can therefore move anywhere that passes the speed check.
+- **Its own character sheet and inventory** as reported to the server, bounded by sanity checks
+  (`[limits] maxHitDamage`, quest monotonicity, quest-effect checks in `observe` mode by
+  default: logged, not refused; see docs/WORLD-MODEL.md).
+- **Scripts of the client classes**, only if `[sharing] scriptClasses` is turned on (off by
+  default).
+
+So a modified client cannot invent NPC deaths or loot that the peer did not produce, but it
+can cheat on movement within the speed envelope and on its own stats and inventory within the
+bounds. Keep `[server] password` set if you only want friends on the server, and treat kick
+and ban as moderation tools, not as security boundaries.
 
 ## Measured capacity
+
+**Read this first (2026-11-12).** What follows mixes three kinds of number. Keep them apart:
+
+- **Measured, still valid:** the protocol-level soak below (no peer), the broadcaster
+  microbenchmark, the OT3-74 Node-only table (on a loaded laptop, indicative), the OT3-280
+  frame counts (exact, from fake sockets; the timings next to them are indicative), and the
+  client render-LOD per-avatar costs.
+- **Measured under contention, not a capacity:** the first peer-in-the-loop table (OT3-74),
+  taken at load average 15-38.
+- **Not yet measured:** nothing with the sim peer has been measured on an idle machine. The
+  OT3-209 procedure (100 players over 20 phased cells) is written down but has never been run,
+  and the hub soak has not been re-run since the OT3-280 crowd rule.
 
 `npm run soak -- --bots 24 --minutes 30 --cells 6` (protocol-level bots: movement at the real
 15 Hz, chat, cell hops that thrash cell authority, object spawns, combat, journal writes,

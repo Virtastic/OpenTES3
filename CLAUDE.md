@@ -9,6 +9,19 @@ remotely. The laptop has 32 cores / 31 GB; builds are memory-bound, so run ONE d
 **This branch is OpenTES3 (v2).** Its deploy path is not settled yet, so nothing on OpenTES3
 deploys anywhere. `ci/jenkins/*` is kept only as the recipe the local commands below come from.
 
+### Building on a shared machine
+
+Builds are memory-bound, and swap is shared with every other agent on the laptop.
+- Check available memory (`free -g`) before a docker build. Do not start one with less than
+  about 10 GB available.
+- Run one build at a time, under the lock above, with low parallelism (`BUILD_JOBS=2` for the
+  peer image).
+- Do not run a build while agents are running full `npm test` suites. Run single test files
+  instead.
+
+On 2026-11-12 the machine ran out of memory and crashed: an engine bake was running alongside
+several full `npm test` runs.
+
 ### Gitignored build inputs (not in git; see docs/DEMO-DATA-PROVENANCE.md)
 
 | path | what | where it comes from |
@@ -44,7 +57,7 @@ sweep running on a head you already know is broken (stop it and fix instead).
 ### Cheap checks while fixing
 
 - Lua unit runner: `bash wasm-build/lua-tests/run.sh`
-- server suite: `cd server && npm test` (tsc + ~1450 tests)
+- server suite: `cd server && npm test` (tsc + ~1650 tests)
 - a single scenario against the images already built (the sweep command above with one id).
 
 ## Process

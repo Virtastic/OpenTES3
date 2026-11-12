@@ -78,7 +78,7 @@ Corrections, each checked against the validator or handler named:
 | `0x0002` | Event | M0 |
 | `0x0100` | PlayerMove (C→S) | M1 |
 | `0x0101` | PlayerMoveBatch (S→C) | M1 |
-| `0x0200` | ActorMoveBatch | M4 (reserved) |
+| `0x0200` | ActorMoveBatch (holder→S→C; the sim peer is the holder) | M4 |
 | `0x0102` | PlayerInput (C→S; S→peer with u16 id prefix) | Phase 3 |
 | `0x0103` | PlayerStateBatch (S→C) | Phase 3 |
 | `0x0105` | AvatarMoveBatch (peer→S) | Phase 3 |
@@ -1084,6 +1084,36 @@ loud:
   **friends too** and refuses invites outright — a mode that only hid you from strangers
   would be indistinguishable from the default. It is the one social field that persists.
 
+### Parties, looking-for-group, PvP consent (added to this registry 2026-11-12)
+
+These were live in the code (`src/core/social.ts`, `src/core/pvp-consent.ts`) but missing here.
+Bodies are as the handlers read them; anything not listed is unverified.
+
+Client → server:
+
+- `PartyInvite{name|acct}` · `PartyAccept{acct}` · `PartyDecline{acct}` · `PartyKick{name|acct}` ·
+  `PartyLead{name|acct}` · `PartySync{name|acct}` · `PartyLeave{}`. Each is answered by
+  `SocialResult{op=<name>, ok, detail}` (a decline's `detail` is the inviter's account, so the
+  client can drop that card). `PartySync` lines the party's world up on the named member
+  (see docs/WORLD-MODEL.md, Parties).
+- `PartyTravel{state=<cell left>, value=<fare>}` — the leader's client saw itself travel
+  (OT3-79); members get `PartyFollowPrompt`.
+- `PartyFollow{acct}` · `PartyFollowDecline{acct}` — a member's answer to the prompt.
+- `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, in memory only); both
+  answered with `PartyFinder`.
+- `MentorOptIn{state}` — answered by `SocialResult`.
+- `DuelRequest{name}` · `PvpFlag{state}` — PvP consent (`src/core/pvp-consent.ts`).
+
+Server → client:
+
+- `PartyInviteReceived{fromAcct, fromName}`.
+- `PartyState{id, leader, youLead, phase={anchor, anchorName, youAnchor, …}, members=[…]}` — full
+  snapshot after any party change; `{id=0, leader='', members={}}` = no party.
+- `PartyFollowPrompt{leaderAcct, leaderName, fare}` · `PartyFollowGo{cellKey, x, y, z, fare}`.
+- `PartyFinder{nudge, lfg, players=[…]}`.
+- `PhaseShift{reason, viewing="party"|"own", …hint}` — the player's world changed (they joined,
+  left or re-synced a party); the cell deltas follow (server.ts deliverShift, OT3-273).
+
 Storage is `node:sqlite` in the existing data dir. This is only correct because the world
 is single-process; if the map is ever region-sharded across processes, the social data has
 to move out to a shared service first.
@@ -1111,6 +1141,13 @@ silently skipped every one of them.
 | `ActorStripLoot` | S→C cell-wide | `{ref|net, cellKey, reason="unique"}` — see §M4 `ActorDeath` |
 | `PlayerCrime` / `PlayerArrest` | S→C (owner) | see §M6 — the peer's crime and arrest reports, forwarded to the wanted player |
 | `StateRefused` | S→C | `{kind=string}` — see §M0 |
+| `RecordCreateRefused` | S→C | `{tempId, reason}` — an M7 record create beyond the caps (src/core/m7.ts) |
+| `TimeOffset` | S→C | `{hours}` — this character's own clock offset at join (OT3-108: a Rest/Wait moves only the rester's clock) |
+| `SelfTalkedTo` | S→C (owner, LSER) | `{list={ref, …}}` — the NPCs this character has talked to, at join (backlog 230) |
+| `PlayerTitles` | S→C | `{titles=[…]}` — faction titles for nameplates, on change (OT3-99, src/core/titles.ts) |
+| `ObjectRelocate` | S→C (the fact's viewers) | `{ref…, refKey, cellKey=<to>, from, x, y, z, rotZ}` — a per-character fact moved an object to another cell (OT3-271); viewers of both cells move their own copy |
+| `PlayerBusy` | S→PEER | `{id, busy}` — a player opened/closed a menu or dialogue (OT3-105) |
+| `VariantRehome` | S→PEER | `{ref, phase, toCellKey, toPhase}` — a private actor copy crossed a cell border; the peer re-files it before the new cell's state arrives (OT3-271) |
 
 ## Client-side integration contract (M0)
 

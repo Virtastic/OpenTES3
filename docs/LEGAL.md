@@ -35,6 +35,12 @@ Everything below follows from those two facts.
 > That is the shared-copy pattern the zero-dedup row below warns against. v2 also ships no demo
 > world. Until it is reviewed, this section describes v1.
 
+Single player (added 2026-11-12, factual only): the same v2 deployment also offers single-player
+Morrowind in the browser (`play/launcher.html`, OT3-293), with three data routes: the OpenMW
+Example Suite demo (no account, no Bethesda data); the player's own Data Files folder, read
+locally in the browser and not uploaded; and the server's hosted copy, served only to an account
+whose uploaded ESMs passed the same vanilla-manifest gate as online play.
+
 Players may upload their own game data so it streams back to them on any device. The legal
 framing is a **private backup locker for files the user already owns**, and the product
 mechanics must match that framing exactly — courts look at behaviour, not labels.
