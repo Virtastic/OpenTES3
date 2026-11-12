@@ -37,6 +37,10 @@ several full `npm test` runs.
 - engine image: `DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 --build-arg TEST_HOOKS=1 -t morrowind:test -f Dockerfile .`
 - peer image (runs the server suite inside): `DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 -f server/Dockerfile.simpeer --target tier2 -t openmw-mp:tier2 .`
   A test that reads files outside `server/` (play/, openmw/, deploy/, wasm-build/) must `skip` when they are absent, or this build fails. BuildKit clips its log at 2 MB, so reproduce a failure by running the suite against a copy of `server/` alone.
+- **production build** (a real deploy, not the harness): `MWDATA_DIR=<Data Files> deploy/build-prod.sh`
+  (`--dry-run` prints the commands). It takes the build lock, checks memory, builds the engine with
+  `TEST_HOOKS=0` and the peer with `BUILD_JOBS=2` and the phase tables, and fails unless the engine has
+  no test hooks and the peer has non-empty phase tables. The two commands above are TEST builds.
 - sweep: `SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS="s98 s99" LOG=<file> bash ci/jenkins/run-harness.sh` (empty `SCENARIOS` = the full suite; `HARNESS_LANES=n` for parallel lanes). Docker has no NVIDIA runtime here, so browsers render in software: leave the machine idle during a sweep or timing assertions fail for load, not for the code.
 
 ### Fix everything first, then test ONCE
