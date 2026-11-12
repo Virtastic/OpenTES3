@@ -49,10 +49,10 @@ function memStore(): { update: PlayerStore['update']; getCached: PlayerStore['ge
   };
 }
 
-test('fact writes flush debounced (like journal advances), validate, and enforce caps', () => {
+test('fact writes flush soon (like other progress), validate, and enforce caps', () => {
   const s = memStore();
   assert.equal(setFact(s, 'c1', 'X', 'c:1:0', { t: 'dead' }), true);
-  assert.deepEqual(s.flushes, ['debounced']);
+  assert.deepEqual(s.flushes, ['soon']);
   assert.equal(setFact(s, 'c1', 'X', 'c:1:0', { t: 'bogus' } as unknown as Fact), false);
   assert.equal(setFact(s, 'c1', 'X', 'c:1:0', { t: 'moved', cell: 'x', pos: [1, 2], rot: [0, 0, 0] } as unknown as Fact), false);
   for (let i = 2; i <= MAX_FACTS_PER_CELL; i++) assert.equal(setFact(s, 'c1', 'X', `c:${i}:0`, { t: 'disabled' }), true);

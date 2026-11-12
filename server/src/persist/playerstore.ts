@@ -11,6 +11,7 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb, tx } from './sqlite';
+import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 
 const PLAYER_MIGRATIONS = [
@@ -64,7 +65,108 @@ const PLAYER_MIGRATIONS = [
         PRIMARY KEY (key, ts))`);
     },
   },
+  {
+    // OT3-278: a character's FACTS get their own rows, one per (character, cell), so a flush
+    // rewrites the cells that changed instead of the whole doc. Facts are the biggest and
+    // fastest-growing field (capped at 512 cells x 256 refs: ~15 MB of JSON), and the whole-doc
+    // rewrite measured 22 ms for a 1 MB doc and 390 ms for 15 MB, all on the event loop.
+    // player_rev stamps every write, so a boot-time intent replay (persist/atomic.ts) never
+    // writes an older image over a doc another world has written since.
+    //
+    // Reversible by restoring the backup `before` takes (players.db.pre-005-<ts>), and readable
+    // by an older build without loss: a doc whose JSON has no `facts` key loads its rows, and a
+    // doc whose JSON HAS one (an older build, a tool, a restored snapshot) is the truth and
+    // replaces its rows at its next write (loadFacts).
+    name: '005-player-facts',
+    before: (db: DatabaseSync, path: string) => {
+      const n = (db.prepare("SELECT count(*) AS n FROM players WHERE json_type(doc, '$.facts') = 'object'").get() as { n: number }).n;
+      if (!n || path === ':memory:') return;
+      const file = `${path}.pre-005-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      db.prepare('VACUUM INTO ?').run(file);
+      log('warn', 'players.migration_backup', { file, docsWithFacts: n,
+        restore: 'stop the server, replace players.db with this file (delete players.db-wal/-shm), start an OLDER build' });
+    },
+    up: (db: DatabaseSync) => {
+      const t0 = Date.now();
+      db.exec('CREATE TABLE player_facts (key TEXT NOT NULL, cell TEXT NOT NULL, facts TEXT NOT NULL, PRIMARY KEY (key, cell))');
+      db.exec('CREATE TABLE player_rev (key TEXT PRIMARY KEY, rev INTEGER NOT NULL)');
+      const moved = splitFactsSql(db);
+      log('info', 'players.facts_split', { ...moved, ms: Date.now() - t0 });
+    },
+  },
 ];
+
+/** OT3-278: moves every doc's inline `facts` into player_facts rows (in SQL, no JSON parse in
+ *  JS) and removes the key from the doc. Idempotent: a doc with no inline facts is untouched. */
+export function splitFactsSql(db: DatabaseSync, key?: string): { docs: number; cells: number } {
+  const where = `json_type(p.doc, '$.facts') = 'object'${key === undefined ? '' : ' AND p.key = ?'}`;
+  const args = key === undefined ? [] : [key];
+  db.prepare(`DELETE FROM player_facts WHERE key IN (SELECT p.key FROM players p WHERE ${where})`).run(...args);
+  const cells = Number(db.prepare(`INSERT INTO player_facts (key, cell, facts)
+    SELECT p.key, j.key, j.value FROM players p, json_each(p.doc, '$.facts') j
+    WHERE ${where} AND j.type = 'object' AND j.value <> '{}'`).run(...args).changes);
+  const docs = Number(db.prepare(`UPDATE players SET doc = json_remove(doc, '$.facts') WHERE key IN (SELECT p.key FROM players p WHERE ${where})`).run(...args).changes);
+  return { docs, cells };
+}
+
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/** OT3-278, for tools and tests that open players.db directly: the doc as the game sees it,
+ *  its fact rows folded back in. A doc whose JSON still carries `facts` is returned as is. */
+export function readFullDoc(db: DatabaseSync, key: string, json: string): PlayerDoc {
+  const doc = JSON.parse(json) as PlayerDoc;
+  if ('facts' in doc || !hasTable(db, 'player_facts')) return doc;
+  const facts: NonNullable<PlayerDoc['facts']> = {};
+  for (const r of db.prepare('SELECT cell, facts FROM player_facts WHERE key = ?').all(key) as { cell: string; facts: string }[]) {
+    facts[r.cell] = JSON.parse(r.facts) as Record<string, Fact>;
+  }
+  if (Object.keys(facts).length) doc.facts = facts;
+  return doc;
+}
+
+/** OT3-278, for tools: writes a WHOLE doc (facts inline, `facts: {}` when it has none) and drops
+ *  the character's fact rows, so the inline copy is the only one. The server splits it again at
+ *  its next write of the doc. Run inside the caller's transaction. */
+export function writeFullDoc(db: DatabaseSync, key: string, doc: PlayerDoc): void {
+  db.prepare('UPDATE players SET doc = ? WHERE key = ?').run(JSON.stringify({ ...doc, facts: doc.facts ?? {} }), key);
+  if (hasTable(db, 'player_facts')) db.prepare('DELETE FROM player_facts WHERE key = ?').run(key);
+}
+
+/** OT3-278: one doc's write, computed (encoded) apart from being applied, so the intent journal
+ *  (persist/atomic.ts) can record exactly what it is about to write in another database first.
+ *  `wipe`: the character's fact rows are replaced wholesale by `up`; else `up`/`del` are deltas. */
+export type StagedDoc = { key: string; json: string; rev: number; wipe: boolean; up: [string, string][]; del: string[]; snap?: string };
+
+/** Applies staged writes in the CALLER's transaction. `guard`: only over an older or absent
+ *  rev (the boot replay: another world may have written the doc since). Returns rows written. */
+export function applyStagedRows(db: DatabaseSync, list: readonly StagedDoc[], now: number, guard = false): { written: string[]; rows: number } {
+  const putDoc = db.prepare('INSERT OR REPLACE INTO players (key, doc) VALUES (?, ?)');
+  const putRev = db.prepare('INSERT OR REPLACE INTO player_rev (key, rev) VALUES (?, ?)');
+  const getRev = db.prepare('SELECT rev FROM player_rev WHERE key = ?');
+  const wipe = db.prepare('DELETE FROM player_facts WHERE key = ?');
+  const del = db.prepare('DELETE FROM player_facts WHERE key = ? AND cell = ?');
+  const up = db.prepare('INSERT OR REPLACE INTO player_facts (key, cell, facts) VALUES (?, ?, ?)');
+  const snap = db.prepare('INSERT OR REPLACE INTO snapshots (key, ts, doc) VALUES (?, ?, ?)');
+  const written: string[] = [];
+  let rows = 0;
+  for (const st of list) {
+    if (guard) {
+      const cur = getRev.get(st.key) as { rev: number } | undefined;
+      if (cur && cur.rev >= st.rev) continue;
+    }
+    putDoc.run(st.key, st.json);
+    putRev.run(st.key, st.rev);
+    if (st.wipe) wipe.run(st.key);
+    for (const c of st.del) del.run(st.key, c);
+    for (const [c, j] of st.up) up.run(st.key, c, j);
+    if (st.snap !== undefined) snap.run(st.key, now, st.snap);
+    rows += 1 + st.up.length + st.del.length;
+    written.push(st.key);
+  }
+  return { written, rows };
+}
 import { WORLD_ID } from '../gateway/worlds';
 import { log } from '../log';
 import { timeFlush } from '../metrics';
@@ -300,6 +402,16 @@ type LivePosition = { cellKey: string; x: number; y: number; z: number };
 const SWEEP_MS = 45_000;
 const ERASED_TTL_MS = 90 * 24 * 3_600_000; // backlog 196: erased tombstones older than this are dropped at boot
 const EQUIP_DEBOUNCE_MS = 10_000;
+// OT3-278: the default flush. One-shot progress (journal, globals, topics, factions, kills,
+// facts, skills, inventory) used to wait for the 45 s sweep, and a world crash lost it while
+// the client, which never re-declares a one-shot, had moved on. Coalesced: every doc touched
+// in the window is written in one transaction. [persist] progressFlushMs; 0 = the old sweep.
+export const DEFAULT_SOON_MS = 1_500;
+// One sweep transaction stops staging docs after this long and yields to the event loop
+// before the next one (measured: 100 dirty 1 MB docs held the loop 740 ms in one go).
+const FLUSH_SLICE_MS = 15;
+// A doc this large is logged (rate-limited) and counted: it is rewritten whole.
+const DOC_WARN_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_EVERY_MS = 10 * 60_000; // OT3-184: restore granularity
 const SNAPSHOT_TTL_MS = 7 * 24 * 3_600_000;
 
@@ -387,8 +499,25 @@ export class PlayerStore {
 
   markEphemeral(key: string): void {
     this.ephemeral.add(key);
+    this.forget(key);
+  }
+
+  private forget(key: string): void {
     this.cache.delete(key);
     this.dirty.delete(key);
+    this.soonKeys.delete(key);
+    this.factRows.delete(key);
+    this.factMarks.delete(key);
+    this.factsObj.delete(key);
+  }
+
+  /** OT3-278: a writer changed doc.facts[cell] (phase/facts.ts setFact/clearFact), so that row is
+   *  rewritten at the next flush without comparing every cell. Unmarked changes are still
+   *  caught: by identity when doc.facts is replaced, and by the full compare each snapshot. */
+  touchFacts(key: string, cell: string): void {
+    const m = this.factMarks.get(key);
+    if (m === 'all') return;
+    if (m) m.add(cell); else this.factMarks.set(key, new Set([cell]));
   }
 
 
@@ -421,6 +550,24 @@ export class PlayerStore {
   private readonly db: DatabaseSync;
   // OT3-265: the world's content list (CellStore.contentList), the key space docs are kept in.
   private content?: string[];
+
+  // OT3-278: per character, the fact rows as last written (cell -> JSON). undefined = not known
+  // (loaded from an inline-facts doc, or a write failed): the next write replaces them all.
+  private factRows = new Map<string, Map<string, string>>();
+  // Cells a writer said it changed (touchFacts); 'all' = compare every cell at the next write.
+  private factMarks = new Map<string, Set<string> | 'all'>();
+  // The doc.facts object last written: a writer replacing it wholesale is caught by identity.
+  private factsObj = new Map<string, object | undefined>();
+  private soonKeys = new Set<string>();
+  private soonTimer?: NodeJS.Timeout;
+  private soonMs = DEFAULT_SOON_MS;
+  private batching = 0;
+  private batchKeys = new Set<string>();
+  private lastRev = 0;
+  private bigDocLogAt = 0;
+
+  /** [persist] progressFlushMs (0 = default-mode writes wait for the sweep, as before OT3-278). */
+  setProgressFlushMs(ms: number): void { this.soonMs = Math.max(0, ms); }
 
   // dataDir: where docs live — under the F3 gateway this is the SHARED dir, so a character
   // doc follows the player across worlds. worldId scopes positions.
@@ -458,11 +605,10 @@ export class PlayerStore {
     const stamp = JSON.stringify(names);
     const stale = "WHERE json_extract(doc, '$.keyspace') IS NOT ?";
     tx(this.db, () => {
-      const upd = this.db.prepare('UPDATE players SET doc = ? WHERE key = ?');
       for (const row of this.db.prepare(`SELECT key, doc FROM players ${stale}`).all(stamp) as { key: string; doc: string }[]) {
-        const disk = JSON.parse(row.doc) as PlayerDoc;
+        const disk = readFullDoc(this.db, row.key, row.doc); // OT3-278: its fact rows remap too
         const r = moveDocTo(disk, names, assumed);
-        if (r.touched) upd.run(JSON.stringify(disk), row.key);
+        if (r.touched) { writeFullDoc(this.db, row.key, disk); splitFactsSql(this.db, row.key); }
         if (!this.cache.has(row.key)) note(row.key, r); // a cached one is counted below
       }
       const snapUpd = this.db.prepare('UPDATE snapshots SET doc = ? WHERE key = ? AND ts = ?');
@@ -475,7 +621,7 @@ export class PlayerStore {
     // among them) and sit in the key space their row was read in: they follow too.
     for (const [key, doc] of this.cache) {
       const r = moveDocTo(doc, names, assumed);
-      if (r.touched) this.dirty.add(key);
+      if (r.touched) { this.dirty.add(key); this.factMarks.set(key, 'all'); }
       note(key, r);
     }
     if (!sameContentList(this.content, names) && (changed || dropped)) {
@@ -494,10 +640,19 @@ export class PlayerStore {
     // (`unresolved`), so folded into this warning they kept it firing after a successful repair.
     const pastList = { chars: 0, facts: 0 };
     try {
-      const rows = this.db.prepare("SELECT key, json_extract(doc, '$.facts') AS f FROM players WHERE json_extract(doc, '$.facts') IS NOT NULL").all() as { key: string; f: string }[];
-      for (const row of rows) {
-        const cached = this.cache.get(row.key);
-        const doc = cached ?? { facts: JSON.parse(row.f) as PlayerDoc['facts'] };
+      const byKey = new Map<string, NonNullable<PlayerDoc['facts']>>();
+      for (const r of this.db.prepare('SELECT key, cell, facts FROM player_facts').all() as { key: string; cell: string; facts: string }[]) {
+        let f = byKey.get(r.key); if (!f) byKey.set(r.key, f = {});
+        f[r.cell] = JSON.parse(r.facts) as Record<string, Fact>;
+      }
+      // An inline copy (an older build, a tool) is the doc's truth over its rows (loadFacts).
+      for (const r of this.db.prepare("SELECT key, json_extract(doc, '$.facts') AS f FROM players WHERE json_type(doc, '$.facts') = 'object'").all() as { key: string; f: string }[]) {
+        byKey.set(r.key, JSON.parse(r.f) as NonNullable<PlayerDoc['facts']>);
+      }
+      for (const [key, f] of byKey) {
+        const row = { key };
+        const cached = this.cache.get(key);
+        const doc = cached ?? { facts: f };
         const past = pastListFacts(doc, names);
         const n = provablyMiskeyedFacts(doc, names) - past;
         if (n) { chars++; facts += n; }
@@ -535,11 +690,12 @@ export class PlayerStore {
   // Character deletion: drop the cached copy FIRST so a pending sweep cannot rewrite the row
   // we are about to delete, then remove it. A missing row is already gone, not an error.
   async erase(key: string): Promise<void> {
-    this.cache.delete(key);
-    this.dirty.delete(key);
+    this.forget(key);
     await Promise.resolve();
     try {
       this.db.prepare('DELETE FROM players WHERE key = ?').run(key);
+      this.db.prepare('DELETE FROM player_facts WHERE key = ?').run(key); // OT3-278
+      this.db.prepare('DELETE FROM player_rev WHERE key = ?').run(key);
       this.db.prepare('DELETE FROM snapshots WHERE key = ?').run(key); // OT3-184: erasure means the history too
       this.db.prepare('INSERT OR REPLACE INTO erased (key, at) VALUES (?, ?)').run(key, Date.now());
     } catch (err) {
@@ -567,6 +723,7 @@ export class PlayerStore {
       { doc: string } | undefined;
     if (!row) return undefined;
     const loaded = JSON.parse(row.doc) as PlayerDoc;
+    this.loadFacts(key, loaded);
     // JSON turned equipment slot keys into strings; normalize back to numbers.
     if (loaded.equipment) {
       const eq: Record<number, string> = {};
@@ -585,6 +742,28 @@ export class PlayerStore {
     if (this.content && loaded.keyspace && moveDocTo(loaded, this.content, undefined).touched) this.dirty.add(key);
     this.cache.set(key, loaded);
     return loaded;
+  }
+
+  /** OT3-278: folds the character's fact rows into `doc`. A doc whose JSON still has `facts`
+   *  (written by an older build, a tool, a snapshot restore) is the truth: its rows are then
+   *  unknown and the next write replaces them all with what the doc holds. */
+  private loadFacts(key: string, doc: PlayerDoc): void {
+    if ('facts' in doc) {
+      if (doc.facts && Object.keys(doc.facts).length === 0) delete doc.facts;
+      this.factRows.delete(key);
+      this.dirty.add(key); // split it at the next flush
+    } else {
+      const rows = new Map<string, string>();
+      const facts: NonNullable<PlayerDoc['facts']> = {};
+      for (const r of this.db.prepare('SELECT cell, facts FROM player_facts WHERE key = ?').all(key) as { cell: string; facts: string }[]) {
+        rows.set(r.cell, r.facts);
+        facts[r.cell] = JSON.parse(r.facts) as Record<string, Fact>;
+      }
+      if (rows.size) doc.facts = facts;
+      this.factRows.set(key, rows);
+    }
+    this.factMarks.delete(key);
+    this.factsObj.set(key, doc.facts);
   }
 
   // One world (OT3-41): the position is where the character last stood, whatever world key
@@ -615,7 +794,7 @@ export class PlayerStore {
     // cache on the next line, so there is no second chance). flushKey already clears the flag
     // for what it actually wrote; anything still marked dirty is newer than the flush and
     // must survive to the sweep.
-    if (!this.dirty.has(key)) this.cache.delete(key);
+    if (!this.dirty.has(key)) this.forget(key);
     this.creating.delete(key);
     // The sim-peer flag is per-connection state too. clearEphemeral existed for this and was
     // never called anywhere, so a key stayed ephemeral for the life of the process.
@@ -629,9 +808,11 @@ export class PlayerStore {
   }
 
   // Mutate the canonical doc (created on first touch) and mark it dirty.
-  // flush: 'now' writes immediately, 'debounced' waits EQUIP_DEBOUNCE_MS collapsing
-  // bursts, 'sweep' leaves it to the 45 s sweep / next explicit flush.
-  update(key: string, fn: (doc: PlayerDoc) => void, flush: 'now' | 'debounced' | 'sweep' = 'sweep'): void {
+  // flush: 'now' writes immediately (at the end of the enclosing batch()), 'soon' (the default,
+  // OT3-278) within progressFlushMs together with every other doc touched meanwhile,
+  // 'debounced' waits EQUIP_DEBOUNCE_MS collapsing bursts, 'sweep' leaves it to the 45 s sweep
+  // / next explicit flush (chatty state: bars, the peer's reports).
+  update(key: string, fn: (doc: PlayerDoc) => void, flush: 'now' | 'soon' | 'debounced' | 'sweep' = 'soon'): void {
     if (this.ephemeral.has(key)) return; // a sim peer has no character to save
     // Cache, then DISK, and only then a genuinely new character. Fabricating on a miss is
     // what made a miss destructive — see loadSync.
@@ -642,8 +823,22 @@ export class PlayerStore {
     }
     fn(doc);
     this.dirty.add(key);
-    if (flush === 'now') {
+    if (flush === 'soon' && this.soonMs === 0) flush = 'sweep';
+    if (flush === 'now' && this.batching > 0) {
+      this.batchKeys.add(key);
+    } else if (flush === 'now') {
       void this.flushKey(key);
+    } else if (flush === 'soon') {
+      this.soonKeys.add(key);
+      if (!this.soonTimer) {
+        this.soonTimer = setTimeout(() => {
+          this.soonTimer = undefined;
+          const keys = [...this.soonKeys];
+          this.soonKeys.clear();
+          void timeFlush('players', async () => this.commitKeys(keys));
+        }, this.soonMs);
+        this.soonTimer.unref();
+      }
     } else if (flush === 'debounced' && !this.debounce.has(key)) {
       const timer = setTimeout(() => {
         this.debounce.delete(key);
@@ -654,28 +849,102 @@ export class PlayerStore {
     }
   }
 
-  async flushKey(key: string): Promise<void> {
-    await timeFlush('players', async () => this.writeKey(key));
+  /** OT3-278: every 'now' write inside fn lands in ONE transaction at its end: a value moving
+   *  between two characters (a trade) is on disk for both or for neither. */
+  batch<T>(fn: () => T): T {
+    this.batching++;
+    try {
+      return fn();
+    } finally {
+      if (--this.batching === 0 && this.batchKeys.size) {
+        const keys = [...this.batchKeys];
+        this.batchKeys.clear();
+        this.commitKeys(keys);
+      }
+    }
   }
 
-  private writeKey(key: string): void {
+  async flushKey(key: string): Promise<void> {
+    await timeFlush('players', async () => { this.commitKeys([key]); });
+  }
+
+  /** Writes `keys` (the dirty ones) in one transaction. Synchronous. */
+  commitKeys(keys: readonly string[]): void {
+    const staged = this.stageKeys(keys);
+    if (staged.length) this.applyStaged(staged);
+  }
+
+  /** OT3-278: encodes the dirty docs among `keys` and clears their dirty flags, writing nothing.
+   *  The caller must applyStaged() them, or unstage() them if it cannot. */
+  stageKeys(keys: readonly string[]): StagedDoc[] {
+    const out: StagedDoc[] = [];
+    for (const key of keys) {
+      const st = this.stage(key);
+      if (st) out.push(st);
+    }
+    return out;
+  }
+
+  /** Writes staged docs in one players.db transaction; on failure they are dirty again. */
+  applyStaged(staged: readonly StagedDoc[]): boolean {
+    try {
+      const { rows } = tx(this.db, () => applyStagedRows(this.db, staged, this.now()));
+      this.committed(staged);
+      metrics.persistRows.inc({ store: 'players' }, rows);
+      return true;
+    } catch (err) {
+      this.unstage(staged);
+      log('error', 'players.flush_failed', { players: staged.map((s) => s.key), error: String(err) });
+      return false;
+    }
+  }
+
+  /** A staged write did not land: the docs are dirty again and their fact rows unknown. */
+  unstage(staged: readonly StagedDoc[]): void {
+    for (const st of staged) {
+      if (!this.cache.has(st.key)) continue;
+      this.dirty.add(st.key);
+      this.factRows.delete(st.key);
+      if (st.snap !== undefined) this.lastSnapshot.delete(st.key);
+    }
+  }
+
+  private committed(staged: readonly StagedDoc[]): void {
+    for (const st of staged) {
+      const doc = this.cache.get(st.key);
+      let rows = st.wipe ? new Map<string, string>() : this.factRows.get(st.key);
+      if (!rows) { this.factRows.delete(st.key); continue; }
+      for (const c of st.del) rows.delete(c);
+      for (const [c, j] of st.up) rows.set(c, j);
+      this.factRows.set(st.key, rows);
+      this.factsObj.set(st.key, doc?.facts);
+    }
+  }
+
+  private nextRev(): number {
+    this.lastRev = Math.max(Date.now(), this.lastRev + 1);
+    return this.lastRev;
+  }
+
+  private stage(key: string): StagedDoc | undefined {
     // Still in character creation: keep the doc in memory and leave the dirty flag set, so the
     // first flush after ChargenComplete writes everything that happened meanwhile.
-    if (this.creating.has(key)) return;
-    if (!this.dirty.has(key)) return;
+    if (this.creating.has(key)) return undefined;
+    if (!this.dirty.has(key)) return undefined;
     this.dirty.delete(key);
+    this.soonKeys.delete(key);
     const pending = this.debounce.get(key);
     if (pending) {
       clearTimeout(pending);
       this.debounce.delete(key);
     }
     const doc = this.cache.get(key);
-    if (!doc) return;
+    if (!doc) return undefined;
     if (this.erased(key)) {
       // Deleted from another process while this one still held it: not ours to bring back.
-      this.cache.delete(key);
+      this.forget(key);
       log('info', 'players.flush_dropped_erased', { player: key });
-      return;
+      return undefined;
     }
     const live = this.livePosition(key);
     if (live) doc.position = { ...live };
@@ -688,31 +957,56 @@ export class PlayerStore {
     if (doc.position) {
       doc.positions = { [this.worldId]: { ...doc.position, at: new Date().toISOString() } };
     }
-    try {
-      const json = JSON.stringify(doc);
-      this.db.prepare('INSERT OR REPLACE INTO players (key, doc) VALUES (?, ?)').run(key, json);
-      this.maybeSnapshot(key, json);
-    } catch (err) {
-      this.dirty.add(key); // retry on the next flush point
-      log('error', 'players.flush_failed', { player: key, error: String(err) });
+    const now = this.now();
+    const snapDue = now - this.lastSnapshotAt(key) >= SNAPSHOT_EVERY_MS;
+    // FACTS: only the cells that changed (OT3-278). A full compare when the rows are unknown,
+    // when doc.facts was replaced wholesale, or when a snapshot is due (the safety net for a
+    // writer that changed a cell without touchFacts).
+    const facts = doc.facts ?? {};
+    const known = this.factRows.get(key);
+    const marks = this.factMarks.get(key);
+    const full = !known || marks === 'all' || snapDue || this.factsObj.get(key) !== doc.facts;
+    const up: [string, string][] = [];
+    const del: string[] = [];
+    let factBytes = 0;
+    const check = !known ? Object.keys(facts)
+      : full ? new Set([...Object.keys(facts), ...known.keys()]) : (marks ?? []);
+    for (const c of check) {
+      const v = facts[c];
+      if (!v || Object.keys(v).length === 0) { if (known?.has(c)) del.push(c); continue; }
+      const j = JSON.stringify(v);
+      factBytes += j.length;
+      if (known?.get(c) !== j) up.push([c, j]);
     }
+    this.factMarks.delete(key);
+    const { facts: _facts, ...rest } = doc;
+    const json = JSON.stringify(rest);
+    const bytes = json.length + (full ? factBytes : 0);
+    metrics.persistDocBytes.observe({ store: 'players' }, json.length);
+    if (bytes > DOC_WARN_BYTES && now - this.bigDocLogAt > 60_000) {
+      this.bigDocLogAt = now;
+      metrics.persistDocOversize.inc({ store: 'players' });
+      log('warn', 'players.doc_large', { player: key, docBytes: json.length, factBytes, limit: DOC_WARN_BYTES });
+    }
+    let snap: string | undefined;
+    if (snapDue) {
+      // A snapshot is the WHOLE character, facts inline (`{}` when none), so a restore is too.
+      snap = JSON.stringify({ ...rest, facts });
+      this.lastSnapshot.set(key, now);
+    }
+    return { key, json, rev: this.nextRev(), wipe: !known, up, del, ...(snap !== undefined ? { snap } : {}) };
   }
 
-  // OT3-184: one snapshot per character per SNAPSHOT_EVERY_MS, taken from what was just flushed.
+  // OT3-184: one snapshot per character per SNAPSHOT_EVERY_MS, taken from what is flushed.
   private lastSnapshot = new Map<string, number>();
-  private maybeSnapshot(key: string, json: string, now = this.now()): void {
+  private lastSnapshotAt(key: string): number {
     let last = this.lastSnapshot.get(key);
     if (last === undefined) {
       const row = this.db.prepare('SELECT MAX(ts) AS ts FROM snapshots WHERE key = ?').get(key) as { ts: number | null };
       last = row.ts ?? 0;
+      this.lastSnapshot.set(key, last);
     }
-    if (now - last < SNAPSHOT_EVERY_MS) return;
-    try {
-      this.db.prepare('INSERT OR REPLACE INTO snapshots (key, ts, doc) VALUES (?, ?, ?)').run(key, now, json);
-      this.lastSnapshot.set(key, now);
-    } catch (err) {
-      log('warn', 'players.snapshot_failed', { player: key, error: String(err) });
-    }
+    return last;
   }
   /** Test seam for the snapshot clock. */
   now: () => number = Date.now;
@@ -726,14 +1020,21 @@ export class PlayerStore {
       .get(key, at) as { ts: number; doc: string } | undefined;
     if (!row) return undefined;
     const current = this.db.prepare('SELECT doc FROM players WHERE key = ?').get(key) as { doc: string } | undefined;
-    if (current) {
-      this.db.prepare('INSERT OR REPLACE INTO snapshots (key, ts, doc) VALUES (?, ?, ?)').run(key, this.now(), current.doc);
-      this.lastSnapshot.set(key, this.now());
-    }
-    this.db.prepare('INSERT OR REPLACE INTO players (key, doc) VALUES (?, ?)').run(key, row.doc);
+    tx(this.db, () => {
+      if (current) {
+        const whole = readFullDoc(this.db, key, current.doc); // OT3-278: with its fact rows
+        this.db.prepare('INSERT OR REPLACE INTO snapshots (key, ts, doc) VALUES (?, ?, ?)')
+          .run(key, this.now(), JSON.stringify({ ...whole, facts: whole.facts ?? {} }));
+        this.lastSnapshot.set(key, this.now());
+      }
+      // A snapshot from before OT3-278 with no `facts` key had none: say so, or rows survive.
+      const snap = JSON.parse(row.doc) as PlayerDoc;
+      this.db.prepare('INSERT OR REPLACE INTO players (key, doc) VALUES (?, ?)').run(key, JSON.stringify({ ...snap, facts: snap.facts ?? {} }));
+      this.db.prepare('DELETE FROM player_facts WHERE key = ?').run(key);
+      this.db.prepare('INSERT OR REPLACE INTO player_rev (key, rev) VALUES (?, ?)').run(key, this.nextRev());
+    });
     // Drop what this process held, so the next read (the rejoin) comes off disk.
-    this.cache.delete(key);
-    this.dirty.delete(key);
+    this.forget(key);
     const pending = this.debounce.get(key);
     if (pending) { clearTimeout(pending); this.debounce.delete(key); }
     this.loadSync(key);
@@ -754,16 +1055,34 @@ export class PlayerStore {
   }
 
   async flushAll(): Promise<void> {
-    // OT3-92: one transaction per sweep (see CellStore.flushAll).
+    // OT3-92: few transactions per sweep. OT3-278: SLICED -- a transaction takes docs until
+    // FLUSH_SLICE_MS of encoding has passed, commits, and the loop gets a turn before the next.
     const keys = [...this.dirty];
+    const t0 = performance.now();
     try {
       this.erasedSet = new Set((this.db.prepare('SELECT key FROM erased').all() as { key: string }[]).map((r) => r.key));
-      await timeFlush('players', async () => tx(this.db, () => { for (const key of keys) this.writeKey(key); }));
+      let i = 0;
+      while (i < keys.length) {
+        const s0 = performance.now();
+        const staged: StagedDoc[] = [];
+        while (i < keys.length && (staged.length === 0 || performance.now() - s0 < FLUSH_SLICE_MS)) {
+          const st = this.stage(keys[i++]!);
+          if (st) staged.push(st);
+        }
+        if (staged.length) this.applyStaged(staged);
+        if (i < keys.length) {
+          this.erasedSet = undefined;
+          await new Promise<void>((r) => setImmediate(r));
+          this.erasedSet = new Set((this.db.prepare('SELECT key FROM erased').all() as { key: string }[]).map((r) => r.key));
+        }
+      }
     } catch (err) {
-      for (const key of keys) this.dirty.add(key); // rolled back: every key is unwritten again
+      for (const key of keys) if (this.cache.has(key)) this.dirty.add(key);
+      metrics.persistFlushFailed.inc({ store: 'players' });
       log('error', 'players.sweep_failed', { error: String(err) });
     } finally {
       this.erasedSet = undefined;
+      metrics.persistFlush.observe({ store: 'players' }, (performance.now() - t0) / 1000);
     }
     checkpoint(this.db); // so a backup tarred after SIGUSR1 sees one file, not db+wal+shm
   }
@@ -776,6 +1095,11 @@ export class PlayerStore {
     clearInterval(this.sweepTimer);
     for (const timer of this.debounce.values()) clearTimeout(timer);
     this.debounce.clear();
+    if (this.soonTimer) { clearTimeout(this.soonTimer); this.soonTimer = undefined; }
+    this.soonKeys.clear();
     await this.flushAll();
   }
+
+  /** The underlying database (persist/atomic.ts replays intents into it at boot). */
+  get database(): DatabaseSync { return this.db; }
 }

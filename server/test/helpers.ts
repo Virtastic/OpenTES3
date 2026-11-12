@@ -320,12 +320,14 @@ export class TestClient {
 
 // Player docs live in players.db since the persistence consolidation. Tests that used to
 // JSON.parse(players/<key>.json) go through here so only this helper knows the storage.
+import { readFullDoc } from '../src/persist/playerstore';
 export function readPlayerDoc(dataDir: string, key: string): Record<string, unknown> | undefined {
   const db = new DatabaseSync(pathJoin(dataDir, 'players.db'));
   try {
     const row = db.prepare('SELECT doc FROM players WHERE key = ?').get(key) as
       { doc: string } | undefined;
-    return row ? (JSON.parse(row.doc) as Record<string, unknown>) : undefined;
+    // OT3-278: facts live in their own rows; the doc the game sees has them folded back in.
+    return row ? (readFullDoc(db, key, row.doc) as Record<string, unknown>) : undefined;
   } finally {
     db.close();
   }

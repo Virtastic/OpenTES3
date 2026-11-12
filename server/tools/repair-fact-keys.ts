@@ -47,7 +47,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { PlayerDoc } from '../src/persist/playerstore';
+import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import { rekeyPhaseTable, scanIndexMap } from '../src/core/content-table';
 import { contentRefKey, sameContentList } from '../src/proto/ref';
 import { LiveStoreError, openExclusive, stampedContentList } from './migrate-quest-facts';
@@ -107,7 +107,7 @@ export function repairFactKeys(o: RepairOptions): RepairReport {
     };
     const rewrites = new Map<string, PlayerDoc>();
     for (const row of rows) {
-      const doc = JSON.parse(row.doc) as PlayerDoc;
+      const doc = readFullDoc(players, row.key, row.doc); // OT3-278: facts live in player_facts
       if (!doc.facts) continue;
       if (doc.keyspace && !sameContentList(doc.keyspace, world)) { report.skippedStamped.push(row.key); continue; }
       let touched = false;
@@ -160,10 +160,9 @@ export function repairFactKeys(o: RepairOptions): RepairReport {
         if (n !== rows.length) throw new Error(`backup ${file} holds ${n} characters, players.db ${rows.length}`);
       } finally { b.close(); }
       report.backup = file;
-      const upd = players.prepare('UPDATE players SET doc = ? WHERE key = ?');
       players.exec('BEGIN IMMEDIATE');
       try {
-        for (const [key, doc] of rewrites) upd.run(JSON.stringify(doc), key);
+        for (const [key, doc] of rewrites) writeFullDoc(players, key, doc); // the server splits it again
         players.exec('COMMIT');
       } catch (e) { players.exec('ROLLBACK'); throw e; }
       report.applied = { keysRewritten: report.findings.filter((f) => f.outcome === 'rewrite').length,

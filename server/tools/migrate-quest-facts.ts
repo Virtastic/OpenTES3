@@ -57,7 +57,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setFact, type Fact, type FactStore } from '../src/phase/facts';
 import { RANK } from '../src/phase/capture';
-import type { PlayerDoc } from '../src/persist/playerstore';
+import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
 import { sameContentList } from '../src/proto/ref';
@@ -263,7 +263,7 @@ function dumpRows(db: DatabaseSync, table: string): string[] {
   if (!has) return [];
   return (db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[]).map((r) => JSON.stringify(r)).sort();
 }
-const PLAYER_TABLES = ['players', 'erased', 'snapshots', 'schema_migrations'];
+const PLAYER_TABLES = ['players', 'erased', 'snapshots', 'player_facts', 'player_rev', 'schema_migrations'];
 const WORLD_TABLES = ['cells', 'world_global', 'kill', 'schema_migrations'];
 
 function backupTo(players: DatabaseSync, world: DatabaseSync, backupDir: string): NonNullable<Report['backup']> {
@@ -374,7 +374,7 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
   const docs = new Map<string, PlayerDoc>();
   for (const r of players.prepare('SELECT key, doc FROM players').all() as { key: string; doc: string }[]) {
     if (erased.has(r.key)) continue;
-    const doc = JSON.parse(r.doc) as PlayerDoc;
+    const doc = readFullDoc(players, r.key, r.doc); // OT3-278: facts live in player_facts
     // OT3-305: a doc stamped under another list holds keys of THAT list; a fact written here in the
     // world's space would be remapped again when the server loads it (PlayerStore.moveDocTo), and
     // leaving the doc out would restore the shared change from under a character who did the
@@ -487,8 +487,7 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
   if (!o.apply) return report;
 
   // Phase 1: facts. Phase 2: the shared restore. See the header for why this order.
-  const upd = players.prepare('UPDATE players SET doc = ? WHERE key = ?');
-  writeTx(players, () => { for (const k of dirtyChars) upd.run(JSON.stringify(docs.get(k)), k); });
+  writeTx(players, () => { for (const k of dirtyChars) writeFullDoc(players, k, docs.get(k)!); }); // the server splits it again
   if (o.crashAfterFacts) throw new Error('crashAfterFacts (test hook)');
   const updCell = world.prepare('UPDATE cells SET doc = ? WHERE cellKey = ?');
   writeTx(world, () => { for (const c of cells) if (c.dirty) updCell.run(JSON.stringify(c.doc), c.cellKey); });

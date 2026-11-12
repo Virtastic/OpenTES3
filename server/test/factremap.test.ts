@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
-import { PlayerStore, type PlayerDoc } from '../src/persist/playerstore';
+import { PlayerStore, readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
 import { WorldState } from '../src/core/worldstate';
 import { Roster } from '../src/core/players';
@@ -29,7 +29,8 @@ function rawDoc(dir: string, key: string, table = 'players'): PlayerDoc {
   const db = new DatabaseSync(join(dir, 'players.db'));
   try {
     const row = db.prepare(`SELECT doc FROM ${table} WHERE key = ? LIMIT 1`).get(key) as { doc: string };
-    return JSON.parse(row.doc) as PlayerDoc;
+    // OT3-278: a players row keeps its facts in player_facts; a snapshot is whole.
+    return table === 'players' ? readFullDoc(db, key, row.doc) : JSON.parse(row.doc) as PlayerDoc;
   } finally { db.close(); }
 }
 

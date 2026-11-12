@@ -157,13 +157,15 @@ export function peerKeyOfOverlay(o: PhaseOverlay): string | undefined {
 
 /** The minimal PlayerStore surface the fact writes need. */
 export interface FactStore {
-  update(key: string, fn: (doc: PlayerDoc) => void, flush: 'now' | 'debounced' | 'sweep'): void;
+  update(key: string, fn: (doc: PlayerDoc) => void, flush: 'now' | 'soon' | 'debounced' | 'sweep'): void;
   getCached(key: string): PlayerDoc | undefined;
+  /** OT3-278: the cell whose fact row changed (PlayerStore writes only those rows). */
+  touchFacts?(key: string, cell: string): void;
 }
 
 /** Records (or replaces) one fact. False when it is malformed or a cap would be crossed.
- *  Flushed 'debounced', as journal advances are (quests.ts): a fact is quest progress and must
- *  not wait for the 45 s sweep, while a burst of facts from one stage collapses into one write. */
+ *  Flushed 'soon' (OT3-278; was the 10 s 'debounced'): a fact is quest progress and must not
+ *  wait, while a burst of facts from one stage still collapses into one write. */
 export function setFact(store: FactStore, charId: string, cellKey: string, refKey: string, fact: Fact): boolean {
   if (!validFact(fact) || cellKey.length > MAX_KEY_LEN || refKey.length > MAX_KEY_LEN) return false;
   const cur = store.getCached(charId)?.facts;
@@ -171,6 +173,7 @@ export function setFact(store: FactStore, charId: string, cellKey: string, refKe
   if (!cell && Object.keys(cur ?? {}).length >= MAX_FACT_CELLS) return false;
   if (!(cell && refKey in cell) && Object.keys(cell ?? {}).length >= MAX_FACTS_PER_CELL) return false;
   let ok = true;
+  store.touchFacts?.(charId, cellKey); // before the write: the mark is what tells it which row
   store.update(charId, (doc) => {
     // Re-checked on the doc the store resolved (it may have just been loaded from disk).
     const all = (doc.facts ??= {});
@@ -178,7 +181,7 @@ export function setFact(store: FactStore, charId: string, cellKey: string, refKe
     const c = (all[cellKey] ??= {});
     if (!(refKey in c) && Object.keys(c).length >= MAX_FACTS_PER_CELL) { ok = false; return; }
     c[refKey] = fact;
-  }, 'debounced');
+  }, 'soon');
   return ok;
 }
 
@@ -187,13 +190,14 @@ export function setFact(store: FactStore, charId: string, cellKey: string, refKe
 export function clearFact(store: FactStore, charId: string, cellKey: string, refKey: string): boolean {
   const had = store.getCached(charId)?.facts?.[cellKey]?.[refKey] !== undefined;
   if (!had) return false;
+  store.touchFacts?.(charId, cellKey);
   store.update(charId, (doc) => {
     const c = doc.facts?.[cellKey];
     if (!c) return;
     delete c[refKey];
     if (Object.keys(c).length === 0) delete doc.facts![cellKey];
     if (Object.keys(doc.facts!).length === 0) delete doc.facts;
-  }, 'debounced');
+  }, 'soon');
   return true;
 }
 

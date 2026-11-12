@@ -554,6 +554,12 @@ export const metrics = {
     new Histogram('omwmp_persist_flush_seconds', 'Duration of a persistence flush.', ['store'], SECONDS_FAST),
   ),
   persistFlushFailed: reg(new Counter('omwmp_persist_flush_failed_total', 'Persistence flushes that threw.', ['store'])),
+  // OT3-278: write volume and doc size, so a doc growing toward the whole-rewrite cost shows up.
+  persistRows: reg(new Counter('omwmp_persist_rows_written_total', 'SQLite rows written by persistence flushes.', ['store'])),
+  persistDocBytes: reg(new Histogram('omwmp_persist_doc_bytes', 'Size of a document as written (player docs exclude their fact rows).', ['store'],
+    [1e3, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7])),
+  persistDocOversize: reg(new Counter('omwmp_persist_doc_oversize_total', 'Writes of a document past the size warning (logged, rate-limited).', ['store'])),
+  persistIntents: reg(new Counter('omwmp_persist_intents_total', 'Cross-database commits through the intent journal, by outcome.', ['outcome'])),
   joinLatency: reg(
     new Histogram('omwmp_join_latency_seconds', 'Socket accept to IN_WORLD.', [], SECONDS_JOIN),
   ),
