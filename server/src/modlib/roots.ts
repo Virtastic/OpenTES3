@@ -5,7 +5,7 @@
 // and Textures in it" step, and where the answer is ambiguous it returns every option. Pure:
 // a listing in, candidates out.
 
-import { ARCHIVE_EXT, PLUGIN_EXT } from './kinds';
+import { ARCHIVE_EXT, codePointCompare, PLUGIN_EXT } from './kinds';
 import { baseOf, dirOf } from './path';
 
 /**
@@ -50,7 +50,16 @@ export interface Listed { path: string; size: number; isDir: boolean }
  *                                          it is one data folder with an extra subfolder, and
  *                                          the operator can see the file list and say otherwise.
  */
-export function findDataFolders(entries: Listed[]): Candidate[] {
+export interface FindOpts {
+  /** Sort names with codePointCompare instead of String.localeCompare. localeCompare is the
+   *  server's historical order and stays the default (it already differs from a code-point
+   *  order for plain ASCII: ICU puts '_' before digits and 'a' before 'B'), but its answer
+   *  depends on the ICU build, so the browser passes true to get the same order everywhere. */
+  deterministic?: boolean;
+}
+
+export function findDataFolders(entries: Listed[], opts: FindOpts = {}): Candidate[] {
+  const cmp = opts.deterministic ? codePointCompare : (a: string, b: string): number => a.localeCompare(b);
   const skipped = (p: string): boolean =>
     p.split('/').some((s) => IGNORED_DIRS.has(s.toLowerCase()) || s.startsWith('.'));
 
@@ -119,8 +128,8 @@ export function findDataFolders(entries: Listed[]): Candidate[] {
     }
     out.push({
       path: d,
-      plugins: e.plugins.sort((a, b) => a.localeCompare(b)),
-      archives: e.archives.sort((a, b) => a.localeCompare(b)),
+      plugins: e.plugins.sort(cmp),
+      archives: e.archives.sort(cmp),
       assetDirs: [...e.subDirs].filter((s) => VANILLA_DIRS.has(s.toLowerCase())).sort(),
       files,
       bytes,
@@ -130,7 +139,7 @@ export function findDataFolders(entries: Listed[]): Candidate[] {
   // Most likely first: something with a plugin, then the biggest. The operator reads top-down and
   // the thing they almost certainly want should not be third.
   out.sort((a, b) => (b.plugins.length > 0 ? 1 : 0) - (a.plugins.length > 0 ? 1 : 0)
-    || b.files - a.files || a.path.localeCompare(b.path));
+    || b.files - a.files || cmp(a.path, b.path));
   return out;
 }
 

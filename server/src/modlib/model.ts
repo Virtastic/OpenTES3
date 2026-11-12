@@ -14,9 +14,19 @@ export interface ModPlugin {
   enabled: boolean;
   /** Plugins this one declares as masters, from its TES3 header. */
   masters?: string[];
-  /** A grass plugin: `groundcover=`, never `content=`. Also implied by the filename. */
+  /** Tri-state (see isGroundcover): true = grass (`groundcover=`), false = never grass even if
+   *  the filename says so, absent = decided by the filename. */
   groundcover?: boolean;
 }
+
+/** Whose mod this is when two lists are merged (mergeDocs): the server operator's defaults or
+ *  the player's own. Absent = an untagged list, exactly as before origins existed. */
+export type ModOrigin = 'operator' | 'player';
+
+/** A mod's identity: its slug, or `origin:slug` when it carries an origin. Slugs are unique only
+ *  within one origin; every report that names a tagged mod uses this key. */
+export const modKey = (m: { slug: string; origin?: ModOrigin }): string =>
+  (m.origin ? `${m.origin}:${m.slug}` : m.slug);
 
 export interface InstalledMod {
   /** Folder name under gamedata/mods, and the id in every API. `[a-z0-9-]{1,64}`. */
@@ -24,6 +34,8 @@ export interface InstalledMod {
   name: string;
   /** The uploaded archive's filename. */
   archive: string;
+  /** See ModOrigin. Absent on every server-written modlist.json. */
+  origin?: ModOrigin;
   /** A recognised release (core/tr-releases.ts), when there is one. */
   release?: string;
   /** Which folder inside that archive was installed. '' = the archive root. */
@@ -90,6 +102,7 @@ export function parseModDoc(raw: unknown, warn?: Warn): ModDoc {
       .map((m) => ({
         slug: str(m.slug),
         name: str(m.name) || str(m.slug),
+        ...(m.origin === 'operator' || m.origin === 'player' ? { origin: m.origin as ModOrigin } : {}),
         archive: str(m.archive),
         ...(str(m.release) ? { release: str(m.release) } : {}),
         source: str(m.source),
@@ -104,7 +117,7 @@ export function parseModDoc(raw: unknown, warn?: Warn): ModDoc {
               file: p.file as string,
               enabled: p.enabled !== false,
               ...(Array.isArray(p.masters) ? { masters: (p.masters as unknown[]).map(str) } : {}),
-              ...(p.groundcover === true ? { groundcover: true } : {}),
+              ...(typeof p.groundcover === 'boolean' ? { groundcover: p.groundcover } : {}),
             }))
           : [],
         archives: Array.isArray(m.archives) ? (m.archives as unknown[]).map(str).filter(Boolean) : [],

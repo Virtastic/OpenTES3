@@ -24,7 +24,14 @@ export type BaseLoadOrder =
  * non-empty, the enabled listed ones in list order followed by unlisted ones, re-tiered .esm
  * first. Archives: official ones in official order, then the rest alphabetically.
  */
-export function baseLoadOrder(names: string[], order?: { file: string; enabled: boolean }[]): BaseLoadOrder {
+export interface BaseOrderOpts {
+  /** Off (the default): a non-empty `order` is re-tiered .esm first. On: the listed files keep
+   *  exactly the order given (the official masters still lead). */
+  honourOrder?: boolean;
+}
+
+export function baseLoadOrder(names: string[], order?: { file: string; enabled: boolean }[],
+  opts: BaseOrderOpts = {}): BaseLoadOrder {
   if (names.length === 0) return { ok: false, problem: 'empty', missing: [] };
   const byLower = new Map(names.map((n) => [n.toLowerCase(), n]));
   const has = (n: string): string | undefined => byLower.get(n.toLowerCase());
@@ -72,7 +79,8 @@ export function baseLoadOrder(names: string[], order?: { file: string; enabled: 
       .map((e) => e.file);
     const unmentioned = orderedMods.filter((m) => !mentioned.has(m.toLowerCase()));
     const rank = (f: string): number => (/\.esm$/i.test(f) ? 0 : 1);
-    orderedMods = [...chosen, ...unmentioned].sort((a, b) => rank(a) - rank(b));
+    orderedMods = [...chosen, ...unmentioned];
+    if (!opts.honourOrder) orderedMods.sort((a, b) => rank(a) - rank(b));
   }
   return { ok: true, contentFiles: [...contentFiles, ...orderedMods], archives };
 }

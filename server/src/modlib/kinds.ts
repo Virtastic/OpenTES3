@@ -24,11 +24,26 @@ export function classifyFile(name: string): FileKind | null {
 /** `.esm`/`.omwgame` before everything else: the order the engine expects. */
 export const pluginRank = (f: string): number => (/\.(esm|omwgame)$/i.test(f) ? 0 : 1);
 
-/** A grass plugin: emitted as `groundcover=`, never `content=` (backlog 301). Set explicitly, or
- *  implied by the filename. */
+/** A grass plugin: emitted as `groundcover=`, never `content=` (backlog 301). TRI-STATE:
+ *  `groundcover: true` = grass, `false` = NOT grass whatever the name says (the player's or
+ *  operator's override), absent = the filename heuristic below. The server only ever stores
+ *  `true` (mod-install.ts drops false), so an explicit false only arrives from the browser's
+ *  manager or a hand-edited modlist.json. */
 export const GROUNDCOVER_RE = /grass|groundcover/i;
 export const isGroundcover = (p: { file: string; groundcover?: boolean }): boolean =>
-  p.groundcover === true || GROUNDCOVER_RE.test(p.file);
+  p.groundcover === true || (p.groundcover !== false && GROUNDCOVER_RE.test(p.file));
+/** Why isGroundcover answers as it does: 'set' (explicit flag) or 'name' / 'none' (heuristic). */
+export const groundcoverReason = (p: { file: string; groundcover?: boolean }): 'set' | 'name' | 'none' =>
+  typeof p.groundcover === 'boolean' ? 'set' : GROUNDCOVER_RE.test(p.file) ? 'name' : 'none';
+
+/** A deterministic string order (UTF-16 code units, case-folded first, then exact), the same
+ *  in every JS engine and locale. localeCompare is not: its answer depends on the ICU build. */
+export const codePointCompare = (a: string, b: string): number => {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  if (x !== y) return x < y ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
 
 /** The official masters, lower-cased, in the order the engine needs them. */
 export const OFFICIAL_MASTERS = ['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm'];
