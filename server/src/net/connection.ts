@@ -958,7 +958,11 @@ export class Connection implements Peer {
     // No AdminCommand event any more. Operator commands enter through ONE door, the
     // dashboard's POST /admin/api/command (server.ts runCommand -> Admin.exec); a client
     // cannot ask for them. The in-game admin window that sent this is gone with it.
-    if (!this.isSystem && USER_ACTIVITY_EVENTS.has(name)) this.player.lastActivityAt = Date.now(); // OT3-90/105
+    // OT3-278: UiBusy is renewed by a timer now, so it is not presence; its edges are (busy.ts).
+    if (!this.isSystem && USER_ACTIVITY_EVENTS.has(name) && name !== 'UiBusy') {
+      this.player.lastActivityAt = Date.now(); // OT3-90/105
+      this.ctx.busy?.touch(this.player);
+    }
     if (this.ctx.m7.handleEvent(this.player, name, value)) return; // M7 family
     if (this.ctx.trades?.handleEvent(this.player, name, value)) return; // OT3-177
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163
@@ -1166,6 +1170,8 @@ export class Connection implements Peer {
     if (player.inputSeq !== undefined && seq <= player.inputSeq) return; // stale/replayed
     player.inputSeq = seq;
     player.lastInputAt = Date.now();
+    // OT3-278: movement, strafe, jump or the attack bit = the player is acting (not busy).
+    this.ctx.busy?.input(player, payload.readInt8(4) !== 0 || payload.readInt8(5) !== 0 || (payload.readUInt8(9) & (4 | 8)) !== 0);
     // OT3-204: EVERY PEER THAT LOADS THE PLAYER'S SURROUNDINGS DRIVES AN AVATAR OF THEM. Near a
     // region border the 3x3 is loaded by both peers, and a creature on the far side fights the
     // far peer's avatar: fed no input it stood frozen where the player crossed, so the creature
@@ -1320,6 +1326,7 @@ export class Connection implements Peer {
     if (this.hidden === hidden) return;
     this.hidden = hidden;
     const player = this.player!;
+    this.ctx.busy?.setHidden(player, hidden); // OT3-278: a hidden tab is busy, then away
     log('info', 'conn.visibility', { player: player.name, hidden });
     if (!hidden) {
       this.flushHeld(); // the newest state of every stream, once
@@ -1654,6 +1661,7 @@ export class Connection implements Peer {
     player.teleportPose = { x, y, z, at: Date.now(), seq: player.inputSeq ?? 0, armedAt: Date.now(), // peer poses ignored until the avatar arrives (players.ts)
       rebase: oldCell !== undefined && oldCell !== cellKey };
     player.cellKey = cellKey;
+    if (!this.isSystem) this.ctx.busy?.arrived(player, oldCell !== undefined && oldCell !== cellKey); // OT3-278 arrival grace
     if (oldCell !== cellKey) {
       this.ctx.social.onCellChange(player, oldCell, cellKey); // OT3-73 party finder
       if (!this.isSystem) this.ctx.hooks.playerCellChange({ id: player.id, name: player.name, rank: player.rank }, oldCell, cellKey); // OT3-198

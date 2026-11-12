@@ -124,14 +124,14 @@ local lastPoseMirror = 0
 -- six paying into a per-client purse that never empties.
 local liveContainerOpen = false -- a pickpocket window is up (Container mode on a live actor)
 local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest's: no lock request (343)
--- OT3-105: windows in which the player is not in the world. Interface (inventory/map) is NOT
--- here: you can be hit while you rummage, and the cap would not save you from a bad guess.
-local BUSY_MODES = {
-    Dialogue = true, Barter = true, Training = true, Travel = true, SpellBuying = true,
-    SpellCreation = true, Enchanting = true, MerchantRepair = true, Companion = true,
-    Alchemy = true, Repair = true, Recharge = true, Persuasion = true, Container = true,
-}
+-- OT3-105 / OT3-278: ANY window in which the player cannot act counts as busy: every engine UI
+-- mode (inventory, map, journal, books included), the page's input-taking overlays (they hold
+-- the Interface mode), and a script's button box (no UI mode; item 5). Busy is not immunity:
+-- the server ends it while we are in a fight or moving (server/src/core/busy.ts). The claim is
+-- RENEWED every BUSY_RENEW_S while it lasts; the server lets an unrenewed claim lapse.
 local uiBusy = false
+local uiBusySentAt = -1e9
+local BUSY_RENEW_S = 20
 local GOLD_SERVICE_MODES = {
     Barter = true, Training = true, Travel = true, SpellBuying = true,
     SpellCreation = true, Enchanting = true, MerchantRepair = true,
@@ -538,6 +538,14 @@ local function uiModeMirrorTick()
         lastUiModeSaid = mode
         mp.set('uiMode', mode)
     end
+    if not ok then return end
+    local busyNow = mode ~= 'none'
+    local t = core.getRealTime()
+    if busyNow ~= uiBusy or (busyNow and t - uiBusySentAt >= BUSY_RENEW_S) then
+        uiBusy = busyNow
+        uiBusySentAt = t
+        core.sendGlobalEvent('mpUiBusy', { busy = busyNow })
+    end
 end
 
 local function movementTick()
@@ -780,7 +788,7 @@ local downedState = require('scripts.mp.downed').new({
             local ok, env = pcall(nameplates.engineEnv)
             if ok then plates = nameplates.new(env); plates.setEnabled(platesOn) end
         end
-        if plates then plates.setStatus(st); plates.setMarkers(downedUi.others) end
+        if plates then plates.setStatus(nameplates.mergeStatus(st, downedUi.marks)); plates.setMarkers(downedUi.others) end
     end,
 })
 -- Part 3 state: the bodies in view (for the marker), the reviver's control override, the
@@ -1951,6 +1959,11 @@ local script = {
         end,
         -- OT3-294: downed and hold-to-revive, forwarded by global.lua only with flags.downed.
         MP_PlayerDowned = function(data) downedState.onDowned(data); downedState.flush() end,
+        -- OT3-278: who is in a window / away / AFK (server busy.ts), drawn on their plate.
+        MP_PlayerBusyMarks = function(data)
+            downedUi.marks = type(data.marks) == 'table' and data.marks or {}
+            if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, downedUi.marks)) end
+        end,
         MP_ReviveState = function(data) downedState.onReviveState(data); downedState.flush() end,
         MP_PlayerRevived = function(data) downedState.onRevived(data); downedState.flush() end,
         MP_PlayerDownedEnd = function(data) downedState.onDownedEnd(data); downedState.flush() end,
@@ -1971,7 +1984,7 @@ local script = {
             end
             plates.setPlates(data.plates)
             plates.setParty(platesParty)
-            plates.setStatus(downedUi.status)
+            plates.setStatus(nameplates.mergeStatus(downedUi.status, downedUi.marks))
             plates.setMarkers(downedUi.others)
         end,
         -- OT3-294 part 3: Activate went down on a player's body (global.lua, flag-gated). On a
@@ -1982,13 +1995,7 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
-            -- OT3-105: in a menu or a conversation we are not playing: tell the server so the
-            -- peer's AI leaves us be (cleared by damage and by the server's time cap).
-            local busyNow = data.newMode ~= nil and BUSY_MODES[data.newMode] == true
-            if busyNow ~= uiBusy then
-                uiBusy = busyNow
-                core.sendGlobalEvent('mpUiBusy', { busy = busyNow })
-            end
+            -- OT3-105/278: the busy claim follows the UI mode mirror (uiModeMirrorTick, renewed).
             -- M6: leaving the dialogue window releases the NPC's conversation lock
             -- (PROTOCOL.md §M6: "released on close, cell change, or disconnect").
             -- A service window opened FROM the dialogue (Dialogue -> Barter -> Dialogue) is still

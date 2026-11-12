@@ -32,6 +32,8 @@ export interface ConsentDeps {
   now(): number;
   /** A duel or a flag changed: the peers' PvpPairs table is stale (pvp-pairs.ts). */
   changed?(): void;
+  /** OT3-278: the player is busy (window, away, arriving): no duel can be asked of them. */
+  busy?(id: number): boolean;
 }
 
 export class PvpConsent {
@@ -113,6 +115,7 @@ export class PvpConsent {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.d.tell(p, 'There is nobody by that name here to duel.');
     if (t.cellKey !== p.cellKey) return this.d.tell(p, `${t.name} is too far away to duel.`);
+    if (this.d.busy?.(t.id)) return this.d.tell(p, `${t.name} is busy right now.`);
     const now = this.d.now();
     for (const x of [p, t]) {
       const busy = this.duels.get(x.id);

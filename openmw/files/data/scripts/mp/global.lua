@@ -2352,6 +2352,11 @@ local eventHandlers = {
 
     -- OT3-105: the server's busy flag for a player (menu/dialogue). The sim peer records it
     -- here and mirrors it to the engine (mp.setAvatarBusy); actors.cpp skips a busy avatar.
+    -- OT3-278: viewers' nameplate marks (a client only; the peer gets PlayerBusy).
+    MP_PlayerBusyMarks = function(data)
+        if mp.isSystem() then return end
+        toPlayer('MP_PlayerBusyMarks', { marks = data.marks or {} })
+    end,
     MP_PlayerBusy = function(data)
         if type(data.id) ~= 'number' then return end
         busyPlayers[data.id] = data.busy == true or nil
@@ -3553,6 +3558,9 @@ local function signalCellLoad()
     lastCellLoadCell = cur
     cellLoadSeq = cellLoadSeq + 1
     mp.set('cellLoad', tostring(cellLoadSeq))
+    -- OT3-278: the load is about to block us: the server protects the body from here until
+    -- shortly after the arrival's PlayerCellChange (arrival grace, server/src/core/busy.ts).
+    pcall(mp.sendEvent, 'UiBusy', { busy = true, kind = 'loading' })
 end
 I.Activation.addHandlerForType(types.Door, function(door, actor)
     if actor ~= world.players[1] then return end

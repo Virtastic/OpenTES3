@@ -1,68 +1,291 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// OT3-105: the BUSY flag. A player in a menu or a dialogue is not playing the game: AI must
-// not hunt them and others should see a marker. The client reports its UI mode edge
-// (UiBusy{busy}); the server owns the clock: busy lasts at most BUSY_CAP_MS (a stuck window or a
-// modified client cannot hide forever) and ends the moment the player takes damage. Every
-// change is told to the world peer (PlayerBusy{id,busy}) so it can skip a busy avatar when it
-// picks AI targets. The peer-side honouring is a separate C++ change (puppets.hpp / actors.cpp);
-// until it lands the flag is state plus markers, which is the honest part we can ship.
+// OT3-105 / OT3-278: PRESENT BUT NOT LOOKING. One rule for every state in which a connected
+// player cannot act: an engine window or an input-taking page overlay (UiBusy{busy, kind='ui'},
+// renewed by the client while it lasts), a hidden tab (ClientVisibility), and a cell load
+// (UiBusy{kind='loading'} at the door, ended by the arrival's PlayerCellChange).
+//
+// WHAT BUSY BUYS (and what it does not):
+//  - NPCs do not START a fight with a busy player (the peer's one flag, PlayerBusy{id,busy} ->
+//    mp.setAvatarBusy; actors.cpp skips such an avatar when picking a new target). A fight that
+//    is already running keeps going: busy is not an escape.
+//  - No PvP damage lands and no duel can be asked (pvpShielded).
+//  - Being IN COMBAT cancels it: a player hit, or who attacked/cast, within recentCombatMs is not
+//    busy, whatever the client says. So opening the inventory mid-fight protects nothing.
+//  - Acting cancels it: a client claiming a window while it sends movement or attack input is
+//    not busy (honest clients send zero movement in every UI mode: omw/input/playercontrols.lua
+//    controlsAllowed). A hidden tab's input is only counted (stuck keys after alt-tab are
+//    honest), unless [presence] hiddenMoveCounts = true.
+//  - THE SERVER BOUNDS IT: a window claim not renewed within renewMs lapses; busy with no
+//    activity for afkMs becomes AFK (isAfk / afkSince: the timeout policy lives elsewhere).
+//  - A hidden tab out of combat for hiddenAwayMs is AWAY (marked; same protection).
+//  - ARRIVAL GRACE: from the door (loading claim) until arrivalGraceMs after the arrival's
+//    PlayerCellChange, capped at arrivalCapMs from the start, the player is protected even if
+//    they were in a fight before the door. Ends early on their first attack or cast.
+// Every edge of the peer flag is told to the world peer(s) (`notify`); viewers get the marks
+// (`marks`: '…' busy, away, afk) for nameplates.
 
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 
-export const BUSY_CAP_MS = 120_000;
+export interface PresenceConfig {
+  /** A window claim lapses this long after the last UiBusy{busy:true} (the client renews every 20 s). */
+  renewMs: number;
+  /** Busy with no activity for this long = AFK. */
+  afkMs: number;
+  /** Hit, or attacked/cast, within this long = in combat: not busy. */
+  recentCombatMs: number;
+  /** A hidden tab out of combat for this long is away. */
+  hiddenAwayMs: number;
+  arrivalGraceMs: number;
+  arrivalCapMs: number;
+  /** Busy/away/arriving players take no PvP damage and receive no duel requests. */
+  pvpShield: boolean;
+  /** true = movement input from a hidden tab ends its busy state (default: counted only). */
+  hiddenMoveCounts: boolean;
+}
+
+export const PRESENCE_DEFAULTS: PresenceConfig = {
+  renewMs: 45_000, afkMs: 10 * 60_000, recentCombatMs: 10_000, hiddenAwayMs: 10_000,
+  arrivalGraceMs: 3_000, arrivalCapMs: 20_000, pvpShield: true, hiddenMoveCounts: false,
+};
+/** @deprecated the old fixed cap; a claim now lapses after renewMs without renewal. */
+export const BUSY_CAP_MS = PRESENCE_DEFAULTS.renewMs;
+/** Movement/attack input within this long = the player is acting. */
+export const ACTING_MS = 2_000;
+const MARKS_RESEND_MS = 10_000;
+
+export type BusyMark = 'busy' | 'away' | 'afk';
 
 export interface BusyDeps {
   now(): number;
-  /** Told on every change (to the world peer). */
+  /** Told on every change of the peer flag (to the world peer). */
   notify(player: Player, busy: boolean): void;
+  /** The marks viewers draw (full set; sent on change and every 10 s while not empty). */
+  marks?(marks: { id: number; mark: BusyMark }[]): void;
+  config?: Partial<PresenceConfig>;
+}
+
+interface State {
+  uiUntil?: number;
+  hiddenSince?: number;
+  loadStart?: number;
+  arriveUntil?: number;
+  busySince?: number; // the current busy stretch (for AFK)
+  lastHit?: number;
+  lastAct?: number; // attacked / cast
+  lastMove?: number; // movement / attack input
+  lastActivity?: number; // anything a person at the keyboard does
+  flag: boolean; // what the peer was last told
+  hiddenMoves: number;
 }
 
 export class BusyFlags {
-  private readonly until = new Map<number, number>(); // playerId -> expiry ms
+  private readonly st = new Map<number, State>();
+  private readonly cfg: PresenceConfig;
+  private lastMarks = '';
+  private marksAt = 0;
+  readonly counters = { hiddenMoves: 0, movedWhileBusy: 0 };
 
-  constructor(private readonly d: BusyDeps) {}
+  constructor(private readonly d: BusyDeps) {
+    this.cfg = { ...PRESENCE_DEFAULTS, ...(d.config ?? {}) };
+  }
 
-  /** Event-tier entry: `UiBusy{busy:boolean}` from the owner. */
+  private s(id: number): State {
+    let s = this.st.get(id);
+    if (!s) { s = { flag: false, hiddenMoves: 0 }; this.st.set(id, s); }
+    return s;
+  }
+
+  /** Event-tier entry: `UiBusy{busy:boolean, kind?:'ui'|'loading'}` from the owner. */
   handleEvent(p: Player, name: string, value: LValue | undefined): boolean {
     if (name !== 'UiBusy') return false;
     const busy = value instanceof Map ? value.get('busy') : undefined;
-    if (typeof busy === 'boolean') this.set(p, busy);
+    const kind = value instanceof Map ? value.get('kind') : undefined;
+    if (typeof busy !== 'boolean') return true;
+    if (kind === 'loading') { if (busy) this.loading(p); }
+    else this.set(p, busy);
     return true;
   }
 
+  /** A window claim (true renews it). */
   set(p: Player, busy: boolean): void {
-    const had = this.until.has(p.id);
-    if (busy) this.until.set(p.id, this.d.now() + BUSY_CAP_MS); // a repeat report renews the cap
-    else this.until.delete(p.id);
-    if (busy !== had) this.d.notify(p, busy);
+    const s = this.s(p.id);
+    const now = this.d.now();
+    const was = s.uiUntil !== undefined && now < s.uiUntil;
+    if (busy !== was) s.lastActivity = now; // an edge is a person opening or closing a window
+    if (busy) s.uiUntil = now + this.cfg.renewMs; else s.uiUntil = undefined;
+    this.update(p);
   }
 
-  isBusy(id: number): boolean {
-    const t = this.until.get(id);
-    return t !== undefined && this.d.now() < t;
+  setHidden(p: Player, hidden: boolean): void {
+    const s = this.s(p.id);
+    const now = this.d.now();
+    if (hidden) s.hiddenSince ??= now; else { s.hiddenSince = undefined; s.lastActivity = now; }
+    this.update(p);
   }
 
-  /** Damage ends busy at once: whoever hurt you is not waiting for you to finish the menu. */
-  damaged(p: Player): void {
-    if (this.until.has(p.id)) {
-      log('info', 'busy.cleared_by_damage', { player: p.name });
-      this.set(p, false);
+  /** The door: a cell load starts (the client is about to block). */
+  loading(p: Player): void {
+    const s = this.s(p.id);
+    const now = this.d.now();
+    s.loadStart = now;
+    s.arriveUntil = now + this.cfg.arrivalCapMs;
+    s.lastActivity = now;
+    this.update(p);
+  }
+
+  /** The arrival's PlayerCellChange (changedCell: a different cell than before). Grace only
+   *  follows a load the client announced (the door: global.lua signalCellLoad); walking across
+   *  an exterior border, a teleport by script or an older client gets none. */
+  arrived(p: Player, changedCell: boolean): void {
+    const s = this.st.get(p.id);
+    if (!s || s.loadStart === undefined || !changedCell) return;
+    const now = this.d.now();
+    s.arriveUntil = Math.min(s.loadStart + this.cfg.arrivalCapMs, now + this.cfg.arrivalGraceMs);
+    s.loadStart = undefined;
+    s.lastActivity = now;
+    this.update(p);
+  }
+
+  /** A PlayerInput frame: `active` = movement, strafe, jump or attack held. */
+  input(p: Player, active: boolean): void {
+    if (!active) return;
+    const s = this.s(p.id);
+    const now = this.d.now();
+    if (s.hiddenSince !== undefined && !this.cfg.hiddenMoveCounts) {
+      s.hiddenMoves++;
+      this.counters.hiddenMoves++;
+      if (s.hiddenMoves === 1 || s.hiddenMoves % 300 === 0) log('info', 'busy.hidden_input', { player: p.name, frames: s.hiddenMoves });
+      return;
     }
+    if (this.uiClaimed(s, now) && (s.lastMove === undefined || now - s.lastMove > ACTING_MS)) {
+      this.counters.movedWhileBusy++;
+      log('info', 'busy.moved_while_busy', { player: p.name });
+    }
+    s.lastMove = now;
+    s.lastActivity = now;
+    this.update(p);
   }
 
-  /** The server cap; called from the 2 s tick. */
+  /** The player attacked or cast (harm): ends arrival grace, cancels busy for recentCombatMs. */
+  acted(p: Player): void {
+    const s = this.s(p.id);
+    const now = this.d.now();
+    s.lastAct = now;
+    s.lastActivity = now;
+    s.arriveUntil = undefined;
+    s.loadStart = undefined;
+    this.update(p);
+  }
+
+  /** Any other keyboard-only event (dialogue line, chat, container). */
+  touch(p: Player): void {
+    const s = this.st.get(p.id);
+    if (s) s.lastActivity = this.d.now();
+  }
+
+  /** The player took damage: in combat, so not busy for recentCombatMs. */
+  damaged(p: Player): void {
+    const s = this.s(p.id);
+    s.lastHit = this.d.now();
+    if (s.flag) log('info', 'busy.cleared_by_damage', { player: p.name });
+    this.update(p);
+  }
+
+  private uiClaimed(s: State, now: number): boolean { return s.uiUntil !== undefined && now < s.uiUntil; }
+  private inCombat(s: State, now: number): boolean {
+    const w = this.cfg.recentCombatMs;
+    return (s.lastHit !== undefined && now - s.lastHit < w) || (s.lastAct !== undefined && now - s.lastAct < w);
+  }
+  private arriving(s: State, now: number): boolean { return s.arriveUntil !== undefined && now < s.arriveUntil; }
+  private computeBusy(s: State, now: number): boolean {
+    if (this.arriving(s, now)) return true;
+    if (this.inCombat(s, now)) return false;
+    if (s.lastMove !== undefined && now - s.lastMove < ACTING_MS) return false; // acting
+    if (this.uiClaimed(s, now)) return true;
+    return s.hiddenSince !== undefined;
+  }
+
+  private update(p: Player): void {
+    const s = this.st.get(p.id);
+    if (!s) return;
+    const now = this.d.now();
+    const b = this.computeBusy(s, now);
+    if (b) s.busySince ??= now; else s.busySince = undefined;
+    if (b !== s.flag) { s.flag = b; this.d.notify(p, b); }
+  }
+
+  /** The peer flag: NPCs start no fight with this player. */
+  isBusy(id: number): boolean {
+    const s = this.st.get(id);
+    return s !== undefined && this.computeBusy(s, this.d.now());
+  }
+
+  /** No PvP damage lands, no duel can be asked. */
+  pvpShielded(id: number): boolean {
+    return this.cfg.pvpShield && this.isBusy(id);
+  }
+
+  isArriving(id: number): boolean {
+    const s = this.st.get(id);
+    return s !== undefined && this.arriving(s, this.d.now());
+  }
+
+  /** Hidden tab, out of combat, for hiddenAwayMs. */
+  isAway(id: number): boolean {
+    const s = this.st.get(id);
+    const now = this.d.now();
+    return s !== undefined && s.hiddenSince !== undefined && now - s.hiddenSince >= this.cfg.hiddenAwayMs && this.computeBusy(s, now);
+  }
+
+  /** ms timestamp since when the player has been AFK (busy with no activity for afkMs), else undefined. */
+  afkSince(id: number): number | undefined {
+    const s = this.st.get(id);
+    const now = this.d.now();
+    if (!s || !this.computeBusy(s, now) || s.busySince === undefined) return undefined;
+    const quietFrom = Math.max(s.busySince, s.lastActivity ?? 0);
+    return now - quietFrom >= this.cfg.afkMs ? quietFrom + this.cfg.afkMs : undefined;
+  }
+
+  isAfk(id: number): boolean { return this.afkSince(id) !== undefined; }
+
+  /** Busy in a window (not a hidden tab, not AFK): counts as presence for party credit. */
+  inWindow(id: number): boolean {
+    const s = this.st.get(id);
+    const now = this.d.now();
+    return s !== undefined && s.hiddenSince === undefined && this.uiClaimed(s, now) && this.computeBusy(s, now) && !this.isAfk(id);
+  }
+
+  markOf(id: number): BusyMark | undefined {
+    if (!this.isBusy(id) || this.isArriving(id)) return undefined;
+    if (this.isAfk(id)) return 'afk';
+    if (this.isAway(id)) return 'away';
+    return 'busy';
+  }
+
+  /** Called from the 2 s tick: lapses, combat windows, arrival grace, marks. */
   sweep(byId: (id: number) => Player | undefined): void {
     const now = this.d.now();
-    for (const [id, t] of this.until) {
-      if (now < t) continue;
+    const marks: { id: number; mark: BusyMark }[] = [];
+    for (const [id, s] of this.st) {
       const p = byId(id);
-      this.until.delete(id);
-      if (p) this.d.notify(p, false);
+      if (!p) { this.st.delete(id); continue; }
+      this.update(p);
+      if (s.uiUntil !== undefined && now >= s.uiUntil) s.uiUntil = undefined;
+      if (s.arriveUntil !== undefined && now >= s.arriveUntil) { s.arriveUntil = undefined; s.loadStart = undefined; }
+      const m = this.markOf(id);
+      if (m) marks.push({ id, mark: m });
+    }
+    if (!this.d.marks) return;
+    const key = JSON.stringify(marks);
+    if (key !== this.lastMarks || (marks.length > 0 && now - this.marksAt >= MARKS_RESEND_MS)) {
+      this.lastMarks = key;
+      this.marksAt = now;
+      this.d.marks(marks);
     }
   }
 
-  forget(p: Player): void { this.until.delete(p.id); }
+  forget(p: Player): void { this.st.delete(p.id); }
 }

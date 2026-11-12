@@ -268,7 +268,7 @@ Payload: `[u8 nameLen][name: nameLen bytes, ASCII][body: LSER blob]`.
 
 ## Session tier (JSON text frames, M0)
 
-Flow: `CONNECTED → (Hello ≤10 s) → HELLO_OK → (auth) → AUTHED → (Ready) → IN_WORLD`.
+Flow: `CONNECTED → (Hello ≤45 s, `[limits] helloTimeoutMs`) → HELLO_OK → (auth) → AUTHED → (Ready) → IN_WORLD`.
 
 ### One world
 
@@ -413,7 +413,7 @@ Server → client:
   `IP_CAP` = too many connections from one address, sent at socket accept (close 1008).
 
 Rules: one active session per account (later login supersedes, old socket gets
-`SUPERSEDED`); Hello timeout 10 s (disconnect code `BAD_PROTO`); auth attempts limited
+`SUPERSEDED`); Hello timeout 45 s by default (config.default.toml; disconnect code `BAD_PROTO`); auth attempts limited
 5/min/IP; failed auth = `AUTH_FAILED` + close (retry = reconnect). The content list is
 pinned from the sim peer's own manifest (remembered across boots; a brand-new world turns
 players away with `SHUTDOWN` until its peer reports). The engine hash is adopt-first only
@@ -1262,7 +1262,9 @@ silently skipped every one of them.
 | `SelfTalkedTo` | S→C (owner, LSER) | `{list={ref, …}}` — the NPCs this character has talked to, at join (backlog 230) |
 | `PlayerTitles` | S→C | `{titles=[…]}` — faction titles for nameplates, on change (OT3-99, src/core/titles.ts) |
 | `ObjectRelocate` | S→C (the fact's viewers) | `{ref…, refKey, cellKey=<to>, from, x, y, z, rotZ}` — a per-character fact moved an object to another cell (OT3-271); viewers of both cells move their own copy |
-| `PlayerBusy` | S→PEER | `{id, busy}` — a player opened/closed a menu or dialogue (OT3-105) |
+| `PlayerBusy` | S→PEER | `{id, busy}` — the edge of the player's presence flag (OT3-105, OT3-278 `[presence]`): peer AI starts no NEW fight with a busy avatar; running fights go on. Sent to every region peer |
+| `UiBusy` | C→S | `{busy=bool, kind='ui'\|'loading'?}` (OT3-278). `ui` (default): any UI mode is open (engine window, an input-taking page overlay, a script button box); the client RENEWS `busy=true` every 20 s and the server lets a claim lapse after `[presence] busyRenewSec`. `loading`: a teleport door was used and the load is about to block (`busy=true` only); arrival grace runs until `arrivalGraceSec` after the next PlayerCellChange to another cell, capped at `arrivalCapSec` from the door, and ends on the player's own attack/cast. Effective busy also covers a hidden tab (`ClientVisibility`). Busy is cancelled while the player was hit or attacked within `recentCombatSec`, or sends movement/attack input (within 2 s). While busy: no new NPC fight, PvP hits dropped (`combat.dropped` reason `target is busy`), `DuelRequest` refused. Older clients sending only edges keep working (their claim lapses after 45 s) |
+| `PlayerBusyMarks` | S→C (all in-world players) | `{marks={{id=int, mark='busy'\|'away'\|'afk'}, …}}` — the full set, on change and every 10 s while not empty (an empty set clears). Drawn on nameplates: `...`, `(away)` (hidden tab past `hiddenAwaySec`), `(AFK)` (busy with no activity for `afkMin`) |
 | `VariantRehome` | S→PEER | `{ref, phase, toCellKey, toPhase}` — a private actor copy crossed a cell border; the peer re-files it before the new cell's state arrives (OT3-271) |
 
 ## Client-side integration contract (M0)

@@ -1,63 +1,255 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// OT3-105: the busy flag: set by the owner's UiBusy, ended by damage and by the server cap,
-// every edge told to the world peer.
+// OT3-105 / OT3-278: present but not looking. The busy flag: window claims (renewed), hidden
+// tabs (away), cell loads (arrival grace); combat and acting cancel it; the server bounds it
+// (lapse, AFK); every edge of the peer flag told to the world peer, marks to viewers.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BusyFlags, BUSY_CAP_MS } from '../src/core/busy';
+import { BusyFlags, PRESENCE_DEFAULTS as D, ACTING_MS } from '../src/core/busy';
 import type { Player } from '../src/core/players';
 
-function rig() {
+function rig(config = {}) {
   let now = 1_000_000;
   const told: string[] = [];
+  const marks: string[] = [];
   const p = { id: 7, name: 'Ann' } as unknown as Player;
-  const busy = new BusyFlags({ now: () => now, notify: (pl, b) => void told.push(`${pl.id}:${b}`) });
-  return { busy, p, told, advance: (ms: number) => { now += ms; } };
+  const busy = new BusyFlags({
+    now: () => now, config,
+    notify: (pl, b) => void told.push(`${pl.id}:${b}`),
+    marks: (m) => void marks.push(JSON.stringify(m)),
+  });
+  const sweep = () => busy.sweep((id) => (id === 7 ? p : undefined));
+  return { busy, p, told, marks, sweep, advance: (ms: number) => { now += ms; } };
 }
+const ui = (busy: boolean, kind?: string) => new Map<string, unknown>([['busy', busy], ...(kind ? [['kind', kind] as [string, unknown]] : [])]) as never;
 
 test('UiBusy sets and clears; only a boolean counts; repeats do not re-notify', () => {
   const r = rig();
   assert.equal(r.busy.handleEvent(r.p, 'Other', new Map()), false);
-  assert.equal(r.busy.handleEvent(r.p, 'UiBusy', new Map([['busy', true]])), true);
+  assert.equal(r.busy.handleEvent(r.p, 'UiBusy', ui(true)), true);
   assert.equal(r.busy.isBusy(7), true);
-  r.busy.handleEvent(r.p, 'UiBusy', new Map([['busy', true]]));
-  r.busy.handleEvent(r.p, 'UiBusy', new Map([['busy', 'yes']]));
+  r.busy.handleEvent(r.p, 'UiBusy', ui(true));
+  r.busy.handleEvent(r.p, 'UiBusy', new Map([['busy', 'yes']]) as never);
   assert.deepEqual(r.told, ['7:true'], 'one edge');
-  r.busy.handleEvent(r.p, 'UiBusy', new Map([['busy', false]]));
+  r.busy.handleEvent(r.p, 'UiBusy', ui(false));
   assert.equal(r.busy.isBusy(7), false);
   assert.deepEqual(r.told, ['7:true', '7:false']);
 });
 
-test('damage clears busy at once; a hit on a non-busy player says nothing', () => {
+test('busy is not immunity: a hit ends it for recentCombatMs, a renewal inside that window does not bring it back', () => {
   const r = rig();
   r.busy.damaged(r.p);
-  assert.deepEqual(r.told, []);
+  assert.deepEqual(r.told, [], 'a hit on a non-busy player says nothing');
+  r.advance(D.recentCombatMs);
   r.busy.set(r.p, true);
   r.busy.damaged(r.p);
   assert.equal(r.busy.isBusy(7), false);
-  assert.deepEqual(r.told, ['7:true', '7:false']);
+  assert.equal(r.busy.pvpShielded(7), false);
+  r.advance(D.recentCombatMs / 2);
+  r.busy.set(r.p, true); // the client's renewal while still in the window
+  assert.equal(r.busy.isBusy(7), false, 'still in combat: opening the inventory mid-fight is no escape');
+  r.advance(D.recentCombatMs / 2);
+  r.sweep();
+  assert.equal(r.busy.isBusy(7), true, 'out of combat and still in the window: busy again');
+  assert.deepEqual(r.told, ['7:true', '7:false', '7:true']);
 });
 
-test('the server cap ends busy even if the client never says so', () => {
+test('attacking or casting counts as combat too', () => {
   const r = rig();
+  r.busy.acted(r.p);
   r.busy.set(r.p, true);
-  r.advance(BUSY_CAP_MS - 1);
-  r.busy.sweep((id) => (id === 7 ? r.p : undefined));
+  assert.equal(r.busy.isBusy(7), false);
+  r.advance(D.recentCombatMs);
+  r.sweep();
   assert.equal(r.busy.isBusy(7), true);
-  r.advance(2);
-  assert.equal(r.busy.isBusy(7), false, 'expired even before the sweep');
-  r.busy.sweep((id) => (id === 7 ? r.p : undefined));
+});
+
+test('a claim lapses without renewal; an honest renewal keeps it', () => {
+  const r = rig();
+  r.busy.set(r.p, true);
+  for (let i = 0; i < 10; i++) { r.advance(20_000); r.busy.set(r.p, true); r.sweep(); }
+  assert.equal(r.busy.isBusy(7), true, '200 s in a long dialogue, renewed every 20 s');
+  r.advance(D.renewMs);
+  assert.equal(r.busy.isBusy(7), false, 'lapsed before the sweep');
+  r.sweep();
   assert.deepEqual(r.told, ['7:true', '7:false']);
 });
 
-test('wiring: connection routes UiBusy (not from system peers), the stats report ends it on damage', () => {
+test('a client claiming a window while it sends movement or attack input is not busy', () => {
+  const r = rig();
+  r.busy.set(r.p, true);
+  r.busy.input(r.p, false);
+  assert.equal(r.busy.isBusy(7), true, 'an idle input frame is not acting');
+  r.busy.input(r.p, true);
+  assert.equal(r.busy.isBusy(7), false);
+  assert.equal(r.busy.counters.movedWhileBusy, 1);
+  r.busy.set(r.p, true);
+  assert.equal(r.busy.isBusy(7), false, 'a renewal while moving does not help');
+  r.advance(ACTING_MS);
+  r.sweep();
+  assert.equal(r.busy.isBusy(7), true, 'stopped moving, still in the window');
+});
+
+test('busy with no activity becomes AFK; activity resets it; renewals are not activity', () => {
+  const r = rig({ afkMs: 60_000 });
+  r.busy.set(r.p, true);
+  r.advance(40_000); r.busy.set(r.p, true);
+  r.advance(19_999); r.busy.set(r.p, true);
+  assert.equal(r.busy.isAfk(7), false);
+  r.advance(1);
+  assert.equal(r.busy.isAfk(7), true);
+  assert.equal(r.busy.afkSince(7), 1_000_000 + 60_000);
+  assert.equal(r.busy.inWindow(7), false, 'an AFK player is not present for party credit');
+  r.busy.touch(r.p); // a dialogue line, a chat message
+  assert.equal(r.busy.isAfk(7), false);
+  r.sweep();
+  assert.ok(r.marks.at(-1)!.includes('"busy"'));
+});
+
+test('hidden tab: busy at once, away (marked) after hiddenAwayMs out of combat, cleared on return', () => {
+  const r = rig();
+  r.busy.setHidden(r.p, true);
+  assert.equal(r.busy.isBusy(7), true);
+  assert.equal(r.busy.isAway(7), false);
+  r.advance(D.hiddenAwayMs);
+  assert.equal(r.busy.isAway(7), true);
+  assert.equal(r.busy.pvpShielded(7), true, 'non-attackable by players');
+  r.sweep();
+  assert.deepEqual(JSON.parse(r.marks.at(-1)!), [{ id: 7, mark: 'away' }]);
+  r.busy.setHidden(r.p, false);
+  assert.equal(r.busy.isBusy(7), false);
+  r.sweep();
+  assert.deepEqual(JSON.parse(r.marks.at(-1)!), [], 'the empty set clears the mark');
+  assert.deepEqual(r.told, ['7:true', '7:false']);
+});
+
+test('hidden tab in combat follows the combat rule; stuck movement keys are only counted', () => {
+  const r = rig();
+  r.busy.damaged(r.p);
+  r.busy.setHidden(r.p, true);
+  assert.equal(r.busy.isBusy(7), false, 'alt-tab mid-fight is no escape');
+  r.advance(D.recentCombatMs);
+  r.busy.input(r.p, true); // a key held down when the tab lost focus
+  assert.equal(r.busy.isBusy(7), true);
+  assert.equal(r.busy.counters.hiddenMoves, 1);
+  const s = rig({ hiddenMoveCounts: true });
+  s.busy.setHidden(s.p, true);
+  s.busy.input(s.p, true);
+  assert.equal(s.busy.isBusy(7), false, 'enforce mode');
+});
+
+test('arrival grace: from the door to arrivalGraceMs after the arrival, whatever the fight before; ends on own attack', () => {
+  const r = rig();
+  r.busy.damaged(r.p);
+  r.busy.handleEvent(r.p, 'UiBusy', ui(true, 'loading'));
+  assert.equal(r.busy.isBusy(7), true, 'loading: protected though just hit');
+  assert.equal(r.busy.pvpShielded(7), true);
+  r.advance(5_000);
+  r.busy.arrived(r.p, true);
+  r.advance(D.arrivalGraceMs - 1);
+  assert.equal(r.busy.isArriving(7), true);
+  r.advance(1);
+  assert.equal(r.busy.isArriving(7), false);
+  r.sweep();
+  assert.equal(r.busy.markOf(7), undefined, 'others see no mark for an arrival');
+
+  const a = rig();
+  a.busy.loading(a.p);
+  a.advance(1_000);
+  a.busy.arrived(a.p, true);
+  a.busy.acted(a.p);
+  assert.equal(a.busy.isBusy(7), false, 'the first attack ends it');
+});
+
+test('arrival grace is capped from the start of the load; no announced load, no grace', () => {
+  const r = rig();
+  r.busy.loading(r.p);
+  r.advance(D.arrivalCapMs - 1_000);
+  r.busy.arrived(r.p, true);
+  r.advance(1_000);
+  assert.equal(r.busy.isBusy(7), false, 'capped at arrivalCapMs from the door');
+  const o = rig();
+  o.busy.arrived(o.p, true);
+  assert.equal(o.busy.isBusy(7), false, 'a border crossing or an older client: no grace');
+  o.busy.loading(o.p);
+  o.busy.arrived(o.p, false);
+  assert.equal(o.busy.isArriving(7), true, 'a same-cell PlayerCellChange does not end the load');
+  o.busy.arrived(o.p, true);
+  o.advance(D.arrivalGraceMs);
+  assert.equal(o.busy.isBusy(7), false);
+});
+
+test('pvpShield = false keeps the NPC rule only', () => {
+  const r = rig({ pvpShield: false });
+  r.busy.set(r.p, true);
+  assert.equal(r.busy.isBusy(7), true);
+  assert.equal(r.busy.pvpShielded(7), false);
+});
+
+test('wiring: connection feeds input, visibility, arrival and activity; combat and duels honour the shield', () => {
   const conn = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
   assert.match(conn, /!this\.isSystem && this\.ctx\.busy\?\.handleEvent/);
+  assert.match(conn, /this\.ctx\.busy\?\.setHidden\(player, hidden\)/);
+  assert.match(conn, /this\.ctx\.busy\?\.input\(player,/);
+  assert.match(conn, /this\.ctx\.busy\?\.arrived\(player,/);
   const ps = readFileSync(new URL('../src/core/playerstate.ts', import.meta.url), 'utf8');
   assert.match(ps, /hp\.c < hpBefore\) ctx\.onDamaged\?\.\(p\)/);
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   assert.match(srv, /busy\.sweep\(\(id\) => roster\.get\(id\)\)/);
   assert.match(srv, /sendEvent\('PlayerBusy'/);
+  assert.match(srv, /sendEvent\('PlayerBusyMarks'/);
+  assert.match(srv, /pvpShielded: \(id\) => busy\.pvpShielded\(id\)/);
+  assert.match(srv, /onAttack: \(p\) => busy\.acted\(p\)/);
+  assert.match(srv, /busy: \(id\) => busy\.pvpShielded\(id\)/);
+});
+
+// ---------------------------------------------------------------- combat and duels honour it
+
+import { Combat } from '../src/core/combat';
+import { PvpConsent } from '../src/core/pvp-consent';
+import type { Roster } from '../src/core/players';
+
+function combatRig() {
+  const r = rig();
+  const sent = new Map<number, string[]>();
+  const fp = (id: number) => ({ id, name: `P${id}`, accountKey: `p${id}`, inWorld: true, cellKey: '0,0',
+    peer: { sendEvent: (name: string) => { (sent.get(id) ?? sent.set(id, []).get(id)!).push(name); } } } as unknown as Player);
+  const ps = new Map([[1, fp(1)], [7, fp(7)]]);
+  const combat = new Combat({
+    roster: { get: (id: number) => ps.get(id) } as unknown as Roster, maxHitDamage: 1000, worldPeer: () => undefined,
+    holderOf: () => undefined, epochOf: () => 1,
+    allowPlayerHit: () => true, knowsSource: () => 'item' as const,
+    pvpShielded: (id) => r.busy.pvpShielded(id),
+    onAttack: (p) => r.busy.acted(p),
+  });
+  const hit = (from: number, to: number) => combat.handleEvent(ps.get(from)!, 'CombatHit', new Map<string, unknown>([
+    ['target', new Map<string, unknown>([['playerId', to]])], ['damage', new Map<string, unknown>([['health', 10]])],
+    ['strength', 1], ['sourceType', 'weapon'], ['successful', true]]) as never);
+  const got = (id: number) => (sent.get(id) ?? []).filter((e) => e === 'CombatHit').length;
+  return { r, ps, hit, got };
+}
+
+test('combat: a PvP hit on a busy player is refused; their own attack ends their shield and lands', () => {
+  const c = combatRig();
+  c.r.busy.loading(c.ps.get(7)!); // arriving
+  c.hit(1, 7);
+  assert.equal(c.got(7), 0, 'refused while arriving');
+  c.hit(7, 1);
+  assert.equal(c.got(1), 1, 'the arriving player attacks: it lands');
+  c.hit(1, 7);
+  assert.equal(c.got(7), 1, 'and they are fair game again');
+});
+
+test('duel: a busy player cannot be challenged', () => {
+  const r = rig();
+  const told: string[] = [];
+  const a = { id: 1, name: 'Alice', cellKey: 'c', inWorld: true } as unknown as Player;
+  const b = { id: 7, name: 'Ann', cellKey: 'c', inWorld: true } as unknown as Player;
+  const pc = new PvpConsent({ findByName: (n) => [a, b].find((x) => x.name === n), byId: (id) => [a, b].find((x) => x.id === id),
+    tell: (p, t) => void told.push(`${p.name}: ${t}`), now: () => 0, busy: (id) => r.busy.pvpShielded(id) });
+  r.busy.set(b, true);
+  pc.handleEvent(a, 'DuelRequest', new Map([['name', 'Ann']]) as never);
+  assert.deepEqual(told, ['Alice: Ann is busy right now.']);
 });

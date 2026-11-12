@@ -63,6 +63,18 @@ function M.markerText(m, now)
     return table.concat(lines, '\n'), (help or m.paused) and (help and M.STYLE.help or M.STYLE.held) or M.STYLE.down
 end
 
+-- OT3-278: the server's presence marks (PlayerBusyMarks: [{id, mark}]) as plate status text.
+-- A downed status wins; '…' for a player in a window, '(away)' for a hidden tab, '(AFK)'.
+M.MARK_TEXT = { busy = '...', away = '(away)', afk = '(AFK)' }
+function M.mergeStatus(downed, marks)
+    local out = {}
+    for _, m in ipairs(marks or {}) do
+        if type(m) == 'table' and type(m.id) == 'number' and M.MARK_TEXT[m.mark] then out[m.id] = M.MARK_TEXT[m.mark] end
+    end
+    for id, st in pairs(downed or {}) do out[id] = st end
+    return out
+end
+
 -- plates: array of {id, name, title, pos = {x,y,z}}; cam = {x,y,z}. Nearest MAX_PLATES within MAX_DIST.
 function M.select(plates, cam, maxN, maxDist)
     maxN, maxDist = maxN or M.MAX_PLATES, maxDist or M.MAX_DIST

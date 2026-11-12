@@ -77,6 +77,10 @@ interface CombatCtx {
   // just-revived (protected) player -- not a finishing blow, not a duel's last swing.
   isDowned?(id: number): boolean;
   untouchable?(id: number): boolean;
+  // OT3-278: a player's own harmful attack/cast (before the checks: it ends their protection).
+  onAttack?(attacker: Player): void;
+  // OT3-278: a busy / away / arriving player takes no harm from another PLAYER (NPCs unaffected).
+  pvpShielded?(id: number): boolean;
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
@@ -304,6 +308,7 @@ export class Combat {
   // Resolves the union to the single session that owns damage application, or null when
   // the target is unknown / the actor's cell authority does not match the sender's claim.
   private resolveOwner(attacker: Player, target: CombatTarget, name: string, beneficial = false): Player | null {
+    if (!beneficial && !attacker.system) this.ctx.onAttack?.(attacker);
     if (!attacker.system && this.ctx.isDowned?.(attacker.id)) {
       this.drop(attacker, name, 'attacker is downed');
       return null;
@@ -328,6 +333,10 @@ export class Combat {
       }
       if (!beneficial && this.ctx.untouchable?.(victim.id)) {
         this.drop(attacker, name, 'target is downed or protected');
+        return null;
+      }
+      if (!beneficial && !attacker.system && this.ctx.pvpShielded?.(victim.id)) {
+        this.drop(attacker, name, 'target is busy');
         return null;
       }
       if (!beneficial && !this.ctx.allowPlayerHit(attacker, victim.id, name)) return null; // pvp plugin veto (harm only)

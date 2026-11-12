@@ -230,6 +230,11 @@ export interface Config {
     /** deliveryModel "esm": extra accepted ESM hashes, "<Name>.esm:<sha256>". */
     esmHashes: string[];
   };
+  /** OT3-278: present but not looking (core/busy.ts PresenceConfig, in ms). */
+  presence?: {
+    renewMs: number; afkMs: number; recentCombatMs: number; hiddenAwayMs: number;
+    arrivalGraceMs: number; arrivalCapMs: number; pvpShield: boolean; hiddenMoveCounts: boolean;
+  };
   rules: {
     /** Economy fix 8: a bounty drop outside an arrest must come out of a conversation with a
      *  KNOWN guard (one that arrested someone, or listed in content-table `guards`). enforce
@@ -558,6 +563,25 @@ function optBool(t: Tree, sec: string, key: string, dflt: boolean): boolean {
 function optStr(t: Tree, sec: string, key: string, dflt: string): string {
   const v = (t[sec] as Tree | undefined)?.[key];
   return typeof v === 'string' ? v : dflt;
+}
+
+/** OT3-278: [presence], seconds/minutes in the file, ms in Config. */
+function parsePresence(t: Tree): NonNullable<Config['presence']> {
+  const num = (key: string, dflt: number, lo: number, hi: number): number => {
+    const v = optNum(t, 'presence', key, dflt);
+    return Number.isFinite(v) && v >= lo && v <= hi ? v : fail(`[presence].${key}`, `a number from ${lo} to ${hi}`);
+  };
+  const graceSec = num('arrivalGraceSec', 3, 0, 20);
+  return {
+    renewMs: num('busyRenewSec', 45, 25, 600) * 1000,
+    afkMs: num('afkMin', 10, 1, 240) * 60_000,
+    recentCombatMs: num('recentCombatSec', 10, 0, 120) * 1000,
+    hiddenAwayMs: num('hiddenAwaySec', 10, 0, 600) * 1000,
+    arrivalGraceMs: graceSec * 1000,
+    arrivalCapMs: Math.max(graceSec, num('arrivalCapSec', 20, 0, 120)) * 1000,
+    pvpShield: optBool(t, 'presence', 'pvpShield', true),
+    hiddenMoveCounts: optBool(t, 'presence', 'hiddenMoveCounts', false),
+  };
 }
 
 /** OT3-294: the downed / hold-to-revive tunables in [rules]. */
@@ -907,6 +931,7 @@ function validate(t: Tree): Config {
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),
     },
+    presence: parsePresence(t),
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a

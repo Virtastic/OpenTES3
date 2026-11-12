@@ -5866,12 +5866,8 @@ print('player.lua -- the UI mode edge becomes the server busy flag')
 do
   local function rd(f) return io.open(f):read('*a') end
   local pl, gl = rd('./openmw/files/data/scripts/mp/player.lua'), rd('./openmw/files/data/scripts/mp/global.lua')
-  local modes = pl:match('local BUSY_MODES = (%b{})') or ''
-  for _, m in ipairs({ 'Dialogue', 'Barter', 'Travel', 'Training', 'Container' }) do
-    check('BUSY_MODES has ' .. m, modes:find(m .. ' = true', 1, true) ~= nil)
-  end
-  check('the inventory window is not busy', not modes:find('Interface', 1, true))
-  check('UiModeChanged sends mpUiBusy only on an edge', pl:find('if busyNow ~= uiBusy then', 1, true) ~= nil
+  -- OT3-278 replaced the 14-mode list: every UI mode is busy (see the OT3-278 block below).
+  check('a mode change sends mpUiBusy on the edge', pl:find('if busyNow ~= uiBusy or', 1, true) ~= nil
     and pl:find("core.sendGlobalEvent('mpUiBusy', { busy = busyNow })", 1, true) ~= nil)
   check('global forwards mpUiBusy as the UiBusy event', gl:find("mp.sendEvent('UiBusy', { busy = data.busy == true })", 1, true) ~= nil)
 end
@@ -6074,6 +6070,24 @@ do
     check('actors.lua loads under the stubs', false, tostring(A))
   end
   package.loaded['scripts.mp.actors'] = nil
+end
+
+-- OT3-278: present but not looking -- the busy claim and the marks others see.
+print('nameplates.lua / player.lua / global.lua -- busy marks, renewed busy claim, loading claim (OT3-278)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  local st = np.mergeStatus({ [3] = 'Downed' }, { { id = 1, mark = 'busy' }, { id = 2, mark = 'away' }, { id = 3, mark = 'afk' }, { id = 4, mark = 'bogus' } })
+  check('a window shows ..., a hidden tab (away), a downed status wins over a mark', st[1] == '...' and st[2] == '(away)' and st[3] == 'Downed' and st[4] == nil)
+  check('an empty mark set clears the marks', next(np.mergeStatus({}, {})) == nil and next(np.mergeStatus(nil, nil)) == nil)
+  check('label draws the mark under the name', np.label('Ann', 'Knight', st[1]) == 'Ann\n...')
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('every UI mode (incl. inventory, map, journal, books, button boxes) is busy: no mode list', pls:find('BUSY_MODES', 1, true) == nil
+    and pls:find("local busyNow = mode ~= 'none'", 1, true) ~= nil)
+  check('the claim is renewed while it lasts', pls:find('busyNow and t - uiBusySentAt >= BUSY_RENEW_S', 1, true) ~= nil)
+  check('the door announces the load before the main loop blocks', (gl:match('local function signalCellLoad%(%).-\nend') or ''):find("kind = 'loading'", 1, true) ~= nil)
+  check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')

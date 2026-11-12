@@ -496,6 +496,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     tell: serverWhisper,
     now: () => Date.now(),
     changed: () => pushPvpPairs(), // the peers refuse/allow avatar blows by this table
+    busy: (id) => busy.pvpShielded(id), // OT3-278: no duel asks to a player in a window / away / arriving
   });
   // The dashboard operator as a command actor (runCommand, factsAction).
   const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):
@@ -890,9 +891,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const titles = new Titles({ roster, factionsOf: (p) => playerStore.getCached(p.charId)?.factions,
     unverifiedOf: (p) => playerStore.getCached(p.charId)?.factionsUnverified }); // OT3-278
   // OT3-105: busy players (menus, dialogue). The world peer is told every edge.
+  // OT3-278: one presence rule (windows, hidden tab, cell load; core/busy.ts). Every region peer
+  // that may hold an avatar of the player is told; viewers get the nameplate marks.
   const busy = new BusyFlags({
     now: () => Date.now(),
-    notify: (p, b) => { worldPeerImpl()?.peer.sendEvent('PlayerBusy', { id: p.id, busy: b }); downed?.onBusy(p, b); },
+    config: config.presence,
+    notify: (p, b) => {
+      const peers = allPeersImpl();
+      for (const peer of peers.length > 0 ? peers : [worldPeerImpl()].filter((x): x is Player => x !== undefined)) peer.peer.sendEvent('PlayerBusy', { id: p.id, busy: b });
+      downed?.onBusy(p, b);
+    },
+    marks: (marks) => { for (const p of roster.inWorld()) if (p.system !== true) p.peer.sendEvent('PlayerBusyMarks', { marks: marks as unknown as never }); },
   });
   // OT3-202: per-region resolvers (assigned with worldPeerImpl once simPeers exists). With one
   // region these are all the same peer, so every call site behaves as it did.
@@ -1018,6 +1027,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       hooks.playerRevive({ id: healer.id, name: healer.name, rank: healer.rank }, victimId),
     isDowned: (id) => downed?.isDowned(id) ?? false, // OT3-294
     untouchable: (id) => downed?.untouchable(id) ?? false,
+    pvpShielded: (id) => busy.pvpShielded(id), // OT3-278: busy/away/arriving
+    onAttack: (p) => busy.acted(p), // OT3-278: your own attack ends arrival grace and busy
     spellBounds: (id) => {
       const known = contentTable.spellBounds(id);
       if (known) return known;
@@ -1078,7 +1089,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
-    busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
+    busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
@@ -2289,7 +2300,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         .filter((m): m is NonNullable<typeof m> => m !== undefined && m.inWorld),
       near: (m, cellKey) => cellsVisible(m.cellKey, cellKey),
       licensed: storyLicensed,
-      present: (m) => { const h = roster.get(m.id); return h !== undefined && presentForCredit(h, Date.now(), { busy: busy.isBusy(h.id), talking: quests.holdsDialogue(h.id) }); },
+      present: (m) => { const h = roster.get(m.id); return h !== undefined && presentForCredit(h, Date.now(), { busy: busy.inWindow(h.id), talking: quests.holdsDialogue(h.id) }); },
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271

@@ -178,6 +178,29 @@ reviveProtectSec = 3
 # away during a hold never cancels it.
 reviveFacingDeg = 75
 
+[presence]
+# OT3-278: PRESENT BUT NOT LOOKING (server/src/core/busy.ts). A player in any engine window or
+# input-taking page overlay, with the tab hidden, or loading a cell is "busy": NPCs do not START a
+# fight with them (fights already running go on), no PvP damage lands and no duel can be asked.
+# Being in combat (hit, or attacked/cast, within recentCombatSec) or sending movement/attack
+# input cancels it. Others see a mark on the nameplate.
+# The client renews a window claim every 20 s; a claim not renewed within this lapses (>= 25).
+busyRenewSec = 45
+# Busy with no activity for this long = AFK (exposed as BusyFlags.isAfk/afkSince for the timeout policy).
+afkMin = 10
+recentCombatSec = 10
+# A hidden tab out of combat this long is marked away.
+hiddenAwaySec = 10
+# Arrival grace: protected from the door until this long after the arrival is reported, capped
+# at arrivalCapSec after the load starts. Ends on the player's own first attack or cast.
+arrivalGraceSec = 3
+arrivalCapSec = 20
+# false = busy players can still be hit by other players (NPC rule unchanged).
+pvpShield = true
+# true = movement input from a hidden tab ends its busy state. Default false: a key stuck down
+# after alt-tab is honest, so it is only counted (log busy.hidden_input).
+hiddenMoveCounts = false
+
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and
 # crime are per character since OT3-51/OT3-113 and have no switch any more (an old config
