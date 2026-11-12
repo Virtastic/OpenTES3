@@ -6091,6 +6091,13 @@ do
   local holdAt, lockAt = umc:find('if pageHold and', 1, true), umc:find("mpDialogueClosed", 1, true)
   check('a page overlay over a dialogue/barter does not release the lock or the session', holdAt ~= nil and lockAt ~= nil and holdAt < lockAt
     and pls:find("if ui_mode == 'on' then pageHold = true", 1, true) ~= nil)
+  local rst = pls:match('MP_SessionReset = function%(%)(.-)\n        end,') or ''
+  check('session reset: windows closed, hold/busy/controls released, trade card and party frame cleared',
+    rst:find('I.UI.setMode()', 1, true) and rst:find('pageHold, uiBusy', 1, true) and rst:find('self.controls.movement', 1, true)
+    and rst:find("mp.set('trade'", 1, true) and rst:find("mp.set('partyFrame', '[]')", 1, true) and rst:find("mp.set('sessionReset'", 1, true))
+  local leave = gl:match("if state ~= 'Joined' then(.-)\n        end\n    end") or ''
+  check('leaving Joined sends the reset after the module resets', leave:find("toPlayer('MP_SessionReset'", 1, true) ~= nil
+    and leave:find('quests.reset()', 1, true) ~= nil)
   check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.

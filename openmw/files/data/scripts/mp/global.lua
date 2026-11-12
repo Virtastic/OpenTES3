@@ -1401,6 +1401,9 @@ local function start()
             quests.reset()
             worldmp.reset()
             admin.reset()
+            -- OT3-278: the server ended our trade, released our locks and closed our barter
+            -- session; the player script closes every window and overlay that belonged to them.
+            toPlayer('MP_SessionReset', {})
         end
     end
     -- DIAL FROM THE FIRST FRAME, NOT FROM SCRIPT LOAD. This runs inside the engine's new-game

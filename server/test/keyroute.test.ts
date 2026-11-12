@@ -92,3 +92,11 @@ test('OT3-278: server prompts never open the Social panel by themselves', opts, 
   assert.doesNotMatch(poll.replace(/tro\.phase === 'open' && !socialOpen\)\{ sTab = 'friends'; openSocial\(\);/, ''), /openSocial\(\)/);
   assert.match(poll, /omwPromptShow\(\{ kind: 'trade'/);
 });
+
+test('OT3-278: a session reset closes the page overlays that held the Interface mode and drops a stale prompt', opts, () => {
+  const i = html.indexOf("if ((m.sessionReset || '') !== seenSessionReset)");
+  assert.ok(i > 0);
+  const blk = html.slice(i, i + 300);
+  assert.match(blk, /omwPromptClear\(\); if \(socialOpen\) closeSocial\(\); if \(chatOpen\) closeChat\(\);/);
+  assert.match(blk, /var first = seenSessionReset === null/, 'the first poll after load is not a reset');
+});

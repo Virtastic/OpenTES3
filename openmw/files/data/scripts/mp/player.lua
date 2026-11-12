@@ -1963,6 +1963,25 @@ local script = {
         end,
         -- OT3-294: downed and hold-to-revive, forwarded by global.lua only with flags.downed.
         MP_PlayerDowned = function(data) downedState.onDowned(data); downedState.flush() end,
+        -- OT3-278: we left Joined (drop, world switch). Every window whose server state is gone
+        -- closes (barter, container, dialogue, services, the page's Interface hold), held
+        -- controls are released, the page's trade card and prompts are cleared, and the busy
+        -- claim is re-sent from scratch once we are back. The resume state applies after.
+        MP_SessionReset = function()
+            pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
+            pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
+            liveContainerOpen, barterTarget = false, nil
+            pcall(function()
+                self.controls.movement, self.controls.sideMovement = 0, 0
+                self.controls.jump, self.controls.use = false, 0
+            end)
+            forceUseUntil, walkCmd, jumpQueued = 0, nil, false
+            mp.set('trade', '{"seq":0,"phase":"end"}')
+            mp.set('partyFrame', '[]')
+            mp.set('sessionReset', tostring(core.getRealTime()))
+            downedUi.marks = {}
+            if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, {})) end
+        end,
         -- OT3-278: who is in a window / away / AFK (server busy.ts), drawn on their plate.
         MP_PlayerBusyMarks = function(data)
             downedUi.marks = type(data.marks) == 'table' and data.marks or {}

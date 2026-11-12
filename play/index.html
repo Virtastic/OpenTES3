@@ -6907,6 +6907,10 @@ window.omw = (function(){
     // Before creation: say WHY the online parts are missing, rather than leaving a player to
     // wonder. Gated on being in-world so it lands on the game, not on a black boot screen.
     if (!ready && (m.state || '') === 'Joined' && !tourSeen('intro')) openTour('intro');
+    // OT3-278: the session reset (player.lua MP_SessionReset) closed every engine window, our
+    // Interface hold included: drop the overlays that relied on it and any stale prompt.
+    if ((m.sessionReset || '') !== seenSessionReset){ var first = seenSessionReset === null; seenSessionReset = m.sessionReset || '';
+      if (!first){ omwPromptClear(); if (socialOpen) closeSocial(); if (chatOpen) closeChat(); } }
     var oc = Number(m.openChat||0), os = Number(m.openSocial||0), cs = Number(m.chatSeq||0);
     if (!ready || Date.now() < suppressUntil){ seenOpenChat = oc; seenOpenSocial = os; }
     else {
@@ -7011,7 +7015,7 @@ window.omw = (function(){
     }
     if (socialOpen) renderSocial();
   }, 150);
-  var seenPending = '', seenPendingKeys = {};
+  var seenPending = '', seenPendingKeys = {}, seenSessionReset = null;
   // 350: an alt-tabbed player gets a tab badge and a short beep for a request/invite. The
   // beep rides the engine's AudioContext (already gesture-resumed by the tracker at the top
   // of the page; a fresh one goes through the same wrapper), so it plays where game audio does.
