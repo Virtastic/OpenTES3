@@ -361,6 +361,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let questEffects: QuestEffects | undefined; // OT3-295
   let afterRestore: ((charKey: string) => void) | undefined;
   // OT3-323: /restart's countdown; the restart itself is the SIGTERM graceful path below.
+  let downedRef: Downed | undefined; // OT3-323: /live rules.downed (assigned where Downed is built)
   const restartCountdown = new RestartCountdown({
     now: () => Date.now(),
     setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
@@ -382,6 +383,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-323: /handle. The account store is the shared one (a gateway's front door reads the
     // same rows), so the world writes it and announces it the way 'handleChanged' does.
     restart: restartCountdown,
+    get downedSwitch() { return downedRef; }, // OT3-323: built after the Admin (below)
     handles: {
       lockMs: config.admin.handleLockDays * 86_400_000,
       set: async (accountKey, handle, lockUntil) => {
@@ -649,6 +651,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }) : undefined;
   // OT3-294 follow-up: downs survive a GRACEFUL restart (saved in close() next to the resume
   // tickets). No file = a crash or a first boot: the arrived-dead fallback (one plain respawn).
+  downedRef = downed;
   const downedFile = join(opts.dataDir, 'downed.json');
   if (downed) { const n = downed.load(downedFile); if (n > 0) log('info', 'downed.restored_boot', { downs: n }); }
   else discardDownedFile(downedFile);

@@ -145,7 +145,9 @@ interface AdminCtx {
   // OT3-159: consent PvP (pvp-consent.ts).
   pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
-  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number } };
+  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number }; rules?: { downed?: boolean } };
+  // OT3-323: `/live rules.downed`. Present only when the Downed module was built at boot.
+  downedSwitch?: { resolveAll(byName: string): { revived: string[]; parked: number; owed: number } };
   // OT3-323: staff replace an account's public handle live (accounts.ts staffSetUsername, then
   // Roster.renameLive on every live session of the account, the path a player's own change takes).
   handles?: {
@@ -1233,19 +1235,21 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   },
   // OT3-159: the dashboard's settings save needs a restart for everything. These three are read
   // at use time, so they can change mid-session: not saved (also save them in Settings, or the
-  // restart puts config.toml's value back). Everything else ([rules] downed included: built at
-  // boot) needs the settings page and a restart.
+  // restart puts config.toml's value back). OT3-323: rules.downed too (off resolves every down; on is
+  // guarded, see below). Everything else needs the settings page and a restart.
   live: {
     minRank: 3,
-    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h>',
-    help: 'show or change, until the next restart, the max players, in-world registration and probation hours (owner)',
+    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off',
+    help: 'show or change, until the next restart, the max players, in-world registration, probation hours and downed (owner)',
     run(ctx, actor, args, rec) {
       const c = ctx.liveConfig;
       if (!c) return rec.no('unavailable', 'Live settings are not available here.');
-      const now = () => `maxPlayers ${c.server.maxPlayers}, registration ${c.login.allowRegistration ? 'open' : 'closed'}, probationHours ${c.limits.probationHours}`;
+      const now = () => `maxPlayers ${c.server.maxPlayers}, registration ${c.login.allowRegistration ? 'open' : 'closed'}, probationHours ${c.limits.probationHours}`
+        + (c.rules ? `, rules.downed ${c.rules.downed === true ? 'on' : 'off'}` : '');
       const [key, raw] = args;
       if (key === undefined) return `Live: ${now()}.`;
-      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h>';
+      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off';
+      let extra = '';
       rec.targetKey = `live:${key}`;
       let before: unknown;
       if (key === 'maxPlayers') {
@@ -1259,10 +1263,36 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const h = Number(raw);
         if (!Number.isFinite(h) || h < 0 || h > 24 * 30) return usage(rec, use);
         before = c.limits.probationHours; c.limits.probationHours = h;
+      } else if (key === 'rules.downed' && c.rules) {
+        // OT3-323: OFF resolves every down now (all stood up, parked downs dropped) and later
+        // deaths take the plain path (the plugins read the rule at use time). ON only when the
+        // module was built at boot AND every session in the world was welcomed with the downed
+        // flags: a client without them ignores PlayerDowned and would lie dead with no revive.
+        if (raw !== 'on' && raw !== 'off') return usage(rec, use);
+        const was = c.rules.downed === true;
+        before = was ? 'on' : 'off';
+        if ((raw === 'on') === was) return rec.no('invalid', `rules.downed is already ${raw}.`);
+        if (raw === 'on') {
+          if (!ctx.downedSwitch) return rec.no('unavailable', 'Downed was off at boot (the module is not built): turning it on needs the Settings page and a restart.');
+          const without = ctx.roster.inWorld().filter((p) => p.system !== true && p.downedFlags !== true);
+          if (without.length) {
+            return rec.no('invalid', `${without.length} player(s) joined while downed was off (${without.slice(0, 5).map((p) => p.name).join(', ')}): `
+              + 'their client has no revive screen. They must rejoin first, or restart.');
+          }
+          c.rules.downed = true;
+          extra = ' Applies to the next death; nobody is downed by the switch.';
+        } else {
+          c.rules.downed = false;
+          const r = ctx.downedSwitch?.resolveAll(actor.name) ?? { revived: [], parked: 0, owed: 0 };
+          extra = ` Stood up ${r.revived.length} downed player(s) where they lay${r.revived.length ? ` (${r.revived.slice(0, 10).join(', ')})` : ''} with the usual protection window;`
+            + ` dropped ${r.parked} parked down(s) and ${r.owed} owed respawn(s) (their next login is ordinary). Later deaths are plain respawns.`;
+          rec.fields.revived = r.revived.length; rec.fields.parked = r.parked; rec.fields.owed = r.owed;
+        }
       } else return usage(rec, use);
       audit(rec, actor, 'live', { key, before, after: raw });
       return `Changed ${key} from ${String(before)} to ${raw} until the next restart (save it in Settings to keep it). Now: ${now()}.`
-        + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.' : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
+        + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.'
+          : key === 'rules.downed' ? extra : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
     },
   },
   // OT3-323: restart with a warning. Broadcast countdown, joins refused in the last 30 s, then the

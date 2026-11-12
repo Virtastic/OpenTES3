@@ -468,3 +468,42 @@ test('restoreitem live: AdminGive to the online player, ledgered and credited as
   assert.match(off.message, /offline: edited on disk\. Restored 1x iron_dagger/);
   assert.deepEqual(docs['bob#1']!.inventory, [{ id: 'iron_dagger', n: 1 }]);
 });
+
+// OT3-323: [rules] downed switched live. OFF resolves every down as a revive (nobody loses
+// anything to a rule change); ON only when every client in the world has the downed screen.
+test('live rules.downed: off stands every downed player up and drops parked downs; on is refused while a client lacks the flags', async () => {
+  const x = downedRig();
+  const [ann, bob] = x.players;
+  const cfg = { server: { maxPlayers: 30 }, login: { allowRegistration: true }, limits: { probationHours: 24 }, rules: { downed: true } };
+  const rr = staffRig({ liveConfig: cfg, downedSwitch: x.d }, []);
+  rr.players.push(...x.players);
+  const owner = { ...rr.staff, rank: 3 } as Player;
+  assert.equal(x.d.onDeath(ann!), 'down');
+  assert.equal(x.d.onDeath(bob!), 'down');
+  x.d.onDisconnect(bob!.id); // Bob's down is parked against his character
+  rr.players.splice(1, 1);
+  const off = await rr.admin.execRec(owner, 'live', ['rules.downed', 'off']);
+  assert.equal(off.outcome, 'ok', off.message);
+  assert.match(off.message, /Stood up 1 downed player\(s\) where they lay \(Ann\).*dropped 1 parked down/);
+  assert.equal(cfg.rules.downed, false, 'the plugins read the rule at use time: later deaths are plain');
+  assert.equal(x.d.isDowned(ann!.id), false);
+  assert.ok(x.d.isProtected(ann!.id), 'stood up with the protection window, as a revive');
+  assert.equal(x.d.staffList().parked.length, 0);
+  assert.deepEqual(x.respawns, [], 'nobody was sent to the respawn point');
+  assert.equal(rr.rows().find((e) => e.cmd === 'live' && e.outcome === 'ok')?.fields?.revived, 1);
+  assert.equal((await rr.admin.execRec(owner, 'live', ['rules.downed', 'off'])).outcome, 'error', 'already off');
+  // Ann joined with the flags; a newcomer while it was off did not.
+  ann!.downedFlags = true;
+  const late = { ...ann!, id: 7, name: 'Late', charId: 'late#1', downedFlags: false } as Player;
+  rr.players.push(late);
+  const on = await rr.admin.execRec(owner, 'live', ['rules.downed', 'on']);
+  assert.equal(on.outcome, 'error');
+  assert.match(on.message, /1 player\(s\) joined while downed was off \(Late\)/);
+  rr.players.pop();
+  const on2 = await rr.admin.execRec(owner, 'live', ['rules.downed', 'on']);
+  assert.equal(on2.outcome, 'ok', on2.message);
+  assert.equal(cfg.rules.downed, true);
+  // Off at boot: no module, restart only.
+  const none = staffRig({ liveConfig: { ...cfg, rules: { downed: false } } });
+  assert.match((await none.admin.execRec(owner, 'live', ['rules.downed', 'on'])).message, /needs the Settings page and a restart/);
+});

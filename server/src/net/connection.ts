@@ -2359,6 +2359,7 @@ export class Connection implements Peer {
       ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}) }
       : null;
     // serverSeq = binary seq already consumed for this connection (0: none yet).
+    this.player.downedFlags = this.ctx.config.rules.downed === true; // OT3-323: /live rules.downed on checks this
     this.sendText(
       welcome(this.player.id, sessionToken, this.ctx.motd(), this.outSeq, record, {
         pvp: this.ctx.config.rules.pvp,

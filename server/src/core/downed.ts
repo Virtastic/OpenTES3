@@ -435,6 +435,28 @@ export class Downed {
     return parked ? 'parked' : owed ? 'owed' : 'none';
   }
 
+  /** OT3-323: `/live rules.downed off`. Every live down is stood up where it lies (the staff
+   *  revive: usual HP fraction and protection window, no helper credit) -- the player-friendly
+   *  end, nobody loses anything to a rule change. Parked downs of offline characters, owed
+   *  respawns and arrived-dead marks are dropped: with downed off their next death report is the
+   *  plain one (a body saved dead takes one ordinary respawn). Holds are cancelled first. */
+  resolveAll(byName: string): { revived: string[]; parked: number; owed: number } {
+    const revived: string[] = [];
+    for (const s of [...this.downed.values()]) {
+      const p = this.d.byId(s.id);
+      if (p && this.staffRevive(p, byName)) revived.push(p.name);
+      else this.clearDown(s); // the roster lost them between the list and here
+    }
+    const parked = this.away.size;
+    for (const s of this.away.values()) if (s.bleedTimer !== undefined) this.d.clearTimer(s.bleedTimer);
+    this.away.clear();
+    const owed = this.owed.size;
+    this.owed.clear();
+    for (const id of [...this.arrivedDead.keys()]) this.dropArrived(id);
+    log('warn', 'downed.resolved_all', { by: byName, revived: revived.length, parked, owed });
+    return { revived, parked, owed };
+  }
+
   /** Staff lift the post-revive protection window early. False = none was running. */
   staffUnprotect(id: number): boolean {
     const had = this.isProtected(id);
