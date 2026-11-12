@@ -11389,6 +11389,34 @@ do
   end
 end
 
+-- Sweep (f): a table key built with tostring() or '..' from a number reads '5' under LuaJIT (the
+-- peer) and '5.0' under Lua 5.4 (the browser) when the number arrived over the wire as a double
+-- (finding 9, finding 37). Every `[tostring(...)]` index left in mp/*.lua was reviewed as a
+-- string by construction (an object id, an active-spell id, a reason word, an account key); a
+-- wire id is keyed with '%.0f'. A NEW one fails here until it is reviewed and the count raised.
+do
+  local REVIEWED = { ['scriptfx.lua'] = 2, ['identity.lua'] = 2, ['objects.lua'] = 3, ['social.lua'] = 1, ['global.lua'] = 1 }
+  local over = {}
+  local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
+  for f in p:lines() do
+    local nm = f:match('[^/]+$')
+    local n = 0
+    for line in io.open(f):read('*a'):gmatch('[^\n]+') do
+      if not line:match('^%s*%-%-') and line:find('[tostring(', 1, true) then n = n + 1 end
+    end
+    if n > (REVIEWED[nm] or 0) then over[#over + 1] = nm .. ' has ' .. n .. ' (reviewed ' .. (REVIEWED[nm] or 0) .. ')' end
+  end
+  p:close()
+  check("every '[tostring(...)]' table key in mp/*.lua is a reviewed string site (a wire id is keyed with %.0f)", #over == 0, table.concat(over, '; '))
+  -- unpack / table.unpack: both names exist in the sandbox on both builds (luastate.cpp aliases them).
+  local ls = io.open('./openmw/components/lua/luastate.cpp')
+  if ls then
+    local src = ls:read('*a'); ls:close()
+    check('luastate.cpp aliases unpack and table.unpack both ways (LuaJIT has one, 5.4 the other)',
+      src:find('sol["unpack"] = sol["table"]["unpack"]', 1, true) ~= nil and src:find('sol["table"]["unpack"] = sol["unpack"]', 1, true) ~= nil)
+  end
+end
+
 -- THE COUNT (OT3-278): every entry script of mp.omwscripts is LOADED here under permissive
 -- stubs and each function of its engineHandlers / eventHandlers is asked guard.isGuarded (a
 -- handler outside the dispatcher is a FAIL). The tick steps are counted from the source: a step
