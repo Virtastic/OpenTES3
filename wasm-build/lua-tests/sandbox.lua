@@ -257,6 +257,19 @@ function M.scan(src)
         if not lib[mem] then
           report(line, 'library', '`' .. nm .. '.' .. mem .. '` does not exist in the engine sandbox'
             .. (M.MEMBER_WHY[nm .. '.' .. mem] and (' (' .. M.MEMBER_WHY[nm .. '.' .. mem] .. ')') or ''))
+        elseif nm == 'math' and mem == 'atan' and tk(k + 3).v == '(' then
+          -- math.atan(y, x) is atan2 in Lua 5.4 only; LuaJIT ignores the second argument.
+          local depth, j = 0, k + 3
+          repeat
+            local v2 = tk(j).v
+            if v2 == '(' or v2 == '{' or v2 == '[' then depth = depth + 1
+            elseif v2 == ')' or v2 == '}' or v2 == ']' then depth = depth - 1
+            elseif v2 == ',' and depth == 1 then
+              report(line, 'library', '`math.atan(y, x)` is atan2 only in Lua 5.4: LuaJIT drops x (write the quadrant out)')
+              break
+            end
+            j = j + 1
+          until depth == 0 or tk(j).t == 'eof'
         elseif tk(k + 3).v == '=' then
           report(line, 'library', '`' .. nm .. '.' .. mem .. '` is assigned: sandbox libraries are read-only')
         end

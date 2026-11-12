@@ -9648,6 +9648,8 @@ do
     kinds('io.write(1)\nlocal f = loadstring("x")\nsetfenv(f, {})\ncollectgarbage()') == '1:global 2:global 3:global 4:global')
   check('static: os.getenv, math.pow, string.pack, table.getn are caught',
     kinds('os.getenv("A")\nlocal x = math.pow(2, 3)\nstring.pack("i", 1)\ntable.getn({})') == '1:library 2:library 3:library 4:library')
+  check('static: two-argument math.atan (atan2 in 5.4, atan on LuaJIT) is caught',
+    kinds('local a = math.atan(1, 2)\nlocal b = math.atan(math.max(1, 2))') == '1:library')
   check('static: 5.4-only syntax (//, &, goto) is caught', kinds('local a = 7 // 2\nlocal b = a & 1\ngoto x') == '1:syntax 2:syntax 3:syntax')
   check('static: an undefined name and a missing `local` are caught',
     kinds('local function f() return chatElement end\ncounter = 1') == '1:global 2:implicit-global')

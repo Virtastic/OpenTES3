@@ -1606,7 +1606,11 @@ local function dispatch(cmd)
             local p = self.position
             local dx, dy, dz = tonumber(fx) - p.x, tonumber(fy) - p.y, tonumber(fz) - (p.z + 100) -- the arrow leaves the hand, not the eye
             local len = math.sqrt(dx * dx + dy * dy + dz * dz)
-            faceCmd = { yaw = math.atan(dx, dy), pitch = len > 0 and -math.asin(dz / len) or 0 }
+            -- atan2(dx, dy) written out: math.atan(y, x) is two-argument only in Lua 5.4 (the
+            -- browser); LuaJIT (the peer) silently drops the second argument.
+            local yaw = (dy > 0 and math.atan(dx / dy)) or (dy < 0 and math.atan(dx / dy) + (dx >= 0 and math.pi or -math.pi))
+                or (dx > 0 and math.pi / 2) or (dx < 0 and -math.pi / 2) or 0
+            faceCmd = { yaw = yaw, pitch = len > 0 and -math.asin(dz / len) or 0 }
         end
         local tdz = cmd:match('^tpz:(-?[%d.]+)$')
         if tdz then
