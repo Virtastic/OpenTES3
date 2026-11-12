@@ -148,7 +148,8 @@ test('script classes off, peerStoryIsolation: a peer story write never overrides
   const b = h.add(2);
   h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: STORY, value: 10 }));
   assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [{ name: STORY, value: 10 }], 'the peer still hears it (it runs the script)');
-  assert.equal(h.shared.campaignGlobals?.[STORY], 10, 'and is still seeded with it');
+  // OT3-278: but it is never the peer's SEED (one player's ending became every later player's).
+  assert.equal(h.shared.campaignGlobals?.[STORY], undefined, 'and is not seeded with it');
 
   // The peer's copy of a quest script writes the global for nobody in particular: dropped, counted.
   h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 50 }));
@@ -177,4 +178,31 @@ test('script classes off, isolation: a non-story global keeps the peer-wins rule
   h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: AMBIENT, value: 6 }));
   assert.equal(h.docs.get('c2')?.globals?.[AMBIENT], undefined, 'the peer owns it for INPUT_DRIVING_MS');
   assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: AMBIENT, value: 5 }]);
+});
+
+// OT3-278: the leak this closes. A wins (HeartDestroyed = 1); the peer must not keep that as its
+// truth: not in its seed after a restart, and not in its engine once A has left.
+test('script classes off, isolation: one player\'s story global is not the peer\'s seed, and goes neutral when they leave', async () => {
+  const HEART = 'heartdestroyed';
+  const h = harness(undefined, new Set([HEART]));
+  const a = h.add(1);
+  h.add(2);
+  h.shared.campaignGlobals = { [HEART]: 1, [AMBIENT]: 4 }; // a seed written before the fix
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: HEART, value: 1 }));
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [{ name: HEART, value: 1 }], 'live: the peer runs A\'s fight');
+  // The peer restarts: its seed holds no story value, old or new; world-ish ones stay.
+  h.quests.sendGlobalSync(h.peer);
+  const sync = sentOf(h.peer, 'GlobalVarSync').at(-1) as { globals: Record<string, number> };
+  assert.equal(sync.globals[HEART], undefined);
+  assert.equal(sync.globals[AMBIENT], 4);
+  // A peer write credited to A is A's too.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 1 }));
+  assert.equal(h.shared.campaignGlobals[HEART], 1, 'untouched by the new writes (the scrub is on the way out)');
+  // A leaves: the peer goes back to a fresh game's value for B.
+  const before = sentOf(h.peer, 'GlobalVarUpdate').length;
+  h.quests.onCharacterLeft(a);
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate').slice(before), [{ name: HEART, value: 0 }]);
+  h.quests.onCharacterLeft(a);
+  assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, before + 1, 'once');
+  assert.equal(h.docs.get('c1')?.globals?.[HEART], 1, 'A keeps their own');
 });

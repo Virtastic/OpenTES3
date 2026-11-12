@@ -403,7 +403,8 @@ export const metrics = {
     new Counter('omwmp_event_causers_total', 'Quest and object events by how their causing character was known.', ['event', 'source'])),
   // OT3-284: a sim peer's story-global write or journal entry with no causing character. With
   // the script-class table on, story state is a character's, so it is dropped, not credited by
-  // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it).
+  // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it)
+  // | reset (OT3-278: a story value the peer held for a character who left, set back to 0).
   peerStoryDropped: reg(
     new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
   // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky

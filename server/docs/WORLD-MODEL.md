@@ -324,6 +324,18 @@ name for `INPUT_DRIVING_MS`, so a client's own write stands. It is credited only
 the peer names. If it names nobody, it is dropped and counted. `peerWorldSeedOnly` also applies
 the full split (world-only seed, no story relay to the peer). It is off by default because the
 peer would then run quest scripts against a fresh game's values.
+OT3-278 narrows what the peer keeps. It still hears a character's story write live, because its
+NPCs and its copy of the scripts act for whoever plays now (the Dagoth Ur fight reads
+HeartDestroyed on the peer). But that write is never filed into its campaign seed, and a seed
+written before the fix is scrubbed of story values when it is sent. When that character leaves
+the world, every story value the peer holds for them goes back to 0, a fresh game's value
+(`omwmp_peer_story_dropped_total{kind="reset"}`). One player's ending therefore no longer
+becomes the peer's truth for later players, in the session or after a restart. Two limits
+remain. A causer-less peer write of a story global still stays in the peer's own engine until a
+restart, because resetting it would fight per-frame scripts. And a story global whose ESM
+default is not 0 resets to 0.
+A causer-less peer Enable/Disable/Lock on a quest-relevant ref is dropped
+(`[sharing] peerUnattributedPhase`).
 
 ## The migration tool (`server/tools/migrate-quest-facts.ts`)
 

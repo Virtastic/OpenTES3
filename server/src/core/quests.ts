@@ -918,11 +918,15 @@ export class Quests {
           log('debug', 'quest.peer_story_global_unattributed', { name });
           return;
         }
+        let first: Player | undefined;
         for (const h of this.peerCredit(body, () => false)) {
           this.ctx.players.update(h.charId, (doc) => { (doc.globals ??= {})[name] = value; });
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
+          first ??= h;
         }
-        if (!story) this.noteCampaignGlobal(name, value);
+        // OT3-278: a story value the peer holds is one character's, for as long as they play.
+        if (isolated) { if (first) this.notePeerStory(lower, name, first.charId); }
+        else if (!story) this.noteCampaignGlobal(name, value);
         return;
       }
       this.ctx.players.update(player.charId, (doc) => {
@@ -930,7 +934,11 @@ export class Quests {
       });
       if (story) return;
       for (const pr of this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined)) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
-      this.noteCampaignGlobal(name, value); // the peer's seed
+      // OT3-278: the peer hears a character's story write live (its NPCs act for whoever plays
+      // now), but it is never its seed: one player's ending (HeartDestroyed) would otherwise be
+      // the peer's truth for every later player, across restarts.
+      if (isolated) this.notePeerStory(lower, name, player.charId);
+      else this.noteCampaignGlobal(name, value); // the peer's seed
       return;
     }
 
@@ -950,6 +958,26 @@ export class Quests {
     shared.globals[name] = { value, seq: nextSeq };
     this.ctx.cells.saveShared();
     this.relayAll(player.id, 'GlobalVarUpdate', { name, value, seq: nextSeq });
+  }
+
+  // OT3-278: isolated story globals whose value on the peer is a character's (lowercased name ->
+  // { the name as written, that character }). When the character leaves the world the peer goes
+  // back to the neutral value (0: what a fresh game holds for a story global; the seed has none).
+  private peerStoryOf = new Map<string, { name: string; charId: string }>();
+  private notePeerStory(lower: string, name: string, charId: string): void {
+    this.peerStoryOf.set(lower, { name, charId });
+  }
+  /** OT3-278: a character left the world: the story values the peer holds for them are reset. */
+  onCharacterLeft(player: Player): void {
+    if (player.system === true || !player.charId) return;
+    if (this.ctx.roster.inWorld().some((p) => p.id !== player.id && p.charId === player.charId)) return;
+    const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
+    for (const [lower, v] of this.peerStoryOf) {
+      if (v.charId !== player.charId) continue;
+      this.peerStoryOf.delete(lower);
+      for (const pr of peers) pr.peer.sendEvent('GlobalVarUpdate', { name: v.name, value: 0 });
+      metrics.peerStoryDropped.inc({ kind: 'reset' });
+    }
   }
 
   // Standalone only: the latest value of every campaign global anyone in the world wrote --
@@ -1003,7 +1031,9 @@ export class Quests {
       if (CLIENT_GLOBALS.has(l) || CHARACTER_GLOBALS.has(l)) delete globals[k];
       // OT3-284: the peer runs world scripts only; a campaign map from before the split may
       // still hold story values, last writer's, which are nobody's to seed it with.
-      else if (player.system === true && this.isStoryGlobal(l)) delete globals[k];
+      // OT3-278: with script classes off too (peerStoryIsolation): the peer starts neutral,
+      // never from the last writer's story value.
+      else if (player.system === true && this.isIsolatedStory(l)) delete globals[k];
     }
     if (player.system !== true) {
       const own = this.ctx.players.getCached(player.charId)?.globals ?? {};
