@@ -22,6 +22,8 @@
 // misroute in the window, harmless to anything but a stale pose).
 
 import { BASE_PHASE } from './peertags';
+import { metrics } from '../metrics';
+import { log } from '../log';
 
 export const MAX_TAG_SET_ID = 255;
 
@@ -66,6 +68,8 @@ export class PhaseStreamState {
     const fresh = [...used.keys()].filter((s) => !c!.ids.has(s)).sort();
     if (c.next + fresh.length - 1 > MAX_TAG_SET_ID) {
       this.idWraps++;
+      metrics.phaseTagSetWraps.inc(); // OT3-275
+      log('warn', 'phase.tagset_ids_wrapped', { cellKey, sets: used.size });
       c.ids.clear();
       c.byId.clear();
       c.next = 1;

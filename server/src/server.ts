@@ -90,6 +90,8 @@ import { PhaseIndex, setFact, clearFact, canonical, type Fact } from './phase/fa
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { objRefToJs, parseRefKey } from './proto/ref';
+import { PhaseBudget } from './phase/budget';
+import { soakFactsSource } from './phase/soakfacts';
 
 export interface PhaseFacts {
   set(charId: string, cellKey: string, refKey: string, fact: Fact): boolean;
@@ -1569,33 +1571,67 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const releasedRing = new Set<string>();
   // OT3-263: per-character world facts -> phase keys -> the peer's active overlays. Unset
   // facts everywhere = both hooks answer undefined and every body is today's.
+  // OT3-275: the PEER key (overlay projection only) is what tags the peer and the actor stream,
+  // under a per-cell / per-region budget (phase/budget.ts); the viewer key (all facts) keeps
+  // grouping browser frames. [phases] soakVariantsPerCell (test only) adds synthetic facts.
+  const soakFacts = config.phases.soakVariantsPerCell > 0
+    ? soakFactsSource(config.phases.soakVariantsPerCell, (charId) => roster.inWorld().find((p) => p.charId === charId && p.system !== true)?.cellKey,
+      process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables'))
+    : undefined;
+  if (soakFacts) log('warn', 'phase.soak_facts_on', { variantsPerCell: config.phases.soakVariantsPerCell, why: 'TEST ONLY: every character gets a synthetic fact in its cell' });
+  const factsOf = (charId: string) => {
+    const real = playerStore.getCached(charId)?.facts;
+    return soakFacts ? soakFacts(charId, real) : real;
+  };
+  const phaseBudget = new PhaseBudget({
+    perCell: config.phases.maxActivePerCell,
+    perRegion: config.phases.maxActivePerRegion,
+    alertPerCell: config.phases.alertActivePerCell,
+    releaseGraceMs: config.phases.releaseGraceSec * 1000,
+  }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
   const phases = new PhaseIndex({
-    facts: (charId) => playerStore.getCached(charId)?.facts,
+    facts: factsOf,
     members: () => roster.inWorld(),
     visible: cellsVisible,
-  });
+  }, phaseBudget);
   world.phaseOverlays = (cellKey) => phases.overlays(cellKey);
   world.playerPhaseKey = (charId, cellKey) => phases.keyOf(charId, cellKey);
+  // A cell whose admitted phases changed: its avatars are retagged (their key may have gone to
+  // or come back from base) and, when the peer holds it, it gets the cell state again.
+  const retagCell = (cellKey: string): void => {
+    const peer = peerOfRegion(regionMap.regionOf(cellKey));
+    if (!peer) return;
+    for (const p of roster.inWorld()) {
+      if (p.system !== true && p.cellKey === cellKey) peer.peer.sendEvent(...avatarPhaseEvent(p.id, phases.keyOf(p.charId, cellKey)));
+    }
+    if (world.peerHolds?.(cellKey) === true) void world.sendCellState(peer, cellKey);
+  };
+  /** OT3-275: recount demand, apply the budget, push what changed. On fact changes, cell changes
+   *  (ctx.onPeerJoined) and the 2 s peer tick; also forgets offline characters' entries. */
+  const syncPhases = (): void => { for (const ck of phases.reconcile()) retagCell(ck); };
   // A fact write: re-derive that one (character, cell); when the key moved, the peer holding the
   // cell retags the avatar standing in it (AvatarPhase) and gets the cell state again, so the
   // overlay set it holds matches the members. A cell the peer does not hold needs nothing: its
   // next WorldCellState is built from the index. (Not yet called from gameplay: P3.)
   // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
   // who sees their world) as live object events: world.pushFactDelta, nobody else.
-  world.viewerFacts = (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey];
+  world.viewerFacts = (charId, cellKey) => factsOf(charId)?.[cellKey];
   const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number): boolean => {
     const was = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
+    const tagBefore = phases.keyOf(charId, cellKey);
     const r = phases.change(charId, cellKey, write);
     const now = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
     if (r.ok && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
-    if (!r.ok || r.before === r.after || world.peerHolds?.(cellKey) !== true) return r.ok;
-    const peer = peerOfRegion(regionMap.regionOf(cellKey));
-    if (!peer) return r.ok;
-    const me = roster.inWorld().find((p) => p.charId === charId && p.system !== true);
-    if (!me || !cellsVisible(me.cellKey, cellKey)) return r.ok; // not an active member: nothing the peer holds changed
-    if (me.cellKey === cellKey) peer.peer.sendEvent(...avatarPhaseEvent(me.id, r.after));
-    void world.sendCellState(peer, cellKey);
-    return r.ok;
+    if (!r.ok) return false;
+    const changed = phases.reconcile();
+    for (const ck of changed) retagCell(ck);
+    // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
+    const tag = phases.keyOf(charId, cellKey);
+    if (!changed.has(cellKey) && tag !== tagBefore) {
+      const me = roster.inWorld().find((p) => p.charId === charId && p.system !== true);
+      if (me?.cellKey === cellKey) peerOfRegion(regionMap.regionOf(cellKey))?.peer.sendEvent(...avatarPhaseEvent(me.id, tag));
+    }
+    return true;
   };
   const phaseFacts: PhaseFacts = {
     set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>
@@ -2016,10 +2052,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); }, 2_000);
+  const simPeerTick = setInterval(() => { syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = () => { simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = () => { syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
@@ -2056,6 +2092,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return s ? [{ labels: { region }, value: s.actors }] : [];
     })),
   ];
+  // OT3-275: the phase budget, per region (phase/budget.ts).
+  const phaseStats = () => phaseBudget.stats(regionMap.ids);
+  unhookRegionMetrics.push(
+    metrics.phaseActive.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.active }))),
+    metrics.phaseMaxPerCell.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.maxPerCell }))),
+    metrics.phaseMaxDemandPerCell.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.maxDemandPerCell }))),
+    metrics.phaseCellsOverAlert.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.overAlert }))),
+    metrics.phaseCappedPlayers.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.cappedPlayers }))),
+    metrics.phaseFactsMax.addCollector(() => phases.maxFactsPerCharacter),
+  );
   unhooks.push(...unhookRegionMetrics);
   // A WEDGED PEER IS RESTARTED, NOT JUST LOGGED (backlog 324). Its reader thread still pongs,
   // so the socket never drops and every cell it holds stays frozen for ever; when authority

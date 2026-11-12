@@ -348,10 +348,58 @@ the ceiling per region peer is well below 25 spread players on this box; how far
 the idle run.
 
 **Still to run, on an idle box:** 25/50/100/200 bots, spread20 and balmora, 10 min steps, fresh
-container per step. OT3-209 (100 bots over 20 cells with two active phases each) is blocked:
-`World.phaseOverlays` is not wired to anything in production yet (step 18), so no phase can be
-activated on a server and the "phased" half of that soak cannot be produced; the unphased
-100-over-20 run above is its baseline.
+container per step.
+
+#### OT3-209: 100 players over 20 phased cells (procedure; run it on an IDLE machine)
+
+The bots never advance a quest, so the phases come from the test-only synthetic facts
+(OT3-275, `[phases] soakVariantsPerCell`): every online character gets one `disabled` fact on a
+real quest-disabled ref of the cell it stands in (from the image's `phase-tables/phase-refs.json`),
+variant = hash(character) mod N. Nothing is written to the characters. The setting is refused
+at boot unless `[login] allowHarnessAuth = true`, so it cannot be on by accident in production.
+
+1. Fresh `<datadir>/config.toml`: the attach settings above, plus
+
+   ```toml
+   [login]
+   allowHarnessAuth = true        # required by soakVariantsPerCell: a throwaway soak box only, never a real world
+   [phases]
+   soakVariantsPerCell = 3        # 5 bots per cell -> ~2.6 phases per cell (>= 2 in ~99% of cells)
+   alertActivePerCell = 1         # so omwmp_phase_cells_over_alert counts the cells with >= 2 phases
+   ```
+
+2. Baseline, then the phased run, each in a FRESH container (`docker rm -f omw-cap` between),
+   10-minute steps. The 20 cells are the exterior cells with the most quest-toggled refs,
+   pairwise out of each other's view (test/phasesim.ts `phasedExteriors` on the retail table):
+
+   ```sh
+   CELLS="-24,19;-5,-5;10,1;-5,9;-22,17;-9,4;-21,27;-20,25;-24,27;-27,21;-1,8;-18,23;-2,11;0,12;0,5;4,6;5,11;5,8;2,4;-18,25"
+   A="--attach 18737 --metrics-token cap-scrape --container omw-cap \
+     --content builtin.omwscripts,morrowind.esm,tribunal.esm,bloodmoon.esm,mp.omwscripts"
+   # soakVariantsPerCell = 0 for the baseline, 3 for the phased run:
+   npx tsx bots/soak.ts $A --cellkeys "$CELLS" --layout spread --bots 100 --minutes 10 --prefix p209base_ --json ot3-209.jsonl
+   npx tsx bots/soak.ts $A --cellkeys "$CELLS" --layout spread --bots 100 --minutes 10 --prefix p209ph_  --json ot3-209.jsonl
+   ```
+
+3. Read, from the `[peer]` line / `--json` row and `curl -H 'Authorization: Bearer cap-scrape' :18737/metrics`:
+   - `omwmp_peer_frame_interval_ms{quantile="0.99"}` and `omwmp_peer_sim_real_ratio` per region;
+   - peer RSS (the `[peer]` line, read through `--container`);
+   - `omwmp_phase_cells_over_alert{region="world"}` (want 20: every cell phased at least twice),
+     `omwmp_phase_active_peer_phases` (distinct keys on the peer, expect ~50 of 60),
+     `omwmp_phase_max_per_cell` / `omwmp_phase_max_demand_per_cell` (3),
+     `omwmp_phase_capped_total` and `omwmp_phase_capped_players` (want 0; non-zero means the
+     run measured fewer phases than it asked for: lower soakVariantsPerCell to 2),
+     `omwmp_phase_tagset_id_wraps_total` (want 0), `omwmp_phase_facts_per_character_max` (1).
+4. **Pass line (module 17 budget):** per region peer RSS about 0.5 GB and peer frame p99 under
+   50 ms with sim/real at 1. Record both runs' rows here; the phased minus baseline delta is the
+   cost of phasing. If it misses, write the plan here instead (regions, the per-cell cap, or
+   the sim-range gate), with the numbers that justify it.
+
+Expected key counts (test/phasebudget.test.ts, retail table, pessimistic independent quest
+progress): 100 real players over those 20 cells make at most 5 peer phases in a cell and 47 in
+the region; spread over all 519 phase-relevant cells, 2 per cell and 20 in the region. 64 per
+region is enough for spread populations; a dense crowd in one heavily scripted cell (Raven
+Rock) is what the per-cell cap (8) is for.
 
 ### Client cost per avatar (render LOD)
 

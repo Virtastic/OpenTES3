@@ -80,6 +80,21 @@ export interface Config {
      */
     navmeshTemplate: string;
   };
+  /** OT3-275: the per-cell / per-region budget of active PEER phases (phase/budget.ts). */
+  phases: {
+    /** Admitted peer phases per cell (base not counted). Past it a character is simulated as base. */
+    maxActivePerCell: number;
+    /** Distinct admitted peer phase keys per region (one peer process). At most 64, the engine's mask. */
+    maxActivePerRegion: number;
+    /** A cell whose demanded phases pass this logs phase.cell_over_alert and counts on the alert gauge. */
+    alertActivePerCell: number;
+    /** An admitted key whose holders are online but not near keeps its slot this long. */
+    releaseGraceSec: number;
+    /** TEST ONLY (OT3-209 soak): every online character gets one synthetic peer-visible fact in
+     *  the cell it stands in, variant = hash(charId) mod this. 0 = off. Refused unless
+     *  [login] allowHarnessAuth is on. */
+    soakVariantsPerCell: number;
+  };
   login: {
     allowRegistration: boolean;
     resumeWindowSec: number;
@@ -396,6 +411,25 @@ function optStr(t: Tree, sec: string, key: string, dflt: string): string {
   return typeof v === 'string' ? v : dflt;
 }
 
+/** OT3-275: [phases]. The engine interns phase keys into 64 bits per peer process; a region cap
+ *  past that would let two phases share a bit, which is exactly what the budget prevents. */
+function parsePhases(t: Tree): Config['phases'] {
+  const int = (key: string, dflt: number, lo: number, hi: number): number => {
+    const v = optNum(t, 'phases', key, dflt);
+    return Number.isInteger(v) && v >= lo && v <= hi ? v : fail(`[phases].${key}`, `an integer from ${lo} to ${hi}`);
+  };
+  const maxActivePerRegion = int('maxActivePerRegion', 60, 1, 64);
+  const maxActivePerCell = int('maxActivePerCell', 8, 1, maxActivePerRegion);
+  const alertActivePerCell = int('alertActivePerCell', 6, 0, 1000);
+  const releaseGraceSec = optNum(t, 'phases', 'releaseGraceSec', 30);
+  if (!(releaseGraceSec >= 0)) fail('[phases].releaseGraceSec', 'a number >= 0');
+  const soakVariantsPerCell = int('soakVariantsPerCell', 0, 0, 16);
+  if (soakVariantsPerCell > 0 && (t['login'] as Tree | undefined)?.['allowHarnessAuth'] !== true) {
+    fail('[phases].soakVariantsPerCell', '0 unless [login] allowHarnessAuth = true (synthetic facts are a soak-test affordance)');
+  }
+  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, soakVariantsPerCell };
+}
+
 /**
  * OT3-139: the player cap. A region is one sim peer, and the peer is the ceiling, so the
  * capacity of a deployment is (players one region's peer holds, as MEASURED by the soak) x
@@ -595,6 +629,7 @@ function validate(t: Tree): Config {
       restartBackoffMs: reqNum(t, 'simPeer', 'restartBackoffMs'),
       navmeshTemplate: optStr(t, 'simPeer', 'navmeshTemplate', ''),
     },
+    phases: parsePhases(t),
     login: {
       allowRegistration: reqBool(t, 'login', 'allowRegistration'),
       resumeWindowSec: reqNum(t, 'login', 'resumeWindowSec'),

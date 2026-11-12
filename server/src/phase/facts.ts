@@ -17,6 +17,21 @@
 // change the key but project to nothing yet (later tickets: per-phase transforms, container
 // deltas and locks on the peer body).
 //
+// OT3-275: TWO KEYS PER (character, cell).
+//   viewer key (phaseKeyOf / viewerKeyOf): every fact. Groups the browser frames built per view
+//     (sendCellSnapshot), where a lock or a moved crate IS a difference on screen.
+//   peer key (peerKeyOf / keyOf): only what the peer can hold differently per phase, i.e. the
+//     overlay projection (overlayOf). Two characters whose peer-visible differences are equal
+//     share ONE peer phase whatever their other facts; an empty projection is the base. The
+//     peer interns phase keys into 64 bits per process (mwmp/phases.cpp), so a key that changes
+//     nothing on the peer must not spend one. Everything that tags the peer or the actor stream
+//     (playerPhaseKey, phaseOverlays, the stream's phase groups) reads the peer key.
+// A ref moved to ANOTHER cell is hidden in its origin on the viewer's screen (applyViewerFacts),
+// so it projects to `disabled` there on the peer too: otherwise it would stand on the peer as
+// an obstacle the player cannot see.
+// Only facts about refs in the cell count: they are filed under the cell they are in (setFact),
+// and a key is derived from that one cell's facts, never from the character's others.
+//
 // Nothing here runs per tick. Keys and overlays are derived once per (character, cell) and
 // cached until that character's facts change; membership (who is in or beside the cell) is
 // read from the roster at the moment the peer's cell state is built, which is itself an event
@@ -24,6 +39,7 @@
 import { createHash } from 'node:crypto';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { PhaseOverlay } from './peertags';
+import type { PhaseBudget, Demand } from './budget';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`. */
 export type Fact =
@@ -81,19 +97,34 @@ export function phaseKeyOf(facts: CellFacts | undefined): string | undefined {
   return 'f' + createHash('sha256').update(canonical(facts)).digest('hex').slice(0, 16);
 }
 
-/** What the peer's PhaseOverlay can express of a fact set (see the header for the rest). */
-export function overlayOf(facts: CellFacts | undefined): PhaseOverlay {
+/** OT3-275: the viewer key (every fact). Same function as phaseKeyOf, named for its role. */
+export const viewerKeyOf = phaseKeyOf;
+
+/** What the peer's PhaseOverlay can express of a fact set (see the header for the rest).
+ *  With `cellKey`, a ref moved out of that cell projects to disabled (hidden there). */
+export function overlayOf(facts: CellFacts | undefined, cellKey?: string): PhaseOverlay {
   const enabled: string[] = [];
   const disabled: string[] = [];
   for (const r of Object.keys(facts ?? {}).sort()) {
-    const t = facts![r]!.t;
-    if (t === 'dead' || t === 'disabled') disabled.push(r);
-    else if (t === 'enabled') enabled.push(r);
+    const f = facts![r]!;
+    if (f.t === 'dead' || f.t === 'disabled') disabled.push(r);
+    else if (f.t === 'enabled') enabled.push(r);
+    else if (f.t === 'moved' && cellKey !== undefined && f.cell !== cellKey) disabled.push(r);
   }
   const o: PhaseOverlay = {};
   if (enabled.length) o.enabled = enabled;
   if (disabled.length) o.disabled = disabled;
   return o;
+}
+
+/** OT3-275: the PEER phase key: a hash of the overlay projection only; undefined (base) when
+ *  the projection is empty, so facts the peer cannot represent never split a peer phase. */
+export function peerKeyOf(facts: CellFacts | undefined, cellKey?: string): string | undefined {
+  return peerKeyOfOverlay(overlayOf(facts, cellKey));
+}
+export function peerKeyOfOverlay(o: PhaseOverlay): string | undefined {
+  if (!o.enabled && !o.disabled) return undefined;
+  return 'f' + createHash('sha256').update(canonical(o)).digest('hex').slice(0, 16);
 }
 
 /** The minimal PlayerStore surface the fact writes need. */
@@ -149,39 +180,68 @@ export interface PhaseIndexDeps {
   visible: (at: string | undefined, cellKey: string) => boolean;
 }
 
+/** One derived (character, cell): the viewer key (all facts), the peer key (overlay only, see
+ *  the header) and the overlay itself. Keys undefined = base. */
+interface Derived { viewerKey: string | undefined; key: string | undefined; overlay: PhaseOverlay }
+
 /** The ACTIVE phases per cell, derived from members' facts. Derivation (hash + projection) is
- *  cached per (character, cell) and redone only after `factsChanged` for that character. */
+ *  cached per (character, cell) and redone only after `factsChanged` for that character.
+ *  OT3-275: with a budget, which peer keys are active is decided by reconcile() (budget.ts);
+ *  keyOf / overlays then answer from that decision, so a capped key reads as base. Without
+ *  one (unit tests of the derivation) every member's key is active, as before. */
 export class PhaseIndex {
-  /** charId -> cellKey -> { key, overlay } (key undefined = base). */
-  private cache = new Map<string, Map<string, { key: string | undefined; overlay: PhaseOverlay }>>();
+  /** charId -> cellKey -> derived keys and overlay. */
+  private cache = new Map<string, Map<string, Derived>>();
+  /** cellKey -> peer key -> overlay, for every key demanded at the last reconcile. */
+  private known = new Map<string, Map<string, PhaseOverlay>>();
   /** How many derivations ran (tests: no work without a fact change). */
   recomputes = 0;
+  /** Facts held by the online character with the most, as of the last reconcile (metrics). */
+  maxFactsPerCharacter = 0;
 
-  constructor(private deps: PhaseIndexDeps) {}
+  constructor(private deps: PhaseIndexDeps, readonly budget?: PhaseBudget) {}
 
-  private entry(charId: string, cellKey: string): { key: string | undefined; overlay: PhaseOverlay } {
+  private entry(charId: string, cellKey: string): Derived {
     let per = this.cache.get(charId);
     if (!per) { per = new Map(); this.cache.set(charId, per); }
     let e = per.get(cellKey);
     if (!e) {
       this.recomputes++;
       const f = this.deps.facts(charId)?.[cellKey];
-      e = { key: phaseKeyOf(f), overlay: overlayOf(f) };
+      const overlay = overlayOf(f, cellKey);
+      e = { viewerKey: phaseKeyOf(f), key: peerKeyOfOverlay(overlay), overlay };
       per.set(cellKey, e);
     }
     return e;
   }
 
-  /** WorldState.playerPhaseKey: this character's key for the cell, undefined = base. */
+  /** WorldState.playerPhaseKey: this character's PEER key for the cell as the peer holds it,
+   *  undefined = base (no peer-visible facts, or capped by the budget). */
   keyOf(charId: string, cellKey: string): string | undefined {
-    return this.entry(charId, cellKey).key;
+    const k = this.entry(charId, cellKey).key;
+    if (k === undefined || !this.budget) return k;
+    return this.budget.admittedIn(cellKey, k) ? k : undefined;
   }
 
+  /** The peer key the character's facts ask for, before the budget. */
+  wantedKeyOf(charId: string, cellKey: string): string | undefined { return this.entry(charId, cellKey).key; }
+
+  /** The viewer key (every fact): what groups browser frames. */
+  viewerKeyOf(charId: string, cellKey: string): string | undefined { return this.entry(charId, cellKey).viewerKey; }
+
   /** WorldState.phaseOverlays: one overlay per active non-base key; undefined when the cell has
-   *  none, so the peer body is exactly today's. Members sharing a key have identical facts, so
-   *  the union of their overlays is any one of them. */
+   *  none, so the peer body is exactly today's. Members sharing a key have identical
+   *  projections, so the union of their overlays is any one of them. */
   overlays(cellKey: string): Record<string, PhaseOverlay> | undefined {
     let out: Record<string, PhaseOverlay> | undefined;
+    if (this.budget) {
+      const known = this.known.get(cellKey);
+      for (const k of this.budget.activeKeys(cellKey)) {
+        const o = known?.get(k);
+        if (o) (out ??= {})[k] = o;
+      }
+      return out;
+    }
     for (const m of this.deps.members()) {
       if (m.system === true || !this.deps.visible(m.cellKey, cellKey)) continue;
       const e = this.entry(m.charId, cellKey);
@@ -191,18 +251,60 @@ export class PhaseIndex {
     return out;
   }
 
+  /** OT3-275: recount who demands which peer key where, let the budget admit / release, and
+   *  forget the derived entries of characters no longer online. Returns the cells whose
+   *  admitted set changed (empty without a budget). Cost: online characters x the cells they
+   *  hold facts in; run on events and the 2 s peer pass, never per frame. */
+  reconcile(): Set<string> {
+    const demand = new Map<string, Map<string, Demand>>();
+    this.known = new Map();
+    const online = new Set<string>();
+    let maxFacts = 0;
+    for (const m of this.deps.members()) {
+      if (m.system === true) continue;
+      online.add(m.charId);
+      const all = this.deps.facts(m.charId);
+      if (!all) continue;
+      let n = 0;
+      for (const cellKey of Object.keys(all)) {
+        n += Object.keys(all[cellKey] ?? {}).length;
+        const e = this.entry(m.charId, cellKey);
+        if (e.key === undefined) continue;
+        let dc = demand.get(cellKey);
+        if (!dc) demand.set(cellKey, (dc = new Map()));
+        let d = dc.get(e.key);
+        if (!d) dc.set(e.key, (d = { near: 0, online: 0 }));
+        d.online++;
+        if (this.deps.visible(m.cellKey, cellKey)) d.near++;
+        let kc = this.known.get(cellKey);
+        if (!kc) this.known.set(cellKey, (kc = new Map()));
+        kc.set(e.key, e.overlay);
+      }
+      maxFacts = Math.max(maxFacts, n);
+    }
+    this.maxFactsPerCharacter = maxFacts;
+    for (const charId of [...this.cache.keys()]) if (!online.has(charId)) this.forget(charId);
+    return this.budget ? this.budget.reconcile(demand) : new Set();
+  }
+
   /** Runs a fact write for one character and cell, re-deriving only that entry. Returns the
-   *  key they held before and hold after, so the caller can tell the peer when it moved. */
+   *  peer key they asked for before and after (before the budget), so the caller can tell
+   *  when it moved. */
   change(charId: string, cellKey: string, write: () => boolean): { ok: boolean; before: string | undefined; after: string | undefined } {
-    const before = this.keyOf(charId, cellKey);
+    const before = this.wantedKeyOf(charId, cellKey);
     const ok = write();
     if (!ok) return { ok, before, after: before };
     this.cache.get(charId)?.delete(cellKey);
-    return { ok, before, after: this.keyOf(charId, cellKey) };
+    return { ok, before, after: this.wantedKeyOf(charId, cellKey) };
   }
 
-  /** A character went offline: forget their derived entries (facts stay on the doc). */
+  /** A character went offline: forget their derived entries (facts stay on the doc). Called by
+   *  reconcile for everyone not in the roster, so memory follows the online characters, not
+   *  characters x cells ever visited. */
   forget(charId: string): void { this.cache.delete(charId); }
+
+  /** Tests: how many characters have derived entries. */
+  get cachedCharacters(): number { return this.cache.size; }
 }
 
 // ---------------------------------------------------------------------------------------

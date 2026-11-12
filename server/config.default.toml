@@ -713,6 +713,28 @@ restartBackoffMs = 15000          # after a crash, wait before respawning (no ho
 # F3 — the world directory this world's players can browse from the in-game Social menu.
 # Empty means no gateway: the Worlds tab says so and everything else works normally, which
 # is the right experience for a single self-hosted world.
+# OT3-275: THE PHASE BUDGET. Each character holds per-cell facts (the smuggler is dead for them);
+# the peer simulates every ACTIVE phase of a cell side by side, refs tagged by phase key, and
+# interns those keys into a 64-bit mask PER PEER PROCESS (= per region). Past 64 keys, two
+# phases share a bit and collide with each other. So the server admits at most these many and
+# simulates the rest as the base phase: a capped player's SCREEN is unchanged (their dead NPC
+# stays hidden), but on the peer they can bump into, and be attacked by, NPCs they cannot see,
+# and NPCs only their facts enable stand inert. They get a slot as soon as one frees (most
+# players near first, then longest waiting). Browsers are not limited by this: their cell is
+# built per viewer by the server. Only facts the peer can show differently (dead / disabled /
+# enabled / moved to another cell) make a peer phase; locks and container deltas do not.
+# Metrics: omwmp_phase_active_peer_phases, omwmp_phase_max_per_cell, omwmp_phase_capped_total,
+# omwmp_phase_cells_over_alert (alert on > 0).
+[phases]
+maxActivePerCell = 8              # admitted peer phases per cell (base not counted)
+maxActivePerRegion = 60           # distinct keys per region peer; at most 64 (the engine's mask)
+alertActivePerCell = 6            # warn (phase.cell_over_alert) when a cell DEMANDS more than this
+releaseGraceSec = 30              # a phase whose players walked off (still online) keeps its slot this long
+# TEST ONLY (OT3-209 soak): give every online character one synthetic peer-visible fact in the
+# cell they stand in (variant = hash(character) mod N), so a bot soak produces phased cells.
+# 0 = off. Refused at boot unless [login] allowHarnessAuth = true. Never on a real server.
+soakVariantsPerCell = 0
+
 [gateway]
 url = ""
 # How a WORLD PROCESS proves to the gateway that it is part of the platform rather than a

@@ -486,6 +486,17 @@ export const metrics = {
   serverCrashes: reg(new Counter('omwmp_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
   accountsCreated: reg(new Counter('omwmp_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('omwmp_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
+  // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
+  phaseActive: reg(new LabeledGauge('omwmp_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
+  phaseMaxPerCell: reg(new LabeledGauge('omwmp_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),
+  phaseMaxDemandPerCell: reg(new LabeledGauge('omwmp_phase_max_demand_per_cell', 'Most peer phases DEMANDED (admitted + capped) in one cell of the region.', ['region'])),
+  phaseCellsOverAlert: reg(new LabeledGauge('omwmp_phase_cells_over_alert', 'Cells demanding more than [phases] alertActivePerCell peer phases (alert on > 0).', ['region'])),
+  phaseCappedPlayers: reg(new LabeledGauge('omwmp_phase_capped_players', 'Players simulated as the base phase on the peer because their phase was capped.', ['region'])),
+  phaseCapped: reg(new Counter('omwmp_phase_capped_total', 'Peer phase assignments refused by the budget (a cell+key that went to base).', [])),
+  phaseFactsMax: reg(new Gauge('omwmp_phase_facts_per_character_max', 'Facts held by the online character with the most (all cells).')),
+  // TODO(OT3-268): collector from phase/variants.ts once it lands; until then nothing feeds it (0).
+  phaseVariantsMax: reg(new Gauge('omwmp_phase_variants_max_per_cell', 'Most ref variants registered for one cell (OT3-268; 0 until wired).')),
+  phaseTagSetWraps: reg(new Counter('omwmp_phase_tagset_id_wraps_total', 'Per-cell actor tag-set ids that ran past 255 and restarted at 1 (phase/stream.ts).', [])),
 };
 
 const loopDelay = monitorEventLoopDelay({ resolution: 20 });
