@@ -4188,6 +4188,15 @@ do
     for _, l in ipairs(logged) do if l:find('onFrame step pollCommands failed', 1, true) then saidIt = true end end
     check('player.lua onFrame isolates each step: a throwing pollCommands is logged, the frame does not abort',
       okF and saidIt, tostring(errF))
+    -- OT3-278 finding 26: a SelfStats report with only hp.c (no b, no mp/ft) threw on '%.0f'.
+    local saidS, savedP = {}, _G.print
+    _G.print = function(...) saidS[#saidS + 1] = table.concat({ ... }, ' ') end
+    local okS = pcall(script.eventHandlers.MP_SelfStats, { hp = { c = 12 }, mp = { b = 3 } })
+    _G.print = savedP
+    local failedS = false
+    for _, l in ipairs(saidS) do if l:find('handler MP_SelfStats failed', 1, true) then failedS = true end end
+    check('MP_SelfStats takes a report with only hp.c (missing b, a bar without c) without throwing',
+      okS and not failedS and env.calls.testSet['selfStats'] == '12/0', table.concat(saidS, ' | '))
   end
 end
 

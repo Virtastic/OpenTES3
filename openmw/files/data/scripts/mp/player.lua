@@ -1885,13 +1885,16 @@ local script = {
             mp.set('mintedSpell', tostring(data.id))
         end,
         MP_SelfStats = function(data)
-            if not data or not data.hp then return end
+            -- OT3-278: every bar checked. '%.0f' of a missing c/b threw and lost the report.
+            if not data or type(data.hp) ~= 'table' or type(data.hp.c) ~= 'number' then return end
+            local function bar(t) return type(t) == 'table' and type(t.c) == 'number' and t or nil end
+            local hpB, mpB, ftB = data.hp, bar(data.mp), bar(data.ft)
             -- Scenario mirror: proves the PEER-authoritative bars actually flowed (a local
             -- fall would drop hp too; only this marker distinguishes the sources).
-            mp.set('selfStats', string.format('%.0f/%.0f', data.hp.c, data.hp.b))
-            if data.ft then mp.set('selfFt', string.format('%.0f/%.0f', data.ft.c or 0, data.ft.b or 0)) end
-            if data.mp then mp.set('selfMagicka', string.format('%.0f/%.0f', data.mp.c, data.mp.b)) end
-            identity.notePeerBars(data.hp.c, data.mp and data.mp.c, data.ft and data.ft.c)
+            mp.set('selfStats', string.format('%.0f/%.0f', hpB.c, tonumber(hpB.b) or 0))
+            if ftB then mp.set('selfFt', string.format('%.0f/%.0f', ftB.c, tonumber(ftB.b) or 0)) end
+            if mpB then mp.set('selfMagicka', string.format('%.0f/%.0f', mpB.c, tonumber(mpB.b) or 0)) end
+            identity.notePeerBars(hpB.c, mpB and mpB.c, ftB and ftB.c)
             -- #314: kills the avatar made as a werewolf happened on the peer; the owner's own
             -- NpcStats (PcWerewolfKills dialogue) only learns of them here. Raise-only.
             if type(data.wk) == 'number' then
@@ -1912,11 +1915,11 @@ local script = {
                 -- bar is above zero -- the latch the write below cannot clear.
                 local okd, isDead = pcall(types.Actor.isDead, self)
                 if okd and isDead == true and data.hp.c >= 1 then
-                    print(string.format('[mp] self is dead-latched while the peer reports hp=%.1f/%.1f', data.hp.c, data.hp.b))
+                    print(string.format('[mp] self is dead-latched while the peer reports hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
                 end
                 d.health(self).current = data.hp.c
-                d.magicka(self).current = data.mp.c
-                d.fatigue(self).current = data.ft.c
+                if mpB then d.magicka(self).current = mpB.c end
+                if ftB then d.fatigue(self).current = ftB.c end
             end)
         end,
         -- Backlog 307: the avatar's armour took a hit, or blocked, on the peer. This is the
