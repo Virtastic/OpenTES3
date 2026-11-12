@@ -102,6 +102,15 @@ namespace MWLua
 
     LuaManager::~LuaManager()
     {
+        // OT3-278: release every LuaUi element while mLua is still alive. The elements live in
+        // static maps (components/lua_ui/element.cpp) and each holds a sol::table into this Lua
+        // state; left there, they are destroyed by exit()'s static destructors after the state is
+        // closed, and luaL_unref on the dead state crashed the headless sim peer (SIGSEGV at exit).
+        // The real WindowManager already clears them in its destructor, which Engine runs before
+        // this one, so for a rendering client both maps are empty here and this is a no-op; the
+        // headless NullWindowManager never clears them.
+        LuaUi::clearGameInterface();
+        LuaUi::clearMenuInterface();
         LuaUi::clearSettings();
     }
 

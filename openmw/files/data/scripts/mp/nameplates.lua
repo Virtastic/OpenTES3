@@ -171,6 +171,10 @@ end
 
 -- The real engine environment, built lazily so the module loads (and is testable) without it.
 function M.engineEnv()
+    -- OT3-278: the headless sim peer builds no UI at all (both callers in player.lua already
+    -- check mp.isSystem(); this is the backstop for any new one). Callers pcall this.
+    local okMp, mpapi = pcall(require, 'openmw.mp')
+    if okMp and mpapi and mpapi.isSystem and mpapi.isSystem() then error('nameplates: no UI on the sim peer') end
     local ui = require('openmw.ui')
     local util = require('openmw.util')
     local camera = require('openmw.camera')

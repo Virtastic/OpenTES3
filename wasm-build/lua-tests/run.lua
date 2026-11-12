@@ -7988,5 +7988,19 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
+print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  stubs.install({ system = true })
+  local uiTouched = false
+  package.loaded['openmw.ui'] = setmetatable({}, { __index = function() uiTouched = true; return function() end end })
+  local np = require('scripts.mp.nameplates')
+  local ok = pcall(np.engineEnv)
+  check('nameplates.engineEnv refuses on the peer before touching openmw.ui', not ok and not uiTouched)
+  package.loaded['scripts.mp.nameplates'] = nil
+  package.loaded['openmw.ui'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
