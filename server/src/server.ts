@@ -292,6 +292,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.isKnownItem = (id) => contentTable.isKnownItem(id); // OT3-314
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
+  // OT3-322 (M5): a player's list may re-key the tables only if it is the scan's own plugin order.
+  const PLUGIN = /\.(esm|esp|omwgame|omwaddon)$/i;
+  const plugins = (names: readonly string[]) => names.filter((n) => PLUGIN.test(n)).map((n) => n.toLowerCase());
+  world.phaseListMatchesScan = (names) => {
+    const order = contentTable.scanOrder;
+    if (!order) return false;
+    const a = plugins(order), b = plugins(names);
+    return a.length > 0 && a.length === b.length && a.every((n, i) => n === b[i]);
+  };
+  world.contentListAdoptedFor = () => contentTable.contentListAdopted;
   { const last = cellStore.contentList(); if (last?.length) { contentTable.adoptContentList(last); playerStore.adoptContentList(last, last); playerStore.warnMiskeyedFacts(last); } }
   // OT3-178: the party standing in the looter's cell shares a notable item's trade window.
   const binding = new Binding(contentTable.questItems, contentTable.notableItems);

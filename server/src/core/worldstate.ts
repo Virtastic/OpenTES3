@@ -769,6 +769,11 @@ export class WorldState {
   /** OT3-265: remap every character's keys into `names` from `previous` (server.ts:
    *  PlayerStore.adoptContentList). Runs before the cell docs follow. */
   onCharacterContentList?: (names: string[], previous: string[] | undefined) => void;
+  /** OT3-322 (M5): do these content names match the phase scan's load order by name (server.ts:
+   *  ContentTable.scanOrder)? Absent / no order file = no. */
+  phaseListMatchesScan?: (names: string[]) => boolean;
+  /** OT3-322: the phase tables were already re-keyed by some list (a refusal is then not news). */
+  contentListAdoptedFor?: () => boolean;
   /** OT3-278: the world's content list was adopted (server.ts: ContentTable.adoptContentList). */
   onContentList?: (names: string[]) => void;
 

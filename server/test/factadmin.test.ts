@@ -55,7 +55,7 @@ async function world(t: test.TestContext) {
   const dataDir = tmpDataDir();
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { admin: { dashboardToken: TOKEN } },
+    configOverride: { admin: { dashboardToken: TOKEN }, limits: { harness: true } }, // OT3-322 M5: the peerless test host
   });
   if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
   t.after(() => server.close());

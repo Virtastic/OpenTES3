@@ -1809,9 +1809,22 @@ export class Connection implements Peer {
     // (adopt-first), and the phase tables were only ever re-keyed by a peer's hello or a list an
     // earlier peer persisted: their keys stayed in the scanner's space and nothing was
     // phase-relevant. Re-key them by the session's list (a no-op once it matches).
+    // OT3-322 (M5): ...ONLY where that is what it is for. A player's list is client-authored: a
+    // crafted one re-keyed the tables so quest refs stopped being phase-relevant and that player's
+    // quest effects hit the shared world. Taken in test-host mode ([limits] harness /
+    // [login] allowHarnessAuth), or when its plugins match the scan's phase-load-order.json by
+    // name (then the re-key is the one the peer would make); otherwise left alone and logged.
     if (!this.isSystem && !this.ctx.content.isAuthoritative) {
       const list = this.ctx.content.sessionList;
-      if (list?.length) this.ctx.world.adoptPhaseContentList([...list]);
+      if (list?.length) {
+        const testHost = this.ctx.config.limits.harness || this.ctx.config.login.allowHarnessAuth;
+        if (testHost || this.ctx.world.phaseListMatchesScan?.(list.map((e) => e.name)) === true) {
+          this.ctx.world.adoptPhaseContentList([...list]);
+        } else if (!this.ctx.world.contentListAdoptedFor?.()) {
+          log('warn', 'content.phase_rekey_refused', { from: this.ip, plugins: list.length,
+            note: 'a player list does not re-key the phase tables outside test-host mode unless it matches phase-load-order.json' });
+        }
+      }
     }
     // Tier 2: the sim peer runs the SERVER's own game data, and its content list is computed
     // by the same engine code as every player's client — so it is the world's truth. Pin it

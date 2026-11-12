@@ -94,7 +94,7 @@ async function world(t: test.TestContext, mode: EffectCheckMode) {
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({
-    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: { sharing: { questEffectCheck: mode } },
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: { sharing: { questEffectCheck: mode }, limits: { harness: true } }, // OT3-322 M5: the peerless test host
   });
   if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
   t.after(() => server.close());

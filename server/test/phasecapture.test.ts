@@ -185,7 +185,7 @@ async function world(t: test.TestContext, withTable = true) {
   process.env.OMW_PHASE_TABLES = withTable ? tables({ [CELL]: { [SCAN_PHASED]: { id: 'nadene rotheran' } } }) : join(tmpDataDir(), 'none');
   const dataDir = tmpDataDir();
   const server = await startServer({
-    requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS } },
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS }, limits: { harness: true } }, // OT3-322 M5
   });
   if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
   t.after(() => server.close());

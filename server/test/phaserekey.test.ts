@@ -89,7 +89,8 @@ test('OT3-265: a world nobody pins (the peerless test host, adopt-first) re-keys
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = tables();
   const since = new Date().toISOString();
-  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  // OT3-322 M5: the testhost runs with [limits] harness (testhost.ts); outside it see below.
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1', configOverride: { limits: { harness: true } } });
   try {
     const c = await TestClient.connect(server.port);
     await c.joinAsNew('tier_one', undefined, [
@@ -113,4 +114,30 @@ test('phaseRefRows is the re-keyed table; contentListAdopted tracks the adoption
   assert.deepEqual(Object.keys(t.phaseRefRows()['-2,-9']!), ['c:128964:1']);
   t.setPhaseRefs({ 'x': { 'c:1:0': { id: 'a' } } }); // a later (re)load is keyed into the adopted list
   assert.equal(t.isPhaseRef('x', 'c:1:1'), true);
+});
+
+test('OT3-322 M5: outside test-host mode a player list re-keys only when it matches phase-load-order.json by name', async () => {
+  const { startServer } = await import('../src/server');
+  const { TestClient, tmpDataDir } = await import('./helpers');
+  const { recentLogs } = await import('../src/log');
+  const prev = process.env.OMW_PHASE_TABLES;
+  const crafted = [{ name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Evil.esp', size: 1, idx: 1 }, { name: 'Morrowind.esm', size: 79837557, idx: 2 }];
+  const honest = [{ name: 'builtin.omwscripts', size: 0, idx: 0 }, { name: 'Morrowind.esm', size: 79837557, idx: 1 }];
+  try {
+    for (const [order, list, want] of [[undefined, honest, false], [['Morrowind.esm'], crafted, false], [['Morrowind.esm'], honest, true]] as const) {
+      process.env.OMW_PHASE_TABLES = tables(order ? [...order] : undefined);
+      const since = new Date().toISOString();
+      const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+      try {
+        const c = await TestClient.connect(server.port);
+        await c.joinAsNew('tier_two', undefined, [...list]);
+        const rekey = recentLogs(2000, 'content_table.phase_rekeyed').filter((e) => e.ts >= since).at(-1);
+        assert.equal(!!rekey, want, `order=${JSON.stringify(order)} list=${list.map((e) => e.name)}`);
+        if (!want) assert.ok(recentLogs(2000, 'content.phase_rekey_refused').some((e) => e.ts >= since), 'the refusal is logged');
+        c.ws.close();
+      } finally { await server.close(); }
+    }
+  } finally {
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
 });
