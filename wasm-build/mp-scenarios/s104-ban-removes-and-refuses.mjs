@@ -60,7 +60,8 @@ export default async function run(ctx) {
 
     // THE BAN, issued the way the dashboard issues it: an action, proxied into the game the
     // player is actually in. The platform cannot ban on its own — the roster lives in the game.
-    const banned = await fetch(`${base}/games/${host.ownId}/action`, {
+    // OT3-64 (3cf26250): the per-game /games/:id/* proxy became the one /admin/api/world/* proxy.
+    const banned = await fetch(`${base}/world/action`, {
       method: 'POST', headers: auth,
       body: JSON.stringify({ kind: 'ban', target: account, detail: 'griefing in world chat' }),
     });
@@ -96,7 +97,7 @@ export default async function run(ctx) {
     // 3. AND IT IS REVERSIBLE — the CONTROL for step 2. Same client, same account, same reload:
     // the only thing that changed is the ban. Without this, step 2 would be satisfied by a
     // client that simply cannot connect for any reason at all.
-    const unban = await fetch(`${base}/games/${host.ownId}/action`, {
+    const unban = await fetch(`${base}/world/action`, {
       method: 'POST', headers: auth, body: JSON.stringify({ kind: 'unban', target: account }),
     });
     assert.equal(unban.status, 200, `unban must be accepted (${unban.status})`);
