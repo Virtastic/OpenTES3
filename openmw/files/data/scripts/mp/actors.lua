@@ -1247,9 +1247,15 @@ end
 actors.handlers.MP_ActorStripLoot = function(data)
     local obj = actorOf(data)
     if not obj then return end
+    -- OT3-278: the quest items the server names stay on the body (a no-drop unique still
+    -- carries the note or key a quest needs from it).
+    local keep = {}
+    for _, id in ipairs(type(data.keep) == 'table' and data.keep or {}) do
+        if type(id) == 'string' then keep[string.lower(id)] = true end
+    end
     pcall(function()
         for _, item in ipairs(types.Actor.inventory(obj):getAll()) do
-            if item:isValid() then item:remove() end
+            if item:isValid() and not keep[string.lower(item.recordId)] then item:remove() end
         end
     end)
 end

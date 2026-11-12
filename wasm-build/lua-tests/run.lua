@@ -4181,6 +4181,8 @@ do
   local r = o:sub((o:find('handlers.MP_ContainerOpResult', 1, true)))
   check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
     and r:find('piece:moveInto(inv)', 1, true) ~= nil)
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('a no-drop strip leaves the quest items the server names', ac:find('if item:isValid() and not keep[string.lower(item.recordId)] then item:remove() end', 1, true) ~= nil)
   check('the purse delta waits for the trade\'s ops', o:find('objects.barterSettleCheck(watch)', 1, true) ~= nil
     and o:find('objects.sendGoldOp(watch.obj, math.floor(nowGold - watch.gold))', 1, true) == nil)
 end

@@ -50,6 +50,8 @@ const MAX_CONTAINER_ENTRIES = 512;
 const MAX_FIRST_OPEN_GOLD = 50_000;
 // OT3-278 (containers): openers / ops one container's pending seed ask holds (askSeed).
 const SEED_ASK_MAX_PARKED = 32;
+// OT3-278: quest item ids an ActorStripLoot names to keep (the content table's list is short).
+const MAX_STRIP_KEEP = 256;
 // Backlog 337: a far ObjectEnabled may name an exterior this many cells from the origin
 // (MAX_ABS_COORD / 8192), or an interior the session has been sent, up to this many distinct.
 const MAX_FAR_CELL_COORD = Math.floor(MAX_ABS_COORD / 8192);
@@ -1976,11 +1978,18 @@ export class WorldState {
     // just not a payday. The corpse is stripped for EVERYONE in the cell (an event, not a
     // per-player view) so no client can opt out of the rule by ignoring it.
     if (this.noDrop && killedRecordId && this.uniqueActors.has(killedRecordId.toLowerCase())) {
-      this.relayActor(cellKey, -1, 'ActorStripLoot', { ...objRefToJs(ref), cellKey, reason: 'unique' }, ref.key);
+      // OT3-278: QUEST ITEMS STAY ON THE BODY. The strip is against minting artifacts, not
+      // against the note or key a quest needs from this NPC; `keep` names them (the content
+      // table's short list) so every engine's strip leaves them.
+      const keep = [...this.questItems].slice(0, MAX_STRIP_KEEP);
+      this.relayActor(cellKey, -1, 'ActorStripLoot', { ...objRefToJs(ref), cellKey, reason: 'unique', ...(keep.length ? { keep } : {}) }, ref.key);
       // The canonical corpse is empty too. The holder snapshots the fresh corpse before its own
       // strip lands, and that first open became the contents: the next looter's ContainerState
-      // recreated every unique the strip had removed.
-      doc.containers[ref.key] = { items: [], stateSeq: (doc.containers[ref.key]?.stateSeq ?? 0) + 1, origin: [] };
+      // recreated every unique the strip had removed. A seed already here keeps its quest items;
+      // one still to come is filtered to them on arrival (`stripped`).
+      const had = doc.containers[ref.key];
+      const kept = (had?.items ?? []).filter((i) => this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+      doc.containers[ref.key] = { items: kept, stateSeq: (had?.stateSeq ?? 0) + 1, origin: kept.map((i) => ({ ...i })), ...(had ? {} : { stripped: true as const }) };
       log('info', 'world.unique_no_drop', { refId: killedRecordId, cellKey });
     }
     if (killedRecordId) {
@@ -3038,6 +3047,18 @@ export class WorldState {
     // makes their own copy (containerView), so nobody sees anyone else's.
     if (!cont && this.stashes.has(`${cellKey}|${ref.key}`.toLowerCase())) {
       cont = doc.containers[ref.key] = { items: [], stateSeq: 1, stash: true };
+      this.cells.markDirty(cellKey);
+    }
+    if (cont?.stripped && player.system === true) {
+      // OT3-278: the holder's corpse after a unique's no-drop strip: only its quest items count.
+      const seed = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+      delete cont.stripped;
+      const kept = (seed ?? []).filter((i) => this.questItems.has(i.id.toLowerCase()));
+      if (kept.length) {
+        cont.items = kept;
+        cont.origin = kept.map((i) => ({ ...i }));
+        cont.stateSeq += 1;
+      }
       this.cells.markDirty(cellKey);
     }
     // 'answered': the holder just seeded this row (maybe empty, which stays "unseeded" for the

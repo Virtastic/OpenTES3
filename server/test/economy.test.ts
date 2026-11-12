@@ -135,6 +135,18 @@ test('public no-drop: a unique NPC corpse is stripped for the whole cell', async
   const state = await b.waitEvent('ContainerState');
   assert.deepEqual((state.value as { items: unknown[] }).items, [], 'the stripped corpse came back full');
 
+  // OT3-278: but a quest item stays on the body -- in the strip every engine runs, and in the
+  // canonical corpse the holder's seed makes.
+  assert.ok(((strip.value as { keep?: string[] }).keep ?? []).includes('dwemer puzzle box'), 'the strip does not name the quest items to keep');
+  a.sendEvent('ActorDeath', { ref: { __refnum: { index: 7, contentFile: 0 } }, cellKey: '0,0', epoch, deathNo: 1, killedRecordId: 'vivec_god' });
+  await b.waitEvent('ActorStripLoot');
+  a.sendEvent('ContainerOpen', { ref: { __refnum: { index: 7, contentFile: 0 } }, cellKey: '0,0',
+    contents: [{ id: 'vivec_artifact', n: 1 }, { id: 'dwemer puzzle box', n: 1 }] });
+  await a.waitEvent('ContainerState');
+  b.sendEvent('ContainerOpen', { ref: { __refnum: { index: 7, contentFile: 0 } }, cellKey: '0,0' });
+  const kept = await b.waitEvent('ContainerState');
+  assert.deepEqual((kept.value as { items: unknown[] }).items, [{ id: 'dwemer puzzle box', n: 1 }], 'the no-drop strip took the quest item');
+
   // An ordinary creature is untouched — the rule targets farmable uniques only.
   a.sendEvent('ActorDeath', {
     ref: { __refnum: { index: 6, contentFile: 0 } }, cellKey: '0,0', epoch,

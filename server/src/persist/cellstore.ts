@@ -129,6 +129,9 @@ export interface CellDoc {
     views?: Record<string, { items: ContainerItems; stateSeq: number }>;
     // OT3-179: a personal stash -- shared `items` stay empty, a reset never touches it.
     stash?: true;
+    // OT3-278: a unique's no-drop strip that has not seen the holder's corpse yet: its seed is
+    // taken for its quest items only (worldstate.ts containerOpen).
+    stripped?: true;
   }>;
   // M4: last actor snapshot folded when the cell went dormant ({actors:[...]}, JSON-safe),
   // and per-actor highest processed deathNo (dedup + death persistence) with the ABSOLUTE
