@@ -485,7 +485,51 @@ function quests.testLearnTopic(id)
 end
 -- @testhook end
 
+-- OT3-278 (state F4): THE JOURNAL'S TOPICS TAB. The engine records the INFO an NPC answered
+-- under each topic (Journal::addTopic); nothing carried those, so the tab -- the player's notes
+-- on who is where -- was empty after every relog. Read off journal().topics[*].entries (id =
+-- the INFO id, actor = the speaker's name), sent as REFERENCES only (never text) on the
+-- TopicsLearned beat, stored capped, and replayed at join through mp.addTopicEntry. No
+-- baseline: the only entries in a fresh session are the replayed ones, marked seen first.
+local seenTopicEntries = {} -- topic .. '\0' .. info -> true
+local MAX_TOPIC_ENTRIES_PER_EVENT = 64
+local function freshTopicEntries()
+    local player = playerObj()
+    if not player then return nil end
+    local out = nil
+    pcall(function()
+        for tid, topic in pairs(types.Player.journal(player).topics) do
+            for _, e in ipairs(topic.entries) do
+                local key = string.lower(tostring(tid)) .. '\0' .. tostring(e.id)
+                if not seenTopicEntries[key] then
+                    if out and #out >= MAX_TOPIC_ENTRIES_PER_EVENT then return end
+                    seenTopicEntries[key] = true
+                    out = out or {}
+                    out[#out + 1] = { t = string.lower(tostring(tid)), i = tostring(e.id), a = string.sub(tostring(e.actor or ''), 1, 64) }
+                end
+            end
+        end
+    end)
+    return out
+end
+quests._freshTopicEntries = freshTopicEntries -- test handle
+function quests.applyTopicEntries(list)
+    if type(list) ~= 'table' then return 0 end
+    local n = 0
+    for _, e in ipairs(list) do
+        if type(e) == 'table' and type(e.t) == 'string' and type(e.i) == 'string' then
+            seenTopicEntries[e.t .. '\0' .. e.i] = true
+            -- Engine binding (mwmp/luabindings.cpp addTopicEntry). Absent on an engine baked
+            -- before it: the call fails inside the pcall and the record keeps the entry.
+            if pcall(function() mp.addTopicEntry(e.t, e.i, e.a or '') end) then n = n + 1 end
+        end
+    end
+    return n
+end
+
 local function diffTopics()
+    local entries = journalSynced and freshTopicEntries() or nil
+    if entries then mp.sendEvent('TopicsLearned', { topics = {}, entries = entries }) end
     local now = topicSet()
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
@@ -832,6 +876,7 @@ handlers.MP_JournalSync = function(data)
     -- The campaign's learned topics (backlog 51), through the same path a live TopicsLearned
     -- takes -- so they land in the baseline and are never re-announced as a discovery.
     if type(data.topics) == 'table' then quests.applyTopics(data.topics) end
+    if type(data.topicLog) == 'table' then quests.applyTopicEntries(data.topicLog) end -- OT3-278 (state F4)
     journalSynced = true
     -- Anything we observed locally before the sync landed is now diffed AGAINST it.
     for questId, index in pairs(pendingJournal) do

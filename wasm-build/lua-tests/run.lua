@@ -2141,7 +2141,7 @@ do
   -- #51: topics persist on the journal's doc and ride JournalSync through applyTopics.
   check('TopicsLearned is persisted (doc.topics) and JournalSync replays it via applyTopics',
     qs:find('doc.topics = [...set].slice(-MAX_TOPICS);', 1, true) ~= nil
-    and qs:find("sendEvent('JournalSync', { quests, journalLog, topics })", 1, true) ~= nil
+    and qs:find("sendEvent('JournalSync', { quests, journalLog, topics, ", 1, true) ~= nil
     and q:find("if type(data.topics) == 'table' then quests.applyTopics(data.topics) end", 1, true) ~= nil)
   -- #230: TalkedToPc read/written through the binding, persisted, re-applied by object id.
   check('talked-to NPCs are reported, persisted and re-flagged on relog',
@@ -2333,6 +2333,28 @@ do
   check('...and a reached destination is dropped', actors._travelDelta(npc) == nil)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
+end
+
+print('OT3-278 state F4: the journal Topics-tab entries travel as INFO references and are replayed')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local env = stubs.install({})
+  local added = {}
+  env.mp.addTopicEntry = function(t, i, a) added[#added + 1] = t .. '/' .. i .. '/' .. a end
+  local topics = { background = { entries = { { id = '111', actor = 'Fargoth', text = 'never sent' } } } }
+  env.types.Player.journal = function() return { topics = topics } end
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return {} end })
+  check('the replay adds each saved entry through mp.addTopicEntry', q.applyTopicEntries({ { t = 'background', i = '111', a = 'Fargoth' } }) == 1
+    and added[1] == 'background/111/Fargoth', tostring(added[1]))
+  check('...and a replayed entry is not reported back', q._freshTopicEntries() == nil)
+  topics.background.entries[2] = { id = '222', actor = 'Arrille', text = 'never sent' }
+  local fresh2 = q._freshTopicEntries()
+  check('a new answer is reported once, as references only (no text)', fresh2 and #fresh2 == 1 and fresh2[1].i == '222'
+    and fresh2[1].a == 'Arrille' and fresh2[1].text == nil)
+  check('...and only once', q._freshTopicEntries() == nil)
+  package.loaded['scripts.mp.quests'] = nil
 end
 
 print('220 a guest does not carry Dagoth Gares\' curse home from another campaign')

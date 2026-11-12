@@ -288,6 +288,9 @@ export interface PlayerDoc {
   // Backlog 51: dialogue topics learned, re-added at join (a topic is journal knowledge and
   // follows the journal's doc). Capped; never unlearned.
   topics?: string[];
+  // OT3-278 (state F4): the journal's Topics-tab entries as references (topic id, INFO id, the
+  // speaker's name; never text), replayed in JournalSync.topicLog. Capped (MAX_TOPIC_LOG).
+  topicLog?: { t: string; i: string; a: string }[];
   // OT3-155: how NPCs feel about THIS character after a conversation (bribe, admire, taunt),
   // by content-ref key, with the cell to replay it in. Capped (quests.ts MAX_DISPOSITIONS).
   dispositions?: Record<string, { cellKey: string; d: number; m?: number }>; // m: OT3-278 modifier over the shared base

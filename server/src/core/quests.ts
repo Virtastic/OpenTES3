@@ -93,6 +93,8 @@ const WORLD_GLOBALS = new Set([
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
+const MAX_TOPIC_LOG = 2000; // OT3-278 (state F4): Topics-tab entries kept, most recent last
+const MAX_TOPIC_ENTRIES_PER_EVENT = 64;
 
 // OT3-51/OT3-113: only the map is still a shared family; progression is per character.
 export type ShareFamily = 'map';
@@ -839,8 +841,10 @@ export class Quests {
     // The dated log lives on the player's own doc (OT3-31: one world, no owner).
     const journalLog = (this.ctx.players.getCached(player.charId)?.journalLog ?? []).map((e) => ({ ...e }));
     const topics = [...(this.ctx.players.getCached(player.charId)?.topics ?? [])];
+    // OT3-278 (state F4): the journal's Topics-tab entries, as INFO references.
+    const topicLog = (this.ctx.players.getCached(player.charId)?.topicLog ?? []).map((e) => ({ ...e }));
     player.journalSyncAt = Date.now(); // opens the replay window (journal() backlog 335)
-    player.peer.sendEvent('JournalSync', { quests, journalLog, topics });
+    player.peer.sendEvent('JournalSync', { quests, journalLog, topics, ...(topicLog.length > 0 ? { topicLog } : {}) });
   }
 
   // ---------------------------------------------------------------- globals
@@ -1425,6 +1429,27 @@ export class Quests {
   // Dialogue topics: the character's own knowledge, persisted with its journal (OT3-51).
   private topics(player: Player, body: LTable): void {
     const list = body.get('topics');
+    // OT3-278 (state F4): the Topics-tab entries ride along (an entry under a topic already
+    // known comes with an empty `topics`). References only: topic id, INFO id, speaker name.
+    const rawEntries = body.get('entries');
+    if (rawEntries instanceof Map && rawEntries.size > 0 && rawEntries.size <= MAX_TOPIC_ENTRIES_PER_EVENT) {
+      const entries: { t: string; i: string; a: string }[] = [];
+      for (const [, v] of rawEntries) {
+        if (!(v instanceof Map)) continue;
+        const t = str(v.get('t'), MAX_TOPIC_ID), i = str(v.get('i'), MAX_TOPIC_ID);
+        const a = typeof v.get('a') === 'string' ? (v.get('a') as string).slice(0, 64) : '';
+        if (t && i) entries.push({ t, i, a });
+      }
+      if (entries.length > 0) {
+        this.ctx.players.update(player.charId, (doc) => {
+          const log = doc.topicLog ?? [];
+          const have = new Set(log.map((e) => `${e.t}\0${e.i}`));
+          for (const e of entries) if (!have.has(`${e.t}\0${e.i}`)) { have.add(`${e.t}\0${e.i}`); log.push(e); }
+          doc.topicLog = log.slice(-MAX_TOPIC_LOG);
+        });
+      }
+      if (!(list instanceof Map) || list.size === 0) return;
+    }
     if (!(list instanceof Map) || list.size === 0 || list.size > MAX_TOPICS_PER_EVENT) {
       this.drop(player, 'TopicsLearned', 'invalid shape');
       return;
