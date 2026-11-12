@@ -48,7 +48,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { RETAIL, STEP, srvEvents, waitSrv } from './_phase.mjs';
-import { cellOf, chargenName, chargenPicks, escapeWindows, leaveShip, poseOf, whoami, withEvidence } from './_journey.mjs';
+import { cellOf, chargenName, chargenPicks, escapeWindows, leaveShip, poseOf, whoami, withEvidence } from './_dayone.mjs';
 
 export const managedPeer = true;
 export const windowSize = '1280,720';

@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// Shared steps for the DAY-ONE JOURNEY scenarios (s400 onward, OT3-158; JOURNEY.md lists them).
+// Shared steps for the DAY-ONE JOURNEY scenarios s400-s407 (OT3-158; JOURNEY.md lists them). Named
+// _dayone so it does not collide with _journey.mjs (the s425-s430 scenarios' own helper).
 // Library, not a scenario (leading underscore). Nothing here is new machinery: each step is the
 // form an existing scenario already uses (named beside it), with a wait on state and a failure
 // message that says what was missing and prints the server's side of it.

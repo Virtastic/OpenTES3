@@ -42,7 +42,7 @@
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 import { RETAIL, STEP, deadOrGoneExpr, partyUp, seydaPair, srvEvents } from './_phase.mjs';
-import { cellOf, countOf, heldByPeer, raisePool, snapTo, tallyExpr, tallyOf, throughDoor, withEvidence } from './_journey.mjs';
+import { cellOf, countOf, heldByPeer, raisePool, snapTo, tallyExpr, tallyOf, throughDoor, withEvidence } from './_dayone.mjs';
 
 export const serverRules = 'respawnCellKey = ""';
 export const managedPeer = true;

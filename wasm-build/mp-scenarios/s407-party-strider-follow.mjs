@@ -43,7 +43,7 @@
 // RETAIL DATA REQUIRED (the caravaner is Morrowind.esm's).
 import assert from 'node:assert/strict';
 import { RETAIL, BOOT, STEP, partyUp } from './_phase.mjs';
-import { cellOf, countOf, poseOf, uiModeOf, withEvidence } from './_journey.mjs';
+import { cellOf, countOf, poseOf, uiModeOf, withEvidence } from './_dayone.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000; // three retail clients and a 60 s offer that must expire

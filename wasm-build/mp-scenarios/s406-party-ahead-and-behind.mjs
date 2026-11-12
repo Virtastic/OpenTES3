@@ -36,7 +36,7 @@
 // RETAIL DATA REQUIRED (the quest and the tables are Morrowind.esm's).
 import assert from 'node:assert/strict';
 import { RETAIL, BOOT, STEP, partyUp, realTables, srvEvents, tablesNote, waitSrv } from './_phase.mjs';
-import { countOf, withEvidence } from './_journey.mjs';
+import { countOf, withEvidence } from './_dayone.mjs';
 
 export const serverRules = 'partyCredit = "adjacent"';
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
