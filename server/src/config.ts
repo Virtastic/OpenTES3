@@ -419,6 +419,8 @@ export interface Config {
     lodNearMaxAvatars: number;
     /** OT3-197: most other players one client is sent (party members always included). 0 = no cap. */
     maxVisiblePlayers?: number;
+    /** OT3-278: character record size (JSON bytes) past which a join logs player.doc_large and notes a doc_size anomaly. 0 = off. */
+    playerDocSoftBytes?: number;
     /** OT3-280: near watchers above which a pose waits for the 66 ms batch. 0 = always relay now. */
     relayCrowdThreshold?: number;
     /** OT3-280: no ActorMoveBatch to a recipient beyond this from the streamed cell's centre. 0 = off. */
@@ -1020,6 +1022,7 @@ function validate(t: Tree): Config {
       renderLod: reqEnum(t, 'limits', 'renderLod', ENUM_OPTIONS['limits.renderLod']),
       lodNearMaxAvatars: reqNum(t, 'limits', 'lodNearMaxAvatars'),
       maxVisiblePlayers: optNum(t, 'limits', 'maxVisiblePlayers', 50),
+      playerDocSoftBytes: optNum(t, 'limits', 'playerDocSoftBytes', 2_000_000),
       relayCrowdThreshold: optCount(t, 'limits', 'relayCrowdThreshold', 12),
       actorCullRadius: optNonNeg(t, 'limits', 'actorCullRadius', 14336),
       clientAuthority: optBool(t, 'limits', 'clientAuthority', true),

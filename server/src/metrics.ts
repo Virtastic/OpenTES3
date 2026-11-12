@@ -560,6 +560,9 @@ export const metrics = {
     [1e3, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7])),
   persistDocOversize: reg(new Counter('omwmp_persist_doc_oversize_total', 'Writes of a document past the size warning (logged, rate-limited).', ['store'])),
   persistIntents: reg(new Counter('omwmp_persist_intents_total', 'Cross-database commits through the intent journal, by outcome.', ['outcome'])),
+  // OT3-278 (state F10): character record size at join, per top-level section and 'total'.
+  playerDocBytes: reg(new Histogram('omwmp_player_doc_bytes', 'Character record JSON size at join, by section.', ['section'],
+    [1_000, 10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 15_000_000])),
   joinLatency: reg(
     new Histogram('omwmp_join_latency_seconds', 'Socket accept to IN_WORLD.', [], SECONDS_JOIN),
   ),

@@ -6,6 +6,7 @@
 
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { CombatLinger } from '../core/combatlinger';
+import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
@@ -2509,6 +2510,14 @@ export class Connection implements Peer {
     // OT3-278 (state F9): the restore set is out. The client holds MWScript shut for a returning
     // character until this (and its own record pass) has landed; same socket, so in order.
     this.player.peer.sendEvent('RestoreDone', {});
+    // OT3-278 (state F10): the record's size, per section, once per join.
+    if (!this.isSystem) {
+      const joinDoc = this.ctx.players.getCached(this.player.charId);
+      if (joinDoc) {
+        checkDocSize(joinDoc, { charId: this.player.charId, name: this.player.name, accountKey: this.player.accountKey },
+          this.ctx.config.limits.playerDocSoftBytes ?? 0, (k, kind) => this.ctx.moderation.noteAnomaly(k, kind));
+      }
+    }
     this.ctx.social.onJoin(this.player); // Phase C FriendList + presence to friends
     // M8 resume completeness: a rejoin-in-place gets everything a fresh join gets
     // (PlayerList, M2 appearance/equipment/stats, JournalSync, WorldTime, weather,

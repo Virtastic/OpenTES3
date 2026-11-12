@@ -560,6 +560,10 @@ lodNearMaxAvatars = 12
 # at lodNearMaxAvatars wants this at about 40-60. OT3-278: default 50 (nearest first, party
 # members always kept), the middle of that range until a soak measures it.
 maxVisiblePlayers = 50
+# OT3-278: a character record bigger than this (JSON bytes, measured at each join) logs
+# player.doc_large with its largest sections and notes a `doc_size` moderation anomaly. A warning,
+# never a refusal; omwmp_player_doc_bytes has the distribution. 0 = no warning.
+playerDocSoftBytes = 2000000
 # OT3-280 CROWD RULE. A pose normally goes to each near-tier observer the moment it lands (one
 # frame per observer per pose), which in a hub of N is N x (N-1) frames per 66 ms tick: 9 900 at
 # 100 players, ~150k ws.send/s, the measured Node wall. Once a player has MORE than this many
