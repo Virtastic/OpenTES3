@@ -478,7 +478,12 @@ the `quest.peer_journal_unattributed` log line, which is not a metric) only move
 attached, and the bots never party, so the documented party exception (members see the anchor's
 world, partyphase.ts) is not modelled. Retail quests need `--iso-tables`: it picks refs one stage
 of one quest changes with one supported op in the bots' cells (`--iso-quests` to choose), re-keyed
-through `phase-load-order.json` into the `--content` list. Tests: `test/isolationsoak.test.ts`
+through `phase-load-order.json` into the `--content` list. Key spaces: the table on disk stays in scanner space
+(Morrowind.esm = file 0, with a `phase-load-order.json` so the server re-keys by name), while the
+bots send and check WIRE keys derived from the content list they present: `--content`, required
+with `--attach`, or standalone the test manifest (builtin.omwscripts, Morrowind.esm, mp.omwscripts),
+which the spawned world adopts from its first client. A table keyed for a different list than the
+bots' manifest is refused at start. Tests: `test/isolationsoak.test.ts`
 (clean pass, injected crossover caught, no-table control).
 
 ### Client cost per avatar (render LOD)

@@ -57,15 +57,38 @@ import { unpackEnvelope, unpackEvent, MSG_EVENT } from '../src/proto/envelope';
 import { lserDecode, lToJs } from '../src/proto/lser';
 import { scanIndexMap } from '../src/core/content-table';
 import type { ManifestEntry } from '../src/proto/session';
-import { TestClient } from '../test/helpers';
+import { MANIFEST, TestClient } from '../test/helpers';
 
 // ---------------------------------------------------------------- the table
 
 export type IsoOp = 'disable' | 'kill' | 'lock' | 'unlock' | 'additem';
 export const ISO_OPS: readonly IsoOp[] = ['disable', 'kill', 'lock', 'unlock', 'additem'];
-export interface IsoRef { cellKey: string; refKey: string; id: string; op: IsoOp; quest: string; stage: number }
+// TWO KEY SPACES (OT3-265/278). `scanKey` is the scanner's "c:<refnum>:<file>" (file 0 = the first
+// file of phase-load-order.json, Morrowind.esm): what the table on disk says and the server re-keys
+// by name into the world's content list (ContentTable.adoptContentList). `refKey` is that same ref
+// in WIRE space, the contentFile index in the content list the world and the bots actually use
+// (`IsoTable.content`): what the bots send and what every check compares. Never mixed: a table is
+// built for one content list, and IsoSession refuses bots whose manifest is a different one.
+export interface IsoRef { cellKey: string; scanKey: string; refKey: string; id: string; op: IsoOp; quest: string; stage: number }
 export interface IsoQuest { id: string; stages: number[] }
-export interface IsoTable { source: 'synthetic' | 'phase-tables'; quests: IsoQuest[]; refs: IsoRef[] }
+export interface IsoTable {
+  source: 'synthetic' | 'phase-tables';
+  quests: IsoQuest[];
+  refs: IsoRef[];
+  /** The world's content list (names, contentFile order) the wire keys were derived for. */
+  content: string[];
+  /** phase-load-order.json: the scanner's file names (undefined = the dir had none). */
+  scanOrder?: string[];
+}
+
+const SYNTH_SCAN_ORDER = ['Morrowind.esm'];
+function needContent(content: readonly string[] | undefined, what: string): string[] {
+  if (!content?.length) {
+    throw new Error(`${what}: the world's content list is unknown, so scanner keys cannot be turned into wire keys. `
+      + 'Pass the content list the bots present (soak.ts --content, the server log\'s content.authoritative line)');
+  }
+  return [...content];
+}
 
 const ISO_ITEM = 'gold_001';
 const refnum = (refKey: string) => {
@@ -75,7 +98,10 @@ const refnum = (refKey: string) => {
 };
 
 /** Two quests x three stages; per cell and quest one ref per op, each changed by one stage. */
-export function syntheticIsoTable(cellKeys: readonly string[], quests = 2): IsoTable {
+export function syntheticIsoTable(cellKeys: readonly string[], content: readonly string[] | undefined, quests = 2): IsoTable {
+  const names = needContent(content, 'synthetic iso table');
+  const file = scanIndexMap(SYNTH_SCAN_ORDER, names).get(0);
+  if (file === undefined) throw new Error(`synthetic iso table: the content list [${names.join(', ')}] has no Morrowind.esm, which its refs belong to`);
   const qs: IsoQuest[] = Array.from({ length: quests }, (_, q) => ({ id: `isoq_${String.fromCharCode(97 + q)}`, stages: [10, 20, 30] }));
   const opStage: [IsoOp, number][] = [['disable', 10], ['additem', 10], ['lock', 20], ['kill', 30], ['unlock', 30]];
   const refs: IsoRef[] = [];
@@ -83,22 +109,24 @@ export function syntheticIsoTable(cellKeys: readonly string[], quests = 2): IsoT
     // Disjoint from soak.ts's synthetic refs (300, 1000+) and the chest/drop ops.
     const index = 60000 + c * 100 + qi * 10 + k;
     // unlock and lock on different refs: one ref holds one fact.
-    refs.push({ cellKey, refKey: `c:${index}:0`, id: `${q.id}_${op}_${c}`, op, quest: q.id, stage });
+    refs.push({ cellKey, scanKey: `c:${index}:0`, refKey: `c:${index}:${file}`, id: `${q.id}_${op}_${c}`, op, quest: q.id, stage });
   })));
-  return { source: 'synthetic', quests: qs, refs };
+  return { source: 'synthetic', quests: qs, refs, content: names, scanOrder: SYNTH_SCAN_ORDER };
 }
 
-/** The scanner-shaped files a server loads from OMW_PHASE_TABLES (content-table.ts). */
+/** The scanner-shaped files a server loads from OMW_PHASE_TABLES (content-table.ts), in SCANNER
+ *  key space, with the phase-load-order.json that lets the server re-key them by file name. */
 export function writeIsoTableDir(dir: string, t: IsoTable): string {
   mkdirSync(dir, { recursive: true });
   const refs: Record<string, Record<string, { id: string; ops: string[]; stages: string[] }>> = {};
   const stages: Record<string, { op: string; target: string }[]> = {};
   for (const r of t.refs) {
-    (refs[r.cellKey] ??= {})[r.refKey] = { id: r.id, ops: [r.op], stages: [`${r.quest}:${r.stage}`] };
+    (refs[r.cellKey] ??= {})[r.scanKey] = { id: r.id, ops: [r.op], stages: [`${r.quest}:${r.stage}`] };
     (stages[`${r.quest}:${r.stage}`] ??= []).push({ op: r.op, target: r.id });
   }
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(refs));
   writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify({ stages, unattributed: [] }));
+  if (t.scanOrder) writeFileSync(join(dir, 'phase-load-order.json'), JSON.stringify(t.scanOrder));
   writeFileSync(join(dir, 'phase-quests.json'), JSON.stringify(Object.fromEntries(t.quests.map((q) => [q.id, { stages: q.stages }]))));
   return dir;
 }
@@ -110,11 +138,12 @@ export function writeIsoTableDir(dir: string, t: IsoTable): string {
 export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], content: readonly string[] | undefined,
   want: readonly string[] = [], maxQuests = 3): IsoTable | null {
   if (!existsSync(join(dir, 'phase-refs.json')) || !existsSync(join(dir, 'phase-ref-effects.json'))) return null;
+  const names = needContent(content, `--iso-tables ${dir}`);
   const pr = JSON.parse(readFileSync(join(dir, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id?: string; stages?: string[] }>>;
   const eff = JSON.parse(readFileSync(join(dir, 'phase-ref-effects.json'), 'utf8')) as { stages?: Record<string, { op?: string; target?: string }[]> };
   const order = existsSync(join(dir, 'phase-load-order.json'))
     ? JSON.parse(readFileSync(join(dir, 'phase-load-order.json'), 'utf8')) as string[] : undefined;
-  const map = content ? scanIndexMap(order, content) : undefined;
+  const map = scanIndexMap(order, names);
   const opsAt = new Map<string, Set<string>>(); // "quest:i|target" -> ops
   for (const [stage, list] of Object.entries(eff.stages ?? {})) {
     for (const e of list ?? []) {
@@ -133,7 +162,7 @@ export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], c
       const id = row.id?.toLowerCase();
       const m = /^c:(\d+):(\d+)$/.exec(scanKey);
       if (!id || !m || (row.stages ?? []).length !== 1) continue; // one ref, one stage: attributable
-      const file = map ? map.get(Number(m[2])) : Number(m[2]);
+      const file = map.get(Number(m[2]));
       if (file === undefined) continue;
       const stage = row.stages![0]!.toLowerCase();
       const at = stage.lastIndexOf(':');
@@ -142,16 +171,17 @@ export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], c
       if (ops.length !== 1) continue; // ambiguous which fact the stage leaves
       let a = byQuest.get(quest);
       if (!a) byQuest.set(quest, (a = []));
-      a.push({ cellKey, refKey: `c:${m[1]}:${file}`, id, op: ops[0]!, quest, stage: Number(stage.slice(at + 1)) });
+      a.push({ cellKey, scanKey, refKey: `c:${m[1]}:${file}`, id, op: ops[0]!, quest, stage: Number(stage.slice(at + 1)) });
     }
   }
   const picked = want.length ? want.map((q) => q.toLowerCase()).filter((q) => byQuest.has(q))
     : [...byQuest.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, maxQuests).map(([q]) => q);
-  if (!picked.length) return { source: 'phase-tables', quests: [], refs: [] };
+  const meta = { content: names, ...(order ? { scanOrder: order } : {}) };
+  if (!picked.length) return { source: 'phase-tables', quests: [], refs: [], ...meta };
   // Cohorts: the stages that change something in these cells (at most 4), so every cohort differs.
   const quests = picked.map((q) => ({ id: q, stages: [...new Set(byQuest.get(q)!.map((r) => r.stage))].sort((a, b) => a - b).slice(0, 4) }));
   const keep = (r: IsoRef) => quests.find((q) => q.id === r.quest)!.stages.includes(r.stage);
-  return { source: 'phase-tables', quests, refs: picked.flatMap((q) => byQuest.get(q)!).filter(keep) };
+  return { source: 'phase-tables', quests, refs: picked.flatMap((q) => byQuest.get(q)!).filter(keep), ...meta };
 }
 
 // ---------------------------------------------------------------- one bot's plan
@@ -294,6 +324,12 @@ export class IsoSession {
   stats = { turns: 0, journal: 0, globals: 0, effects: 0, liveEvents: 0, snapshots: 0, adminListings: 0, readbacks: 0, ownLag: 0 };
 
   constructor(private o: IsoSessionOpts) {
+    // The bots' wire keys are only right for the content list the table was keyed for.
+    const bots = (o.manifest ?? MANIFEST).map((m) => m.name);
+    if (JSON.stringify(bots.map((n) => n.toLowerCase())) !== JSON.stringify(o.table.content.map((n) => n.toLowerCase()))) {
+      throw new Error(`iso table keyed for content [${o.table.content.join(', ')}] but the bots present [${bots.join(', ')}]: `
+        + 'build the table from the same list the bots send');
+    }
     for (const r of o.table.refs) {
       const lc = r.cellKey.toLowerCase();
       let a = this.refsIn.get(lc);

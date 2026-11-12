@@ -63,7 +63,7 @@ import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TestClient } from '../test/helpers';
+import { MANIFEST, TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, questPlan, SOAK_MEMBER_VAR, type QuestPlan } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
@@ -580,15 +580,20 @@ async function main(): Promise<void> {
       const h = botHome(i);
       for (let c = 0; c < (ONECELL ? 1 : cellCount(h.keys)); c++) keys.add(keyAt(h.keys, ONECELL ? 0 : c));
     }
+    // Wire keys come from the content list the bots present: --content, or the test manifest
+    // (helpers.ts MANIFEST) a standalone world adopts from its first client. An attached world
+    // pins its own list, so there it must be given.
+    if (ATTACH && !CONTENT_MANIFEST) throw new Error('--isolation with --attach needs --content (the server log\'s content.authoritative list): the iso refs\' wire keys are derived from it');
+    const isoContent = (CONTENT_MANIFEST ?? MANIFEST).map((m) => m.name);
     if (ISO_TABLES) {
-      isoTable = isoTableFromPhaseDir(ISO_TABLES, [...keys], CONTENT_MANIFEST?.map((m) => m.name), ISO_QUESTS);
+      isoTable = isoTableFromPhaseDir(ISO_TABLES, [...keys], isoContent, ISO_QUESTS);
       if (!isoTable) throw new Error(`--iso-tables ${ISO_TABLES}: no phase-refs.json / phase-ref-effects.json there`);
       if (!isoTable.refs.length) throw new Error(`--iso-tables: no single-stage quest ref with a supported op in the bots' cells (${[...keys].slice(0, 6).join('; ')}...); pick other --cellkeys or --iso-quests`);
       isoTableDir = ISO_TABLES;
     } else if (ATTACH) {
       throw new Error('--isolation with --attach needs --iso-tables <the dir the server loaded as OMW_PHASE_TABLES>: a server without the table treats the refs as shared world');
     } else {
-      isoTable = syntheticIsoTable([...keys]);
+      isoTable = syntheticIsoTable([...keys], isoContent);
       isoTableDir = writeIsoTableDir(mkdtempSync(join(tmpdir(), 'omw-mp-iso-tables-')), isoTable);
     }
     console.log(`[iso] table ${isoTable.source}: quests ${isoTable.quests.map((q) => `${q.id}[${q.stages.join(',')}]`).join(' ')}, ${isoTable.refs.length} refs in ${new Set(isoTable.refs.map((r) => r.cellKey)).size} cells`);

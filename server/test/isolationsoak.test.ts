@@ -7,16 +7,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { startServer } from '../src/server';
-import { tmpDataDir } from './helpers';
-import { isoPlan, isoTableFromPhaseDir, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
+import { MANIFEST, tmpDataDir } from './helpers';
+import { IsoSession, isoPlan, isoTableFromPhaseDir, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
 
 const CELL = '0,0';
+const NAMES = MANIFEST.map((m) => m.name);
 const TOKEN = 'iso-metrics';
 
 async function world(t: test.TestContext, withTable = true) {
-  const table = syntheticIsoTable([CELL]);
+  const table = syntheticIsoTable([CELL], NAMES);
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = withTable ? writeIsoTableDir(join(tmpDataDir(), 'phase-tables'), table) : join(tmpDataDir(), 'none');
   const server = await startServer({
@@ -36,7 +37,7 @@ const opts = (port: number, table: ReturnType<typeof syntheticIsoTable>, prefix:
 const brief = (r: IsoReport) => JSON.stringify({ ...r, violations: r.violations.slice(0, 5) });
 
 test('plan: 8 bots cover both quests at every cohort, stage 0 included', () => {
-  const t = syntheticIsoTable([CELL]);
+  const t = syntheticIsoTable([CELL], NAMES);
   const seen = new Set(Array.from({ length: 8 }, (_, i) => { const p = isoPlan(i, t); return `${p.quest}@${p.stage}`; }));
   assert.deepEqual([...seen].sort(), ['isoq_a@0', 'isoq_a@10', 'isoq_a@20', 'isoq_a@30', 'isoq_b@0', 'isoq_b@10', 'isoq_b@20', 'isoq_b@30']);
 });
@@ -55,7 +56,20 @@ test('retail-shaped tables: single-stage refs with one supported op, re-keyed in
   const t = isoTableFromPhaseDir(dir, ['-2,-9'], ['builtin.omwscripts', 'Morrowind.esm'])!;
   assert.deepEqual(t.quests, [{ id: 'q1', stages: [10, 20] }]);
   assert.deepEqual(t.refs.map((r) => `${r.refKey} ${r.op} ${r.quest}:${r.stage}`).sort(), ['c:100:1 kill q1:10', 'c:101:1 lock q1:20']);
-  assert.equal(isoTableFromPhaseDir(join(dir, 'nope'), ['-2,-9'], undefined), null);
+  assert.equal(isoTableFromPhaseDir(join(dir, 'nope'), ['-2,-9'], NAMES), null);
+  assert.throws(() => isoTableFromPhaseDir(dir, ['-2,-9'], undefined), /content list is unknown/);
+});
+
+test('key spaces: the synthetic table is scanner-keyed on disk and wire-keyed for the bots; a mismatch is refused', () => {
+  const t = syntheticIsoTable([CELL], NAMES);
+  assert.ok(t.refs.every((r) => r.scanKey.endsWith(':0') && r.refKey.endsWith(':1')), 'Morrowind.esm is scan 0, wire 1');
+  const dir = writeIsoTableDir(join(tmpDataDir(), 'pt'), t);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'phase-load-order.json'), 'utf8')), ['Morrowind.esm']);
+  assert.ok(Object.keys(JSON.parse(readFileSync(join(dir, 'phase-refs.json'), 'utf8'))[CELL]).every((k) => k.endsWith(':0')));
+  assert.throws(() => syntheticIsoTable([CELL], undefined), /content list is unknown/);
+  assert.throws(() => syntheticIsoTable([CELL], ['mp.omwscripts']), /no Morrowind.esm/);
+  const other = [{ name: 'Morrowind.esm', size: 1, idx: 0 }];
+  assert.throws(() => new IsoSession({ port: 1, table: t, manifest: other }), /keyed for content/);
 });
 
 test('clean: bots at different stages share a cell, act, and nothing crosses (S7 enforce)', async (t) => {
