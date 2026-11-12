@@ -1401,15 +1401,15 @@ export class Quests {
 
   // Release every lock held by a player (disconnect), or only those bound to a cell they
   // just left (cell change) — walking away ends the conversation.
-  releaseDialogueLocks(playerId: number, onlyCellKey?: string): void {
+  releaseDialogueLocks(playerId: number, onlyCellKey?: string, grace = false): void {
     for (const [key, talkers] of [...this.dialogueLocks]) {
       const mine = talkers.get(playerId);
       if (!mine) continue;
       if (onlyCellKey !== undefined && mine.cellKey !== onlyCellKey) continue;
       this.endTalk(key, playerId);
-      // The same grace as a Goodbye: a travel service moves the player (this release) and its
-      // fare lands a frame later (worldstate.ts merchantGold checks isDialogueHolder).
-      this.recentlyHeld.set(recentKey(key, playerId), { at: Date.now() });
+      // A CELL CHANGE gets the same grace as a Goodbye: a travel service moves the player (this
+      // release) and its fare lands a frame later (worldstate.ts merchantGold isDialogueHolder).
+      if (grace) this.recentlyHeld.set(recentKey(key, playerId), { at: Date.now() });
     }
   }
 

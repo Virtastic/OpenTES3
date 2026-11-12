@@ -1688,7 +1688,7 @@ export class Connection implements Peer {
       // M6: walking out of the cell ends any conversation -- ALL of them (#367): the lock's
       // cell is the client's claim, so releasing only those keyed on the left cell let a
       // forged key keep a lock forever.
-      this.ctx.quests.releaseDialogueLocks(player.id);
+      this.ctx.quests.releaseDialogueLocks(player.id, undefined, true);
     }
     this.ctx.world.authorityEnter(player, cellKey);
     // A HUMAN LANDING SOMEWHERE NEW IS THE MOMENT THE ANCHOR SET IS WRONG. Waiting for the
