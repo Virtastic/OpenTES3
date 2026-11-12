@@ -25,7 +25,7 @@ local NPC = types.NPC
 -- active 0.1, not 0.5: movement effects (Levitate, Slowfall, Water Walking, Fortify
 -- Acrobatics) must reach and leave the avatar within a tick, or the owner hangs after the
 -- expiry and dips on the cast while the peer catches up (#201).
-local INTERVALS = { appearance = 1.0, equipment = 0.5, dynamic = 0.25, progression = 1.0, inventory = 2.0, active = 0.1 }
+local INTERVALS = { appearance = 1.0, equipment = 0.5, dynamic = 0.25, progression = 1.0, inventory = 2.0, active = 0.1, activesSave = 10.0 }
 local INVENTORY_CAP = 4096 -- the server's MAX_INVENTORY; 512 silently dropped a collector's later record ids from every declaration and restore
 -- ACQUISITION REPORTING, and why it is a separate faster pass rather than a smaller INTERVAL.
 --
@@ -46,7 +46,7 @@ local identity = {}
 
 local last = { appearance = nil, equipment = nil, dynamic = nil, progression = nil, spells = nil, inventory = nil, active = nil }
 local lastLook = nil -- the avatar-rebuilding part of the last appearance sent (identity.tick)
-local nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0 }
+local nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
 -- recordId -> count, as of the last acquisition pass. Separate from `last.inventory` because
 -- that one only advances on the slow cadence, and comparing against it would re-report the same
 -- gain every 0.25 s until the snapshot caught up.
@@ -421,6 +421,64 @@ local function snapActive()
     end
     peerLocal = peerNow
     return set, cured
+end
+
+-- OT3-278 (state F1): EVERY RUNNING TIMED EFFECT, FOR THE CHARACTER RECORD. The diff above feeds
+-- the avatar and leaves out what the peer put on us; this copy is for the NEXT LOGIN and keeps
+-- both -- a Drain, a Paralysis or a curse an NPC cast is exactly what a tab reload must not cure,
+-- and a paid Fortify what it must not lose. `elapsed` is GAME seconds this session has run the
+-- effect for, so offline time does not count (vanilla pauses with the save) and the restore
+-- (activeSpells:add `elapsed`, magicbindings.cpp E7) can only shorten what remains.
+local MAX_SAVED_ACTIVES = 64
+local function snapActivesForSave()
+    local out = {}
+    local ok = pcall(function()
+        for _, sp in pairs(Actor.activeSpells(self)) do
+            if #out >= MAX_SAVED_ACTIVES then break end
+            if sp.temporary and not sp.fromEquipment and type(sp.id) == 'string' then
+                local idx, mags, elapsed, live = {}, {}, 0, false
+                for _, e in ipairs(sp.effects or {}) do
+                    local d, left = e.duration, e.durationLeft
+                    if e.index ~= nil and type(d) == 'number' and type(left) == 'number' and d > 0 then
+                        if left > 0 then live = true end
+                        elapsed = math.max(elapsed, d - left)
+                        idx[#idx + 1] = e.index
+                        local m = e.magnitudeThisFrame
+                        mags[#idx] = type(m) == 'number' and m or -1
+                    end
+                end
+                if live and #idx > 0 then
+                    out[#out + 1] = { id = sp.id, effects = idx, mags = mags, elapsed = math.floor(elapsed * 10 + 0.5) / 10 }
+                end
+            end
+        end
+    end)
+    if not ok then return nil end
+    return out
+end
+identity._snapActivesForSave = snapActivesForSave -- test handle
+
+-- ...and back at join, after the spellbook restore purged every active effect. Each entry is
+-- re-added with its rolled magnitudes and the time it had already run.
+local function restoreActives(list)
+    if type(list) ~= 'table' then return 0 end
+    local n = 0
+    for i, a in ipairs(list) do
+        if i > MAX_SAVED_ACTIVES then break end
+        if type(a) == 'table' and type(a.id) == 'string' and type(a.effects) == 'table' and #a.effects > 0 then
+            local magnitudes = {}
+            for k, ix in ipairs(a.effects) do
+                local m = type(a.mags) == 'table' and a.mags[k] or nil
+                if type(m) == 'number' and m >= 0 then magnitudes[ix] = m end
+            end
+            local okAdd = pcall(function()
+                Actor.activeSpells(self):add({ id = a.id, effects = a.effects, magnitudes = magnitudes,
+                    elapsed = type(a.elapsed) == 'number' and math.max(0, a.elapsed) or 0, quiet = true })
+            end)
+            if okAdd then n = n + 1 end
+        end
+    end
+    return n
 end
 
 -- Per-item state the record id cannot express: wear, remaining enchantment charge, and which
@@ -820,6 +878,20 @@ function identity.tick(now)
     -- active_spell_unknown, and the diff cache said it was sent, so the avatar never got it.
     -- The first pass after the gate opens sends every running effect, after the book and the
     -- inventory of the same tick.
+    -- OT3-278 (state F1): the persisted copy, at a low rate. An empty list is sent once, so a
+    -- cure or an expiry clears the record too.
+    -- The first save waits one interval: a restore's re-adds must be on the body before a
+    -- snapshot of it can replace the record's copy.
+    if baselineReady and nextAt.activesSave == 0 then nextAt.activesSave = now + INTERVALS.activesSave end
+    if baselineReady and now >= nextAt.activesSave then
+        nextAt.activesSave = now + INTERVALS.activesSave
+        local list = snapActivesForSave()
+        if list and (#list > 0 or last.activesSaved ~= 0) then
+            core.sendGlobalEvent('mpActivesSaveOut', { list = list })
+            last.activesSaved = #list
+        end
+    end
+
     if baselineReady and now >= nextAt.active then
         nextAt.active = now + INTERVALS.active
         local active, cured = snapActive()
@@ -903,7 +975,7 @@ function identity.reset()
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.
     last.acquired = nil
-    nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0 }
+    nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
     restoring = false
     pendingPhase2 = nil
@@ -1077,6 +1149,12 @@ local function applyPhase2(record)
         end
     end)
     if not ok then print('[mp] restore failed: ' .. tostring(err)) end
+    -- OT3-278 (state F1): the effects that were running at logout. After the purge above; not
+    -- seeded into last.active, so the next diff tick mirrors them onto the new avatar.
+    if type(record.actives) == 'table' and #record.actives > 0 then
+        local okA, n = pcall(restoreActives, record.actives)
+        print('[mp] restore: ' .. tostring(okA and n or 0) .. '/' .. #record.actives .. ' active effect(s) resumed')
+    end
     -- Form LAST. setWerewolf(true) takes a snapshot of the human attributes/skills and lays
     -- the werewolf modifiers over them; it must run after applyChargen (which rebuilds the
     -- player record and would undo it) AND after the base writes above, or the snapshot is

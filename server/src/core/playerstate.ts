@@ -1749,7 +1749,10 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     || (player.recentlyUsed?.get(id) ?? 0) > nowMs - ACTIVE_MAG_WINDOW_MS
     // ...or one credited since the last snapshot: looted or bought and drunk inside one diff,
     // it was never in the doc at all.
-    || (player.pendingAcquired?.get(id) ?? 0) > 0;
+    || (player.pendingAcquired?.get(id) ?? 0) > 0
+    // ...or one the character record carried over from the last session (OT3-278 state F1: the
+    // restore re-adds it on the client, and this diff mirrors it onto the new avatar).
+    || doc?.actives?.some((a) => a.id === id) === true;
   const unknown = add.find((op) => !known(op.id));
   if (unknown) {
     noteGain(ctx, player, 'active_spell_unknown', { id: unknown.id });
@@ -1839,8 +1842,55 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       }, 'now');
       p.peer.sendEvent('SelfSpells', { add: spellsAdd });
     }
+    if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }
+}
+
+// OT3-278 (state F1): THE TIMED EFFECTS RUNNING ON THE OWNER, for the next login. Before this the
+// only copy was the session map above, so a tab reload cured a Drain, a Paralysis or a curse and
+// lost a paid Fortify. The client sends its whole list every 10 s (identity.lua
+// snapActivesForSave); it REPLACES the stored one. An entry must name a source the server has
+// seen this character hold: a spell or item it knows (the PlayerActiveSpells test), one the
+// active diff already accepted this session, one the peer put on the avatar, or one the record
+// already carried. Anything else is dropped and counted, so a modified client cannot save itself
+// a buff it never had. The restore can only shorten an effect (magicbindings.cpp `elapsed`).
+export const MAX_SAVED_ACTIVES = 64;
+const MAX_ACTIVE_ELAPSED_S = 1_000_000;
+function handleActivesSave(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const t = tbl(body.get('list'));
+  if (!t) return false;
+  const doc = ctx.store.getCached(player.charId);
+  const sessionIds = new Set([...(player.actives?.values() ?? [])].map((a) => a.id));
+  const nowMs = Date.now();
+  const known = (id: string) => doc?.spells?.includes(id) === true || doc?.inventory?.some((i) => i.id === id) === true
+    || sessionIds.has(id) || player.peerActiveIds?.has(id) === true || doc?.actives?.some((a) => a.id === id) === true
+    || (player.recentlyUsed?.get(id) ?? 0) > nowMs - ACTIVE_MAG_WINDOW_MS || (player.pendingAcquired?.get(id) ?? 0) > 0;
+  const out: NonNullable<PlayerDoc['actives']> = [];
+  let dropped = 0;
+  for (const [, ev] of t) {
+    if (out.length >= MAX_SAVED_ACTIVES) { dropped++; continue; }
+    const e = tbl(ev);
+    const id = e ? recordId(e.get('id')) : undefined;
+    const fx = e ? tbl(e.get('effects')) : undefined;
+    const elapsed = e ? finite(e.get('elapsed')) : undefined;
+    if (!e || !id || !fx || fx.size === 0 || fx.size > MAX_EFFECT_INDEXES
+      || elapsed === undefined || elapsed < 0 || elapsed > MAX_ACTIVE_ELAPSED_S) { dropped++; continue; }
+    const effects: number[] = [];
+    for (const [, iv] of fx) {
+      const i = finite(iv);
+      if (i === undefined || !Number.isInteger(i) || i < 0 || i >= MAX_EFFECT_INDEXES) { effects.length = 0; break; }
+      effects.push(i);
+    }
+    const mags = magsOf(e, effects.length);
+    if (effects.length === 0 || mags === null || !known(id)) { dropped++; continue; }
+    out.push(mags ? { id, effects, mags, elapsed } : { id, effects, elapsed });
+  }
+  if (dropped > 0) noteGain(ctx, player, 'active_save_dropped', { dropped });
+  ctx.store.update(player.charId, (d) => {
+    if (out.length > 0) d.actives = out; else delete d.actives;
+  }, 'sweep');
+  return true;
 }
 
 // OT3-314: WHAT THE CLIENT'S OWN ENGINE PUT INTO ITS PACK that no server-seen event explains:
@@ -1887,6 +1937,7 @@ function handleItemGain(ctx: StateCtx, player: Player, body: LTable): boolean {
 
 const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => boolean> = {
   PlayerActiveSpells: handleActiveSpells,
+  PlayerActivesSave: handleActivesSave, // OT3-278 (state F1)
   PlayerAppearance: handleAppearance,
   PlayerEquipment: handleEquipment,
   PlayerStatsDynamic: handleStatsDynamic,

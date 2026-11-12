@@ -1110,6 +1110,12 @@ local function restoreTick()
         for k, id in pairs(record.spells) do spells[k] = worldmp.toLocal(id) end
         record.spells = spells
     end
+    -- OT3-278 (state F1): the saved active effects name records the same way.
+    if type(record.actives) == 'table' then
+        for _, a in ipairs(record.actives) do
+            if type(a) == 'table' and type(a.id) == 'string' then a.id = worldmp.toLocal(a.id) end
+        end
+    end
     player:sendEvent('MP_ApplyRecord', record)
     print('[mp] rejoin restore: ' .. granted .. ' item stack(s) granted, record forwarded')
 end
@@ -3195,6 +3201,15 @@ local eventHandlers = {
     -- Spellbook out, mapped — the sibling of mpEquipmentOut, and for the same reason: the
     -- custom-record registry is global-only, so a player-script send would put a raw local
     -- dynamic id on the wire.
+    -- OT3-278 (state F1): the persisted copy of every running effect (identity.lua
+    -- snapActivesForSave), net ids like the diff below.
+    mpActivesSaveOut = function(data)
+        local out = {}
+        for i, e in ipairs(data.list or {}) do
+            out[i] = { id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags, elapsed = e.elapsed }
+        end
+        mp.sendEvent('PlayerActivesSave', { list = out })
+    end,
     mpActiveSpellsOut = function(data)
         local function mapped(list)
             local out = {}

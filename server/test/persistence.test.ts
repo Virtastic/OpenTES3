@@ -183,6 +183,13 @@ test('m2 state sync end to end', async (t) => {
     a.sendEvent('PlayerSpellbook', { add: ['fire_bite', 'heal_companion'], remove: [] });
     a.sendEvent('PlayerSpellbook', { add: [], remove: ['heal_companion'] });
     a.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 250 }, { id: 'p_restore_health_s', n: 3 }] });
+    // OT3-278 (state F1): the running effects. A source the character holds is kept; one it was
+    // never seen to hold is dropped (a modified client cannot save itself a buff).
+    a.sendEvent('PlayerActivesSave', { list: [
+      { id: 'fire_bite', effects: [0], mags: [7], elapsed: 12.5 },
+      { id: 'p_restore_health_s', effects: [0, 1], elapsed: 3 },
+      { id: 'someone_elses_fortify', effects: [0], elapsed: 0 },
+    ] });
     a.sendMove({ x: 111, y: 222, z: 333 }); // freshest pose -> position at flush time
     a.sendEvent('ChatSend', { text: 'sync' }); // fence: all prior frames processed
     await a.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'sync');
@@ -204,7 +211,12 @@ test('m2 state sync end to end', async (t) => {
         levelProgress?: { progress: number; attributes?: Record<string, number>; specializations?: Record<string, number> } };
       spells: string[];
       position: { cellKey: string; x: number; y: number; z: number };
+      actives?: unknown;
     };
+    assert.deepEqual(rec.actives, [
+      { id: 'fire_bite', effects: [0], mags: [7], elapsed: 12.5 },
+      { id: 'p_restore_health_s', effects: [0, 1], elapsed: 3 },
+    ], 'the timed effects come back with the time they had run; the unknown source was dropped');
     assert.deepEqual(rec.appearance, APPEARANCE);
     assert.deepEqual(rec.equipment, { '0': 'iron_helmet', '16': 'iron_longsword' }); // JSON keys are strings
     assert.deepEqual(rec.inventory, [{ id: 'gold_001', n: 250 }, { id: 'p_restore_health_s', n: 3 }]);

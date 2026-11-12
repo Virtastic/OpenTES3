@@ -153,6 +153,9 @@ export interface Player {
   // The owner's live temporary effects (key = the owner's instance id), so a late joiner can
   // be shown an invisible or lit friend. Session-only: an effect outlives nothing.
   actives?: Map<string, { key: string; id: string; effects?: number[] }>;
+  // OT3-278 (state F1): record ids the PEER put on this avatar this session (AvatarEffectsBatch),
+  // so the persisted copy (PlayerActivesSave) may name an NPC's curse the player never owned.
+  peerActiveIds?: Set<string>;
   // Sliding-window budget for CLIENT-asserted restoration while the peer owns this player's
   // bars (potions, rest, self-heal -- all still client-side until the intent tier). Without a
   // bound, "a raise is a restoration" is an immortality exploit: a modified client claims full

@@ -797,7 +797,7 @@ do
     g:find('if walked then return end', 1, true) ~= nil
     and g:find('parseExteriorKey(prevCell) ~= nil and parseExteriorKey(data.cellKey) ~= nil', 1, true) ~= nil)
   check('identity.lua diffs active effects at 0.1 s (201)',
-    idn:find('active = 0.1 }', 1, true) ~= nil)
+    idn:find('active = 0.1, activesSave = 10.0 }', 1, true) ~= nil)
   check('puppet.lua near-tier snap 256 and a held run flag (211)',
     pp:find('local SNAP_BY_TIER = { [0] = 256', 1, true) ~= nil
     and pp:find('self.controls.run = run or now < runUntil', 1, true) ~= nil)
@@ -6409,6 +6409,75 @@ do
   id.tick(2.0)
   check('the restored state is the baseline: nothing is echoed back to the server',
     #levelEvents(e.calls) == before, (#levelEvents(e.calls) - before) .. ' PlayerLevel sent')
+end
+
+do
+  -- OT3-278 (state F1): every timed effect, own AND peer-applied, is saved for the next login
+  -- with the game seconds it has run, at a low rate; constant and equipment effects are not.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  e.setActive({
+    { id = 'fire_bite', activeSpellId = '1', temporary = true, effects = {
+      { index = 0, duration = 30, durationLeft = 18, magnitudeThisFrame = 7 } } },
+    { id = 'ring_of_x', activeSpellId = '2', temporary = true, fromEquipment = true, effects = {
+      { index = 0, duration = 30, durationLeft = 10, magnitudeThisFrame = 5 } } },
+    { id = 'ability_y', activeSpellId = '3', temporary = false, effects = { { index = 0 } } },
+    { id = 'npc_curse', activeSpellId = '4', temporary = true, effects = {
+      { index = 0, duration = 60, durationLeft = 59, magnitudeThisFrame = 3 },
+      { index = 1 } } }, -- an instant effect in the same spell is not re-added
+  })
+  id.notePeerEffect('npc_curse', true) -- the peer put it on us: the avatar diff skips it, the save must not
+  id.markBaselineReady()
+  local function saves() local out = {} for _, ev in ipairs(e.calls.events) do if ev.name == 'mpActivesSaveOut' then out[#out + 1] = ev.body end end return out end
+  id.tick(0)
+  check('the effects save waits one interval after the baseline', #saves() == 0, #saves() .. ' sent')
+  id.tick(10.5)
+  local sv = saves()
+  local list = sv[#sv] and sv[#sv].list or {}
+  local byId = {}
+  for _, a in ipairs(list) do byId[a.id] = a end
+  check('a timed effect is saved with its elapsed game seconds and rolled magnitude',
+    byId.fire_bite and byId.fire_bite.elapsed == 12 and byId.fire_bite.mags[1] == 7 and byId.fire_bite.effects[1] == 0,
+    byId.fire_bite and ('elapsed=' .. tostring(byId.fire_bite.elapsed)) or 'missing')
+  check('...a peer-applied curse is saved too (a relog must not cure it)', byId.npc_curse ~= nil and #byId.npc_curse.effects == 1)
+  check('...equipment and non-temporary effects are not', byId.ring_of_x == nil and byId.ability_y == nil)
+  e.setActive({})
+  id.tick(21)
+  sv = saves()
+  check('the last effect ending sends one empty list (clears the record)', #sv == 2 and #sv[2].list == 0, #sv .. ' saves')
+  id.tick(32)
+  check('...and nothing after that', #saves() == 2)
+end
+
+do
+  -- ...and the restore re-adds each one, after the spellbook purge, with its elapsed time.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local added = {}
+  e.setActive(setmetatable({}, { __index = { add = function(_, o)
+    e.calls.seq[#e.calls.seq + 1] = 'activeAdd:' .. o.id
+    added[#added + 1] = o
+  end } }))
+  id.applyRecord({ stats = { level = 1 }, spells = { 'fire_bite' }, actives = {
+    { id = 'fire_bite', effects = { 0 }, mags = { 7 }, elapsed = 12 },
+    { id = 'npc_curse', effects = { 0, 2 }, mags = { 3, -1 }, elapsed = 1 },
+    { id = 'bad' }, -- malformed: skipped
+  } })
+  e.advance(1.0)
+  id.equipRetryTick(e.now())
+  check('the restore re-adds every saved effect', #added == 2, #added .. ' added')
+  check('...with the time it had already run', added[1] and added[1].elapsed == 12 and added[2].elapsed == 1)
+  check('...and its rolled magnitudes keyed by effect index (-1 = engine rolls)',
+    added[1] and added[1].magnitudes[0] == 7 and added[2].magnitudes[0] == 3 and added[2].magnitudes[2] == nil)
+  local clearAt, addAt
+  for i, s in ipairs(e.calls.seq) do
+    if s == 'clearActive' then clearAt = i end
+    if s == 'activeAdd:fire_bite' and not addAt then addAt = i end
+  end
+  check('...after the spellbook restore purged the active list', clearAt and addAt and addAt > clearAt,
+    'clear=' .. tostring(clearAt) .. ' add=' .. tostring(addAt))
 end
 
 do
