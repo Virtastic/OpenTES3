@@ -1166,6 +1166,34 @@ do
     and plSrc:find('MP_SelfStolen = function(data) identity.applyStolen(data.list) end', 1, true) ~= nil)
 end
 
+-- OT3-505: a rest ambush in a peer-simulated cell is forwarded as a script spawn.
+print('waitdialog.cpp / objects.lua -- OT3-505 the rest ambush is asked of the peer (a spawn note)')
+do
+  local wd = io.open('./openmw/apps/openmw/mwgui/waitdialog.cpp'):read('*a')
+  check('the creature is rolled when the rest begins, and only a named one interrupts it',
+    wd:find('mInterruptCreature = MWMechanics::getLevelledItem(list, true, world->getPrng());', 1, true) ~= nil
+    and wd:find('if (!mInterruptCreature.empty())\n                            {\n                                mInterruptAt = hoursToWait - interruptAtHoursRemaining;', 1, true) ~= nil)
+  check('the interruption leaves a spawn note for it, and the local roll stays for a world with no peer',
+    wd:find('note.mKind = "spawn";', 1, true) ~= nil and wd:find('note.mRecordId = mInterruptCreature.serializeText();', 1, true) ~= nil
+    and wd:find('else if (MWMP::localSpawnsEnabled())\n            MWBase::Environment::get().getWorld()->spawnRandomCreature(mInterruptCreatureList);', 1, true) ~= nil)
+  fresh()
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local envA = stubs.install({})
+  local tyA = package.loaded['openmw.types']
+  tyA.Weapon = tyA.Weapon or {}
+  tyA.Weapon.TYPE = tyA.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objA = require('scripts.mp.objects')
+  objA.onScriptNote({ kind = 'spawn', recordId = 'rat', count = 1, cellKey = '-2,-9', x = 10, y = 20, z = 30, script = '' })
+  local req
+  for _, c in ipairs(envA.calls.events) do if c.name == 'ObjectSpawnRequest' then req = c.body end end
+  check('a note with no script (the ambush) goes out as an actor ObjectSpawnRequest at the rolled spot',
+    req ~= nil and req.actor == true and req.recordId == 'rat' and req.cellKey == '-2,-9' and req.count == 1
+    and req.x == 10 and req.y == 20 and req.z == 30)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- ================================ identity.lua: the restore reports a class it could not apply
 -- The other half of the live report -- "the class too". applyChargen sets the class from
 -- record.appearance.class, then phase 2 writes record.stats.attributes over the rebuilt character

@@ -65,6 +65,9 @@ namespace MWGui
 
         int mInterruptAt;
         ESM::RefId mInterruptCreatureList;
+        // OT3-505: multiplayer, a peer simulating the cell: the ambush creature rolled when the
+        // rest began, asked of the peer when the rest is interrupted. Empty otherwise.
+        ESM::RefId mInterruptCreature;
 
         WaitDialogProgressBar mProgressBar;
 

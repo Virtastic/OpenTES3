@@ -1,11 +1,14 @@
 #include "waitdialog.hpp"
 
+#include <cmath>
+
 #include <MyGUI_InputManager.h>
 #include <MyGUI_ProgressBar.h>
 #include <MyGUI_ScrollBar.h>
 
 #include <components/misc/rng.hpp>
 
+#include <components/esm3/loadlevlist.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/misc/strings/format.hpp>
 #include <components/settings/values.hpp>
@@ -21,9 +24,11 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/refdata.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
+#include "../mwmechanics/levelledlist.hpp"
 #include "../mwmechanics/npcstats.hpp"
 
 #include "../mwmp/puppets.hpp"
@@ -202,6 +207,7 @@ namespace MWGui
 
         // FIXME: move this somewhere else?
         mInterruptAt = -1;
+        mInterruptCreature = ESM::RefId();
         MWWorld::Ptr player = world->getPlayerPtr();
         if (mSleeping && player.getCell()->isExterior())
         {
@@ -220,12 +226,26 @@ namespace MWGui
                         float fSleepRestMod
                             = world->getStore().get<ESM::GameSetting>().find("fSleepRestMod")->mValue.getFloat();
                         int interruptAtHoursRemaining = int(fSleepRestMod * hoursToWait);
-                        // Multiplayer (OT3-278): with a peer simulating the cell the ambush is
-                        // never spawned (onWaitingInterrupted), so no interruption either.
                         if (interruptAtHoursRemaining != 0 && MWMP::localSpawnsEnabled())
                         {
                             mInterruptAt = hoursToWait - interruptAtHoursRemaining;
                             mInterruptCreatureList = region->mSleepList;
+                        }
+                        else if (interruptAtHoursRemaining != 0)
+                        {
+                            // Multiplayer (OT3-505): a peer simulates the cell, so the ambush is
+                            // the peer's to spawn (onWaitingInterrupted asks for it). The
+                            // creature is rolled NOW, against this player's level, and the
+                            // sleep is interrupted only if the roll named one.
+                            const ESM::CreatureLevList* list
+                                = world->getStore().get<ESM::CreatureLevList>().search(region->mSleepList);
+                            if (list != nullptr)
+                                mInterruptCreature = MWMechanics::getLevelledItem(list, true, world->getPrng());
+                            if (!mInterruptCreature.empty())
+                            {
+                                mInterruptAt = hoursToWait - interruptAtHoursRemaining;
+                                mInterruptCreatureList = region->mSleepList;
+                            }
                         }
                     }
                 }
@@ -275,7 +295,29 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->messageBox("#{sSleepInterrupt}");
         // Multiplayer client: a runtime actor spawn is the peer's to make (mwmp/puppets.hpp
         // localSpawnsEnabled); a local roll would be a creature only the sleeper sees.
-        if (MWMP::localSpawnsEnabled())
+        if (!mInterruptCreature.empty())
+        {
+            // OT3-505: the ambush rolled in startWaiting, forwarded as a script spawn (the
+            // same note a PlaceAtPC leaves: scripts/mp asks the server, the peer makes it,
+            // private to this character under [sharing] privateScriptSpawns). Where vanilla
+            // puts it: 220 units ahead of the sleeper (World::spawnRandomCreature).
+            const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            if (player.isInCell())
+            {
+                const ESM::Position pos = player.getRefData().getPosition();
+                MWMP::ScriptNote note;
+                note.mKind = "spawn";
+                note.mRecordId = mInterruptCreature.serializeText();
+                note.mCount = 1;
+                note.mCellKey = MWMP::cellKeyOf(*player.getCell());
+                note.mPos[0] = pos.pos[0] + std::sin(pos.rot[2]) * 220.f;
+                note.mPos[1] = pos.pos[1] + std::cos(pos.rot[2]) * 220.f;
+                note.mPos[2] = pos.pos[2];
+                MWMP::recordScriptNote(note);
+            }
+            mInterruptCreature = ESM::RefId();
+        }
+        else if (MWMP::localSpawnsEnabled())
             MWBase::Environment::get().getWorld()->spawnRandomCreature(mInterruptCreatureList);
         stopWaiting();
     }
