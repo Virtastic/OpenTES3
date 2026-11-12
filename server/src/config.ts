@@ -90,6 +90,9 @@ export interface Config {
     alertActivePerCell: number;
     /** An admitted key whose holders are online but not near keeps its slot this long. */
     releaseGraceSec: number;
+    /** OT3-274: ghost targets (another phase's actor someone is engaged with) shown per viewer,
+     *  nearest first. 0 = ghost players only. Not a peer phase: costs relay bytes only. */
+    maxGhostTargetsPerViewer: number;
     /** TEST ONLY (OT3-209 soak): every online character gets one synthetic peer-visible fact in
      *  the cell it stands in, variant = hash(charId) mod this. 0 = off. Refused unless
      *  [login] allowHarnessAuth is on. */
@@ -470,10 +473,11 @@ function parsePhases(t: Tree): Config['phases'] {
   const releaseGraceSec = optNum(t, 'phases', 'releaseGraceSec', 30);
   if (!(releaseGraceSec >= 0)) fail('[phases].releaseGraceSec', 'a number >= 0');
   const soakVariantsPerCell = int('soakVariantsPerCell', 0, 0, 16);
+  const maxGhostTargetsPerViewer = int('maxGhostTargetsPerViewer', 6, 0, 64);
   if (soakVariantsPerCell > 0 && (t['login'] as Tree | undefined)?.['allowHarnessAuth'] !== true) {
     fail('[phases].soakVariantsPerCell', '0 unless [login] allowHarnessAuth = true (synthetic facts are a soak-test affordance)');
   }
-  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, soakVariantsPerCell };
+  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell };
 }
 
 /**

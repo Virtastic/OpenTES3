@@ -390,6 +390,7 @@ local function onHitIntercept(attack)
             tostring(actorKey), tostring(playerId)))
     end
     if degraded then return false end -- nobody simulates: the swing cancels, lands nowhere
+    if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return false end -- OT3-274: a ghost is untouchable
     if not playerId and not actorKey then return end -- not a live puppet: let the engine be
     local weapon = attack.weapon
     core.sendGlobalEvent('mpCombatHit', {
@@ -455,6 +456,7 @@ local function forwardMagicHits()
         return
     end
     if not hits or #hits == 0 then return end
+    if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return end -- OT3-274: drained, never forwarded
     mp.set('magicFwd', 'drained:' .. tostring(#hits))
     -- Per hit: the record's effect INDEX (the owner applies only the effects that hit, not
     -- the whole record -- backlog 250) and its own beneficial word. The cast as a whole is

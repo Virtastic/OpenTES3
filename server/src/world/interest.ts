@@ -33,6 +33,9 @@ export class Interest {
   private phaseKeyFn?: (p: Player, cellKey: string) => string | undefined;
   /** Recipients visited by inPhases (tests: a tagged relay touches matching players only). */
   phaseVisits = 0;
+  /** OT3-274: a player moved cell / left (gone), or a cell's phase groups were rebuilt (no
+   *  player). The ghost view (phase/ghosts.ts) recomputes; a no-op unless someone is engaged. */
+  onRegroup?: (p: Player | undefined, gone: boolean) => void;
 
   add(p: Player): void {
     if (this.at.has(p)) return;
@@ -40,6 +43,7 @@ export class Interest {
     this.bucketAdd(p, p.cellKey);
     if (p.system === true) this.sys.add(p);
     this.phaseEnter(p, p.cellKey);
+    this.onRegroup?.(p, false);
   }
 
   remove(p: Player): void {
@@ -48,6 +52,7 @@ export class Interest {
     this.bucketDel(p, this.at.get(p));
     this.at.delete(p);
     this.sys.delete(p);
+    this.onRegroup?.(p, true);
   }
 
   /** The player's cellKey changed. A player not in the index (not yet in the world) is ignored. */
@@ -60,6 +65,7 @@ export class Interest {
     this.at.set(p, to);
     this.bucketAdd(p, to);
     this.phaseEnter(p, to);
+    this.onRegroup?.(p, false);
   }
 
   /** OT3-267: how a player's phase key for a cell is read (WorldState: the viewer's character,
@@ -72,12 +78,14 @@ export class Interest {
     this.phased.set(cellKey, new Map());
     this.phaseAt.set(cellKey, new Map());
     this.near(cellKey, (p) => this.phaseJoin(cellKey, p));
+    this.onRegroup?.(undefined, false);
   }
 
   /** The cell has no tagged actors any more. */
   untrackPhases(cellKey: string): void {
     this.phased.delete(cellKey);
     this.phaseAt.delete(cellKey);
+    this.onRegroup?.(undefined, false);
   }
 
   /** Re-read every near player's key for a tracked cell (a fact changed). No-op otherwise. */
@@ -99,8 +107,8 @@ export class Interest {
     };
     for (const k of keys) if (k !== SYSTEM_PHASE_GROUP) visit(groups.get(k));
     visit(groups.get(SYSTEM_PHASE_GROUP));
-    // TODO(P12, ghosts): a ghost subscriber of this cell's tag set joins here as one more
-    // group keyed by the tag-set id (e.g. groups.get(`\0ghost:${id}`)), flagged ghost on the wire.
+    // OT3-274: ghost subscribers of a tag set are NOT visited here: they get a different
+    // (ghost-addressed) payload, built and sent by the relay from phase/ghosts.ts groupsFor.
   }
 
   private phaseKeyOf(p: Player, cellKey: string): string {

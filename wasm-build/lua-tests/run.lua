@@ -6524,7 +6524,7 @@ do
     lb:find('e["order"] = true;', 1, true) ~= nil and lb:find('e["value"] = n.mValue;', 1, true) ~= nil
     and lb:find('n.mKind == "ai") // ai: a wander', 1, true) ~= nil and lb:find('api["castSpell"]', 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  check('global.lua merges the scriptorders handlers', gl:find("require('scripts.mp.scriptorders') })", 1, true) ~= nil)
+  check('global.lua merges the scriptorders handlers', gl:find("require('scripts.mp.scriptorders'), require('scripts.mp.ghosts') })", 1, true) ~= nil)
   check('scriptorders.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptorders.lua', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller sums a relative order while it waits', av:find("local relative = (n.kind == 'aisetting' or n.kind == 'stat')", 1, true) ~= nil)
@@ -7475,7 +7475,7 @@ do
   local chain = gl:find('eventHandlers[name] = base and function(data) base(data); fn(data) end or fn\n    end\nend)(av.handlers)', 1, true)
   check('the chain onto av.handlers comes AFTER the client handlers are defined (and after the module merge)',
     client ~= nil and chain ~= nil and chain > client
-    and chain > gl:find("require('scripts.mp.scriptorders') })", 1, true))
+    and chain > gl:find("require('scripts.mp.scriptorders')", 1, true))
 end
 
 
@@ -7605,6 +7605,106 @@ do
   check('actors.lua: an escort copy joins its player\'s followers (carried through doors)',
     al:find('follow = followVariant, -- OT3-271', 1, true) ~= nil and al:find("followersOf[playerId][key] = { obj = obj, escort = escort }", 1, true) ~= nil)
   package.loaded['scripts.mp.variants'] = nil
+end
+
+-- OT3-274: ghosts on a viewer's client (scripts/mp/ghosts.lua): a player puppet fades to a local
+-- Chameleon while engaged across phases; a ghost target is a local copy, tagged out of our
+-- physics/melee, driven by ghost-addressed poses, inert, faded out and removed at the end.
+print('OT3-274 ghosts.lua -- ghost players, ghost targets, inertness')
+do
+  package.loaded['scripts.mp.ghosts'] = nil
+  local env = stubs.install({})
+  local W = package.loaded['openmw.world']
+  local tags, removed, created, scripts, sent, cham = {}, {}, {}, {}, {}, {}
+  env.mp.setRefPhases = function(obj, keys) tags[obj.id] = (#keys > 0) and table.concat(keys, '+') or nil end
+  local function mkObj(id, rid, extra)
+    local o = { id = id, recordId = rid, count = 1, cell = { isExterior = true }, position = { x = 1, y = 2, z = 3 } }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return not removed[self.id] end
+    function o:remove() removed[self.id] = true end
+    function o:teleport() end
+    function o:addScript(path, init) scripts[self.id] = init end
+    function o:sendEvent(name, data) sent[#sent + 1] = { id = self.id, name = name, data = data } end
+    return o
+  end
+  local me = mkObj('me', 'player')
+  W.players = { me }
+  local puppetA = mkObj('puppetA', 'generated:a')
+  local orig = mkObj('origX', 'smuggler')
+  local n = 0
+  W.createObject = function(rid) n = n + 1; local o = mkObj('ghost' .. n, rid); created[#created + 1] = o; return o end
+  env.types.Actor.activeEffects = function(obj)
+    return { modify = function(_, v, eff) if eff == 'chameleon' then cham[obj.id] = (cham[obj.id] or 0) + v end end }
+  end
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(t, fn) handlers[#handlers + 1] = fn end }
+  local ghosts = require('scripts.mp.ghosts')
+  local clock = 0
+  local function run(sec) local stop = clock + sec; while clock < stop do clock = clock + 0.1; ghosts.tick(clock) end end
+  ghosts.init({ playerObjOf = function(id) return id == 7 and puppetA or nil end })
+  check('two activation refusals registered (NPC, creature)', #handlers == 2)
+
+  -- ghost player
+  ghosts.handlers.MP_PlayerGhost({ id = 7, on = true })
+  run(1)
+  check('a ghost player fades in to Chameleon 60 on its puppet (local only)', cham.puppetA == 60, tostring(cham.puppetA))
+  check('nothing travelled on the wire', #env.calls.events == 0)
+  ghosts.handlers.MP_PlayerGhost({ id = 7, on = false })
+  run(1)
+  check('off: faded back to solid, state forgotten', cham.puppetA == 0 and ghosts.dump() == '', ghosts.dump())
+  ghosts.handlers.MP_PlayerGhost({ id = 7 }) -- off for a player never on
+  ghosts.handlers.MP_PlayerGhost(nil)
+  check('malformed / unknown: nothing', ghosts.dump() == '')
+
+  -- ghost target
+  local gid = ghosts.GHOST_ID_BASE + 3
+  ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = '3,4', ref = orig })
+  check('subscribed: no body before the first pose; our player tagged out of its phase',
+    ghosts.dump() == 'g3=none/0' and tags.me == ghosts.VIEWER_PHASE, ghosts.dump())
+  check('a ghost id is a ghost net id, a real one is not', ghosts.isGhostNet(gid) and not ghosts.isGhostNet(12) and not ghosts.isGhostNet(nil))
+  ghosts.pose({ net = gid, x = 10, y = 20, z = 30 }, 2)
+  local g = created[1]
+  check('first pose: a local copy of the same record, tagged the ghost phase, puppet-driven under g:<gid>',
+    g ~= nil and g.recordId == 'smuggler' and tags[g.id] == ghosts.GHOST_PHASE and scripts[g.id].actorKey == 'g:' .. gid)
+  local pose = sent[#sent]
+  check('the pose goes to the ghost, never to our solid copy', pose.id == g.id and pose.name == 'MP_Pose' and pose.data.actorKey == 'g:' .. gid)
+  check('the original was not touched', tags.origX == nil and not removed.origX and cham.origX == nil)
+  check('isGhost: the copy yes, the original no', ghosts.isGhost(g) and not ghosts.isGhost(orig))
+  check('activation of the ghost is refused; of anything else passes', handlers[1](g) == false and handlers[1](orig) == nil)
+  check('a snap request for g:<gid> finds the ghost', ghosts.objOfKey('g:' .. gid) == g and ghosts.objOfKey('c:1:1') == nil)
+  ghosts.pose({ net = ghosts.GHOST_ID_BASE + 99, x = 0, y = 0, z = 0 }, 2) -- not subscribed
+  check('an unsubscribed ghost id builds nothing', #created == 1)
+  run(1)
+  check('the ghost fades in', cham[g.id] == 60, tostring(cham[g.id]))
+  ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = '3,4', ref = orig, dead = true })
+  check('dead: the copy is killed locally', sent[#sent].name == 'MP_Kill' and sent[#sent].id == g.id)
+  ghosts.handlers.MP_GhostActorEnd({ gid = gid })
+  check('end: still there while it fades', not removed[g.id])
+  run(1)
+  check('faded out, removed, untagged; our player untagged when no ghost is left',
+    removed[g.id] and tags[g.id] == nil and tags.me == nil and ghosts.dump() == '', ghosts.dump())
+  -- a corpse ghost with no pose stream: stood up beside the looter, killed
+  ghosts.handlers.MP_GhostActor({ gid = gid + 1, of = 7, cellKey = '3,4', ref = orig, dead = true })
+  local c = created[2]
+  check('a corpse ghost appears beside the looter and is killed', c ~= nil and sent[#sent].name == 'MP_Kill' and sent[#sent].id == c.id)
+  ghosts.handlers.MP_GhostActorEnd({ gid = gid + 1 })
+  ghosts.handlers.MP_GhostActorEnd({ gid = gid + 50 }) -- unknown
+  ghosts.reset()
+  check('reset clears everything', ghosts.dump() == '' and tags.me == nil)
+
+  -- wiring
+  local MP = './openmw/files/data/scripts/mp/'
+  local ac = io.open(MP .. 'actors.lua'):read('*a')
+  local pu = io.open(MP .. 'puppet.lua'):read('*a')
+  local qu = io.open(MP .. 'quests.lua'):read('*a')
+  check('actors.lua routes ghost-addressed entries to ghosts.pose', ac:find('if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end', 1, true) ~= nil)
+  check('actors.lua never streams, names or re-puppets a ghost', ac:find('and not ghosts.isGhost(obj) then', 1, true) ~= nil)
+  check('actors.tick drives the fades', ac:find('ghosts.tick(now)', 1, true) ~= nil)
+  check('puppet.lua cancels a hit on a ghost and never forwards its magic',
+    pu:find("if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return false end", 1, true) ~= nil
+    and pu:find("if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return end", 1, true) ~= nil)
+  check('quests.lua: no dialogue lock asked for a ghost', qu:find("require('scripts.mp.ghosts').isGhost(obj) then return false end", 1, true) ~= nil)
+  package.loaded['scripts.mp.ghosts'] = nil
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

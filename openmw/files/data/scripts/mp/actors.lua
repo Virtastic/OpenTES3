@@ -16,6 +16,7 @@ local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
 -- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
 local variants = require('scripts.mp.variants')
+local ghosts = require('scripts.mp.ghosts') -- OT3-274
 
 local actors = {}
 
@@ -146,7 +147,8 @@ local function actorsByCell()
     for _, obj in ipairs(world.activeActors) do
         if obj:isValid()
             and not types.Player.objectIsInstance(obj)
-            and not deps.isMpPuppetFn(obj) then
+            and not deps.isMpPuppetFn(obj)
+            and not ghosts.isGhost(obj) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
             local key = cellKeyOf(obj.cell)
             if key then
                 local list = out[key]
@@ -709,7 +711,8 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
     local now = core.getRealTime()
     batchesIn = batchesIn + 1
     for _, e in ipairs(batch) do
-        local obj = actorOf(e)
+        local obj = nil
+        if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end -- OT3-274: a ghost-addressed entry
         if obj and not types.Player.objectIsInstance(obj) then
             local key = refKeyOf(obj)
             if not puppetActors[key] then
@@ -1397,7 +1400,7 @@ end
 
 -- Snap service for actor puppets that diverged (routed here from global.lua's mpSnapRequest).
 function actors.snapActor(actorKey, pos)
-    local obj = resolveRefKey(actorKey)
+    local obj = ghosts.objOfKey(actorKey) or resolveRefKey(actorKey) -- OT3-274: 'g:<gid>' is a ghost
     if obj and obj:isValid() then
         local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
         -- WITH ITS FACING. A snap that kept the old yaw left the body inside the 64 u gate,
@@ -1486,6 +1489,7 @@ end
 function actors.tick(now)
     actors.flushSettlingMoves(now)
     variants.tick(now) -- OT3-268
+    ghosts.tick(now) -- OT3-274: ghost fades
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -1635,6 +1639,7 @@ function actors.init(d)
         aiSettings = actors.aiSettings,
         follow = followVariant, -- OT3-271
     })
+    ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274
 end
 
 return actors

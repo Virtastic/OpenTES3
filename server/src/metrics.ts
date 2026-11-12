@@ -505,6 +505,11 @@ export const metrics = {
   phaseFactsMax: reg(new Gauge('omwmp_phase_facts_per_character_max', 'Facts held by the online character with the most (all cells).')),
   // TODO(OT3-268): collector from phase/variants.ts once it lands; until then nothing feeds it (0).
   phaseVariantsMax: reg(new Gauge('omwmp_phase_variants_max_per_cell', 'Most ref variants registered for one cell (OT3-268; 0 until wired).')),
+  // OT3-274: ghosts (phase/ghosts.ts). A relay/view feature: never a peer phase slot.
+  phaseGhostPlayers: reg(new Gauge('omwmp_phase_ghost_players', 'Viewer->player ghost pairs shown (a player acting on something absent from the viewer\'s phase).')),
+  phaseGhostTargets: reg(new Gauge('omwmp_phase_ghost_targets', 'Ghost targets shown, summed over viewers (cap [phases] maxGhostTargetsPerViewer each).')),
+  phaseGhostTargetsMaxPerViewer: reg(new Gauge('omwmp_phase_ghost_targets_max_per_viewer', 'Most ghost targets shown to one viewer.')),
+  phaseGhostEngagements: reg(new Gauge('omwmp_phase_ghost_engagements', 'Open or lingering engagements of players with a phased ref.')),
   phaseTagSetWraps: reg(new Counter('omwmp_phase_tagset_id_wraps_total', 'Per-cell actor tag-set ids that ran past 255 and restarted at 1 (phase/stream.ts).', [])),
 };
 

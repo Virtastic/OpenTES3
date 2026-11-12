@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
+import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
 import { VariantRegistry, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import type { ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
@@ -749,6 +750,9 @@ export class WorldState {
   ) {
     // OT3-267: the interest index groups recipients of a phase-tagged cell by their key for it.
     this.roster.interest.setPhaseKey((p, cellKey) => this.viewerPhaseKey(p, cellKey));
+    // OT3-274: a viewer's cell or phase group changed: the ghosts they see may have (no-op unless
+    // someone is engaged across phases); a player who left takes their ghosts with them.
+    this.roster.interest.onRegroup = (p, gone) => { if (gone && p) this.ghosts.forget(p.id); else this.ghosts.touch(); };
     this.authority = new Authority({
       grant: (playerId, cellKey, epoch, snapshot) => {
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot });
@@ -869,6 +873,28 @@ export class WorldState {
   /** What the peer was last sent as each cell's phaseRefs, and the tag-set ids of its batches. */
   readonly phaseStream = new PhaseStreamState();
 
+  /** OT3-274: ghost players and ghost targets per viewer (phase/ghosts.ts). */
+  readonly ghosts: Ghosts = new Ghosts({
+    get: (id) => this.roster.get(id),
+    near: (cellKey, fn) => this.roster.interest.near(cellKey, fn),
+    present: (v, cellKey, refKey, vphase) => vphase !== undefined
+      ? (this.viewerPhaseKey(v, cellKey) ?? BASE_PHASE) === vphase
+      : this.refPresentFor(v, cellKey, refKey),
+    setIdOf: (cellKey, refKey, vphase) => this.phaseStream.setIdOf(cellKey, refKey, vphase),
+    dead: (cellKey, refKey, vphase) => vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.state === 'dead',
+    refBody: (refKey) => { const r = parseRefKey(refKey); return r ? objRefToJs(r) as Record<string, JsLike> : undefined; },
+    now: () => Date.now(),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+  });
+
+  /** OT3-274: `p` acts on (cell, ref): an actor when the holder streams it or it is a variant. */
+  engageGhost(p: Player, kind: EngageKind, cellKey: string, refKey: string, opts: { vphase?: string; pulse?: boolean; linger?: number } = {}): void {
+    if (p.system === true || !this.phaseStream.phased(cellKey)) return; // unphased: every ref is in every phase
+    const actor = opts.vphase !== undefined || this.actorRefs.get(cellKey)?.has(refKey) === true;
+    this.ghosts.engage(p.id, kind, cellKey, refKey, { ...opts, actor });
+  }
+
   // OT3-291: client-class script orders on peer-owned actors (core/scriptorders.ts).
   readonly scriptOrders = new ScriptOrders({
     holderOf: (cellKey) => this.authority.holderOf(cellKey),
@@ -900,8 +926,16 @@ export class WorldState {
   /** Is `refKey` present in the phase `p` sees `cellKey` in? Untagged refs, unphased cells and
    *  the system peer: always. One map lookup per call; no scan. */
   refPresentFor(p: Player, cellKey: string, refKey: string): boolean {
-    if (p.system === true || !this.phaseStream.phased(cellKey)) return true;
+    if (p.system === true) return true;
+    if (refKey.charCodeAt(0) === 110 /* n */ && isGhostNetRef(refKey)) return false; // OT3-274: a ghost is nobody's to touch
+    if (!this.phaseStream.phased(cellKey)) return true;
     return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+  }
+
+  /** OT3-274: a request naming a ghost target (a viewer-local object with no server ref). */
+  ghostRefused(p: Player, name: string, refKey: string): void {
+    metrics.phaseRefused.inc({ event: name });
+    log('warn', 'phase.refused', { from: p.name, name, refKey, reason: 'ghost' });
   }
 
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
@@ -1083,6 +1117,7 @@ export class WorldState {
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
     log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
+    this.ghosts.releaseRef(cellKey, ref.key, vphase); // OT3-274: the fight's ghosts fade; the corpse ghost shows dead
   }
 
   /** Is anyone (human, in world) in phase `phase` of `cellKey`, in or beside it? */
@@ -1110,6 +1145,8 @@ export class WorldState {
     if (opts.seed && r.created) this.variants.noteStats(cellKey, refKey, phase, opts.seed); // OT3-269: the withheld first blow
     log('info', 'phase.variant_request', { cellKey, key: refKey, phase, created: r.created });
     this.resendPeerCell(cellKey);
+    const fighter = opts.combat !== undefined ? this.roster.get(opts.combat) : undefined; // OT3-274
+    if (fighter) this.ghosts.engage(fighter.id, 'fight', cellKey, refKey, { vphase: phase, actor: true });
     return { ok: true };
   }
 
@@ -1134,6 +1171,7 @@ export class WorldState {
     if (!v) return false;
     log('info', 'phase.variant_retire', { cellKey, key: refKey, phase, why, state: v.state });
     this.resendPeerCell(cellKey);
+    this.ghosts.releaseRef(cellKey, refKey, phase); // OT3-274
     return true;
   }
 
@@ -1385,6 +1423,7 @@ export class WorldState {
       if (!this.followStale(f)) continue;
       this.followedBy.delete(key);
       await this.storeFollow(f.cellKey, key);
+      if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', key); // OT3-274
       log('info', 'actor.follow_expired', { cellKey: f.cellKey, key });
     }
   }
@@ -1512,6 +1551,7 @@ export class WorldState {
       if (this.followedBy.get(ref.key)?.follow !== player.id) return; // not yours to dismiss
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);
+      this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
     } else {
       // OT3-119: ONE OWNER. The server arbitrates: a companion already following someone else
       // (a claim not yet expired, OT3-118) refuses the second recruiter.
@@ -1531,6 +1571,7 @@ export class WorldState {
       }
       this.followedBy.set(ref.key, { ref, cellKey, follow, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
       await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
+      this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
     this.relayCellExcept(cellKey, player.id, 'ActorAI', { ...lToJs(body) as Record<string, JsLike> });
@@ -1551,6 +1592,7 @@ export class WorldState {
     if (mine >= WorldState.MAX_FOLLOWERS && owner?.follow !== player.id) return 'cap';
     this.followedBy.set(ref.key, { ref, cellKey, follow: player.id, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
     await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
+    this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: player.id, escort: escort !== undefined, by: 'script' });
     return 'ok';
   }
@@ -1580,8 +1622,9 @@ export class WorldState {
       const r = ck ? parseObjRef(body) : undefined;
       if (ck && r && this.authority.holderOf(ck) !== player.id) {
         // OT3-268: a viewer in a variant's phase naming the original means the variant.
+        if (isGhostNetRef(r.key)) { this.ghostRefused(player, name, r.key); return; } // OT3-274
         const vphase = this.variantRouteFor(player, ck, r.key);
-        if (vphase !== undefined) body.set(VARIANT_FIELD, vphase);
+        if (vphase !== undefined) { body.set(VARIANT_FIELD, vphase); this.engageGhost(player, 'fight', ck, r.key, { vphase }); }
         else if (this.phaseRefused(player, name, ck, r.key)) return;
       }
     }
@@ -1997,8 +2040,35 @@ export class WorldState {
     // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
     // peers): the interest index keeps them grouped, so no non-matching recipient is visited.
     // OT3-268: a phase-only variant rides its [K] set's batch under its ORIGINAL's ref, unchanged.
-    if (tagKeys) this.roster.interest.inPhases(cellKey, tagKeys, deliver);
-    else this.roster.interest.near(cellKey, deliver);
+    if (tagKeys) {
+      this.roster.interest.inPhases(cellKey, tagKeys, deliver);
+      // OT3-274: viewers outside the set who watch a ghost of one of its actors get ONE copy per
+      // subscription group, cut to their ghosts and addressed by ghost id (phase/ghosts.ts).
+      const groups = this.ghosts.groupsFor(cellKey, tagId);
+      if (groups) {
+        for (const g of groups) {
+          const ghost = ghostBatch(payload, g.gids);
+          if (!ghost) continue;
+          let gframe: Buffer | undefined;
+          for (const p of g.players) {
+            if (!this.streamReaches(p, c, cx, cy, cellKey, batchNo)) continue;
+            gframe ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), ghost);
+            p.peer.sendBinaryFrame(MSG_ACTOR_MOVE_BATCH, gframe);
+          }
+        }
+      }
+    } else this.roster.interest.near(cellKey, deliver);
+  }
+
+  /** The actor stream's LOD/cull for one recipient (handleActorMoveBatch's rule, for the ghost copy). */
+  private streamReaches(p: Player, c: { x: number; y: number } | null, cx: number, cy: number, cellKey: string, batchNo: number): boolean {
+    if (!c || !p.pose || p.cellKey === cellKey) return true;
+    const dx = p.pose.x - cx;
+    const dy = p.pose.y - cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > (this.interest!.actorCullR2 ?? Infinity)) return false;
+    const st = lodStride(d2, this.interest!);
+    return !(st > 1 && (batchNo + p.id) % st !== 0);
   }
 
   // ---------------------------------------------------------------- objects
@@ -2646,6 +2716,7 @@ export class WorldState {
     if (!got) return;
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
+    this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: their quest locked it: no contents for them (a hand unlock clears that fact first).
     if (!player.system && lockedByFact(this.factsFor(player, cellKey)?.[ref.key])) {
       log('info', 'world.container_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
@@ -2773,6 +2844,7 @@ export class WorldState {
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
     }
+    this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     const op = body.get('op');
     const itemId = str(body.get('itemId'), MAX_RECORD_ID);
     const n = itemCount(body.get('n'), itemId);

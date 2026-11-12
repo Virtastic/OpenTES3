@@ -211,7 +211,9 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   }
   await settle(500);
   assert.equal(a.c.inbox.actorBatches.length, 6, 'A gets K\'s batches only (byte-relayed)');
-  assert.equal(b.c.inbox.actorBatches.length, 6, 'B gets the original\'s only');
+  // OT3-274: A is fighting the variant, so B (base) also gets K's batch as GHOST copies (net-addressed).
+  const solid = b.c.inbox.actorBatches.filter((x) => x.batch.entries.every((e) => e.ref.contentFile !== -2));
+  assert.equal(solid.length, 6, 'B gets the original\'s only (plus ghost copies)');
 
   // Death: A sees it and is credited; B does not; the shared cell doc is untouched.
   const deaths: VariantDeath[] = [];

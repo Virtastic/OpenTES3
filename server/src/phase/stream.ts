@@ -102,6 +102,15 @@ export class PhaseStreamState {
     return keys === undefined || keys.includes(viewerKey ?? BASE_PHASE);
   }
 
+  /** OT3-274: the tag-set id an actor's poses ride in this cell: a variant's [vphase], else the
+   *  ref's own tags. Undefined = unphased cell or untagged ref (it is in every phase). */
+  setIdOf(cellKey: string, refKey: string, vphase?: string): number | undefined {
+    const c = this.cells.get(cellKey);
+    if (!c) return undefined;
+    const keys = vphase !== undefined ? [vphase] : c.refTags.get(refKey);
+    return keys ? c.ids.get(tagSetString(keys)) : undefined;
+  }
+
   /** The phase keys tag-set `id` names in this cell; undefined = unknown (never relay it). */
   tagSet(cellKey: string, id: number): readonly string[] | undefined {
     return this.cells.get(cellKey)?.byId.get(id);

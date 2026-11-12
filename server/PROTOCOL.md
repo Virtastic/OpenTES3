@@ -665,6 +665,43 @@ streams the actors that differ between phases only to the viewers whose phase co
   dropped; `CombatHit`/`CombatSpellHit` on such an actor → dropped
   (`combat.dropped` reason `absent_in_phase`). No active phases in a cell: nothing changes.
 
+### Ghosts (OT3-274)
+
+Players always see each other across phases. A player A ENGAGED with a ref that is absent from a
+viewer V's phase is drawn translucent for V, and the actor A acts on is drawn for V as a second,
+inert, translucent copy. Engagements: a fight with a phase-only variant (`requestVariant` with a
+combat target, and every hit/spell/claim of A that is routed to the variant), a granted
+`DialogueLock` (until released), a follow/escort claim (until dismissed/expired), `ContainerOpen`
+/ `ContainerOpRequest` (a 5 s pulse) and `ObjectActivated` / `ScriptActivate` (a 1.5 s pulse).
+A closed engagement lingers 1.5 s. V gets ghosts only when V is near the cell (same cell or, both
+exterior, adjacent) and V's phase lacks the ref (a variant: V's key is not its phase); a party
+member in A's world, or anyone for whom the ref is untagged, gets nothing. Sent only on change
+(engagement events, a viewer's cell change or phase regroup, a variant's death, logout); never
+in an unphased cell.
+
+- **`PlayerGhost` (S→C, event).** `{id, on}`: draw player `id` translucent (`on=true`) or solid
+  again. Purely visual on the viewer (a local Chameleon magnitude on the puppet, scripts/mp/
+  ghosts.lua); chat, trade, party, nameplates and collision are unchanged.
+- **`GhostActor` (S→C, event).** `{gid, of, cellKey, ref|net, dead?}`: show a ghost copy of the
+  actor `ref` (the viewer's own copy of it, even disabled, names the record) that player `of` is
+  engaged with. `gid` is in `[0xF0000000, 0xFFFFFFFF]`, never a real net id. Re-sent with
+  `dead=true` when the actor dies (the corpse ghost of a loot). Idempotent upsert.
+- **`GhostActorEnd` (S→C, event).** `{gid}`: fade the ghost out and remove it.
+- **Ghost poses (`0x0200`, S→C).** For each (cell, tag set) with ghost subscribers the server
+  sends, in addition to the in-phase relay, ONE copy per distinct subscription with only the
+  subscribed entries, each entry's ref rewritten to the net form (`u32 gid`, `i32 -2`), plain
+  epoch, the same LOD stride / `actorCullRadius`. The client decodes `net = gid` and routes it to
+  the ghost (actors.lua). No copy is made for a batch nobody ghost-subscribes to.
+- **Cap.** At most `[phases] maxGhostTargetsPerViewer` (default 6) ghost targets per viewer,
+  nearest engaged player first; ghost players are not capped. Ghosts never take a peer phase
+  slot. Metrics: `omwmp_phase_ghost_players`, `omwmp_phase_ghost_targets`,
+  `omwmp_phase_ghost_targets_max_per_viewer`, `omwmp_phase_ghost_engagements`.
+- **Refusals.** Any request naming a ghost id (`net >= 0xF0000000`: `CombatHit`, `CombatSpellHit`,
+  `DialogueLock`, activation, container ops, actor claims) is refused like an out-of-phase ref
+  (`phase.refused`, `omwmp_phase_refused_total`). On the viewer's client the ghost is inert: its
+  activation is cancelled, hits on it are cancelled and its magic hits never forwarded, and it is
+  tagged out of the viewer's physics / melee / projectile phase.
+
 ## Combat & magic (M5)
 
 Authority model (TES3MP-equivalent): **the attacker's client detects the hit; the victim's

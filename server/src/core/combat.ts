@@ -81,6 +81,8 @@ interface CombatCtx {
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
+  /** OT3-274: a blow/spell/projectile routed to a variant: the attacker is fighting it (ghosts). */
+  ghostFight?(p: Player, cellKey: string, refKey: string, vphase: string): void;
 }
 
 function coord(v: LValue | undefined): number | undefined {
@@ -310,6 +312,7 @@ export class Combat {
     }
     // OT3-268: a viewer in a variant's phase hitting the original hits the variant.
     const routed = attacker.system ? undefined : this.ctx.variantRouteFor?.(attacker, target.cellKey, target.ref.key);
+    if (routed !== undefined) this.ctx.ghostFight?.(attacker, target.cellKey, target.ref.key, routed); // OT3-274
     // OT3-267: an actor absent from the attacker's phase cannot be hit by them.
     if (routed === undefined && !attacker.system && this.ctx.refPresentFor && !this.ctx.refPresentFor(attacker, target.cellKey, target.ref.key)) {
       metrics.phaseRefused.inc({ event: name });

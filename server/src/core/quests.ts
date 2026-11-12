@@ -133,6 +133,10 @@ export interface QuestCtx {
   // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
   // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
   variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
+  // OT3-274: a conversation started / an object was used (pulse) / a conversation ended: the
+  // ghost view (phase/ghosts.ts via worldstate.engageGhost) of everyone outside that ref's phase.
+  ghostEngage?(player: Player, kind: 'talk' | 'use', cellKey: string, refKey: string, vphase?: string): void;
+  ghostRelease?(playerId: number, refKey: string): void;
   // #366: anomaly sink (moderation), same contract as movement/playerstate.
   noteAnomaly?(accountKey: string, kind: string): void;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
@@ -288,6 +292,11 @@ export class Quests {
     }
     if (!player.system) this.touchDialogue(player.id, Date.now());
     if (this.refusedAcrossPhase(player, name, body)) return true; // OT3-267
+    if ((name === 'ObjectActivated' || name === 'ScriptActivate') && !player.system && this.ctx.ghostEngage) { // OT3-274: a pulse
+      const r = parseObjRef(body);
+      const ck = str(body.get('cellKey'), MAX_CELL_KEY);
+      if (r && ck) this.ctx.ghostEngage(player, 'use', ck, r.key, this.ctx.variantRoute?.(player, ck, r.key));
+    }
     if (CAUSED_QUEST_EVENTS.has(name)) this.stampCauser(player, name, body);
     switch (name) {
       case 'JournalEntry': this.journal(player, body); break;
@@ -1084,6 +1093,7 @@ export class Quests {
     map.set(player.id, { cellKey, ref, at: Date.now(), ...(vphase !== undefined ? { vphase } : {}) });
     // Parked while anyone talks; it turns to face the latest talker.
     this.holdForDialogue(ref, cellKey, true, player.id, vphase);
+    if (!player.system) this.ctx.ghostEngage?.(player, 'talk', cellKey, ref.key, vphase); // OT3-274
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
   }
 
@@ -1157,6 +1167,7 @@ export class Quests {
     if (!talkers || !mine) return;
     talkers.delete(playerId);
     if (talkers.size === 0) this.dialogueLocks.delete(refKey);
+    this.ctx.ghostRelease?.(playerId, refKey); // OT3-274: the talk ghost lingers, then fades
     // Let go of the copy this talker held once nobody else talks to that same copy.
     for (const t of talkers.values()) if (t.vphase === mine.vphase) return;
     this.holdForDialogue(mine.ref, mine.cellKey, false, undefined, mine.vphase);

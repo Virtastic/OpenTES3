@@ -721,6 +721,7 @@ function quests.onNpcActivate(obj, actor)
     -- that nothing on the wire backs. Player-to-player exchange is a drop and a pickup.
     -- OT3-294: still refused here (exactly as before), but the press is reported: on a DOWNED
     -- player's body it is the start of a hold-to-revive (player.lua decides; flag-gated).
+    if require('scripts.mp.ghosts').isGhost(obj) then return false end -- OT3-274: another phase's figure: inert
     if deps.isMpPuppetFn and deps.isMpPuppetFn(obj) then
         if deps.puppetActivatedFn then pcall(deps.puppetActivatedFn, obj) end
         return false

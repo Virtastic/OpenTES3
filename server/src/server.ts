@@ -781,6 +781,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     epochOf: (cellKey) => world.epochOf(cellKey),
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
     variantRouteFor: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-268
+    ghostFight: (p, cellKey, refKey, vphase) => world.engageGhost(p, 'fight', cellKey, refKey, { vphase }), // OT3-274
     allowPlayerHit: (attacker, victimId, name) =>
       hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
     revive: (healer, victimId) =>
@@ -824,6 +825,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
     variantRoute: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-269: the lock is per (ref, phase)
+    // OT3-274: ghosts for whoever's phase lacks what they talk to / use.
+    ghostEngage: (p, kind, cellKey, refKey, vphase) =>
+      world.engageGhost(p, kind, cellKey, refKey, { ...(vphase !== undefined ? { vphase } : {}), ...(kind === 'use' ? { pulse: true } : {}) }),
+    ghostRelease: (id, refKey) => world.ghosts.release(id, 'talk', refKey),
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
     roster,
     cells: cellStore,
@@ -1672,6 +1677,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     alertPerCell: config.phases.alertActivePerCell,
     releaseGraceMs: config.phases.releaseGraceSec * 1000,
   }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
+  world.ghosts.cap = config.phases.maxGhostTargetsPerViewer; // OT3-274
   // OT3-273: whose world each player sees and acts in (a stronghold host, the party anchor,
   // else themselves). Following is state, moved only by refreshParty below.
   const partyPhase = new PartyPhase({
@@ -2352,6 +2358,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metrics.phaseCellsOverAlert.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.overAlert }))),
     metrics.phaseCappedPlayers.addCollector(() => phaseStats().map((s) => ({ labels: { region: s.region }, value: s.cappedPlayers }))),
     metrics.phaseFactsMax.addCollector(() => phases.maxFactsPerCharacter),
+    metrics.phaseGhostPlayers.addCollector(() => world.ghosts.stats().ghostPlayers), // OT3-274
+    metrics.phaseGhostTargets.addCollector(() => world.ghosts.stats().ghostTargets),
+    metrics.phaseGhostTargetsMaxPerViewer.addCollector(() => world.ghosts.stats().maxTargetsPerViewer),
+    metrics.phaseGhostEngagements.addCollector(() => world.ghosts.stats().engaged),
   );
   unhooks.push(...unhookRegionMetrics);
   // A WEDGED PEER IS RESTARTED, NOT JUST LOGGED (backlog 324). Its reader thread still pongs,

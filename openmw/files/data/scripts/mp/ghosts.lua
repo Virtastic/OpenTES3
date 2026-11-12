@@ -1,0 +1,231 @@
+-- OT3-274 (P12): GHOSTS, on a viewer's client (GLOBAL context). Design: server/src/phase/ghosts.ts.
+--
+-- A player acting on something absent from OUR phase (another phase's fight, conversation,
+-- escort, loot) is drawn translucent while it lasts (MP_PlayerGhost {id, on}); the ACTOR they act
+-- on is drawn as a second, inert, translucent copy (MP_GhostActor {gid, of, cellKey, ref|net,
+-- dead?} ... MP_GhostActorEnd {gid}). Our own solid copy of that NPC is never touched.
+--
+-- TRANSLUCENCY. A purely local Chameleon magnitude on the object: types.Actor.activeEffects(o)
+-- :modify(n, 'chameleon') is a GLOBAL-context base modification (mwlua/magicbindings.cpp), and
+-- the engine draws an actor with Chameleon at alpha clamp(1 - n/100, .25, .75)
+-- (CharacterController::setVisibility -> Animation::setAlpha). Nothing goes on the wire (we are
+-- not the avatar's owner nor the cell's holder), the peer never sees it, and modify(-n) takes it
+-- off. Faded in and out over FADE_SECONDS in steps.
+--
+-- THE GHOST TARGET OBJECT. world.createObject(record) on THIS engine only: no net id, never
+-- reported (actors.lua skips ghosts in its actor sweep), tagged with the phase key GHOST_PHASE
+-- (mp.setRefPhases) while our own player is tagged VIEWER_PHASE: physics (movementsolver
+-- phasesCollide), melee contact (combat.cpp phasesMeet) and projectiles (ProjectileConvexCallback)
+-- then never meet between us and it, while it still stands on the world (untagged). Activation is
+-- refused (activation handler -> false; quests.lua too), hits on it are cancelled (puppet.lua,
+-- actorKey 'g:<gid>'), and the server refuses any request naming its id anyway. It is driven by
+-- puppet.lua like any NPC puppet, from the ghost-addressed pose batch (entries `net = gid`,
+-- gid >= GHOST_ID_BASE), and is removed when the subscription ends (after the fade).
+local core = require('openmw.core')
+local types = require('openmw.types')
+local util = require('openmw.util')
+local world = require('openmw.world')
+local mp = require('openmw.mp')
+
+local ghosts = { handlers = {} }
+
+ghosts.GHOST_ID_BASE = 0xF0000000
+ghosts.GHOST_PHASE = '\0ghost'
+ghosts.VIEWER_PHASE = '\0viewer'
+local CHAMELEON = 60 -- alpha 0.4
+local FADE_SECONDS = 0.5
+
+local deps = {} -- { playerObjOf(id) -> puppet object }
+local players = {} -- playerId -> { want = bool, applied = n, obj }
+local actorsG = {} -- gid -> { gid, of, cellKey, ref, net, recordId, dead, obj, applied, ending, endAt }
+local byObj = {} -- ghost obj.id -> gid
+local viewerTagged = false
+local lastTick = nil
+
+function ghosts.init(d)
+    deps = d or {}
+    -- Last word on activating a ghost: refused (handlers run newest first; false cancels).
+    pcall(function()
+        local I = require('openmw.interfaces')
+        local refuse = function(obj) if ghosts.isGhost(obj) then return false end end
+        I.Activation.addHandlerForType(types.NPC, refuse)
+        I.Activation.addHandlerForType(types.Creature, refuse)
+    end)
+end
+
+function ghosts.isGhostNet(n) return type(n) == 'number' and n >= ghosts.GHOST_ID_BASE end
+function ghosts.isGhost(obj)
+    if not obj then return false end
+    local ok, id = pcall(function() return obj.id end)
+    return ok and id ~= nil and byObj[id] ~= nil
+end
+
+local function valid(obj)
+    if not obj then return false end
+    local ok, v = pcall(function() return obj:isValid() and obj.count > 0 end)
+    return ok and v == true
+end
+
+-- Move the object's local Chameleon toward `target`; returns the new applied amount.
+local function stepAlpha(obj, applied, target, dt)
+    if not valid(obj) or applied == target then return applied end
+    local step = math.max(1, math.floor(CHAMELEON * dt / FADE_SECONDS + 0.5))
+    local nextV = applied < target and math.min(target, applied + step) or math.max(target, applied - step)
+    local ok = pcall(function() types.Actor.activeEffects(obj):modify(nextV - applied, 'chameleon') end)
+    return ok and nextV or applied
+end
+
+local function setViewerTag(on)
+    if on == viewerTagged then return end
+    local me = world.players and world.players[1]
+    if not me then return end
+    if pcall(mp.setRefPhases, me, on and { ghosts.VIEWER_PHASE } or {}) then viewerTagged = on end
+end
+
+local function anyGhostActor() return next(actorsG) ~= nil end
+
+-- ------------------------------------------------------------------ ghost players
+
+ghosts.handlers.MP_PlayerGhost = function(data)
+    if type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+    local p = players[data.id]
+    if data.on == true then
+        if not p then p = { applied = 0 }; players[data.id] = p end
+        p.want = true
+    elseif p then
+        p.want = false
+    end
+end
+
+-- ------------------------------------------------------------------ ghost targets
+
+local function resolveRef(data)
+    local ref = data.ref
+    local ok, v = pcall(function() return ref and ref:isValid() end)
+    return (ok and v) and ref or nil
+end
+
+local function removeGhost(g)
+    if g.obj then
+        byObj[g.obj.id] = nil
+        if valid(g.obj) then
+            pcall(mp.setRefPhases, g.obj, {})
+            pcall(function() g.obj:remove() end)
+        end
+    end
+    actorsG[g.gid] = nil
+    if not anyGhostActor() then setViewerTag(false) end
+end
+
+ghosts.handlers.MP_GhostActor = function(data)
+    if type(data) ~= 'table' or not ghosts.isGhostNet(data.gid) then return end
+    local g = actorsG[data.gid]
+    if not g then
+        g = { gid = data.gid, applied = 0 }
+        actorsG[data.gid] = g
+    end
+    g.of, g.cellKey, g.ending = data.of, data.cellKey, false
+    g.ref = data.ref or g.ref
+    local src = resolveRef(data)
+    if src then g.recordId = src.recordId end
+    local wasDead = g.dead
+    g.dead = data.dead == true
+    setViewerTag(true)
+    -- A corpse gets no pose: stand it up beside the player looting it, then kill it.
+    if g.dead and not g.obj then
+        local body = deps.playerObjOf and deps.playerObjOf(g.of)
+        if valid(body) then local at = body.position
+            ghosts.spawn(g, body.cell, util.vector3(at.x + 48, at.y, at.z), body.rotation) end
+    end
+    if g.dead and not wasDead and valid(g.obj) then pcall(function() g.obj:sendEvent('MP_Kill', {}) end) end
+end
+
+ghosts.handlers.MP_GhostActorEnd = function(data)
+    if type(data) ~= 'table' then return end
+    local g = actorsG[data.gid]
+    if not g then return end
+    if not g.obj then removeGhost(g) return end
+    g.ending = true -- fades out in tick, then goes
+end
+
+-- Create the local copy (no net id, tagged before it enters the cell, so its physics actor is
+-- built with the mask).
+function ghosts.spawn(g, cell, pos, rot)
+    if g.obj or not g.recordId or not cell then return nil end
+    local ok, obj = pcall(function() return world.createObject(g.recordId, 1) end)
+    if not (ok and obj) then return nil end
+    pcall(mp.setRefPhases, obj, { ghosts.GHOST_PHASE })
+    g.obj = obj
+    byObj[obj.id] = g.gid
+    local cellArg = (cell.isExterior == false) and cell.name or ''
+    pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot } or nil) end)
+    pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = 'g:' .. tostring(g.gid) }) end)
+    return obj
+end
+
+-- One entry of the ghost-addressed pose batch (actors.lua MP_ActorMoveBatch routes it here).
+function ghosts.pose(e, now)
+    local g = actorsG[e.net]
+    if not g or g.ending then return end
+    if not g.obj then
+        local src = g.ref and resolveRef({ ref = g.ref })
+        local cell = src and src.cell
+        if not cell then
+            local body = deps.playerObjOf and deps.playerObjOf(g.of)
+            cell = valid(body) and body.cell or nil
+        end
+        if not ghosts.spawn(g, cell, util.vector3(e.x or 0, e.y or 0, e.z or 0), nil) then return end
+    end
+    if not valid(g.obj) then return end
+    e.t = now
+    e.actorKey = 'g:' .. tostring(g.gid)
+    pcall(function() g.obj:sendEvent('MP_Pose', e) end)
+end
+
+-- A puppet's snap request names its key; 'g:<gid>' is ours (actors.snapActor).
+function ghosts.objOfKey(key)
+    local gid = type(key) == 'string' and tonumber(key:match('^g:(%d+)$')) or nil
+    local g = gid and actorsG[gid]
+    return g and valid(g.obj) and g.obj or nil
+end
+
+-- ------------------------------------------------------------------ fades (actors.tick)
+
+function ghosts.tick(now)
+    local dt = lastTick and math.max(0, math.min(0.25, now - lastTick)) or 0
+    lastTick = now
+    if next(players) == nil and next(actorsG) == nil then return end
+    for id, p in pairs(players) do
+        local obj = deps.playerObjOf and deps.playerObjOf(id)
+        if obj ~= p.obj then p.obj, p.applied = obj, 0 end -- a new body: its alpha starts solid
+        p.applied = stepAlpha(p.obj, p.applied, p.want and CHAMELEON or 0, dt)
+        if not p.want and (p.applied == 0 or not valid(p.obj)) then players[id] = nil end
+    end
+    for _, g in pairs(actorsG) do
+        if g.obj then
+            g.applied = stepAlpha(g.obj, g.applied, g.ending and 0 or CHAMELEON, dt)
+            if g.ending and (g.applied == 0 or not valid(g.obj)) then removeGhost(g) end
+        end
+    end
+end
+
+-- ------------------------------------------------------------------ tests
+
+function ghosts.dump()
+    local out = {}
+    for id, p in pairs(players) do out[#out + 1] = string.format('p%d=%s/%d', id, p.want and 'on' or 'off', p.applied) end
+    for gid, g in pairs(actorsG) do
+        out[#out + 1] = string.format('g%d=%s/%d%s%s', gid - ghosts.GHOST_ID_BASE, g.obj and 'obj' or 'none', g.applied,
+            g.dead and '/dead' or '', g.ending and '/ending' or '')
+    end
+    table.sort(out)
+    return table.concat(out, ' ')
+end
+function ghosts.viewerTagged() return viewerTagged end
+function ghosts.reset()
+    for _, g in pairs(actorsG) do removeGhost(g) end
+    players, actorsG, byObj, lastTick = {}, {}, {}, nil
+    setViewerTag(false)
+end
+
+return ghosts
