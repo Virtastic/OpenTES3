@@ -11000,6 +11000,27 @@ do
       and o:find("if obj:isValid() then pcall(function() netObjs[string.format('%.0f', netId)] = obj.recordId end) end", 1, true) ~= nil)
 end
 
+-- Finding 31: ObjectLock / DoorState asked types.* about an unchecked netToObj handle.
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local unloaded = sandbox.staleObject('far')
+  rawset(unloaded, 'isValid', function() return true end)
+  local T = { Lockable = { objectIsInstance = function(o) return o.type == 'L' end, lock = function() end, unlock = function() end },
+    Door = { objectIsInstance = function(o) return o.type == 'D' end, isOpen = function(o) return o.recordId == nil end } }
+  local names = { isOwnEcho = function() return false end, resolveBody = function() return unloaded end, types = T,
+    lockWatch = {}, scriptLockWatch = {}, doorPending = {}, doorStateWatch = {} }
+  local lk = excerpt(OB, 'handlers.MP_ObjectLock = function(data)\n', '\n-- Phase 4: a script enabled', 'local handlers = {}',
+    'return handlers.MP_ObjectLock', names)
+  local dr = excerpt(OB, 'handlers.MP_DoorState = function(data)\n', '\n-- The merchant', 'local handlers = {}',
+    'return handlers.MP_DoorState', names)
+  check('ObjectLock and DoorState are where this test expects them', lk ~= nil and dr ~= nil)
+  if lk and dr then
+    local ok1 = pcall(lk(), { net = 1, lockLevel = 50 })
+    local ok2 = pcall(dr(), { net = 1, open = true })
+    check('ObjectLock and DoorState on a handle valid but not loaded here do nothing instead of throwing', ok1 and ok2)
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

@@ -1469,7 +1469,9 @@ end
 handlers.MP_ObjectLock = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not (obj and types.Lockable.objectIsInstance(obj)) then return end
+    -- OT3-278: the netToObj handle may be valid but not loaded here: objectIsInstance throws.
+    local okI, isLock = pcall(function() return obj and types.Lockable.objectIsInstance(obj) end)
+    if not (okI and isLock) then return end
     -- Mute the lock watchers: a network apply must not bounce back as a local change.
     lockWatch[obj.id] = nil
     scriptLockWatch[obj.id] = data.lockLevel or false
@@ -1524,7 +1526,8 @@ end
 handlers.MP_DoorState = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not (obj and types.Door.objectIsInstance(obj)) then return end
+    local okI, isDoor = pcall(function() return obj and types.Door.objectIsInstance(obj) end) -- OT3-278: as ObjectLock
+    if not (okI and isDoor) then return end
     -- Network wins over a pending local read -- except the stale-open race: a DoorState
     -- for a door WE just activated that contradicts what we already sent is the other
     -- side's echo of the state before our touch (#199); keep ours.
@@ -1535,7 +1538,8 @@ handlers.MP_DoorState = function(data)
     end
     doorPending[obj.id] = nil
     if type(data.open) == 'boolean' then doorStateWatch[obj.id] = data.open end -- the poll must not re-report this
-    if type(data.open) == 'boolean' and types.Door.isOpen(obj) ~= data.open then
+    local okO, isOpen = pcall(types.Door.isOpen, obj)
+    if type(data.open) == 'boolean' and okO and isOpen ~= data.open then
         pcall(function() types.Door.activateDoor(obj, data.open) end)
         -- activateDoor swings it silently (the sound lives in Door::activate): backlog 135.
         pcall(function()
