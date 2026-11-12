@@ -111,6 +111,9 @@ timeSkip = "owner"
 # Difficulty is surfaced in SessionWelcome.flags and applied CLIENT-side, in the victim's
 # own combat pipeline (the server never computes damage). Morrowind scale: -100..100.
 difficulty = 0
+# OT3-289: the attacker's client plays the hit sound/blood/flinch on an NPC at swing time instead
+# of a round trip later (SessionWelcome.flags.hitPrediction). Health and death stay the peer's.
+hitPrediction = true
 
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and

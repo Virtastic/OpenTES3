@@ -596,6 +596,10 @@ dispatch.SessionWelcome = function(msg)
     -- M5: server rules the client must honour locally (PvP gating, difficulty).
     net.flags = (type(msg.flags) == 'table' and msg.flags ~= json.null) and msg.flags or {}
     mp.set('pvp', tostring(net.flags.pvp == true))
+    -- OT3-289: puppet.lua (a LOCAL script) reads the hit-prediction switch from here; absent = on.
+    pcall(function()
+        require('openmw.storage').globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction ~= false)
+    end)
     -- OT3-88: the server's difficulty is the one combat scales with, on this side and the peer's
     -- (whichever rules the body). The engine prefers it over the local slider from here on.
     if type(net.flags.difficulty) == 'number' then pcall(mp.setDifficulty, net.flags.difficulty) end

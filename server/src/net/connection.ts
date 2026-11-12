@@ -2272,6 +2272,7 @@ export class Connection implements Peer {
         lodMidRadius: this.ctx.config.limits.lodMidRadius,
         lodNearMaxAvatars: this.ctx.config.limits.lodNearMaxAvatars,
         clientAuthority: this.ctx.config.limits.clientAuthority,
+        hitPrediction: this.ctx.config.rules.hitPrediction !== false,
         simulated: this.ctx.config.simPeer.enabled || this.ctx.worldPeer() !== undefined,
         respawn: {
           cellKey: this.ctx.config.rules.respawnCellKey, x: this.ctx.config.rules.respawnX,

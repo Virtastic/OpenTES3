@@ -5768,5 +5768,114 @@ do
     gl:find('combat.noteAvatarBody(obj, true)', 1, true) ~= nil and gl:find('pcall(combat.noteAvatarBody, p.obj, false)', 1, true) ~= nil)
 end
 
+print('OT3-289 the attacker\'s own landed hit on an NPC puppet plays its feel at swing time, once')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation',
+    'openmw.storage', 'scripts.mp.interp' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local now = 100
+  local sounds, bloods, flinches, mirrors = {}, {}, {}, {}
+  local flag = nil -- the server's hitPrediction as global.lua stored it (nil = never said)
+  local tags = {} -- object -> phase keys (mp.refPhases)
+  local hp, ft = { current = 100, base = 100 }, { current = 100, base = 100 }
+  local onHit
+  local me = { controls = {}, position = { x = 0, y = 0, z = 0 }, object = { recordId = 'rat' }, enableAI = function() end }
+  local player = { recordId = 'player', isPlayer = true }
+  local npc = { recordId = 'guard' }
+  package.loaded['openmw.core'] = { getRealTime = function() return now end,
+    sound = { playSound3d = function(s) sounds[#sounds + 1] = s end }, sendGlobalEvent = function() end }
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.types'] = { Actor = { stats = { dynamic = {
+      health = function() return hp end, fatigue = function() return ft end, magicka = function() return nil end },
+      attributes = { speed = function() return { base = 1 } end } } },
+    Player = { objectIsInstance = function(o) return o == player end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(f) onHit = f end,
+    spawnBloodEffect = function(p) bloods[#bloods + 1] = p end } }
+  package.loaded['openmw.mp'] = mpStub({ set = function(k, v) mirrors[k] = v end,
+    refPhases = function(o) return tags[o] or {} end })
+  package.loaded['openmw.animation'] = { PRIORITY = { Hit = 3 }, hasGroup = function() return true end,
+    playBlended = function(_, g) flinches[#flinches + 1] = g end }
+  package.loaded['openmw.storage'] = { globalSection = function()
+    return { get = function(_, k) if k == 'hitPrediction' then return flag end end } end }
+  package.loaded['scripts.mp.interp'] = nil
+  local function load(init)
+    onHit = nil
+    local s = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+    s.engineHandlers.onInit(init)
+    return s
+  end
+  local function reset() sounds, bloods, flinches = {}, {}, {} end
+  local function swing(attacker, dmg)
+    return onHit({ attacker = attacker, successful = true, damage = dmg or { health = 10 },
+      sourceType = 'melee', hitPos = { x = 1, y = 2, z = 3 }, weapon = { recordId = 'iron dagger' } })
+  end
+  local function count(list, v) local n = 0; for _, x in ipairs(list) do if x == v then n = n + 1 end end return n end
+
+  local pup = load({ actorKey = 'o:rat' })
+  reset()
+  local ret = swing(player)
+  check('a landed local hit on an NPC puppet still cancels local damage', ret == false)
+  check('...and plays the hit sound, blood and a flinch at once, exactly once',
+    count(sounds, 'Health Damage') == 1 and #bloods == 1 and #flinches == 1 and mirrors.hitPredicted == '1',
+    string.format('sounds=%d blood=%d flinch=%d', #sounds, #bloods, #flinches))
+  check('no health, fatigue or death is predicted', hp.current == 100 and ft.current == 100)
+  -- The peer's bar drop confirms it 250 ms later: no second sound/blood/flinch.
+  now = now + 0.25
+  pup.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 100, b = 100 } })
+  check('the confirming drop plays nothing a second time',
+    count(sounds, 'Health Damage') == 1 and #bloods == 1 and #flinches == 1,
+    string.format('sounds=%d blood=%d flinch=%d', #sounds, #bloods, #flinches))
+  check('the health comes from the peer\'s drop', hp.current == 90)
+  -- One prediction answers ONE drop: a later drop (another source) plays as before.
+  now = now + 0.2
+  pup.eventHandlers.MP_Stats({ hp = { c = 80, b = 100 }, ft = { c = 100, b = 100 } })
+  check('a second, unpredicted drop plays its feel as before', count(sounds, 'Health Damage') == 2 and #flinches == 2)
+  -- A predicted hit the peer never confirms: nothing more, and a much later drop plays normally.
+  reset(); now = now + 5
+  swing(player)
+  now = now + 3
+  pup.eventHandlers.MP_Stats({ hp = { c = 70, b = 100 }, ft = { c = 100, b = 100 } })
+  check('an unconfirmed prediction expires: a drop seconds later plays its own feel',
+    count(sounds, 'Health Damage') == 2 and #flinches == 2)
+  -- A miss, an NPC's blow, a likely killing blow.
+  reset(); now = now + 5
+  onHit({ attacker = player, successful = false, damage = { health = 10 }, sourceType = 'melee' })
+  check('a local miss predicts nothing', #sounds == 0 and #flinches == 0)
+  swing(npc)
+  check('another actor\'s blow on the puppet predicts nothing', #sounds == 0 and #flinches == 0)
+  hp.current = 8
+  swing(player)
+  check('a blow that looks fatal plays the sound but no flinch (death is the peer\'s)',
+    count(sounds, 'Health Damage') == 1 and #flinches == 0)
+  hp.current = 100
+  -- Phases: a tagged target outside the attacker's phase gets nothing.
+  reset(); now = now + 5
+  tags[me.object] = { 'q1:a' }; tags[player] = { 'q1:b' }
+  swing(player)
+  check('no predicted hit on a ref outside the attacker\'s phase', #sounds == 0 and #flinches == 0)
+  tags[player] = { 'q1:a' }
+  swing(player)
+  check('...and the same ref in a shared phase is predicted', count(sounds, 'Health Damage') == 1)
+  tags = {}
+  -- Flag off: today's behaviour (nothing at swing time, the drop plays the feel).
+  reset(); now = now + 5; flag = false
+  swing(player)
+  check('hitPrediction=false predicts nothing at swing time', #sounds == 0 and #flinches == 0 and #bloods == 0)
+  now = now + 0.25
+  pup.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 100, b = 100 } })
+  check('...and the bar drop plays the feel as before', count(sounds, 'Health Damage') == 1 and #flinches == 1 and #bloods == 1)
+  flag = nil
+  -- A remote PLAYER's puppet (PvP) is out of scope: untouched.
+  local fr = load({ playerId = 7 })
+  reset(); now = now + 5
+  swing(player)
+  check('nothing is predicted on another player\'s puppet', #sounds == 0 and #flinches == 0)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  local nl = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
+  check('net.lua stores the server\'s hitPrediction flag for puppet.lua (absent = on)',
+    nl:find("globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction ~= false)", 1, true) ~= nil)
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

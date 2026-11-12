@@ -325,6 +325,65 @@ end
 -- RUNTIME, after the builtin combat script — so this runs FIRST, forwards the raw
 -- PRE-mitigation damage to the victim's owner, and returns false to cancel the entire local
 -- chain. Nothing is applied here: armor/difficulty/sounds belong to the owner's engine.
+-- OT3-289: THE FEEL OF THE BLOW, AT SWING TIME. The peer resolves the hit (its avatar swings) and
+-- the bar drop comes back a round trip later, so MP_Stats alone played the reaction 100-300 ms
+-- after the swing. When THIS client's own swing (or arrow) lands on an NPC puppet we play the
+-- cosmetic part now -- the hit sound, the blood at the contact point and the same brief hit
+-- flinch MP_Stats plays -- and the confirming drop skips its own copy. Health, death and
+-- knockdown are never predicted: they still arrive only from the peer. A blow the peer misses
+-- or refuses just shows nothing more; the flinch is a short Hit-priority group the stream's
+-- movement takes back from on its own. Magic is not predicted (C++ parks it, puppets.hpp).
+local hitPredictedAt = 0 -- real time of the last predicted, not yet confirmed, hit
+local hitPredictCount = 0 -- test mirror
+local function playFlinch()
+    local anim = require('openmw.animation')
+    local hits = {}
+    for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
+    if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
+end
+local function hitPredictionOn()
+    local ok, v = pcall(function() return require('openmw.storage').globalSection('mpCombat'):get('hitPrediction') end)
+    return not (ok and v == false) -- server flag SessionWelcome.flags.hitPrediction; absent = on
+end
+-- mphases: untagged meets everything; two tagged refs meet when they share a key (phases.hpp
+-- phaseMasksMeet). mp.phasesMeet when the engine binds it, else the same rule over mp.refPhases.
+local function phasesMeet(a, b)
+    local okM, met = pcall(mp.phasesMeet, a, b)
+    if okM and type(met) == 'boolean' then return met end
+    local okA, ka = pcall(mp.refPhases, a)
+    local okB, kb = pcall(mp.refPhases, b)
+    if not (okA and okB) then return false end
+    if type(ka) ~= 'table' or #ka == 0 or type(kb) ~= 'table' or #kb == 0 then return true end
+    for _, x in ipairs(ka) do for _, y in ipairs(kb) do if x == y then return true end end end
+    return false
+end
+local function predictHit(attack)
+    if playerId or not actorKey or dead or degraded then return end -- NPC puppets only, never PvP
+    if not attack.successful or attack.mpTest then return end
+    local d = attack.damage or {}
+    local health, fatigue = tonumber(d.health) or 0, tonumber(d.fatigue) or 0
+    if health <= 0 and fatigue <= 0 then return end
+    if not hitPredictionOn() then return end
+    -- Our own player's blow only (an NPC's arrow hitting a puppet is the peer's business).
+    local a = attack.attacker
+    local okP, isMe = pcall(function() return a ~= nil and types.Player.objectIsInstance(a) end)
+    if not (okP and isMe) then return end
+    if not phasesMeet(a, self.object) then return end
+    hitPredictedAt = core.getRealTime()
+    hitPredictCount = hitPredictCount + 1
+    pcall(function() mp.set('hitPredicted', tostring(hitPredictCount)) end)
+    pcall(function()
+        if health > 0 then
+            core.sound.playSound3d('Health Damage', self)
+            if attack.hitPos and I.Combat and I.Combat.spawnBloodEffect then I.Combat.spawnBloodEffect(attack.hitPos) end
+        end -- a punch's sound the engine already played (combat.cpp getHandToHandDamage)
+        -- No flinch on what looks like the killing blow or the knockout: death/knockdown are the peer's.
+        local hp = types.Actor.stats.dynamic.health(self).current
+        local ft = types.Actor.stats.dynamic.fatigue(self).current
+        if hp - health > 0 and ft - fatigue > 0 then playFlinch() end
+    end)
+end
+
 local function onHitIntercept(attack)
     if attack.mpTest then
         print(string.format('[mp] puppet intercept: %s key=%s pid=%s', tostring(self.object.recordId),
@@ -355,6 +414,7 @@ local function onHitIntercept(attack)
     -- plays 'Hand To Hand Hit' before the hit reaches this handler, so the fatigue drop's punch
     -- below played it a second time: every bare-handed blow sounded twice (prod 2026-10-23).
     if not weapon and attack.successful and attack.damage and attack.damage.fatigue then lastPunchSoundAt = lastSwingAt end
+    predictHit(attack) -- OT3-289
     return false -- cancel local damage; the owner applies it
 end
 
@@ -835,12 +895,14 @@ return {
                 -- the knockout (fatigue gone: the engine drops the body itself).
                 local function flinch()
                     if (data.hp and (data.hp.c or 0) <= 0) or (data.ft and (data.ft.c or 0) <= 0) then return end
-                    local anim = require('openmw.animation')
-                    local hits = {}
-                    for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
-                    if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
+                    playFlinch()
                 end
-                if hpDrop then
+                -- OT3-289: this drop confirms a hit predictHit already played: no second copy.
+                -- One prediction answers one drop, inside the same window as the swing feel.
+                local predicted = (hpDrop or ftDrop) and core.getRealTime() - hitPredictedAt <= SWING_FEEL_WINDOW_S
+                if predicted then
+                    hitPredictedAt = 0
+                elseif hpDrop then
                     core.sound.playSound3d('Health Damage', self)
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then

@@ -265,6 +265,8 @@ interface SessionFlags {
   // Known at join, before the first cell's authority info -- which is after the first
   // cell's lists have already rolled.
   simulated?: boolean;
+  // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = on.
+  hitPrediction?: boolean;
 }
 
 // Character slots: what the client's select UI needs — never the whole doc.

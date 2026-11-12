@@ -147,6 +147,9 @@ export interface Config {
     timeSkip: 'anyone' | 'owner' | 'off';
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
+    // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
+    // (puppet.lua predictHit); health and death still come from the peer. Default on.
+    hitPrediction?: boolean;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -626,6 +629,7 @@ function validate(t: Tree): Config {
       sayScope: reqEnum(t, 'rules', 'sayScope', ENUM_OPTIONS['rules.sayScope']),
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
+      hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
     },
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),

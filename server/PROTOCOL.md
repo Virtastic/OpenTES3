@@ -368,6 +368,7 @@ Server → client:
   | `lodNearRadius` / `lodMidRadius` | render tier boundaries, in world units |
   | `lodNearMaxAvatars` | hard ceiling on fully-simulated avatars; `0` = radius only |
   | `simulated` | optional, `true` when a sim peer simulates this world: the client must not roll its own levelled-list creatures or script-spawned actors (they arrive as named net objects from the holder). Known at join, before the first cell's authority info |
+  | `hitPrediction` | optional, default `true` (`[rules] hitPrediction`, OT3-289): when the client's OWN melee/arrow hit lands on an NPC puppet it plays the hit sound, blood and a brief flinch at once, and skips the copy the confirming `ActorStatsDynamic` drop would play (one prediction answers one drop within 1 s). Never health, death or knockdown; never player puppets; nothing on the wire changes. `false` = feel only from the drop |
   | `respawn` | optional `{cellKey, x, y, z}` (backlog 317): where the client puts a character whose stored cell no longer exists in this load order; the world's `[rules].respawn*` point |
 
   The render-LOD fields are sent rather than baked into the client because the client's
