@@ -98,6 +98,7 @@ export function mergeLossy(older: Buffer, newer: Buffer): Buffer {
 import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
+import type { Downed } from '../core/downed';
 import type { Quests } from '../core/quests';
 import type { WorldM7 } from '../core/m7';
 import type { Admin } from '../core/admin';
@@ -187,6 +188,7 @@ export interface ServerCtx {
   arrivals?: Arrivals; // OT3-147
   pvpConsent?: PvpConsent; // OT3-163
   busy?: BusyFlags; // OT3-105
+  downed?: Downed; // OT3-294
   m7: WorldM7;
   // M8 ops.
   admin: Admin;
@@ -917,6 +919,7 @@ export class Connection implements Peer {
     if (this.ctx.trades?.handleEvent(this.player, name, value)) return; // OT3-177
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163
     if (!this.isSystem && this.ctx.busy?.handleEvent(this.player, name, value)) return; // OT3-105
+    if (!this.isSystem && this.ctx.downed?.handleEvent(this.player, name, value)) return; // OT3-294
     if (this.ctx.social.handleEvent(this.player, name, value)) return; // Phase C family
     if (this.ctx.quests.handleEvent(this.player, name, value)) return; // M6 family
     if (this.ctx.combat.handleEvent(this.player, name, value)) return; // M5 family
@@ -1402,6 +1405,7 @@ export class Connection implements Peer {
         { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z });
       sendLooks(this.ctx.players, player, p); // OT3-59: and how they look
     }
+    this.ctx.downed?.syncTo(player); // OT3-294: who is lying downed where they now stand
   }
 
   // PlayerCellChange {cellKey, x, y, z}: update occupancy, refresh (or synthesize) the
@@ -2273,6 +2277,10 @@ export class Connection implements Peer {
         lodNearMaxAvatars: this.ctx.config.limits.lodNearMaxAvatars,
         clientAuthority: this.ctx.config.limits.clientAuthority,
         hitPrediction: this.ctx.config.rules.hitPrediction !== false,
+        ...(this.ctx.config.rules.downed === true ? { downed: { // OT3-294
+          holdMs: Math.round((this.ctx.config.rules.reviveHoldSec ?? 5) * 1000), range: this.ctx.config.rules.reviveRange ?? 150,
+          protectMs: Math.round((this.ctx.config.rules.reviveProtectSec ?? 3) * 1000), reviveBy: this.ctx.config.rules.reviveBy ?? 'anyone',
+        } } : {}),
         simulated: this.ctx.config.simPeer.enabled || this.ctx.worldPeer() !== undefined,
         respawn: {
           cellKey: this.ctx.config.rules.respawnCellKey, x: this.ctx.config.rules.respawnX,

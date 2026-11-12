@@ -1,0 +1,553 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-294: downed, not dead -- the server state machine (core/downed.ts) on an injected clock,
+// and its seams: the respawn plugin, the death penalty, combat, trade and helper rewards.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Downed, WIPE_NOTICE_MS, type DownedRules, type EndReason } from '../src/core/downed';
+import type { Player } from '../src/core/players';
+import { respawn, respawnDowned as respawnDownedFor } from '../src/plugins/builtin/respawn';
+import { deathPenalty } from '../src/plugins/builtin/death-penalty';
+import type { PluginApi, PluginPlayer } from '../src/plugins/api';
+import type { Config } from '../src/config';
+import { HelperRewards, REVIVE_GOLD } from '../src/core/helperrewards';
+import { loadConfig } from '../src/config';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpDataDir } from './helpers';
+import { Combat } from '../src/core/combat';
+import { Trades } from '../src/core/trade';
+import type { Roster } from '../src/core/players';
+
+const RULES: DownedRules = {
+  whenAlone: false, reviveBy: 'anyone', holdMs: 5000, range: 150,
+  bleedMs: [45_000, 30_000, 15_000], windowMs: 5 * 60_000, hpFraction: 0.25, protectMs: 3000,
+};
+
+type P = Player & { pose: NonNullable<Player['pose']> };
+function mk(id: number, cellKey = '0,0', x = 0, y = 0, z = 0): P {
+  return { id, name: `P${id}`, charId: `c${id}`, accountKey: `a${id}`, rank: 0, inWorld: true, cellKey,
+    pose: { x, y, z, yaw: 0, pitch: 128, flags: 0, animVel: 0, counter: 0 } } as unknown as P;
+}
+
+function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?: Set<number> } = {}) {
+  let now = 1_000_000;
+  let seq = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const players = new Map<number, P>();
+  const sent: { to: number; name: string; body: Record<string, unknown> }[] = [];
+  const chats: { to: number; channel: string; text: string }[] = [];
+  const respawns: { id: number; reason: EndReason; at: number }[] = [];
+  const credits: { rescuer: number; rescued: number }[] = [];
+  const downs: number[] = [];
+  const busy = opts.busy ?? new Set<number>();
+  const party = opts.party ?? [];
+  const partyOf = (id: number) => (party.find((g) => g.includes(id)) ?? []).filter((m) => m !== id && players.has(m));
+  const d = new Downed({ ...RULES, ...over }, {
+    now: () => now,
+    setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
+    clearTimer: (t) => { timers.delete(t as number); },
+    byId: (id) => players.get(id),
+    humans: () => [...players.values()],
+    partyOf,
+    isBusy: (id) => busy.has(id),
+    send: (p, name, body) => void sent.push({ to: p.id, name, body }),
+    chat: (p, channel, text) => void chats.push({ to: p.id, channel, text }),
+    respawn: (p, reason) => void respawns.push({ id: p.id, reason, at: now }),
+    maxHealth: () => 80,
+    helperCredit: (r, v) => void credits.push({ rescuer: r.id, rescued: v.id }),
+    onDown: (p) => void downs.push(p.id),
+  });
+  const advance = (ms: number) => {
+    const until = now + ms;
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | undefined;
+      for (const e of timers) if (e[1].at <= until && (!next || e[1].at < next[1].at)) next = e;
+      if (!next) break;
+      timers.delete(next[0]);
+      now = next[1].at;
+      next[1].fn();
+    }
+    now = until;
+  };
+  const add = (...ps: P[]) => { for (const p of ps) players.set(p.id, p); };
+  const named = (name: string) => sent.filter((e) => e.name === name);
+  return { d, add, players, advance, sent, chats, respawns, credits, downs, busy, named, now: () => now };
+}
+
+// ---------------------------------------------------------------- eligibility
+
+test('eligibility: alone respawns at once; a stranger in the cell, or in an adjacent one, keeps you down', () => {
+  const a = rig();
+  a.add(mk(1));
+  assert.equal(a.d.onDeath(a.players.get(1)!), 'respawn');
+  assert.equal(a.d.isDowned(1), false);
+
+  const b = rig();
+  b.add(mk(1, '0,0'), mk(2, '0,0'));
+  assert.equal(b.d.onDeath(b.players.get(1)!), 'down');
+  const c = rig();
+  c.add(mk(1, '0,0'), mk(2, '1,1'));
+  assert.equal(c.d.onDeath(c.players.get(1)!), 'down', 'an adjacent exterior can see you');
+  const e = rig();
+  e.add(mk(1, '0,0'), mk(2, '5,5'), mk(3, 'balmora, temple'));
+  assert.equal(e.d.onDeath(e.players.get(1)!), 'respawn', 'strangers far away or indoors cannot reach you');
+});
+
+test('eligibility: a party member anywhere in the world counts; downedWhenAlone always downs', () => {
+  const a = rig({}, { party: [[1, 2]] });
+  a.add(mk(1, '0,0'), mk(2, 'vivec, arena pit'));
+  assert.equal(a.d.onDeath(a.players.get(1)!), 'down');
+  const b = rig({ whenAlone: true });
+  b.add(mk(1));
+  assert.equal(b.d.onDeath(b.players.get(1)!), 'down');
+  b.advance(45_000);
+  assert.deepEqual(b.respawns.map((r) => r.reason), ['bleedout'], 'alone they can only bleed out (no wipe)');
+});
+
+test('reviveBy = "party": a stranger neither keeps you down nor may revive', () => {
+  const a = rig({ reviveBy: 'party' });
+  a.add(mk(1), mk(2));
+  assert.equal(a.d.onDeath(a.players.get(1)!), 'respawn');
+  const b = rig({ reviveBy: 'party' }, { party: [[1, 3]] });
+  b.add(mk(1), mk(2), mk(3, '9,9'));
+  assert.equal(b.d.onDeath(b.players.get(1)!), 'down');
+  b.d.start(b.players.get(2)!, 1);
+  assert.deepEqual(b.named('ReviveResult').at(-1)!.body, { ok: false, id: 1, reason: 'not_allowed' });
+  assert.equal(b.d.spellRevive(2, 1), false, 'a stranger\'s heal does not revive either');
+  assert.equal(b.d.spellRevive(3, 1), true);
+});
+
+// ---------------------------------------------------------------- bleed-out
+
+test('bleed-out lengths by down count, the straight-to-respawn rule, and the window', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  const p = r.players.get(1)!;
+  const lens: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    assert.equal(r.d.onDeath(p), 'down');
+    lens.push(r.named('PlayerDowned').at(-1)!.body.bleedMs as number);
+    assert.equal(r.named('PlayerDowned').at(-1)!.body.downs, i + 1);
+    r.d.giveUp(p);
+    r.advance(11_000); // past the resend guard
+  }
+  assert.deepEqual(lens, [45_000, 30_000, 15_000]);
+  assert.equal(r.d.onDeath(p), 'respawn', 'the 4th down inside the window goes straight to respawn');
+  r.advance(5 * 60_000 - 33_000 + 1); // the first down leaves the window
+  assert.equal(r.d.onDeath(p), 'down');
+  assert.equal(r.named('PlayerDowned').at(-1)!.body.bleedMs, 15_000, 'two downs still in the window: the 3rd length');
+});
+
+test('bleed-out respawns at exactly the bleed time, with PlayerDownedEnd to the viewers', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(44_999);
+  assert.equal(r.respawns.length, 0);
+  r.advance(1);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]), [[1, 'bleedout']]);
+  assert.deepEqual(r.named('PlayerDownedEnd').map((e) => [e.to, e.body.reason]).sort(), [[1, 'bleedout'], [2, 'bleedout']]);
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'again', 'the client\'s resend after the respawn re-sends it, no new down');
+});
+
+test('the 5 s PlayerDeath resend while downed is ignored', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(5000);
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'resend');
+  assert.equal(r.named('PlayerDowned').length, 2, 'one PlayerDowned each, once');
+});
+
+// ---------------------------------------------------------------- hold revive
+
+test('hold revive completes on the server clock at exactly holdSec, not before', () => {
+  const r = rig();
+  r.add(mk(1, '0,0', 0, 0, 0), mk(2, '0,0', 100, 0, 0));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(10_000);
+  r.d.start(r.players.get(2)!, 1);
+  const st = r.named('ReviveState').at(-1)!.body;
+  assert.deepEqual(st, { id: 1, byId: 2, holdMs: 5000, bleedMs: 35_000 });
+  r.advance(4999);
+  assert.equal(r.d.isDowned(1), true);
+  r.advance(1);
+  assert.equal(r.d.isDowned(1), false);
+  const res = r.sent.find((e) => e.to === 1 && e.name === 'PlayerResurrect')!.body;
+  assert.deepEqual(res, { cellKey: '0,0', x: 0, y: 0, z: 0, standUp: true, hp: 20, fatigueFraction: 0.25, protectMs: 3000 });
+  assert.deepEqual(r.named('PlayerRevived').map((e) => e.to).sort(), [1, 2]);
+  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, byId: 2, method: 'hold', protectMs: 3000 });
+  assert.deepEqual(r.credits, [{ rescuer: 2, rescued: 1 }]);
+  assert.equal(r.respawns.length, 0, 'a revive is never a respawn');
+  // Protection window: announced, then over.
+  assert.equal(r.d.untouchable(1), true);
+  r.advance(3000);
+  assert.equal(r.d.untouchable(1), false);
+});
+
+test('bleed-out pauses during a hold and resumes with the right remainder', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(40_000); // 5 s left
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(4000); // past the original bleed-out: paused
+  assert.equal(r.d.isDowned(1), true);
+  assert.equal(r.d.bleedLeft(1), 5000);
+  r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map());
+  assert.deepEqual(r.named('ReviveState').at(-1)!.body, { id: 1, bleedMs: 5000, reason: 'released' });
+  r.advance(4999);
+  assert.equal(r.respawns.length, 0);
+  r.advance(1);
+  assert.equal(r.respawns[0]!.reason, 'bleedout');
+});
+
+test('progress does not carry over: a restarted hold needs the full holdSec', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(4000);
+  r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map());
+  r.d.start(r.players.get(2)!, 1);
+  r.advance(4999);
+  assert.equal(r.d.isDowned(1), true);
+  r.advance(1);
+  assert.equal(r.d.isDowned(1), false);
+});
+
+test('every cancel cause stops the hold and resumes the bleed', () => {
+  const causes: [string, (r: ReturnType<typeof rig>) => void][] = [
+    ['released', (r) => r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map())],
+    ['too_far', (r) => { r.players.get(2)!.pose.x = 400; r.d.onPose(r.players.get(2)!); }],
+    ['reviver_down', (r) => { r.d.onDeath(r.players.get(2)!); }],
+    ['reviver_moved_cell', (r) => { r.players.get(2)!.cellKey = 'balmora, temple'; r.d.onCellChange(r.players.get(2)!); }],
+    ['reviver_left', (r) => { r.players.delete(2); r.d.onDisconnect(2); }],
+    ['busy', (r) => { r.busy.add(2); r.d.onBusy(r.players.get(2)!, true); }],
+  ];
+  for (const [why, act] of causes) {
+    const r = rig();
+    r.add(mk(1), mk(2, '0,0', 50), mk(3, '0,0', 500)); // 3 keeps 1 reachable through every cause
+    r.d.onDeath(r.players.get(1)!);
+    r.d.start(r.players.get(2)!, 1);
+    r.advance(1000);
+    act(r);
+    const st = r.named('ReviveState').filter((e) => e.body.reason !== undefined).at(-1);
+    assert.equal(st?.body.reason, why, why);
+    assert.equal(r.d.reviverOf(1), undefined, why);
+    r.advance(10_000);
+    assert.equal(r.d.isDowned(1), true, `${why}: no completion`);
+    assert.equal(r.d.bleedLeft(1), 45_000 - 10_000, `${why}: paused while held, runs again after`);
+  }
+});
+
+test('refusals: range (server poses), self, not downed, one reviver at a time, busy, a downed reviver', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 151), mk(3, '0,0', 0, 100), mk(4, '0,0', 0, 50), mk(5));
+  const why = () => r.named('ReviveResult').at(-1)!.body.reason;
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1); assert.equal(why(), 'too_far');
+  r.d.start(r.players.get(3)!, 3); assert.equal(why(), 'self');
+  r.d.start(r.players.get(3)!, 4); assert.equal(why(), 'not_downed');
+  r.d.start(r.players.get(3)!, 1);
+  assert.equal(r.d.reviverOf(1), 3);
+  r.d.start(r.players.get(4)!, 1); assert.equal(why(), 'already');
+  r.busy.add(5);
+  r.d.handleEvent(r.players.get(3)!, 'ReviveCancel', new Map());
+  r.d.start(r.players.get(5)!, 1); assert.equal(why(), 'busy');
+  r.d.onDeath(r.players.get(4)!);
+  r.d.start(r.players.get(4)!, 1); assert.equal(why(), 'not_allowed', 'a downed player cannot revive');
+  assert.ok(r.named('ReviveResult').every((e) => e.body.ok === false));
+});
+
+test('the downed player giving up respawns now', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  r.d.handleEvent(r.players.get(1)!, 'DownedGiveUp', new Map());
+  assert.deepEqual(r.respawns.map((x) => x.reason), ['giveup']);
+  assert.equal(r.named('PlayerDownedEnd').at(-1)!.body.reason, 'giveup');
+  r.advance(60_000);
+  assert.equal(r.respawns.length, 1, 'no second respawn from a stale timer');
+});
+
+test('party wipe: every possible reviver downed -> a notice, then everyone respawns 5 s later', () => {
+  const r = rig({}, { party: [[1, 2]] });
+  r.add(mk(1), mk(2, '0,0', 50));
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'down');
+  assert.equal(r.d.onDeath(r.players.get(2)!), 'down', 'the last one standing goes down too');
+  assert.ok(r.chats.filter((c) => /Nobody can reach you/.test(c.text)).length === 2);
+  r.advance(WIPE_NOTICE_MS - 1);
+  assert.equal(r.respawns.length, 0);
+  r.advance(1);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]).sort(), [[1, 'wipe'], [2, 'wipe']]);
+});
+
+test('party wipe is called off when a rescuer turns up', () => {
+  const r = rig({}, { party: [[1, 2]] });
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.onDeath(r.players.get(2)!);
+  const helper = mk(3, '5,5');
+  r.add(helper);
+  helper.cellKey = '0,0';
+  r.d.onCellChange(helper);
+  r.advance(WIPE_NOTICE_MS + 1000);
+  assert.equal(r.respawns.length, 0);
+});
+
+test('disconnects: the downed player respawns (with the penalty) on their return; the reviver\'s cancels', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  const back = r.players.get(1)!;
+  r.players.delete(1);
+  r.d.onDisconnect(1);
+  assert.equal(r.d.isDowned(1), false);
+  assert.equal(r.named('PlayerDownedEnd').at(-1)!.body.reason, 'disconnect');
+  assert.equal(r.respawns.length, 0, 'nobody to send a respawn to while they are gone');
+  r.advance(30_000);
+  r.add(back);
+  assert.equal(r.d.onDeath(back), 'respawn', 'the death report on return is a straight respawn');
+});
+
+test('late joiner: entering the cell yields the downed states there (and the active hold)', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50));
+  r.d.onDeath(r.players.get(1)!);
+  r.advance(3000);
+  r.d.start(r.players.get(2)!, 1);
+  const late = mk(9, '0,1');
+  r.add(late);
+  r.sent.length = 0;
+  r.d.syncTo(late);
+  assert.deepEqual(r.sent.map((e) => [e.to, e.name]), [[9, 'PlayerDowned'], [9, 'ReviveState']]);
+  assert.deepEqual(r.sent[0]!.body, { id: 1, bleedMs: 42_000, downs: 1, cellKey: '0,0', x: 0, y: 0, z: 0 });
+  const far = mk(10, 'balmora, temple');
+  r.add(far);
+  r.sent.length = 0;
+  r.d.syncTo(far);
+  assert.equal(r.sent.length, 0);
+});
+
+test('notices go to the party and the cell, never everyone', () => {
+  const r = rig({}, { party: [[1, 4]] });
+  r.add(mk(1), mk(2, '0,0', 50), mk(3, '9,9'), mk(4, 'vivec, arena pit'));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.handleEvent(r.players.get(1)!, 'DownedHelp', new Map());
+  const to = new Set([...r.chats, ...r.sent].map((c) => ('to' in c ? c.to : 0)));
+  assert.equal(to.has(3), false, 'the stranger far away hears nothing');
+  assert.ok(to.has(2) && to.has(4));
+  assert.equal(r.chats.find((c) => c.to === 4)!.channel, 'party');
+  assert.deepEqual(r.named('DownedHelp').map((e) => e.to).sort(), [2, 4]);
+});
+
+test('DownedHelp has its own small bucket', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  r.d.onDeath(r.players.get(1)!);
+  for (let i = 0; i < 5; i++) r.d.handleEvent(r.players.get(1)!, 'DownedHelp', new Map());
+  assert.equal(r.named('DownedHelp').length, 2);
+  r.advance(5000);
+  r.d.handleEvent(r.players.get(1)!, 'DownedHelp', new Map());
+  assert.equal(r.named('DownedHelp').length, 3);
+  r.d.handleEvent(r.players.get(2)!, 'DownedHelp', new Map());
+  assert.equal(r.named('DownedHelp').length, 3, 'only a downed player can call for help');
+});
+
+test('spell revive is instant, counted as method spell, and ends an active hold', () => {
+  const r = rig();
+  r.add(mk(1), mk(2, '0,0', 50), mk(3, '0,0', 300));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.start(r.players.get(2)!, 1);
+  assert.equal(r.d.spellRevive(3, 1), true);
+  assert.deepEqual(r.named('PlayerRevived')[0]!.body, { id: 1, byId: 3, method: 'spell', protectMs: 3000 });
+  assert.equal(r.credits.length, 0, 'helper credit is for the hold');
+  r.advance(10_000);
+  assert.equal(r.named('PlayerRevived').length, 3, 'one per viewer (1, 2, 3): the cancelled hold never completes later');
+  assert.equal(r.d.onDeath(r.players.get(1)!), 'down', 'after the protection window a new death downs again');
+});
+
+// ---------------------------------------------------------------- seams
+
+function pluginApi(downedOn: boolean, d?: Downed) {
+  const events: { target: 'all' | number; name: string; body: unknown }[] = [];
+  const respawned: { id: number; reason: string }[] = [];
+  const logs: string[] = [];
+  const api = {
+    config: { rules: { respawnCellKey: '', respawnX: 0, respawnY: 0, respawnZ: 0, deathPenalty: 'none', downed: downedOn } } as unknown as Config,
+    log: (_l: string, e: string) => void logs.push(e),
+    sendEvent: (target: 'all' | number, name: string, body: unknown) => void events.push({ target, name, body }),
+    chat: () => {},
+    players: () => [],
+    posOfPlayer: () => ({ cellKey: 'x', x: 1, y: 2, z: 3 }),
+    partyOnline: () => [],
+  } as unknown as PluginApi;
+  if (d) {
+    api.downed = {
+      onDeath: (id) => d.onDeath(mkFor(id)),
+      spellRevive: (h, v) => d.spellRevive(h, v),
+      onDisconnect: (id) => d.onDisconnect(id),
+      onCellChange: () => {},
+    };
+  }
+  api.respawned = (p, reason) => void respawned.push({ id: p.id, reason });
+  return { api, events, respawned, logs };
+}
+const registry = new Map<number, P>();
+const mkFor = (id: number) => registry.get(id)!;
+
+test('death penalty: on bleed-out, give-up and the return after a disconnect; never on going down or a revive', () => {
+  const r = rig();
+  const v = mk(1), h = mk(2, '0,0', 50);
+  registry.set(1, v); registry.set(2, h);
+  r.add(v, h);
+  const { api } = pluginApi(true, r.d);
+  let penalties = 0;
+  (api.config.rules as { deathPenalty: string }).deathPenalty = 'custom'; // any mode that acts logs
+  api.log = (_l, e) => { if (e === 'death_penalty.unknown_mode') penalties++; };
+  api.respawned = (p, reason) => deathPenalty.onPlayerRespawn!(api, p, reason);
+  // In the server the manager's respawn dep is respawnDowned(api, ...): the same chain.
+  const P1: PluginPlayer = { id: 1, name: 'P1', rank: 0 };
+  const die = () => { respawn.onPlayerDeath!(api, P1); deathPenalty.onPlayerDeath!(api, P1); };
+  const flush = () => { for (const x of r.respawns.splice(0)) respawnDownedFor(api, P1, x.reason); };
+  die();
+  assert.equal(r.d.isDowned(1), true);
+  assert.equal(penalties, 0, 'going down is not dying');
+  r.d.start(h, 1); r.advance(5000); flush();
+  assert.equal(penalties, 0, 'a revive is not dying');
+  r.advance(4000); die(); r.advance(30_000); flush();
+  assert.equal(penalties, 1, 'bleed-out');
+  r.advance(11_000); die(); r.d.giveUp(v); flush();
+  assert.equal(penalties, 2, 'give up');
+  // A fresh window; down, disconnect, come back dead.
+  r.advance(5 * 60_000); die();
+  assert.equal(r.d.isDowned(1), true);
+  r.players.delete(1); r.d.onDisconnect(1); flush();
+  assert.equal(penalties, 2, 'not at the disconnect itself (nobody to respawn)');
+  r.add(v); die();
+  assert.equal(penalties, 3, 'on the death report after they return');
+});
+
+test('respawn plugin in downed mode: a straight respawn fires the respawn hook once; a resend re-sends without it', () => {
+  const r = rig();
+  const v = mk(1);
+  registry.set(1, v);
+  r.add(v);
+  const { api, events, respawned } = pluginApi(true, r.d);
+  respawn.onPlayerDeath!(api, { id: 1, name: 'P1', rank: 0 });
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 1);
+  assert.deepEqual(respawned, [{ id: 1, reason: 'straight' }]);
+  respawn.onPlayerDeath!(api, { id: 1, name: 'P1', rank: 0 }); // the 5 s resend
+  assert.equal(events.filter((e) => e.name === 'PlayerResurrect').length, 2);
+  assert.equal(respawned.length, 1, 'no second penalty');
+});
+
+test('[rules] downed = false: the OT3-174 path, byte for byte (the state machine is never asked)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let asked = 0;
+  const { api, events, respawned } = pluginApi(false);
+  api.downed = { onDeath: () => { asked++; return 'down'; }, spellRevive: () => { asked++; return true; }, onDisconnect: () => { asked++; }, onCellChange: () => { asked++; } };
+  Object.assign(api, { partyOnline: (id: number) => (id === 1 ? [2] : []), maxHealthOf: () => 80 });
+  respawn.onPlayerDeath!(api, { id: 1, name: 'P1', rank: 0 });
+  assert.equal(events.length, 0, 'downed for 30 s, as OT3-174');
+  assert.equal(respawn.onPlayerRevive!(api, { id: 2, name: 'F', rank: 0 }, 1), true);
+  assert.deepEqual(events[0], { target: 1, name: 'PlayerResurrect', body: { cellKey: 'x', x: 1, y: 2, z: 3, standUp: true, hp: 20 } });
+  respawn.onPlayerCellChange!(api, { id: 2, name: 'F', rank: 0 }, 'a', 'b');
+  respawn.onPlayerDisconnect!(api, { id: 1, name: 'P1', rank: 0 });
+  assert.equal(asked, 0);
+  assert.equal(respawned.length, 0);
+});
+
+test('config: downed is off by default; tunables parse and bad values refuse to boot', () => {
+  const dir = tmpDataDir();
+  const write = (rules: string) => { writeFileSync(join(dir, 'config.toml'), `[rules]\n${rules}\n`); return dir; };
+  const c = loadConfig(write(''));
+  assert.equal(c.rules.downed, false);
+  assert.deepEqual([c.rules.reviveBy, c.rules.reviveHoldSec, c.rules.reviveRange, c.rules.bleedOutSec, c.rules.downsWindowMin, c.rules.reviveHpFraction, c.rules.reviveProtectSec, c.rules.downedWhenAlone],
+    ['anyone', 5, 150, [45, 30, 15], 5, 0.25, 3, false]);
+  const on = loadConfig(write('downed = true\nreviveBy = "party"\nbleedOutSec = [20]'));
+  assert.equal(on.rules.downed, true);
+  assert.equal(on.rules.reviveBy, 'party');
+  assert.deepEqual(on.rules.bleedOutSec, [20]);
+  assert.throws(() => loadConfig(write('reviveBy = "nobody"')));
+  assert.throws(() => loadConfig(write('bleedOutSec = []')));
+  assert.throws(() => loadConfig(write('reviveHoldSec = 0')));
+  assert.throws(() => loadConfig(write('reviveHpFraction = 1.5')));
+});
+
+test('helper credit for a hold revive: once per rescued player per 10 minutes, in the ledger', () => {
+  let now = 1_000_000;
+  const gave: number[] = [];
+  const ledger: unknown[] = [];
+  const hr = new HelperRewards({ now: () => now, levelOf: () => 10, mentorOk: () => true, give: (_p, g) => void gave.push(g), ledger: (e) => void ledger.push(e) });
+  const a = mk(1), b = mk(2), c = mk(3);
+  assert.equal(hr.reviveReward(a, b), REVIVE_GOLD);
+  assert.equal(hr.reviveReward(a, b), 0);
+  assert.equal(hr.reviveReward(c, b), REVIVE_GOLD, 'another rescued player is credited');
+  now += 10 * 60_000;
+  assert.equal(hr.reviveReward(a, b), REVIVE_GOLD);
+  assert.equal(ledger.length, 3);
+});
+
+// ---------------------------------------------------------------- combat and trade
+
+function combatRig(downedIds: Set<number>, protectedIds = new Set<number>()) {
+  const sent = new Map<number, { name: string; body: unknown }[]>();
+  const fp = (id: number) => ({ id, name: `P${id}`, accountKey: `p${id}`, inWorld: true, cellKey: '0,0',
+    peer: { sendEvent: (name: string, body: unknown) => { (sent.get(id) ?? sent.set(id, []).get(id)!).push({ name, body }); } } } as unknown as Player);
+  const ps = new Map([[1, fp(1)], [2, fp(2)]]);
+  let pvpAsked = 0;
+  const combat = new Combat({
+    roster: { get: (id: number) => ps.get(id) } as unknown as Roster, maxHitDamage: 1000, worldPeer: () => undefined,
+    holderOf: () => undefined, epochOf: () => 1,
+    allowPlayerHit: () => { pvpAsked++; return true; },
+    knowsSource: () => 'item' as const,
+    isDowned: (id) => downedIds.has(id),
+    untouchable: (id) => downedIds.has(id) || protectedIds.has(id),
+  });
+  const hit = (from: number, to: number) => combat.handleEvent(ps.get(from)!, 'CombatHit', new Map<string, unknown>([
+    ['target', new Map<string, unknown>([['playerId', to]])], ['damage', new Map<string, unknown>([['health', 10]])],
+    ['strength', 1], ['sourceType', 'weapon'], ['successful', true]]) as never);
+  const got = (id: number) => (sent.get(id) ?? []).filter((e) => e.name === 'CombatHit').length;
+  return { hit, got, pvp: () => pvpAsked };
+}
+
+test('combat: a PvP hit on a downed or protected player is refused; a downed player sends no hits', () => {
+  const a = combatRig(new Set());
+  a.hit(1, 2);
+  assert.equal(a.got(2), 1, 'control: the hit lands');
+  const b = combatRig(new Set([2]));
+  b.hit(1, 2);
+  assert.equal(b.got(2), 0, 'no finishing blow');
+  assert.equal(b.pvp(), 0, 'refused before the pvp gate (a duel cannot finish them either)');
+  const c = combatRig(new Set([1]));
+  c.hit(1, 2);
+  assert.equal(c.got(2), 0, 'a downed attacker');
+  const d = combatRig(new Set(), new Set([2]));
+  d.hit(1, 2);
+  assert.equal(d.got(2), 0, 'the protection window');
+});
+
+test('trade: a downed player cannot be traded with nor start one', () => {
+  const downedIds = new Set([2]);
+  const sent: { to: number; event: string; body: Record<string, unknown> }[] = [];
+  const p1 = { id: 1, name: 'A', charId: 'a', cellKey: '0,0', inWorld: true } as unknown as Player;
+  const p2 = { id: 2, name: 'B', charId: 'b', cellKey: '0,0', inWorld: true } as unknown as Player;
+  const tr = new Trades({
+    findByName: (n) => (n === 'A' ? p1 : n === 'B' ? p2 : undefined),
+    inventoryOf: () => [], setInventory: () => {}, ledger: () => {}, now: () => 0,
+    send: (p, event, body) => void sent.push({ to: p.id, event, body }),
+    downed: (id) => downedIds.has(id),
+  });
+  tr.handleEvent(p1, 'TradeRequest', new Map([['name', 'B']]) as never);
+  assert.ok(!sent.some((e) => e.event === 'TradeAsk'));
+  tr.handleEvent(p2, 'TradeRequest', new Map([['name', 'A']]) as never);
+  assert.ok(!sent.some((e) => e.event === 'TradeAsk'));
+  downedIds.clear();
+  tr.handleEvent(p1, 'TradeRequest', new Map([['name', 'B']]) as never);
+  assert.ok(sent.some((e) => e.event === 'TradeAsk'), 'control');
+});

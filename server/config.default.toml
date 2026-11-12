@@ -114,6 +114,26 @@ difficulty = 0
 # OT3-289: the attacker's client plays the hit sound/blood/flinch on an NPC at swing time instead
 # of a round trip later (SessionWelcome.flags.hitPrediction). Health and death stay the peer's.
 hitPrediction = true
+# OT3-294: DOWNED, NOT DEAD. true = a player at zero health lies where they fell with a bleed-out
+# timer if another player could plausibly reach them (a party member anywhere, or anyone in the
+# same/an adjacent cell); another player holds revive beside them to stand them up. Nobody
+# comes, or they give up: the usual respawn (and only then the death penalty). false = the
+# OT3-174 behaviour (a party member's Restore Health within 30 s), unchanged.
+downed = false
+# true = downed even with nobody around (they can only bleed out or give up).
+downedWhenAlone = false
+# Who may revive: "anyone" or "party". Restore Health (spell/scroll) still revives instantly.
+reviveBy = "anyone"
+# Seconds the reviver holds the button, within reviveRange units (server poses).
+reviveHoldSec = 5
+reviveRange = 150
+# Bleed-out seconds for the 1st, 2nd, 3rd... down within downsWindowMin minutes; a down past the
+# end of the list goes straight to respawn. The bleed-out pauses while someone is reviving.
+bleedOutSec = [45, 30, 15]
+downsWindowMin = 5
+# Health a revived player stands up with (fraction of base), and seconds they cannot be hurt.
+reviveHpFraction = 0.25
+reviveProtectSec = 3
 
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and

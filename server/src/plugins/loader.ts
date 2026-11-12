@@ -75,6 +75,9 @@ export class HookBus {
   playerRevive(healer: PluginPlayer, victimId: number): boolean {
     return this.run('onPlayerRevive', (p) => p.onPlayerRevive?.(this.api, healer, victimId)) === true;
   }
+  playerRespawn(player: PluginPlayer, reason: string): void {
+    this.all('onPlayerRespawn', (p) => p.onPlayerRespawn?.(this.api, player, reason));
+  }
   // M6 policy queries. No plugin loaded -> share everything, never allow regression.
   shareFamily(family: ShareFamily): boolean {
     return this.run('onShareFamily', (p) => p.onShareFamily?.(this.api, family)) !== false;

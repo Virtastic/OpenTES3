@@ -36,6 +36,8 @@ import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
+import { Downed } from './core/downed';
+import { respawnDowned } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
@@ -492,6 +494,37 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   };
   hooks = new HookBus(config.plugins, api);
+  // OT3-294: downed, not dead. Built only when on, so [rules] downed = false is OT3-174 untouched.
+  const dr = config.rules;
+  const downed = dr.downed === true ? new Downed({
+    whenAlone: dr.downedWhenAlone === true, reviveBy: dr.reviveBy ?? 'anyone',
+    holdMs: (dr.reviveHoldSec ?? 5) * 1000, range: dr.reviveRange ?? 150,
+    bleedMs: (dr.bleedOutSec ?? [45, 30, 15]).map((sec) => sec * 1000), windowMs: (dr.downsWindowMin ?? 5) * 60_000,
+    hpFraction: dr.reviveHpFraction ?? 0.25, protectMs: (dr.reviveProtectSec ?? 3) * 1000,
+  }, {
+    now: () => Date.now(),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    byId: (id) => roster.get(id),
+    humans: () => roster.inWorld().filter((p) => p.system !== true),
+    partyOf: (id) => api.partyOnline!(id),
+    isBusy: (id) => busy.isBusy(id),
+    send: (p, name, body) => api.sendEvent(p.id, name, body as JsLike), // PlayerResurrect also reaches the peer
+    chat: (p, channel, text) => p.peer.sendEvent('ChatMessage', { channel, text }),
+    respawn: (p, reason) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, reason),
+    maxHealth: (id) => api.maxHealthOf!(id),
+    helperCredit: (rescuer, rescued) => void helperRewards.reviveReward(rescued, rescuer),
+    onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
+  }) : undefined;
+  if (downed) {
+    api.downed = {
+      onDeath: (id) => { const p = roster.get(id); return p ? downed.onDeath(p) : 'resend'; },
+      spellRevive: (h, v) => downed.spellRevive(h, v),
+      onDisconnect: (id) => downed.onDisconnect(id), // the roster has already removed them
+      onCellChange: (id) => { const p = roster.get(id); if (p) downed.onCellChange(p); },
+    };
+  }
+  api.respawned = (player, reason) => hooks.playerRespawn(player, reason);
   // OT3-199: kills and unlocks are facts every plugin hears; the tick drives scheduled ones.
   world.onKill = (kill) => hooks.actorKilled(kill);
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
@@ -628,7 +661,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-105: busy players (menus, dialogue). The world peer is told every edge.
   const busy = new BusyFlags({
     now: () => Date.now(),
-    notify: (p, b) => worldPeerImpl()?.peer.sendEvent('PlayerBusy', { id: p.id, busy: b }),
+    notify: (p, b) => { worldPeerImpl()?.peer.sendEvent('PlayerBusy', { id: p.id, busy: b }); downed?.onBusy(p, b); },
   });
   // OT3-202: per-region resolvers (assigned with worldPeerImpl once simPeers exists). With one
   // region these are all the same peer, so every call site behaves as it did.
@@ -696,6 +729,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
     revive: (healer, victimId) =>
       hooks.playerRevive({ id: healer.id, name: healer.name, rank: healer.rank }, victimId),
+    isDowned: (id) => downed?.isDowned(id) ?? false, // OT3-294
+    untouchable: (id) => downed?.untouchable(id) ?? false,
     spellBounds: (id) => {
       const known = contentTable.spellBounds(id);
       if (known) return known;
@@ -896,6 +931,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     noteAnomaly: (acct, kind) => moderation.noteAnomaly(acct, kind),
     binding,
     now: () => Date.now(),
+    downed: (id) => downed?.isDowned(id) ?? false, // OT3-294
   });
 
   const contentGate = new ContentGate(config.content.enforce);
@@ -926,6 +962,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     arrivals: new Arrivals(),
     pvpConsent,
     busy,
+    downed, // OT3-294
     m7,
     admin,
     bans,
@@ -2261,7 +2298,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest,
     (recipient, sender) => socialStore.partyOf(recipient.accountKey)?.members.includes(sender.accountKey) === true);
   moveBroadcaster.start();
-  ctx.relayPose = (p) => moveBroadcaster.relayNow(p);
+  ctx.relayPose = (p) => { moveBroadcaster.relayNow(p); downed?.onPose(p); }; // OT3-294: revive range
   m7.start(); // clock ticking + cell-reset sweep before plugins register schedules
   hooks.serverStart();
   // SERVER-WIDE PRESENCE. Each world publishes its own occupants into the shared store so

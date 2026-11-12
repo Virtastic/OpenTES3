@@ -72,6 +72,10 @@ interface CombatCtx {
   // OT3-174: a Restore Health landed on a player. The respawn plugin decides whether it is
   // a party revive; a living target just gets the heal as before.
   revive?(healer: Player, victimId: number): boolean;
+  // OT3-294: a downed player sends no hits, and no harmful hit lands on a downed or
+  // just-revived (protected) player -- not a finishing blow, not a duel's last swing.
+  isDowned?(id: number): boolean;
+  untouchable?(id: number): boolean;
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
@@ -258,6 +262,10 @@ export class Combat {
   // Resolves the union to the single session that owns damage application, or null when
   // the target is unknown / the actor's cell authority does not match the sender's claim.
   private resolveOwner(attacker: Player, target: CombatTarget, name: string, beneficial = false): Player | null {
+    if (!attacker.system && this.ctx.isDowned?.(attacker.id)) {
+      this.drop(attacker, name, 'attacker is downed');
+      return null;
+    }
     if (target.kind === 'player') {
       const victim = this.ctx.roster.get(target.playerId);
       if (!victim || !victim.inWorld) {
@@ -268,6 +276,10 @@ export class Combat {
       // anywhere in the world. Same rule for both: you must be near enough to see the target.
       if (!cellsVisible(attacker.cellKey, victim.cellKey)) {
         this.drop(attacker, name, 'attacker not near the target player');
+        return null;
+      }
+      if (!beneficial && this.ctx.untouchable?.(victim.id)) {
+        this.drop(attacker, name, 'target is downed or protected');
         return null;
       }
       if (!beneficial && !this.ctx.allowPlayerHit(attacker, victim.id, name)) return null; // pvp plugin veto (harm only)

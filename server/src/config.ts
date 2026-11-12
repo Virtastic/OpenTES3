@@ -176,6 +176,16 @@ export interface Config {
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
     // (puppet.lua predictHit); health and death still come from the peer. Default on.
     hitPrediction?: boolean;
+    // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
+    downed?: boolean;
+    downedWhenAlone?: boolean;
+    reviveBy?: 'anyone' | 'party';
+    reviveHoldSec?: number;
+    reviveRange?: number;
+    bleedOutSec?: number[];
+    downsWindowMin?: number;
+    reviveHpFraction?: number;
+    reviveProtectSec?: number;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -411,6 +421,36 @@ function optStr(t: Tree, sec: string, key: string, dflt: string): string {
   return typeof v === 'string' ? v : dflt;
 }
 
+/** OT3-294: the downed / hold-to-revive tunables in [rules]. */
+function parseDowned(t: Tree) {
+  const ranged = (key: string, dflt: number, lo: number, hi: number, loOpen = false): number => {
+    const v = (t['rules'] as Tree | undefined)?.[key];
+    if (v === undefined) return dflt;
+    const ok = typeof v === 'number' && Number.isFinite(v) && (loOpen ? v > lo : v >= lo) && v <= hi;
+    return ok ? v : fail(`[rules].${key}`, `a number ${loOpen ? '>' : '>='} ${lo} and <= ${hi}`);
+  };
+  const bleed = (t['rules'] as Tree | undefined)?.['bleedOutSec'];
+  let bleedOutSec = [45, 30, 15];
+  if (bleed !== undefined) {
+    if (!Array.isArray(bleed) || bleed.length < 1 || bleed.length > 10
+      || bleed.some((n) => typeof n !== 'number' || !Number.isFinite(n) || n <= 0 || n > 600)) {
+      fail('[rules].bleedOutSec', 'an array of 1-10 numbers of seconds, each > 0 and <= 600');
+    }
+    bleedOutSec = bleed as number[];
+  }
+  return {
+    downed: optBool(t, 'rules', 'downed', false),
+    downedWhenAlone: optBool(t, 'rules', 'downedWhenAlone', false),
+    reviveBy: optEnum(t, 'rules', 'reviveBy', ENUM_OPTIONS['rules.reviveBy'], 'anyone'),
+    reviveHoldSec: ranged('reviveHoldSec', 5, 0, 60, true),
+    reviveRange: ranged('reviveRange', 150, 0, 2000, true),
+    bleedOutSec,
+    downsWindowMin: ranged('downsWindowMin', 5, 0, 1440),
+    reviveHpFraction: ranged('reviveHpFraction', 0.25, 0, 1, true),
+    reviveProtectSec: ranged('reviveProtectSec', 3, 0, 60),
+  };
+}
+
 /** OT3-275: [phases]. The engine interns phase keys into 64 bits per peer process; a region cap
  *  past that would let two phases share a bit, which is exactly what the budget prevents. */
 function parsePhases(t: Tree): Config['phases'] {
@@ -484,6 +524,7 @@ export const ENUM_OPTIONS = {
   'rules.pvpZone': ['all', 'wilderness', 'none'],
   'rules.sayScope': ['world', 'proximity'],
   'rules.timeSkip': ['anyone', 'owner', 'off'],
+  'rules.reviveBy': ['anyone', 'party'],
   'engine.enforce': ['warn', 'refuse', 'off'],
   'limits.renderLod': ['full', 'tiered'],
 } as const;
@@ -684,6 +725,7 @@ function validate(t: Tree): Config {
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
+      ...parseDowned(t),
     },
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),

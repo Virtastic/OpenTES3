@@ -8,6 +8,9 @@
 //
 // THE ORDER MATTERS:
 //
+//   0'. [rules] downed = true (OT3-294): core/downed.ts decides who is downed (anyone a
+//      player could plausibly reach), runs bleed-out and the hold revive, and calls
+//      respawnDowned below for the ones that come back by respawn. Item 0 is the off mode.
 //   0. DOWNED (OT3-174): with a party member online, nobody respawns at once. They lie where
 //      they fell for DOWNED_MS while the party is told; a party member's Restore Health
 //      (spell or scroll) stands them up in place. Unrevived, they respawn by the order below.
@@ -76,7 +79,7 @@ export function nearestShrine(api: PluginApi, playerId: number, fell: { cellKey:
   return { cellKey: best.cellKey, x: best.x, y: best.y, z: best.z };
 }
 
-function respawnNow(api: PluginApi, player: PluginPlayer) {
+export function respawnNow(api: PluginApi, player: PluginPlayer) {
   const r = api.config.rules;
   const configured = r.respawnCellKey !== ''
     ? { cellKey: r.respawnCellKey, x: r.respawnX, y: r.respawnY, z: r.respawnZ }
@@ -114,10 +117,34 @@ function respawnNow(api: PluginApi, player: PluginPlayer) {
   });
 }
 
+/** OT3-294: a downed-mode respawn (core/downed.ts ended the downed state, or the death went
+ *  straight to respawn): WHERE is respawnNow's, and the death penalty fires here. */
+export function respawnDowned(api: PluginApi, player: PluginPlayer, reason: string) {
+  respawnNow(api, player);
+  api.respawned?.(player, reason);
+}
+
+/** OT3-294: [rules] downed = true. The state machine decides; this plugin says where. */
+function onDeathDowned(api: PluginApi, player: PluginPlayer) {
+  const r = api.downed!.onDeath(player.id);
+  if (r === 'again') { respawnNow(api, player); return; }
+  if (r !== 'respawn') return;
+  // Nobody to wait for: told like before (the cell and the party), then home.
+  const party = api.partyOnline?.(player.id) ?? [];
+  const cell = api.posOfPlayer?.(player.id)?.cellKey;
+  const told = new Set([player.id, ...party]);
+  if (cell !== undefined) {
+    for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
+  }
+  for (const id of told) api.chat(id, { channel: 'server', text: `${player.name} has fallen.` });
+  respawnDowned(api, player, 'straight');
+}
+
 export const respawn: Plugin = {
   name: 'respawn',
 
   onPlayerDeath(api, player) {
+    if (api.config.rules.downed === true && api.downed) { onDeathDowned(api, player); return; }
     // The client resends PlayerDeath every 5 s while dead: a downed player is already waiting.
     const downed = downedOf(api);
     if (downed.has(player.id)) return;
@@ -146,6 +173,7 @@ export const respawn: Plugin = {
   },
 
   onPlayerRevive(api, healer, victimId) {
+    if (api.config.rules.downed === true && api.downed) return api.downed.spellRevive(healer.id, victimId) ? true : undefined;
     const downed = downedOf(api);
     const timer = downed.get(victimId);
     if (timer === undefined || !(api.partyOnline?.(victimId) ?? []).includes(healer.id)) return;
@@ -159,7 +187,12 @@ export const respawn: Plugin = {
     return true;
   },
 
+  onPlayerCellChange(api, player) {
+    if (api.config.rules.downed === true) api.downed?.onCellChange(player.id);
+  },
+
   onPlayerDisconnect(api, player) {
+    if (api.config.rules.downed === true && api.downed) { api.downed.onDisconnect(player.id); return; }
     const downed = downedOf(api);
     clearTimeout(downed.get(player.id));
     downed.delete(player.id);

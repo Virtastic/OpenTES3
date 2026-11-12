@@ -24,6 +24,8 @@ Corrections, each checked against the validator or handler named:
   A beneficial `CombatSpellHit` carrying `restorehealth` from a party member in that window is
   consumed as a revive (not relayed): `PlayerResurrect {cellKey,x,y,z, standUp:true, hp}` at
   a quarter of base health. Otherwise the respawn lands at the nearest visited temple/shrine.
+  With `[rules] downed = true` this is replaced by hold-to-revive (OT3-294, §M5 "Downed and
+  hold-to-revive").
 - `StoryLicense {actors: recordId[], players: {[playerId]: recordId[]}}` server -> world peer
   every 2 s (OT3-164): the story actors, and which of them each in-world human may hurt
   (a kill quest started by them or an online party member). The peer vetoes the rest.
@@ -731,6 +733,79 @@ Rules:
   locally when they receive `CombatHit` for themselves, so the victim's own armor/difficulty
   apply. Death still flows through M2 `PlayerDeath` / M4 `ActorDeath` — combat messages never
   carry death directly.
+
+### Downed and hold-to-revive (OT3-294, `[rules] downed = true`)
+
+Off by default. With `downed = false` nothing below exists and the OT3-174 behaviour (line in
+the changelog above) is unchanged. The server owns the state, both timers, the range check and
+completion; clients only announce intent and draw what they are told. State machine:
+`server/src/core/downed.ts`; where an unrevived player goes is still the respawn plugin's.
+
+**Going down.** A `PlayerDeath` (M2) downs the player when another human could plausibly reach
+them: a party member anywhere, or (`reviveBy = "anyone"`) any human in the same or a visible
+cell (`cellsVisible`). Downed players count as candidates, so the last one standing still goes
+down and the wipe rule below decides. Nobody at all, `bleedOutSec` exhausted within
+`downsWindowMin` (the down after the last entry), or the first death report within 2 min after
+a downed disconnect: the usual respawn at once. `downedWhenAlone = true` always downs. The 5 s
+`PlayerDeath` resend while downed, or during the protection window, is ignored; one within
+10 s after a downed respawn re-sends that respawn (no new penalty).
+
+Session flag (`SessionWelcome.flags`), present only when on:
+`downed: {holdMs, range, protectMs, reviveBy: "anyone"|"party"}`.
+
+Client -> server (humans only; sim peers are ignored):
+
+- `ReviveStart {id}` — start holding revive on downed player `id`. Refused with `ReviveResult`
+  (below) unless: not yourself (`self`), `id` is downed (`not_downed`), you are not downed and
+  `reviveBy` allows you (`not_allowed`), nobody else is holding (`already`; a repeat by the same
+  reviver is ignored), you are not busy (OT3-105 `UiBusy`, `busy`), and the server's own poses
+  put you within `reviveRange` units in the same cell or a visible exterior (`too_far`). Starting
+  a second revive cancels your first.
+- `ReviveCancel {}` — let go. Progress never carries over.
+- `DownedGiveUp {}` — the downed player respawns now.
+- `DownedHelp {}` — a downed player's ping (bucket: 2, refilling one per 5 s); relayed to the
+  audience below as `DownedHelp {id, cellKey, x, y, z}` (not to the sender).
+
+Server -> client. The AUDIENCE of a downed player is: themselves, every human whose cell is the
+same or visible, and their party members anywhere (the reviver is always added).
+
+- `PlayerDowned {id, bleedMs, downs, cellKey, x, y, z}` — `bleedMs` remaining now, `downs` =
+  this down's number in the window (1-based), position = the server pose where they fell
+  (rounded). Also sent to a player entering a cell (join, cell change: right after the
+  occupants sync) for every downed player they can now see or who is in their party.
+- `ReviveState {id, byId?, holdMs?, bleedMs, reason?}` — on every start (`byId`, `holdMs` =
+  the full hold, bleed paused at `bleedMs`) and cancel (no `byId`; bleed resumes from
+  `bleedMs`; `reason`: `released|too_far|reviver_down|reviver_moved_cell|reviver_left|busy|replaced`).
+  Clients animate rings locally from these; there are no per-frame progress messages. A joiner
+  mid-hold gets `PlayerDowned` then `ReviveState {id, byId, holdMs, bleedMs}` (holdMs is the full
+  hold, not what is left).
+- `PlayerRevived {id, byId, method: "hold"|"spell", protectMs}` — up. `hold` completes on the
+  server clock exactly `holdMs` after the accepted start (re-checking range then);
+  `spell` = a beneficial `CombatSpellHit` with Restore Health from another player (per
+  `reviveBy`), instant, consumed (not relayed). The revived player also gets
+  `PlayerResurrect {cellKey, x, y, z, standUp: true, hp, fatigueFraction: 0.25, protectMs}`
+  (`hp` = `reviveHpFraction` of base health; stand up in place, no teleport). For `protectMs`
+  the server refuses harmful hits on them; the peer must also not damage them.
+- `PlayerDownedEnd {id, reason: "bleedout"|"giveup"|"wipe"|"disconnect"}` — the marker clears;
+  except for `disconnect` the usual respawn `PlayerResurrect {cellKey,x,y,z, restoreHp:true,
+  weakened?}` follows to the player.
+- `ReviveResult {ok: false, id, reason: too_far|busy|already|not_downed|not_allowed|self}` — to
+  the requester only. (`ok: true` is never sent: success is the `ReviveState` broadcast.)
+
+Rules the server enforces: the bleed-out pauses while a hold is active and resumes with the
+remainder; a hold cancels when the reviver lets go, moves out of range (re-checked on each
+accepted pose of the reviver), dies / goes down, changes cell, disconnects or becomes busy.
+Party wipe: when every possible reviver of a downed player is downed (or just respawned away),
+they are told "Nobody can reach you" and respawn `5 s` later (`wipe`) unless one turns up. A
+downed player sends no hits and takes no harmful player-targeted hit (`CombatHit` /
+`CombatSpellHit` dropped, before the PvP gate: a duel's last swing included; the duel itself
+ends at the `PlayerDeath`, as before). A downed player cannot trade or be traded with
+(`TradeEnd`/fail `busy`), and their trade and dialogue lock end on going down. Reviving is never
+a crime or a PvP flag. A completed hold pays the reviver the helper reward (`REVIVE_GOLD` = 20,
+once per rescuer/rescued pair per 10 min, under the OT3-91 daily cap and ledger). Chat notices
+go to the audience only (never global, OT3-176). The death penalty (`onPlayerRespawn` hook) and
+the OT3-175 weakening apply on a real respawn only, never on going down or a revive. Down
+counts live in memory only.
 
 ## Quest layer (M6)
 

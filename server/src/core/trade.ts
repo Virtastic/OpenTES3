@@ -34,6 +34,8 @@ export interface TradeDeps {
   /** OT3-178 (binding.ts): absent = everything tradeable. */
   binding?: { mayTrade(from: string, to: string, id: string): boolean; handedOver(from: string, to: string, id: string): void };
   now(): number;
+  /** OT3-294: a downed player cannot trade or be traded with. */
+  downed?(id: number): boolean;
 }
 
 export interface LedgerEntry {
@@ -81,7 +83,7 @@ export class Trades {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.fail(p, 'no_such_player');
     if (t.cellKey !== p.cellKey) return this.fail(p, 'too_far');
-    if (this.byPlayer.has(t.id) || this.byPlayer.has(p.id)) return this.fail(p, 'busy');
+    if (this.byPlayer.has(t.id) || this.byPlayer.has(p.id) || this.d.downed?.(t.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     const now = this.d.now();
     const list = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS && a.from !== p.id);
     list.push({ from: p.id, at: now });
@@ -95,7 +97,7 @@ export class Trades {
     const ask = from && (this.asks.get(p.id) ?? []).find((a) => a.from === from.id && now - a.at < ASK_TTL_MS);
     if (!from || !ask) return this.fail(p, 'no_request');
     if (from.cellKey !== p.cellKey) return this.fail(p, 'too_far');
-    if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id)) return this.fail(p, 'busy');
+    if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id) || this.d.downed?.(from.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
     const t: Trade = { id: ++this.seq, a: { p: from, offer: [], stage: 0 }, b: { p, offer: [], stage: 0 } };
     this.byPlayer.set(from.id, t);

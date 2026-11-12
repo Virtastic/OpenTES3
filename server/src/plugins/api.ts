@@ -78,6 +78,15 @@ export interface PluginApi {
   spawnNear?(playerId: number, recordId: string, count: number): boolean;
   /** OT3-198: this character's journal (questId -> highest index). */
   journalOf?(playerId: number): Record<string, number>;
+  /** OT3-294: the downed state machine (core/downed.ts); present when [rules] downed = true. */
+  downed?: {
+    onDeath(playerId: number): 'down' | 'resend' | 'respawn' | 'again';
+    spellRevive(healerId: number, victimId: number): boolean;
+    onDisconnect(playerId: number): void;
+    onCellChange(playerId: number): void;
+  };
+  /** OT3-294: a downed-mode player really respawned (not revived): fires onPlayerRespawn. */
+  respawned?(player: PluginPlayer, reason: string): void;
 }
 
 /** OT3-199: an actor died; `witnesses` are the humans credited (killer plus those who saw it). */
@@ -94,6 +103,10 @@ export interface Plugin {
   onPlayerDeath?(api: PluginApi, player: PluginPlayer): void;
   // OT3-174: a heal (Restore Health) landed on another player; true = it revived them.
   onPlayerRevive?(api: PluginApi, healer: PluginPlayer, victimId: number): boolean | void;
+  // OT3-294: with [rules] downed, a player came back by RESPAWN (bleed-out, give-up, wipe, a
+  // straight respawn, or the death report after a downed disconnect) -- never on a revive.
+  // The death penalty belongs here in that mode, not at onPlayerDeath (going down).
+  onPlayerRespawn?(api: PluginApi, player: PluginPlayer, reason: string): void;
   // M6: sharing policy per quest family. Return true to share (relay + one global copy),
   // false for individual mode (stored per-player, never relayed). The `sharing` builtin
   // answers from [sharing]; replace it for party/faction-scoped rules.

@@ -1,0 +1,435 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-294: DOWNED, NOT DEAD. With [rules] downed = true a player whose health reaches zero lies
+// where they fell with a bleed-out timer; another player walks up and HOLDS revive for
+// reviveHoldSec and they stand up with a little health. Nobody comes, or they give up: they
+// respawn as before (the respawn plugin owns WHERE). The server owns everything here: the
+// state, both timers (on its own clock), the range check (its own poses for both players) and
+// completion. The client only says "I started / I let go / I give up / help".
+//
+// States per downed player:   DOWNED(bleeding) <-> DOWNED(held: bleed paused, hold running)
+//   -> REVIVED (hold completes / Restore Health spell)  -> up, protected for reviveProtectSec
+//   -> ENDED   (bleed-out / give-up / party wipe / disconnect) -> respawn (penalty applies)
+// Everything is in memory: a restart forgets downs (the client re-sends PlayerDeath every 5 s,
+// so a downed player on a restarted server is simply downed again or respawned).
+
+import type { Player } from './players';
+import { cellsVisible } from './movement';
+import { log } from '../log';
+
+export type ReviveBy = 'anyone' | 'party';
+export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self';
+export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect';
+export type CancelReason = 'released' | 'too_far' | 'reviver_down' | 'reviver_moved_cell' | 'reviver_left' | 'busy' | 'replaced';
+
+export interface DownedRules {
+  whenAlone: boolean;
+  reviveBy: ReviveBy;
+  holdMs: number;
+  range: number;
+  bleedMs: number[];
+  windowMs: number;
+  hpFraction: number;
+  protectMs: number;
+}
+
+export const REVIVE_FATIGUE_FRACTION = 0.25;
+export const WIPE_NOTICE_MS = 5_000;
+/** A downed player who disconnects respawns (with the penalty) on the death report after they return. */
+export const FORFEIT_MS = 2 * 60_000;
+/** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend. */
+export const RESEND_GUARD_MS = 10_000;
+const HELP_BURST = 2;
+const HELP_EVERY_MS = 5_000;
+
+type Timer = unknown;
+
+export interface DownedDeps {
+  now(): number;
+  setTimer(fn: () => void, ms: number): Timer;
+  clearTimer(t: Timer): void;
+  byId(id: number): Player | undefined;
+  /** In-world humans (no sim peers). */
+  humans(): Player[];
+  /** Online party members of this player, themselves excluded. */
+  partyOf(id: number): number[];
+  isBusy(id: number): boolean;
+  send(p: Player, name: string, body: Record<string, unknown>): void;
+  chat(p: Player, channel: 'party' | 'server', text: string): void;
+  /** The real respawn (respawn plugin policy + death penalty). */
+  respawn(p: Player, reason: EndReason): void;
+  maxHealth(id: number): number | undefined;
+  /** A completed hold revive (helper reward path, OT3-91). */
+  helperCredit?(rescuer: Player, rescued: Player): void;
+  /** Just went down (end their trade, etc.). */
+  onDown?(p: Player): void;
+}
+
+interface Hold { byId: number; timer: Timer }
+interface Down {
+  id: number;
+  charId: string;
+  cellKey: string;
+  x: number; y: number; z: number;
+  downs: number;
+  /** Bleed remaining as of `since` (running) or frozen (held). */
+  left: number;
+  since: number;
+  bleedTimer?: Timer;
+  hold?: Hold;
+  wipeTimer?: Timer;
+}
+
+export class Downed {
+  private readonly downed = new Map<number, Down>();
+  private readonly reviving = new Map<number, number>(); // reviverId -> downedId
+  private readonly history = new Map<string, number[]>(); // charId -> down times (in memory only)
+  private readonly protectUntil = new Map<number, number>();
+  private readonly ended = new Map<number, number>(); // id -> when they last respawned out of downed
+  private readonly forfeit = new Map<string, number>(); // charId -> disconnected while downed at
+  private readonly help = new Map<number, { tokens: number; at: number }>();
+
+  constructor(private readonly rules: DownedRules, private readonly d: DownedDeps) {}
+
+  // ---------------------------------------------------------------- queries
+
+  isDowned(id: number): boolean { return this.downed.has(id); }
+  isProtected(id: number): boolean {
+    const t = this.protectUntil.get(id);
+    return t !== undefined && this.d.now() < t;
+  }
+  /** No harmful hit lands: downed, or inside the post-revive protection window. */
+  untouchable(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
+  reviverOf(id: number): number | undefined { return this.downed.get(id)?.hold?.byId; }
+  bleedLeft(id: number): number | undefined {
+    const s = this.downed.get(id);
+    return s ? this.left(s) : undefined;
+  }
+
+  // ---------------------------------------------------------------- death
+
+  /** A PlayerDeath. 'down' = now downed (everyone told); 'resend' = already handled, ignore;
+   *  'respawn' = respawn now (nobody can reach them, downs exhausted, forfeited);
+   *  'again' = the client's resend after a respawn already went out: send it again, no new
+   *  penalty. */
+  onDeath(p: Player): 'down' | 'resend' | 'respawn' | 'again' {
+    if (this.downed.has(p.id)) return 'resend';
+    const now = this.d.now();
+    if (this.isProtected(p.id)) return 'resend'; // the 5 s resend racing the stand-up
+    const endedAt = this.ended.get(p.id);
+    if (endedAt !== undefined && now - endedAt < RESEND_GUARD_MS) return 'again';
+    this.cancelHoldBy(p.id, 'reviver_down');
+    const f = this.forfeit.get(p.charId);
+    if (f !== undefined) {
+      this.forfeit.delete(p.charId);
+      if (now - f < FORFEIT_MS) return this.straight(p, 'forfeit');
+    }
+    const past = (this.history.get(p.charId) ?? []).filter((t) => now - t < this.rules.windowMs);
+    this.history.set(p.charId, past);
+    if (past.length >= this.rules.bleedMs.length) return this.straight(p, 'downs_exhausted');
+    if (!this.rules.whenAlone && this.candidates(p).length === 0) return this.straight(p, 'alone');
+    if (p.cellKey === undefined || !p.pose) return this.straight(p, 'no_pose');
+
+    past.push(now);
+    const s: Down = {
+      id: p.id, charId: p.charId, cellKey: p.cellKey,
+      x: Math.round(p.pose.x), y: Math.round(p.pose.y), z: Math.round(p.pose.z),
+      downs: past.length, left: this.rules.bleedMs[past.length - 1]!, since: now,
+    };
+    this.downed.set(p.id, s);
+    this.runBleed(s);
+    this.d.onDown?.(p);
+    this.tell(s, 'PlayerDowned', this.downedBody(s));
+    const secs = Math.round(s.left / 1000);
+    for (const t of this.audience(s)) {
+      if (t.id === p.id) continue;
+      this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server',
+        `${p.name} is down. Hold revive on them within ${secs} s to stand them up.`);
+    }
+    this.d.chat(p, 'server', `You are down. Someone has ${secs} s to revive you, or give up to respawn now.`);
+    log('info', 'downed.down', { id: p.id, name: p.name, downs: s.downs, bleedMs: s.left, cellKey: s.cellKey });
+    this.checkWipe();
+    return 'down';
+  }
+
+  private straight(p: Player, why: string): 'respawn' {
+    log('info', 'downed.straight_respawn', { id: p.id, name: p.name, why });
+    this.ended.set(p.id, this.d.now());
+    return 'respawn';
+  }
+
+  // ---------------------------------------------------------------- client events
+
+  /** ReviveStart / ReviveCancel / DownedGiveUp / DownedHelp. */
+  handleEvent(p: Player, name: string, value: unknown): boolean {
+    switch (name) {
+      case 'ReviveStart': {
+        const id = value instanceof Map ? value.get('id') : undefined;
+        if (typeof id === 'number' && Number.isInteger(id)) this.start(p, id);
+        else this.refuse(p, 0, 'not_downed');
+        return true;
+      }
+      case 'ReviveCancel': this.cancelHoldBy(p.id, 'released'); return true;
+      case 'DownedGiveUp': this.giveUp(p); return true;
+      case 'DownedHelp': this.helpPing(p); return true;
+      default: return false;
+    }
+  }
+
+  start(r: Player, targetId: number): void {
+    if (targetId === r.id) return this.refuse(r, targetId, 'self');
+    if (this.downed.has(r.id)) return this.refuse(r, targetId, 'not_allowed');
+    const s = this.downed.get(targetId);
+    const target = this.d.byId(targetId);
+    if (!s || !target) return this.refuse(r, targetId, 'not_downed');
+    if (this.rules.reviveBy === 'party' && !this.isParty(targetId, r.id)) return this.refuse(r, targetId, 'not_allowed');
+    if (s.hold) {
+      if (s.hold.byId === r.id) return; // a repeated press: already holding
+      return this.refuse(r, targetId, 'already');
+    }
+    if (this.d.isBusy(r.id)) return this.refuse(r, targetId, 'busy');
+    if (!this.inRange(r, s)) return this.refuse(r, targetId, 'too_far');
+    this.cancelHoldBy(r.id, 'replaced'); // one revive per reviver
+    this.pauseBleed(s);
+    s.hold = { byId: r.id, timer: this.d.setTimer(() => this.complete(targetId), this.rules.holdMs) };
+    this.reviving.set(r.id, targetId);
+    this.tell(s, 'ReviveState', { id: targetId, byId: r.id, holdMs: this.rules.holdMs, bleedMs: s.left }, r);
+    log('info', 'downed.revive_start', { id: targetId, by: r.id });
+  }
+
+  private refuse(p: Player, id: number, reason: RefuseReason): void {
+    this.d.send(p, 'ReviveResult', { ok: false, id, reason });
+  }
+
+  private cancelHoldBy(reviverId: number, reason: CancelReason): void {
+    const targetId = this.reviving.get(reviverId);
+    if (targetId === undefined) return;
+    const s = this.downed.get(targetId);
+    this.reviving.delete(reviverId);
+    if (!s?.hold) return;
+    this.d.clearTimer(s.hold.timer);
+    s.hold = undefined;
+    this.resumeBleed(s);
+    this.tell(s, 'ReviveState', { id: s.id, bleedMs: s.left, reason }, this.d.byId(reviverId));
+    log('info', 'downed.revive_cancel', { id: s.id, by: reviverId, reason });
+  }
+
+  private complete(targetId: number): void {
+    const s = this.downed.get(targetId);
+    if (!s?.hold) return;
+    const r = this.d.byId(s.hold.byId);
+    if (!r || !this.inRange(r, s)) return this.cancelHoldBy(s.hold.byId, 'too_far');
+    this.reviving.delete(r.id);
+    this.revive(s, r, 'hold');
+  }
+
+  /** A beneficial Restore Health from another player (OT3-174 path): instant. */
+  spellRevive(healerId: number, victimId: number): boolean {
+    const s = this.downed.get(victimId);
+    const healer = this.d.byId(healerId);
+    if (!s || !healer || healerId === victimId || this.downed.has(healerId)) return false;
+    if (this.rules.reviveBy === 'party' && !this.isParty(victimId, healerId)) return false;
+    if (s.hold) {
+      this.reviving.delete(s.hold.byId);
+      this.d.clearTimer(s.hold.timer);
+      s.hold = undefined;
+    }
+    this.revive(s, healer, 'spell');
+    return true;
+  }
+
+  private revive(s: Down, by: Player, method: 'hold' | 'spell'): void {
+    const p = this.d.byId(s.id);
+    this.clearDown(s);
+    if (!p) return;
+    const now = this.d.now();
+    this.protectUntil.set(p.id, now + this.rules.protectMs);
+    const max = this.d.maxHealth(p.id);
+    const hp = Math.max(1, Math.round((max ?? 40) * this.rules.hpFraction));
+    // Up where they lie: standUp skips the client's teleport.
+    this.d.send(p, 'PlayerResurrect', {
+      cellKey: s.cellKey, x: s.x, y: s.y, z: s.z, standUp: true, hp,
+      fatigueFraction: REVIVE_FATIGUE_FRACTION, protectMs: this.rules.protectMs,
+    });
+    this.tell(s, 'PlayerRevived', { id: p.id, byId: by.id, method, protectMs: this.rules.protectMs }, by);
+    for (const t of this.audience(s)) {
+      if (t.id !== p.id) this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', `${by.name} revived ${p.name}.`);
+    }
+    if (method === 'hold') this.d.helperCredit?.(by, p);
+    log('info', 'downed.revived', { id: p.id, by: by.id, method, hp });
+    this.checkWipe();
+  }
+
+  giveUp(p: Player): void {
+    const s = this.downed.get(p.id);
+    if (s) this.end(s, 'giveup');
+  }
+
+  private helpPing(p: Player): void {
+    const s = this.downed.get(p.id);
+    if (!s) return;
+    const now = this.d.now();
+    const b = this.help.get(p.id) ?? { tokens: HELP_BURST, at: now };
+    b.tokens = Math.min(HELP_BURST, b.tokens + (now - b.at) / HELP_EVERY_MS);
+    b.at = now;
+    this.help.set(p.id, b);
+    if (b.tokens < 1) return;
+    b.tokens -= 1;
+    for (const t of this.audience(s)) {
+      if (t.id !== p.id) this.d.send(t, 'DownedHelp', { id: p.id, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z });
+    }
+  }
+
+  // ---------------------------------------------------------------- world changes
+
+  /** An accepted pose of anyone: re-checks the range of an active revive they are part of. */
+  onPose(p: Player): void {
+    const targetId = this.reviving.get(p.id);
+    if (targetId !== undefined) {
+      const s = this.downed.get(targetId);
+      if (s && !this.inRange(p, s)) this.cancelHoldBy(p.id, 'too_far');
+      return;
+    }
+    // The downed player never moves -- unless the peer slid the body; the marker stays put.
+  }
+
+  onCellChange(p: Player): void {
+    if (this.reviving.has(p.id)) this.cancelHoldBy(p.id, 'reviver_moved_cell');
+    if (this.downed.size > 0) this.checkWipe();
+  }
+
+  onBusy(p: Player, busy: boolean): void {
+    if (busy && this.reviving.has(p.id)) this.cancelHoldBy(p.id, 'busy');
+  }
+
+  /** By id: the roster has already let go of the leaving player. */
+  onDisconnect(id: number): void {
+    this.cancelHoldBy(id, 'reviver_left');
+    const s = this.downed.get(id);
+    if (s) {
+      this.forfeit.set(s.charId, this.d.now());
+      this.end(s, 'disconnect', false);
+    }
+    this.protectUntil.delete(id);
+    this.help.delete(id);
+    this.ended.delete(id);
+    if (this.downed.size > 0) this.checkWipe();
+  }
+
+  /** Late joiner / cell entry: the downed states this player can now see. */
+  syncTo(viewer: Player): void {
+    for (const s of this.downed.values()) {
+      if (s.id === viewer.id) continue;
+      if (!cellsVisible(viewer.cellKey, s.cellKey) && !this.isParty(s.id, viewer.id)) continue;
+      this.d.send(viewer, 'PlayerDowned', this.downedBody(s));
+      if (s.hold) this.d.send(viewer, 'ReviveState', { id: s.id, byId: s.hold.byId, holdMs: this.rules.holdMs, bleedMs: s.left });
+    }
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private end(s: Down, reason: EndReason, respawn = true): void {
+    const p = this.d.byId(s.id);
+    if (s.hold) this.cancelHoldBy(s.hold.byId, 'replaced');
+    const audience = this.audience(s);
+    this.clearDown(s);
+    for (const t of audience) this.d.send(t, 'PlayerDownedEnd', { id: s.id, reason });
+    log('info', 'downed.end', { id: s.id, reason });
+    if (!p) return;
+    this.ended.set(p.id, this.d.now());
+    if (respawn) this.d.respawn(p, reason);
+    this.checkWipe();
+  }
+
+  private clearDown(s: Down): void {
+    if (s.bleedTimer !== undefined) this.d.clearTimer(s.bleedTimer);
+    if (s.wipeTimer !== undefined) this.d.clearTimer(s.wipeTimer);
+    if (s.hold) { this.d.clearTimer(s.hold.timer); this.reviving.delete(s.hold.byId); }
+    this.downed.delete(s.id);
+  }
+
+  private left(s: Down): number {
+    return s.hold ? s.left : Math.max(0, s.left - (this.d.now() - s.since));
+  }
+
+  private runBleed(s: Down): void {
+    s.since = this.d.now();
+    s.bleedTimer = this.d.setTimer(() => { if (this.downed.get(s.id) === s) this.end(s, 'bleedout'); }, s.left);
+  }
+
+  private pauseBleed(s: Down): void {
+    s.left = this.left(s);
+    if (s.bleedTimer !== undefined) this.d.clearTimer(s.bleedTimer);
+    s.bleedTimer = undefined;
+  }
+
+  private resumeBleed(s: Down): void { this.runBleed(s); }
+
+  private downedBody(s: Down): Record<string, unknown> {
+    return { id: s.id, bleedMs: this.left(s), downs: s.downs, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z };
+  }
+
+  private inRange(r: Player, s: Down): boolean {
+    if (!r.pose || r.cellKey === undefined) return false;
+    // Exterior cells share one coordinate space; an interior only its own.
+    if (r.cellKey !== s.cellKey && !(cellsVisible(r.cellKey, s.cellKey))) return false;
+    const dx = r.pose.x - s.x, dy = r.pose.y - s.y, dz = r.pose.z - s.z;
+    return dx * dx + dy * dy + dz * dz <= this.rules.range * this.rules.range;
+  }
+
+  /** Can actually come: up, and not someone who just respawned away from here. */
+  private canHelp(h: Player): boolean {
+    if (this.downed.has(h.id)) return false;
+    const e = this.ended.get(h.id);
+    return e === undefined || this.d.now() - e >= RESEND_GUARD_MS;
+  }
+
+  private isParty(a: number, b: number): boolean { return this.d.partyOf(a).includes(b); }
+
+  /** Who could plausibly reach this player: a party member anywhere ('party': only them), or
+   *  any human in the same or a visible cell. Downed ones count (a wipe is decided after). */
+  private candidates(p: { id: number; cellKey?: string }): Player[] {
+    const party = new Set(this.d.partyOf(p.id));
+    return this.d.humans().filter((h) => h.id !== p.id
+      && (party.has(h.id) || (this.rules.reviveBy === 'anyone' && cellsVisible(h.cellKey, p.cellKey))));
+  }
+
+  /** Party wipe: a downed player all of whose possible revivers are downed too hears it, and
+   *  respawns WIPE_NOTICE_MS later unless someone who can help turns up. */
+  private checkWipe(): void {
+    if (this.rules.whenAlone) return;
+    for (const s of [...this.downed.values()]) {
+      if (this.downed.get(s.id) !== s) continue;
+      const reach = this.candidates(s).some((h) => this.canHelp(h));
+      if (reach && s.wipeTimer !== undefined) {
+        this.d.clearTimer(s.wipeTimer);
+        s.wipeTimer = undefined;
+      } else if (!reach && s.wipeTimer === undefined) {
+        const p = this.d.byId(s.id);
+        if (p) this.d.chat(p, 'server', `Nobody can reach you. You return in ${Math.round(WIPE_NOTICE_MS / 1000)} s.`);
+        s.wipeTimer = this.d.setTimer(() => {
+          s.wipeTimer = undefined;
+          if (this.downed.get(s.id) !== s) return;
+          if (this.candidates(s).some((h) => this.canHelp(h))) return;
+          this.end(s, 'wipe');
+        }, WIPE_NOTICE_MS);
+      }
+    }
+  }
+
+  /** The downed player, the humans who can see their cell, and their party anywhere. */
+  private audience(s: Down): Player[] {
+    const out = new Map<number, Player>();
+    const self = this.d.byId(s.id);
+    if (self) out.set(self.id, self);
+    for (const h of this.d.humans()) if (cellsVisible(h.cellKey, s.cellKey)) out.set(h.id, h);
+    for (const id of this.d.partyOf(s.id)) { const m = this.d.byId(id); if (m) out.set(id, m); }
+    return [...out.values()];
+  }
+
+  private tell(s: Down, name: string, body: Record<string, unknown>, also?: Player): void {
+    const to = this.audience(s);
+    if (also && !to.some((t) => t.id === also.id)) to.push(also);
+    for (const t of to) this.d.send(t, name, body);
+  }
+}

@@ -21,6 +21,9 @@ export const MENTOR_BONUS_GOLD = 20;
 export const HELPER_DAILY_CAP = 600;
 export const PARTY_SKILL_GAIN = 1.15; // mirrored in social.lua
 const DAY_MS = 24 * 60 * 60_000;
+/** OT3-294: a hold revive pays half a helped stage, once per pair per 10 minutes. */
+export const REVIVE_GOLD = 20;
+export const REVIVE_CREDIT_MS = 10 * 60_000;
 
 export interface HelperDeps {
   now(): number;
@@ -34,6 +37,7 @@ export interface HelperDeps {
 
 export class HelperRewards {
   private readonly paid = new Set<string>();
+  private readonly revived = new Map<string, number>();
   private readonly daily = new Map<string, { since: number; gold: number }>();
   private seq = 0;
 
@@ -65,6 +69,30 @@ export class HelperRewards {
     this.seq++;
     log('info', 'party.helper_reward', { helper: helper.name, writer: writer.name, questId, index: idx, gold, mentor });
     return gold;
+  }
+
+  /** OT3-294: a completed hold revive. Once per (rescuer, rescued) pair per REVIVE_CREDIT_MS,
+   *  under the same daily cap and ledger as the quest helper reward. Returns the gold paid. */
+  reviveReward(rescued: Player, helper: Player): number {
+    const now = this.d.now();
+    const key = `${helper.charId}>${rescued.charId}`;
+    const last = this.revived.get(key);
+    if (last !== undefined && now - last < REVIVE_CREDIT_MS) return 0;
+    let day = this.daily.get(helper.charId);
+    if (!day || now - day.since >= DAY_MS) { day = { since: now, gold: 0 }; this.daily.set(helper.charId, day); }
+    if (day.gold + REVIVE_GOLD > HELPER_DAILY_CAP) return 0;
+    day.gold += REVIVE_GOLD;
+    if (this.revived.size > 20_000) this.revived.clear();
+    this.revived.set(key, now);
+    this.d.ledger({
+      id: 0, ts: now, reason: `helper reward: revived ${rescued.name}`,
+      a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: REVIVE_GOLD }] },
+      b: { char: helper.charId, name: helper.name, gave: [] },
+    });
+    this.d.give(helper, REVIVE_GOLD, `You revived ${rescued.name}: ${REVIVE_GOLD} gold.`);
+    this.seq++;
+    log('info', 'party.revive_reward', { helper: helper.name, rescued: rescued.name, gold: REVIVE_GOLD });
+    return REVIVE_GOLD;
   }
 
   /** Test seam. */
