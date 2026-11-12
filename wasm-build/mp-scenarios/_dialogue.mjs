@@ -1,0 +1,174 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-404: PLAY A QUEST THROUGH REAL DIALOGUE. Wraps the quest bot's page commands (player.lua
+// 'bot:...' -> scripts/mp/questbot.lua -> mp.testDialogue, test builds only): each call runs the
+// handler the dialogue or service window's own widget calls on a click and resolves with the
+// bot's report -- the INFO id that answered, the choices open, the gold that moved, the NPC's
+// purse and disposition -- or throws with what the engine said. Nothing here sets a journal
+// stage or moves an item: what a scenario asserts afterwards got there through the game.
+// How to script a quest line with it, and what it cannot do yet: QUESTBOT.md.
+// Library, not a scenario (leading underscore).
+import { poseOf, probeOf, snapBeside } from './_realfight.mjs';
+
+export const STEP = 30_000;
+const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+const lastReport = async (c) => JSON.parse(String(await c.eval('window.omw.state.bot||"null"')));
+
+/** What the windows offer right now (topics, choices, mode, balance, destinations, trainings). */
+export const dialogueOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.botDialogue||"null"')));
+
+/** One bot command; resolves with its report. Throws when it did not succeed, unless
+ *  `allowFail` (then the failed report is returned: `ok === false`, `result` says why). */
+export async function bot(c, text, { timeoutMs = STEP, allowFail = false, what = '' } = {}) {
+  const cmd = `bot:${text}`;
+  const seq0 = (await lastReport(c))?.seq ?? 0;
+  await c.cmd(cmd);
+  await c.waitFor(
+    `(function(){var r=JSON.parse(window.omw.state.bot||"null");return !!r&&r.seq>${Number(seq0)}&&r.cmd===${JSON.stringify(cmd)};})()`,
+    timeoutMs, `${c.name}: the bot reported on ${cmd}${what ? ` (${what})` : ''}`);
+  const r = await lastReport(c);
+  if (!r.ok && !allowFail) {
+    throw new Error(`[${c.name}] ${cmd} failed: ${r.result}${what ? ` (${what})` : ''}`
+      + ` | mode=${r.mode} topics=${JSON.stringify(r.topics)} choices=${JSON.stringify(r.choices)}`
+      + ` responses=${JSON.stringify(r.responses)} dialogueLock=${await c.eval('window.omw.state.dialogueLock||""')}`);
+  }
+  return r;
+}
+
+/** Stand within the hand's reach of the NPC (a snap beside where this client draws it, with the
+ *  hops the peer's avatar follows: _realfight.mjs snapBeside). Retries: townsfolk wander.
+ *  `side` (radians) picks where around the NPC; two players should take different sides. */
+export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3 } = {}) {
+  let d = Infinity;
+  for (let i = 0; i < tries; i++) {
+    const t = await probeOf(c, npc);
+    if (!t) {
+      await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`, 60_000, `${c.name} sees "${npc}"`);
+      continue;
+    }
+    const me = await poseOf(c);
+    d = me ? flat(t, me) : Infinity;
+    if (d <= reach) break;
+    await snapBeside(ctx, c, t, side);
+    await ctx.sleep(1_000);
+    const [t2, me2] = [await probeOf(c, npc), await poseOf(c)];
+    d = t2 && me2 ? flat(t2, me2) : Infinity;
+    if (d <= reach) break;
+  }
+  if (!(d <= reach)) throw new Error(`[${c.name}] could not get within ${reach} u of "${npc}" (${Math.round(d)} u after ${tries} tries)`);
+  const t = await probeOf(c, npc);
+  if (t) await c.cmd(`face:${Math.round(t.x)},${Math.round(t.y)},${Math.round(t.z + 100)}`); // look at who we talk to
+  return d;
+}
+
+/** Walk up (moveNear) and Activate the NPC; resolves once the Dialogue window is up, with the
+ *  greeting's INFO id in `info` and the offered topic ids in `topics`. An NPC that stepped away
+ *  between the approach and the Activate ("too-far") is approached again. */
+export async function talkTo(ctx, c, npc, opts = {}) {
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    await moveNear(ctx, c, npc, opts);
+    r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });
+    if (r.ok || !/^too-far/.test(r.result)) break;
+    ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again)`);
+  }
+  if (!r.ok) {
+    throw new Error(`[${c.name}] talking to "${npc}" failed: ${r.result}`
+      + ` | dialogueLock=${await c.eval('window.omw.state.dialogueLock||""')} uiMode=${await c.eval('window.omw.state.uiMode||""')}`);
+  }
+  return r;
+}
+
+/** The topic ids the NPC offers this character now (lower case). */
+export const topicsOf = async (c) => (await bot(c, 'topics')).topics;
+
+/** Ask about an offered topic. `expectInfo` (an INFO id, or a list of acceptable ones) fails the
+ *  call when another response answered -- the report then shows which one did. */
+export async function pickTopic(c, topic, { expectInfo = null, allowFail = false } = {}) {
+  const r = await bot(c, `topic:${topic}`, { allowFail, what: `topic "${topic}"` });
+  if (r.ok) checkInfo(c, r, expectInfo, `topic "${topic}"`);
+  return r;
+}
+
+/** Answer the open choice menu. `n` is the choice's VALUE (the number after its text in the
+ *  result script, what the next INFO's Choice filter tests), not its position. */
+export async function choose(c, n, { expectInfo = null, allowFail = false } = {}) {
+  const r = await bot(c, `choice:${Number(n)}`, { allowFail, what: `choice ${n}` });
+  if (r.ok) checkInfo(c, r, expectInfo, `choice ${n}`);
+  return r;
+}
+
+function checkInfo(c, r, expectInfo, what) {
+  if (expectInfo == null) return;
+  const want = Array.isArray(expectInfo) ? expectInfo.map(String) : [String(expectInfo)];
+  if (!want.includes(String(r.info))) {
+    throw new Error(`[${c.name}] ${what} was answered by INFO ${r.info}, expected ${want.join(' or ')} (responses: ${JSON.stringify(r.responses)})`);
+  }
+}
+
+/** The Goodbye button; resolves once the conversation is closed. */
+export const goodbye = (c) => bot(c, 'bye', { what: 'goodbye' });
+
+/** Click a service row of the open conversation: 'Barter', 'Travel', 'Training', 'SpellBuying',
+ *  'SpellCreation', 'Enchanting', 'MerchantRepair'. Fails with 'refused' (and the refusal's INFO)
+ *  when the NPC will not serve this character. */
+export const openService = (c, mode, opts = {}) => bot(c, `service:${mode}`, { what: `the ${mode} window`, ...opts });
+
+/** In an open Barter window: put `n` of the merchant's `item` into the offer. `price` in the
+ *  report is what it changed the balance by (negative: we pay). */
+export const buy = (c, item, n = 1, opts = {}) => bot(c, `barter:buy:${item}:${Number(n)}`, { what: `buy ${n} ${item}`, ...opts });
+/** ...and `n` of our own `item`. */
+export const sell = (c, item, n = 1, opts = {}) => bot(c, `barter:sell:${item}:${Number(n)}`, { what: `sell ${n} ${item}`, ...opts });
+/** The Offer button at the price the window shows. `goldDelta` is the gold that moved on this
+ *  client; a later refusal by the server (a lost race) is refunded after the report. */
+export const offer = (c, opts = {}) => bot(c, 'barter:offer', { what: 'the Offer button', ...opts });
+
+/** In an open Training window: train `skill` (a skill id such as 'longblade') once. */
+export const train = (c, skill, opts = {}) => bot(c, `train:${skill}`, { timeoutMs: 45_000, what: `train ${skill}`, ...opts });
+
+/** In an open Travel window: take the `dest`-th row (a number, from 1) or the row named `dest`
+ *  (the cell name the window shows). Resolves once the player is somewhere else. */
+export const travelTo = (c, dest, opts = {}) => bot(c, `travel:${dest}`, { timeoutMs: 90_000, what: `travel to ${dest}`, ...opts });
+
+/** The NPC's disposition toward this character, as the dialogue window would show it. */
+export const dispositionOf = async (c, npc) => (await bot(c, `disp:${npc}`)).disposition;
+
+/** Drop whatever window is up (cleanup in a failure path; a conversation ends with goodbye()). */
+export const closeAll = (c) => bot(c, 'close', { allowFail: true });
+
+/** The character's own journal index for `quest`, from the ENGINE's journal (undefined: none). */
+export async function stageOf(c, quest) {
+  const q = String(quest).toLowerCase();
+  for (const [k, v] of Object.entries(JSON.parse(await c.eval('window.omw.state.journalEngine||"{}"')))) if (k.toLowerCase() === q) return v;
+  return undefined;
+}
+/** An expression (for waitFor) that is true once the engine journal holds `quest` at `stage`. */
+export const stageExpr = (quest, stage) => `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(quest).toLowerCase())})return Number(j[k])===${Number(stage)};}return false;})()`;
+
+/** How many of `item` the character carries (player.lua countof:). */
+export async function countOf(c, item) {
+  await c.eval('window.omw.state.countOf = ""; 1');
+  await c.cmd(`countof:${item}`);
+  await c.waitFor(`String(window.omw.state.countOf||"").indexOf(${JSON.stringify(item + '=')}) === 0`, STEP, `${c.name} counted ${item}`);
+  return Number(String(await c.eval('window.omw.state.countOf')).slice(item.length + 1));
+}
+export const goldOf = (c) => countOf(c, 'gold_001');
+
+/** LEAVE THE CELL AND COME BACK, for the ~200 scripts that act on the frame after a cell change
+ *  (CellChanged). Through the nearest load door and back through the nearest one on the other
+ *  side (door:enter, the s117 path); `settleMs` then lets the returning cell's scripts run.
+ *  Throws when the way back leads somewhere else (the far side had a nearer door). */
+export async function changeCellAndBack(ctx, c, { settleMs = 3_000 } = {}) {
+  const cellOf = async () => String(await c.eval('window.omw.state.cell||""'));
+  const home = await cellOf();
+  await c.cmd('door:enter');
+  await c.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(home)}`, STEP, `${c.name} left "${home}" through a door`);
+  const away = await cellOf();
+  await ctx.sleep(settleMs);
+  await c.cmd('door:enter');
+  await c.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(away)}`, STEP, `${c.name} left "${away}" again`);
+  const back = await cellOf();
+  if (back !== home) throw new Error(`[${c.name}] the door back from "${away}" led to "${back}", not "${home}"`);
+  await ctx.sleep(settleMs);
+  return { home, away };
+}
