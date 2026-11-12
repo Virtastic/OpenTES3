@@ -386,3 +386,28 @@ test('index.html: "Download save" is single player only, a real button, synced f
   const sp = /\/\/ ---- OT3-293 SP STORAGE \(begin\) ----[\s\S]*?\/\/ ---- OT3-293 SP STORAGE \(end\) ----/.exec(page)![0];
   assert.ok(sp.includes(m[0]));
 });
+
+test('launcher.html: each save has a Delete that confirms, goes through the guarded deleteSave and shows its refusal', () => {
+  const L = join(PLAY, 'launcher.html');
+  if (!existsSync(L)) return;
+  const block = /SINGLE-PLAYER SAVES ON THE FRONT PAGE[\s\S]*?<\/script>/.exec(readFileSync(L, 'utf8'))![0];
+  const del = /rm\.onclick = async \(\) => \{([\s\S]*?)\n {9}\};/.exec(block);
+  assert.ok(del, 'a Delete handler per save');
+  const h = del[1]!;
+  assert.ok(h.indexOf('confirm(') >= 0 && h.indexOf('confirm(') < h.indexOf('S.deleteSave('), 'confirm before deleting');
+  assert.match(h, /if \(!confirm\([^\n]*\)\) return;/, 'cancel deletes nothing');
+  assert.match(h, /S\.deleteSave\(v\.source, v\.key\)/);
+  assert.match(h, /if \(!r \|\| !r\.ok\) \{ say\(\(r && r\.why\)/, 'the running-game refusal is shown, and nothing re-renders as if deleted');
+  assert.match(block, /rm\.type = 'button'/);
+  assert.match(block, /rm\.setAttribute\('aria-label', 'Delete '/);
+  assert.doesNotMatch(block, /indexedDB|objectStore/, 'no direct IndexedDB delete in the page: only the guarded deleteSave');
+});
+
+test('delete refusal while the game runs is the message the launcher shows', opts, async () => {
+  const S = loadRaw();
+  const locks = fakeLocks();
+  await S.holdRunning!('demo', locks);
+  const r = await S.deleteSave!('demo', '/omwsp/demo/saves/x/a.omwsave', locks) as { ok: boolean; why: string };
+  assert.equal(r.ok, false);
+  assert.match(r.why, /^Free demo is running in another tab\. Close that tab first/);
+});

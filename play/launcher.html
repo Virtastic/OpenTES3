@@ -981,7 +981,20 @@
            const b = await S.readSave(v.source, v.key);
            if (b) download(v.file, b); else say('That save could not be read.', 'err');
          };
-         li.appendChild(nm); li.appendChild(dl); ul.appendChild(li);
+         // Delete: confirmed first, and refused (saying why) while that game runs in another
+         // tab (spsaves.js deleteSave holds the game's running lock while it deletes).
+         const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'btn btn-ghost';
+         rm.textContent = 'Delete'; rm.setAttribute('aria-label', 'Delete ' + nm.firstChild.textContent);
+         rm.onclick = async () => {
+           if (!confirm('Delete ' + nm.firstChild.textContent + ' from this browser? This cannot be undone. Download it first to keep a copy.')) return;
+           let r;
+           try { r = await S.deleteSave(v.source, v.key); } catch(err){ r = { ok: false, why: 'Could not delete: ' + String(err && err.message || err) }; }
+           if (!r || !r.ok) { say((r && r.why) || 'Could not delete that save.', 'err'); return; }
+           await render();
+           say('Deleted ' + v.file.replace(/\.omwsave$/i, '') + '.', 'ok');
+           $('sv-close').focus();
+         };
+         li.appendChild(nm); li.appendChild(dl); li.appendChild(rm); ul.appendChild(li);
        });
      }
      $('sv-all').disabled = !saves.length;
