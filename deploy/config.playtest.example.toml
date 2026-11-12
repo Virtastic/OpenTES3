@@ -1,0 +1,150 @@
+# Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+#
+# OT3-304: config.toml OVERLAY FOR THE HUMAN PLAYTEST (10-30 invited testers, one sim peer, no
+# [[simPeer.regions]]; CDN -> edge Caddy -> engine container -> gateway/peer container).
+#
+# Merge these keys into the config.toml mounted at /data in the peer container (it is merged
+# over server/config.default.toml key by key). Only keys that DIFFER from the defaults, or that
+# must be confirmed on purpose, are here. Replace every <PLACEHOLDER>; the checker refuses one
+# left in. Never commit the filled-in copy: it holds client ids and tokens.
+#
+# Then check it (read-only; run inside the peer image so the phase tables are checked too):
+#   docker run --rm -i --entrypoint node <PEER_TAG> dist/tools/check-config.mjs - --profile playtest < config.toml
+# or let the deploy do it: deploy/deploy-compose.sh ... --config-path <DATA_DIR>/config.toml
+# The server logs the same verdict at boot as one config.profile_check line
+# (OMW_CONFIG_PROFILE=playtest in the peer container's environment selects this profile).
+#
+# Secrets stay out of this file where the code allows it:
+#   OMW_OIDC_GOOGLE_SECRET / OMW_OIDC_DISCORD_SECRET  (config.ts provider(): env wins)
+#   OMW_ENGINE_PIN                                     (config.ts: env wins over [engine] pin)
+#
+# Placeholders: <PUBLIC_HOST> (game hostname), <PUBLIC_ORIGIN> (https://<PUBLIC_HOST>),
+# <DOCKER_SUBNET_CIDR> (the docker network the edge and engine Caddies share:
+# `docker network inspect <net> -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}'`),
+# <ENGINE_HASH> (12 hex, /srv/engine-version.txt in the engine image), <OPERATOR_IP>,
+# <METRICS_TOKEN> and <WEBHOOK_URL>, <GOOGLE_CLIENT_ID> / <DISCORD_CLIENT_ID>.
+
+# =============================================================================== MUST SET
+# Wrong or missing here = a broken or unsafe playtest.
+
+[limits]
+# Without it every player is the edge container's address: 5 sign-ins a minute and 8 sockets for
+# the WHOLE server (net/http.ts clientIp, deploy/edge/README.md). DANGEROUS when wrong.
+# Verify after the deploy: two testers' conn.open lines show two different public addresses.
+trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
+# Only with the "alternative" chain in deploy/edge/README.md; both or neither (boot refuses the
+# header without ranges). Default chain: leave both empty.
+# cdnClientIpHeader = "cf-connecting-ip"
+# cdnRanges = ["<CDN_RANGE_CIDR>", ...]
+# DECIDE (probation). 24 h (default) = for the whole playtest no tester can drop items, put them
+# in shared containers or post global chat, and chat is one line per 5 s (net/connection.ts).
+# 0 = testers hand items to each other freely; a stranger who signs up does too, so close
+# sign-up (below) once the invitees are in. Recommended for invited testers: 0.
+probationHours = 0
+
+[engine]
+# The engine the engine container serves. Empty = the first client to connect becomes the
+# standard (core/manifest.ts). Prefer OMW_ENGINE_PIN in the compose env (it wins over this).
+pin = "<ENGINE_HASH>"
+# DECIDE (engine gate). "refuse" turns a stale or foreign build away with BAD_ENGINE; with a
+# WRONG pin it turns EVERY tester away (check the pin against the served engine first).
+# "warn" (default) only logs engine.hash_mismatch. Recommended: "refuse".
+enforce = "refuse"
+
+[auth]
+# Password sign-in only ever reaches loopback/harness (auth/routes.ts:325); SSO-only removes the
+# dead path. The sim peer still signs in with [server] password.
+requireSso = true
+# returnUrl stays "" (derived from the request origin; never the apex).
+
+[auth.google]
+enabled = true
+clientId = "<GOOGLE_CLIENT_ID>"
+# clientSecret: OMW_OIDC_GOOGLE_SECRET in the compose env.
+redirectUri = "<PUBLIC_ORIGIN>/auth/google/callback"   # registered byte for byte at the provider
+
+[auth.discord]
+enabled = true
+clientId = "<DISCORD_CLIENT_ID>"
+redirectUri = "<PUBLIC_ORIGIN>/auth/discord/callback"
+
+[locker]
+# The default list names the production hosts; the test server's own name must be in it.
+hosts = ["<PUBLIC_HOST>"]
+# Disk storage links (and password-reset mail) use this; empty falls back to [setup] domain,
+# else http://127.0.0.1 (data/fsstorage.ts lockerPublicBase).
+publicBase = "<PUBLIC_ORIGIN>"
+
+[admin]
+# Empty = /admin answers from everywhere (net/http.ts gateAdmin). Needs trustedProxies right,
+# or the operator shows up as the proxy and is shut out. Never list a private range here.
+allowFrom = ["<OPERATOR_IP>"]
+# No standing shared bearer during the playtest: sign in to the dashboard with an account.
+dashboardToken = ""
+
+[server]
+# The fallback cap; nothing with the sim peer has been measured (server/README.md "Measured
+# capacity": 24 protocol bots, no peer). Cap at the invite list so a leaked link cannot crowd it.
+maxPlayers = 30
+
+[notifications]
+# Somebody must hear about an outage while testers play. A webhook is the least setup.
+webhookUrl = "<WEBHOOK_URL>"
+# If this server's config.toml already has an `events = [...]` list, it REPLACES the default:
+# make sure it contains "sim.outage_alert" and "sim.outage_recovered" (OT3-301).
+
+[metrics]
+# Optional. If enabled, a token is mandatory (empty = /metrics answers 404).
+# enabled = true
+# token = "<METRICS_TOKEN>"
+
+# =============================================================================== DECIDE
+# Open decisions for the maintainer; the recommended value is set. Two more sit above, in
+# their tables: [limits] probationHours and [engine] enforce.
+
+[rules]
+# Revive. true = a downed player can be stood up by another (core/downed.ts, bleed-out
+# 45/30/15 s); new and the most-requested thing to test with 10-30 humans, but new code on the
+# death path. false = death respawns as before.
+downed = true
+
+[login]
+# Sign-up. true = anyone with a verified Google/Discord account who reaches the URL gets an
+# account (there is no invite code, OT3-40). false = closed, but testers who have not signed
+# in yet are refused. Recommended: true on Monday morning, false on the dashboard once every
+# invitee has signed in once.
+allowRegistration = true
+
+[sharing]
+# Kill effects from bystanders. "observe" = counted and applied (no tester loses a stage; data
+# for later); "enforce" = a co-fighter outside the killer's party loses the stage until relog.
+killEffectCheck = "observe"
+# NOT ON THIS BRANCH: [limits] cureCheck (OT3-322) exists only on the ot3-322 / integration
+# branches. On OpenTES3 it is an unknown key that changes nothing (the checker warns). When it
+# lands: "observe" (count, apply) for the playtest; "enforce" refuses honest shrine/temple
+# cures the server did not see.
+# [limits] cureCheck = "observe"
+
+# =============================================================================== LEAVE
+# Defaults that are right for the playtest; listed so nobody changes them by accident.
+#
+# [login]  allowHarnessAuth = false      fixed public password: never on a reachable server
+# [limits] harness = false               relaxes combat/skill checks, admits test builds
+# [engine] refuseTestBuilds = true       refuses TEST_HOOKS=1 clients (net/connection.ts:1733)
+# [sharing] scriptClasses = false        not validated for a public playtest
+# [sharing] questEffectCheck = "observe" "enforce" has known false positives
+# [sharing] peerStoryIsolation = true    peer writes never outrank a character's own
+# [sharing] peerWorldSeedOnly = false    true would make peer NPCs act on fresh-game globals
+# [limits] itemSourceCheck = "observe"   counts where items came from; never refuses
+# [limits] loginPerMinPerIp = 5, maxConnsPerIp = 8   right once trustedProxies is right
+# [simPeer] recoverRetryMinSec 60 / recoverRetryMaxSec 300 / misconfigRetrySec 900,
+#           refuseJoinsAfterSec 120, outageGraceSec 300, exitAfterUnsimulatedSec 3600,
+#           alertAfterRecoveringSec 600 (OT3-278/301; README "When the sim peer dies")
+# [simPeer] slowRestart = false          thresholds unmeasured on this box
+# [simPeer] regionOutageAction           no regions: not used
+# [content] enforce = "names"            same content list or no join
+# [admin]  allowConsole = true           owner-only and logged; set false if nobody needs it
+# [setup]  singlePlayer = true           only the front-page card
+# [phases] defaults; soakVariantsPerCell = 0 (test only)
+# [dev]    bots = 0
