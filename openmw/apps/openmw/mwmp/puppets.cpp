@@ -849,7 +849,7 @@ namespace MWMP
             v.end());
         if (v.size() >= sMaxDeathGrants)
             v.erase(v.begin());
-        v.push_back(DeathGrant{ ref, now });
+        v.push_back(DeathGrant{ ref, now, 0 });
         Log(Debug::Info) << "[mp] OnDeath grant stored: " << ref.toString(); // s214
     }
 
