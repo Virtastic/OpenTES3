@@ -317,9 +317,12 @@ export class WorldM7 {
     }
     let total = 0;
     this.ctx.players?.update(player.charId, (doc) => {
-      // ponytail: kept modulo one MW year so it never grows without bound; the calendar date a
-      // long rester sees wraps with it. A per-character restock/respawn clock would read this.
-      total = ((doc.timeOffsetHours ?? 0) + hours) % (365 * 24);
+      // OT3-278: UNBOUNDED. It was kept modulo one MW year, so after 8760 rested hours the
+      // client (world.lua MP_TimeOffset moves its target by the offset's DELTA) fell back a
+      // year: Year and DaysPassed (a pure function of the calendar) went back 365 days and
+      // every day-stamped timer stalled. Growth is bounded by MAX_PERSONAL_HOURS per request,
+      // and a double holds whole hours exactly far past any character's lifetime.
+      total = (doc.timeOffsetHours ?? 0) + hours;
       doc.timeOffsetHours = total;
     });
     log('info', 'time.personal', { from: player.name, hours, total });

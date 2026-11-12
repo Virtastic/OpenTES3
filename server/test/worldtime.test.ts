@@ -316,6 +316,24 @@ test('a rest moves only the resting character clock offset, never the world cloc
   await s.closed;
 });
 
+// OT3-278: the offset used to wrap modulo one year, sending the character's calendar (and
+// DaysPassed) back 365 days after a year of resting. It only ever grows now.
+test('the personal rest offset never wraps or goes back over a long sequence of rests', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner' } });
+  const { c: a } = await join(server, 'Hibernator');
+  await a.waitEvent('WorldTime');
+  let last = 0;
+  for (let i = 1; i <= 40; i++) { // 40 x 24 x 10 h = 9600 h: past one MW year (8760 h)
+    a.sendEvent('WorldTimeRequest', { advanceHours: 240, reason: 'wait' });
+    const h = ((await a.waitEvent('TimeOffset', (v) => (v as { hours: number }).hours === i * 240)).value as { hours: number }).hours;
+    assert.ok(h > last, `the offset went back: ${last} -> ${h}`);
+    last = h;
+  }
+  assert.equal(last, 9600);
+  a.close();
+  await a.closed;
+});
+
 // OT3-112: a jail sentence is a server timer; it releases the player and never moves the clock.
 test('a jailed player is released by a server timer and the world clock does not move', async (t) => {
   const { server } = await boot(t);
