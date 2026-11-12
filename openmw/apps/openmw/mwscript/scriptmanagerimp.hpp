@@ -59,8 +59,13 @@ namespace MWScript
         std::unordered_map<ESM::RefId, CompiledScript> mScripts;
         GlobalScripts mGlobalScripts;
         std::unordered_map<ESM::RefId, Compiler::Locals> mOtherLocals;
+        std::string mLastRunFailure; // s214 diagnostics (lastRunFailure)
+        std::unordered_map<ESM::RefId, std::string> mInactiveWhy; // s214: the error that made a target inactive
 
     public:
+        /** s214 diagnostics: why the last run() returned false ("" after a run that ran). */
+        const std::string& lastRunFailure() const { return mLastRunFailure; }
+
         ScriptManager(const MWWorld::ESMStore& store, Compiler::Context& compilerContext, int warningsMode);
 
         void clear() override;

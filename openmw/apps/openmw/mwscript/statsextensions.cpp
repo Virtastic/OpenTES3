@@ -1169,24 +1169,28 @@ namespace MWScript
                     auto& stats = ptr.getClass().getCreatureStats(ptr);
                     value = stats.hasDied();
 
+                    // s214 diagnostics: with a grant stored on this ref, the first read and the
+                    // first read on a dead body are logged once each (any script class).
+                    const ESM::RefNum traceRef = ptr.isInCell() ? ptr.getCellRef().getRefNum() : ESM::RefNum{};
+                    const bool hadDied = stats.hasDied();
+                    const bool wasDead = stats.isDead();
+                    const bool traceFirst = traceRef.isSet() && MWMP::onDeathTraceOnce(traceRef, 4);
+                    const bool traceDead
+                        = traceRef.isSet() && (hadDied || wasDead) && MWMP::onDeathTraceOnce(traceRef, 8);
+                    const Interpreter::Type_Integer before = value;
+
                     // OT3-292: on a client, a CLIENT-class script's OnDeath is the server's
                     // credit (ActorOnDeath -> grantOnDeath), not this engine's death animation,
                     // which every client that sees the puppet die plays. Consumed once the actor
                     // is dead here; until then (or with no grant) it reads 0.
+                    const ESM::RefId& script = ptr.getClass().getScript(ptr);
+                    const MWMP::ScriptClass cls
+                        = script.empty() ? MWMP::ScriptClass::Unclassified : MWMP::scriptClassOf(script.getRefIdString());
                     if (MWMP::isClient())
                     {
-                        const ESM::RefId& script = ptr.getClass().getScript(ptr);
-                        if (!script.empty()
-                            && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
+                        if (!script.empty() && cls == MWMP::ScriptClass::Client)
                         {
                             const bool dead = value || stats.isDead();
-                            // s214: once per death (hasDied is set at the end of the death
-                            // animation and cleared below): the script read OnDeath on a dead
-                            // body; was a grant waiting on THIS refnum?
-                            if (value)
-                                Log(Debug::Info) << "[mp] OnDeath read: " << ptr.getCellRef().getRefId() << " "
-                                                 << ptr.getCellRef().getRefNum().toString() << " grant="
-                                                 << MWMP::hasOnDeathGrant(ptr.getCellRef().getRefNum());
                             value = dead && MWMP::takeOnDeathGrant(ptr.getCellRef().getRefNum());
                             if (dead)
                                 stats.clearHasDied();
@@ -1196,6 +1200,12 @@ namespace MWScript
                                                  << " script " << script;
                         }
                     }
+                    if (traceFirst || traceDead)
+                        Log(Debug::Info) << "[mp] OnDeath trace: " << (traceDead ? "dead read" : "first read") << ": "
+                                         << traceRef.toString() << " script " << script
+                                         << " class=" << static_cast<int>(cls) << " isClient=" << MWMP::isClient()
+                                         << " value=" << before << "->" << value << " hasDied=" << hadDied
+                                         << " isDead=" << wasDead;
 
                     if (value)
                     {

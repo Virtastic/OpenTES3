@@ -1269,6 +1269,7 @@ actors.handlers.MP_ActorOnDeath = function(data)
     if mp.isSystem() or not mp.grantOnDeath then return end
     local obj = actorOf(data)
     if obj then pcall(mp.grantOnDeath, obj) end
+    if obj and mp.onDeathState then pcall(mp.onDeathState, obj, 'at grant') end -- s214
     -- One line per grant (s214): whether it named a body here at all.
     print(string.format('[mp] OnDeath granted: %s id=%s', obj and tostring(obj.recordId) or 'no such actor here', obj and tostring(obj.id) or '-'))
     -- s214 (OT3-292): the grant landed but the journal never moved. Its script only reads it
@@ -1279,6 +1280,23 @@ actors.handlers.MP_ActorOnDeath = function(data)
         local t = core.getRealTime()
         onDeathWatch[#onDeathWatch + 1] = { obj = obj, at = t, marks = { 0, 1, 3, 8 }, next = 1 }
     end
+end
+
+-- s214: what the Lua API knows of the body's MWScript: present, in LocalScripts (isRunning),
+-- and its locals. 'none' = no local script instance; 'error:<msg>' = the API threw.
+function actors.mwscriptState(o)
+    local ok, res = pcall(function()
+        local sc = world.mwscript.getLocalScript(o)
+        if not sc then return 'none' end
+        local vars = {}
+        pcall(function()
+            for k, v in pairs(sc.variables) do vars[#vars + 1] = tostring(k) .. '=' .. tostring(v) end
+        end)
+        table.sort(vars)
+        return string.format('{id=%s running=%s vars={%s}}', tostring(sc.recordId), tostring(sc.isRunning),
+            table.concat(vars, ','))
+    end)
+    return ok and res or ('error:' .. tostring(res))
 end
 
 -- One line per mark: is the granted body still one whose script can read OnDeath?
@@ -1294,10 +1312,12 @@ local function onDeathWatchTick(now)
             local okH, hp = pcall(function() return types.Actor.stats.dynamic.health(o).current end)
             local okS, script = pcall(function() return o.type.record(o).mwscript end)
             local okC, cell = pcall(function() return cellKeyOf(o.cell) end)
-            print(string.format('[mp] OnDeath watch +%ds %s: valid=%s enabled=%s dead=%s hp=%s script=%s cell=%s puppet=%s',
+            print(string.format('[mp] OnDeath watch +%ds %s: valid=%s enabled=%s dead=%s hp=%s script=%s cell=%s puppet=%s mwscript=%s',
                 m, tostring(o.recordId), tostring(okV and isValid), tostring(okE and enabled), tostring(okD and dead),
                 tostring(okH and hp), tostring(okS and script), tostring(okC and cell),
-                tostring(puppetActors[refKeyOf(o)] ~= nil)))
+                tostring(puppetActors[refKeyOf(o)] ~= nil), actors.mwscriptState(o)))
+            -- The engine's side of the same body (mwmp/luabindings.cpp onDeathState).
+            if mp.onDeathState then pcall(mp.onDeathState, o, '+' .. m .. 's') end
             w.next = w.next + 1
         end
         if not w.marks[w.next] then table.remove(onDeathWatch, i) end

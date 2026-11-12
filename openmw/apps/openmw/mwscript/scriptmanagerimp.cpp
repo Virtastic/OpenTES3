@@ -87,6 +87,7 @@ namespace MWScript
 
     bool ScriptManager::run(const ESM::RefId& name, Interpreter::Context& interpreterContext)
     {
+        mLastRunFailure.clear();
         // compile script
         auto iter = mScripts.find(name);
 
@@ -96,6 +97,7 @@ namespace MWScript
             {
                 // failed -> ignore script from now on.
                 mScripts.emplace(name, CompiledScript({}, Compiler::Locals()));
+                mLastRunFailure = "compile failed (now)";
                 return false;
             }
 
@@ -118,13 +120,24 @@ namespace MWScript
             catch (const MissingImplicitRefError& e)
             {
                 Log(Debug::Error) << "Execution of script " << name << " failed: " << e.what();
+                mLastRunFailure = std::string("missing implicit ref: ") + e.what();
             }
             catch (const std::exception& e)
             {
                 Log(Debug::Error) << "Execution of script " << name << " failed: " << e.what();
 
                 iter->second.mInactive.insert(target); // don't execute again.
+                mLastRunFailure = std::string("threw, now inactive for ") + target.toDebugString() + ": " + e.what();
+                mInactiveWhy[target] = e.what();
             }
+        }
+        else if (iter->second.mProgram.mInstructions.empty())
+            mLastRunFailure = "no program (compile failed earlier)";
+        else
+        {
+            const auto why = mInactiveWhy.find(target);
+            mLastRunFailure = "inactive for " + target.toDebugString() + " after an earlier error: "
+                + (why == mInactiveWhy.end() ? std::string("?") : why->second);
         }
         return false;
     }

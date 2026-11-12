@@ -53,7 +53,7 @@ export default async function run(ctx) {
     const got = a.logMatches(/\[mp\] OnDeath granted: .*/).join(' | ') || 'none';
     const deaths = srvEvents(ctx, 'phase.variant_death').map((g) => JSON.stringify(g)).join(' | ') || 'none logged';
     // After the grant: did the body stay enabled and dead long enough for its script to take it?
-    const watch = a.logMatches(/\[mp\] OnDeath (watch|taken|read|grant stored).*/).join('\n    ') || 'none';
+    const watch = a.logMatches(/\[mp\] OnDeath (watch|taken|trace|state|grant stored).*/).join('\n    ') || 'none';
     throw new Error(`${e.message}\n  server grants: ${grants}\n  A's engine: ${got}\n  variant deaths: ${deaths}\n  A's body after the grant:\n    ${watch}`);
   }
   // Exactly once: the journal entry count for the quest does not grow, the index stays 1.

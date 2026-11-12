@@ -226,6 +226,15 @@ void OMW::Engine::executeLocalScripts()
     std::pair<ESM::RefId, MWWorld::Ptr> script;
     while (localScripts.getNext(script))
     {
+        // s214 diagnostics: a ref with a stored OnDeath grant says, once per grant, that its
+        // local script reached this loop and what decides whether it runs.
+        const ESM::RefNum traceRef
+            = script.second.isInCell() ? script.second.getCellRef().getRefNum() : ESM::RefNum{};
+        if (traceRef.isSet() && MWMP::onDeathTraceOnce(traceRef, 1))
+            Log(Debug::Info) << "[mp] OnDeath trace: local script about to run: " << traceRef.toString()
+                             << " script " << script.first << " runsHere=" << MWMP::scriptRunsHere(script.first.getRefIdString())
+                             << " skipSim=" << MWMechanics::skipSimScripts(script.second)
+                             << " gui=" << MWBase::Environment::get().getWindowManager()->isGuiMode();
         // OT3-95: script classes (mwmp/puppets.hpp) -- a world script runs on the peer only,
         // a client one on the client only.
         if (!MWMP::scriptRunsHere(script.first.getRefIdString()))
@@ -241,7 +250,10 @@ void OMW::Engine::executeLocalScripts()
         MWMP::ScriptRunScope runScope(script.first.getRefIdString(), 0);
         if (script.second.isInCell())
             MWMP::consumeRefCause(script.second.getCellRef().getRefNum(), MWMP::CauseTrigger::Hit);
-        mScriptManager->run(script.first, interpreterContext);
+        const bool ran = mScriptManager->run(script.first, interpreterContext);
+        if (!ran && traceRef.isSet() && MWMP::onDeathTraceOnce(traceRef, 2))
+            Log(Debug::Info) << "[mp] OnDeath trace: local script did not run: " << traceRef.toString() << " script "
+                             << script.first << ": " << mScriptManager->lastRunFailure();
     }
 }
 

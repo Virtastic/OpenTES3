@@ -400,6 +400,9 @@ namespace MWMP
     bool takeOnDeathGrant(ESM::RefNum ref);
     /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
     bool hasOnDeathGrant(ESM::RefNum ref);
+    /** s214 diagnostics: true once per stored grant on `ref` and trace point `bit` (a power of
+     *  two): the caller logs that point for that grant once. False with no grant stored. */
+    bool onDeathTraceOnce(ESM::RefNum ref, unsigned bit);
 
     /** The wire's cell key (scripts/mp cellKeyOfObj): "x,y" for an exterior, the lower-cased
      *  name otherwise. */

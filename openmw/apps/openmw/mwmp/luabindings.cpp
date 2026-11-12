@@ -60,6 +60,8 @@
 
 #include "../mwworld/action.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/localscripts.hpp"
+#include "../mwworld/scene.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 
@@ -755,6 +757,49 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             grantOnDeath(obj.as<MWLua::Object>().id());
+        };
+        // s214 diagnostics: the engine's view of a granted body, logged as one line: is its
+        // script in LocalScripts (and if not, the evident reason), does it run here, the GUI
+        // mode (MenuMode returns before OnDeath), the grant and the death flags.
+        api["onDeathState"] = [](const sol::object& obj, std::string_view label) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty())
+            {
+                Log(Debug::Info) << "[mp] OnDeath state " << label << ": no object";
+                return;
+            }
+            const ESM::RefId& script = ptr.getClass().getScript(ptr);
+            const bool inCell = ptr.isInCell();
+            const bool active = inCell && MWBase::Environment::get().getWorldScene()->isCellActive(*ptr.getCell());
+            const bool enabled = ptr.getRefData().isEnabled();
+            const bool listed = !script.empty()
+                && MWBase::Environment::get().getWorld()->getLocalScripts().isRunning(script, ptr);
+            const char* why = listed ? "-"
+                : script.empty()     ? "no script on the record"
+                : !inCell            ? "not in a cell"
+                : !active            ? "cell not active"
+                : !enabled           ? "ref disabled"
+                : ptr.mRef->isDeleted() ? "ref deleted"
+                                        : "unknown (removed by a move or remove)";
+            const ESM::RefNum ref = ptr.isInCell() ? ptr.getCellRef().getRefNum() : ESM::RefNum{};
+            bool dead = false, died = false;
+            if (ptr.getClass().isActor())
+            {
+                const auto& stats = ptr.getClass().getCreatureStats(ptr);
+                dead = stats.isDead();
+                died = stats.hasDied();
+            }
+            Log(Debug::Info) << "[mp] OnDeath state " << label << ": " << ref.toString() << " script " << script
+                             << " inLocalScripts=" << listed << " why=" << why
+                             << " runsHere=" << (script.empty() || scriptRunsHere(script.getRefIdString()))
+                             << " class=" << static_cast<int>(script.empty() ? ScriptClass::Unclassified
+                                                                            : scriptClassOf(script.getRefIdString()))
+                             << " puppet=" << (ref.isSet() && isPuppet(ref))
+                             << " gui=" << MWBase::Environment::get().getWindowManager()->isGuiMode()
+                             << " grant=" << (ref.isSet() && hasOnDeathGrant(ref)) << " isDead=" << dead
+                             << " hasDied=" << died;
         };
         api["setAvatarPlayer"] = [](const sol::object& obj, int playerId) {
             if (!obj.is<MWLua::Object>())

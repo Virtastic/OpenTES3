@@ -638,6 +638,7 @@ namespace MWMP
             CauseTrigger mTrigger;
             int mPlayer;
             std::chrono::steady_clock::time_point mAt;
+            unsigned mTraced = 0; // s214: trace points already logged for this grant
         };
         constexpr std::size_t sMaxCauses = 256;
         constexpr int sCauseTtlSeconds = 30;
@@ -856,6 +857,20 @@ namespace MWMP
         for (const DeathGrant& g : deathGrants())
             if (g.mRef == ref)
                 return true;
+        return false;
+    }
+
+    bool onDeathTraceOnce(ESM::RefNum ref, unsigned bit)
+    {
+        for (DeathGrant& g : deathGrants())
+        {
+            if (!(g.mRef == ref))
+                continue;
+            if (g.mTraced & bit)
+                return false;
+            g.mTraced |= bit;
+            return true;
+        }
         return false;
     }
 
