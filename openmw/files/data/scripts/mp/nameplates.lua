@@ -200,7 +200,8 @@ function M.new(env)
         local t = now()
         local live, seen = {}, {}
         for _, p in ipairs(self.list) do
-            local pos = env.posOf(p.obj)
+            -- OT3-278: a plate with no id (seen[nil] threw) blanked EVERY plate, every refresh.
+            local pos = (type(p) == 'table' and p.id ~= nil) and env.posOf(p.obj) or nil
             local mk = self.markers[p.id]
             if pos and (self.enabled or mk) then
                 seen[p.id] = true

@@ -5973,6 +5973,11 @@ do
   local back = np.new(env(false))
   back.setPlates(list)
   check('a body behind the camera is not shown', back.update(0.2) == 0)
+  -- OT3-278 finding 28: one plate with a nil id threw "table index is nil" and blanked them all.
+  local bad = np.new(env(true))
+  bad.setPlates({ { name = 'noid', obj = { pos = { x = 10, y = 0, z = 0 } } }, list[1], list[2] })
+  local okB, nB = pcall(bad.update, 0.2)
+  check('a plate with no id is skipped; the others still show', okB and nB == 2, tostring(nB))
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
