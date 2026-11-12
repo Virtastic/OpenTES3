@@ -330,6 +330,15 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             -- OT3-268: streamed by variants.broadcast below, under its original's ref; never named
         elseif obj.contentFile or (deps.netIdOf and deps.netIdOf(obj)) then
             addressable[#addressable + 1] = obj
+        elseif not netPending[obj.id] and mp.isSystem() and mp.takeScriptPlaced
+            and types.Actor.objectIsInstance(obj) and select(2, pcall(mp.takeScriptPlaced, obj)) == true then
+            -- OT3-278: THE PEER'S OWN COPY OF A PlaceAtPC / PlaceAtMe. Every script that places an
+            -- actor is client- or both-class (script-classes.json), and the client that ran it has
+            -- already asked for it (a private QuestSpawn, made with world.createObject, never
+            -- marked). This one stands at the parked dummy for nobody: removed, never named.
+            netPending[obj.id] = true
+            print('[mp] peer script spawn dropped: ' .. tostring(obj.recordId) .. ' in ' .. tostring(cellKey))
+            pcall(function() obj:remove() end)
         elseif not netPending[obj.id] and deps.requestNetActor
             -- CONTENT RECORDS ONLY. A levelled creature, a script spawn, a summon: all bodies
             -- built from a record everyone has. A "Generated:" record is a puppet or avatar

@@ -59,6 +59,10 @@ interface PlacedObject {
   // The dropped item's own state (wear, charge, soul), so a pickup is not a pristine copy.
   state?: { condition?: number; charge?: number; soul?: string };
   actor?: boolean; // a runtime-spawned net actor the holder streams (kept last by the cell-state trim)
+  /** OT3-278: a PRIVATE script spawn (a sleeper's assassin): the character whose client-run
+   *  script placed it. Named, listed and relayed only to viewers of that character's world
+   *  (them and party members following them); never on the wire. */
+  owner?: { charId: string; at: number };
 }
 
 export type ContainerItems = { id: string; n: number }[];

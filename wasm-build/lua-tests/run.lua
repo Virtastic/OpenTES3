@@ -6079,6 +6079,22 @@ do
   end
   package.loaded['scripts.mp.world'] = nil
 end
+-- OT3-278: private script spawns. The peer names a QuestSpawn it made `private` with the owner's
+-- forId, tags it with their phase, and drops its own copy of a PlaceAtPC (it stands at the dummy).
+print('global.lua / objects.lua / actors.lua -- private script spawns (OT3-278)')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local a = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local qs = g:match('mpQuestSpawn = function%(data%)(.-)\n    end,') or ''
+  check('a private QuestSpawn remembers its owner and tags the owner phase',
+    qs:find('objects.privateSpawnFor[obj.id] = data.forId', 1, true) ~= nil and qs:find('mp.setRefPhases, obj, { data.phase }', 1, true) ~= nil)
+  local rs = o:match('function objects%.requestSpawn(.-)\nend') or ''
+  check('the naming request carries forId once', rs:find('forId = forId', 1, true) ~= nil and rs:find('objects.privateSpawnFor[obj.id] = nil', 1, true) ~= nil)
+  check('the peer removes its own script-placed actor before naming it',
+    (a:find('mp.takeScriptPlaced, obj', 1, true) or math.huge) < (a:find('deps.requestNetActor(obj, cellKey)', 1, true) or 0)
+    and a:find('obj:remove()', 1, true) ~= nil)
+end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')
 do

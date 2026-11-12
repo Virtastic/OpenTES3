@@ -1355,6 +1355,8 @@ local function dispatch(cmd)
         local takeNet = cmd:match('^takenet:(%d+)$')
         if takeNet then core.sendGlobalEvent('mpTakeNet', { netId = tonumber(takeNet) }) end
         if cmd == 'chest:spawn' then core.sendGlobalEvent('mpSpawnChest', {}) end
+        local spawnRec = cmd:match('^scriptspawn:(.+)$') -- OT3-278 (test builds: global hook)
+        if spawnRec then core.sendGlobalEvent('mpTestScriptSpawn', { recordId = spawnRec }) end
         local openNet = cmd:match('^chest:open:?(%d*)$')
         if openNet then core.sendGlobalEvent('mpChestOpen', { netId = tonumber(openNet) }) end
         local putId = cmd:match('^chest:put:(.+)$')

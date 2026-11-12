@@ -338,6 +338,15 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
   return p.system === true || p.inChargen !== true;
 }
 
+/** OT3-278: a cell body for one human viewer: another character's private spawns left out
+ *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
+export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined): Record<string, JsLike> {
+  const hidden = Object.values(doc.placed).filter((p) => p.owner !== undefined && p.owner.charId !== viewChar);
+  if (hidden.length === 0) return body;
+  const gone = new Set(hidden.map((p) => p.netId));
+  return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
+}
+
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
   arrivals?: readonly ArrivalRow[]): Record<string, JsLike> {
@@ -345,7 +354,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   const body: Record<string, JsLike> = {
     cellKey,
-    placed: Object.values(doc.placed).map(({ byAccount: _owner, ...p }) => p), // the owner stays server-side
+    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, ...p }) => p), // the owner stays server-side
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
@@ -853,7 +862,7 @@ export class WorldState {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       if (refs.length > cap) {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after);
-        p.peer.sendEvent('CellSnapshotReplace', body);
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey)));
         sent = 'snapshot';
         return;
       }
@@ -1088,6 +1097,10 @@ export class WorldState {
   refPresentFor(p: Player, cellKey: string, refKey: string): boolean {
     if (p.system === true) return true;
     if (refKey.charCodeAt(0) === 110 /* n */ && isGhostNetRef(refKey)) return false; // OT3-274: a ghost is nobody's to touch
+    if (refKey.charCodeAt(0) === 110 /* n */ && this.privateSpawns.size > 0) { // OT3-278: another character's private spawn
+      const own = this.privateSpawns.get(refKey);
+      if (own && this.viewerOf(p, cellKey) !== own.charId) return false;
+    }
     if (!this.phaseStream.phased(cellKey)) return true;
     return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
   }
@@ -1636,6 +1649,63 @@ export class WorldState {
   private actorSpawnsBy = new Map<number, number[]>(); // playerId -> recent request times (spawn)
   private static readonly SCRIPT_SPAWN_DEDUPE_MS = 5_000; // OT3-109: one script, N clients
   private recentScriptSpawns = new Map<string, { at: number; by: number }>(); // cellKey|recordId -> first asker
+  /** OT3-278: [sharing] privateScriptSpawns: a human's script actor spawn is private to its
+   *  character's world (server.ts sets it from config; default on). */
+  privateScriptSpawns = false;
+  /** How long a private spawn (alive or a corpse not looted) outlives its request. */
+  static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
+  /** OT3-278: net refKey -> the private spawn's owner. */
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number }>();
+  /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. */
+  private privateAsks = new Map<string, { id: number; charId: string; left: number; at: number }[]>();
+  private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number): void {
+    const k = `${cellKey}|${recordId.toLowerCase()}`;
+    const now = Date.now();
+    const list = (this.privateAsks.get(k) ?? []).filter((a) => now - a.at < 60_000);
+    list.push({ id: player.id, charId: player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now });
+    this.privateAsks.set(k, list.slice(-16));
+  }
+  private takePrivateAsk(forId: number | undefined, cellKey: string, recordId: string): { id: number; charId: string } | undefined {
+    if (forId === undefined) return undefined;
+    const k = `${cellKey}|${recordId.toLowerCase()}`;
+    const list = this.privateAsks.get(k);
+    const a = list?.find((x) => x.id === forId && Date.now() - x.at < 60_000);
+    if (!a || !list) {
+      metrics.privateSpawns.inc({ result: 'unasked' });
+      return undefined; // a claim nobody asked for: named as an ordinary shared actor
+    }
+    if (--a.left <= 0) list.splice(list.indexOf(a), 1);
+    if (list.length === 0) this.privateAsks.delete(k);
+    return { id: a.id, charId: a.charId };
+  }
+  /** OT3-278: private spawns whose owner left the world or that outlived the TTL are removed
+   *  (the peer's object with them: the ObjectDelete reaches the holder). `gone`: a character
+   *  that just left; called on the sim-peer pass with none. */
+  sweepPrivateSpawns(gone?: string): number {
+    if (this.privateSpawns.size === 0) return 0;
+    const now = Date.now();
+    const online = new Set(this.roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId));
+    let n = 0;
+    for (const [key, s] of [...this.privateSpawns]) {
+      const why = s.charId === gone || !online.has(s.charId) ? 'owner_left'
+        : now - s.at > WorldState.PRIVATE_SPAWN_TTL_MS ? 'timeout' : undefined;
+      if (!why) continue;
+      this.privateSpawns.delete(key);
+      n++;
+      metrics.privateSpawns.inc({ result: why });
+      this.enqueue(async () => {
+        const doc = await this.cells.get(s.cellKey);
+        const p = doc.placed[key];
+        if (!p) return;
+        delete doc.placed[key];
+        delete doc.moved[key];
+        this.cells.markDirty(s.cellKey);
+        this.relayCell(s.cellKey, 'ObjectDelete', { net: p.netId, cellKey: s.cellKey, byId: 0 });
+        log('info', 'world.private_spawn_removed', { cellKey: s.cellKey, netId: p.netId, recordId: p.recordId, why });
+      }, s.cellKey);
+    }
+    return n;
+  }
   private positionClaimsBy = new Map<number, number[]>(); // #363: playerId -> recent lock-less claims
   private travelClaimsBy = new Map<number, number[]>(); // scripted travel legs, same shape
 
@@ -2418,7 +2488,10 @@ export class WorldState {
       // client asking again is its script really running twice (the rate cap governs that).
       // ponytail: keyed on record+cell; key on the script stage if two players ever really
       // trigger the same summon seconds apart.
-      const dupKey = `${cellKey}|${recordId}`;
+      // OT3-278: a private spawn is one per requesting CHARACTER: no cross-player dedupe (two
+      // sleepers in one inn get an assassin each), only the same client's double report.
+      const isPrivate = this.privateScriptSpawns && player.system !== true;
+      const dupKey = isPrivate ? `${player.charId}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
       for (const [k, v] of this.recentScriptSpawns) if (now - v.at > WorldState.SCRIPT_SPAWN_DEDUPE_MS) this.recentScriptSpawns.delete(k);
       const first = this.recentScriptSpawns.get(dupKey);
       if (first && first.by !== player.id) {
@@ -2440,6 +2513,14 @@ export class WorldState {
         return;
       }
       const to = (holder === undefined ? undefined : this.roster.get(holder)) ?? player; // no simulator: the asker's own engine
+      if (isPrivate && to.system === true) {
+        // OT3-278: the holder names it back with `forId`; only an ask we forwarded is honoured.
+        this.notePrivateAsk(player, cellKey, recordId, count);
+        const phase = this.viewerPhaseKey(player, cellKey);
+        to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id, private: true, ...(phase ? { phase } : {}) });
+        log('info', 'world.actor_spawn_private_forwarded', { recordId, cellKey, by: player.name, to: to.name, phase: phase ?? null });
+        return;
+      }
       to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id });
       log('info', 'world.actor_spawn_forwarded', { recordId, cellKey, by: player.name, to: to.name });
       return;
@@ -2534,14 +2615,22 @@ export class WorldState {
       if (ch !== undefined && ch >= 0 && ch <= 1e6) state.charge = ch;
       if (soul) state.soul = soul;
     }
-    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}) };
+    // OT3-278: the holder naming a private spawn it made for `forId` (one we forwarded).
+    const owner = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
+    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}),
+      ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}) };
     doc.placed[netRefKey(netId)] = placed;
     this.cells.markDirty(cellKey);
+    if (owner) {
+      this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now() });
+      metrics.privateSpawns.inc({ result: 'placed' });
+    }
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
     player.peer.sendEvent('ObjectSpawnAck', { tempId, netId });
-    const { byAccount: _owner, ...wire } = placed;
-    this.relayCell(cellKey, 'ObjectPlace', wire);
+    const { byAccount: _owner, owner: _private, ...wire } = placed;
+    // A private spawn is shown to its owner's world only (them, party members following them).
+    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId : undefined);
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name });
   }
 
@@ -3743,12 +3832,16 @@ export class WorldState {
       // Not to a character still in creation (prod 2026-10-26): a stored dock-guard `state`
       // of -1 skipped the race menu for every new character after the first (quests.ts memberVar).
       const viewer = this.viewerOf(player, cellKey);
+      // OT3-278: private spawns standing from before a server restart are swept like new ones.
+      for (const [k, pl] of Object.entries(doc.placed)) {
+        if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at });
+      }
       const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, viewer,
         player.system ? undefined : this.charMemberVars?.(player.charId, cellKey),
         viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey),
         viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey));
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
-      player.peer.sendEvent('WorldCellState', body);
+      player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
     }
@@ -3844,7 +3937,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = frameFor(p);
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey)); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
     });

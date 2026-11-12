@@ -1215,8 +1215,14 @@ local function applyItemState(obj, st)
     end)
 end
 
+-- OT3-278: on the peer, obj.id -> the player a QuestSpawn made it for (a private actor of that
+-- character's world). Read once, when the actor is named.
+objects.privateSpawnFor = {}
+
 function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, actor)
     tempCounter = tempCounter + 1
+    local forId = actor == true and objects.privateSpawnFor[obj.id] or nil
+    if forId ~= nil then objects.privateSpawnFor[obj.id] = nil end
     pendingSpawns[tempCounter] = obj
     local pos = posOverride or obj.position
     local okYaw, rotZ = pcall(function() return obj.rotation:getYaw() end)
@@ -1237,6 +1243,7 @@ function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, 
         -- The holder naming a runtime-spawned NPC/creature (actors.lua): every client builds
         -- it from the record and puppets it; the actor stream then addresses it by net id.
         actor = actor == true or nil,
+        forId = forId, -- OT3-278: whose private spawn this is (the server checks it named one)
     })
 end
 

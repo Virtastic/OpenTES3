@@ -1,0 +1,93 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-278: an actor a character's client-run script places (PlaceAtPC on GetPCSleep: the Dark
+// Brotherhood assassin) is PRIVATE to that character's world. Two sleepers in one inn get one
+// each; a bystander is shown neither; the owner leaving removes theirs.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { metrics } from '../src/metrics';
+import { TestClient, tmpDataDir } from './helpers';
+
+const PEER_PASS = 'peer-secret-278';
+const CELL = '0,0';
+const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+
+async function rig(t: test.TestContext) {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } },
+  });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, id: playerId };
+  };
+  const a = await join('Ann');
+  const b = await join('Ben');
+  const x = await join('Xan'); // a bystander, awake
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  return { server, a, b, x, peer };
+}
+
+const sleepSpawn = { tempId: 0, actor: true, recordId: 'db_assassin1', cellKey: CELL, x: 10, y: 0, z: 0, rotZ: 0, count: 1 };
+const placesOf = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'ObjectPlace').map((e) => (e.value as { netId: number }).netId);
+
+test('two sleepers in one inn get a private assassin each; the bystander sees neither', async (t) => {
+  const { a, b, x, peer } = await rig(t);
+  a.c.sendEvent('ObjectSpawnRequest', sleepSpawn);
+  b.c.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, x: 20 });
+  await peer.waitUntil(() => peer.inbox.events.filter((e) => e.name === 'QuestSpawn').length >= 2, 'two asks');
+  const asks = peer.inbox.events.filter((e) => e.name === 'QuestSpawn').map((e) => e.value as Record<string, unknown>);
+  assert.deepEqual(asks.map((s) => s['forId']).sort(), [a.id, b.id].sort(), 'one per requesting character, no dedupe');
+  assert.ok(asks.every((s) => s['private'] === true), 'the peer is told it is private');
+
+  // The peer names each one back for its owner.
+  const name = async (forId: number, tempId: number) => {
+    peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, tempId, forId });
+    return ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { netId: number }).netId;
+  };
+  a.c.inbox.events.length = b.c.inbox.events.length = x.c.inbox.events.length = 0;
+  const netA = await name(a.id, 901);
+  const netB = await name(b.id, 902);
+  await settle();
+  assert.deepEqual(placesOf(a.c), [netA], 'Ann is shown her assassin only');
+  assert.deepEqual(placesOf(b.c), [netB], 'Ben is shown his only');
+  assert.deepEqual(placesOf(x.c), [], 'the awake bystander is shown neither');
+
+  // ...nor on a cell (re)load.
+  x.c.inbox.events.length = 0;
+  x.c.sendEvent('ResyncRequest', { cellKey: CELL });
+  const st = (await x.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { placed: { netId: number }[] };
+  assert.deepEqual(st.placed.map((p) => p.netId).filter((n) => n === netA || n === netB), []);
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('ResyncRequest', { cellKey: CELL });
+  const sa = (await a.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { placed: { netId: number; owner?: unknown }[] };
+  assert.deepEqual(sa.placed.map((p) => p.netId).filter((n) => n === netA || n === netB), [netA]);
+  assert.ok(sa.placed.every((p) => p.owner === undefined), 'the owner never goes on the wire');
+
+  // Ann leaves the world: her assassin goes (the holder is told to delete it), Ben's stays.
+  const before = metrics.privateSpawns.get({ result: 'owner_left' }) ?? 0;
+  peer.inbox.events.length = 0;
+  a.c.close();
+  await peer.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net === netA, 3000);
+  assert.equal(metrics.privateSpawns.get({ result: 'owner_left' }), before + 1);
+  await settle();
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ObjectDelete' && (e.value as { net?: number }).net === netB).length, 0);
+});
+
+test('a holder naming an actor nobody asked for (forId spoofed or stale) gets an ordinary shared one', async (t) => {
+  const { x, peer } = await rig(t);
+  x.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, tempId: 903, forId: 4242 });
+  const netId = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 903)).value as { netId: number }).netId;
+  await x.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === netId);
+});

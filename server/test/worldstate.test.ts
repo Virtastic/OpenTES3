@@ -628,11 +628,13 @@ test("a human's actor spawn request is forwarded to the holder; the 11th in a mi
 
 // OT3-109: three clients in one cell run the same local script. Its PlaceAtPC and its Disable
 // arrive three times; the world gets one spawn and one toggle.
-test('the same script effect from three clients in a cell applies once', async (t) => {
+// (OT3-278: with [sharing] privateScriptSpawns, the default, each character gets its own:
+// privatespawn.test.ts. This is the shared rule.)
+test('the same script effect from three clients in a cell applies once (privateScriptSpawns off)', async (t) => {
   const PEER_PASS = 'peer-secret-1';
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS } },
+    configOverride: { server: { password: PEER_PASS }, sharing: { privateScriptSpawns: false } } as never,
   });
   t.after(() => server.close());
   const clients: TestClient[] = [];

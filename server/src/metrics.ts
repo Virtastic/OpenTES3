@@ -407,6 +407,10 @@ export const metrics = {
   // | reset (OT3-278: a story value the peer held for a character who left, set back to 0).
   peerStoryDropped: reg(
     new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
+  // OT3-278: private script spawns (a sleeper's assassin, a summon a client-run script placed).
+  // result: placed | unasked (a holder named one nobody asked for: shared) | owner_left | timeout.
+  privateSpawns: reg(
+    new Counter('omwmp_private_spawns_total', 'Script-placed actors private to one character\'s world.', ['result'])),
   // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky
   // ([sharing] weatherOverrides = "character"). kind: modregion | weather; result: stored (a
   // character's override) | peer_dropped (the sim peer's copy of a client script: never the

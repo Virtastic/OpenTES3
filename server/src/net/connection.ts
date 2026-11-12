@@ -650,6 +650,7 @@ export class Connection implements Peer {
       // M6: drop every conversation this player held (same teardown as authority).
       this.ctx.quests.releaseDialogueLocks(this.player.id);
       this.ctx.quests.onCharacterLeft(this.player); // OT3-278: the peer's story copy of them goes neutral
+      if (this.player.system !== true) this.ctx.world.sweepPrivateSpawns(this.player.charId); // OT3-278: their private spawns go
       // M7: relinquish weather authority and settle any dialog we owed this player an
       // answer for (a pending GUI promise must never outlive the socket).
       this.ctx.m7.onDisconnect(this.player.id);

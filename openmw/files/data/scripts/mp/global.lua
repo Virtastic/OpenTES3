@@ -2376,6 +2376,15 @@ local eventHandlers = {
     end,
 
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    -- Test hook (scriptspawn:<record>, OT3-278): what a PlaceAtPC on this client's engine reports
+    -- when a holder simulates the cell (the 'spawn' ScriptNote): the server makes it private.
+    mpTestScriptSpawn = function(data)
+        local player = playerScript()
+        if not player or type(data.recordId) ~= 'string' then return end
+        local p = player.position
+        objects.onScriptNote({ kind = 'spawn', recordId = data.recordId, cellKey = actors.cellKeyOfObj(player),
+            x = p.x + 120, y = p.y, z = p.z, count = 1 })
+    end,
     -- Test hook (equip:<id>:<slot>): grant an item into the LOCAL player's inventory.
     mpGrantItem = function(data)
         local player = playerScript()
@@ -2963,9 +2972,19 @@ local eventHandlers = {
             cell, pos = anchor.cell, anchor.position + util.vector3(150, 150, 0)
         end
         local n = math.min(math.max(math.floor(tonumber(data.count) or 1), 1), 10)
+        -- OT3-278: a private spawn (`private`): the actor is that character's (and their party's).
+        -- The server names it for them alone; here it lives in their peer phase, so other
+        -- players' avatars neither meet it nor draw its AI (mwmp/phases.hpp).
+        local private = mp.isSystem() and data.private == true and data.forId ~= nil
         local ok, err = pcall(function()
             for _ = 1, n do
                 local obj = world.createObject(data.recordId)
+                if private then
+                    objects.privateSpawnFor[obj.id] = data.forId
+                    if type(data.phase) == 'string' and data.phase ~= '' and mp.setRefPhases then
+                        pcall(mp.setRefPhases, obj, { data.phase })
+                    end
+                end
                 obj:teleport(cell, pos)
             end
         end)
