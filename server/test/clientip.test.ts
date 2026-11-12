@@ -115,3 +115,83 @@ test('a foreign Origin gets no Access-Control-Allow-Origin', () => {
   assert.equal(acao('http://localhost:8910'), 'http://localhost:8910');
   assert.equal(acao('null'), undefined);
 });
+
+// ---------------------------------------------------------------- OT3-278 proxy chains
+import { configureProxyTrust, isLoopback } from '../src/net/http';
+
+const DEFAULT_TRUST = { trustedProxies: [], cdnClientIpHeader: '', cdnRanges: [] };
+const CHAIN = {
+  trustedProxies: ['172.16.0.0/12', 'fd00:abcd::/32'],
+  cdnClientIpHeader: 'cf-connecting-ip',
+  cdnRanges: ['198.51.100.0/24', '2001:db8:cd::/48'],
+};
+const withTrust = (t: typeof CHAIN | typeof DEFAULT_TRUST, fn: () => void): void => {
+  configureProxyTrust(t);
+  try { fn(); } finally { configureProxyTrust(DEFAULT_TRUST); }
+};
+
+test('direct: a public peer is the client, whatever it sends', () => withTrust(CHAIN, () => {
+  assert.equal(clientIp(req('203.0.113.5', { 'x-forwarded-for': '9.9.9.9', 'cf-connecting-ip': '9.9.9.9' })), '203.0.113.5');
+}));
+
+test('one proxy: the default trusts the direct private peer and its last entry, as before', () => {
+  assert.equal(clientIp(req('172.18.0.3', { 'x-forwarded-for': '6.6.6.6, 203.0.113.5' })), '203.0.113.5');
+});
+
+test('two proxies, default config: the inner hop is the answer (the collapse this fixes)', () => {
+  // engine Caddy (peer) appended the edge container; that is all the default can see.
+  assert.equal(clientIp(req('172.18.0.3', { 'x-forwarded-for': '203.0.113.5, 172.18.0.2' })), '172.18.0.2');
+});
+
+test('two proxies + CDN: the walk reaches the client, the CDN header is honoured', () => withTrust(CHAIN, () => {
+  // XFF via the CDN: client (CDN-added), CDN edge node (edge Caddy-added), edge container (engine Caddy-added)
+  const h = { 'x-forwarded-for': '203.0.113.5, 198.51.100.20, 172.18.0.2', 'cf-connecting-ip': '203.0.113.5' };
+  assert.equal(clientIp(req('172.18.0.3', h)), '203.0.113.5');
+  // Without the CDN header the walk still stops at the first untrusted hop (the CDN node).
+  assert.equal(clientIp(req('172.18.0.3', { 'x-forwarded-for': '203.0.113.5, 198.51.100.20, 172.18.0.2' })), '198.51.100.20');
+  // Edge Caddy already resolved the client and wrote it as XFF: no CDN header needed.
+  assert.equal(clientIp(req('172.18.0.3', { 'x-forwarded-for': '203.0.113.5, 172.18.0.2' })), '203.0.113.5');
+  // Two players are two addresses.
+  assert.notEqual(clientIp(req('172.18.0.3', { ...h, 'cf-connecting-ip': '203.0.113.6' })), clientIp(req('172.18.0.3', h)));
+}));
+
+test('spoofed: the CDN header from a client that bypassed the CDN is ignored', () => withTrust(CHAIN, () => {
+  // reached the edge directly: the edge recorded the attacker's own address, not a CDN one
+  assert.equal(clientIp(req('172.18.0.3',
+    { 'x-forwarded-for': '198.51.100.20, 203.0.113.66, 172.18.0.2', 'cf-connecting-ip': '1.2.3.4' })), '203.0.113.66');
+  // an untrusted direct peer gets nothing at all
+  assert.equal(clientIp(req('203.0.113.66', { 'x-forwarded-for': '172.18.0.2', 'cf-connecting-ip': '1.2.3.4' })), '203.0.113.66');
+  // left-side forgeries do not survive the walk
+  assert.equal(clientIp(req('172.18.0.3', { 'x-forwarded-for': '172.20.0.1, 203.0.113.66, 172.18.0.2' })), '203.0.113.66');
+}));
+
+test('IPv6: mapped peers, v6 CIDRs and v6 CDN ranges', () => withTrust(CHAIN, () => {
+  assert.equal(clientIp(req('::ffff:172.18.0.3',
+    { 'x-forwarded-for': '2001:db8:1::5, 2001:db8:cd::9, fd00:abcd::2' })), '2001:db8:cd::9');
+  assert.equal(clientIp(req('fd00:abcd::3', {
+    'x-forwarded-for': '2001:db8:1::5, 2001:db8:cd::9, fd00:abcd::2', 'cf-connecting-ip': '2001:db8:1::5' })), '2001:db8:1::5');
+  assert.equal(clientIp(req('2001:db8:9::1', { 'x-forwarded-for': 'fd00:abcd::2' })), '2001:db8:9::1');
+}));
+
+test('loopback invariant: no forwarded header can make a remote client look like loopback', () => {
+  for (const trust of [DEFAULT_TRUST, CHAIN]) withTrust(trust, () => {
+    for (const fake of ['127.0.0.1', '::1', '::ffff:127.0.0.1', '127.8.9.10']) {
+      const cases = [
+        req('172.18.0.3', { 'x-forwarded-for': fake }),
+        req('172.18.0.3', { 'x-forwarded-for': `${fake}, 172.18.0.2` }),
+        req('172.18.0.3', { 'x-forwarded-for': `${fake}, 198.51.100.20, 172.18.0.2` }),
+        req('172.18.0.3', { 'x-forwarded-for': '203.0.113.5, 198.51.100.20, 172.18.0.2', 'cf-connecting-ip': fake }),
+        req('203.0.113.5', { 'x-forwarded-for': fake, [CLIENT_IP_HEADER]: fake, 'cf-connecting-ip': fake }),
+        req('172.18.0.3', { [CLIENT_IP_HEADER]: fake }),
+      ];
+      for (const r of cases) assert.equal(isLoopback(clientIp(r)), false, `${fake} ${JSON.stringify(r.headers)}`);
+    }
+  });
+});
+
+test('a CDN header without CDN ranges is refused at boot; bad CIDRs too', () => {
+  assert.throws(() => configureProxyTrust({ ...CHAIN, cdnRanges: [] }), /cdnRanges/);
+  assert.throws(() => configureProxyTrust({ ...CHAIN, trustedProxies: ['not-an-ip/8'] }), /trustedProxies/);
+  assert.throws(() => configureProxyTrust({ ...CHAIN, trustedProxies: ['10.0.0.0/33'] }), /prefix/);
+  configureProxyTrust(DEFAULT_TRUST);
+});

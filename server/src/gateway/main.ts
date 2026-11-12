@@ -29,6 +29,7 @@ import { lockerPublicBase } from '../data/fsstorage';
 import { writeCaddyfile } from '../net/admin/caddy-config';
 import { gameDataDir } from '../core/gamedata';
 import { presentMods, readModDoc } from '../core/mods';
+import { configureProxyTrust } from '../net/http';
 
 const { values } = parseArgs({
   options: {
@@ -66,6 +67,8 @@ enableFileLog(sharedDir);
 // One config drives the gateway and every world it spawns; read it once, here, so the
 // capacity numbers below are derived from it rather than from parallel defaults.
 const config = loadConfig(sharedDir, undefined, sharedDir);
+// OT3-278: who the client is behind several proxies (net/http.ts clientIp).
+configureProxyTrust(config.limits);
 const port = Number(values.port ?? 8080);
 // ALERTS FROM THIS PROCESS TOO. The notifier was wired only inside a game, so the events
 // that matter most to whoever runs the platform -- world.at_cap, world.crashloop,

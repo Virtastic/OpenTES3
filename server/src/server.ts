@@ -63,7 +63,7 @@ import { MoveBroadcaster, interestFromLimits } from './core/movement';
 import { configureAuthority, setOnSilentPeer, noteAnchorsChanged } from './core/authority';
 import { Connection, type ServerCtx } from './net/connection';
 import { attachWss } from './net/ws';
-import { createHttpServer, gateAdmin, type HttpRoute } from './net/http';
+import { createHttpServer, configureProxyTrust, gateAdmin, type HttpRoute } from './net/http';
 import { OidcService } from './auth/oidc';
 import { IdentityStore, LoginTicketStore, SessionIndex } from './auth/identities';
 import { createAuthRoutes } from './auth/routes';
@@ -209,6 +209,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // from the shared dir too (below) so 500MB of Morrowind is not copied per world.
   const config = loadConfig(opts.dataDir, opts.configOverride, sharedDir);
   assertMultiplayer(config);
+  // OT3-278: who the client is behind several proxies (net/http.ts clientIp).
+  configureProxyTrust(config.limits);
   // OT3-278: the harness's triage lines (core/triage.ts) stay at debug on a real server.
   setTriageDiagnostics(config.login.allowHarnessAuth || config.limits.harness);
   // Read live by core/authority.ts, which WorldState builds without ever seeing the config.

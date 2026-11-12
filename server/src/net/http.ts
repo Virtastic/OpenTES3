@@ -9,6 +9,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { BlockList, isIP } from 'node:net';
 import { renderMetrics, metrics } from '../metrics';
 import { log } from '../log';
 
@@ -138,6 +139,83 @@ function header(req: IncomingMessage, name: string): string | undefined {
   return typeof first === 'string' && first.length > 0 ? first : undefined;
 }
 
+// ------------------------------------------------------- proxy trust (OT3-278)
+//
+// The default trusts exactly one hop: the directly connected peer, when it is private (the
+// proxy in front of us), and takes the LAST X-Forwarded-For entry it added. That is right for
+// "one Caddy in front of the gateway" and wrong for CDN -> edge Caddy -> engine Caddy ->
+// gateway: the engine Caddy's entry is the EDGE container, so every player became one address
+// and loginPerMinPerIp / maxConnsPerIp turned into server-wide limits.
+//
+// [limits] trustedProxies lists the further hops (CIDRs, IPv4 or IPv6) whose X-Forwarded-For
+// entries may be walked through, right to left, until the first address that is NOT a trusted
+// proxy: that is the client. [limits] cdnClientIpHeader (e.g. "cf-connecting-ip") is honoured
+// only when the walk ends on an address inside [limits] cdnRanges, i.e. the request really
+// arrived from the CDN through trusted hops; a client reaching any hop directly cannot use it.
+//
+// INVARIANT: no address read from a header is ever a loopback address. isLoopback() grants
+// system-peer and harness trust, so a forwarded "127.0.0.1" is treated as malformed and the
+// walk stops at the hop that sent it. Only a real loopback SOCKET (or the gateway's stamp,
+// which is itself a clientIp() result) can be loopback.
+export interface ProxyTrust {
+  trustedProxies: readonly string[];
+  cdnClientIpHeader: string;
+  cdnRanges: readonly string[];
+}
+
+function blockList(cidrs: readonly string[], what: string): BlockList {
+  const bl = new BlockList();
+  for (const raw of cidrs) {
+    const entry = raw.trim();
+    const [net, bits] = entry.split('/');
+    const fam = isIP(net ?? '');
+    if (!fam) throw new Error(`${what}: "${entry}" is not an IP address or CIDR`);
+    const type = fam === 6 ? 'ipv6' : 'ipv4';
+    if (bits === undefined) { bl.addAddress(net!, type); continue; }
+    const len = Number(bits);
+    if (!Number.isInteger(len) || len < 0 || len > (fam === 6 ? 128 : 32)) {
+      throw new Error(`${what}: "${entry}" has a bad prefix length`);
+    }
+    bl.addSubnet(net!, len, type);
+  }
+  return bl;
+}
+
+let trustedHops = new BlockList();
+let cdnHeader = '';
+let cdnNets = new BlockList();
+
+/** Applied once at boot from [limits] (gateway/main.ts, server.ts). Throws on a bad entry. */
+export function configureProxyTrust(t: ProxyTrust): void {
+  const hops = blockList(t.trustedProxies, '[limits].trustedProxies');
+  const cdn = blockList(t.cdnRanges, '[limits].cdnRanges');
+  const header = t.cdnClientIpHeader.trim().toLowerCase();
+  if (header && t.cdnRanges.length === 0) {
+    throw new Error('[limits].cdnClientIpHeader needs [limits].cdnRanges (the CDN\'s own addresses)');
+  }
+  trustedHops = hops; cdnHeader = header; cdnNets = cdn;
+}
+
+/** "::ffff:1.2.3.4" -> "1.2.3.4"; anything else unchanged. */
+function unmap(addr: string): string {
+  return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(addr) ? addr.slice(7) : addr;
+}
+
+function inList(bl: BlockList, addr: string): boolean {
+  const a = unmap(addr);
+  const fam = isIP(a);
+  return fam !== 0 && bl.check(a, fam === 6 ? 'ipv6' : 'ipv4');
+}
+
+/** A header-supplied address we accept at all: a syntactically valid IP, never loopback. */
+function usableForwarded(addr: string | undefined): string | undefined {
+  if (!addr) return undefined;
+  const a = unmap(addr.trim());
+  if (!isIP(a)) return undefined;
+  if (isLoopback(a) || /^127\./.test(a)) return undefined;
+  return a;
+}
+
 // The address to rate-limit, ban and log by.
 //
 // This used to return `req.socket.remoteAddress` bare. Behind Caddy that is the PROXY for every
@@ -150,26 +228,37 @@ export function clientIp(req: IncomingMessage): string {
   // 127.0.0.1 and stamps this header itself, so loopback is the only place it can legitimately
   // come from. Accepting it from any private address — which is what this briefly did — let a
   // client send its own copy through the reverse proxy and be believed, because the proxy
-  // forwards request headers untouched and the proxy IS a private peer. Confirmed against the
-  // live deployment: a forged header bought a fresh login-rate budget on demand.
-  //
-  // The edge now deletes client-supplied copies too (deploy/Caddyfile). Both halves are kept:
-  // the proxy is the authority on who the client is, and this is the narrowest rule that still
-  // lets the gateway do its job.
+  // forwards request headers untouched and the proxy IS a private peer.
+  // The stamp is the gateway's clientIp(), so it is loopback only when the gateway's own
+  // socket peer was.
   if (LOOPBACK.has(peer)) {
     const stamped = header(req, CLIENT_IP_HEADER);
     if (stamped) return stamped;
   }
   if (!proxyIsTrusted(peer)) return peer;
-  // LAST entry, not first. A proxy APPENDS the peer it saw, so anything a client put in the
-  // header itself stays to the left of the entry our own proxy added. Taking [0] — which
-  // data/locker-routes.ts did — reads the client's forgery by preference.
-  const xff = header(req, 'x-forwarded-for');
-  if (xff) {
-    const last = xff.split(',').pop()?.trim();
-    if (last) return last;
+  // Walk X-Forwarded-For from the RIGHT. A proxy appends the peer it saw, so anything a client
+  // put in the header itself stays to the left of the entries our own proxies added. Taking
+  // [0] — which data/locker-routes.ts once did — reads the client's forgery by preference.
+  // Every value of a repeated header counts, in order.
+  const raw = req.headers['x-forwarded-for'];
+  const entries = (Array.isArray(raw) ? raw.join(',') : raw ?? '').split(',').map((e) => e.trim()).filter(Boolean);
+  let addr = peer;
+  let viaTrustedHop = false;
+  while (entries.length > 0) {
+    const next = usableForwarded(entries.pop());
+    if (next === undefined) return addr; // malformed or loopback: stop at the hop that sent it
+    addr = next;
+    if (!inList(trustedHops, addr)) break; // the first untrusted address is the client
+    viaTrustedHop = true;
   }
-  return peer;
+  // The CDN's client header, only when the walk ended ON the CDN (an address in cdnRanges)
+  // after at least the direct proxy. A client that reaches the edge directly ends the walk on
+  // its own address, which is not in cdnRanges, so its copy of the header is ignored.
+  if (cdnHeader && inList(cdnNets, addr) && (viaTrustedHop || addr !== peer)) {
+    const viaCdn = usableForwarded(header(req, cdnHeader));
+    if (viaCdn) return viaCdn;
+  }
+  return addr;
 }
 
 // True when the browser reached us over TLS, directly or through a terminating proxy.

@@ -6,6 +6,18 @@
 # SharedArrayBuffer, HTTP Range for streamfs chunking, brotli precompressed .br negotiation, and the
 # application/wasm MIME. Range and brotli are mutually exclusive (a Range request serves the raw file),
 # so BOTH the raw and .br siblings must be present in /srv.
+# OT3-278: the hop in front of this Caddy is the edge Caddy on a private docker network. Trust
+# it, so the X-Forwarded-For chain it built (client, ..., CDN node) is APPENDED to rather than
+# replaced by the edge container's address. Caddy only keeps an incoming X-Forwarded-For from a
+# peer in trusted_proxies; any other peer's copy is replaced by that peer's own address, so a
+# client that reaches this port directly cannot inject entries. The gateway decides how far
+# down the chain to believe ([limits] trustedProxies, server/src/net/http.ts clientIp).
+{
+	servers {
+		trusted_proxies static {$MP_TRUSTED_PROXIES:private_ranges}
+	}
+}
+
 :8080 {
 	root * /srv
 
@@ -129,10 +141,13 @@
 		# Verified against the live dev deployment before this existed -- a forged header got a
 		# fresh login budget on demand.
 		#
-		# X-Forwarded-For is NOT stripped: Caddy APPENDS the peer it saw, so a client's own
-		# entry stays to the left of the one added here and the server reads from the right.
-		# v2 is self-deployed with no CDN in front, so CDN headers are stripped too.
-		header_up -CF-Connecting-IP
+		# X-Forwarded-For is NOT stripped: Caddy appends the peer it saw (and replaces the
+		# header outright when that peer is not in trusted_proxies above), so a client's own
+		# entry stays to the left of the ones the proxies added and the server reads from the
+		# right. The CDN header is stripped by default; a deployment whose gateway reads it
+		# ([limits] cdnClientIpHeader) sets MP_STRIP_CDN_HEADER to an unused name, e.g.
+		# X-Omw-Unused. The gateway still ignores it unless the chain ends in [limits] cdnRanges.
+		header_up -{$MP_STRIP_CDN_HEADER:CF-Connecting-IP}
 		header_up -X-Omw-Client-IP
 		header_up -True-Client-IP
 		# Preserve the ORIGINAL scheme from the public edge. Caddy defaults X-Forwarded-Proto

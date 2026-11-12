@@ -133,10 +133,15 @@ export const HELP: Record<string, FieldHelp> = {
   // --- limits ---------------------------------------------------------------------------
   'limits.maxConnsPerIp': { text: 'Simultaneous connections allowed from one address. Raise it if several people play from one household and get refused.' },
   'limits.loginPerMinPerIp': { text: 'Login and registration attempts allowed per address per minute. This is your brute-force budget, lower is safer, too low locks out a household sharing an address.' },
-  'limits.trustCloudflareIp': {
-    text: 'Believe Cloudflare\'s CF-Connecting-IP header when identifying a client.',
-    danger: 'Only enable this if traffic genuinely reaches you through Cloudflare. If it does not, anyone can forge that header and hand themselves a fresh rate-limit budget on demand.',
+  'limits.trustedProxies': {
+    text: 'Further reverse proxies (addresses or CIDRs) in front of the server, beyond the one it talks to directly. Needed behind two proxies, or every player shares one address.',
+    danger: 'List only networks that carry nothing but your own proxies. A listed address can name any client address it likes.',
   },
+  'limits.cdnClientIpHeader': {
+    text: 'A CDN\'s client-address header, such as cf-connecting-ip. Read only when the request came from an address in CDN ranges through the trusted proxies.',
+    danger: 'Only useful when the origin is firewalled so that nothing but the CDN reaches it.',
+  },
+  'limits.cdnRanges': { text: 'The CDN\'s own address ranges (CIDRs), as it publishes them. Required with the CDN header.' },
   'limits.msgsPerSec': { text: 'General per-player message budget. Anti-flood tuning; the default is measured, not guessed.' },
   'limits.moveMsgsPerSec': { text: 'Movement-update budget per player. Lowering it makes other players look choppy.' },
   'limits.farTravelPerMin': { text: 'How often a player may jump between non-adjacent outdoor cells before it is treated as teleport cheating.' },

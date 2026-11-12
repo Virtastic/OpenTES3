@@ -260,6 +260,18 @@ maxBufferedBytesHard = 1048576    # 1 MB
 # nothing on their screen explained it. 8 covers a household with headroom; a flood still
 # hits the per-session budgets long before it hits this.
 maxConnsPerIp = 8
+# OT3-278: who the client is behind SEVERAL proxies (CDN -> edge Caddy -> engine Caddy ->
+# gateway). By default only the directly connected private peer is trusted and the last
+# X-Forwarded-For entry is the client; behind two Caddies that entry is the EDGE container,
+# so every player shares one address (one login budget, one maxConnsPerIp). List the further
+# hops here (CIDRs; e.g. the docker network the two Caddies share) and the walk continues
+# through them, right to left, to the first address that is not one of them.
+# cdnClientIpHeader (e.g. "cf-connecting-ip") is read ONLY when that walk ends on an address
+# in cdnRanges (the CDN's published ranges); setting the header without ranges is refused.
+# See deploy/edge/README.md for the matching Caddy trusted_proxies settings.
+trustedProxies = []
+cdnClientIpHeader = ""
+cdnRanges = []
 # Non-adjacent EXTERIOR cell changes allowed per minute, per player. 0 disables.
 #
 # The speed envelope deliberately forgives a cell change, because a door is a teleport — which

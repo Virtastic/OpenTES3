@@ -1,44 +1,57 @@
-# OpenTES3 (v2) site blocks for the SHARED EDGE Caddy (nl-caddy). OT3-93.
+# OpenTES3 (v2) site block for the EDGE Caddy container. OT3-93, OT3-278.
 #
-# Paste/import this next to the existing morrowind.virtastic.app (v1) site block; v1 keeps
-# running until v2's beta is stable. No Cloudflare (OT3-52 dropped it): this Caddy terminates
-# TLS itself with automatic certificates (ACME HTTP-01/TLS-ALPN-01), which needs DNS for both
-# names pointing at this box and ports 80 and 443 reaching nl-caddy.
+# Layout: CDN (proxied DNS) -> this edge Caddy (:443, origin certificate) -> the engine
+# container's Caddy (deploy/Caddyfile, :8080) -> the gateway (MP_UPSTREAM). The host firewall
+# lets only the CDN's ranges reach :443, and this Caddy additionally trusts forwarding headers
+# only from those ranges (trusted_proxies below).
 #
-# Upstream: the v2 ENGINE container (its own Caddy, deploy/Caddyfile, on :8080). That inner
-# Caddy owns the whole serving contract -- COOP/COEP/CORP, wasm MIME, brotli, Range, and the
-# /w/* /auth/* /locker/* ... proxy to the gateway -- so this block must stay a thin pass-through:
-#   - do NOT add encode/compression here (it would break Range on streamed assets and double-
-#     encode the precompressed .br files);
-#   - do NOT set or strip COOP/COEP here; they come from upstream and must survive untouched;
-#   - WebSockets (/w/<worldId>) need nothing special: Caddy's reverse_proxy upgrades them;
-#   - X-Forwarded-Proto is set to "https" by reverse_proxy automatically, and the inner Caddy
-#     forwards it to the gateway so sign-in return URLs are https.
-#   - OT3-293: every path goes to the engine container, "/" included. Its Caddy serves the
-#     front page (the chooser), the game page and the engine files ITSELF and proxies only the
-#     gateway paths (/play /join's API calls /auth/* /worlds /w/* /ws /locker/* /mwdata*), so
-#     single player keeps working while the gateway restarts. Never route "/" (or anything but
-#     those paths) to the gateway from here.
-# Replace OPENTES3_UPSTREAM with the v2 engine container's name on the network nl-caddy shares
-# with it (e.g. opentes3:8080), or set it in nl-caddy's environment.
+# Everything is a placeholder or an environment variable; no real hostname belongs here:
+#   PUBLIC_HOST       the game hostname (e.g. play.example.org)
+#   APEX_HOST         the bare domain that redirects to it (e.g. example.org); drop the block if unused
+#   OPENTES3_UPSTREAM the engine container on the shared docker network (default opentes3:8080)
+#   ORIGIN_CERT / ORIGIN_KEY  the CDN's origin certificate and key, mounted read-only
+#   CDN_RANGES        the CDN's published IPv4 + IPv6 ranges, space separated (refresh them when
+#                     the CDN changes them; see deploy/edge/README.md)
+#
+# The engine Caddy owns the serving contract (COOP/COEP/CORP, wasm MIME, brotli, Range, the
+# gateway paths), so this block stays a thin pass-through:
+#   - no encode/compression here (breaks Range and double-encodes the .br files);
+#   - do not set or strip COOP/COEP here;
+#   - WebSockets (/w/<worldId>) need nothing special: reverse_proxy upgrades them, and the
+#     same X-Forwarded-For handling applies to the upgrade request;
+#   - every path goes to the engine container, "/" included (OT3-293).
 
-play.opentes3.com {
+{
+	servers {
+		# Keep (and append to) X-Forwarded-For only from the CDN. A peer outside these ranges
+		# gets its X-Forwarded-For replaced by its own address, so a client that reaches the
+		# origin around the CDN cannot inject entries.
+		trusted_proxies static {$CDN_RANGES}
+		# {client_ip} below = the CDN's client header, believed only from trusted_proxies.
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$PUBLIC_HOST} {
+	tls {$ORIGIN_CERT:/certs/origin.pem} {$ORIGIN_KEY:/certs/origin.key}
+
 	reverse_proxy {$OPENTES3_UPSTREAM:opentes3:8080} {
-		# Client-supplied address headers are stripped again by the inner Caddy, but drop
-		# them at the first hop too so nothing downstream ever sees a forged one.
+		# Hand on ONE address: the client as resolved above (the CDN's header from a CDN peer,
+		# the socket peer otherwise). The engine Caddy appends this container's address, and
+		# the gateway, with this docker network in [limits] trustedProxies, walks back to it.
+		header_up X-Forwarded-For {client_ip}
+		# Nothing downstream needs the vendor headers once the address is resolved.
 		header_up -X-Real-IP
 		header_up -True-Client-IP
 		header_up -CF-Connecting-IP
-		# Keep game sockets alive across an edge config reload (default closes them at once,
-		# dropping every player); they end on their own within a day.
+		# Keep game sockets alive across an edge config reload; they end on their own.
 		stream_close_delay 24h
-		# Large uploads to /locker and long-lived sockets: no response timeout, a generous dial.
 		transport http {
 			dial_timeout 10s
 		}
 	}
 	log {
-		output file /data/logs/play.opentes3.com.log {
+		output file /data/logs/{$PUBLIC_HOST}.log {
 			roll_size 50MiB
 			roll_keep 5
 		}
@@ -46,7 +59,7 @@ play.opentes3.com {
 }
 
 # Bare apex: permanent redirect to the game host, keeping path and query.
-# (http://opentes3.com first gets Caddy's automatic http->https redirect, then this.)
-opentes3.com, www.opentes3.com {
-	redir https://play.opentes3.com{uri} permanent
+{$APEX_HOST} {
+	tls {$ORIGIN_CERT:/certs/origin.pem} {$ORIGIN_KEY:/certs/origin.key}
+	redir https://{$PUBLIC_HOST}{uri} permanent
 }

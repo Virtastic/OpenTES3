@@ -1,62 +1,102 @@
-# Edge config for play.opentes3.com (OT3-93)
+# Edge config for the v2 game host (OT3-93, OT3-278)
 
-v2 is served at **https://play.opentes3.com** (game, front page, sign-in). The bare
-**opentes3.com** (and www) 301-redirects there, keeping path and query. There is no CDN:
-the shared edge Caddy (`nl-caddy`) terminates TLS with its own automatic certificates and
-proxies to the v2 engine container, next to the v1 `morrowind.virtastic.app` site.
+Placeholders used below: `<PUBLIC_HOST>` (the game hostname), `<APEX_HOST>` (the bare domain
+that redirects to it), `<HOST>` (the ssh alias of the server), `<DOCKER_NET_CIDR>` (the subnet of
+the docker network the containers share, `docker network inspect <net>`). Nothing in the repo
+holds the real values.
 
-`opentes3.caddy` is the site config. Nothing in the repo applies it; the steps below are manual.
+## Layout
 
-**One deployment serves both games (OT3-293).** `/` is the chooser (Morrowind, single player /
-Morrowind Online). The engine container's Caddy (`deploy/Caddyfile`) serves `/`, `/join`, the
-game page and the engine files statically and proxies only the gateway paths (`/play`,
-`/auth/*`, `/worlds`, `/w/*`, `/ws`, `/locker/*`, `/mwdata/*`, `/mwdata-manifest.json`,
-`/mwdata-mods.json`, `/clientlog`, `/admin`). The edge passes everything to the engine container
-unchanged, so nothing here changed for the new routing, and single player keeps working
-during a gateway restart or maintenance window. Never route `/` to the gateway at the edge.
-The hosted game data (`/mwdata*`) is answered only to a signed-in account whose `.esm` files
-passed the ownership check; an anonymous visitor gets none (docs/LEGAL.md).
+```
+browser --https--> CDN (proxied DNS) --https, origin cert--> edge Caddy :443
+        --http--> engine container Caddy :8080 (deploy/Caddyfile; static site + game)
+        --http--> gateway+peer container :8080 (server/Dockerfile.simpeer tier2; MP_UPSTREAM)
+```
+
+- The host firewall lets only the CDN's published ranges reach :443. Nothing else is published.
+- The edge Caddy (`opentes3.caddy`) terminates the CDN's TLS with the CDN's **origin
+  certificate** (`ORIGIN_CERT` / `ORIGIN_KEY`, mounted read-only). No ACME: the CDN serves the
+  public certificate. Set the CDN's TLS mode to "full (strict)" so the CDN verifies the origin
+  certificate.
+- The engine container serves `/`, `/join`, the game page and the engine files itself and
+  proxies only the gateway paths (`/play`, `/auth/*`, `/worlds`, `/w/*`, `/ws`, `/locker/*`,
+  `/mwdata/*`, `/mwdata-manifest.json`, `/mwdata-mods.json`, `/clientlog`, `/admin`). Single
+  player keeps working during a gateway restart. Never route `/` to the gateway at the edge.
+- The hosted game data (`/mwdata*`) is answered only to a signed-in account whose `.esm` files
+  passed the ownership check (docs/LEGAL.md).
+- The CDN must not cache or transform anything the engine Caddy marks `no-cache`, and must not
+  compress (Range on the streamed assets, precompressed `.br`). WebSockets must be enabled.
+
+## Client address through the chain (read this before a playtest)
+
+Every per-address control keys on the gateway's `clientIp()` (server/src/net/http.ts):
+`[limits] loginPerMinPerIp`, `maxConnsPerIp`, IP bans, the admin and create/revive rate
+limits, the audit logs, and (through the gateway's `X-Omw-Client-IP` stamp on the WebSocket
+splice) the world's own per-IP cap and bans. If the chain is misconfigured, **every player
+collapses to one address** and those limits become server-wide: the sixth sign-in in a minute
+is refused for everyone.
+
+Caddy keeps an incoming `X-Forwarded-For` only from a peer listed in `trusted_proxies`; from any
+other peer it **replaces** the header with that peer's address. With no settings, the gateway
+sees `X-Forwarded-For: <edge container>` for every player. The settings needed at each layer:
+
+| layer | setting | why |
+|---|---|---|
+| edge Caddy (`opentes3.caddy`) | `servers { trusted_proxies static <CDN ranges>; client_ip_headers CF-Connecting-IP }` (env `CDN_RANGES`), and `header_up X-Forwarded-For {client_ip}` | the edge believes the CDN's client header only from the CDN's addresses and hands on exactly one address |
+| engine Caddy (`deploy/Caddyfile`) | `servers { trusted_proxies static private_ranges }` (default; env `MP_TRUSTED_PROXIES` narrows it, e.g. to `<DOCKER_NET_CIDR>`) | it appends the edge container to the edge's header instead of replacing it |
+| gateway (`config.toml`) | `[limits] trustedProxies = ["<DOCKER_NET_CIDR>"]` | the gateway walks `X-Forwarded-For` right to left through the edge container to the client |
+
+What each hop then sees, for both plain HTTP and the WebSocket upgrade (same proxy, same
+headers):
+
+1. edge Caddy: socket peer = a CDN node (in `CDN_RANGES`), `{client_ip}` = `CF-Connecting-IP`.
+   A request from outside `CDN_RANGES` (firewall bypass) gets `{client_ip}` = its own address.
+2. engine Caddy: peer = edge container (private), so `X-Forwarded-For: <client>, <edge container>`.
+3. gateway: peer = engine container (private, trusted as today); the walk drops
+   `<edge container>` (in `trustedProxies`) and stops at `<client>`.
+4. world: peer = the gateway over loopback, `X-Omw-Client-IP: <client>`.
+
+No header can make a client look like loopback: `clientIp()` refuses a loopback value from any
+forwarded header, so loopback (system peer and harness trust) still needs a real loopback
+socket.
+
+**Alternative (no `{client_ip}` at the edge):** keep the full chain and let the gateway read
+the CDN header itself: edge without the `header_up X-Forwarded-For` line, engine container env
+`MP_STRIP_CDN_HEADER=X-Omw-Unused` (so it stops stripping `CF-Connecting-IP`), and
+`[limits] cdnClientIpHeader = "cf-connecting-ip"`, `cdnRanges = [<CDN ranges>]`. The gateway
+honours the header only when the walk ends on an address in `cdnRanges`.
+
+**Checking it on the host** (after the deploy, two different clients): the gateway log's
+`auth.*` / `conn.*` lines must show the two clients' own addresses, never the edge container.
+
+The CDN's ranges change occasionally; refresh `CDN_RANGES` (and `cdnRanges` if used) from the
+CDN's published list when it does.
 
 ## Maintainer steps
 
-1. **DNS** at the opentes3.com registrar/DNS host (not Cloudflare-proxied; plain DNS):
-   - `play.opentes3.com` A -> the box's IPv4, AAAA -> its IPv6 (only if nl-caddy is reachable on IPv6)
-   - `opentes3.com` A/AAAA -> the same addresses
-   - `www.opentes3.com` CNAME -> `opentes3.com` (optional; drop it from the site block if unused)
-   - Remove any old records for these names (e.g. Cloudflare-proxied ones) and lower TTL first if changing.
-2. **v2 container on nl-caddy's network**: the v2 engine container must be attached to the docker
-   network nl-caddy uses (the v1 one is `nostalgia`), and its name must match `OPENTES3_UPSTREAM`
-   (default `opentes3:8080`). Its own `MP_UPSTREAM` must name the v2 gateway container.
-3. **Add the site to nl-caddy**: copy `opentes3.caddy` next to its Caddyfile and add
-   `import opentes3.caddy` (or paste the blocks), set `OPENTES3_UPSTREAM` if not the default,
-   then `caddy validate` and `caddy reload` (reload, not restart, so v1 players are not dropped).
-   Ports 80 and 443 must reach nl-caddy for the ACME challenge. Check the certificates issued
-   (`docker logs nl-caddy | grep -i certificate`).
-4. **Gateway config** (`config.toml` on the v2 server): `[locker] hosts` must include
-   `play.opentes3.com` (the default now lists it), and `[auth] returnUrl` should be empty
-   (derived from the request origin) or `https://play.opentes3.com/`, never the bare apex.
-5. **OAuth redirect URIs**:
-   - Google Cloud Console -> Credentials -> the OAuth client: add authorized redirect URI
-     `https://play.opentes3.com/auth/google/callback` (and JavaScript origin `https://play.opentes3.com`).
-   - Discord Developer Portal -> the application -> OAuth2 -> Redirects: add
-     `https://play.opentes3.com/auth/discord/callback`.
-   - In the v2 `config.toml`, `[auth.google].redirectUri` and `[auth.discord].redirectUri` must
-     include those URIs. They may list several (space/comma separated, OT3-96); the server picks
-     the one matching the request origin, so keep any old one alongside while migrating.
-6. **Deploy gate**: in `ci/jenkins/config.env` set `SMOKE_URL=https://play.opentes3.com`,
-   `PUBLIC_HOST=play.opentes3.com`, `APEX_HOST=opentes3.com`. Check by hand once:
-   `ci/jenkins/host-gate.sh play.opentes3.com opentes3.com`. It includes the single-player
-   gate (`ci/jenkins/sp-gate.sh`: the chooser's cards, the engine files with their types,
-   isolation headers and brotli, `index.html?nomw` without a redirect, no retail data for an
-   anonymous visitor); `SP_GATE=0` skips it. `deploy-test.sh engine` also runs it on the
-   candidate behind the live gateway and on a second copy with no gateway at all.
-7. **No year-long caches on root-level scripts.** Only `/e/<hash>/` (the content-hashed engine)
-   and the data archives may be `immutable`. Page files that keep their name across releases
-   (`streamfs.js`, `spsaves.js`, `spmods.js`, `modlib.mjs`, the `.html` pages) must be `no-cache`
-   (deploy/Caddyfile `@html`), or browsers run old scripts against the new HTML after a deploy;
-   the edge must not add caching of its own. `sp-gate.sh` fails a deploy that does.
-8. **Single player while the gateway is down**: after the first deploy, check once by hand
-   that `docker stop` of the v2 gateway leaves `https://play.opentes3.com/` showing both cards
-   and the free demo (`/index.html?nomw`) booting, then start the gateway again. Ongoing:
-   `python3 deploy/mp-health.py --probe https://play.opentes3.com` reports single player and
-   multiplayer separately.
+1. **DNS** at the CDN: `<PUBLIC_HOST>` and `<APEX_HOST>` (and `www`, optional) proxied through
+   the CDN to the host's address. Lower the TTL first when changing.
+2. **Origin certificate**: create one at the CDN for `<PUBLIC_HOST>` and `<APEX_HOST>`, store
+   the cert and key on the host outside the repo, mount them read-only into the edge container
+   at `ORIGIN_CERT` / `ORIGIN_KEY`.
+3. **Firewall**: only the CDN's ranges may reach :443; nothing else is published.
+4. **Edge site**: `opentes3.caddy` with `PUBLIC_HOST`, `APEX_HOST`, `OPENTES3_UPSTREAM`,
+   `CDN_RANGES`, `ORIGIN_CERT`, `ORIGIN_KEY` set in the edge container's environment. Its global
+   `servers` block applies to every site in that Caddy; if the edge serves other sites, merge it
+   with theirs. Then `caddy validate` and `caddy reload` (reload, not restart).
+5. **Containers on one network**: the engine container's name matches `OPENTES3_UPSTREAM`
+   (default `opentes3:8080`), its `MP_UPSTREAM` names the gateway container.
+6. **Gateway config** (`config.toml`): `[limits] trustedProxies` as above; `[locker] hosts`
+   includes `<PUBLIC_HOST>`; `[auth] returnUrl` empty (derived from the request origin) or
+   `https://<PUBLIC_HOST>/`, never the apex.
+7. **OAuth redirect URIs**: `https://<PUBLIC_HOST>/auth/google/callback` and
+   `https://<PUBLIC_HOST>/auth/discord/callback` at the providers and in
+   `[auth.google].redirectUri` / `[auth.discord].redirectUri` (several may be listed, OT3-96).
+8. **Deploy gate**: `deploy/deploy-compose.sh` runs `ci/jenkins/host-gate.sh <PUBLIC_HOST> <APEX_HOST>`
+   (including `sp-gate.sh`; `SP_GATE=0` skips it) and `deploy/mp-health.py --probe`.
+9. **No year-long caches on root-level scripts.** Only `/e/<hash>/` and the data archives may
+   be `immutable`; the edge and the CDN must not add caching of their own. `sp-gate.sh` fails a
+   deploy that does.
+10. **Single player while the gateway is down**: after the first deploy, `docker stop` the
+    gateway once and check `https://<PUBLIC_HOST>/` still shows both cards and
+    `/index.html?nomw` boots, then start it again.

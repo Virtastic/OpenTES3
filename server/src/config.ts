@@ -265,6 +265,13 @@ export interface Config {
     maxBufferedBytes: number;
     maxBufferedBytesHard: number;
     maxConnsPerIp: number;
+    /** OT3-278: further reverse-proxy hops (CIDRs) whose X-Forwarded-For entries clientIp()
+     *  walks through. Empty: only the directly connected private peer is trusted (net/http.ts). */
+    trustedProxies: string[];
+    /** OT3-278: a CDN's client-address header (e.g. "cf-connecting-ip"), honoured only when the
+     *  X-Forwarded-For walk ends on an address in cdnRanges. Empty: never read. */
+    cdnClientIpHeader: string;
+    cdnRanges: string[];
     /** Non-adjacent exterior cell changes allowed per minute (Recall, Intervention, travel).
      *  0 disables the check. See connection.ts handleCellChange. */
     farTravelPerMin: number;
@@ -819,6 +826,9 @@ function validate(t: Tree): Config {
       maxBufferedBytes: reqNum(t, 'limits', 'maxBufferedBytes'),
       maxBufferedBytesHard: reqNum(t, 'limits', 'maxBufferedBytesHard'),
       maxConnsPerIp: reqNum(t, 'limits', 'maxConnsPerIp'),
+      trustedProxies: optStrArray(t, 'limits', 'trustedProxies', []),
+      cdnClientIpHeader: optStr(t, 'limits', 'cdnClientIpHeader', ''),
+      cdnRanges: optStrArray(t, 'limits', 'cdnRanges', []),
       // Optional: configs written before teleport-hopping was bounded must keep working.
       farTravelPerMin: optNum(t, 'limits', 'farTravelPerMin', 6),
       harness: optBool(t, 'limits', 'harness', false),
