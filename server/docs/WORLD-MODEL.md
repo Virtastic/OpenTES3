@@ -269,6 +269,15 @@ when the death names no killer. Anyone else is a bystander. `[sharing] killEffec
 to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report. The killer is
 whoever landed the last hit, so a co-fighter outside the killer's party counts as a bystander.
 A sim-peer journal entry with no causer at such a stage credits the killer only.
+The same rule covers what else a dead NPC's OnDeath script does to the player (OT3-319): a faction
+change (PCRaiseRank, PCExpell, ModPCFacRep: Trebonius, Varus Vantinius), a topic (AddTopic, from a
+table whose analysis records `addsTopic`) and an item grant (an `ItemGain` with `why="script"`,
+from an OnDeath AddItem on the player). It applies only when the dead actor's script has that kind
+of effect, and never to a player who is talking or has just stopped (a dialogue result is theirs).
+Under enforce a faction change or topic is not stored; an item is counted and logged in every mode,
+because nothing server-side can take it out of the pack. Disposition is not covered: a client
+reports it only when its own conversation ends, so an OnDeath ModDisposition never reaches the
+server as anyone's.
 A sim-peer journal entry with no causer at a stage no recent death reaches is dropped and counted
 (OT3-319, `[sharing] peerJournalFallback = "drop"`, the default). With script classes off every
 client runs the same local scripts in its active cells (the peer runs only those within some

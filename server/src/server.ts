@@ -672,6 +672,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     mode: () => config.sharing.killEffectCheck,
     isKillStage: (a, q, i) => contentTable.isKillStage(a, q, i),
     isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
+    isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
+    talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     sharesKill: (killerId, m): boolean => {
       const killer = roster.get(killerId);
       if (!killer || killer.system || m.system) return false;
@@ -836,6 +838,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   (itemSourceTick as { unref?: () => void }).unref?.();
   const stateCtx: StateCtx = {
     onDamaged: (p) => busy.damaged(p),
+    killEffects, // OT3-319: a bystander's OnDeath AddItem is counted
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
     isPeer: (p) => isPeerImpl(p),

@@ -272,6 +272,13 @@ export class Quests {
     for (const talkers of this.dialogueLocks.values()) if (talkers.has(playerId)) return true;
     return false;
   }
+  /** OT3-319: talking now, or let go of an NPC within RECENT_LOCK_MS (or forced into it). */
+  talkingOrJustTalked(playerId: number, now = Date.now()): boolean {
+    if (this.holdsDialogue(playerId)) return true;
+    const tail = `#${playerId}`;
+    for (const [k, r] of this.recentlyHeld) if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) return true;
+    return false;
+  }
   // Relays exclude the sender: it already applied the change locally, and clients seed
   // their diff caches from applied state (the §M6 echo guard).
   private relayAll(exceptId: number, name: string, body: JsLike): void {
@@ -1104,6 +1111,8 @@ export class Quests {
       this.drop(player, 'FactionUpdate', 'invalid shape');
       return;
     }
+    // OT3-319: a bystander's engine ran the dead NPC's PCRaiseRank too: not their standing.
+    if (this.ctx.killEffects && !this.ctx.killEffects.allowEffect(player, 'faction', factionId)) return;
     const state = { rank, ...(reputation !== undefined ? { reputation } : {}), ...(expelled !== undefined ? { expelled } : {}) };
     // The character's own standing (OT3-51): nobody else's rank moves with it.
     this.ctx.players.update(player.charId, (doc) => {
@@ -1165,6 +1174,8 @@ export class Quests {
       if (!id) { this.drop(player, 'TopicsLearned', 'bad topic id'); return; }
       topics.push(id);
     }
+    // OT3-319: an OnDeath AddTopic that ran in a bystander's engine.
+    if (this.ctx.killEffects && !this.ctx.killEffects.allowEffect(player, 'topic', topics.join(','))) return;
     // Persisted with the journal (backlog 51): relayed live and then forgotten, so a relog
     // greeted every NPC with the topics this character had already learned missing.
     this.ctx.players.update(player.charId, (doc) => {

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { Quests } from '../src/core/quests';
 import { KillEffects, type KillEffectMode } from '../src/core/killeffects';
 import type { Player, Roster } from '../src/core/players';
+import { metrics } from '../src/metrics';
 
 type Sent = { name: string; body: Record<string, unknown> };
 function fake(id: number, system = false, cellKey = '0,0'): Player {
@@ -25,8 +26,8 @@ const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
 const ACTOR = 'ms_bandit';
 const QUEST = 'ms_bandits';
 
-type Doc = { globals?: Record<string, number>; journal?: Record<string, number>; memberVars?: Record<string, Record<string, number>>; topics?: string[]; factions?: Record<string, unknown> };
-interface Opts { mode?: KillEffectMode; party?: string[][]; fallback?: 'drop' | 'holders'; extra?: Record<string, unknown> }
+type Doc = { globals?: Record<string, number>; journal?: Record<string, number>; memberVars?: Record<string, Record<string, Record<string, number>>>; topics?: string[]; factions?: Record<string, unknown> };
+interface Opts { mode?: KillEffectMode; party?: string[][]; fallback?: 'drop' | 'holders'; kinds?: string[]; extra?: Record<string, unknown> }
 
 export function harness(o: Opts = {}) {
   const mode = o.mode ?? 'observe';
@@ -48,6 +49,8 @@ export function harness(o: Opts = {}) {
     mode: () => mode,
     isKillStage: (a, q, i) => a === ACTOR && q === QUEST && i === 20,
     isKillGlobal: () => false,
+    isKillEffect: (a, k) => a === ACTOR && (o.kinds ?? []).includes(k),
+    talking: (p) => quests.talkingOrJustTalked(p.id),
     sharesKill: (killerId, m) => {
       const k = players.get(killerId);
       return !!k && partyOf(k.accountKey).includes(m.accountKey) && quests.creditEligible(k, m);
@@ -223,4 +226,81 @@ test('2: two characters touching the NPC inside the window: the shared path; iso
   off.quests.handleEvent(off.peer, 'MemberVarUpdate', mv('state', 2));
   assert.equal(sentOf(ob, 'MemberVarUpdate').length, 1, 'off: the cell hears the peer');
   await tick();
+});
+
+// ---------------------------------------------------------------- 3. other OnDeath effects
+
+const fac = (rank: number) => ev({ factionId: 'mages guild', rank });
+const topic = (t: string) => ev({ topics: new Map([[1, t]]) });
+
+test('3: enforce: A kills an NPC whose OnDeath raises rank / adds a topic; B in the cell keeps neither, C elsewhere and A do', () => {
+  const h = harness({ mode: 'enforce', kinds: ['faction', 'topic', 'item'] });
+  const a = h.add(1), b = h.add(2), far = h.add(3, '30,30');
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  for (const p of [a, b, far]) { h.quests.handleEvent(p, 'FactionUpdate', fac(9)); h.quests.handleEvent(p, 'TopicsLearned', topic('archmage')); }
+  assert.ok(h.docs.get('c1')?.factions?.['mages guild']);
+  assert.deepEqual(h.docs.get('c1')?.topics, ['archmage']);
+  assert.equal(h.docs.get('c2')?.factions, undefined, 'the bystander\'s rank is not stored');
+  assert.equal(h.docs.get('c2')?.topics, undefined);
+  assert.ok(h.docs.get('c3')?.factions?.['mages guild'], 'a player who cannot see the death is not its bystander');
+});
+
+test('3: observe counts and applies; a party member present shares; a talker\'s change is its own', () => {
+  const before = metrics.killEffectBystander.get({ kind: 'faction', mode: 'observe' }) ?? 0;
+  const h = harness({ mode: 'observe', kinds: ['faction'] });
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(b, 'FactionUpdate', fac(9));
+  assert.ok(h.docs.get('c2')?.factions?.['mages guild']);
+  assert.equal((metrics.killEffectBystander.get({ kind: 'faction', mode: 'observe' }) ?? 0) - before, 1);
+  const p = harness({ mode: 'enforce', kinds: ['faction'], party: [['p1', 'p2']] });
+  const pa = p.add(1), pb = p.add(2);
+  p.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: pa.id });
+  p.quests.handleEvent(pb, 'FactionUpdate', fac(9));
+  assert.ok(p.docs.get('c2')?.factions?.['mages guild'], 'party');
+  const t = harness({ mode: 'enforce', kinds: ['faction'] });
+  const ta = t.add(1), tb = t.add(2);
+  t.quests.handleEvent(tb, 'DialogueLock', ev({ net: 77, cellKey: '0,0', want: true }));
+  t.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: ta.id });
+  assert.equal(t.quests.talkingOrJustTalked(tb.id), true);
+  t.quests.handleEvent(tb, 'FactionUpdate', fac(9));
+  assert.ok(t.docs.get('c2')?.factions?.['mages guild'], 'a conversation\'s result is the talker\'s');
+});
+
+test('3: both orders: B\'s change before the death is B\'s; a death with no OnDeath effect of that kind is not linked', () => {
+  const h = harness({ mode: 'enforce', kinds: ['topic'] });
+  const a = h.add(1), b = h.add(2);
+  h.quests.handleEvent(b, 'FactionUpdate', fac(3));
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(b, 'FactionUpdate', fac(4));
+  assert.equal((h.docs.get('c2')?.factions?.['mages guild'] as { rank: number }).rank, 4, 'faction is not a kind this OnDeath has');
+  h.quests.handleEvent(b, 'TopicsLearned', topic('x'));
+  assert.equal(h.docs.get('c2')?.topics, undefined);
+});
+
+test('3: items: a bystander\'s OnDeath grant is counted under enforce too, never refused (no ledger to undo it)', () => {
+  const h = harness({ mode: 'enforce', kinds: ['item'] });
+  const a = h.add(1), b = h.add(2);
+  const before = metrics.killEffectBystander.get({ kind: 'item', mode: 'enforce' }) ?? 0;
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.kills.allowEffect(a, 'item', 'gold_001');
+  h.kills.allowEffect(b, 'item', 'gold_001');
+  assert.equal((metrics.killEffectBystander.get({ kind: 'item', mode: 'enforce' }) ?? 0) - before, 1, 'B only');
+});
+
+test('3: content table: OnDeath kinds from the analysis (AddItem on the player, PCRaiseRank, addsTopic)', async () => {
+  const { ContentTable } = await import('../src/core/content-table');
+  const { tmpDataDir } = await import('./helpers');
+  const { analyzeScript } = await import('../tools/scan-quests.mjs' as string);
+  const ct = await ContentTable.load(tmpDataDir());
+  const trebonius = analyzeScript('begin t\nif ( OnDeath == 1 )\nPCRaiseRank "Mages Guild"\nplayer->AddItem gold_001 10\nAddTopic "archmage"\nendif\nend', new Set());
+  assert.equal(trebonius.addsTopic, true);
+  ct.setScriptClasses({
+    treboniusscript: { run: 'client', attachedTo: ['Trebonius'], analysis: trebonius },
+    plain: { run: 'client', attachedTo: ['rat'], analysis: { onDeath: true, readsPlayer: [], refWrites: ['additem'] } },
+  } as never);
+  assert.equal(ct.isKillEffect('trebonius', 'faction'), true);
+  assert.equal(ct.isKillEffect('trebonius', 'item'), true);
+  assert.equal(ct.isKillEffect('trebonius', 'topic'), true);
+  assert.equal(ct.isKillEffect('rat', 'item'), false, 'AddItem on itself, not the player');
 });

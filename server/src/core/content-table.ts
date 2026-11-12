@@ -128,6 +128,10 @@ export class ContentTable {
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
+  /** OT3-319: actor record id -> what else an OnDeath script attached to it does to the player:
+   *  item (AddItem with a player ref), faction (PCRaiseRank / PCExpell / ModPCFacRep ...), topic
+   *  (AddTopic; only from a table that records analysis.addsTopic). */
+  onDeathKinds = new Map<string, Set<OnDeathKind>>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -146,9 +150,10 @@ export class ContentTable {
   }
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
+    this.onDeathKinds = new Map();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -171,6 +176,15 @@ export class ContentTable {
           const set = this.onDeathGlobals.get(a.toLowerCase()) ?? new Set<string>();
           for (const g of row.analysis.globalsWritten) if (typeof g === 'string') set.add(g.toLowerCase());
           if (set.size > 0) this.onDeathGlobals.set(a.toLowerCase(), set);
+        }
+      }
+      if (row?.analysis?.onDeath === true && Array.isArray(row.attachedTo)) {
+        const kinds = onDeathKindsOf(row.analysis);
+        if (kinds.size > 0) for (const a of row.attachedTo) {
+          if (typeof a !== 'string') continue;
+          const set = this.onDeathKinds.get(a.toLowerCase()) ?? new Set<OnDeathKind>();
+          for (const k of kinds) set.add(k);
+          this.onDeathKinds.set(a.toLowerCase(), set);
         }
       }
     }
@@ -323,6 +337,10 @@ export class ContentTable {
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
     return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => k.quest === q && k.index === index);
+  }
+  /** OT3-319: does an OnDeath script on `actor` give the player this kind of effect? */
+  isKillEffect(actor: string, kind: OnDeathKind): boolean {
+    return this.onDeathKinds.get(actor.toLowerCase())?.has(kind) === true;
   }
   /** OT3-292: does an OnDeath script on `actor` write global `name`? */
   isKillGlobal(actor: string, name: string): boolean {
@@ -550,5 +568,19 @@ function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<nu
     }
     out[cell] = o;
   }
+  return out;
+}
+
+/** OT3-319: what an OnDeath script does to the player besides globals and journal stages. */
+export type OnDeathKind = 'item' | 'faction' | 'topic';
+const FACTION_FUNCS = new Set(['pc-func:pcraiserank', 'pc-func:pclowerrank', 'pc-func:pcjoinfaction', 'pc-func:pcexpell',
+  'pc-func:pcclearexpelled', 'pc-func:modpcfacrep', 'pc-func:setpcfacrep']);
+function onDeathKindsOf(a: { readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown }): Set<OnDeathKind> {
+  const out = new Set<OnDeathKind>();
+  const rp = Array.isArray(a.readsPlayer) ? a.readsPlayer.filter((x): x is string => typeof x === 'string') : [];
+  const rw = Array.isArray(a.refWrites) ? a.refWrites.filter((x): x is string => typeof x === 'string') : [];
+  if (rw.includes('additem') && rp.includes('player-ref')) out.add('item');
+  if (rp.some((x) => FACTION_FUNCS.has(x))) out.add('faction');
+  if (a.addsTopic === true) out.add('topic');
   return out;
 }

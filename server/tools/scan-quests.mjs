@@ -109,13 +109,13 @@ const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif',
  * stripped, string literals kept apart from bare words (a quoted id is never a global read,
  * but "player" quoted is still the player). A declared short/long/float shadows a GLOB of the
  * same name. Returns sorted lists:
- *   { readsPlayer: [why...], globalsRead, globalsWritten, refWrites, onActivate, onDeath, starts }
+ *   { readsPlayer: [why...], globalsRead, globalsWritten, refWrites, onActivate, onDeath, addsTopic, starts }
  */
 export function analyzeScript(text, globalNames) {
   const locals = new Set();
   const player = new Set(), gRead = new Set(), gWrite = new Set(), writes = new Set(), starts = new Set();
   const cosmetic = new Set();
-  let onActivate = false, onDeath = false, other = false; // other: a word no ambient script uses
+  let onActivate = false, onDeath = false, addsTopic = false, other = false; // other: a word no ambient script uses
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
   for (const line of lines) {
     const m = line.match(/^(short|long|float)\s+([^\s,;]+)/i);
@@ -149,6 +149,7 @@ export function analyzeScript(text, globalNames) {
       if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w)) continue;
       other = true; // a ref.var read, a global, any other function or command
     }
+    if (cmd === 'addtopic') addsTopic = true; // OT3-319: an OnDeath AddTopic is the killer's
     const arg1 = toks[head + 1];
     if (cmd === 'startscript' && arg1) starts.add(arg1.w ?? arg1.s);
     if (cmd === 'messagebox' && toks.slice(head + 2).some((x) => x.s !== undefined)) player.add('menu');
@@ -170,7 +171,7 @@ export function analyzeScript(text, globalNames) {
     });
   }
   const sorted = (s) => [...s].sort();
-  return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, starts: sorted(starts),
+  return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
     cosmetic: sorted(cosmetic), selfOnly: !other };
 }
 

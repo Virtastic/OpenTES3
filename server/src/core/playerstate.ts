@@ -66,6 +66,8 @@ const GOLD_PER_MINUTE = 40_000;
 const MAX_EQUIPMENT_SLOT = 20;
 
 export interface StateCtx {
+  /** OT3-319: kill-reached effects from bystanders (core/killeffects.ts); items are only counted. */
+  killEffects?: import('./killeffects').KillEffects;
   /** OT3-105: the player took damage (the peer's hp report fell): ends their busy flag. */
   onDamaged?(player: Player): void;
   /** The region peer that simulates this cell (server.ts; one region = THE world peer). */
@@ -1652,6 +1654,11 @@ function handleItemGain(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (!list) byKind.set(kind, (list = []));
     list.push({ id, n });
   }
+  // OT3-319: a bystander's engine ran a dead NPC's OnDeath AddItem too. Counted and logged
+  // (quest.kill_effect_bystander kind=item) in observe and enforce alike: the item is already
+  // in their pack and nothing server-side can take it back, so the credit stands.
+  const grants = byKind.get('grant');
+  if (grants && ctx.killEffects) for (const g of grants) ctx.killEffects.allowEffect(player, 'item', g.id);
   for (const [kind, list] of byKind) itemSources.reportCredits(player, kind, list, player.cellKey);
   return true;
 }

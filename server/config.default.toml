@@ -195,6 +195,9 @@ questEffectAllow = []
 # "enforce" does not apply it (the client keeps its local entry until relog); "off" checks nothing.
 # Observe by default: the killer is the finishing blow, so a co-fighter outside the killer's
 # party reads as a bystander.
+# OT3-319: the same check covers a faction change, a topic and a script item grant that a dead
+# NPC's OnDeath script gives (not while the reporter is talking). Enforce does not store the
+# faction change or topic; an item is only ever counted (it is already in the pack).
 killEffectCheck = "observe"
 # OT3-284 with scriptClasses off: the sim peer still runs every quest script, so a write it makes
 # to a story global (one a client-class script reads or writes, script-classes.json) can be any
