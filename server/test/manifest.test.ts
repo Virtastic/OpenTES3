@@ -291,3 +291,42 @@ test('OT3-30: a brand-new world turns players away (retryable) until its peer pi
     await server.close();
   }
 });
+
+test('OT3-278: a brand-new world whose peer was disabled before it ever reported refuses players, adopting nothing', async () => {
+  const { startServer } = await import('../src/server');
+  const { TestClient, tmpDataDir, MANIFEST } = await import('./helpers');
+  const { onLog } = await import('../src/log');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const dir = tmpDataDir();
+  const gd = join(dir, 'gamedata');
+  mkdirSync(gd, { recursive: true });
+  for (const f of ['Morrowind.esm', 'Morrowind.bsa']) writeFileSync(join(gd, f), 'x');
+  const server = await startServer({ requireGameData: false, configOverride: { server: { password: PEER_PASS } }, dataDir: dir, port: 0, host: '127.0.0.1' });
+  const seen: Record<string, unknown>[] = [];
+  const off = onLog((e) => { if (e.event === 'conn.unsimulated_world_refused' || e.event === 'content.authoritative') seen.push(e); });
+  try {
+    server.config.simPeer.enabled = true;
+    // An outdated peer image: refused BAD_PROTO before it can pin, so the supervisor disables it.
+    const peer = await TestClient.connect(server.port);
+    peer.sendJson({ t: 'SessionHello', proto: 2, engineHash: '', lserVersion: 0, manifest: [], system: true, simulatesActors: true });
+    assert.equal((await peer.waitJson('SessionDisconnect'))['code'], 'BAD_PROTO');
+    peer.ws.close();
+
+    for (const name of ['first', 'second']) {
+      const c = await TestClient.connect(server.port);
+      c.hello(MANIFEST.filter((e) => e.name !== name));
+      const bye = await c.waitJson('SessionDisconnect');
+      assert.equal(bye['code'], 'SHUTDOWN', `${name}: refused, not admitted`);
+      assert.match(String(bye['detail']), /cannot run/, `${name}: told the world cannot run`);
+      c.ws.close();
+    }
+    assert.equal(seen.filter((e) => e.event === 'conn.unsimulated_world_refused').length, 2, 'each refusal is logged');
+    assert.match(String(seen[0]?.['reason']), /BAD_PROTO/, 'the log names why the peer is disabled');
+    assert.equal(seen.some((e) => e.event === 'content.authoritative'), false, 'no content list was pinned');
+  } finally {
+    off();
+    server.config.simPeer.enabled = false;
+    await server.close();
+  }
+});

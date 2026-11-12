@@ -1754,8 +1754,14 @@ export class Connection implements Peer {
     // (enabled, not disabled, always started on the first pass), so turn players away with a
     // TRANSIENT code: the client's first-dial grace redials on SHUTDOWN instead of failing.
     if (!this.isSystem && this.ctx.gameDataOk && this.ctx.config.simPeer.enabled
-        && !this.ctx.simPeers?.disabledReason && !this.ctx.content.isAuthoritative) {
-      this.disconnect('SHUTDOWN', 'the world is starting; retrying shortly');
+        && !this.ctx.content.isAuthoritative) {
+      // OT3-278: a peer disabled before it ever reported is not coming. Refuse rather than let
+      // the first player's manifest define a world nothing simulates (setup-mode style).
+      const disabled = this.ctx.simPeers?.disabledReason;
+      if (disabled) log('error', 'conn.unsimulated_world_refused', { ip: this.ip, reason: disabled });
+      this.disconnect('SHUTDOWN', disabled
+        ? 'this world cannot run yet — its simulation is disabled; the operator needs to check the server'
+        : 'the world is starting; retrying shortly');
       return;
     }
     const contentCheck = this.ctx.content.check(msg.manifest);

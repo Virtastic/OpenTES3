@@ -3,9 +3,8 @@
 // Content policy gate. The world's canonical manifest is pinned from the sim peer
 // (setAuthoritative). "names" compares name+order, "strict" adds per-file sha256 from the
 // server's own files, "off" skips the check. The adopt-first fallback in check() (first
-// player defines the list) is reached by the peerless test host (testhost.ts), and in a
-// deployment only by a BRAND-NEW world whose peer was disabled before it ever reported
-// (connection.ts admits players once simPeers.disabledReason is set).
+// player defines the list) is reached only by the peerless test host (testhost.ts): a
+// deployment refuses players until the list is pinned (connection.ts, OT3-30/OT3-278).
 
 import type { ManifestEntry } from '../proto/session';
 import { log } from '../log';
@@ -91,7 +90,7 @@ export class ContentGate {
       if (hashMismatch) return { ok: false, detail: hashMismatch };
     }
     if (this.canonical === null) {
-      // Adopt-first: the peerless test host, or a new world whose peer never reported.
+      // Adopt-first: the peerless test host only.
       // Never reached once setAuthoritative has run.
       this.canonical = manifest.map((e) => ({ ...e }));
       this.holders++;
