@@ -9693,6 +9693,13 @@ do
     check('ghosts.lua builds g:<gid> keys with %.0f, never tostring (5.4 prints a float gid as 7.0)',
       not gsrc:find("'g:' .. tostring", 1, true) and select(2, gsrc:gsub("string.format%('g:%%.0f', g.gid%)", '')) == 2)
   end
+  -- OT3-278: the peer's combat log reads t.ref.recordId BEFORE the hit lands; the ref may be
+  -- an original that is not loaded here (its variant stands elsewhere).
+  do
+    local csrc = rd(MP .. 'combat.lua')
+    check('combat.lua never reads t.ref.recordId / victim.recordId unguarded in its peer log lines',
+      not csrc:find('tostring(t.ref and t.ref.recordId)', 1, true) and not csrc:find("victim and tostring(victim.recordId) or 'NO'", 1, true))
+  end
   -- The checker catches what bit us, and the neighbours of it.
   local function kinds(src)
     local issues = sandbox.scan(src); local out = {}

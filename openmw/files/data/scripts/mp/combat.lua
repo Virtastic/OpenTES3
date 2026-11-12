@@ -327,11 +327,13 @@ combat.handlers.MP_CombatHit = function(data)
         local t = data.target or {}
         -- hp and whether its scripts run (active): "resolved" alone could not tell a hit that
         -- landed from one sent to a body whose Hit handler never runs (s120, #145).
+        -- OT3-278: the ref may be an original that is not loaded here (its variant stands in
+        -- another cell): .recordId throws "Object is not available" -- never before the hit lands.
         local okh, hp = pcall(function() return types.Actor.stats.dynamic.health(victim).current end)
         local oka, active = pcall(function() return victim:isValid() and victim.cell ~= nil and types.Actor.isDead(victim) end)
         print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s resolved=%s hp=%s dead=%s obj=%s',
-            tostring(t.net), tostring(t.ref and t.ref.recordId), tostring(t.cellKey),
-            victim and tostring(victim.recordId) or 'NO', okh and tostring(hp) or '?',
+            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey),
+            victim and tostring(select(2, pcall(function() return victim.recordId end))) or 'NO', okh and tostring(hp) or '?',
             oka and tostring(active) or '?', victim and tostring(victim.id) or '-'))
     end
     if not victim then return end
@@ -374,8 +376,8 @@ combat.handlers.MP_CombatSpellHit = function(data)
         local t = data.target or {}
         local okh, hp = pcall(function() return types.Actor.stats.dynamic.health(victim).current end)
         print(string.format('[mp] CombatSpellHit on peer: spell=%s net=%s ref=%s cell=%s resolved=%s hp=%s',
-            tostring(data.spellId), tostring(t.net), tostring(t.ref and t.ref.recordId), tostring(t.cellKey),
-            victim and tostring(victim.recordId) or 'NO', okh and tostring(hp) or '?'))
+            tostring(data.spellId), tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey),
+            victim and tostring(select(2, pcall(function() return victim.recordId end))) or 'NO', okh and tostring(hp) or '?'))
     end
     if not victim then return end
     if not combat.storyMayHurt(victim, data.attackerId) then
