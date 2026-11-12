@@ -785,7 +785,8 @@ exitAfterUnsimulatedSec = 3600
 # it (rects are [x0, y0, x1, y1] in cell coordinates, inclusive); cells no rect holds, and
 # interiors whose door is unknown, go to the default region; an interior follows its door.
 # With 2+ regions, warmSpare (default true) keeps one started-and-idle peer to promote into
-# the first region that needs one (skips the ~11 s cold start); it counts against maxPeers.
+# the first region that needs one, the default region included (skips the ~11 s cold start);
+# it counts against maxPeers. A single-region world has no spare.
 # Each region multiplies [server] measuredCapacityPerRegion.
 # warmSpare = true
 #

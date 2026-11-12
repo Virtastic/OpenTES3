@@ -646,7 +646,7 @@ by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.
 | Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
 | Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
 | Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |
-| One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into it at once. If none is ready, the region is in its own outage (below). |
+| One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into it at once (the default region included, unless another system peer already serves it). If none is ready, the region is in its own outage (below). |
 
 Every recovery attempt is the full start + hello handshake. The first one that completes logs
 `simpeer.recovered` and the world reopens on its own.

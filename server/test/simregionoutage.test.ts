@@ -125,3 +125,47 @@ test('on the wire: regionOutageAction = "keep" leaves the region\'s players in (
   e.c.sendEvent('ObjectSpawnRequest', { tempId: 0, actor: true, recordId: 'dremora_lord', x: 1, y: 1, z: 0, rotZ: 0, cellKey: '5,0', count: 1 });
   assert.equal(((await e.c.waitEvent('ObjectSpawnRefused')).value as { reason: string }).reason, 'unsimulated');
 });
+
+// OT3-301 item 2: the warm spare covers the DEFAULT region too. Its peer crashes; the hello'd
+// spare is re-keyed to it on the next pass instead of a cold start.
+test('on the wire: a dead default-region peer is replaced by the warm spare', async (t) => {
+  const PASS = 'peer-secret-spare-default';
+  const children = new Map<string, ChildProcess>();
+  const names: string[] = [];
+  const events: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (/^simpeer\.(spare_promoted|promoted|crashed)$/.test(String(e.event))) events.push(e); }));
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32 },
+      simPeer: { regions: TWO_CFG, warmSpare: true, maxPeers: 4 } as never },
+    simPeerSpawner: (key, env) => { const c = fakeChild(); children.set(key, c); names.push(String(env['OPENMW_MP_NAME'])); return c; } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  await until('west spawned', () => children.has('west'));
+  const west = await TestClient.simPeer(server.port, PASS, 'simpeer-west');
+  await until('spare spawned', () => children.has('spare'), 15_000);
+  const spare = await TestClient.simPeer(server.port, PASS, 'simpeer-spare');
+  t.after(() => spare.close());
+  // The default region's peer dies (the process exits, its socket closes).
+  west.close();
+  children.get('west')!.emit('exit', 1, null);
+  await until('spare promoted into the default region', () => events.some((e) => e.event === 'simpeer.spare_promoted' && e['region'] === 'west'), 10_000);
+  assert.ok(events.some((e) => e.event === 'simpeer.promoted' && e['to'] === 'west'));
+  // The promoted spare now simulates the default region: a player there is anchored on it.
+  const p = await TestClient.connect(server.port);
+  t.after(() => p.close());
+  await p.joinAsNew('Westerner');
+  await p.waitEvent('PlayerList');
+  p.sendCellChange('-5,0', 1, 1, 0);
+  await spare.waitEvent('SimAnchors', (v) => (v as { anchors: unknown[] }).anchors.length >= 1, 10_000);
+  // The next spare logs in under a name of its own: reusing 'simpeer-spare' superseded the
+  // promoted peer's session and handed its account back to the spare key.
+  await until('a new spare spawned', () => names.length === 3, 10_000);
+  assert.deepEqual(names, ['simpeer-west', 'simpeer-spare', 'simpeer-spare-2']);
+  const spare2 = await TestClient.simPeer(server.port, PASS, 'simpeer-spare-2');
+  t.after(() => spare2.close());
+  await new Promise((r) => setTimeout(r, 2_500));
+  assert.equal(spare.ws.readyState, spare.ws.OPEN, 'the promoted peer keeps its session');
+  assert.ok(!spare2.inbox.events.some((x) => x.name === 'SimAnchors' && (x.value as { anchors: unknown[] }).anchors.length > 0),
+    'the new spare holds nothing');
+});

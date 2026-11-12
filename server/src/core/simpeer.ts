@@ -72,6 +72,8 @@ export interface Spawner {
 
 interface Peer {
   key: string; // mutable: a promoted warm spare is re-keyed to the region it takes over
+  /** The login name it was started with (OPENMW_MP_NAME); never changes, promoted or not. */
+  account: string;
   child: ChildProcess;
   startedAt: number;
   // Set when the peer completes its SessionHello. Until then it is starting, and a peer that
@@ -308,7 +310,7 @@ export class SimPeerSupervisor {
     peer.key = toKey;
     peer.idleSince = undefined;
     this.peers.set(toKey, peer);
-    for (const [name, k] of this.byAccount) if (k === spareKey) this.byAccount.set(name, toKey);
+    this.byAccount.set(peer.account, toKey);
     log('info', 'simpeer.promoted', { from: spareKey, to: toKey });
     return true;
   }
@@ -323,6 +325,13 @@ export class SimPeerSupervisor {
     //
     // --start takes the anchor's cell key directly: findExteriorPosition falls back to parsing
     // "x,y" when the string matches no named cell, which is exactly our cellKey format.
+    // OT3-301: a login name no RUNNING peer uses. A promoted spare keeps its name (it is the same
+    // process and session), so the spare started after it must not reuse 'simpeer-spare': its
+    // login superseded the promoted peer's session and re-keyed its account back to 'spare',
+    // leaving the region it had just taken over unsimulated again. -2, -3 ... only while taken.
+    const inUse = new Set([...this.peers.values()].map((p) => p.account));
+    let account = peerAccountName(key);
+    for (let n = 2; inUse.has(account); n++) account = peerAccountName(`${key}-${n}`);
     const anchor = this.anchors.get(key);
     const args = [
       '--config', s.configDir,
@@ -358,7 +367,7 @@ export class SimPeerSupervisor {
       OPENMW_PHYSICS_FPS: '20',
       OPENMW_MP_SYSTEM: '1', // keeps it out of the player list / count / maxPlayers
       OPENMW_MP_URL: this.deps.wsUrl(),
-      OPENMW_MP_NAME: peerAccountName(key),
+      OPENMW_MP_NAME: account,
       OPENMW_MP_PASS: this.deps.password,
       // E1 MEASUREMENT: OpenMW's own resource-cache stats writer (engine.cpp reads this env
       // var; cachestats.cpp emits per-manager counts — SceneManager, NifFileManager,
@@ -378,9 +387,9 @@ export class SimPeerSupervisor {
       log('error', 'simpeer.spawn_failed', { key, error: String(err) });
       return;
     }
-    const peer: Peer = { key, child, startedAt: this.now(), stopping: false };
+    const peer: Peer = { key, account, child, startedAt: this.now(), stopping: false };
     this.peers.set(key, peer);
-    this.byAccount.set(peerAccountName(key), key);
+    this.byAccount.set(account, key);
     metrics.simPeerSpawned.inc({});
     log('info', 'simpeer.spawned', { key, pid: child.pid ?? -1, cell: anchor?.cellKey ?? s.startCell });
 

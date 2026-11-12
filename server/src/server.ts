@@ -2262,7 +2262,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // players were sent to the reconnect screen); otherwise nothing would ever restart it and
       // their re-entry would be refused for ever. Back up, it idles and is reaped as usual.
       if (r === regionMap.defaultId || parts.get(r)!.claim.length > 0 || regionInOutage(r)) {
-        if (r !== regionMap.defaultId && !simPeers.has(r) && simPeers.promote(SPARE_KEY, r)) {
+        // OT3-301: the default region too, once its own peer is gone and no other system peer
+        // (an operator's or the harness's unkeyed one) serves it. It was excluded only because
+        // the default region also accepts such a peer, and promoting over one would flip
+        // its cells to the spare; regionHasPeer guards exactly that. At boot the spare is not
+        // hello'd yet (it starts after the default one), so a first start is still cold.
+        if (!simPeers.has(r) && (r !== regionMap.defaultId || !regionHasPeer(r)) && simPeers.promote(SPARE_KEY, r)) {
           log('info', 'simpeer.spare_promoted', { region: r });
         }
         // Where the peer's own avatar boots: a real player's position, so a cold boot lands on
