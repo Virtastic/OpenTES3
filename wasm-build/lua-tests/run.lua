@@ -11992,5 +11992,286 @@ end
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
+
+-- ============================================================ questbot.lua (OT3-404)
+-- The quest bot's command parsing, its step machine and what it mirrors to the page, against a
+-- small model of the engine side (mp.testDialogue runs on the main thread AFTER the Lua frame
+-- that asked, and publishes one state per step; the answering INFO arrives as an event).
+print('questbot.lua -- a scenario talks through the dialogue window (OT3-404)')
+do
+  package.loaded['scripts.mp.questbot'] = nil
+  package.loaded['scripts.mp.json'] = nil
+  local questbot = require('scripts.mp.questbot')
+  local json = require('scripts.mp.json')
+
+  -- ---- parsing
+  local function kind(text) local c, why = questbot.parse(text); return c and c.kind or why end
+  check('talk:<npc> lowercases the record id', questbot.parse('talk:Fargoth').npc == 'fargoth' and kind('talk:x') == 'talk')
+  check('topic:<id> keeps spaces and lowercases', questbot.parse('topic:Little Secret').id == 'little secret')
+  check('choice:<n> is a number', questbot.parse('choice:2').n == 2 and kind('choice:x') == 'bad-command')
+  check('topics, bye and close take no argument', kind('topics') == 'topics' and kind('bye') == 'bye' and kind('close') == 'close')
+  check('service:<Mode> knows the seven service windows', kind('service:Barter') == 'service' and kind('service:Travel') == 'service'
+    and kind('service:Training') == 'service' and kind('service:Nonsense') == 'bad-service')
+  do
+    local b = questbot.parse('barter:buy:Iron Dagger:3')
+    local s1 = questbot.parse('barter:sell:ring_keley')
+    local g = questbot.parse('barter:buy:Generated:0x1f:2')
+    check('barter:buy:<item>:<n> takes the count from the last field', b.kind == 'trade' and b.sell == false and b.item == 'iron dagger' and b.n == 3)
+    check('barter:sell:<item> defaults to one', s1.kind == 'trade' and s1.sell == true and s1.item == 'ring_keley' and s1.n == 1)
+    check('...and an item id with a colon in it survives', g.item == 'generated:0x1f' and g.n == 2)
+    check('a count of zero is refused', kind('barter:buy:x:0') == 'bad-count')
+  end
+  check('barter:offer and barter:accept are the Offer button', kind('barter:offer') == 'offer' and kind('barter:accept') == 'offer')
+  check('train:<skill> and travel:<n|name>', questbot.parse('train:LongBlade').skill == 'longblade'
+    and questbot.parse('travel:2').n == 2 and questbot.parse('travel:Balmora').name == 'Balmora')
+  check('anything else is a bad command, not an error', kind('dance') == 'bad-command' and kind(nil) == 'bad-command')
+
+  -- ---- a model of the engine
+  local function vec(x, y, z)
+    return setmetatable({ x = x, y = y, z = z }, {
+      __sub = function(a, b) return vec(a.x - b.x, a.y - b.y, a.z - b.z) end,
+      __index = { length = function(v) return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end } })
+  end
+  local function world(opts)
+    opts = opts or {}
+    local w = { now = 0, mode = nil, gold = 100, events = {}, set = {}, sets = 0, queue = {}, seq = 0,
+      topics = { 'Ring', 'Little Secret' }, choices = {}, inChoice = false, goodbye = false, balance = 0,
+      skill = 10, cell = 'Seyda Neen', stock = { ['iron dagger'] = 2 }, pack = { ring_keley = 1 }, state = nil }
+    local npc = { recordId = 'fargoth', position = vec(opts.npcAt or 100, 0, 0), isValid = function() return true end,
+      type = { record = function() return { servicesOffered = { Weapon = true, Training = true, Travel = false } } end } }
+    w.npc = npc
+    w.self = { position = vec(0, 0, 0), cell = setmetatable({}, { __index = function(_, k) if k == 'name' then return w.cell end end }) }
+    w.respond = function(type_, topic, info) w.pendingEvents[#w.pendingEvents + 1] = { type = type_, recordId = topic, infoId = info, actor = npc } end
+    w.pendingEvents = {}
+    -- What mwmp/luabindings.cpp testDialogueRun does, for the cases the tests walk through.
+    local function run(op, arg, n)
+      local result = 'ok'
+      local talking = w.mode == 'Dialogue'
+      if op == 'select' then
+        local found
+        for _, t in ipairs(w.topics) do if t:lower() == arg:lower() then found = t end end
+        if not talking then result = 'no-dialogue'
+        elseif w.inChoice then result = 'in-choice'
+        elseif not found then result = 'not-offered'
+        elseif found == 'Ring' then
+          w.respond('topic', 'Ring', 'INFO-ASK'); w.choices = { 1, 2 }; w.inChoice = true
+        else w.respond('topic', found, 'INFO-OTHER') end
+      elseif op == 'choice' then
+        local offered = false
+        for _, c in ipairs(w.choices) do offered = offered or c == n end
+        if not talking then result = 'no-dialogue'
+        elseif not offered then result = 'no-such-choice'
+        else
+          w.choices = {}; w.inChoice = false
+          if n == 2 then w.respond('topic', 'Ring', 'INFO-GIVEN'); w.gold = w.gold + 0; w.pack.ring_keley = 0
+          else w.respond('topic', 'Ring', 'INFO-KEPT') end
+        end
+      elseif op == 'bye' then
+        if not talking then result = 'no-dialogue' elseif w.inChoice then result = 'in-choice' else w.mode = nil end
+      elseif op == 'service' then
+        if not talking then result = 'no-dialogue'
+        elseif arg == 'Barter' then w.mode = 'Barter'
+        elseif arg == 'Training' then if opts.refuseService then w.respond('topic', 'Service Refusal', 'INFO-NO') else w.mode = 'Training' end
+        elseif arg == 'Travel' then w.mode = 'Travel' end
+      elseif op == 'buy' then
+        if w.mode ~= 'Barter' then result = 'no-barter'
+        elseif not w.stock[arg] then result = 'no-item'
+        elseif n > w.stock[arg] then result = 'not-enough:' .. w.stock[arg]
+        else w.balance = w.balance - 12 * n end
+      elseif op == 'sell' then
+        if w.mode ~= 'Barter' then result = 'no-barter'
+        elseif not w.pack[arg] then result = 'no-item'
+        elseif arg ~= 'worthless' then w.balance = w.balance + 30 * n end
+      elseif op == 'offer' then
+        if w.mode ~= 'Barter' then result = 'no-barter'
+        elseif w.balance == 0 then result = 'refused'
+        else w.gold = w.gold + w.balance; w.balance = 0; w.mode = 'Dialogue' end
+      elseif op == 'train' then
+        if w.mode ~= 'Training' then result = 'no-training' elseif arg ~= 'Long Blade' then result = 'not-offered'
+        else w.skill = w.skill + 1; w.gold = w.gold - 20; w.mode = 'Dialogue' end
+      elseif op == 'travel' then
+        if w.mode ~= 'Travel' then result = 'no-travel'
+        elseif (arg == '' and n ~= 1) or (arg ~= '' and arg ~= 'Balmora') then result = 'no-destination'
+        else w.gold = w.gold - 15; w.cell = 'Balmora'; w.mode = nil end
+      elseif op ~= 'sync' then result = 'bad-op' end
+      w.seq = w.seq + 1
+      local talkingNow = w.mode == 'Dialogue' or w.mode == 'Barter' or w.mode == 'Training' or w.mode == 'Travel'
+      w.state = { seq = w.seq, op = op, result = result, dialogue = talkingNow, barter = w.mode == 'Barter',
+        inChoice = w.inChoice, goodbye = w.goodbye, balance = w.mode == 'Barter' and w.balance or 0,
+        topics = talkingNow and w.topics or {}, choices = talkingNow and w.choices or {},
+        destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {} }
+    end
+    w.mp = {
+      set = function(k, v) w.set[k] = v; w.sets = w.sets + 1 end,
+      testDialogue = (not opts.noBinding) and function(op, arg, n) w.queue[#w.queue + 1] = { op, arg, n } end or nil,
+      testDialogueState = (not opts.noBinding) and function() return w.state or { seq = 0, op = '', result = '', topics = {}, choices = {}, destinations = {}, trainings = {} } end or nil,
+    }
+    local core = {
+      getRealTime = function() return w.now end,
+      sendGlobalEvent = function(name, data)
+        w.events[#w.events + 1] = { name = name, data = data }
+        if name == 'mpTestDialogue' and not opts.neverOpens then w.opening = true end
+      end,
+      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training' })[id] end,
+      stats = { Skill = { records = { longblade = { name = 'Long Blade' } } } },
+    }
+    local types = {
+      Actor = { inventory = function() return { countOf = function() return w.gold end } end, isDead = function() return false end },
+      NPC = { getDisposition = function() return 55 end,
+        stats = { skills = { longblade = function() return setmetatable({}, { __index = function(_, k) if k == 'base' then return w.skill end end }) end } } },
+    }
+    local I = { UI = { getMode = function() return w.mode end, setMode = function() w.mode = nil end } }
+    w.bot = questbot.new({ mp = w.mp, core = core, types = types, nearby = { actors = { w.self, npc } }, self = w.self, I = I, json = json })
+    -- One engine frame: the Lua tick, then the main thread (queued actions, the window that an
+    -- activation opens), then the events for the next Lua frame.
+    w.frame = function(dt)
+      w.now = w.now + (dt or 0.05)
+      w.bot.tick()
+      local q = w.queue; w.queue = {}
+      for _, a in ipairs(q) do run(a[1], a[2], a[3]) end
+      if w.opening then w.opening = false; w.mode = 'Dialogue'; w.respond('greeting', 'Greeting 1', 'INFO-HELLO') end
+      local ev = w.pendingEvents; w.pendingEvents = {}
+      for _, e in ipairs(ev) do w.bot.onResponse(e) end
+    end
+    w.report = function() return w.set.bot and json.decode(w.set.bot) or nil end
+    -- Send a command and run frames until it reports (or `frames` pass).
+    w.cmd = function(text, frames)
+      local seq0 = (w.report() or { seq = 0 }).seq
+      w.bot.command(text)
+      for _ = 1, frames or 400 do
+        local r = w.report()
+        if r and r.seq > seq0 and r.cmd == 'bot:' .. text then return r end
+        w.frame()
+      end
+      return w.report()
+    end
+    return w
+  end
+
+  -- ---- talk
+  do
+    local w = world({ npcAt = 900 })
+    local r = w.cmd('talk:fargoth')
+    check('talk: refuses an NPC out of the hand\'s reach and says how far', r.ok == false and r.result == 'too-far:900' and r.distance == 900 and #w.events == 0,
+      r.result)
+    local r2 = w.cmd('talk:nobody')
+    check('talk: an NPC that is not here is no-npc', r2.ok == false and r2.result == 'no-npc' and r2.seq == 2)
+  end
+  do
+    local w = world()
+    local r = w.cmd('talk:Fargoth')
+    check('talk: activates the NPC through the global activation hook, nothing else',
+      #w.events == 1 and w.events[1].name == 'mpTestDialogue' and w.events[1].data.id == 'fargoth')
+    check('talk: reports once the Dialogue window is up, with the greeting INFO and the topics offered',
+      r.ok == true and r.seq == 1 and r.cmd == 'bot:talk:Fargoth' and r.mode == 'Dialogue' and r.info == 'INFO-HELLO'
+      and r.responses[1].type == 'greeting' and r.responses[1].actor == 'fargoth'
+      and r.topics[1] == 'ring' and r.topics[2] == 'little secret', w.set.bot)
+    local d = json.decode(w.set.botDialogue)
+    check('the page mirror says who we talk to and what is offered', d.open == true and d.npc == 'fargoth' and d.mode == 'Dialogue' and d.topics[1] == 'ring')
+    local r2 = w.cmd('talk:fargoth')
+    check('talk: refused while a window is already open', r2.ok == false and r2.result == 'window-open:Dialogue')
+
+    -- ---- topic / choice
+    local t0 = w.cmd('topic:no such topic')
+    check('topic: a topic the NPC does not offer cannot be picked', t0.ok == false and t0.result == 'not-offered')
+    local t = w.cmd('topic:RING')
+    check('topic: reports the INFO that answered and the choice menu it opened',
+      t.ok == true and t.info == 'INFO-ASK' and #t.responses == 1 and t.responses[1].topic == 'ring'
+      and t.inChoice == true and #t.choices == 2 and t.choices[1] == 1 and t.choices[2] == 2, w.set.bot)
+    local t2 = w.cmd('topic:little secret')
+    check('topic: refused while a choice is open', t2.ok == false and t2.result == 'in-choice')
+    local b0 = w.cmd('bye')
+    check('bye: refused while a choice is open', b0.ok == false and b0.result == 'in-choice')
+    local c0 = w.cmd('choice:7')
+    check('choice: a value that is not on the menu is refused', c0.ok == false and c0.result == 'no-such-choice')
+    local c = w.cmd('choice:2')
+    check('choice: reports the INFO that answered and that the menu closed',
+      c.ok == true and c.info == 'INFO-GIVEN' and c.inChoice == false and #c.choices == 0 and c.goldDelta == 0, w.set.bot)
+    check('each finished command is one more seq', c.seq == t.seq + 4, tostring(c.seq) .. ' vs ' .. tostring(t.seq))
+
+    -- ---- busy
+    w.bot.command('topic:little secret')
+    w.bot.command('topics')
+    local busy = w.report()
+    check('a second command while one runs is refused as busy and named', busy.ok == false and busy.cmd == 'bot:topics'
+      and busy.result == 'busy:bot:topic:little secret')
+    local done
+    for _ = 1, 100 do w.frame(); local r3 = w.report(); if r3.cmd == 'bot:topic:little secret' then done = r3; break end end
+    check('...and the running command still reports its own answer', done ~= nil and done.ok == true and done.info == 'INFO-OTHER')
+
+    -- ---- services
+    local sv0 = w.cmd('service:Travel')
+    check('service: a service the NPC record does not offer is not clicked', sv0.ok == false and sv0.result == 'not-offered')
+    local sv = w.cmd('service:Barter')
+    check('service: the Barter row opens the Barter window', sv.ok == true and sv.mode == 'Barter', w.set.bot)
+    local buy0 = w.cmd('barter:buy:iron dagger:5')
+    check('barter:buy: more than the merchant has is refused with the stock', buy0.ok == false and buy0.result == 'not-enough:2')
+    local buy = w.cmd('barter:buy:Iron Dagger:2')
+    check('barter:buy: reports the price the window put on it and the balance', buy.ok == true and buy.price == -24 and buy.balance == -24, w.set.bot)
+    local sell = w.cmd('barter:sell:ring_keley')
+    check('barter:sell: adds to the same offer', sell.ok == true and sell.price == 30 and sell.balance == 6)
+    local off = w.cmd('barter:offer')
+    check('barter:offer: settles at the shown price and reports the gold that moved',
+      off.ok == true and off.offered == 6 and off.goldDelta == 6 and off.gold == 106 and off.mode == 'Dialogue', w.set.bot)
+    local off2 = w.cmd('barter:offer')
+    check('barter:offer: needs the Barter window', off2.ok == false and off2.result == 'no-barter')
+    local tr0 = w.cmd('train:longblade')
+    check('train: needs the Training window', tr0.ok == false and tr0.result == 'no-training')
+    local tsv = w.cmd('service:Training')
+    local tr = w.cmd('train:longblade')
+    check('train: clicks the skill by its name and reports the rise and the fee',
+      tsv.ok == true and tr.ok == true and tr.from == 10 and tr.to == 11 and tr.goldDelta == -20, w.set.bot)
+    local dsp = w.cmd('disp:fargoth')
+    check('disp: the NPC\'s disposition toward us', dsp.ok == true and dsp.disposition == 55)
+    local bye = w.cmd('bye')
+    check('bye: closes the conversation', bye.ok == true and bye.mode == 'none' and json.decode(w.set.botDialogue).open == false)
+    local sets = w.sets
+    for _ = 1, 20 do w.frame() end
+    check('nothing is mirrored while nothing changes', w.sets == sets)
+  end
+  do
+    local w = world({ refuseService = true })
+    w.cmd('talk:fargoth')
+    local r = w.cmd('service:Training')
+    check('service: a refusal answered in the dialogue is reported with its INFO', r.ok == false and r.result == 'refused' and r.info == 'INFO-NO', w.set.bot)
+  end
+  do
+    local w = world({ neverOpens = true })
+    local r = w.cmd('talk:fargoth', 600)
+    check('talk: a window that never opens times out and says what it waited for',
+      r.ok == false and r.result:find('^timeout:the Dialogue window') ~= nil, r.result)
+    local r2 = w.cmd('topics')
+    check('topics: needs a conversation', r2.ok == false and r2.result == 'no-dialogue')
+  end
+  do
+    local w = world({ noBinding = true })
+    local r = w.cmd('talk:fargoth')
+    check('an engine without mp.testDialogue answers no-binding instead of throwing', r.ok == false and r.result == 'no-binding' and #w.events == 0)
+    local r2 = w.cmd('nonsense')
+    check('a bad command is reported, not thrown', r2.ok == false and r2.result == 'bad-command')
+  end
+
+  -- ---- release bakes carry none of it
+  local function strip(src)
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('(.-)\n') do
+      if line:match('^[ \t]*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^[ \t]*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  local MP = './openmw/files/data/scripts/mp/'
+  local qb = io.open(MP .. 'questbot.lua'):read('*a')
+  local pl = io.open(MP .. 'player.lua'):read('*a')
+  check('questbot.lua is one test-hook region: a release bake ships it empty', strip(qb):match('^%s*$') ~= nil)
+  check('player.lua routes bot: commands, the tick and DialogueResponse to the bot',
+    pl:find("local botCmd = cmd:match('^bot:(.+)$')", 1, true) ~= nil and pl:find("step('questbotTick', questbot.tick)", 1, true) ~= nil
+    and pl:find('pcall(questbot.onResponse, data)', 1, true) ~= nil)
+  check('...and only inside test-hook regions (nothing of it in a release bake)',
+    strip(pl):find('questbot', 1, true) == nil and strip(pl):find('bot:', 1, true) == nil)
+  package.loaded['scripts.mp.questbot'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -146,6 +146,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/player.lua
     scripts/mp/puppet.lua
     scripts/mp/quests.lua
+    scripts/mp/questbot.lua
     scripts/mp/reconcile.lua
     scripts/mp/scriptclasses.lua
     scripts/mp/scriptorders.lua

@@ -965,9 +965,20 @@ local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     downed = true, revive = true, -- OT3-294
     touch = true } -- OT3-296: on-screen controls; only what the keys do (touch.lua)
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- OT3-404: the quest bot. 'bot:...' commands talk to an NPC, pick topics and choices and use the
+-- service windows through the windows' own click handlers (scripts/mp/questbot.lua).
+local questbot = require('scripts.mp.questbot').new({ mp = mp, core = core, types = types,
+    nearby = nearby, self = self, I = I, json = json })
+-- @testhook end
+
 local function dispatch(cmd)
     if type(cmd) ~= 'string' then return end
     if not TEST_HOOKS and not PAGE_COMMANDS[cmd:match('^[^:]*')] then return end
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    local botCmd = cmd:match('^bot:(.+)$') -- OT3-404
+    if botCmd then questbot.command(botCmd); return end
+    -- @testhook end
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
     local touchArg = cmd:match('^touch:(.*)$') -- OT3-296
     if touchArg then touchState.command(touchArg); return end
@@ -1799,6 +1810,9 @@ local script = {
                 step('walkTick', walkTick)
                 step('testEquipTick', testEquipTick)
                 step('barterMirrorTick', barterMirrorTick)
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                step('questbotTick', questbot.tick) -- OT3-404
+                -- @testhook end
                 step('touchTick', touchTick) -- OT3-296: after the commands, before the input is sent
                 step('movementTick', movementTick)
                 step('downedTick', downedTick) -- OT3-294
@@ -1811,6 +1825,9 @@ local script = {
         -- headless engine. It tells Lua which info it picked (luamanagerimp onDialogueResponse);
         -- the peer relays exactly that line as ActorSay, so every viewer hears the same shout.
         DialogueResponse = function(data)
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            pcall(questbot.onResponse, data) -- OT3-404: which INFO answered the bot's click
+            -- @testhook end
             if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end
             local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
             if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' then return end
