@@ -91,7 +91,9 @@ local function applyAvatarDoc(id)
     -- The bounty rides the doc, and the avatar is who the world should hold responsible for it.
     -- Seeded here as well as on live CrimeUpdate, so a player who arrives ALREADY wanted is
     -- pursued on sight instead of only after their next offence.
-    pcall(function() mp.setAvatarBounty(obj, doc.bounty or 0) end)
+    -- The NEWEST server statement, not this doc's copy (OT3-278, quests.avatarBountyFor): the
+    -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
+    pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then

@@ -1015,6 +1015,10 @@ export class Quests {
     const bounty = (player.bounty ?? 0) + delta;
     player.bounty = bounty;
     if (player.charId !== undefined) this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
+    // OT3-278: THE SERVER OWNS THE BOUNTY, so it says so to the peer now. Until the owner's own
+    // CrimeUpdate round-tripped (and never, for a client that does not send one) the peer's
+    // guards read the pre-crime figure, and only the next AvatarState carried the new one.
+    (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id });
   }
 
   private crime(player: Player, body: LTable): void {

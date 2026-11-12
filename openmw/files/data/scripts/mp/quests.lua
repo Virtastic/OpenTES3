@@ -113,6 +113,29 @@ local factionsSeeded = false
 local bounty = nil -- last seen crime level
 local peerLevel = {} -- peer only: last level per avatar id (or 'shared'), backlog 140
 
+-- THE AVATAR'S BOUNTY IS THE SERVER'S NEWEST WORD (OT3-278), peer only. Two messages carry it:
+-- AvatarState (the server's live figure when it built the doc) and CrimeUpdate (a crime, a fine
+-- paid, a jail term). MP_AvatarState is applied a frame later by avatarDocTick, so a doc that
+-- arrived BEFORE a CrimeUpdate was written AFTER it: a paid fine came back, or a crime the
+-- guards should hunt was forgotten until the next change. Each statement is kept here in
+-- arrival order and applyAvatarDoc writes the newest, never the doc's own copy.
+local avatarBounty = { byId = {}, shared = nil, n = 0 }
+function quests.noteAvatarBounty(id, level)
+    level = tonumber(level)
+    if level == nil then return end
+    avatarBounty.n = avatarBounty.n + 1
+    local st = { level = level, n = avatarBounty.n }
+    if id == nil then avatarBounty.shared = st else avatarBounty.byId[id] = st end
+end
+function quests.avatarBountyFor(id, fallback)
+    local own, sh = avatarBounty.byId[id], avatarBounty.shared
+    local best = own
+    if sh and (not best or sh.n > best.n) then best = sh end
+    if best then return best.level end
+    return fallback or 0
+end
+function quests.forgetAvatarBounty(id) avatarBounty.byId[id] = nil end
+
 local memberWatch = {} -- obj.id -> {obj=, script=, last={name->value}, nextPoll=, until_=}
 local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate mirror)
 
@@ -1060,6 +1083,8 @@ handlers.MP_CrimeUpdate = function(data)
         -- the registry alone left them hunting. Keyed per source so a joiner restoring
         -- bounty 0 does not forgive everyone else's crimes.
         local key = data.shared and 'shared' or data.byId or 'none'
+        if data.shared then quests.noteAvatarBounty(nil, level)
+        elseif data.byId ~= nil then quests.noteAvatarBounty(data.byId, level) end
         local prev = peerLevel[key]
         peerLevel[key] = level
         -- 1.7.0: a player's own fine settles only THEIR crimes (the avatar's paid mark); the

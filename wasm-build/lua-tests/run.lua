@@ -8295,5 +8295,63 @@ do
   end
 end
 
+print('avatars.lua -- the avatar bounty is the server\'s newest word, not a doc applied a frame late (OT3-278)')
+do
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.quests'] = nil
+  local okQ, Q = pcall(require, 'scripts.mp.quests')
+  check('quests.lua loads under the stubs', okQ, tostring(Q))
+  if okQ then
+    local body = { id = 'b9', isValid = function() return true end, sendEvent = function() end }
+    Q.init({ avatarObjFn = function(id) return id == 9 and body or nil end, allAvatarsFn = function() return { body } end,
+      ownIdFn = function() return nil end })
+    -- avatars.lua against the REAL quests.lua, under the same stubs (one openmw.mp for both).
+    package.loaded['openmw.types'].Actor.spells = function()
+      return setmetatable({}, { __index = { add = function() end, remove = function() end } })
+    end
+    local ok, av
+    package.loaded['scripts.mp.avatars'] = nil
+    local fakeW = { toLocal = function(x) return x end, toNet = function(x) return x end }
+    local sw = package.loaded['scripts.mp.world']; package.loaded['scripts.mp.world'] = fakeW
+    local so, sa = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.actors']
+    package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.actors'] = {}, {}
+    ok, av = pcall(require, 'scripts.mp.avatars')
+    package.loaded['scripts.mp.world'], package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.actors'] = sw, so, sa
+    check('avatars.lua loads against the real quests.lua', ok, tostring(av))
+    if ok then
+      local M = package.loaded['openmw.mp']
+      local set, paid = {}, 0
+      M.setAvatarBounty = function(_, n) set[#set + 1] = n end
+      M.recordCrimePaid = function() paid = paid + 1 end
+      M.isSystem = function() return true end
+      local T = package.loaded['openmw.types']
+      T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+      av.init({ puppets = { [9] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+        kit = { idKey = tostring }, applyItemStates = function() end })
+      Q.handlers.MP_CrimeUpdate({ bounty = 40, byId = 9 })
+      -- An inventory change sends AvatarState (bounty 40, the server's figure then); the owner
+      -- pays the fine and the server's CrimeUpdate 0 arrives in the SAME frame, before the tick.
+      av.avatarDocs[9] = { bounty = 40 }
+      Q.noteAvatarBounty(9, 40) -- what global.lua MP_AvatarState does on arrival
+      Q.handlers.MP_CrimeUpdate({ bounty = 0, byId = 9 })
+      check('the fine is recorded paid', paid == 1)
+      av.applyAvatarDoc(9) -- avatarDocTick, a frame later
+      check('the doc applied after the fine does not bring the bounty back', set[#set] == 0, tostring(set[#set]))
+      -- The other order: a crime (CrimeUpdate 90) and THEN a doc built after it.
+      Q.handlers.MP_CrimeUpdate({ bounty = 90, byId = 9 })
+      av.avatarDocs[9] = { bounty = 90 }; Q.noteAvatarBounty(9, 90)
+      av.applyAvatarDoc(9)
+      check('a doc after the crime carries it', set[#set] == 90)
+      -- A doc for a body that has none of these yet still seeds from its own copy.
+      Q.forgetAvatarBounty(9)
+      av.avatarDocs[9] = { bounty = 15 }
+      av.applyAvatarDoc(9)
+      check('with no statement noted, the doc\'s own figure seeds', set[#set] == 15)
+    end
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+  package.loaded['scripts.mp.quests'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

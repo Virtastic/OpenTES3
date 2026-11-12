@@ -235,3 +235,22 @@ test('a PlayerAttributes change mid-session reaches the peer without the stale d
   const attrs = (got.value as { stats: { attributes: Record<string, number> } }).stats.attributes;
   assert.equal(attrs.strength_damage, undefined, `mid-session refresh carried damage: ${JSON.stringify(attrs)}`);
 });
+
+// OT3-278: THE SERVER OWNS THE BOUNTY. A crime the peer reports is the server's to raise, and it
+// tells the peer at once (CrimeUpdate byId) rather than waiting for the owner's client to send
+// its own total; every AvatarState after it carries the raised figure, never the doc's older one.
+test('a crime the peer reports goes back to the peer as CrimeUpdate at once, and later refreshes carry it', async (t) => {
+  const { server, a } = await bootWithCharacter(t);
+  t.after(() => a.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number }).id === a.playerId, 8000);
+  peer.inbox.events.length = 0;
+  peer.sendEvent('PlayerCrime', { id: a.playerId, bounty: 40, kind: 'assault' });
+  const cu = await peer.waitEvent('CrimeUpdate', (v) => (v as { byId?: number }).byId === a.playerId, 4000);
+  assert.equal((cu.value as { bounty?: number }).bounty, 40, 'the peer hears the raised bounty without the owner round trip');
+  a.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 7 }] });
+  const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number }).id === a.playerId
+    && Boolean((v as { inventory?: { id: string; n: number }[] }).inventory?.some((i) => i.id === 'gold_001' && i.n === 7)), 4000);
+  assert.equal((st.value as { bounty?: number }).bounty, 40, 'a refresh after the crime carries it');
+});

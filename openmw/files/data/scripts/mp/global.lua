@@ -1746,6 +1746,8 @@ local eventHandlers = {
         if not (mp.isSystem()) then return end
         if not data or not data.id then return end
         av.avatarDocs[data.id] = data
+        -- Its bounty is a server statement in ARRIVAL order with CrimeUpdate (OT3-278).
+        if data.bounty ~= nil then quests.noteAvatarBounty(data.id, data.bounty) end
         av.avatarDocDirty[data.id] = true -- applied once this frame, by avatarDocTick
     end,
 
@@ -1946,6 +1948,7 @@ local eventHandlers = {
         av.avatarDocs[data.id] = nil
         av.avatarDocGranted[data.id] = nil
         av.avatarStateGate[data.id] = nil
+        quests.forgetAvatarBounty(data.id)
         remoteIdentity[data.id] = nil
         -- The input seqs too, here and NOT in despawnPuppet (a rebuild keeps its stream): ids are
         -- reused, the next player's inputs count from 1 again, and mpAvatarApplied refused every
