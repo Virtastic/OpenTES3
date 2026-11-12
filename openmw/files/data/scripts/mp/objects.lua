@@ -20,6 +20,7 @@ local worldmp = require('scripts.mp.world')
 -- remove/teleport that survive an in-flight teleport (count 0 until the end of the frame)
 local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 local variants = require('scripts.mp.variants') -- OT3-268
 local scriptfx = require('scripts.mp.scriptfx') -- OT3-307
 
@@ -1350,8 +1351,17 @@ handlers.MP_ObjectPlace = function(data)
         obj = world.createObject(placeholder, data.count or 1)
     end
     local cellArg = cellArgFor(data.cellKey)
-    obj:teleport(cellArg, util.vector3(data.x, data.y, data.z),
-        { rotation = util.transform.rotateZ(data.rotZ or 0) })
+    -- OT3-278: guarded as the actor branch above is (the cell and the coordinates are the
+    -- wire's): a refused placement removes the new object instead of throwing with it orphaned.
+    local okT, errT = pcall(function()
+        obj:teleport(cellArg, util.vector3(data.x, data.y, data.z),
+            { rotation = util.transform.rotateZ(data.rotZ or 0) })
+    end)
+    if not okT then
+        pcall(function() obj:remove() end)
+        print('[mp] ObjectPlace refused for net ' .. tostring(data.netId) .. ': ' .. tostring(errT))
+        return
+    end
     if ok then applyItemState(obj, data.state) end -- the dropper's wear/charge/soul, not a fresh copy's
     netToObj[data.netId] = obj
     objIdToNet[obj.id] = data.netId
@@ -1785,11 +1795,19 @@ function objects.phaseDump(cellKey)
     return tostring(cellKey) .. ': ' .. table.concat(rows, ' ')
 end
 
+-- OT3-278: ONE BAD ENTRY APPLIES NOTHING ELSE WRONG. Each entry of each section runs isolated
+-- (guard.entry, '[mp] entry WorldCellState.<section> failed'): an unknown item record or a
+-- refused teleport used to throw out of the handler and lose every death, delete, lock, door,
+-- container and enabled ref after it in the cell -- on every resend. A section that is not a
+-- table at all is skipped (sectionOf), the others still apply.
+local function sectionOf(t) return type(t) == 'table' and t or {} end
 handlers.MP_WorldCellState = function(data)
     local named = {}
-    for _, place in ipairs(data.placed or {}) do
-        handlers.MP_ObjectPlace(place)
-        if place.actor and place.netId then named[place.netId] = true end
+    for _, place in ipairs(sectionOf(data.placed)) do
+        guard.entry('WorldCellState.placed', function()
+            handlers.MP_ObjectPlace(place)
+            if place.actor and place.netId then named[place.netId] = true end
+        end)
     end
     -- COPIES THE WORLD NO LONGER HAS. A peer restart or a cell release purges the named actors
     -- (worldstate.ts purgeNamedActors) with deletes only to whoever heard that cell then; anyone
@@ -1797,97 +1815,121 @@ handlers.MP_WorldCellState = function(data)
     -- list (actorsComplete: the server did not trim it) says which of ours are still real.
     -- Never on the peer: its named actors are the originals, not copies.
     if data.actorsComplete == true and data.cellKey and not (mp.isSystem()) then
+        local purge = {}
         for netId, obj in pairs(netToObj) do
-            if not named[netId] and obj:isValid() and netSpawned[obj.id]
-                and types.Actor.objectIsInstance(obj) and cellKeyOfObj(obj) == data.cellKey then
-                netToObj[netId] = nil
-                objIdToNet[obj.id] = nil
-                netSpawned[obj.id] = nil
-                netActorCount = math.max(0, netActorCount - 1)
-                retry.remove(obj)
-            end
+            guard.entry('WorldCellState.actorsComplete', function()
+                if not named[netId] and obj:isValid() and netSpawned[obj.id]
+                    and types.Actor.objectIsInstance(obj) and cellKeyOfObj(obj) == data.cellKey then
+                    purge[#purge + 1] = netId
+                end
+            end)
+        end
+        for _, netId in ipairs(purge) do -- not removed inside the pairs() above
+            local obj = netToObj[netId]
+            netToObj[netId] = nil
+            pcall(function() objIdToNet[obj.id] = nil; netSpawned[obj.id] = nil end)
+            netActorCount = math.max(0, netActorCount - 1)
+            retry.remove(obj)
         end
     end
     -- The dead stay dead for a late arrival (see actors.noteCellDeaths). Called with an empty
     -- list too: the holder waits for the record itself before streaming bars (#431).
-    if deps.cellDeathsFn then deps.cellDeathsFn(data.cellKey, data.deaths or {}) end
-    for _, refKey in ipairs(data.deleted or {}) do
-        local obj = resolveRefKey(refKey)
-        if obj and obj:isValid() and not recentPickups[obj.id] and inWorld(obj) then
-            local netId = objIdToNet[obj.id]
-            if netId then
-                netToObj[netId] = nil
-                objIdToNet[obj.id] = nil
+    if deps.cellDeathsFn then guard.entry('WorldCellState.deaths', deps.cellDeathsFn, data.cellKey, data.deaths or {}) end
+    for _, refKey in ipairs(sectionOf(data.deleted)) do
+        guard.entry('WorldCellState.deleted', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() and not recentPickups[obj.id] and inWorld(obj) then
+                local netId = objIdToNet[obj.id]
+                if netId then
+                    netToObj[netId] = nil
+                    objIdToNet[obj.id] = nil
+                end
+                retry.remove(obj)
             end
-            retry.remove(obj)
-        end
+        end)
     end
-    for refKey, m in pairs(data.moved or {}) do
-        local obj = resolveRefKey(refKey)
-        if obj and obj:isValid() and inWorld(obj) then
-            retry.teleport(obj, cellArgFor(data.cellKey), util.vector3(m.x, m.y, m.z), nil,
-                { rotation = util.transform.rotateZ(m.rotZ or 0) })
-        end
-    end
-    for refKey, lockInfo in pairs(data.locks or {}) do
-        local obj = resolveRefKey(refKey)
-        if obj and obj:isValid() and types.Lockable.objectIsInstance(obj) then
-            lockWatch[obj.id] = nil
-            scriptLockWatch[obj.id] = lockInfo.lockLevel or false
-            if lockInfo.lockLevel then
-                pcall(function() types.Lockable.lock(obj, lockInfo.lockLevel) end)
-            else
-                pcall(function() types.Lockable.unlock(obj) end)
+    for refKey, m in pairs(sectionOf(data.moved)) do
+        guard.entry('WorldCellState.moved', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() and inWorld(obj) then
+                retry.teleport(obj, cellArgFor(data.cellKey), util.vector3(m.x, m.y, m.z), nil,
+                    { rotation = util.transform.rotateZ(m.rotZ or 0) })
             end
-        end
+        end)
     end
-    for refKey, open in pairs(data.doors or {}) do
-        local obj = resolveRefKey(refKey)
-        if obj and obj:isValid() and types.Door.objectIsInstance(obj)
-            and type(open) == 'boolean' and types.Door.isOpen(obj) ~= open then
-            pcall(function() types.Door.activateDoor(obj, open) end)
-        end
+    for refKey, lockInfo in pairs(sectionOf(data.locks)) do
+        guard.entry('WorldCellState.locks', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() and types.Lockable.objectIsInstance(obj) then
+                lockWatch[obj.id] = nil
+                scriptLockWatch[obj.id] = lockInfo.lockLevel or false
+                if lockInfo.lockLevel then
+                    pcall(function() types.Lockable.lock(obj, lockInfo.lockLevel) end)
+                else
+                    pcall(function() types.Lockable.unlock(obj) end)
+                end
+            end
+        end)
     end
-    for refKey, cont in pairs(data.containers or {}) do
-        trackContainerData(refKey, cont.items or {}, cont.stateSeq)
-        local obj = resolveRefKey(refKey)
-        if obj then setContainerContents(obj, cont.items or {}) end
+    for refKey, open in pairs(sectionOf(data.doors)) do
+        guard.entry('WorldCellState.doors', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() and types.Door.objectIsInstance(obj)
+                and type(open) == 'boolean' and types.Door.isOpen(obj) ~= open then
+                pcall(function() types.Door.activateDoor(obj, open) end)
+            end
+        end)
     end
-    if type(data.invDeltas) == 'table' then objects.applyInvDeltas(data.invDeltas) end -- OT3-272
+    for refKey, cont in pairs(sectionOf(data.containers)) do
+        guard.entry('WorldCellState.containers', function()
+            trackContainerData(refKey, cont.items or {}, cont.stateSeq)
+            local obj = resolveRefKey(refKey)
+            if obj then setContainerContents(obj, cont.items or {}) end
+        end)
+    end
+    if type(data.invDeltas) == 'table' then guard.entry('WorldCellState.invDeltas', objects.applyInvDeltas, data.invDeltas) end -- OT3-272
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
     -- OT3-271: refs of other cells that stand here for us: moved in before the lists below.
     if type(data.foreign) == 'table' then
-        for refKey, m in pairs(data.foreign) do relocate(refKey, type(m) == 'table' and m.from or nil, data.cellKey, m) end
-    end
-    for _, refKey in ipairs(data.disabled or {}) do
-        local obj = resolveRefKey(refKey)
-        -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
-        if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
-        if obj and obj:isValid() then
-            enableWatch[obj.id] = false
-            sayActorEnabled(obj, false, 'cell state')
-            pcall(function() obj.enabled = false end)
+        for refKey, m in pairs(data.foreign) do
+            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
         end
     end
-    for _, refKey in ipairs(data.enabled or {}) do
-        local obj = resolveRefKey(refKey)
-        if obj and obj:isValid() then
-            enableWatch[obj.id] = true
-            pcall(function() obj.enabled = true end)
-        end
+    for _, refKey in ipairs(sectionOf(data.disabled)) do
+        guard.entry('WorldCellState.disabled', function()
+            local obj = resolveRefKey(refKey)
+            -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
+            if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
+            if obj and obj:isValid() then
+                enableWatch[obj.id] = false
+                sayActorEnabled(obj, false, 'cell state')
+                pcall(function() obj.enabled = false end)
+            end
+        end)
     end
-    applyPhaseRefs(data.cellKey, data.phaseRefs)
-    variants.applyCellState(data.cellKey, data.variants) -- OT3-268: phase-only copies (peer only)
+    for _, refKey in ipairs(sectionOf(data.enabled)) do
+        guard.entry('WorldCellState.enabled', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() then
+                enableWatch[obj.id] = true
+                pcall(function() obj.enabled = true end)
+            end
+        end)
+    end
+    guard.entry('WorldCellState.phaseRefs', applyPhaseRefs, data.cellKey, data.phaseRefs)
+    guard.entry('WorldCellState.variants', variants.applyCellState, data.cellKey, data.variants) -- OT3-268: phase-only copies (peer only)
     -- M6 per-object script locals: the same apply path as a live MemberVarUpdate (quests.lua),
     -- one call per variable, so a late arrival's scripted objects resume where the cell left off.
     if deps.memberVarFn then
-        for refKey, vars in pairs(data.memberVars or {}) do
-            local obj = resolveRefKey(refKey)
-            if obj then
-                for name, value in pairs(vars) do deps.memberVarFn({ ref = obj, name = name, value = value }) end
-            end
+        for refKey, vars in pairs(sectionOf(data.memberVars)) do
+            guard.entry('WorldCellState.memberVars', function()
+                local obj = resolveRefKey(refKey)
+                if obj then
+                    for name, value in pairs(vars) do deps.memberVarFn({ ref = obj, name = name, value = value }) end
+                end
+            end)
         end
     end
 end

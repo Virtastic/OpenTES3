@@ -607,13 +607,13 @@ do
     ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })", 1, true) ~= nil)
   check('objects.onScriptNote asks the server for a scripted actor spawn',
     ob:find("mp.sendEvent%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil)
-  check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(data.enabled or {}) do', 1, true) ~= nil)
+  check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(sectionOf(data.enabled)) do', 1, true) ~= nil)
   check('the peer tells the engine its avatars are placed (no fall damage of their own)',
     io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):find('if mp.setAvatarsPlaced then pcall(mp.setAvatarsPlaced, placed) end', 1, true) ~= nil,
     'a still avatar falling through an unloaded floor is charged for it')
   check('WorldCellState never deletes or moves an item out of a pack',
     ob:find('not recentPickups[obj.id] and inWorld(obj) then', 1, true) ~= nil
-      and ob:find('if obj and obj:isValid() and inWorld(obj) then\n            retry.teleport', 1, true) ~= nil
+      and ob:find('if obj and obj:isValid() and inWorld(obj) then\n                retry.teleport', 1, true) ~= nil
       and ob:find('return not (ok and parent ~= nil)', 1, true) ~= nil,
     'a carried pickup is removed from the inventory on the next cell entry')
   check('actors.notePosition rides ActorAI and the holder teleports on it',
@@ -2835,7 +2835,7 @@ do
     ac:find('if held[cellKey] and held[cellKey].resynced then held[cellKey].recorded = true end', 1, true) ~= nil)
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('MP_WorldCellState hands the record to the holder even with no deaths in it',
-    ob:find('if deps.cellDeathsFn then deps.cellDeathsFn(data.cellKey, data.deaths or {}) end', 1, true) ~= nil
+    ob:find("if deps.cellDeathsFn then guard.entry('WorldCellState.deaths', deps.cellDeathsFn, data.cellKey, data.deaths or {}) end", 1, true) ~= nil
     and ob:find('#data.deaths > 0 then deps.cellDeathsFn', 1, true) == nil)
 end
 
@@ -5507,7 +5507,7 @@ do
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local _, bare = ob:gsub('pcall%(function%(%) obj:remove%(%) end%)', '')
   check('objects.lua deletes, purges and resets go through retry.remove', select(2, ob:gsub('retry%.remove%(obj%)', '')) >= 4)
-  check('objects.lua bare removes are only on objects it just created', bare == 2, tostring(bare))
+  check('objects.lua bare removes are only on objects it just created', bare == 3, tostring(bare)) -- OT3-278: + a refused ObjectPlace
 end
 
 
@@ -7636,7 +7636,7 @@ do
   check('the snapshot leaves variants out', ac:find('if addr and not variants.isVariant(obj) then', 1, true) ~= nil)
   check('combat.lua: a routed hit lands on the variant',
     cb:find("if data.vphase ~= nil then obj = variants.resolve({ ref = obj, vphase = data.vphase }) end", 1, true) ~= nil)
-  check('objects.lua: the cell state brings the variants', ob:find('variants.applyCellState(data.cellKey, data.variants)', 1, true) ~= nil)
+  check('objects.lua: the cell state brings the variants', ob:find("guard.entry('WorldCellState.variants', variants.applyCellState, data.cellKey, data.variants)", 1, true) ~= nil)
   local cpp = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
   local hc = cpp:match('std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact%(.-\n    }\n') or ''
   check('getHitContact skips a target in another phase (melee and touch targeting)',
@@ -10600,6 +10600,48 @@ do
     spawnPuppet(2, pose)
     check('...a live entry is still left alone', puppets[2].obj == before)
   end
+end
+
+-- Finding 12: one bad entry (or section) of MP_WorldCellState aborted the whole apply.
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.guard'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  -- valid, but its cell is not loaded here: every accessor but id/isValid throws.
+  local unloaded = sandbox.staleObject('far')
+  local opened = {}
+  local door = { id = 'door', type = 'Door', isValid = function() return true end }
+  local shown = { id = 'shown', enabled = false, isValid = function() return true end }
+  local savedDoor = ty.Door
+  ty.Door = { objectIsInstance = function(o) return o.type == 'Door' end, isOpen = function() return false end,
+    activateDoor = function(o, open) opened[#opened + 1] = o.id .. '=' .. tostring(open) end }
+  rawset(unloaded, 'isValid', function() return true end)
+  env.core.getFormId = function(_, index) return index end
+  package.loaded['openmw.world'].getObjectByFormId = function(index)
+    return ({ [901] = unloaded, [902] = door, [903] = shown })[index]
+  end
+  local objects = require('scripts.mp.objects')
+  local vars = {}
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end,
+    cellDeathsFn = function() error('deaths boom') end,
+    memberVarFn = function(d) vars[#vars + 1] = d.name end })
+  local logged, ok, e = captureLog(function()
+    objects.handlers.MP_WorldCellState({ cellKey = '0,0', locks = 'not a table',
+      doors = { ['c:901:1'] = true, ['c:902:1'] = true }, enabled = { 'c:903:1' },
+      memberVars = { ['c:902:1'] = { state = 2 } } })
+  end)
+  ty.Door = savedDoor
+  check('WorldCellState: a throwing deaths hand-off, a malformed section and an unloaded door are isolated; the rest applies',
+    ok and #opened == 1 and opened[1] == 'door=true' and shown.enabled == true and vars[1] == 'state'
+      and saidLine(logged, '[mp] entry WorldCellState.deaths failed') and saidLine(logged, '[mp] entry WorldCellState.doors failed'),
+    tostring(e) .. ' opened=' .. #opened .. ' ' .. table.concat(logged, ' | '))
+  package.loaded['scripts.mp.objects'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
