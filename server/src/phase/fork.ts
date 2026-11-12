@@ -74,6 +74,7 @@
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
 import type { VariantDeath, VariantStats } from './variants';
 
@@ -246,6 +247,7 @@ export class PhaseForks {
 
   private capped(p: ForkPlayer, req: ForkRequest, why: string): ForkOutcome {
     metrics.phaseForks.inc({ result: 'capped' });
+    census('fork_refused', { why, cell: req.cellKey, record: req.recordId }); // OT3-440 / OT3-400
     log('warn', 'phase.fork_capped', { cellKey: req.cellKey, refKey: req.refKey, attacker: p.id, why,
       effect: 'the blow stays withheld; the shared actor is untouched' });
     const now = this.now();

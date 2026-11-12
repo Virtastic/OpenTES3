@@ -48,7 +48,7 @@
 // actors may be hidden from that viewer for one lane turn (milliseconds, no frame normally).
 
 import { log } from '../log';
-import { metrics } from '../metrics';
+import { census, metrics } from '../metrics';
 
 /** The engine's phase mask width per peer process (mwmp/phases.cpp). */
 export const ENGINE_PHASE_BITS = 64;
@@ -231,6 +231,9 @@ export class PhaseBudget {
       ww.set(c.key, { since: now, near: c.near });
       this.cappedTotal++;
       metrics.phaseCapped.inc();
+      metrics.phaseCappedPlayersTotal.inc({}, c.near); // OT3-440 / OT3-400
+      census('phase_capped', { cell: c.cellKey });
+      census('phase_capped_players', { cell: c.cellKey }, c.near);
       this.capLog(c.cellKey, c.key, c.near, now);
     }
     // 3. Forget waiters nobody demands any more.
