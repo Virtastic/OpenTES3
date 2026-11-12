@@ -28,6 +28,10 @@ measuredCapacityPerRegion = 0
 # obvious failure mode: skip it, and the world silently never simulates. Set it explicitly
 # here if you would rather manage the secret yourself; a configured value always wins.
 password = ""
+# Addresses besides loopback a sim peer may connect from. A hello claiming `system` from
+# anywhere else is treated as a player's (the world's own peers dial 127.0.0.1); a believed
+# claim must log in within 10 s. Empty = loopback only.
+peerAddresses = []
 
 [login]
 allowRegistration = true          # false -> SessionRegister is refused (AUTH_FAILED)

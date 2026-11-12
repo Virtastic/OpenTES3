@@ -279,6 +279,8 @@ export class Connection implements Peer {
   private lastClientSeq = 0;
   private internalErrors = 0; // informational for the event tier
   private helloTimer?: NodeJS.Timeout;
+  private systemAuthTimer?: NodeJS.Timeout; // OT3-278 (wire F8)
+  static SYSTEM_AUTH_DEADLINE_MS = 10_000;
   // Server-measured round trips (ws.ts ping stamps, every 5 s), logged as net.rtt every five
   // minutes and on close. There was NO latency number anywhere -- the pong handler computed one
   // and dropped it -- so every netcode bar was set without knowing what players' links are.
@@ -570,6 +572,7 @@ export class Connection implements Peer {
       metrics.disconnects.inc({ code: 'CLIENT_CLOSE' });
     }
     clearTimeout(this.helloTimer);
+    clearTimeout(this.systemAuthTimer);
     this.ctx.sessions.remove(this.sessionToken); // Phase B: no linking after the socket dies
     if (this.contentHeld) this.ctx.content.release();
     if (this.engineHeld) this.ctx.engine.release();
@@ -1781,6 +1784,23 @@ export class Connection implements Peer {
     // is ever eligible to hold authority for one.
     this.simulatesActors = msg.simulatesActors === true;
     this.isSystem = msg.system === true;
+    // OT3-278 (wire F8): `system` is self-declared and skips the server-full, engine and outage
+    // checks until login. The world's own peers dial loopback (server.ts wsUrl), so the claim is
+    // believed only from loopback or a [server] peerAddresses entry (and in a harness world);
+    // from anywhere else the connection is a player like any other. A believed claim must log
+    // in within SYSTEM_AUTH_DEADLINE_MS or it is closed.
+    if (this.isSystem && !isLoopback(this.ip) && !this.ctx.config.server.peerAddresses.includes(this.ip)
+      && !this.ctx.config.login.allowHarnessAuth && !this.ctx.config.limits.harness) {
+      log('warn', 'conn.system_claim_ignored', { ip: this.ip, why: 'not loopback or a configured peer address' });
+      metrics.wireChecks.inc({ check: 'system_claim', result: 'refused' });
+      this.isSystem = false;
+    }
+    if (this.isSystem) {
+      this.systemAuthTimer = setTimeout(() => {
+        if (this.state === 'CONNECTED' || this.state === 'HELLO_OK') this.disconnect('AUTH_FAILED', 'system connection did not authenticate in time');
+      }, Connection.SYSTEM_AUTH_DEADLINE_MS);
+      this.systemAuthTimer.unref?.();
+    }
     // proto 3 = the 2026-09-15 wire (proto 2 was the mp912026 overhaul: the input tier replaced
     // client movement authority, the party/voice event family is gone, and Solo/Party is
     // the whole world model. A proto-1 client would half-work and then desync confusingly;
@@ -2417,6 +2437,7 @@ export class Connection implements Peer {
       inChargen: this.creationInProgress,
     });
     this.state = 'AUTHED';
+    clearTimeout(this.systemAuthTimer);
     this.authing = false;
     const sessionToken = randomBytes(16).toString('hex');
     this.sessionToken = sessionToken;

@@ -14,7 +14,7 @@ import { parseRegionDefs, type RegionDef } from './peers/regions';
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
    *  (OT3-139), else the configured [server] maxPlayers (256 by default, an unmeasured guess). */
-  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number };
+  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[] };
   // A headless OpenMW the server runs itself. It holds cell authority for every world, and
   // it is the ONLY thing permitted to simulate NPCs — a player's browser never does it for
   // anyone else. Mandatory: a server that cannot start one refuses to boot (see server.ts),
@@ -830,6 +830,7 @@ function validate(t: Tree): Config {
       maxPlayers: playerCap(t),
       measuredCapacityPerRegion: optNum(t, 'server', 'measuredCapacityPerRegion', 0),
       password: reqStr(t, 'server', 'password'),
+      peerAddresses: optStrArray(t, 'server', 'peerAddresses', []), // OT3-278 (wire F8)
     },
     gateway: { url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', '') },
     simPeer: {
