@@ -52,7 +52,9 @@ export default async function run(ctx) {
     const grants = srvEvents(ctx, 'quest.ondeath_grant').map((g) => JSON.stringify(g)).join(' | ') || 'none logged';
     const got = a.logMatches(/\[mp\] OnDeath granted: .*/).join(' | ') || 'none';
     const deaths = srvEvents(ctx, 'phase.variant_death').map((g) => JSON.stringify(g)).join(' | ') || 'none logged';
-    throw new Error(`${e.message}\n  server grants: ${grants}\n  A's engine: ${got}\n  variant deaths: ${deaths}`);
+    // After the grant: did the body stay enabled and dead long enough for its script to take it?
+    const watch = a.logMatches(/\[mp\] OnDeath (watch|taken).*/).join('\n    ') || 'none';
+    throw new Error(`${e.message}\n  server grants: ${grants}\n  A's engine: ${got}\n  variant deaths: ${deaths}\n  A's body after the grant:\n    ${watch}`);
   }
   // Exactly once: the journal entry count for the quest does not grow, the index stays 1.
   const entries0 = String(await a.eval('window.omw.state.journal||""')).toLowerCase().split(QUEST).length;

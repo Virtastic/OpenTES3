@@ -1183,6 +1183,10 @@ namespace MWScript
                             value = dead && MWMP::takeOnDeathGrant(ptr.getCellRef().getRefNum());
                             if (dead)
                                 stats.clearHasDied();
+                            // s214: the grant reached the script (paired with "[mp] OnDeath granted").
+                            if (value)
+                                Log(Debug::Info) << "[mp] OnDeath taken: " << ptr.getCellRef().getRefId()
+                                                 << " script " << script;
                         }
                     }
 

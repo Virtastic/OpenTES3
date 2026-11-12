@@ -120,6 +120,7 @@ end
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
+local onDeathWatch = {} -- s214 diagnostics: granted bodies watched for a few seconds (MP_ActorOnDeath)
 local function actorOf(data)
     -- OT3-268: the original's ref plus `vphase` means the variant in that phase -- never the original.
     if data.vphase ~= nil then return variants.resolve(data) end
@@ -1270,6 +1271,37 @@ actors.handlers.MP_ActorOnDeath = function(data)
     if obj then pcall(mp.grantOnDeath, obj) end
     -- One line per grant (s214): whether it named a body here at all.
     print(string.format('[mp] OnDeath granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
+    -- s214 (OT3-292): the grant landed but the journal never moved. Its script only reads it
+    -- while the body is ENABLED (a disabled ref's local script does not run) and DEAD here
+    -- (OpOnDeath takes the grant once the actor is dead). Say both now and over the next
+    -- seconds; the engine says "[mp] OnDeath taken" when the script consumed it.
+    if obj then
+        local t = core.getRealTime()
+        onDeathWatch[#onDeathWatch + 1] = { obj = obj, at = t, marks = { 0, 1, 3, 8 }, next = 1 }
+    end
+end
+
+-- One line per mark: is the granted body still one whose script can read OnDeath?
+local function onDeathWatchTick(now)
+    for i = #onDeathWatch, 1, -1 do
+        local w = onDeathWatch[i]
+        local m = w.marks[w.next]
+        if m and now - w.at >= m then
+            local o = w.obj
+            local okV, isValid = pcall(function() return o:isValid() end)
+            local okE, enabled = pcall(function() return o.enabled end)
+            local okD, dead = pcall(types.Actor.isDead, o)
+            local okH, hp = pcall(function() return types.Actor.stats.dynamic.health(o).current end)
+            local okS, script = pcall(function() return o.type.record(o).mwscript end)
+            local okC, cell = pcall(function() return cellKeyOf(o.cell) end)
+            print(string.format('[mp] OnDeath watch +%ds %s: valid=%s enabled=%s dead=%s hp=%s script=%s cell=%s puppet=%s',
+                m, tostring(o.recordId), tostring(okV and isValid), tostring(okE and enabled), tostring(okD and dead),
+                tostring(okH and hp), tostring(okS and script), tostring(okC and cell),
+                tostring(puppetActors[refKeyOf(o)] ~= nil)))
+            w.next = w.next + 1
+        end
+        if not w.marks[w.next] then table.remove(onDeathWatch, i) end
+    end
 end
 
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted
@@ -1490,6 +1522,7 @@ end
 
 function actors.tick(now)
     actors.flushSettlingMoves(now)
+    if onDeathWatch[1] then onDeathWatchTick(now) end
     variants.tick(now) -- OT3-268
     ghosts.tick(now) -- OT3-274: ghost fades
     frameNo = frameNo + 1
