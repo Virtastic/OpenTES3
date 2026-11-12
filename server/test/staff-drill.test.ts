@@ -277,3 +277,34 @@ test('quest: the read filters by quest id and shows the character\'s story globa
   assert.match((await x.run('quest Ann')).message, /\(\+7 more; add a quest id filter/);
   assert.match((await x.run('quest Ann nope')).message, /no journal entry matching "nope"/);
 });
+
+// ----------------------------------------------------------------------------- 6. items
+
+test('items: /inventory reads the saved record with the item-source tally; /takeitem removes a dupe and ledgers it', async () => {
+  const docs: Record<string, { inventory: { id: string; n: number }[] }> = {
+    'ann#1': { inventory: [{ id: 'gold_001', n: 50 }, { id: 'Daedric_Dagger', n: 3 }, { id: 'daedric_dagger', n: 1 }] },
+  };
+  const ledger: unknown[] = [];
+  const disconnects: string[] = [];
+  const x = staffRig({
+    ledger: (e: unknown) => ledger.push(e),
+    itemSourceOf: () => ({ unexplained: 2, unexplainedItems: 4, likely: 0, explained: 9 }),
+    chars: { resolve: async () => undefined, edit: (k: string, fn: (d: unknown) => void) => fn(docs[k]), doc: async (k: string) => docs[k],
+      safePoint: () => ({ cellKey: 'x', x: 0, y: 0, z: 0 }) },
+  });
+  x.players[0]!.peer.disconnect = (() => disconnects.push('Ann')) as never;
+  const inv = await x.run('inventory Ann dagger');
+  assert.match(inv.message, /^Ann \[ann#1\] online .*: 2 stack\(s\); item sources: 2 unexplained \(4 items\), 0 likely, 9 explained\n {2}Daedric_Dagger x3\n {2}daedric_dagger x1$/);
+  const admin = { ...x.staff, rank: 2 } as Player;
+  const r = await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', '3', 'duplicated', 'by', 'a', 'trade', 'bug']);
+  assert.equal(r.outcome, 'ok', r.message);
+  assert.equal(r.message, 'Removed 3x daedric_dagger from Ann; gone on their next login.');
+  assert.deepEqual(docs['ann#1']!.inventory, [{ id: 'gold_001', n: 50 }, { id: 'daedric_dagger', n: 1 }]);
+  assert.deepEqual(disconnects, ['Ann'], 'online: disconnected first so the client cannot write the dupe back');
+  assert.equal((ledger[0] as { a: { gave: unknown } }).a.gave instanceof Array, true);
+  const allOf = await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', 'all', 'rest of it']);
+  assert.match(allOf.message, /Removed 1x/);
+  assert.equal((await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', '1', 'none left'])).outcome, 'error');
+  assert.equal((await x.run('takeitem Ann gold_001 1 x')).outcome, 'refused', 'rank 2, like /restoreitem');
+  assert.equal(x.rows().find((e) => e.cmd === 'takeitem' && e.outcome === 'ok')?.fields?.count, 1);
+});

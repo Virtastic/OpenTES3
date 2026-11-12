@@ -112,7 +112,11 @@ interface AdminCtx {
     /** OT3-295: an offline character by its display name (case-insensitive), and a key's name. */
     byName?(name: string): string | undefined;
     nameOf?(charKey: string): string | undefined;
+    /** OT3-159: the stored doc, read-only (/inventory). */
+    doc?(charKey: string): Promise<PlayerDoc | undefined>;
   };
+  // OT3-159: the item-source tally of one character (itemsource.ts), for /inventory.
+  itemSourceOf?(charKey: string): { unexplained: number; unexplainedItems: number; likely: number; explained: number } | undefined;
   // OT3-295: `/quest set ... effects` (quest-effects.ts). Absent = the flag reports it is off.
   questEffects?: Pick<QuestEffects, 'apply'>;
   // OT3-277: the staff world-fact tools (phase/factadmin.ts). Absent = /facts reports it is off.
@@ -773,6 +777,67 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         b: { char: got.charKey, name: got.label, gave: [] } });
       audit(rec, actor, 'restoreitem', { recordId, count, reason });
       return `Restored ${count}x ${recordId} to ${got.label}; it is there on their next login.`;
+    },
+  },
+  // OT3-159: a duplicated item (or a quest item that should not be there) comes off, the same
+  // way /restoreitem puts one on: disconnect, edit the stored doc, ledger it with the reason.
+  takeitem: {
+    minRank: 2,
+    usage: '/takeitem <player|account|charKey> <recordId> <count|all> <reason>',
+    help: 'remove an item from a character (online or offline); ledgered with the reason',
+    async run(ctx, actor, args, rec) {
+      const use = '/takeitem <player|account|charKey> <recordId> <count|all> <reason>';
+      const who = arg(args, 0);
+      const recordId = arg(args, 1)?.toLowerCase();
+      const all = args[2] === 'all';
+      const count = all ? Infinity : Number(args[2]);
+      const reason = args.slice(3).join(' ').slice(0, MAX_ARG);
+      if (!who || !recordId || !reason) return usage(rec, use);
+      rec.reason = reason;
+      if (!all && (!Number.isInteger(count) || count < 1 || count > 10000)) return rec.no('args', 'count must be an integer 1-10000 or all.');
+      if (!ctx.ledger) return rec.no('unavailable', 'The item ledger is not available on this world.');
+      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      if (typeof got === 'string') return got;
+      let taken = 0;
+      ctx.chars!.edit(got.charKey, (doc) => {
+        const inv = doc.inventory ?? [];
+        let left = count;
+        for (const st of inv) {
+          if (st.id.toLowerCase() !== recordId || left <= 0) continue;
+          const n = Math.min(st.n, left);
+          st.n -= n; left -= n; taken += n;
+        }
+        doc.inventory = inv.filter((st) => st.n > 0);
+      });
+      if (taken === 0) return rec.no('notfound', `${got.label} holds no ${recordId} in their saved inventory (they were disconnected; nothing changed).`);
+      ctx.ledger({ id: 0, ts: Date.now(), reason: `removed by ${actor.name}: ${reason}`,
+        a: { char: got.charKey, name: got.label, gave: [{ id: recordId, n: taken }] },
+        b: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [] } });
+      audit(rec, actor, 'takeitem', { recordId, count: taken, reason });
+      return `Removed ${taken}x ${recordId} from ${got.label}; gone on their next login.`;
+    },
+  },
+  // OT3-159: what the server has on record for a character's inventory, and its item-source
+  // tally. The peer's avatar may hold something newer until the next inventory sync.
+  inventory: {
+    minRank: 1,
+    usage: '/inventory <player|account|charKey> [recordId text]',
+    help: 'read a character\'s saved inventory (online or offline) and their unexplained-item tally',
+    async run(ctx, actor, args, rec) {
+      const who = arg(args, 0);
+      if (!who) return usage(rec, '/inventory <player|account|charKey> [recordId text]');
+      if (!ctx.chars?.doc) return rec.no('unavailable', 'Character records are not available on this world.');
+      const t = await resolveTarget(ctx, actor, who, 'char', { outrank: false });
+      if (refused(t)) return rec.miss(who, t);
+      rec.on(t);
+      const doc = await ctx.chars.doc(t.charKey!);
+      if (!doc) return rec.no('notfound', `No saved record for ${t.name}.`);
+      const filter = args[1]?.toLowerCase();
+      const inv = (doc.inventory ?? []).filter((st) => !filter || st.id.toLowerCase().includes(filter));
+      const tally = ctx.itemSourceOf?.(t.charKey!);
+      const head = `${t.name} [${t.charKey}] ${t.online ? 'online (record = last sync from their client)' : 'offline'}: ${inv.length} stack(s)`
+        + (tally ? `; item sources: ${tally.unexplained} unexplained (${tally.unexplainedItems} items), ${tally.likely} likely, ${tally.explained} explained` : '');
+      return [head, ...inv.slice(0, 60).map((st) => `  ${st.id} x${st.n}`), ...(inv.length > 60 ? [`  (+${inv.length - 60} more; add a filter)`] : [])].join('\n');
     },
   },
   tp: {

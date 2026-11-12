@@ -72,7 +72,7 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
         ?? (n === 'Lost One' ? 'orph#1' : undefined),
       accountOf: ownerOf,
       nameOf: (k: string) => Object.values(ACCOUNTS).flatMap((a) => a.chars).find((c) => c.id === k)?.name,
-      edit: (k: string) => { if (opts.editThrows) throw new Error('disk full'); fx.edits.push(k); },
+      edit: (k: string, fn: (d: unknown) => void) => { if (opts.editThrows) throw new Error('disk full'); fx.edits.push(k); fn({ inventory: [{ id: 'iron_dagger', n: 5 }] }); },
       safePoint: () => ({ cellKey: 'Seyda Neen', x: 0, y: 0, z: 0 }),
       rename: async (k: string, n: string) => { fx.renames.push(`${k}=${n}`); return { old: 'x' }; },
     },
@@ -100,6 +100,7 @@ const CASES: Case[] = [
   { cmd: 'unstick', args: (w) => [w, 'fell through'], offline: true, target: 'char' },
   { cmd: 'rename', args: (w) => [w, 'New Name', '--', 'offensive'], offline: true, target: 'char' },
   { cmd: 'restoreitem', args: (w) => [w, 'iron_dagger', '1', 'crash'], offline: true, target: 'char' },
+  { cmd: 'takeitem', args: (w) => [w, 'iron_dagger', '1', 'dupe'], offline: true, target: 'char' },
   { cmd: 'restore', args: (w) => [w, '60', 'duped gold'], offline: true, target: 'char' },
   { cmd: 'quest', args: (w) => ['set', w, 'a1_1_findspymaster', '10'], offline: true, target: 'char' },
   { cmd: 'downed', args: (w) => ['revive', w], offline: false, target: 'char' },
@@ -107,9 +108,9 @@ const CASES: Case[] = [
   { cmd: 'facts', args: (w) => [w, 'clearall', '--', 'reset'], offline: true, target: 'char' },
 ];
 // Exempt on purpose (and why): tpto moves only the actor; setrank is owner-only and an owner must
-// be able to take back a rank 3; unban takes nothing from the target; chatlog, logins and the
+// be able to take back a rank 3; unban takes nothing from the target; chatlog, logins, inventory and the
 // quest READ are reads; the rest name nobody.
-const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule', 'forks', 'refstate'];
+const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule', 'forks', 'refstate', 'inventory'];
 
 test('the case list covers every command in ADMIN_COMMANDS', () => {
   const covered = new Set([...CASES.map((c) => c.cmd), ...EXEMPT]);

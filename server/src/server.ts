@@ -352,6 +352,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get downed() { return downed; }, // OT3-159
     get forks() { return forks; },
     refs: world,
+    itemSourceOf: (charKey) => itemSources.tally(charKey),
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
     questRepair,
     roster,
@@ -389,6 +390,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       accountOf: (charKey) => accounts.characterOwner(charKey)?.key, // OT3-277
       byName: (name) => accounts.characterByName(name)?.charId, // OT3-295
       nameOf: (charKey) => accounts.characterOwner(charKey)?.name,
+      doc: async (charKey) => playerStore.getCached(charKey) ?? await playerStore.get(charKey), // OT3-159
       safePoint: () => ({ cellKey: config.rules.respawnCellKey, x: config.rules.respawnX, y: config.rules.respawnY, z: config.rules.respawnZ }),
     },
   });
