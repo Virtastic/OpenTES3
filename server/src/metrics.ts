@@ -401,7 +401,9 @@ export const metrics = {
   // OT3-319: NPC locals with script classes off ([sharing] memberVarIsolation). result:
   // peer_attributed (a peer write after one character's touch went to that character only) |
   // own_not_overwritten (an unattributed peer value not pushed over a character's own) |
-  // own_kept (a character's own var written while the peer drove it: kept, not refused).
+  // own_kept (a character's own var written while the peer drove it: kept, not refused) |
+  // peer_echo_dropped (OT3-278: the peer's copy rewrote, on its own clock, a var the causer had
+  // just written; classes off only).
   memberVarIsolation: reg(
     new Counter('omwmp_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
   // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander

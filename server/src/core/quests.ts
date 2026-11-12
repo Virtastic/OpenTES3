@@ -776,6 +776,8 @@ export class Quests {
   // object within MEMBER_CAUSE_MS is the peer's copy reacting to that character's action.
   private memberTouch = new Map<string, { id: number; charId: string; at: number; other?: boolean }>();
   static MEMBER_CAUSE_MS = 3_000;
+  // OT3-278: cell|ref|name -> a human's last own write of that NPC local (the peer-echo rule).
+  private humanMemberWrite = new Map<string, { id: number; at: number; value: number }>();
   private noteMemberTouch(player: Player, cellKey: string, refKey: string, now = Date.now()): void {
     if (player.system === true || player.bot === true || this.ctx.memberVarIsolation?.() !== true) return;
     const k = `${cellKey}|${refKey}`;
@@ -1016,6 +1018,24 @@ export class Quests {
       // OT3-319: the peer's copy of this NPC's script reacting to one character's touch (their
       // own write forwarded to it, their activation): that character's, like their own write.
       const causer = this.memberCauser(cellKey, ref.key, nowMs);
+      // OT3-278: THE PEER ANSWERING A CHARACTER'S OWN VALUE WITH ITS OWN CLOCK. With script
+      // classes off the client runs the NPC's local script too, against the character's
+      // PERSONAL clock (world.lua: the time globals include the rest offset), while the peer runs
+      // it against the shared one. WaitOneDay (Yagrum Bagarn, Synnolian Tunifus, ...) keeps
+      // `currentDay` = Day: the client writes its Day, the peer's copy sees a different Day,
+      // rewrites it and bumps the day counter, that is attributed back to the character, the
+      // client rewrites its Day again -- a loop for as long as both hold the cell, and "come back
+      // tomorrow" passes at once. A peer write of the SAME var the causer itself wrote inside the
+      // window, with a different value, is the peer's copy disagreeing; the character's copy
+      // (which runs the same script) stands. Only with classes off: with them on, a world-class
+      // local runs on the peer alone and its reaction is the only one there is.
+      const own = causer ? this.humanMemberWrite.get(memberKey) : undefined;
+      if (causer && own && own.id === causer.id && nowMs - own.at <= Quests.MEMBER_CAUSE_MS && own.value !== value
+        && this.ctx.scriptClasses?.() === undefined) {
+        metrics.memberVarIsolation.inc({ result: 'peer_echo_dropped' });
+        log('debug', 'quest.member_peer_echo', { name, ref: ref.key, to: causer.name, own: own.value, peer: value });
+        return;
+      }
       if (causer) {
         metrics.memberVarIsolation.inc({ result: 'peer_attributed' });
         log('debug', 'quest.member_peer_attributed', { name, ref: ref.key, to: causer.name });
@@ -1053,6 +1073,10 @@ export class Quests {
     if (player.system !== true) {
       if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
       this.noteMemberTouch(player, cellKey, ref.key, nowMs);
+      if (isolate) {
+        this.humanMemberWrite.set(memberKey, { id: player.id, at: nowMs, value });
+        if (this.humanMemberWrite.size > 4096) for (const [k, w] of this.humanMemberWrite) if (nowMs - w.at > Quests.MEMBER_CAUSE_MS) this.humanMemberWrite.delete(k);
+      }
       const peer = this.ctx.peerFor ? this.ctx.peerFor(cellKey) : this.ctx.worldPeer?.();
       if (peer && peer.id !== player.id) peer.peer.sendEvent('MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) });
       return;

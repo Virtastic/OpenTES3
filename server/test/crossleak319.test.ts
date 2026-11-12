@@ -131,12 +131,13 @@ test('1: a kill stage keeps the OT3-292 rule under drop (killer only)', () => {
 
 // ---------------------------------------------------------------- 2. NPC local variables
 
-function mvHarness(isolate = true) {
+function mvHarness(isolate = true, classesOn = false) {
   const cellDocs = new Map<string, { memberVars?: Record<string, Record<string, number>> }>();
   const h = harness({
     extra: {
       memberVarIsolation: () => isolate,
       holderOf: () => 99,
+      ...(classesOn ? { scriptClasses: () => ({ world: [], client: [], both: [] }) } : {}),
     },
   });
   // Quests reads cells.get / markDirty for the shared record.
@@ -378,4 +379,30 @@ test('5: both orders: the helper\'s report before the killer\'s, and the tally f
   p.quests.handleEvent(p.peer, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
   assert.equal(p.docs.get('c1')?.journal?.[QUEST], 20);
   assert.equal(p.docs.get('c2')?.journal?.[QUEST], 10);
+});
+
+// OT3-278: WaitOneDay-style locals read the clock, and with classes off the client's copy runs
+// on the character's personal clock while the peer's runs on the shared one. The peer's copy
+// rewriting the var the character just wrote was attributed back to it: a loop, and the day
+// counter ran away. That echo is dropped; the peer's write of ANOTHER var still reaches A.
+test('2: classes off: the peer rewriting the var A just wrote (its own clock) is not pushed back to A', async () => {
+  const h = mvHarness();
+  const a = h.add(1), b = h.add(2);
+  h.quests.handleEvent(a, 'MemberVarUpdate', mv('currentday', 20)); // A's personal Day
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('currentday', 19)); // the shared Day
+  await tick();
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 0, 'the peer echo went back to A');
+  assert.equal(ownVar(h, 'c1', 'currentday'), 20, "A's own value was overwritten");
+  assert.equal(sentOf(b, 'MemberVarUpdate').length, 0);
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('state', 2)); // another var: A's as before
+  await tick();
+  assert.equal(ownVar(h, 'c1', 'state'), 2);
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 1);
+  // With classes on, the peer's copy is the only one that runs a world-class local: kept.
+  const on = mvHarness(true, true);
+  const a2 = on.add(1);
+  on.quests.handleEvent(a2, 'MemberVarUpdate', mv('currentday', 20));
+  on.quests.handleEvent(on.peer, 'MemberVarUpdate', mv('currentday', 19));
+  await tick();
+  assert.equal(ownVar(on, 'c1', 'currentday'), 19);
 });
