@@ -64,6 +64,9 @@ function bearerOk(header: string | undefined, token: string): boolean {
 // Set by the gateway when it splices a client through to a world (gateway/directory.ts). The
 // gateway strips any client-supplied copy before stamping its own.
 export const CLIENT_IP_HEADER = 'x-omw-client-ip';
+/** OT3-322 (L1): honour the gateway's stamp at all? Only a world process (spawned by the gateway,
+ *  gateway/worlds.ts sets OMW_WORLD_ID). Mutable for tests. */
+export const clientIpStamp = { honour: process.env.OMW_WORLD_ID !== undefined && process.env.OMW_WORLD_ID !== '' };
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 /** The socket peer is this machine. The one address a gateway-stamped header may come from. */
@@ -231,8 +234,12 @@ export function clientIp(req: IncomingMessage): string {
   // forwards request headers untouched and the proxy IS a private peer.
   // The stamp is the gateway's clientIp(), so it is loopback only when the gateway's own
   // socket peer was.
-  if (LOOPBACK.has(peer)) {
-    const stamped = header(req, CLIENT_IP_HEADER);
+  // OT3-322 (L1): ...and only in a WORLD process (the gateway spawns it with OMW_WORLD_ID), and
+  // only a usable address. A gateway or a standalone server behind a loopback proxy took the
+  // stamp unvalidated, so a client's own copy (forwarded untouched) picked its rate-limit and
+  // ban key -- "127.0.0.1" included.
+  if (LOOPBACK.has(peer) && clientIpStamp.honour) {
+    const stamped = usableForwarded(header(req, CLIENT_IP_HEADER));
     if (stamped) return stamped;
   }
   if (!proxyIsTrusted(peer)) return peer;

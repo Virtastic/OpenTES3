@@ -71,3 +71,12 @@ test('public hosting is unchanged: a real certificate, and localhost as a way ba
   assert.match(out, /tls internal/);
   assert.doesNotMatch(out, /auto_https off/, 'the public path must still provision certificates');
 });
+
+test('OT3-322 L1: the self-host template strips the gateway\'s client-address stamp on every proxy block', () => {
+  for (const opts of [{ domain: 'mw.example.org' }, { domain: '' }, { domain: 'mw.example.org', internal: true }]) {
+    const out = renderCaddyfile(opts as never);
+    const blocks = out.split('reverse_proxy openmw-web:8080').length - 1;
+    assert.ok(blocks > 0);
+    assert.equal(out.split('header_up -X-Omw-Client-IP').length - 1, blocks, JSON.stringify(opts));
+  }
+});

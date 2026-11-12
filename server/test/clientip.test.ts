@@ -9,7 +9,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
 import { clientIp, CLIENT_IP_HEADER } from '../src/net/ws';
-import { corsOrigin, isSecureRequest } from '../src/net/http';
+import { corsOrigin, isSecureRequest, clientIpStamp } from '../src/net/http';
+// The stamp is honoured in a WORLD process only (OT3-322 L1); these tests play one.
+clientIpStamp.honour = true;
 
 const req = (remoteAddress: string, headers: Record<string, string> = {}): IncomingMessage =>
   ({ headers, socket: { remoteAddress } } as unknown as IncomingMessage);
@@ -25,6 +27,17 @@ test('the spliced client address is trusted from loopback', () => {
 // whatever the client sent — so any client could name its own address, reset its login rate
 // limit, walk past an IP ban and maxConnsPerIp, and pin its failures on someone else.
 // Confirmed against the live dev deployment before it was narrowed back.
+test('OT3-322 L1: the stamp is validated (a valid, non-loopback IP) and honoured only in a world process', () => {
+  for (const bad of ['127.0.0.1', '::1', '127.8.8.8', 'not-an-ip', '203.0.113.9, 1.2.3.4', '']) {
+    assert.equal(clientIp(req('127.0.0.1', { [CLIENT_IP_HEADER]: bad })), '127.0.0.1', JSON.stringify(bad));
+  }
+  assert.equal(clientIp(req('127.0.0.1', { [CLIENT_IP_HEADER]: '::ffff:203.0.113.9' })), '203.0.113.9');
+  clientIpStamp.honour = false; // the gateway itself, or a standalone server
+  try {
+    assert.equal(clientIp(req('127.0.0.1', { [CLIENT_IP_HEADER]: '203.0.113.9' })), '127.0.0.1');
+  } finally { clientIpStamp.honour = true; }
+});
+
 test('the spliced client address is NOT trusted from a private proxy', () => {
   for (const peer of ['172.18.0.2', '10.1.2.3', '192.168.1.9']) {
     assert.equal(clientIp(req(peer, { [CLIENT_IP_HEADER]: '203.0.113.9' })), peer, peer);

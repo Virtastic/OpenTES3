@@ -57,7 +57,10 @@ ${tls}
 	# server works with it, behind someone else's proxy, or on its own port (issue #203).
 	# Caddy tells the server it is behind HTTPS, which is how it decides whether cookies may
 	# carry the Secure flag.
-	reverse_proxy ${upstream}
+	# The gateway's own client-address stamp is never a client's to send (OT3-322).
+	reverse_proxy ${upstream} {
+		header_up -X-Omw-Client-IP
+	}
 
 	log {
 		output stdout
