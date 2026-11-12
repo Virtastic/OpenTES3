@@ -1079,6 +1079,25 @@ const wanted = process.argv.slice(2);
 // A leading underscore marks a LIBRARY, not a scenario. Without this the shared gateway
 // helper would be imported and run as one, fail for having no default export, and read as
 // a broken scenario.
+// OT3-278 (editions): WHICH data the run is against. Scenarios hard-code vanilla ref keys and
+// cells; another edition makes them fail in ways that look like product bugs.
+{
+  const mw = join(ROOT, 'play', 'mwdata');
+  const known = JSON.parse(readFileSync(join(ROOT, 'wasm-build', 'data-edition.json'), 'utf8')).editions;
+  if (existsSync(join(mw, 'Morrowind.esm'))) {
+    const have = Object.fromEntries(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']
+      .map((f) => [f, existsSync(join(mw, f)) ? statSync(join(mw, f)).size : null]));
+    const ed = known.find((e) => Object.entries(e.sizes).every(([f, n]) => have[f] === n));
+    if (ed) console.log(`[harness] data edition: ${ed.name}`);
+    else {
+      console.log(`[harness] UNSUPPORTED DATA EDITION in ${mw}: ${JSON.stringify(have)}; known: ${known.map((e) => e.name).join('; ')}`);
+      if (process.env.HARNESS_ALLOW_EDITION !== '1') {
+        console.log('[harness] scenarios hard-code this edition\'s ref keys; set HARNESS_ALLOW_EDITION=1 to run anyway');
+        process.exit(2);
+      }
+    }
+  } else console.log('[harness] data edition: no retail data in play/mwdata (retail scenarios skip)');
+}
 let files = readdirSync(SCENARIO_DIR)
   .filter((f) => f.endsWith('.mjs') && !f.startsWith('_')).sort();
 // The id is the filename up to the first dash, and it must be unique: two files once shared

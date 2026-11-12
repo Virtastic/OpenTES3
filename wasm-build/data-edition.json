@@ -1,0 +1,7 @@
+{
+ "_comment": "OT3-278 (editions): the data editions the harness and its scenarios were written against, by the SIZE of each master (no game content). The harness prints which one play/mwdata is and refuses an unknown one (HARNESS_ALLOW_EDITION=1 overrides). Same numbers as server/src/core/editions.ts.",
+ "editions": [
+  { "name": "English Game of the Year (1.6.1820: Steam, GOG, GOTY disc)",
+    "sizes": { "Morrowind.esm": 79837557, "Tribunal.esm": 4554200, "Bloodmoon.esm": 9631798 } }
+ ]
+}

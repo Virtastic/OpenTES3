@@ -4,7 +4,7 @@
 // scenario (leading underscore). Everything here reads the SERVER's side where it can: its
 // structured log (one JSON object per line, server/src/log.ts), its /metrics, and the admin API.
 import { execSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +97,29 @@ export function realTables() {
 // Morrowind.esm is file 0 to the scanner and contentFile 1 everywhere else; the server re-keys
 // the tables into the world's list (ContentTable.adoptContentList).
 export const SEYDA = '-2,-9';
+/** OT3-278 (editions): a content ref by record id + cell instead of a hard-coded key, from the
+ *  real tables (phase-refs.json: phase-relevant refs only). `ref` = the scanner's key, `key` =
+ *  the wire's (the scanner's file index + `offset`, 1 = builtin.omwscripts before the masters).
+ *  Null without tables or when the record has no phase-relevant ref in that cell; throws when it
+ *  has several (pass `nth`). */
+export function resolveRef(recordId, cellKey, { tables = realTables(), offset = 1, nth } = {}) {
+  if (!tables) return null;
+  const refs = JSON.parse(readFileSync(join(tables, 'phase-refs.json'), 'utf8'));
+  const cell = Object.entries(refs).find(([c]) => c.toLowerCase() === String(cellKey).toLowerCase())?.[1] ?? {};
+  const hits = Object.entries(cell).filter(([, row]) => String(row?.id ?? '').toLowerCase() === String(recordId).toLowerCase()).map(([k]) => k).sort();
+  if (hits.length > 1 && nth === undefined) throw new Error(`resolveRef ${recordId} in ${cellKey}: ${hits.length} refs (${hits.join(', ')}); pass nth`);
+  const ref = hits[nth ?? 0];
+  if (!ref) return null;
+  const [, num, idx] = /^c:(\d+):(\d+)$/.exec(ref) ?? [];
+  return { ref, key: num !== undefined ? `c:${num}:${Number(idx) + offset}` : ref };
+}
+/** OT3-278 (editions): fail a retail scenario early when the constants below are not this data's. */
+export function checkVanillaRefs() {
+  for (const r of [VODUNIUS, FARGOTH]) {
+    const got = resolveRef(r.id, SEYDA);
+    if (got && got.ref !== r.ref) throw new Error(`unsupported data edition: ${r.id} is ${got.ref} in these tables, the scenarios expect ${r.ref}`);
+  }
+}
 export const VODUNIUS = { id: 'vodunius nuccius', ref: 'c:128962:0', key: 'c:128962:1', quest: 'ms_nuccius', stage: 100 };
 export const FARGOTH = { id: 'fargoth', ref: 'c:128964:0', key: 'c:128964:1' };
 // Peaceful unique townsfolk no quest names (Fight 30-40, not Respawn-flagged): a player's blow
