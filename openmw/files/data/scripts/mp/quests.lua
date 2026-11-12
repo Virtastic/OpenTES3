@@ -924,6 +924,79 @@ local function scriptIsCampaign(id)
     return l:sub(1, 7) ~= 'chargen' and l ~= 'startup'
 end
 
+-- OT3-278: a running global script's locals are this character's quest state (the sleepers'
+-- stage, a build-day counter, a writ count). Diffed with the script list and sent per script;
+-- the server hands them back with GlobalScriptsSync, restored the moment the script runs again.
+local lastScriptVars = {} -- id -> { var -> value } as last sent / restored
+local pendingScriptVars = {} -- id -> { var -> value } waiting for the script to be running
+local pendingVarsUntil = 0
+local MAX_VARS_PER_SCRIPT = 64
+
+local function globalScriptOf(id)
+    local ok, script = pcall(function() return world.mwscript.getGlobalScript(id) end)
+    if ok and script then return script end
+    return nil
+end
+
+local function readScriptVars(script)
+    local out, n = {}, 0
+    pcall(function()
+        for k, v in pairs(script.variables) do
+            if type(k) == 'string' and type(v) == 'number' and v == v and n < MAX_VARS_PER_SCRIPT then
+                out[string.lower(k)] = v
+                n = n + 1
+            end
+        end
+    end)
+    return out
+end
+
+local function diffScriptVars(ids)
+    if mp.isSystem() then return end -- the peer's scripts serve everyone; not kept
+    for id in pairs(ids) do
+        if not pendingScriptVars[id] then
+            local script = globalScriptOf(id)
+            if script then
+                local now = readScriptVars(script)
+                local last = lastScriptVars[id] or {}
+                local changed, any = {}, false
+                for k, v in pairs(now) do
+                    if last[k] ~= v then changed[k] = v; any = true end
+                end
+                lastScriptVars[id] = now
+                if any then mp.sendEvent('GlobalScriptVars', { id = id, vars = changed }) end
+            end
+        end
+    end
+    for id in pairs(lastScriptVars) do if not ids[id] then lastScriptVars[id] = nil end end
+end
+
+-- Restore what the server kept, once each script is running again (startGlobalScript is queued).
+local function restoreScriptVars(now)
+    if not next(pendingScriptVars) then return end
+    if now > pendingVarsUntil then
+        for id in pairs(pendingScriptVars) do print('[mp] global script vars: "' .. id .. '" never started; not restored') end
+        pendingScriptVars = {}
+        return
+    end
+    for id, vars in pairs(pendingScriptVars) do
+        local script = globalScriptOf(id)
+        local okR, running = pcall(function() return script and script.isRunning end)
+        if okR and running then
+            local applied = {}
+            for k, v in pairs(vars) do
+                if type(k) == 'string' and type(v) == 'number' then
+                    local ok = pcall(function() script.variables[k] = v end)
+                    if ok then applied[k] = v end
+                end
+            end
+            lastScriptVars[id] = applied
+            pendingScriptVars[id] = nil
+        end
+    end
+end
+quests.restoreScriptVars = restoreScriptVars -- (tests)
+
 local function diffGlobalScripts()
     local ok, list = pcall(mp.runningGlobalScripts)
     if not (ok and type(list) == 'table') then
@@ -951,8 +1024,10 @@ local function diffGlobalScripts()
         if not now[id] then stopped[#stopped + 1] = id end
     end
     reportedScripts = now
-    if #started == 0 and #stopped == 0 then return end
-    mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped })
+    if #started > 0 or #stopped > 0 then
+        mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped })
+    end
+    diffScriptVars(now) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
 -- OT3-282: the server's script-class table, sent first at join in parts 1..parts. Collected and
@@ -977,6 +1052,12 @@ end
 
 handlers.MP_GlobalScriptsSync = function(data)
     if type(data.running) ~= 'table' then return end
+    if type(data.vars) == 'table' then -- OT3-278
+        for id, vars in pairs(data.vars) do
+            if type(id) == 'string' and type(vars) == 'table' then pendingScriptVars[string.lower(id)] = vars end
+        end
+        pendingVarsUntil = core.getRealTime() + 30
+    end
     local n = 0
     for _, id in ipairs(data.running) do
         if type(id) == 'string' and scriptIsCampaign(id) then
@@ -1405,6 +1486,7 @@ end
 
 function quests.tick(now)
     exitRepairTick(now)
+    restoreScriptVars(core.getRealTime())
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}

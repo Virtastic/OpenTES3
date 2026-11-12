@@ -1257,6 +1257,47 @@ check('no change, no event', #scriptUpdates(env.calls) == 3)
 quests.handlers.MP_GlobalScriptsSync({ running = { 'MoveMehra', 'chargenstate' } })
 check('the join sync starts the campaign scripts and skips chargen ones', #startedIds == 1 and startedIds[1] == 'MoveMehra')
 
+-- ============================================================ quests.lua: global script locals survive a relog (OT3-278)
+print('quests.lua -- a running global script\'s locals are sent on change and restored once it runs again')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+do
+  local scripts = { sleepers = { vars = { state = 0, timer = 0 }, running = true } }
+  env.world.mwscript.getGlobalScript = function(id)
+    local sc = scripts[string.lower(id)]
+    if not sc then return nil end
+    return { isRunning = sc.running, variables = sc.vars }
+  end
+  env.mp.runningGlobalScripts = function() local out = {} for id, sc in pairs(scripts) do if sc.running then out[#out + 1] = id end end return out end
+  env.mp.startGlobalScript = function() end
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return nil end })
+  local function varEvents()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'GlobalScriptVars' then out[#out + 1] = c.body end end
+    return out
+  end
+  q.tick(0)
+  check('the first poll sends the locals once', #varEvents() == 1 and varEvents()[1].id == 'sleepers' and varEvents()[1].vars.state == 0)
+  scripts.sleepers.vars.state = 30
+  q.tick(5)
+  local ev = varEvents()
+  check('a change sends only what changed', #ev == 2 and ev[2].vars.state == 30 and ev[2].vars.timer == nil)
+  q.tick(10)
+  check('no change, no event', #varEvents() == 2)
+  -- Relog: the engine starts the script fresh; the server hands the kept locals back.
+  scripts.sleepers = { vars = { state = 0, timer = 0 }, running = false }
+  q.handlers.MP_GlobalScriptsSync({ running = { 'sleepers' }, vars = { sleepers = { state = 30, timer = 2 } } })
+  q.tick(10.1)
+  check('not restored before the script runs', scripts.sleepers.vars.state == 0)
+  scripts.sleepers.running = true
+  q.tick(10.2)
+  check('restored the moment it runs', scripts.sleepers.vars.state == 30 and scripts.sleepers.vars.timer == 2)
+  q.tick(15)
+  check('a restore is not echoed back as a change', #varEvents() == 2)
+end
+
 -- ============================================================ quests.lua: the server's script-class table (OT3-282)
 print('quests.lua -- the checked-in table loads first; MP_ScriptClasses replaces it once, whole, on its last part')
 fresh()

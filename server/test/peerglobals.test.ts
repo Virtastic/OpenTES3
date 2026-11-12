@@ -206,3 +206,20 @@ test('script classes off, isolation: one player\'s story global is not the peer\
   assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, before + 1, 'once');
   assert.equal(h.docs.get('c1')?.globals?.[HEART], 1, 'A keeps their own');
 });
+
+// OT3-278: a running global script's locals are kept per character and handed back at join.
+test('global script locals are stored on the character, bounded, dropped on stop, and sent with GlobalScriptsSync', () => {
+  const h = harness(undefined);
+  const a = h.add(1);
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map([[1, 'sleepers']]), stopped: new Map() }));
+  h.quests.handleEvent(a, 'GlobalScriptVars', ev({ id: 'Sleepers', vars: new Map<string, unknown>([['State', 30], ['bad name!', 1], ['t', Number.NaN]]) }));
+  assert.deepEqual((h.docs.get('c1') as { scriptVars?: unknown }).scriptVars, { sleepers: { state: 30 } });
+  h.quests.handleEvent(a, 'GlobalScriptVars', ev({ id: 'notmine', vars: new Map([['x', 1]]) }));
+  assert.equal((h.docs.get('c1') as { scriptVars: Record<string, unknown> }).scriptVars['notmine'], undefined, 'only a script of theirs');
+  h.quests.sendScriptsSync(a);
+  assert.deepEqual(sentOf(a, 'GlobalScriptsSync').at(-1), { running: ['sleepers'], vars: { sleepers: { state: 30 } } });
+  h.quests.handleEvent(h.peer, 'GlobalScriptVars', ev({ id: 'sleepers', vars: new Map([['state', 99]]) }));
+  assert.equal((h.docs.get('c1') as { scriptVars: Record<string, Record<string, number>> }).scriptVars['sleepers']!['state'], 30, 'the peer keeps none');
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map(), stopped: new Map([[1, 'sleepers']]) }));
+  assert.equal((h.docs.get('c1') as { scriptVars: Record<string, unknown> }).scriptVars['sleepers'], undefined);
+});

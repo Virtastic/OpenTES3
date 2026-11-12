@@ -167,6 +167,9 @@ export interface PlayerDoc {
   // Backlog 219: the campaign's running global scripts (Sleepers, VampireCheck...), started
   // again at join. Owned by journalTarget like the journal.
   scripts?: string[];
+  /** OT3-278: the locals of those running scripts (script id -> var -> value), bounded
+   *  (quests.ts MAX_SCRIPT_VAR_SCRIPTS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
+  scriptVars?: Record<string, Record<string, number>>;
   // Backlog 51: dialogue topics learned, re-added at join (a topic is journal knowledge and
   // follows the journal's doc). Capped; never unlearned.
   topics?: string[];

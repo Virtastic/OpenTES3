@@ -106,6 +106,7 @@ export const QUEST_EVENTS = new Set([
   'DialogueLock',
   'TopicsLearned',
   'GlobalScriptsUpdate',
+  'GlobalScriptVars', // OT3-278: a running global script's locals, per character
   'ObjectActivated',
   'ScriptActivate',
   'ScriptStart',
@@ -116,6 +117,11 @@ export const QUEST_EVENTS = new Set([
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
 // A campaign's running global scripts: vanilla plus the expansions start well under a hundred.
 const MAX_SCRIPTS = 256;
+// OT3-278: running global scripts' locals kept per character. Bounded: a stateful quest controller
+// has a handful (sleepers ~5, colony timers ~10); the widest vanilla global script has under 40.
+export const MAX_SCRIPT_VAR_SCRIPTS = 64;
+export const MAX_SCRIPT_VARS = 64;
+const SCRIPT_VAR = /^[A-Za-z0-9_]{1,32}$/;
 
 export interface QuestCtx {
   roster: Roster;
@@ -360,6 +366,7 @@ export class Quests {
       case 'TopicsLearned': this.topics(player, body); break;
       case 'DialogueLock': this.dialogueLock(player, body); break;
       case 'GlobalScriptsUpdate': this.scripts(player, body); break;
+      case 'GlobalScriptVars': this.scriptVars(player, body); break;
       case 'ObjectActivated': this.activated(player, body); break;
       case 'ScriptActivate': this.scriptActivate(player, body); break;
       case 'ScriptStart': this.scriptStart(player, body); break;
@@ -534,7 +541,43 @@ export class Quests {
         started.push(...keep);
       }
     }
-    this.ctx.players.update(player.charId, (doc) => { doc.scripts = apply(doc.scripts); });
+    this.ctx.players.update(player.charId, (doc) => {
+      doc.scripts = apply(doc.scripts);
+      // OT3-278: a stopped script's locals go with it (a fresh StartScript starts fresh).
+      if (doc.scriptVars) for (const s of stopped) delete doc.scriptVars[s];
+    });
+  }
+
+  // OT3-278: C->S GlobalScriptVars {id, vars={name=value}}: the locals of one of this character's
+  // running global scripts (only the vars that changed; the client diffs). Stored on the doc and
+  // handed back with GlobalScriptsSync, so a relog or a restart resumes a quest controller (the
+  // sleepers' stage, a stronghold's build day, a writ counter) instead of starting it over. The
+  // peer's are not kept: its scripts serve whoever is online and restart with the world.
+  private scriptVars(player: Player, body: LTable): void {
+    if (player.system === true || player.bot === true || !player.charId) return;
+    const id = str(body.get('id'))?.toLowerCase();
+    const vars = body.get('vars');
+    if (!id || !SCRIPT_ID.test(id) || !(vars instanceof Map)) {
+      this.drop(player, 'GlobalScriptVars', 'invalid shape');
+      return;
+    }
+    const doc = this.ctx.players.getCached(player.charId);
+    if (!(doc?.scripts ?? []).includes(id)) return; // not one of theirs (yet): its update comes first
+    const clean: Record<string, number> = {};
+    for (const [k, v] of vars) {
+      if (typeof k !== 'string' || !SCRIPT_VAR.test(k) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+      clean[k.toLowerCase()] = v;
+    }
+    if (Object.keys(clean).length === 0) return;
+    this.ctx.players.update(player.charId, (d) => {
+      const all = (d.scriptVars ??= {});
+      if (!all[id] && Object.keys(all).length >= MAX_SCRIPT_VAR_SCRIPTS) return;
+      const mine = (all[id] ??= {});
+      for (const [k, v] of Object.entries(clean)) {
+        if (!(k in mine) && Object.keys(mine).length >= MAX_SCRIPT_VARS) continue;
+        mine[k] = v;
+      }
+    });
   }
 
   // OT3-285: the table's world ids (empty when no table is shipped). Rebuilt only when the table changes.
@@ -586,7 +629,11 @@ export class Quests {
       running = (this.ctx.players.getCached(player.charId)?.scripts ?? []).filter((s) => !world.has(s));
     }
     if (running.length === 0) return;
-    player.peer.sendEvent('GlobalScriptsSync', { running: [...running] });
+    // OT3-278: and their locals, restored as soon as each script is running again.
+    const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
+    const vars: Record<string, Record<string, number>> = {};
+    for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
+    player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}) });
   }
 
   // ---------------------------------------------------------------- journal
