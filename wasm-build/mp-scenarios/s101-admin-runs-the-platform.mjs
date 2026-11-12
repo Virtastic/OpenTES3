@@ -4,8 +4,8 @@
 // player in it.
 //
 // s93 proves the dashboard PAGE loads and can reach one game's console. What nothing covered
-// is the platform surface an operator uses to run a box: list the games, see whose they are,
-// reach into a running one through the proxy, and stop one. Those are the actions that either
+// is the platform surface an operator uses to run a box: see the world and who is in it,
+// reach into it through the proxy (OT3-64: one world; OT3-37: no stop). Those are the actions that either
 // work or leave an operator with a browser and no way to act.
 //
 // Two of today's bugs live on this path and both were invisible from the server suite:
@@ -54,48 +54,41 @@ export default async function run(ctx) {
     });
     assert.equal(setup.status, 200, 'the wizard answer is accepted');
 
-    // 1. THE GAMES LIST — what is running, and whose it is.
-    const games = await (await fetch(`${base}/games`, { headers: auth })).json();
-    const mine = (games.games ?? games).find((g) => g.id === host.ownId);
-    assert.ok(mine, `the running game must be listed: ${JSON.stringify(games).slice(0, 300)}`);
-    // OT3-28/31: one world and no owner, so the row names nobody. What must NOT happen is the
-    // ACCOUNT KEY leaking onto an operator's screen as an owner name.
-    assert.ok(!mine.ownerName || mine.ownerName === handle,
-      `a game must never be labelled with an account key, got ${JSON.stringify(mine.ownerName)}`);
-    ctx.log(`ok: the platform lists ${(games.games ?? games).length} game(s), no owner on the row`);
+    // 1. THE WORLD AND WHO IS IN IT. OT3-64 (3cf26250) removed GET /games: there is one world,
+    // so the platform overview carries its health card plus the roster (people first).
+    const o = await (await fetch(`${base}/overview`, { headers: auth })).json();
+    assert.equal(o.platform, true, `the platform answers its own overview: ${JSON.stringify(o).slice(0, 200)}`);
+    assert.ok(o.world && o.world.id === host.ownId && o.world.up === true,
+      `the running world must be reported up: ${JSON.stringify(o.world).slice(0, 300)}`);
+    // The ACCOUNT KEY must never leak onto an operator's screen as a player's name.
+    const roster = Array.isArray(o.players) ? o.players : [];
+    assert.ok(!roster.some((p) => String(p.name ?? '').toLowerCase() === String(host.account).toLowerCase()),
+      `a player must never be labelled with their account key: ${JSON.stringify(roster).slice(0, 300)}`);
+    ctx.log(`ok: the platform reports world ${o.world.id} up with ${roster.length} player(s), no account key shown`);
 
-    // 2. THE PROXY — one sign-in reaching into a running game's own admin API. Every per-game
-    // page in the dashboard is this call with a different tail.
-    // /overview, which the game really serves — the first version of this asked for
-    // /players, a route that does not exist, and read the honest 404 as a broken proxy.
-    const proxied = await fetch(`${base}/games/${host.ownId}/overview`, { headers: auth });
+    // 2. THE PROXY — one sign-in reaching into the running world's own admin API (OT3-64: the
+    // single /admin/api/world/* proxy). Every world page in the dashboard is this call with a
+    // different tail. /overview, which the world really serves.
+    const proxied = await fetch(`${base}/world/overview`, { headers: auth });
     assert.equal(proxied.status, 200,
-      `the operator must reach a game's own API through the gateway (${proxied.status})`);
+      `the operator must reach the world's own API through the gateway (${proxied.status})`);
     const view = await proxied.json();
     assert.ok(view && typeof view === 'object',
-      `the game must answer through the proxy: ${JSON.stringify(view).slice(0, 200)}`);
-    // It must be the GAME answering, not the platform: the platform's own overview says so.
+      `the world must answer through the proxy: ${JSON.stringify(view).slice(0, 200)}`);
+    // It must be the WORLD answering, not the platform: the platform's own overview says so.
     assert.notEqual(view.platform, true,
-      'the proxy returned the PLATFORM overview — the hop never reached the game');
-    ctx.log('ok: the proxy reaches the running game, authenticated as the operator');
+      'the proxy returned the PLATFORM overview the world overview — the hop never reached the world');
+    ctx.log('ok: the proxy reaches the running world, authenticated as the operator');
 
-    // 3. STOPPING ONE. The action an operator needs when a game misbehaves, and the one that
-    // is hardest to take back — so it must actually take effect.
+    // 3. NOTHING STOPS THE SHARED WORLD. OT3-37 (215690a0) removed /games/:id/stop on purpose;
+    // the old "operator stops a game" step is gone with it. What must hold instead is that no
+    // leftover route takes the world down.
     const stop = await fetch(`${base}/games/${host.ownId}/stop`, { method: 'POST', headers: auth });
-    assert.equal(stop.status, 200, `stopping a game must be allowed to the owner (${stop.status})`);
-
-    // The supervisor reports it gone (or down) rather than pretending. Polled, because a stop
-    // is a SIGTERM and a drain, not an instant.
-    let gone = false;
-    for (let i = 0; i < 30 && !gone; i++) {
-      const now = await (await fetch(`${base}/games`, { headers: auth })).json();
-      const row = (now.games ?? now).find((g) => g.id === host.ownId);
-      gone = !row || row.up === false;
-      if (!gone) await ctx.sleep(1000);
-    }
-    assert.ok(gone, 'a stopped game must stop being reported as running');
-    ctx.log('ok: the operator stopped a running game and the platform agrees it is gone');
-    ctx.log('PASS: an operator can see, reach into, and stop the games on their box');
+    assert.equal(stop.status, 404, `no API route stops the world (OT3-37), got ${stop.status}`);
+    const after = await (await fetch(`${base}/overview`, { headers: auth })).json();
+    assert.ok(after.world && after.world.up === true, 'the world is still up after the refused stop');
+    ctx.log('ok: the removed stop route stays removed and the world stays up');
+    ctx.log('PASS: an operator can see the world and its players, and reach into it');
   } finally {
     host.stop();
   }
