@@ -6457,6 +6457,37 @@ do
 end
 
 do
+  -- OT3-278 (state F2): each skill's progress toward its next point rides PlayerLevel and comes back.
+  fresh()
+  local e = stubs.install({})
+  local sk = { longblade = { base = 80, progress = 0.6254 }, destruction = { base = 20, progress = 0 } }
+  e.types.NPC.stats.skills = setmetatable({}, { __index = function(_, k)
+    return function() return sk[k] or { base = 15 } end end })
+  local id = require('scripts.mp.identity')
+  id.markBaselineReady()
+  id.tick(0)
+  local lv = levelEvents(e.calls)
+  local sp = lv[#lv] and lv[#lv].skillProgress
+  check('PlayerLevel carries non-zero skill progress, rounded', sp and sp.longblade == 0.625 and sp.destruction == nil,
+    sp and tostring(sp.longblade) or 'nil')
+  local n = #lv
+  sk.longblade.progress = 0.7
+  id.tick(1.5)
+  check('a skill use that moved the progress is re-sent', #levelEvents(e.calls) == n + 1)
+  fresh()
+  e = stubs.install({})
+  sk = { longblade = { base = 15, progress = 0 } }
+  e.types.NPC.stats.skills = setmetatable({}, { __index = function(_, k)
+    return function() return sk[k] or { base = 15 } end end })
+  id = require('scripts.mp.identity')
+  id.applyRecord({ stats = { level = 1, skills = { longblade = 80 }, skillProgress = { longblade = 0.625, bogus = 2 } } })
+  e.advance(1.0)
+  id.equipRetryTick(e.now())
+  check('the restore puts the base and then the progress back', sk.longblade.base == 80 and sk.longblade.progress == 0.625,
+    'base=' .. tostring(sk.longblade.base) .. ' p=' .. tostring(sk.longblade.progress))
+end
+
+do
   -- OT3-278 (state F1): every timed effect, own AND peer-applied, is saved for the next login
   -- with the game seconds it has run, at a low rate; constant and equipment effects are not.
   fresh()

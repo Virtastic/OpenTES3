@@ -309,8 +309,16 @@ local function snapProgression()
         -- or carried less than the owner, and every step was corrected back.
         attributes[id .. '_damage'] = st.damage or 0
     end
+    -- OT3-278 (state F2): each skill's PROGRESS toward its next point (0..1), NpcStats-only like
+    -- the level counters below, so a relog reset it to 0 -- at skill 80+ a point is dozens of uses,
+    -- and a player in short sessions lost them every time. Rides PlayerLevel with those counters;
+    -- only non-zero values, rounded so a fingerprint is not a new float each tick.
+    local skillProgress = {}
     for _, id in ipairs(skillIds()) do
-        skills[id] = NPC.stats.skills[id](self).base
+        local st = NPC.stats.skills[id](self)
+        skills[id] = st.base
+        local okp, p = pcall(function() return st.progress end)
+        if okp and type(p) == 'number' and p > 0 then skillProgress[id] = math.floor(math.min(p, 0.999) * 1000) / 1000 end
     end
     -- The Mark spell's spot (backlog 155): NpcStats only, so nothing carried it and Recall did
     -- nothing after a relog.
@@ -345,7 +353,8 @@ local function snapProgression()
     if not okLvl then progress, attrInc, specInc = nil, nil, nil end
     return { attributes = attributes, skills = skills, level = Actor.stats.level(self).current, mark = mark,
         reputation = okRep and type(rep) == 'number' and rep or nil,
-        progress = progress, attributeIncreases = attrInc, specializationIncreases = specInc }
+        progress = progress, attributeIncreases = attrInc, specializationIncreases = specInc,
+        skillProgress = skillProgress }
 end
 
 
@@ -581,8 +590,9 @@ end
 
 -- What PlayerLevel declares besides the level: changes whenever a skill increase is counted.
 local function levelExtraFingerprint(prog)
-    if prog.progress == nil then return nil end
-    return fingerprint({ p = prog.progress, a = prog.attributeIncreases, s = prog.specializationIncreases })
+    if prog.progress == nil and next(prog.skillProgress or {}) == nil then return nil end
+    return fingerprint({ p = prog.progress, a = prog.attributeIncreases, s = prog.specializationIncreases,
+        k = prog.skillProgress })
 end
 
 -- TALKED-TO (backlog 230). TalkedToPc is a flag on each NPC's CreatureStats, per engine, and
@@ -780,7 +790,7 @@ function identity.tick(now)
             last.levelExtra = lfp
             mp.sendEvent('PlayerLevel', { level = prog.level, reputation = prog.reputation,
                 progress = prog.progress, attributeIncreases = prog.attributeIncreases,
-                specializationIncreases = prog.specializationIncreases })
+                specializationIncreases = prog.specializationIncreases, skillProgress = prog.skillProgress })
         end
         -- The mark, when the engine can read one; only a SET mark is sent (nothing clears one).
         if prog.mark then
@@ -1082,6 +1092,11 @@ local function applyPhase2(record)
         for id, v in pairs(stats.skills or {}) do
             local stat = NPC.stats.skills[id]
             if stat then stat(self).base = v end
+        end
+        -- OT3-278 (state F2): progress toward each skill's next point, after its base.
+        for id, v in pairs(type(stats.skillProgress) == 'table' and stats.skillProgress or {}) do
+            local stat = NPC.stats.skills[id]
+            if stat and type(v) == 'number' and v >= 0 and v < 1 then pcall(function() stat(self).progress = v end) end
         end
         local dyn = stats.dynamic
         if dyn then

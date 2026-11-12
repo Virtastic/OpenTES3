@@ -228,6 +228,9 @@ export interface PlayerDoc {
     // reset it to 0): `progress` is the count against iLevelUpTotal, the others set the
     // level-up dialog's attribute multipliers. Absent on a character that predates the field.
     levelProgress?: { progress: number; attributes?: Record<string, number>; specializations?: Record<string, number> };
+    // OT3-278 (state F2): each skill's progress toward its next point (0..1, NpcStats-only in the
+    // engine), by skill id; only non-zero ones. Absent = predates the field.
+    skillProgress?: Record<string, number>;
   };
   spells?: string[];
   // OT3-278 (state F1): the timed effects running at the last save (a potion, a temple blessing,

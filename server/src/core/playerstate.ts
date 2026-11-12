@@ -779,6 +779,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   // level up. Optional and lenient: a malformed extra is dropped, never a reason to refuse the
   // level itself, and an old client that sends none leaves the stored copy untouched.
   const levelProgress = parseLevelProgress(body);
+  const skillProgress = parseSkillProgress(body); // OT3-278 (state F2)
   // Level-up is a specced flush point. A declaration that only moved the progress counter is
   // not: it happens on every skill gain, and the sweep (or the disconnect) persists it.
   const progressOnly = had === level && (reputation === undefined || reputation === hadStats?.reputation);
@@ -786,6 +787,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     ...doc.stats, level,
     ...(reputation !== undefined ? { reputation } : {}),
     ...(levelProgress ? { levelProgress } : {}),
+    ...(skillProgress ? { skillProgress } : {}),
   }), progressOnly ? 'sweep' : 'now');
   return true;
 }
@@ -822,6 +824,22 @@ function parseLevelProgress(body: LTable): LevelProgressDoc | undefined {
   const attributes = counts(body.get('attributeIncreases'), LEVEL_ATTRIBUTES);
   const specializations = counts(body.get('specializationIncreases'), LEVEL_SPECIALIZATIONS);
   return { progress, ...(attributes ? { attributes } : {}), ...(specializations ? { specializations } : {}) };
+}
+
+// OT3-278 (state F2): each skill's progress toward its next point, a fraction in [0, 1). Lenient
+// like the counters: a bad entry is dropped, never a reason to refuse the level. Plausibility is
+// the range alone -- a full bar is one use from a point the skill budget still meters.
+const MAX_SKILL_PROGRESS_KEYS = 64;
+function parseSkillProgress(body: LTable): Record<string, number> | undefined {
+  const t = tbl(body.get('skillProgress'));
+  if (!t || t.size > MAX_SKILL_PROGRESS_KEYS) return undefined;
+  const out: Record<string, number> = Object.create(null);
+  for (const [k, v] of t) {
+    const n = finite(v);
+    if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STAT_KEY || n === undefined || n < 0 || n >= 1) continue;
+    out[k] = n;
+  }
+  return { ...out };
 }
 
 function parseIdList(v: LValue | undefined): string[] | undefined {
