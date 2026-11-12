@@ -36,7 +36,7 @@ end
 -- Colours: parchment for a plain plate/down, gold for held or help (never red vs green).
 M.BAR = 10
 M.HELP_S = 6
-M.STYLE = { plate = 'plate', down = 'down', held = 'held', help = 'help' }
+M.STYLE = { plate = 'plate', down = 'down', held = 'held', help = 'help', party = 'party' }
 
 -- m = {bleedMs (as of `at`), total, paused, by, at, helpAt}; now in seconds. -> text, style
 function M.markerText(m, now)
@@ -78,14 +78,82 @@ function M.select(plates, cam, maxN, maxDist)
     return sel
 end
 
+-- OT3-278 (presence F1): WHO MAY SEE A PLATE. The viewer learns another player's stealth from
+-- the effects already mirrored onto their puppet (avatars.lua VISIBLE_EFFECT: invisibility and
+-- chameleon travel so the engine can fade the body) and their sneak from the pose flag
+-- (bit 1, the posture). Nothing new travels: the plate reads exactly what the body shows.
+--   * Invisibility, or Chameleon >= CHAM_HIDE: no plate, except for a party member (dimmed).
+--   * Chameleon below that: the plate fades with the body (alpha 1 - cham/100, never below .25).
+--   * Sneaking: no plate beyond SNEAK_DIST, except for a party member.
+-- A duel opponent is not a party member: a duel is exactly where invisibility must work.
+-- A downed marker is never hidden (it is a call for help, and a downed body is not sneaking).
+M.CHAM_HIDE = 75
+M.SNEAK_DIST = 500
+M.PARTY_STEALTH_ALPHA = 0.35
+
+-- -> alpha in [0, 1]; 0 = no plate. s = {invis, cham, sneak}, party = bool, dist = units.
+function M.stealthAlpha(s, party, dist)
+    if not s then return 1 end
+    local cham = tonumber(s.cham) or 0
+    local hidden = (tonumber(s.invis) or 0) > 0 or cham >= M.CHAM_HIDE
+    if hidden then return party and M.PARTY_STEALTH_ALPHA or 0 end
+    if s.sneak and not party and (dist or 0) > M.SNEAK_DIST then return 0 end
+    if cham > 0 then return math.max(0.25, 1 - cham / 100) end
+    return 1
+end
+
+-- OT3-278 (presence F2): OCCLUSION. A plate whose head is behind world geometry, a door or the
+-- terrain (a ray from the camera, env.occluded) fades out instead of showing through the wall.
+-- The ray is throttled: at most OCC_PER_FRAME plates are tested a frame, round robin, and none
+-- more often than OCC_EVERY seconds -- 20 plates cost 2 rays a frame. A plate with no answer yet
+-- shows (the old behaviour); the fade runs FADE_PER_S of alpha per second either way.
+M.OCC_PER_FRAME = 2
+M.OCC_EVERY = 0.25
+M.FADE_PER_S = 4
+-- The last part of the range fades with distance instead of popping at MAX_DIST.
+M.FAR_FADE = 0.8
+
+local function distAlpha(d)
+    local start = M.MAX_DIST * M.FAR_FADE
+    if d <= start then return 1 end
+    return math.max(0, 1 - (d - start) / (M.MAX_DIST - start))
+end
+
+-- OT3-278 (presence F4): party cues from the party frame the client already receives
+-- (PartyUpdate: hp = {current, base}, busy = in a menu or dialogue). -> "[#####---]" or nil.
+M.HP_BAR = 8
+function M.hpBar(hp)
+    if type(hp) ~= 'table' then return nil end
+    local c, b = tonumber(hp[1]), tonumber(hp[2])
+    if not c or not b or b <= 0 then return nil end
+    local n = math.max(0, math.min(M.HP_BAR, math.ceil(math.max(0, c) / b * M.HP_BAR)))
+    return '[' .. string.rep('|', n) .. string.rep('.', M.HP_BAR - n) .. ']'
+end
+function M.partyLabel(name, title, status, member)
+    local base = M.label(name, title, status)
+    if not member then return base end
+    local extra = {}
+    local bar = M.hpBar(member.hp)
+    if bar then extra[#extra + 1] = bar end
+    if member.busy then extra[#extra + 1] = '(busy)' end
+    if #extra == 0 then return base end
+    return base .. '\n' .. table.concat(extra, ' ')
+end
+
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
---         create() -> element{show(text,x,y), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil }
+--         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
+--         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
+-- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
-    local self = { enabled = true, list = {}, pool = {}, acc = 0, status = {}, markers = {} }
+    local self = { enabled = true, list = {}, pool = {}, acc = 0, status = {}, markers = {}, party = {},
+        sel = {}, drawn = {}, occNext = 1 }
     local function now() return env.now and env.now() or 0 end
 
     -- OT3-294: id -> status line (downed players), set by player.lua.
     function self.setStatus(map) self.status = map or {} end
+
+    -- OT3-278: id -> {hp = {c, b}, busy} for the members of our party (player.lua, PartyUpdate).
+    function self.setParty(map) self.party = map or {}; self.acc = M.RATE end
 
     -- OT3-294: the downed players (downed.lua snapshot().others, published on change). Each
     -- keeps its server position for a body we do not puppet; the countdown runs from `at`.
@@ -112,17 +180,11 @@ function M.new(env)
     function self.setPlates(list) self.list = list or {} end
 
     function self.hideAll()
-        for _, e in ipairs(self.pool) do e.hide() end
+        for i, e in ipairs(self.pool) do e.hide(); self.drawn[i] = false end
     end
 
-    -- Plates off (the page toggle) still draws the downed markers: they are not decoration.
-    function self.update(dt)
-        if not self.enabled and next(self.markers) == nil then return 0 end
-        self.acc = self.acc + (dt or 0)
-        if self.acc < M.RATE then return 0 end
-        self.acc = 0
-        local cam = env.cameraPos()
-        if not cam then self.hideAll(); return 0 end
+    -- THE SLOW HALF (RATE Hz): who gets a plate, its text, style and stealth alpha.
+    local function refresh(cam)
         local t = now()
         local live, seen = {}, {}
         for _, p in ipairs(self.list) do
@@ -131,7 +193,8 @@ function M.new(env)
             if pos and (self.enabled or mk) then
                 seen[p.id] = true
                 -- A body lying down: the marker sits lower than a standing head.
-                live[#live + 1] = { id = p.id, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
+                live[#live + 1] = { id = p.id, obj = p.obj, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
+                    sneak = p.sneak == true, dz = mk and M.BODY_Z or M.HEAD_Z,
                     pos = { x = pos.x, y = pos.y, z = pos.z + (mk and M.BODY_Z or M.HEAD_Z) } }
             end
         end
@@ -142,28 +205,110 @@ function M.new(env)
             end
         end
         local sel = M.select(live, cam)
-        local shown = 0
+        local prev = {}
+        for _, s in ipairs(self.sel) do prev[s.id] = s end
+        local out = {}
         for i, p in ipairs(sel) do
-            local sx, sy = env.project(p.pos.x, p.pos.y, p.pos.z)
+            local member = self.party[p.id]
+            local s = prev[p.id] or { id = p.id, alpha = nil }
+            s.obj, s.dz, s.fixed = p.obj, p.dz, (p.obj == nil) and p.pos or nil
+            if p.marker then
+                local txt, style = M.markerText(p.marker, t)
+                s.text, s.style, s.want = tostring(p.name or p.marker.name or 'Someone') .. '\n' .. txt, style, 1
+            else
+                s.text = M.partyLabel(p.name, p.title, p.status, member)
+                s.style = member and M.STYLE.party or M.STYLE.plate
+                local dx, dy, dz = p.pos.x - cam.x, p.pos.y - cam.y, p.pos.z - cam.z
+                local st = env.stealthOf and p.obj and env.stealthOf(p.obj) or nil
+                if st or p.sneak then st = st or {}; st.sneak = p.sneak end
+                s.want = M.stealthAlpha(st, member ~= nil, math.sqrt(dx * dx + dy * dy + dz * dz))
+            end
+            out[i] = s
+        end
+        self.sel = out
+    end
+
+    -- Every frame: re-project the selected plates (cheap: <= MAX_PLATES projections), test a
+    -- couple for occlusion, step the fades, and touch an element only when something changed.
+    function self.update(dt)
+        if not self.enabled and next(self.markers) == nil then return 0 end
+        dt = dt or 0
+        local cam = env.cameraPos()
+        if not cam then self.hideAll(); return 0 end
+        self.acc = self.acc + dt
+        if self.acc >= M.RATE then
+            self.acc = 0
+            refresh(cam)
+        end
+        local t = now()
+        local n = #self.sel
+        -- Occlusion, round robin over the selection.
+        if env.occluded and n > 0 then
+            local tested = 0
+            for _ = 1, n do
+                if tested >= M.OCC_PER_FRAME then break end
+                if self.occNext > n then self.occNext = 1 end
+                local s = self.sel[self.occNext]
+                self.occNext = self.occNext + 1
+                if not s.occAt or t - s.occAt >= M.OCC_EVERY or t < s.occAt then
+                    local pos = s.fixed or (s.obj and env.posOf(s.obj))
+                    if pos then
+                        local hz = s.fixed and 0 or s.dz
+                        s.occluded = env.occluded(cam, { x = pos.x, y = pos.y, z = pos.z + hz }) == true
+                        s.occAt = t
+                        tested = tested + 1
+                    end
+                end
+            end
+        end
+        local shown = 0
+        local step = M.FADE_PER_S * math.max(dt, 0)
+        for i, s in ipairs(self.sel) do
             local e = self.pool[i]
             if not e then e = env.create(); self.pool[i] = e end
-            if sx then
-                if p.marker then
-                    local txt, style = M.markerText(p.marker, t)
-                    e.show(tostring(p.name or p.marker.name or 'Someone') .. '\n' .. txt, sx, sy, style)
-                else
-                    e.show(M.label(p.name, p.title, p.status), sx, sy, M.STYLE.plate)
+            local pos = s.fixed
+            if not pos and s.obj then
+                local p = env.posOf(s.obj)
+                pos = p and { x = p.x, y = p.y, z = p.z + s.dz } or nil
+            end
+            local sx, sy
+            local target = 0
+            if pos then
+                sx, sy = env.project(pos.x, pos.y, pos.z)
+                local dx, dy, dz = pos.x - cam.x, pos.y - cam.y, pos.z - cam.z
+                target = (s.want or 1) * distAlpha(math.sqrt(dx * dx + dy * dy + dz * dz))
+                if s.occluded and s.style ~= M.STYLE.down and s.style ~= M.STYLE.held and s.style ~= M.STYLE.help then target = 0 end
+            end
+            -- A new plate starts at its target (no fade-in from nothing on first sight); a
+            -- change of target fades.
+            if s.alpha == nil then s.alpha = target
+            elseif s.alpha < target then s.alpha = math.min(target, s.alpha + step)
+            elseif s.alpha > target then s.alpha = math.max(target, s.alpha - step) end
+            -- What element i last drew lives on the ELEMENT: the sort can hand slot i to
+            -- another body at the next refresh.
+            local c = self.drawn[i]
+            if sx and s.alpha > 0.01 then
+                local key = s.text .. '|' .. tostring(s.style)
+                if not c or math.abs(sx - c.sx) >= 0.5 or math.abs(sy - c.sy) >= 0.5
+                    or c.key ~= key or math.abs(c.alpha - s.alpha) >= 0.02 then
+                    e.show(s.text, sx, sy, s.style, s.alpha)
+                    self.drawn[i] = { sx = sx, sy = sy, key = key, alpha = s.alpha }
                 end
                 shown = shown + 1
-            else e.hide() end
+            elseif c ~= false then
+                e.hide()
+                self.drawn[i] = false
+            end
         end
-        for i = #sel + 1, #self.pool do self.pool[i].hide() end
+        for i = n + 1, #self.pool do
+            if self.drawn[i] ~= false then self.pool[i].hide(); self.drawn[i] = false end
+        end
         return shown
     end
 
     function self.destroy()
         for _, e in ipairs(self.pool) do e.destroy() end
-        self.pool = {}
+        self.pool, self.drawn = {}, {}
     end
 
     return self
@@ -190,7 +335,23 @@ function M.engineEnv()
     local COLORS = {
         plate = util.color.rgb(0.95, 0.88, 0.7), down = util.color.rgb(0.96, 0.93, 0.85),
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
+        -- OT3-278: a party member, pale blue (distinct from parchment and gold by lightness too).
+        party = util.color.rgb(0.62, 0.82, 1.0),
     }
+    local okT, types = pcall(require, 'openmw.types')
+    local okN, nearby = pcall(require, 'openmw.nearby')
+    -- Geometry that hides a head: statics, doors, the terrain. Actors are not in it (a body in
+    -- front of a friend does not hide their name). The constants are distinct bits; Lua 5.1
+    -- has no bitwise or, and a sum of distinct bits is the same number.
+    local occMask = nil
+    if okN and nearby and nearby.COLLISION_TYPE and nearby.castRay then
+        local ct = nearby.COLLISION_TYPE
+        occMask = (ct.World or 0) + (ct.Door or 0) + (ct.HeightMap or 0)
+    end
+    local function magnitude(fx, id)
+        local ok, e = pcall(function() return fx:getEffect(id) end)
+        return ok and e and tonumber(e.magnitude) or 0
+    end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
         cameraPos = function()
@@ -201,6 +362,23 @@ function M.engineEnv()
             local ok, p = pcall(function() if obj:isValid() then return obj.position end end)
             return ok and p or nil
         end,
+        -- The effects mirrored onto the puppet (avatars.lua VISIBLE_EFFECT): what the body shows.
+        stealthOf = okT and function(obj)
+            local ok, fx = pcall(function() return types.Actor.activeEffects(obj) end)
+            if not ok or not fx then return nil end
+            return { invis = magnitude(fx, 'invisibility'), cham = magnitude(fx, 'chameleon') }
+        end or nil,
+        -- Hit something solid well short of the head (the last 32 u are the body's own
+        -- surroundings: a doorframe it stands in does not hide it).
+        occluded = occMask and function(cam, pos)
+            local ok, hit = pcall(function()
+                local from, to = util.vector3(cam.x, cam.y, cam.z), util.vector3(pos.x, pos.y, pos.z)
+                local r = nearby.castRay(from, to, { collisionType = occMask })
+                if not (r and r.hit and r.hitPos) then return false end
+                return (to - r.hitPos):length() > 32
+            end)
+            return ok and hit or nil
+        end or nil,
         project = function(x, y, z)
             local ok, v = pcall(camera.worldToViewportVector, util.vector3(x, y, z))
             if not ok or not v or v.z <= 0 then return nil end
@@ -216,8 +394,9 @@ function M.engineEnv()
                     relativePosition = util.vector2(0, 0), anchor = util.vector2(0.5, 1) },
             })
             return {
-                show = function(text, x, y, style)
+                show = function(text, x, y, style, alpha)
                     el.layout.props.text = text
+                    el.layout.props.alpha = alpha or 1
                     el.layout.props.textColor = COLORS[style or 'plate'] or COLORS.plate
                     el.layout.props.position = util.vector2(x, y)
                     el.layout.props.visible = true

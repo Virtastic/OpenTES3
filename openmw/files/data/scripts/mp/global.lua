@@ -1123,8 +1123,10 @@ local function pushNameplates()
     local list, parts = {}, {}
     for id, p in pairs(puppets) do
         local title = rankTitle(plateState.titles[id])
-        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj }
-        parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name)
+        -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
+        local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
+        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil }
+        parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
     end
     table.sort(parts)
     local sig = table.concat(parts, ',')

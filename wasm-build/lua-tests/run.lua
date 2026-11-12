@@ -5687,6 +5687,97 @@ do
     gl:find('core.factions.records[t.faction].ranks[t.rank].name', 1, true) ~= nil and gl:find("toPlayer('MP_Nameplates'", 1, true) ~= nil)
   check('nameplates.lua is installed by CMake', cm:find('scripts/mp/nameplates.lua', 1, true) ~= nil)
 end
+-- OT3-278 (presence F1-F4): stealth, per-frame position, occlusion and party cues on plates.
+print('nameplates.lua -- stealth, per-frame position, occlusion, party (OT3-278)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('stealth: invisibility hides a stranger, dims a party member', np.stealthAlpha({ invis = 1 }, false, 10) == 0 and np.stealthAlpha({ invis = 1 }, true, 10) == np.PARTY_STEALTH_ALPHA)
+  check('stealth: chameleon >= CHAM_HIDE hides; below it fades with the body',
+    np.stealthAlpha({ cham = 80 }, false, 10) == 0 and math.abs(np.stealthAlpha({ cham = 40 }, false, 10) - 0.6) < 1e-6 and np.stealthAlpha({ cham = 70 }, false, 10) >= 0.25)
+  check('stealth: sneaking hides beyond SNEAK_DIST for strangers only',
+    np.stealthAlpha({ sneak = true }, false, 400) == 1 and np.stealthAlpha({ sneak = true }, false, 900) == 0 and np.stealthAlpha({ sneak = true }, true, 900) == 1)
+  check('stealth: nothing known = a plain plate', np.stealthAlpha(nil, false, 3000) == 1)
+
+  local t, rays, projects = 0, 0, 0
+  local blocked, fx = {}, {}
+  local els = {}
+  local function env()
+    return { now = function() return t end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+      posOf = function(o) return o.pos end,
+      project = function(x, y, z) projects = projects + 1; return x, y end,
+      stealthOf = function(o) return fx[o.id] end,
+      occluded = function(cam, pos) rays = rays + 1; return blocked[math.floor(pos.x)] == true end,
+      create = function()
+        local e = { shows = 0 }
+        e.show = function(txt, x, y, style, alpha) e.shows = e.shows + 1; e.txt, e.x, e.style, e.alpha, e.vis = txt, x, style, alpha, true end
+        e.hide = function() e.vis = false end
+        e.destroy = function() end
+        els[#els + 1] = e
+        return e
+      end }
+  end
+  local function vis() local o = {} for _, e in ipairs(els) do if e.vis then o[#o + 1] = e end end return o end
+  local pl = np.new(env())
+  local ann = { id = 1, pos = { x = 100, y = 0, z = 0 } }
+  local bob = { id = 2, pos = { x = 200, y = 0, z = 0 } }
+  pl.setPlates({ { id = 1, name = 'Ann', obj = ann }, { id = 2, name = 'Bob', obj = bob } })
+  pl.update(0.2)
+  check('two plain plates', #vis() == 2)
+  fx[1] = { invis = 1, cham = 0 }
+  t = t + 0.2; pl.update(0.2); t = t + 0.2; pl.update(0.2)
+  check('an invisible stranger loses the plate (read from the mirrored effect)', #vis() == 1 and vis()[1].txt == 'Bob')
+  pl.setParty({ [1] = { hp = { 30, 60 }, busy = true } })
+  t = t + 0.2; pl.update(0.2); t = t + 0.2; pl.update(0.2)
+  local a; for _, e in ipairs(vis()) do if e.txt:find('^Ann') then a = e end end
+  check('a party member who is invisible keeps a dimmed, party-coloured plate with bar and busy mark',
+    a and a.style == 'party' and math.abs(a.alpha - np.PARTY_STEALTH_ALPHA) < 1e-6 and a.txt == 'Ann\n[||||....] (busy)', a and (a.txt .. ' ' .. tostring(a.alpha)))
+  fx[1] = nil; pl.setParty({})
+  pl.setPlates({ { id = 1, name = 'Ann', obj = ann, sneak = true }, { id = 2, name = 'Bob', obj = bob } })
+  t = t + 0.2; pl.update(0.2)
+  check('sneaking within SNEAK_DIST keeps the plate', #vis() == 2)
+  ann.pos = { x = 900, y = 0, z = 0 }
+  t = t + 0.2; pl.update(0.2); t = t + 0.2; pl.update(0.2)
+  check('sneaking beyond it hides the plate', #vis() == 1 and vis()[1].txt == 'Bob')
+  pl.setPlates({ { id = 1, name = 'Ann', obj = ann }, { id = 2, name = 'Bob', obj = bob } })
+  t = t + 0.2; pl.update(0.2); t = t + 0.5; pl.update(0.5)
+
+  -- F3: per-frame position between the 10 Hz refreshes
+  local b; for _, e in ipairs(vis()) do if e.txt == 'Bob' then b = e end end
+  bob.pos = { x = 230, y = 0, z = 0 }
+  t = t + 0.016; pl.update(0.016)
+  check('a plate follows its body every frame, not at 10 Hz', b and b.x == 230, b and tostring(b.x))
+  local before = b.shows
+  t = t + 0.016; pl.update(0.016)
+  check('a plate that did not move is not touched', b.shows == before)
+
+  -- F2: occlusion, faded, throttled
+  blocked[230] = true
+  for _ = 1, 30 do t = t + 0.016; pl.update(0.016) end
+  check('a plate behind a wall fades out', b.vis == false, tostring(b.alpha))
+  blocked[230] = nil
+  t = t + 0.3; pl.update(0.016)
+  check('...and fades back in, not popping (partial alpha first)', b.vis and b.alpha < 1, tostring(b.alpha))
+
+  -- cost with 30 plates: <= MAX_PLATES projections and <= OCC_PER_FRAME rays a frame
+  local list = {}
+  for i = 1, 30 do list[i] = { id = 100 + i, name = 'p' .. i, obj = { id = 100 + i, pos = { x = 50 + i * 10, y = 0, z = 0 } } } end
+  local pl2 = np.new(env())
+  pl2.setPlates(list)
+  pl2.update(0.2)
+  projects, rays = 0, 0
+  local frames = 60
+  for _ = 1, frames do t = t + 0.016; pl2.update(0.016) end
+  check('30 bodies: 20 plates, <= 20 projections and <= 2 rays a frame',
+    projects <= 20 * frames and rays <= 2 * frames and pl2.update(0) == 20, projects .. ' projections, ' .. rays .. ' rays')
+
+  check('hpBar draws the party member health', np.hpBar({ 60, 60 }) == '[||||||||]' and np.hpBar({ 0, 60 }) == '[........]' and np.hpBar(nil) == nil)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands the sneak posture bit to the plates', gl:find('sneak = sneak or nil }', 1, true) ~= nil)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua feeds the party frame to the plates', pls:find('if plates then plates.setParty(m) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
 print('objects.lua / global.lua -- script item ops on non-player refs (OT3-72, OT3-138)')
 do

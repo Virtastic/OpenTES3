@@ -19,6 +19,7 @@ local identity = require('scripts.mp.identity')
 local shared = require('scripts.mp.shared')
 local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
+local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
 -- ==== OT3-273 PARTY WORLD: BEGIN -- whose story we are in (scripts/mp/partyworld.lua) ====
 -- One table for the page, folded from PhaseShift and PartyState.phase; mirrored as partyWorld
@@ -39,6 +40,11 @@ local function pwOnShift(data)
 end
 local function pwOnPartyState(data)
     partyworld.fromPartyState(pwState, data, nil, pwMyStage)
+    -- OT3-278: left or disbanded -> no party plates (the frame itself is social.lua's).
+    if type(data) == 'table' and (data.id or 0) == 0 then
+        platesParty = {}
+        if plates then plates.setParty(platesParty) end
+    end
     pwMirror(false)
 end
 local function pwOnRefused(data)
@@ -1754,6 +1760,16 @@ local script = {
         -- party mirror); neither returns false, so both run.
         MP_PhaseShift = pwOnShift,
         MP_PartyState = pwOnPartyState,
+        -- OT3-278: the party frame (2 s, OTHER members: playerId, hp {cur, base}, busy) colours
+        -- their plates and gives them a health bar. social.lua mirrors the same event to the page.
+        MP_PartyUpdate = function(data)
+            local m = {}
+            for _, r in ipairs(type(data) == 'table' and data.members or {}) do
+                if type(r) == 'table' and type(r.playerId) == 'number' then m[r.playerId] = { hp = r.hp, busy = r.busy == true } end
+            end
+            platesParty = m
+            if plates then plates.setParty(m) end
+        end,
         MP_PhaseRefused = pwOnRefused,
         -- Phase 3: our authoritative pose from the peer (own entry of PlayerStateBatch).
         MP_SelfState = onSelfState,
@@ -1924,6 +1940,7 @@ local script = {
                 plates.setEnabled(platesOn)
             end
             plates.setPlates(data.plates)
+            plates.setParty(platesParty)
             plates.setStatus(downedUi.status)
             plates.setMarkers(downedUi.others)
         end,
