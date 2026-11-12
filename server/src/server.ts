@@ -1029,6 +1029,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  quests.setFineGuardCheck(config.rules.fineGuardCheck);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278

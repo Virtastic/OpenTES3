@@ -375,6 +375,44 @@ test('#396 the arrest window counts as the conversation the fine is paid in', as
     'the fine paid under arrest lowers the bounty');
 });
 
+// Economy fix 8: a player who reads the arresting guard's lines for longer than 10 s still pays.
+test('economy fix 8: the fine paid 11 s into an arrest still lowers the bounty', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Thief');
+  a.sendEvent('CrimeUpdate', { bounty: 40 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40);
+  peer.sendEvent('PlayerArrest', { id: a.playerId, guard: NPC_REF });
+  await a.waitEvent('PlayerArrest');
+  await new Promise((r) => setTimeout(r, 11_000));
+  a.sendEvent('CrimeUpdate', { bounty: 0 });
+  assert.equal(((await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0)).value as { bounty: number }).bounty, 0);
+});
+
+test('economy fix 8: fineGuardCheck = enforce refuses a drop from talking to a non-guard, accepts one to a known guard', async (t) => {
+  const { server } = await boot(t, {}, { rules: { fineGuardCheck: 'enforce' } });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Thief');
+  const { c: g } = await join(t, server, 'Other');
+  const SHOPKEEP = { __refnum: { index: 777, contentFile: 0 } };
+  a.sendEvent('CrimeUpdate', { bounty: 40 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40);
+  a.sendEvent('DialogueLock', { ref: SHOPKEEP, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  a.sendEvent('CrimeUpdate', { bounty: 0 });
+  assert.equal(((await a.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 40, 'a shopkeeper cannot clear a bounty');
+  // NPC_REF arrests someone else: it is a guard now, and a fine paid to it in dialogue stands.
+  peer.sendEvent('PlayerArrest', { id: g.playerId, guard: NPC_REF });
+  await g.waitEvent('PlayerArrest');
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  peer.inbox.events.length = 0;
+  a.sendEvent('CrimeUpdate', { bounty: 0 });
+  assert.equal(((await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0)).value as { bounty: number }).bounty, 0);
+});
+
 test('#403 a REFUSED DialogueLock buys neither the same-cell jump nor the bounty drop', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await join(t, server, 'Faker');

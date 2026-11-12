@@ -82,6 +82,13 @@ meshCleanup = true
 refuseTestBuilds = true
 
 [rules]
+# Paying a fine / going to jail lowers the bounty; the server accepts the drop while the
+# player's arrest is open (up to 2 min after the guard's arrest, whatever they read first) or
+# while/just after (10 s) the player talks to an NPC. Outside an arrest, the NPC must be a KNOWN
+# guard (one that has arrested someone this boot, or a record listed in content-table.json
+# `guards`): "enforce" refuses a drop from talking to anyone else, "observe" (default: the
+# server cannot yet name every guard) only counts it (omwmp crime_drop_nonguard log).
+fineGuardCheck = "observe"
 # A fixed respawn point for the respawn plugin (src/plugins/builtin/respawn.ts). Order a dead
 # player comes back in: the last town with a temple or chapel they entered a building of
 # (outside that door; this beats the point below), then this point if set, then the nearest

@@ -1040,6 +1040,7 @@ export class Connection implements Peer {
       // #44: the arrest window takes no lock; let the target's "guard now fights me" pass.
       const guardRef = parseObjRef(new Map([['ref', guard]]) as LTable);
       if (guardRef) this.ctx.quests.noteForcedDialogue(guardRef.key, target.id);
+      if (guardRef) this.ctx.quests.noteArrest(target, guardRef.key); // economy fix 8
       target.peer.sendEvent('PlayerArrest', { guard: lToJs(guard) as JsLike });
       return;
     }

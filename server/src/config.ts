@@ -215,6 +215,10 @@ export interface Config {
     esmHashes: string[];
   };
   rules: {
+    /** Economy fix 8: a bounty drop outside an arrest must come out of a conversation with a
+     *  KNOWN guard (one that arrested someone, or listed in content-table `guards`). enforce
+     *  refuses the rest; observe (default) counts and logs them. */
+    fineGuardCheck: 'enforce' | 'observe';
     respawnCellKey: string;
     respawnX: number;
     respawnY: number;
@@ -837,6 +841,7 @@ function validate(t: Tree): Config {
       esmHashes: optStrArray(t, 'locker', 'esmHashes', []),
     },
     rules: {
+      fineGuardCheck: optEnum(t, 'rules', 'fineGuardCheck', ['enforce', 'observe'] as const, 'observe'),
       respawnCellKey: reqStr(t, 'rules', 'respawnCellKey'),
       respawnX: reqSignedNum(t, 'rules', 'respawnX'),
       respawnY: reqSignedNum(t, 'rules', 'respawnY'),

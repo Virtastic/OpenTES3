@@ -198,6 +198,9 @@ export interface Player {
   casts?: Map<string, number>; // OT3-8: spell id (lowercase) -> when this player last cast it
   lastDoorAt?: number;
   lastDialogueAt?: number;
+  // Economy fix 8: an open arrest (the guard's ref key, when), and the NPC last talked to.
+  arrestBy?: { key: string; at: number };
+  lastTalkKey?: string;
   // When this player last did something a quest script legitimately reacts to OUTSIDE a
   // conversation: a server-validated pickup (OnPCAdd), a container take, a door, a scripted
   // activation (ObjectActivated) or a cell entry (area triggers). quests.ts guestWriteUnbacked.

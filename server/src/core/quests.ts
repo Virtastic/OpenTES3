@@ -1250,8 +1250,23 @@ export class Quests {
     // correlation is the conversation itself: a drop within 10 s of this player's own
     // DialogueLock traffic (pay the fine / go to jail) stands, any other is refused.
     // The record is the character's own (OT3-51); the peer still has to hunt this avatar.
-    const talked = player.lastDialogueAt !== undefined && Date.now() - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS;
-    if (player.system !== true && !talked && bounty < (player.bounty ?? 0)) {
+    // ECONOMY FIX 8. (a) An ARREST is held open: the arrest window takes no lock and stamps
+    // nothing on close, so a player who read the guard's lines for more than 10 s had the fine
+    // refused and was arrested again. It stands for FORCED_DIALOGUE_MS from the arrest.
+    // (b) Otherwise the player is talking (lock held, however long) or let go within 10 s --
+    // and the NPC must be a known guard (fineGuardCheck), not any shopkeeper.
+    const now = Date.now();
+    const arrested = player.arrestBy !== undefined && now - player.arrestBy.at <= Quests.FORCED_DIALOGUE_MS;
+    const talked = this.holdsDialogue(player.id)
+      || (player.lastDialogueAt !== undefined && now - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS);
+    let nonGuard = false;
+    if (player.system !== true && !arrested && talked && bounty < (player.bounty ?? 0)
+        && !(player.lastTalkKey !== undefined && this.knownGuards.has(player.lastTalkKey))) {
+      nonGuard = true;
+      log('warn', 'quest.crime_drop_nonguard', { from: player.name, have: player.bounty ?? 0, got: bounty, npc: player.lastTalkKey ?? null, mode: this.fineGuardCheck });
+      this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop_nonguard');
+    }
+    if (player.system !== true && ((!talked && !arrested) || (nonGuard && this.fineGuardCheck === 'enforce')) && bounty < (player.bounty ?? 0)) {
       const have = player.bounty ?? 0;
       log('warn', 'quest.crime_drop_refused', { from: player.name, have, got: bounty });
       this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop');
@@ -1259,6 +1274,7 @@ export class Quests {
       player.peer.sendEvent('CrimeUpdate', { bounty: have });
       return;
     }
+    if (bounty < (player.bounty ?? 0)) delete player.arrestBy; // paid: the arrest is over
     this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
     player.bounty = bounty;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...(typeof kind === 'string' ? { kind } : {}) });
@@ -1336,7 +1352,7 @@ export class Quests {
       player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, reason: 'busy_combat' });
       return;
     }
-    if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); }
+    if (!player.system) { this.releaseDialogueLocks(player.id); player.lastDialogueAt = Date.now(); player.lastTalkKey = ref.key; }
     let map = this.dialogueLocks.get(ref.key);
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
     const now = Date.now();
@@ -1474,6 +1490,20 @@ export class Quests {
   // #44: an arrest dialogue is forced onto the wanted player's screen by the peer (no lock is
   // requested, backlog 343), yet "the guard now fights me" needs the holder gate to pass.
   // The peer names the guard and the player; the player counts as its holder for a while.
+  /** Economy fix 8: the peer arrested this player by this guard (connection.ts PlayerArrest).
+   *  The arrest is held open for FORCED_DIALOGUE_MS, and the guard becomes a known guard. */
+  noteArrest(player: Player, guardKey: string): void {
+    player.arrestBy = { key: guardKey, at: Date.now() };
+    if (this.knownGuards.size >= 50_000) this.knownGuards.clear(); // ponytail: bounded
+    this.knownGuards.add(guardKey);
+  }
+  private readonly knownGuards = new Set<string>();
+  private fineGuardCheck: 'enforce' | 'observe' = 'observe';
+  setFineGuardCheck(mode: 'enforce' | 'observe', guards?: Iterable<string>): void {
+    this.fineGuardCheck = mode;
+    for (const g of guards ?? []) this.knownGuards.add(g);
+  }
+
   noteForcedDialogue(refKey: string, playerId: number): void {
     this.recentlyHeld.set(recentKey(refKey, playerId), { at: Date.now(), ttl: Quests.FORCED_DIALOGUE_MS });
   }
