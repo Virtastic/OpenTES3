@@ -22,12 +22,26 @@ npx tsx bots/soak.ts --mixed 0.5 --bots 24 --minutes 3 --quests       # + quest 
 Standalone writes its own throwaway config (per-IP caps raised, metrics on) and gives a
 `--onecell` run a fake system peer to hold the cell; the actor columns then read zero.
 
+### Playtest soak, one command (`run-playtest-soak.sh`, OT3-308)
+
+```sh
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --capacity  --out <dir>/cap
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --isolation --out <dir>/iso
+```
+
+Everything below, done for you: build-lock and memory preflight, a fresh container and volume per
+step, the config, the content list, the tables, teardown, then `soak-verdict.ts` prints a table
+and `VERDICT: PASS|FAIL` (exit 1 on FAIL; missing data is a FAIL). `--dry-run` prints the commands,
+`--full` runs 25/50/100 x 10 min. Gates, cost and limits: server/README.md "Playtest soak".
+
 ### Against a real peer (`--attach`)
 
 Run a world from the tier2 image in single mode and attach. In `<datadir>/config.toml` raise
-what a fleet from one IP trips: `[server] password = "..."`, `maxPlayers = 256`;
+what a fleet from one IP trips: `[server] maxPlayers = 256`;
 `[limits] maxConnsPerIp = 1000`, `loginPerMinPerIp = 100000`; `[metrics] enabled = true`,
-`token = "cap-scrape"`.
+`token = "cap-scrape"`. (No `[server] password`: it is only the peer's credential, generated on
+first start. With `--network host` the bots are loopback, so password login needs no harness
+auth; through `-p` port publishing it needs `[login] allowHarnessAuth = true`.)
 
 ```sh
 docker run -d --name omw-cap --network host -e OMW_DEFAULT_MODE=single -e OMW_PORT=18737 \
@@ -87,7 +101,7 @@ on the peer) needs the bot to drive its avatar through `PlayerInput`, which the 
 Cohorts at different stages of the same quests share cells and act (journal, story global, quest
 effects on phase-relevant refs); any state crossing between characters fails the run. Standalone
 uses a built-in synthetic table; `--attach` needs `--iso-tables <the server's phase tables>` and
-optionally `--admin-token`. Details, gate invocations and limits: server/README.md "Isolation
+optionally `--admin-token` (`auto` on a fresh data dir: it creates the first-run owner). Details, gate invocations and limits: server/README.md "Isolation
 soak". Library and in-process runner: `bots/isolation.ts` (`runIsoSoak`), tested by
 `test/isolationsoak.test.ts`.
 

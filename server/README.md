@@ -138,7 +138,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[server] name` | `"OpenMW-Web server"` | shown in `SessionHelloOk` and `/status` |
 | `[server] motd` | `"Welcome."` | sent in `SessionWelcome` + as a server chat line on join |
 | `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
-| `[server] password` | `""` | non-empty: Register/Login must carry a matching `serverPassword` |
+| `[server] password` | `""` | the sim peer's credential only (checked for system peers, never for players); empty = generated into `<dataDir>/peer-password` on first start |
 | `[login] allowRegistration` | `true` | `false` refuses `SessionRegister` |
 | `[login] resumeWindowSec` | `300` | how long a dropped player can resume in place without logging in again (`core/resume.ts`) |
 | `[content] enforce` | `"names"` | `"names"` \| `"strict"` (also compares per-file sha256 against the server's own files) \| `"off"` |
@@ -231,8 +231,9 @@ from it. Browsers draw the result and send intents. What a client still owns:
 
 So a modified client cannot invent NPC deaths or loot that the peer did not produce, but it
 can cheat on movement within the speed envelope and on its own stats and inventory within the
-bounds. Keep `[server] password` set if you only want friends on the server, and treat kick
-and ban as moderation tools, not as security boundaries.
+bounds. `[server] password` does not gate players (it is only the sim peer's credential), so
+there is no "friends only" password; treat kick and ban as moderation tools, not as security
+boundaries.
 
 ## Measured capacity
 
@@ -349,7 +350,7 @@ read the peer series from /metrics and the peer's RSS/CPU from the container:
 [bots/README.md](bots/README.md#soak-soakts-load-and-quest-isolation))
 
 ```sh
-# config.toml in <datadir>: [server] password, maxPlayers = 256; [limits] maxConnsPerIp = 1000,
+# config.toml in <datadir>: [server] maxPlayers = 256; [limits] maxConnsPerIp = 1000,
 # loginPerMinPerIp = 100000; [metrics] enabled = true, token = "cap-scrape"
 docker run -d --name omw-cap --network host -e OMW_DEFAULT_MODE=single -e OMW_PORT=18737 \
   -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2
@@ -388,7 +389,71 @@ the ceiling per region peer is well below 25 spread players on this box; how far
 the idle run.
 
 **Still to run, on an idle box:** 25/50/100/200 bots, spread20 and balmora, 10 min steps, fresh
-container per step.
+container per step. `bots/run-playtest-soak.sh --full` (below) runs 25/50/100.
+
+#### Playtest soak: one command per answer (OT3-308 / OT3-306 / OT3-139)
+
+`bots/run-playtest-soak.sh` does the recipe above end to end and judges it. Run from `server/`
+(host `npm ci` done; the bots run on the host), with the machine otherwise idle:
+
+```sh
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --capacity  --out <dir>/cap
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --isolation --out <dir>/iso
+# no --capacity/--isolation = both in one run; --full = the 25/50/100 x 10 min matrix; --dry-run prints every command
+```
+
+- **Preflight:** refuses while `/tmp/omw-build.lock` is held (and holds it for the whole run, so
+  no build or sweep starts mid-soak), refuses under 10 GB available (`MIN_FREE_GB`), warns that
+  results are not a capacity when load average > 8, refuses a busy port (default 18737).
+- **Per step:** a fresh container from `--image` in single mode on a throwaway docker volume
+  (removed after, also on Ctrl-C), retail data from `MWDATA_DIR` mounted read-only, published on
+  127.0.0.1 only, capped at `SOAK_MEM` (3g). Config: `[login] allowHarnessAuth` (the bots arrive
+  through docker NAT, not loopback, so password login needs it), raised per-IP caps,
+  `[metrics]` with a token generated per step. It waits for `sim.state -> up`,
+  `content.authoritative` (used as `--content`) and `omwmp_world_simulated 1`, scrapes /metrics,
+  runs soak.ts `--attach ... --json`, scrapes again and saves `docker logs`.
+- **Steps:** capacity `cap15_spread`, `cap30_spread` (spread20), `cap30_hub` (`--onecell` in
+  Balmora -3,-2), `cap30_mixed` (`--mixed 0.5`), 5 min each (`--minutes`); isolation `iso24`:
+  `--isolation`, 24 bots (`--iso-bots`), 5 min (`--iso-minutes`) on six of the OT3-209 cells
+  (`ISO_CELLKEYS`), with the peer attached, `--admin-token auto` (fresh volume: the first-run owner)
+  and `--iso-tables` = the image's baked `/app/phase-tables` (docker cp'd out) or `PHASE_TABLES`
+  (mounted and set as `OMW_PHASE_TABLES`, the same dir for both sides).
+- **Results** in `--out`: one `NN_<step>/` per step (`rows.jsonl`, `soak.out`, `server.log`,
+  `metrics.before.txt`/`metrics.after.txt`, `docker-stats.txt`, `meta.json`, the config with the
+  token redacted) and `verdict.txt`. `OSG_STATS=1` also sets `[simPeer] osgStatsFile` and keeps it.
+
+**Reading the verdict** (`bots/soak-verdict.ts`, also runnable alone: `npx tsx bots/soak-verdict.ts <dir>`).
+A table (alive, sim/real, frame p99, loop p99, backpressure %, peer RSS) and per step every
+gate as `ok`/`FAIL`, then `VERDICT: PASS|FAIL`; the script exits 1 on any FAIL. Gates:
+soak.ts's own exit status (drops, leaks, latency); every bot alive; peer `sim_real_ratio` >= 0.95
+and frame p99 < 50 ms (worst region, end of step); Node event-loop p99 < 50 ms; move frames
+superseded on backed-up sockets < 2 % of move frames sent (`omwmp_backpressure_dropped_total
+{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step; actor drops reported,
+not gated); no `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` increase; no
+`quest.peer_journal_unattributed` line in the log; no peer crash or restart
+(`omwmp_simpeer_crashed_total` / `_spawned_total` unchanged, `omwmp_world_simulated` 1) and no
+`sim.state`, `simpeer.crashed|disabled|...` or `sim.outage_*` line inside the step window.
+Isolation adds: zero violations (crossover or persistence), the report's own failures empty, its
+`effectUnexpected` counter read and 0, and effects captured as facts (else the server lacked the
+table and nothing was tested). **Missing data fails**: a NaN peer sample, an absent row, a failed
+scrape. "Can this box hold the playtest" = `--capacity` PASS at the size expected; if `cap30_*`
+fails while `cap15_spread` passes, the cap for Monday is the lower number.
+
+**Cost** (from the code, not measured): one container per step (peer ~0.5 GB RSS measured at
+25-50 bots, node <= 512 MB heap, capped at 3 GB) plus ONE host node process for the whole fleet
+(~0.1-0.3 GB); ~4 GB peak, well under the 10 GB preflight. Time per step = boot to peer up
+(~15 s to 2 min with retail data) + join (argon2, 8 at a time) + the step minutes + quiesce and,
+for isolation, logout/relog read-back (~1 min): default `--capacity` ~30 min, `--isolation` ~8 min,
+both ~40 min; `--full` (9 x 10 min) ~2 h. **Do not run concurrently** with a docker build, a
+harness sweep, full `npm test` suites or a browser session: the lock keeps builds and sweeps
+out, nothing keeps the rest out, and any of them invalidates the peer's frame time.
+
+**What it cannot cover:** combat deaths (OT3-270) and private-fight forks (OT3-269), because a
+protocol bot's `CombatHit` on an actor is refused while a peer holds the cell (#362) and the
+isolation kills are quest-script kills; parties (bots never party, so the anchor-world party
+exception is not modelled); browser rendering cost per avatar (see "Client cost per avatar");
+real network latency and loss (everything is on 127.0.0.1). Under NAT all bots share one source
+address, as a LAN party would.
 
 #### OT3-209: 100 players over 20 phased cells (procedure; run it on an IDLE machine)
 
