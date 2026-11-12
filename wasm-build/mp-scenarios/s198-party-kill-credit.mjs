@@ -11,7 +11,9 @@
 //   1. KILL CREDIT IS PER CHARACTER (OT3-51/82, worldstate.ts ActorDeath): A really kills a
 //      peer-held creature (real swings, _realfight.mjs) with B beside it and C two cells away.
 //      A's and B's OWN WorldKillCount tallies for the record go up by one; C, who did not see
-//      it (cellsVisible), gets nothing.
+//      it (cellsVisible), gets nothing. OT3-319 keeps this: B is A's party member beside it (the
+//      OT3-90 rule), so B shares the kill whatever [sharing] killEffectCheck says; a non-party
+//      witness would be counted (observe) or not credited (enforce).
 //   2. OWN LOOT (OT3-82 containerView): A puts an item in the corpse -- it lands in A's copy
 //      only, so B's open of the same corpse does NOT show it. When the creature's roll is not
 //      empty, A and B each take the same rolled item and BOTH end up holding it.

@@ -328,3 +328,54 @@ test('4: tally: no human killer (a guard, a fall, the peer as holder): every wit
   const ob = off.add(2); off.add(1);
   assert.equal(off.kills.tallyCredit(ob, { recordId: ACTOR, cellKey: '0,0', killerId: 1 }), true);
 });
+
+// ---------------------------------------------------------------- 5. assists
+
+test('5: enforce: a non-party co-fighter (hit it, or it targeted them) keeps the stage; a mere witness does not', () => {
+  const h = harness({ mode: 'enforce' });
+  const a = h.add(1), helper = h.add(2), watcher = h.add(4), far = h.add(3, '30,30');
+  h.kills.noteFight('c:9', helper.id); // helper's spell landed on it
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id }); // the peer reported it
+  for (const p of [a, helper, watcher, far]) h.quests.handleEvent(p, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20, 'the target at death');
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20, 'the assist');
+  assert.equal(h.docs.get('c4')?.journal?.[QUEST], 10, 'the witness');
+  assert.equal(h.docs.get('c3')?.journal?.[QUEST], 20, 'cannot see the death: not its bystander');
+});
+
+test('5: the peer as holder with no fighter is the witness rule; an old fight is no assist; a fight after the death is not either', () => {
+  const h = harness({ mode: 'enforce' });
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9' });
+  h.quests.handleEvent(b, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20, 'no human fought it: every witness');
+  const o = harness({ mode: 'enforce' });
+  const oa = o.add(1), ob = o.add(2);
+  o.kills.noteFight('c:9', ob.id, Date.now() - KillEffects.ASSIST_MS - 1);
+  o.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: oa.id });
+  o.kills.noteFight('c:9', ob.id); // after the death: the next spawn's fight, not this one's
+  o.quests.handleEvent(ob, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(o.docs.get('c2')?.journal?.[QUEST], 10);
+  void a;
+});
+
+test('5: both orders: the helper\'s report before the killer\'s, and the tally for an assist', () => {
+  const h = harness({ mode: 'enforce' });
+  const a = h.add(1), b = h.add(2), w = h.add(3);
+  h.kills.noteFight('c:9', b.id);
+  const kill = { recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id };
+  assert.equal(h.kills.tallyCredit(b, kill), true, 'assist: tally');
+  assert.equal(h.kills.tallyCredit(w, kill), false, 'witness: no tally under enforce');
+  h.kills.noteKill(kill);
+  h.quests.handleEvent(b, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  h.quests.handleEvent(a, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20);
+  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20);
+  // The peer's unattributed copy goes to the fighters.
+  const p = harness({ mode: 'observe' });
+  const pa = p.add(1); p.add(2);
+  p.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: pa.id });
+  p.quests.handleEvent(p.peer, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(p.docs.get('c1')?.journal?.[QUEST], 20);
+  assert.equal(p.docs.get('c2')?.journal?.[QUEST], 10);
+});

@@ -618,8 +618,8 @@ export class Quests {
         return;
       }
       const credited = kill?.found === true
-        ? this.peerCredit(body, kill.killerId !== undefined
-          ? (h) => h.id === kill.killerId
+        ? this.peerCredit(body, (kill.fighters ?? []).length > 0
+          ? (h) => kill.fighters!.includes(h.id) // OT3-319: who fought it (killeffects.ts)
           : (h) => hasQuest(h) && cellsVisible(h.cellKey, kill.cellKey!))
         : this.peerCredit(body, hasQuest);
       // Max: the one peer runs every character's scripts, so its lower stage is another

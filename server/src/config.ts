@@ -162,6 +162,9 @@ export interface Config {
     peerJournalFallback: 'drop' | 'holders';
     /** OT3-319: NPC locals follow the character whose action set them (default on). */
     memberVarIsolation: boolean;
+    /** OT3-319: a human who hit an actor, or whom it targeted, this long before its death shares
+     *  the kill for killEffectCheck (default 30). */
+    killAssistSeconds: number;
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -771,6 +774,7 @@ function validate(t: Tree): Config {
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
+      killAssistSeconds: optNonNeg(t, 'sharing', 'killAssistSeconds', 30),
     },
     economy: {
       noDrop: reqBool(t, 'economy', 'noDrop'),

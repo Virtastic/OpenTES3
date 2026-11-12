@@ -497,7 +497,9 @@ export class WorldState {
   /** OT3-319: may this witness's own tally count the death? (core/killeffects.ts tallyCredit:
    *  the killer, the party sharing it and, OT3-319 assists, who fought it; [sharing]
    *  killEffectCheck decides what happens to a bystander.) Unset = every witness, as before. */
-  tallyCredit?: (p: Player, kill: { recordId: string; cellKey: string; killerId?: number }) => boolean;
+  tallyCredit?: (p: Player, kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number }) => boolean;
+  /** OT3-319: an actor's holder says it now fights this player (ActorAI combat): an assist. */
+  onFight?: (refKey: string, playerId: number) => void;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must
   // not be farmable. Off by default — a private or party campaign keeps vanilla loot.
@@ -601,7 +603,7 @@ export class WorldState {
   peerHolds?: (cellKey: string) => boolean;
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
-  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[] }) => void;
+  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number }) => void;
   /** OT3-292: the same death and credited humans, with the actor's address, for OnDeath delivery. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
@@ -1163,7 +1165,9 @@ export class WorldState {
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
       if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });
     }
-    if (recordId) this.onKill?.({ recordId: recordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
+    const vfoe = this.combatOf.get(ref.key); // OT3-319
+    if (recordId) this.onKill?.({ recordId: recordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses,
+      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}) });
     this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses); // OT3-269: OnDeath for the phase's credited only
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
@@ -1885,7 +1889,7 @@ export class WorldState {
     const out = { ...lToJs(body) as Record<string, JsLike> };
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
-      if (foe !== undefined) this.combatOf.set(ref.key, foe);
+      if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }
       else this.combatOf.delete(ref.key);
     }
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
@@ -1953,6 +1957,7 @@ export class WorldState {
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
+    const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];
     if (!phased) this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
@@ -1996,10 +2001,12 @@ export class WorldState {
         if (p.bot || !inPhase || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
         // OT3-319: a "kill N of X" gate (GetDeadCount, a Dead dialogue filter) is the killer's
         // and their party's, not every stranger's in sight -- unless nobody human killed it.
-        if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}) })) continue;
+        if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, refKey: ref.key,
+          ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}) })) continue;
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
-      this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
+      this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses,
+        refKey: ref.key, ...(foe !== undefined ? { foe } : {}) });
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
       if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses); // OT3-270: phase-relevant / story only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });

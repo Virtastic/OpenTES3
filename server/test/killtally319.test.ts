@@ -1,0 +1,61 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-319, end to end: a peer-held NPC's death names the peer (the holder), so the kill tally
+// goes to who FOUGHT it (ActorAI combat target, relayed hits) under [sharing] killEffectCheck.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const PEER_PASS = 'peer-secret-1';
+const REF = { __refnum: { index: 42, contentFile: 0 } };
+
+async function scene(t: { after(fn: () => unknown): void }, mode: 'observe' | 'enforce' | 'off') {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { killEffectCheck: mode } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('PlayerCellChange');
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant')).value as { epoch: number }).epoch;
+  const join = async (name: string, cellKey: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    c.playerId = (await c.joinAsNew(name)).playerId;
+    await c.waitEvent('JournalSync');
+    c.sendCellChange(cellKey, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === cellKey);
+    return c;
+  };
+  return { peer, epoch, killer: await join('Killer', '0,0'), watcher: await join('Watcher', '0,0'), far: await join('Far', '30,30') };
+}
+
+const tallies = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'WorldKillCount'
+  && (e.value as { refId?: string }).refId === 'smuggler').length;
+
+async function fight(s: Awaited<ReturnType<typeof scene>>) {
+  s.peer.sendEvent('ActorAI', { cellKey: '0,0', epoch: s.epoch, ref: REF, combat: s.killer.playerId });
+  s.peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: s.epoch, ref: REF, killerPlayerId: s.peer.playerId, deathNo: 1, killedRecordId: 'smuggler' });
+  s.peer.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
+  for (const c of [s.killer, s.watcher, s.far]) await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+}
+
+test('enforce: the NPC\'s combat target gets the tally, a witness who never fought does not, far away nothing', async (t) => {
+  const s = await scene(t, 'enforce');
+  await fight(s);
+  assert.equal(tallies(s.killer), 1);
+  assert.equal(tallies(s.watcher), 0);
+  assert.equal(tallies(s.far), 0);
+});
+
+test('observe (default): the witness is still counted for, as before', async (t) => {
+  const s = await scene(t, 'observe');
+  await fight(s);
+  assert.equal(tallies(s.killer), 1);
+  assert.equal(tallies(s.watcher), 1);
+  assert.equal(tallies(s.far), 0);
+});

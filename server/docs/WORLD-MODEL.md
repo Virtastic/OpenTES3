@@ -266,8 +266,14 @@ journal stage that `story-kills.json` links to an actor, or a global that an OnD
 attached to it writes, reported within 15 s of that actor's death in a cell the reporter sees,
 belongs to the killer, or to a party member that party credit would credit, or to every witness
 when the death names no killer. Anyone else is a bystander. `[sharing] killEffectCheck` defaults
-to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report. The killer is
-whoever landed the last hit, so a co-fighter outside the killer's party counts as a bystander.
+to **observe** (`omwmp_kill_effect_bystander_total`). `enforce` drops the report.
+
+Who killed it (OT3-319): `ActorDeath.killerPlayerId` is the holder that reported the death, so a
+peer-held NPC's death names the sim peer, and the server never sees a melee blow (the peer's
+avatar swings). The killer is therefore everyone who fought it: the actor's combat target when it
+died, and every human it targeted (`ActorAI combat`) or whose relayed hit landed on it (spells,
+test hooks) within `[sharing] killAssistSeconds` (30) before it died. If no human fought it, every
+witness gets the effect. A melee co-fighter the NPC never targeted is still a bystander.
 A sim-peer journal entry with no causer at such a stage credits the killer only.
 The same rule covers what else a dead NPC's OnDeath script does to the player (OT3-319): a faction
 change (PCRaiseRank, PCExpell, ModPCFacRep: Trebonius, Varus Vantinius), a topic (AddTopic, from a

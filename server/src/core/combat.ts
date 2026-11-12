@@ -83,6 +83,8 @@ interface CombatCtx {
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
   /** OT3-274: a blow/spell/projectile routed to a variant: the attacker is fighting it (ghosts). */
   ghostFight?(p: Player, cellKey: string, refKey: string, vphase: string): void;
+  /** OT3-319: a human's harmful hit on an actor reached its holder (kill assists, killeffects.ts). */
+  actorHit?(p: Player, cellKey: string, refKey: string): void;
 }
 
 function coord(v: LValue | undefined): number | undefined {
@@ -427,6 +429,7 @@ export class Combat {
     const owner = this.resolveOwner(player, target, 'CombatHit');
     if (!owner) return;
     owner.peer.sendEvent('CombatHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, ...this.routedField() });
+    if (target.kind === 'actor' && !player.system) this.ctx.actorHit?.(player, target.cellKey, target.ref.key); // OT3-319
   }
 
   private spellHit(player: Player, body: LTable): void {
@@ -505,6 +508,7 @@ export class Combat {
     // A heal on a downed party member stands them up; a corpse has nothing to apply it to.
     if (target.kind === 'player' && beneficial && heals && this.ctx.revive?.(player, target.playerId)) return;
     owner.peer.sendEvent('CombatSpellHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, beneficial, ...this.routedField() });
+    if (target.kind === 'actor' && !beneficial && !player.system) this.ctx.actorHit?.(player, target.cellKey, target.ref.key); // OT3-319
   }
 
   // Cosmetic mirrors: relayed to the sender's cell, excluding the sender (who already

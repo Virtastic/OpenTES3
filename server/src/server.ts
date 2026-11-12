@@ -682,8 +682,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return quests.creditEligible(killer, m);
     },
   });
-  world.onKill = (kill) => { killEffects.noteKill(kill); hooks.actorKilled(kill); }; // OT3-292
+  world.onKill = (kill) => {
+    killEffects.noteKill(kill); // OT3-292 / OT3-319
+    hooks.actorKilled({ recordId: kill.recordId, cellKey: kill.cellKey, ...(kill.killerId !== undefined ? { killerId: kill.killerId } : {}), witnesses: kill.witnesses });
+  };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
+  world.onFight = (refKey, playerId) => killEffects.noteFight(refKey, playerId); // OT3-319 assists
+  KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {
     if (p.system || p.bot) return undefined;
@@ -892,6 +897,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   const combat = new Combat({
     roster,
+    actorHit: (p, _ck, refKey) => killEffects.noteFight(refKey, p.id), // OT3-319 assists
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
     maxHitDamage: config.limits.maxHitDamage,

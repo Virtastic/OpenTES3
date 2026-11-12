@@ -19,8 +19,15 @@
 //   BYSTANDER.
 //
 // [sharing] killEffectCheck: off | observe (default: count + log, apply anyway) | enforce (the
-// bystander's report is not applied to their character). Observe first: the killer is the
-// finishing blow's avatar, so a co-fighter outside the killer's party is a bystander here.
+// bystander's report is not applied to their character).
+//
+// OT3-319: WHO KILLED IT. ActorDeath's killerPlayerId is the HOLDER that reported the death
+// (actors.lua ownIdFn), so a peer-held NPC's death names the sim peer: no human. The server never
+// sees a melee blow either (the peer's avatar swings, combat.lua), so "the killer" is the set of
+// FIGHTERS: a human killerId (a degraded-mode holder), the actor's combat target at death, and
+// every human it targeted (ActorAI combat) or who landed a relayed hit on it (combat.ts:
+// spells, test hooks) within ASSIST_MS. No fighter = the witness rule. A co-fighter in melee whom
+// the NPC never targeted is still a bystander: hence observe.
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { cellsVisible } from './movement';
@@ -44,20 +51,65 @@ export interface KillEffectsCtx {
   isHuman?(id: number): boolean;
 }
 
-interface Death { recordId: string; cellKey: string; killerId?: number; at: number }
+/** A death as noteKill / tallyCredit hear it (worldstate.ts actorDeath / variantDeath). */
+export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number }
+// `fighters`: the humans who fought it (OT3-319): a human killerId, the actor's last combat
+// target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
+// known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
+interface Death { recordId: string; cellKey: string; fighters: number[]; at: number }
 
 export class KillEffects {
   static WINDOW_MS = 15_000;
+  /** OT3-319: a hit on (or being the target of) an actor this long before its death is an assist. */
+  static ASSIST_MS = 30_000;
   private static readonly MAX = 256;
   private deaths: Death[] = [];
+  // refKey -> human id -> when they last hit it or it last targeted them.
+  private fights = new Map<string, Map<number, number>>();
+
+  /** OT3-319: `playerId` hit actor `refKey` (combat.ts) or became its combat target (ActorAI). */
+  noteFight(refKey: string, playerId: number, now = Date.now()): void {
+    if (this.ctx.mode() === 'off' || (this.ctx.isHuman && !this.ctx.isHuman(playerId))) return;
+    let m = this.fights.get(refKey);
+    if (!m) {
+      if (this.fights.size >= 4096) this.pruneFights(now);
+      this.fights.set(refKey, (m = new Map()));
+    }
+    m.set(playerId, now);
+  }
+
+  private pruneFights(now: number): void {
+    for (const [k, m] of this.fights) {
+      for (const [id, at] of m) if (now - at > KillEffects.ASSIST_MS) m.delete(id);
+      if (m.size === 0) this.fights.delete(k);
+    }
+  }
+
+  /** The humans credited with fighting this death (see Death.fighters). */
+  fightersOf(kill: KillInfo, now = Date.now()): number[] {
+    const out = new Set<number>();
+    const human = (id: number | undefined): id is number => id !== undefined && (this.ctx.isHuman?.(id) ?? true);
+    if (human(kill.killerId)) out.add(kill.killerId);
+    if (human(kill.foe)) out.add(kill.foe);
+    for (const [id, at] of (kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined) ?? []) {
+      if (now - at <= KillEffects.ASSIST_MS) out.add(id);
+    }
+    return [...out];
+  }
+
+  /** Is `p` the death's own: a fighter, a party member sharing a fighter's kill, or anyone when no human fought it? */
+  private owns(fighters: number[], p: Player): boolean {
+    return fighters.length === 0 || fighters.includes(p.id) || fighters.some((f) => this.ctx.sharesKill(f, p));
+  }
 
   constructor(private readonly ctx: KillEffectsCtx) {}
 
   /** worldstate onKill: one call per death (shared or a variant's). */
-  noteKill(kill: { recordId: string; cellKey: string; killerId?: number }, now = Date.now()): void {
+  noteKill(kill: KillInfo, now = Date.now()): void {
     if (this.ctx.mode() === 'off') return;
     this.prune(now);
-    this.deaths.push({ recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, ...(kill.killerId !== undefined ? { killerId: kill.killerId } : {}), at: now });
+    this.deaths.push({ recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters: this.fightersOf(kill, now), at: now });
+    if (kill.refKey !== undefined) this.fights.delete(kill.refKey);
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 
@@ -67,7 +119,7 @@ export class KillEffects {
     let own = false, foreign: Death | undefined;
     for (const d of this.deaths) {
       if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
-      if (d.killerId === undefined || d.killerId === reporter.id || this.ctx.sharesKill(d.killerId, reporter)) own = true;
+      if (this.owns(d.fighters, reporter)) own = true;
       else foreign ??= d;
     }
     return own ? undefined : foreign;
@@ -101,20 +153,19 @@ export class KillEffects {
    *  Yes for a death no human is named for (a guard, a fall: every witness, as before), the
    *  killer, a party member sharing the kill and an assist; a bystander is counted (observe) or
    *  not credited (enforce). Off: every witness. */
-  tallyCredit(p: Player, kill: { recordId: string; cellKey: string; killerId?: number }): boolean {
-    const mode = this.ctx.mode();
-    if (mode === 'off' || p.system === true || kill.killerId === undefined || kill.killerId === p.id) return true;
-    if (this.ctx.isHuman && !this.ctx.isHuman(kill.killerId)) return true; // the holder, not a killer
-    if (this.ctx.sharesKill(kill.killerId, p)) return true;
-    return this.flag(p, 'tally', kill.recordId, { ...kill, at: Date.now() });
+  tallyCredit(p: Player, kill: KillInfo, now = Date.now()): boolean {
+    if (this.ctx.mode() === 'off' || p.system === true) return true;
+    const fighters = this.fightersOf(kill, now);
+    if (this.owns(fighters, p)) return true;
+    return this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
   }
 
   /** The killer of a recent death linked to this stage (the peer's unattributed journal). */
-  killerOfStage(quest: string, index: number, now = Date.now()): { found: boolean; killerId?: number; cellKey?: string } {
+  killerOfStage(quest: string, index: number, now = Date.now()): { found: boolean; fighters?: number[]; cellKey?: string } {
     this.prune(now);
     for (let i = this.deaths.length - 1; i >= 0; i--) {
       const d = this.deaths[i]!;
-      if (this.ctx.isKillStage(d.recordId, quest, index)) return { found: true, cellKey: d.cellKey, ...(d.killerId !== undefined ? { killerId: d.killerId } : {}) };
+      if (this.ctx.isKillStage(d.recordId, quest, index)) return { found: true, cellKey: d.cellKey, fighters: d.fighters };
     }
     return { found: false };
   }
@@ -122,7 +173,7 @@ export class KillEffects {
   private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic' | 'tally', what: string, d: Death): boolean {
     const mode = this.ctx.mode();
     metrics.killEffectBystander.inc({ kind, mode });
-    log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, killerId: d.killerId, mode });
+    log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, fighters: d.fighters, mode });
     return mode !== 'enforce';
   }
 
