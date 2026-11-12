@@ -1974,11 +1974,16 @@ window.omw = (function(){
              // validation (speed/teleport/no-clip), which the sim peer makes possible for the
              // first time and which is NOT yet implemented. Until it is, treat player position
              // as client-authored and say so rather than implying a URL block secures it.
+             // OT3-278: THE HARNESS LOGIN SWITCHES ARE LOOPBACK-ONLY. A password in a query string
+             // (history, Referer, screenshots) is never honoured on a served page; the harness
+             // (wasm-build/mp-harness.mjs) always loads this page from 127.0.0.1. The page cannot
+             // read the engine's test-hooks flag before boot, and production is never loopback.
+             var harnessHost = /^(127\.0\.0\.1|localhost|\[::1\]|::1)$/.test(location.hostname);
              var mpName = (/[?&]name=([^&]+)/.exec(location.search)||[])[1];
-             var mpPass = (/[?&]pass=([^&]+)/.exec(location.search)||[])[1];
+             var mpPass = harnessHost ? (/[?&]pass=([^&]+)/.exec(location.search)||[])[1] : undefined;
              // Harness mode: &mpauto=1&mpuser=<account> auto-registers/logs in with the
              // fixed harness password (wasm-build/mp-harness.mjs).
-             if (/[?&]mpauto=1\b/.test(location.search)){
+             if (harnessHost && /[?&]mpauto=1\b/.test(location.search)){
                var mpUser = (/[?&]mpuser=([^&]+)/.exec(location.search)||[])[1];
                mpName = mpUser || mpName || 'harness';
                mpPass = 'harness-pass-1';
@@ -2792,6 +2797,22 @@ window.omw = (function(){
                    FS.writeFile(ucfg, txt); append('[cfg] ?aa applied to user settings: ' + want);
                  }
                } catch(e){ append('[cfg override err] '+e,'err'); }
+               // OT3-278: ONLINE, THE ACTORS PROCESSING RANGE HAS A FLOOR. The engine's rest check
+               // (actors.cpp enemies nearby) and which peer-moved NPCs are drawn both read it, so a
+               // player who lowered it in Options could rest beside a hostile just outside the
+               // shrunk radius. Raising it stays allowed; below this page's online default is clamped.
+               try {
+                 var ucfg2 = __userRoot + '/config/openmw/settings.cfg';
+                 var floorR = Number(TIER.actors) || 7168;
+                 if (ENV.OPENMW_MP_URL && FS.analyzePath(ucfg2).exists) {
+                   var t2 = FS.readFile(ucfg2, {encoding:'utf8'});
+                   var mR = /^actors processing range\s*=\s*(\d+)\s*$/m.exec(t2);
+                   if (mR && Number(mR[1]) < floorR) {
+                     FS.writeFile(ucfg2, t2.replace(/^actors processing range\s*=.*$/m, 'actors processing range = ' + floorR));
+                     append('[cfg] actors processing range ' + mR[1] + ' raised to the online floor ' + floorR);
+                   }
+                 }
+               } catch(e){ append('[cfg range clamp err] '+e,'err'); }
                window.__omwSyncfs();
              } catch(e){ append('[idbfs setup err] '+e,'err'); }
              try { window.__idbfsReadyResolve(); } catch(e){}

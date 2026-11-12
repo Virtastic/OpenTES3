@@ -135,3 +135,17 @@ test('OT3-278 layout contract: overlays yield to engine windows, not to our own 
   assert.match(html, /width:min\(440px, 42vw\)/);
   assert.match(html, /height:min\(190px, 24vh\)/);
 });
+
+test('OT3-278: the harness login switches (mpauto, pass) are honoured on loopback pages only', opts, () => {
+  assert.match(html, /var harnessHost = \/\^\(127\\\.0\\\.0\\\.1\|localhost/);
+  assert.match(html, /var mpPass = harnessHost \? /);
+  assert.match(html, /if \(harnessHost && \/\[\?&\]mpauto=1/);
+});
+
+test('OT3-278: online, a lowered actors processing range is raised to the page\'s online floor', opts, () => {
+  const i = html.indexOf('ONLINE, THE ACTORS PROCESSING RANGE HAS A FLOOR');
+  assert.ok(i > 0);
+  const blk = html.slice(i, i + 1400);
+  assert.match(blk, /if \(ENV\.OPENMW_MP_URL && FS\.analyzePath\(ucfg2\)\.exists\)/);
+  assert.match(blk, /Number\(mR\[1\]\) < floorR/);
+});
