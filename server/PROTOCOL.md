@@ -822,8 +822,7 @@ completion; clients only announce intent and draw what they are told. State mach
 them: a party member anywhere, or (`reviveBy = "anyone"`) any human in the same or a visible
 cell (`cellsVisible`). Downed players count as candidates, so the last one standing still goes
 down and the wipe rule below decides. Nobody at all, `bleedOutSec` exhausted within
-`downsWindowMin` (the down after the last entry), or the first death report within 2 min after
-a downed disconnect: the usual respawn at once. `downedWhenAlone = true` always downs. The 5 s
+`downsWindowMin` (the down after the last entry): the usual respawn at once. `downedWhenAlone = true` always downs. The 5 s
 `PlayerDeath` resend while downed, or during the protection window, is ignored; one within
 10 s after a downed respawn re-sends that respawn (no new penalty).
 
@@ -880,7 +879,23 @@ then the body's name, then "Someone".
   death (vanilla), so a revived player re-summons.
 - `PlayerDownedEnd {id, reason: "bleedout"|"giveup"|"wipe"|"disconnect"}` — the marker clears;
   except for `disconnect` the usual respawn `PlayerResurrect {cellKey,x,y,z, restoreHp:true,
-  weakened?}` follows to the player.
+  weakened?}` follows to the player. `disconnect` goes to the other viewers and the peers only:
+  the body left with the session, the down itself is kept (below).
+
+**A drop while downed (resume).** The downed player's disconnect PARKS the down by character:
+no body, no marker and no revive while they are away, and the bleed clock keeps running on the
+server (the time away is never paused). When that character next enters the world (a resume, a
+fresh login, a switch back; `onJoin` in handleReady) with a body the doc holds dead (hp 0), the
+same down goes on under the new session id with what is left: `PlayerDowned {..., resumed: true}`
+to the audience (the player themselves included) and the peers, so the overlay, rings and the
+avatar laid down come back from that one message. If the bleed ran out while they were away,
+their first death report within 15 s of the join is the respawn, with the penalty, once (and at
+15 s it is sent anyway). A character that comes back alive is not downed (never an untouchable
+walking body); the parked clock still ends it as a bleed-out respawn, and a real death before
+then takes the same down up (no new down). Downs are in memory: after a restart a body that
+joins dead with no down to take up gets one plain respawn on its first death report (one
+penalty, never a fresh down). A reviver's drop cancels the hold (`reviver_left`); their new
+session gets the late-joiner sync (no hold, no ring).
 - `ReviveResult {ok: false, id, reason: too_far|busy|already|not_downed|not_allowed|self|not_facing}` — to
   the requester only. (`ok: true` is never sent: success is the `ReviveState` broadcast.)
 

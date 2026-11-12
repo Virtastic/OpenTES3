@@ -593,6 +593,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     helperCredit: (rescuer, rescued) => helperRewards.reviveReward(rescued, rescuer), // gold granted (0 = none), shown in the reviver's toast
     onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
     peers: () => allPeersImpl(), // part 4: the peers enforce it on the avatars
+    bodyDead: (p) => (playerStore.getCached(p.charId)?.stats?.dynamic?.hp?.c ?? 1) <= 0, // OT3-294 resume: the engine restores this body dead
   }) : undefined;
   if (downed) {
     api.downed = {

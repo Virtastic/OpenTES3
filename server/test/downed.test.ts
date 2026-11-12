@@ -32,7 +32,7 @@ function mk(id: number, cellKey = '0,0', x = 0, y = 0, z = 0): P {
     pose: { x, y, z, yaw: 0, pitch: 128, flags: 0, animVel: 0, counter: 0 } } as unknown as P;
 }
 
-function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?: Set<number> } = {}) {
+function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?: Set<number>; alive?: Set<string> } = {}) {
   let now = 1_000_000;
   let seq = 0;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -59,6 +59,8 @@ function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?:
     maxHealth: () => 80,
     helperCredit: (r, v) => void credits.push({ rescuer: r.id, rescued: v.id }),
     onDown: (p) => void downs.push(p.id),
+    // Every body joins dead unless its charId is in opts.alive (the doc's hp).
+    bodyDead: (p) => !(opts.alive?.has(p.charId) ?? false),
   });
   const advance = (ms: number) => {
     const until = now + ms;
@@ -322,19 +324,17 @@ test('party wipe is called off when a rescuer turns up', () => {
   assert.equal(r.respawns.length, 0);
 });
 
-test('disconnects: the downed player respawns (with the penalty) on their return; the reviver\'s cancels', () => {
+test('disconnects: the down is parked (body gone for the viewers), nothing respawns while away', () => {
   const r = rig();
   r.add(mk(1), mk(2, '0,0', 50));
   r.d.onDeath(r.players.get(1)!);
-  const back = r.players.get(1)!;
   r.players.delete(1);
   r.d.onDisconnect(1);
   assert.equal(r.d.isDowned(1), false);
   assert.equal(r.named('PlayerDownedEnd').at(-1)!.body.reason, 'disconnect');
   assert.equal(r.respawns.length, 0, 'nobody to send a respawn to while they are gone');
-  r.advance(30_000);
-  r.add(back);
-  assert.equal(r.d.onDeath(back), 'respawn', 'the death report on return is a straight respawn');
+  r.d.start(r.players.get(2)!, 1);
+  assert.equal(r.named('ReviveResult').at(-1)!.body.reason, 'not_downed', 'no hold on a body that left with its session');
 });
 
 test('late joiner: entering the cell yields the downed states there (and the active hold)', () => {
@@ -453,7 +453,11 @@ test('death penalty: on bleed-out, give-up and the return after a disconnect; ne
   r.players.delete(1); r.d.onDisconnect(1); flush();
   assert.equal(penalties, 2, 'not at the disconnect itself (nobody to respawn)');
   r.add(v); die();
-  assert.equal(penalties, 3, 'on the death report after they return');
+  assert.equal(r.d.isDowned(1), true, 'the same down goes on (came back alive, died again)');
+  flush();
+  assert.equal(penalties, 2, 'taking the down up is not dying');
+  r.advance(45_000); flush();
+  assert.equal(penalties, 3, 'its bleed-out, once');
 });
 
 test('respawn plugin in downed mode: a straight respawn fires the respawn hook once; a resend re-sends without it', () => {
@@ -704,4 +708,162 @@ test('a protected player can revive someone; going down right after the window i
   assert.equal(r.d.onDeath(r.players.get(1)!), 'down', 'the reviver goes down: their hold on 2 is cancelled');
   assert.equal(r.d.reviverOf(2), undefined);
   assert.equal(r.named('PlayerDowned').filter((e) => e.body.id === 1).at(-1)!.body.bleedTotalMs, 30_000, 'second down in the window');
+});
+
+// ---------------------------------------------------------------- OT3-294 resume: a drop while downed
+
+/** The same character back on a new session id (ids are per session). */
+function back(old: P, id: number): P { return { ...old, id } as P; }
+
+test('resume within the bleed: the down goes on with the time away gone, the viewers see the body again, and it can be revived', () => {
+  const r = rig();
+  const a = mk(1), b = mk(2, '0,0', 50);
+  r.add(a, b);
+  r.d.onDeath(a);
+  r.advance(10_000);
+  r.players.delete(1); r.d.onDisconnect(1);
+  r.advance(5_000);
+  const a2 = back(a, 11);
+  r.add(a2); r.d.onJoin(a2);
+  assert.equal(r.d.isDowned(11), true);
+  assert.equal(r.d.isRepeatDeath(11), true, 'the death resend after the resume is not a new death');
+  assert.equal(r.d.onDeath(a2), 'resend');
+  const self = r.sent.filter((e) => e.to === 11 && e.name === 'PlayerDowned').at(-1)!;
+  assert.equal(self.body.bleedMs, 30_000, 'the bleed kept running while away');
+  assert.equal(self.body.bleedTotalMs, 45_000);
+  assert.equal(self.body.resumed, true);
+  assert.equal(r.sent.filter((e) => e.to === 2 && e.name === 'PlayerDowned').at(-1)!.body.id, 11, 'the viewer sees the body again, new id');
+  r.d.start(b, 11);
+  r.advance(5000);
+  assert.equal(r.d.isDowned(11), false);
+  assert.ok(r.sent.some((e) => e.to === 11 && e.name === 'PlayerResurrect' && e.body.standUp === true));
+  assert.equal(r.d.isProtected(11), true, 'up with the protection window');
+  assert.equal(r.respawns.length, 0);
+});
+
+test('resume: the remaining bleed runs out after the return: a normal bleed-out on the original clock', () => {
+  const r = rig();
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  r.advance(40_000);
+  const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+  r.advance(4_999);
+  assert.equal(r.respawns.length, 0);
+  r.advance(1);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]), [[11, 'bleedout']]);
+});
+
+test('the bleed expires while away (short or long absence): one straight respawn on return, never a new down', () => {
+  for (const awayMs of [50_000, 10 * 60_000, 3 * 3_600_000]) {
+    const r = rig();
+    const a = mk(1); r.add(a, mk(2, '0,0', 50));
+    r.d.onDeath(a);
+    r.players.delete(1); r.d.onDisconnect(1);
+    r.advance(awayMs);
+    assert.equal(r.respawns.length, 0, 'nobody to respawn while away');
+    const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+    assert.equal(r.d.isDowned(11), false);
+    assert.equal(r.d.onDeath(a2), 'respawn', `${awayMs}: the death report is the owed respawn`);
+    assert.equal(r.d.isDowned(11), false, 'no free extra down');
+    r.advance(5000);
+    assert.equal(r.d.onDeath(a2), 'again', 'its resend: no second penalty');
+    r.advance(60_000);
+    assert.equal(r.respawns.length, 0, 'the backstop does not fire after the report collected it');
+  }
+});
+
+test('a respawn owed is never skipped: no death report within the deadline -> respawned anyway, once', () => {
+  const r = rig();
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  r.advance(60_000);
+  const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+  r.advance(15_000);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]), [[11, 'away']]);
+  r.advance(60_000);
+  assert.equal(r.respawns.length, 1);
+});
+
+test('back with a living body (doc hp > 0): not downed, not untouchable; the parked clock still respawns them, or a real death takes the same down up', () => {
+  const r = rig({}, { alive: new Set(['c1']) });
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  r.advance(5_000);
+  const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+  assert.equal(r.d.untouchable(11), false, 'no invulnerable walking body');
+  r.advance(40_000);
+  assert.deepEqual(r.respawns.map((x) => [x.id, x.reason]), [[11, 'bleedout']], 'the bleed-out on the server clock');
+
+  const q = rig({}, { alive: new Set(['c1']) });
+  const b = mk(1); q.add(b, mk(2, '0,0', 50));
+  q.d.onDeath(b);
+  q.players.delete(1); q.d.onDisconnect(1);
+  q.advance(5_000);
+  const b2 = back(b, 11); q.add(b2); q.d.onJoin(b2);
+  q.advance(5_000);
+  assert.equal(q.d.onDeath(b2), 'down');
+  assert.equal(q.sent.filter((e) => e.to === 11 && e.name === 'PlayerDowned').at(-1)!.body.bleedMs, 35_000, 'the same down, not a fresh 45 s');
+  assert.equal(q.downs.length, 2, 'onDown ran again for the new session (trade/dialogue teardown)');
+});
+
+test('server restart (downs forgotten): a body that joins dead with nothing to take up is one plain respawn', () => {
+  const r = rig();
+  const a = mk(11); r.add(a, mk(2, '0,0', 50));
+  r.d.onJoin(a);
+  assert.equal(r.d.onDeath(a), 'respawn', 'not a fresh down from scratch');
+  r.advance(5000);
+  assert.equal(r.d.onDeath(a), 'again');
+  r.advance(60_000);
+  assert.equal(r.respawns.length, 0, 'no backstop: the plugin respawns on the report, once');
+  // After the join window a real death is a normal down again.
+  r.advance(30_000);
+  assert.equal(r.d.onDeath(a), 'down');
+});
+
+test('another character of the same account joining changes nothing; the parked one keeps its clock', () => {
+  const r = rig({}, { alive: new Set(['c1b']) });
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  const other = { ...mk(12), accountKey: 'a1', charId: 'c1b' } as P;
+  r.add(other); r.d.onJoin(other);
+  assert.equal(r.d.isDowned(12), false);
+  r.advance(45_000);
+  r.players.delete(12); r.d.onDisconnect(12);
+  const a2 = back(a, 13); r.add(a2); r.d.onJoin(a2);
+  assert.equal(r.d.onDeath(a2), 'respawn', 'bled out during the switch');
+});
+
+test('the reviver drops mid-hold and resumes: no ghost hold for anyone, the resumed reviver can hold again', () => {
+  const r = rig({}, { alive: new Set(['c2']) });
+  const a = mk(1), b = mk(2, '0,0', 50);
+  r.add(a, b);
+  r.d.onDeath(a);
+  r.d.start(b, 1);
+  r.players.delete(2); r.d.onDisconnect(2);
+  assert.equal(r.d.reviverOf(1), undefined);
+  assert.equal(r.sent.filter((e) => e.to === 1 && e.name === 'ReviveState').at(-1)!.body.reason, 'reviver_left');
+  const b2 = back(b, 22); r.add(b2); r.d.onJoin(b2);
+  const mark = r.sent.length;
+  r.d.syncTo(b2);
+  const sync = r.sent.slice(mark).filter((e) => e.to === 22);
+  assert.deepEqual(sync.map((e) => e.name), ['PlayerDowned'], 'the down, and no ReviveState: no ring');
+  r.d.start(b2, 1);
+  assert.equal(r.d.reviverOf(1), 22);
+});
+
+test('abuse: dropping while downed never heals, never skips the penalty, never adds a down', () => {
+  const r = rig({ bleedMs: [45_000, 30_000] });
+  const a = mk(1); r.add(a, mk(2, '0,0', 50));
+  r.d.onDeath(a);
+  r.players.delete(1); r.d.onDisconnect(1);
+  const a2 = back(a, 11); r.add(a2); r.d.onJoin(a2);
+  r.d.giveUp(a2);
+  assert.deepEqual(r.respawns.map((x) => x.reason), ['giveup'], 'the downed state is real after a resume (give up works)');
+  r.advance(11_000);
+  assert.equal(r.d.onDeath(a2), 'down');
+  assert.equal(r.sent.filter((e) => e.to === 11 && e.name === 'PlayerDowned').at(-1)!.body.downs, 2, 'the resumed down counted once, not twice');
 });

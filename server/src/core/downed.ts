@@ -9,9 +9,16 @@
 //
 // States per downed player:   DOWNED(bleeding) <-> DOWNED(held: bleed paused, hold running)
 //   -> REVIVED (hold completes / Restore Health spell)  -> up, protected for reviveProtectSec
-//   -> ENDED   (bleed-out / give-up / party wipe / disconnect) -> respawn (penalty applies)
-// Everything is in memory: a restart forgets downs (the client re-sends PlayerDeath every 5 s,
-// so a downed player on a restarted server is simply downed again or respawned).
+//   -> ENDED   (bleed-out / give-up / party wipe) -> respawn (penalty applies)
+//   -> AWAY    (the owner's connection dropped) -> the down is PARKED by character: the body
+//      leaves the world with the session (no marker, no revive while away), the bleed clock keeps
+//      running on the server, and the character's next join (resume, fresh login, coming back
+//      from another character) takes it up again with whatever is left -- or, if it ran out while
+//      they were away, respawns them once, with the penalty. The server clock decides; when they
+//      come back does not (OT3-294 resume).
+// Everything is in memory: a restart forgets downs. A character whose body arrives in a session
+// already dead (doc hp 0) with no down to take up respawns on its first death report: one plain
+// respawn, one penalty, never a second down from scratch.
 
 import type { Player } from './players';
 import { cellsVisible } from './movement';
@@ -19,7 +26,7 @@ import { log } from '../log';
 
 export type ReviveBy = 'anyone' | 'party';
 export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing';
-export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect';
+export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect' | 'away';
 /** Why the reviver's client let go (downed.lua cancelCause + its own presses), for the log only. */
 const CLIENT_CAUSES = new Set(['released', 'menu', 'combat', 'knocked', 'too_far', 'down', 'toggle', 'replaced',
   // OT3-294 touch: the page's Hold-to-revive button (downed.lua pageRelease).
@@ -43,8 +50,10 @@ export interface DownedRules {
 
 export const REVIVE_FATIGUE_FRACTION = 0.25;
 export const WIPE_NOTICE_MS = 5_000;
-/** A downed player who disconnects respawns (with the penalty) on the death report after they return. */
-export const FORFEIT_MS = 2 * 60_000;
+/** A character joining with a dead body is answered by its first death report this soon after
+ *  the join (the client re-sends it every 5 s); a down that bled out while they were away is
+ *  respawned at this deadline even if no report comes (the penalty is never skipped). */
+export const ARRIVED_DEAD_MS = 15_000;
 /** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend. */
 export const RESEND_GUARD_MS = 10_000;
 const HELP_BURST = 2;
@@ -73,6 +82,9 @@ export interface DownedDeps {
   helperCredit?(rescuer: Player, rescued: Player): number | void;
   /** Just went down (end their trade, etc.). */
   onDown?(p: Player): void;
+  /** The character's stored body is dead (doc hp <= 0) as this session joins: the engine
+   *  restores it dead, so a parked down can be taken up without a living, untouchable body. */
+  bodyDead?(p: Player): boolean;
   /** Part 4: every sim peer (all regions). The peer resolves most damage itself, so it hears
    *  PlayerDowned / PlayerRevived / PlayerDownedEnd too; each keeps the set for whatever
    *  avatar body it holds or later spawns (region handoff, restart). */
@@ -104,7 +116,9 @@ export class Downed {
   private readonly history = new Map<string, number[]>(); // charId -> down times (in memory only)
   private readonly protectUntil = new Map<number, number>();
   private readonly ended = new Map<number, number>(); // id -> when they last respawned out of downed
-  private readonly forfeit = new Map<string, number>(); // charId -> disconnected while downed at
+  private readonly away = new Map<string, Down>(); // charId -> a down whose owner is offline (clock running)
+  private readonly owed = new Map<string, number>(); // charId -> bled out while away at (respawn owed)
+  private readonly arrivedDead = new Map<number, { until: number; owed: boolean; timer?: Timer }>(); // id -> joined with a dead body
   private readonly help = new Map<number, { tokens: number; at: number }>();
 
   constructor(private readonly rules: DownedRules, private readonly d: DownedDeps) {}
@@ -133,7 +147,8 @@ export class Downed {
   // ---------------------------------------------------------------- death
 
   /** A PlayerDeath. 'down' = now downed (everyone told); 'resend' = already handled, ignore;
-   *  'respawn' = respawn now (nobody can reach them, downs exhausted, forfeited);
+   *  'respawn' = respawn now (nobody can reach them, downs exhausted, bled out while away, came
+   *  back already dead with no down to take up);
    *  'again' = the client's resend after a respawn already went out: send it again, no new
    *  penalty. */
   onDeath(p: Player): 'down' | 'resend' | 'respawn' | 'again' {
@@ -143,11 +158,14 @@ export class Downed {
     const endedAt = this.ended.get(p.id);
     if (endedAt !== undefined && now - endedAt < RESEND_GUARD_MS) return 'again';
     this.cancelHoldBy(p.id, 'reviver_down');
-    const f = this.forfeit.get(p.charId);
-    if (f !== undefined) {
-      this.forfeit.delete(p.charId);
-      if (now - f < FORFEIT_MS) return this.straight(p, 'forfeit');
+    const arrived = this.arrivedDead.get(p.id);
+    if (arrived) {
+      this.dropArrived(p.id);
+      if (now <= arrived.until) return this.straight(p, arrived.owed ? 'bled_out_away' : 'arrived_dead');
     }
+    // Came back alive and died for real while the old down still bleeds: the same down goes on.
+    if (this.away.has(p.charId)) { this.takeUp(p, this.away.get(p.charId)!); return 'down'; }
+    if (this.owed.has(p.charId)) { this.owed.delete(p.charId); return this.straight(p, 'bled_out_away'); }
     const past = (this.history.get(p.charId) ?? []).filter((t) => now - t < this.rules.windowMs);
     this.history.set(p.charId, past);
     if (past.length >= this.rules.bleedMs.length) return this.straight(p, 'downs_exhausted');
@@ -344,18 +362,104 @@ export class Downed {
     if (busy && this.reviving.has(p.id)) this.cancelHoldBy(p.id, 'busy');
   }
 
-  /** By id: the roster has already let go of the leaving player. */
+  /** By id: the roster has already let go of the leaving player. A down in progress is PARKED
+   *  (see the header): the viewers and the peers hear it end ('disconnect': the body leaves with
+   *  the session), the bleed clock keeps running, and the character's next join takes it up. */
   onDisconnect(id: number): void {
     this.cancelHoldBy(id, 'reviver_left');
     const s = this.downed.get(id);
-    if (s) {
-      this.forfeit.set(s.charId, this.d.now());
-      this.end(s, 'disconnect', false);
-    }
+    if (s) this.park(s);
     this.protectUntil.delete(id);
     this.help.delete(id);
     this.ended.delete(id);
+    this.dropArrived(id);
     if (this.downed.size > 0) this.checkWipe();
+  }
+
+  /** In the world (handleReady, every join: resume, fresh login, a switch back). Takes up a
+   *  parked down of this character when its body comes back dead; marks a dead body with
+   *  nothing to take up so its first death report is one plain respawn. */
+  onJoin(p: Player): void {
+    if (p.system === true) return;
+    const dead = this.d.bodyDead?.(p) === true;
+    const parked = this.away.get(p.charId);
+    if (parked) {
+      // Alive (a body the doc does not hold dead): never an untouchable walking body. The
+      // parked clock keeps running and resolves it (respawn + penalty) if nothing else does.
+      if (dead) this.takeUp(p, parked);
+      else log('info', 'downed.away_alive', { id: p.id, charId: p.charId, bleedMs: this.leftParked(parked) });
+      return;
+    }
+    const owed = this.owed.get(p.charId) !== undefined;
+    if (!dead && !owed) return;
+    this.owed.delete(p.charId);
+    const now = this.d.now();
+    const mark: { until: number; owed: boolean; timer?: Timer } = { until: now + ARRIVED_DEAD_MS, owed };
+    // A respawn owed is owed: the death report normally collects it; this is the backstop.
+    if (owed) {
+      mark.timer = this.d.setTimer(() => {
+        if (this.arrivedDead.get(p.id) !== mark) return;
+        this.arrivedDead.delete(p.id);
+        const q = this.d.byId(p.id);
+        if (!q) { this.owed.set(p.charId, now); return; }
+        log('info', 'downed.straight_respawn', { id: q.id, name: q.name, why: 'bled_out_away' });
+        this.ended.set(q.id, this.d.now());
+        this.d.respawn(q, 'away');
+      }, ARRIVED_DEAD_MS);
+    }
+    this.arrivedDead.set(p.id, mark);
+    log('info', 'downed.arrived_dead', { id: p.id, charId: p.charId, owed });
+  }
+
+  private dropArrived(id: number): void {
+    const a = this.arrivedDead.get(id);
+    if (!a) return;
+    if (a.timer !== undefined) this.d.clearTimer(a.timer);
+    this.arrivedDead.delete(id);
+  }
+
+  private park(s: Down): void {
+    if (s.hold) this.cancelHoldBy(s.hold.byId, 'replaced');
+    s.left = this.left(s);
+    const audience = this.audience(s);
+    this.clearDown(s);
+    for (const t of audience) if (t.id !== s.id) this.d.send(t, 'PlayerDownedEnd', { id: s.id, reason: 'disconnect' });
+    this.toPeers('PlayerDownedEnd', { id: s.id, reason: 'disconnect' });
+    s.since = this.d.now();
+    s.bleedTimer = this.d.setTimer(() => {
+      if (this.away.get(s.charId) !== s) return;
+      this.away.delete(s.charId);
+      log('info', 'downed.end', { id: s.id, charId: s.charId, reason: 'bleedout', away: true });
+      // Back already, alive (onJoin left it parked): the bleed-out respawns them now.
+      const back = this.d.humans().find((h) => h.charId === s.charId);
+      if (back) { this.ended.set(back.id, this.d.now()); this.d.respawn(back, 'bleedout'); }
+      else this.owed.set(s.charId, this.d.now());
+    }, s.left);
+    this.away.set(s.charId, s);
+    log('info', 'downed.away', { id: s.id, charId: s.charId, bleedMs: s.left });
+  }
+
+  private leftParked(s: Down): number { return Math.max(0, s.left - (this.d.now() - s.since)); }
+
+  /** The parked down goes on under the new session's id with the time away already gone. */
+  private takeUp(p: Player, s: Down): void {
+    if (s.bleedTimer !== undefined) this.d.clearTimer(s.bleedTimer);
+    s.bleedTimer = undefined;
+    this.away.delete(s.charId);
+    s.left = this.leftParked(s);
+    s.id = p.id;
+    s.name = p.name;
+    s.hold = undefined;
+    s.wipeTimer = undefined;
+    this.downed.set(p.id, s);
+    this.runBleed(s);
+    this.d.onDown?.(p);
+    const body = { ...this.downedBody(s), resumed: true };
+    this.tell(s, 'PlayerDowned', body);
+    this.toPeers('PlayerDowned', body);
+    this.d.chat(p, 'server', `You are still down. Someone has ${Math.round(s.left / 1000)} s to revive you, or give up to respawn now.`);
+    log('info', 'downed.taken_up', { id: p.id, charId: s.charId, bleedMs: s.left, downs: s.downs });
+    this.checkWipe();
   }
 
   /** Late joiner / cell entry: the downed states this player can now see. */

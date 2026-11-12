@@ -2404,6 +2404,9 @@ export class Connection implements Peer {
     metrics.joinLatency.observe({}, (Date.now() - this.openedAt) / 1000);
     this.ctx.roster.joinWorld(this.player);
     this.ctx.onPlayerJoined?.(this.player);
+    // OT3-294: a down this character left behind (the connection dropped while downed) goes on
+    // with the time away taken off; before the occupant sync so every viewer hears it once.
+    this.ctx.downed?.onJoin(this.player);
     // CHAT SCROLLBACK. The feed lives in the page and a world change now RELOADS the page, so
     // every switch wiped the conversation and a player arriving anywhere saw an empty box with
     // no idea what was being discussed. Replayed as ordinary ChatMessage events, oldest first,
