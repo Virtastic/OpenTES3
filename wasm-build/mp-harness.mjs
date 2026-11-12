@@ -158,7 +158,9 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // day -- s108 died on `contain.drop_refused`. Gateway worlds already get this through
     // OMW_ALLOW_HARNESS_AUTH (config.ts); this direct testhost reads only this file. A scenario
     // that tests probation sets it back in its own [limits] (last writer wins).
-    ['limits', ['maxConnsPerIp = 64', 'loginPerMinPerIp = 100000', 'probationHours = 0']],
+    // cellLoadsPer10s = 0 (OT3-278 integration): scenarios teleport/coc through cells faster than
+    // the production cap (8 per 10 s) allows; a scenario testing the cap sets it in its own [limits].
+    ['limits', ['maxConnsPerIp = 64', 'loginPerMinPerIp = 100000', 'probationHours = 0', 'cellLoadsPer10s = 0']],
   ]);
   // THE SERVER'S OWN SIM PEER (`export const managedPeer = true`). Every other scenario
   // spawns a peer by hand at one cell; that never exercises the production lifecycle --
