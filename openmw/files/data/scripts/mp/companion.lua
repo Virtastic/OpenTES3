@@ -223,6 +223,30 @@ return {
             local now = core.getRealTime()
             if now < nextPoll then return end
             nextPoll = now + POLL
+            -- The peer's dummy is nobody: a script's "StartCombat Player" fights an avatar here.
+            if isPeer then pcall(function()
+                local targets = I.AI.getTargets('Combat')
+                if not targets or #targets == 0 then return end
+                local section = require('openmw.storage').globalSection('mpStory')
+                local avatars = section:get('avatars') or {}
+                local keep = require('scripts.mp.shared').dummyCombatRetarget(targets,
+                    function(t) return t ~= nil and types.Player.objectIsInstance(t) end,
+                    function()
+                        local best, bestD = nil, 8192
+                        for _, a in ipairs(require('openmw.nearby').actors) do
+                            if avatars[a.id] and not types.Actor.isDead(a) then
+                                local d = (a.position - self.position):length()
+                                if d < bestD then best, bestD = a, d end
+                            end
+                        end
+                        return best
+                    end)
+                if not keep then return end
+                I.AI.removePackages('Combat')
+                for _, t in ipairs(keep) do I.AI.startPackage({ type = 'Combat', target = t, cancelOther = false }) end
+                print(string.format('[mp] %s: scripted fight on the peer dummy -> %s', tostring(self.object.recordId),
+                    keep[1] and tostring(keep[1].recordId) or 'dropped (no avatar near)'))
+            end) end
 
             -- Parked for a conversation (#77): the hold is on top of the stack, so nothing the
             -- reports below would read is true of the NPC. A lost release must not park it

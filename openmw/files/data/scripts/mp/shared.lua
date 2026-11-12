@@ -67,4 +67,24 @@ function shared.damageAfterCure(cur, to, by)
     return math.max(0, cur - math.min(by, cur - to))
 end
 
+-- "StartCombat Player" ON THE SIM PEER aims at its idle dummy (the engine's Player there), which
+-- nobody sees and no blow can land on (combat.cpp skips it): the NPC walks up to where the dummy
+-- stands beside a real player and swings at air -- or, with the arc skipping the dummy, at
+-- whoever stands next to it -- while the client's own 'scriptcombat' claim stacks the REAL fight
+-- (the claimer's avatar) on top. Given the actor's Combat targets, returns the list to keep (nil:
+-- nothing to change): every non-dummy target; if that leaves none, the nearest avatar
+-- (`nearest()`, may be nil = the fight is dropped). companion.lua applies it on the peer.
+function shared.dummyCombatRetarget(targets, isDummy, nearest)
+    local dummy, keep = false, {}
+    for _, t in ipairs(targets or {}) do
+        if isDummy(t) then dummy = true else keep[#keep + 1] = t end
+    end
+    if not dummy then return nil end
+    if #keep == 0 then
+        local a = nearest()
+        if a then keep[1] = a end
+    end
+    return keep
+end
+
 return shared

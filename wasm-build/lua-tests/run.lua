@@ -6179,6 +6179,24 @@ do
   check('the peer adds nothing to its own NPC this way (it applies the effect natively)', #pm == 0)
 end
 
+print('combat fix: a scripted fight on the peer dummy fights an avatar instead')
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local dummy, av1, av2, rat = { d = true }, { id = 'a1' }, { id = 'a2' }, { id = 'rat' }
+  local isD = function(t) return t.d == true end
+  check('no dummy among the targets: nothing changes', sh.dummyCombatRetarget({ av1, rat }, isD, function() return av2 end) == nil)
+  local k = sh.dummyCombatRetarget({ dummy, av1 }, isD, function() return av2 end)
+  check('dummy + the claimer\'s avatar (the client claim): only the avatar stays', k and #k == 1 and k[1] == av1)
+  k = sh.dummyCombatRetarget({ dummy }, isD, function() return av2 end)
+  check('dummy alone: the nearest avatar', k and #k == 1 and k[1] == av2)
+  k = sh.dummyCombatRetarget({ dummy }, isD, function() return nil end)
+  check('dummy alone, nobody near: the fight is dropped', k and #k == 0)
+  local cs = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('companion.lua applies it on the peer', cs:find("require('scripts.mp.shared').dummyCombatRetarget(targets,", 1, true) ~= nil
+    and cs:find("I.AI.removePackages('Combat')", 1, true) ~= nil)
+end
+
 print('OT3-164 story licence: an unmapped PLAYER is refused, a non-player source is not')
 do
   stubs.install({ system = true })
