@@ -1445,6 +1445,9 @@ local function dispatch(cmd)
         -- (a lever, a crank, a chest), through the engine's own activation (s211).
         local actRec = cmd:match('^activate:(.+)$')
         if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
+        -- objpose:<recordId>: publish objPose for the nearest ref of that record (s216, OT3-307).
+        local poseRec = cmd:match('^objpose:(.+)$')
+        if poseRec then core.sendGlobalEvent('mpTestObjPose', { id = poseRec }) end
         -- mwscript:<recordId>:<line>: one MWScript line on the nearest content ref of that
         -- record, run as that ref's dialogue result would run it (s209). The record id holds no
         -- ':'; the line may.
@@ -1853,7 +1856,10 @@ local script = {
         end,
         -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
         MP_ScriptMessage = function(data)
-            if type(data.text) == 'string' and data.text ~= '' then pcall(ui.showMessage, data.text) end
+            if type(data.text) == 'string' and data.text ~= '' then
+                pcall(ui.showMessage, data.text)
+                mp.set('scriptMessage', data.text) -- the page mirror (s216 reads it)
+            end
         end,
         -- M2 respawn: global.lua already teleported us; revive + optionally top up stats.
         MP_DoResurrect = function(data)

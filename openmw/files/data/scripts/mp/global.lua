@@ -2694,6 +2694,18 @@ local eventHandlers = {
         print(string.format('[mp] mpTestActivate: %s id=%s', tostring(best.recordId), tostring(best.id)))
         best:activateBy(player)
     end,
+    -- OT3-307: objpose:<recordId> -- the pose of the nearest content ref of that record on THIS
+    -- engine, published as objPose = "<recordId>|<rotX>|<rotY>|<rotZ>|<x>|<y>|<z>" (radians, the
+    -- angles a teleport with obj.rotation would keep): a world script's Rotate on the peer
+    -- reaches this copy as ObjectPose (s216).
+    mpTestObjPose = function(data)
+        local best = nearestContentRef(data.id, function() return true end)
+        if not best then mp.set('objPose', 'none'); return end
+        local ok, z, y, x = pcall(function() return best.rotation:getAnglesZYX() end)
+        if not ok then mp.set('objPose', 'error'); return end
+        local p = best.position
+        mp.set('objPose', string.format('%s|%.4f|%.4f|%.4f|%.1f|%.1f|%.1f', tostring(best.recordId), x, y, z, p.x, p.y, p.z))
+    end,
     -- OT3-278: mwscript:<recordId>:<line> -- ONE MWScript line run with the nearest enabled
     -- content ref of that record as its implicit ref, the way a dialogue result runs with its
     -- speaker (mp.testRunResult, compiled only into OMW_TEST_HOOKS engines): AddItem / RemoveItem
