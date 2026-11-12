@@ -87,7 +87,7 @@ export default async function run(ctx) {
   // and stay there -- the move was real, the deadline was not.
   await a.waitFor(
     `(() => { try { const p = JSON.parse(window.omw.state.pose);
-       return Math.hypot(p.x-${posBefore.x}, p.y-${posBefore.y}, p.z-${posBefore.z}) > 100;
+       return Math.hypot(p.x-(${posBefore.x}), p.y-(${posBefore.y}), p.z-(${posBefore.z})) > 100;
      } catch (e) { return false; } })()`,
     STEP, 'A travelled to the host after accepting');
   const posAfter = JSON.parse(await a.eval("window.omw.state.pose||'null'"));

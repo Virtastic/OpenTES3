@@ -32,7 +32,7 @@ export default async function run(ctx) {
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 45_000, 'the overlay clears at the bleed-out');
   ctx.log(`bled out after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(4000)), 'the server logged the bleed-out');
-  await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-${RESPAWN.x},p.y-${RESPAWN.y})<256;})()`, 20_000, 'the usual respawn followed');
+  await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${RESPAWN.x}),p.y-(${RESPAWN.y}))<256;})()`, 20_000, 'the usual respawn followed');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the respawn');
   await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).length===0;})()', 5_000, 'B\'s marker for A cleared');
 
