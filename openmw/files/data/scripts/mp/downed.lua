@@ -500,10 +500,18 @@ function M.new(deps)
     end
 
     -- Publish on change only (a page call per state change, not per frame).
+    -- OT3-278: cleared once PUBLISHED, not before: a publish that threw lost the change until
+    -- the next one. Kept for a retry on the next flush, three times at most.
     function S.flush()
         if not S.dirty then return false end
-        S.dirty = false
-        if deps.publish then deps.publish(S.snapshot()) end
+        if deps.publish then
+            local ok = pcall(function() deps.publish(S.snapshot()) end)
+            if not ok then
+                S.flushFails = (S.flushFails or 0) + 1
+                if S.flushFails < 3 then return false end
+            end
+        end
+        S.dirty, S.flushFails = false, 0
         return true
     end
 

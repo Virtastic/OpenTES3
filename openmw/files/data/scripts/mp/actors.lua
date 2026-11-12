@@ -1996,7 +1996,7 @@ function actors.tick(now)
             census[#census + 1] = tag .. '@' .. tostring(cellKeyOf(obj.cell))
         end
         mp.set('activeActorsRaw', tostring(raw))
-        mp.set('actorCensus', json.encode(census))
+        pcall(function() mp.set('actorCensus', json.encode(census)) end) -- OT3-278: json.encode throws on a NaN
         local puppeted = 0
         for _ in pairs(puppetActors) do puppeted = puppeted + 1 end
         mp.set('puppetedActors', tostring(puppeted))
@@ -2054,7 +2054,7 @@ function actors.tick(now)
                 -- @testhook end
             end
         end
-        mp.set('actorProbe', json.encode(probe))
+        pcall(function() mp.set('actorProbe', json.encode(probe)) end) -- OT3-278: json.encode throws on a NaN
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- OT3-278: the DISABLED actors of the player's cell (a disabled ref is not in
         -- activeActors, so actorProbe cannot tell "disabled" from "out of range"). Content
@@ -2073,7 +2073,7 @@ function actors.tick(now)
                 end
             end
         end)
-        mp.set('actorProbeOff', json.encode(off))
+        pcall(function() mp.set('actorProbeOff', json.encode(off)) end) -- OT3-278: json.encode throws on a NaN
         -- @testhook end
         if watchKillRecord then
             mp.set('killCountOf',

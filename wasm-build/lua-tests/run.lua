@@ -11137,6 +11137,27 @@ do
       and ac:find('if not (okV and v) then puppetActors[key] = nil end', 1, true) ~= nil)
 end
 
+-- Finding 42 (small items): downed.lua cleared dirty before publishing; onSelfState read only x;
+-- the actor probes json.encode'd a NaN unguarded.
+do
+  package.loaded['scripts.mp.downed'] = nil
+  local D = require('scripts.mp.downed')
+  local fail, pub = true, nil
+  local S = D.new({ now = function() return 1 end, send = function() end, sound = function() end,
+    publish = function(snap) if fail then error('page bridge gone') end; pub = snap end })
+  S.reset()
+  local first = S.flush()
+  fail = false
+  local second = S.flush()
+  check('downed.flush keeps a change whose publish threw and publishes it on the next flush', first == false and second == true and pub ~= nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check("onSelfState requires x, y and z; the actor probes' json.encode is guarded",
+    pl:find("if not e or type(e.x) ~= 'number' or type(e.y) ~= 'number' or type(e.z) ~= 'number' then return end", 1, true) ~= nil
+      and not ac:find("\n%s+mp%.set%('actorProbe', json%.encode"))
+  package.loaded['scripts.mp.downed'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))

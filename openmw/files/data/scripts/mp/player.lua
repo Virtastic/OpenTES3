@@ -377,7 +377,8 @@ local TELEPORT_GRACE_S = 4
 
 local lastAppliedSelfSeq = nil
 local function onSelfState(e)
-    if not e or not e.x then return end
+    -- OT3-278: all three, not only x: a pose without y or z threw in the reconcile arithmetic.
+    if not e or type(e.x) ~= 'number' or type(e.y) ~= 'number' or type(e.z) ~= 'number' then return end
     if teleportSeq ~= nil and (tonumber(e.lastInputSeq) or 0) <= teleportSeq then return end
     -- NO NEW INFORMATION, NO CORRECTION. The server re-broadcasts the avatar's last pose at
     -- 15 Hz for 2 s whether or not the peer produced a new one, so while the peer stalls (a
