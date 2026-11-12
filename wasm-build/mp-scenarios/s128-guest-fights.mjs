@@ -38,9 +38,14 @@ export default async function run(ctx) {
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
     await host.client.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
-    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(guestHandle)}; }) || {})`;
+    // ONE WORLD (a10d277c): no joinfriend redial any more, so the host's roster is the one it got
+    // when the guest first joined -- under the guest's login name, not the handle set since (a
+    // ProfileSetup renames the session on the server, roster.rename, and tells no other client).
+    // The connection id is the identity both sides agree on (global.lua mirrorRoster, selfId).
+    await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 60_000, 'the guest is joined');
+    const guestId = String(await guest.client.eval('window.omw.state.selfId'));
+    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
     await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, "the guest is inside the host's world");
-    await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined after the redial');
     await grantLockerSession(guest.client, GW_PORT, guest.account);
     ctx.log("ok: the guest is in the host's world");
 
