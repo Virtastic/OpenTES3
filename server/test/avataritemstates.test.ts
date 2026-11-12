@@ -291,3 +291,87 @@ test('a report whose stacks count a different number than the owner holds does n
   const cu = (agreed.value as { itemStates: Record<string, { n?: number; condition?: number }[]> }).itemStates.iron_cuirass;
   assert.equal(cu?.[1]?.condition, 90, 'a layout that counts the same five reaches the owner');
 });
+
+// OT3-278: EACH SIDE'S OLDER REPORT MUST NOT UNDO THE OTHER'S NEWER CHANGE. Every change the
+// record takes is stamped (client `v`, peer `pv`); the peer says which client stamp its body has
+// applied (vSeen), the client which SelfItemStates it has applied (statesSeen).
+type States = Record<string, { n?: number; condition?: number; charge?: number }[]>;
+type AvBody = { id?: number; itemStates?: States; itemStatesV?: Record<string, number[]>; inventory?: { id: string }[] };
+
+test('AvatarState stamps a client change (repair) and not the echo of the peer\'s own report (OT3-278)', async (t) => {
+  const { peer, a } = await world(t);
+  drive(t, a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }], itemStates: { iron_longsword: [{ n: 1, condition: 100 }] } });
+  const first = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
+  const v0 = (first.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0;
+  assert.ok(v0 > 0, 'a newly acquired stack with a state is a client change the peer must apply');
+  // The peer wears it to 80 and reports, having applied v0.
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { iron_longsword: [{ n: 1, condition: 80 }] } }] });
+  const sis = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.iron_longsword?.[0]?.condition === 80);
+  const seq = (sis.value as { seq?: number }).seq;
+  assert.ok(typeof seq === 'number' && seq > v0, `SelfItemStates carries the stamp counter (${seq})`);
+  // The client echoes the worn figure (no change of its own) with a new stack of gold.
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 80 }] }, statesSeen: seq });
+  const echo = await peer.waitEvent('AvatarState', (v) => Boolean((v as AvBody).inventory?.some((i) => i.id === 'gold_001')));
+  assert.equal((echo.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0, v0,
+    "the peer's own wear coming back through the record is no client change: the body keeps its newer wear");
+  // The client repairs to 95.
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 95 }] }, statesSeen: seq });
+  const rep = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.iron_longsword?.[0]?.condition === 95);
+  assert.ok(((rep.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0) > v0, 'a repair carries a newer stamp');
+});
+
+test("a peer report older than the client's repair does not clip it; one that has applied it lowers it (OT3-278)", async (t) => {
+  const { peer, a } = await world(t);
+  drive(t, a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }], itemStates: { iron_longsword: [{ n: 1, condition: 100 }] } });
+  const st0 = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
+  const v0 = (st0.value as AvBody).itemStatesV!.iron_longsword![0]!;
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { iron_longsword: [{ n: 1, condition: 80 }] } }] });
+  const s1 = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.iron_longsword?.[0]?.condition === 80);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 95 }] }, statesSeen: (s1.value as { seq: number }).seq });
+  const rep = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.iron_longsword?.[0]?.condition === 95);
+  const v1 = (rep.value as AvBody).itemStatesV!.iron_longsword![0]!;
+  // The body has not applied the repair yet: it reports 75 (worn from 80) with vSeen v0.
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { iron_longsword: [{ n: 1, condition: 75 }] } }] });
+  const kept = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: States }).itemStates?.iron_longsword));
+  assert.equal((kept.value as { itemStates: States }).itemStates.iron_longsword?.[0]?.condition, 95,
+    'a report taken before the body applied the repair must not clip it');
+  // Applied (vSeen v1) and worn to 93: that lands.
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v1, itemStates: { iron_longsword: [{ n: 1, condition: 93 }] } }] });
+  const worn = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.iron_longsword?.[0]?.condition === 93);
+  assert.ok(worn, 'wear after the repair still lands');
+});
+
+test("a client snapshot older than the peer's latest drain does not refill it (OT3-278)", async (t) => {
+  const { peer, a } = await world(t);
+  drive(t, a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'ring_of_fire', n: 1 }], itemStates: { ring_of_fire: [{ n: 1, charge: 100 }] } });
+  const st0 = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
+  const v0 = (st0.value as AvBody).itemStatesV!.ring_of_fire![0]!;
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { ring_of_fire: [{ n: 1, charge: 70 }] } }] });
+  const s1 = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.ring_of_fire?.[0]?.charge === 70);
+  const seen1 = (s1.value as { seq: number }).seq;
+  // A second drain to 40 the client has not applied when it snapshots (statesSeen = seen1).
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { ring_of_fire: [{ n: 1, charge: 40 }] } }] });
+  await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.ring_of_fire?.[0]?.charge === 40);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'ring_of_fire', n: 1 }, { id: 'gold_001', n: 1 }],
+    itemStates: { ring_of_fire: [{ n: 1, charge: 70 }] }, statesSeen: seen1 });
+  const st = await peer.waitEvent('AvatarState', (v) => Boolean((v as AvBody).inventory?.some((i) => i.id === 'gold_001')));
+  assert.equal((st.value as AvBody).itemStates?.ring_of_fire?.[0]?.charge, 40, "the stale 70 must not refill the peer's drain");
+  assert.equal((st.value as AvBody).itemStatesV?.ring_of_fire?.[0], v0, 'and it is no client change for the body to apply');
+  // A snapshot that HAS seen the drain and casts from the ring (40 -> 25) is the client's change.
+  const seen2 = seen1 + 1000;
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'ring_of_fire', n: 1 }, { id: 'gold_001', n: 2 }],
+    itemStates: { ring_of_fire: [{ n: 1, charge: 25 }] }, statesSeen: seen2 });
+  const cast = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.ring_of_fire?.[0]?.charge === 25);
+  assert.ok(((cast.value as AvBody).itemStatesV?.ring_of_fire?.[0] ?? 0) > v0);
+});

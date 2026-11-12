@@ -1707,6 +1707,7 @@ local script = {
         -- split() and itemData writes are global-context); this is the test-hook echo.
         MP_SelfItemStatesApplied = function(data)
             mp.set('selfItemStates', tostring(data and data.any == true))
+            if data and type(data.seq) == 'number' then identity.statesSeen = data.seq end -- OT3-278
         end,
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.

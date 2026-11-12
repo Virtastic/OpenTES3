@@ -422,7 +422,7 @@ Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omit
 | `PlayerBooksRead` | C→S on change (1 s diff, fresh ids only) | `{list={recordId,…}}` (≤512) — skill books read (NpcStats used ids), stored as `usedBooks` (≤2048) and flagged again at join so a re-read teaches nothing (OT3-16) |
 | `PlayerSpellbook` | C→S `{add={id,…}, remove={id,…}}` | stored (≤1024 spells); not relayed. A custom record minted by ANOTHER account is refused (#362) |
 | `PlayerActiveSpells` | C→S (0.5 s diff) | `{add={{key=string(≤32), id=recordId, effects={index,…}(1..8)}, …}, remove={{key, id}, …}}` — the player's own active magic by instance key. Budgeted (32 ops / 5 s, magnitude per 10 s window; over budget = consumed, not forwarded). Relayed to every OTHER client as `AvatarActiveSpells {id, add, remove}` (the peer applies the whole effect to the avatar; clients keep what is visible on a puppet); a joiner gets each player's current set |
-| `PlayerInventory` | C→S full snapshot `{items={{id=recordId, n=count, condition?, charge?, soul?}, …}}` on change (2 s diff, cap 4096 entries; count ≤10000, gold ≤1e8) | stored for rejoin restore; not relayed. While a peer item-state report is fresh (5 s) the per-item STATES are ignored, counts still land (Phase 4D) |
+| `PlayerInventory` | C→S full snapshot `{items={{id=recordId, n=count}, …}, itemStates={…}?, statesSeen=int?}` on change (2 s diff, cap 4096 entries; count ≤10000, gold ≤1e8) | stored for rejoin restore; not relayed. While a peer item-state report is fresh (5 s) the per-item STATES are ignored, counts still land (Phase 4D) |
 | `PlayerItemAcquired` | C→S `{id=recordId, n=count}` on every count INCREASE (0.25 s scan) | credits the item against drop conservation; SPENT by a drop that uses it, and cleared wholesale by the next `PlayerInventory`. Not stored, not relayed |
 | `PlayerDeath` | C→S `{}` | server runs respawn/death-penalty plugins. While the doc says hp > 0 (the peer's report, or the client's own when peer stats are stale) the death is refused as unconfirmed (a respawn is a free heal + teleport). |
 | `PlayerResurrect` | S→C `{cellKey=string, x=,y=,z=, restoreHp=bool}` | client teleports self, restores dynamic stats, clears death |
@@ -460,9 +460,19 @@ peer only; any other sender is dropped.
 
 | name | dir | body |
 |---|---|---|
-| `AvatarState` | S→PEER at join and after every accepted `PlayerInventory` / `PlayerAttributes` / `PlayerSkills` / `PlayerLevel` / `PlayerSpellbook` | `{id=int, stats={dynamic, attributes, skills, level}?, spells={…}?, inventory={…}?, itemStates={…}?, factions={…}?, bounty=number?}` — the character doc the peer builds the avatar from (a dead doc is sent at 10 % health so the body stands). The peer's `applyAvatarDoc` reconciles shortfall, **surplus** and item states without duplicating what the body already holds; progression has to reach the peer or it fights with a character who never improved |
-| `AvatarItemStatesBatch` | PEER→S (2 s, diffed, 10 s refresh) | `{entries={{id=int, itemStates={[recordId]={{condition=,charge=,soul=}, …}, …}}, …}}` — the doc's own positional shape; dropped from any non-system sender |
-| `SelfItemStates` | S→C (owner only, per accepted entry) | `{itemStates={…}}` — applied positionally per record id to the owner's own items |
+| `AvatarState` | S→PEER at join and after every accepted `PlayerInventory` / `PlayerAttributes` / `PlayerSkills` / `PlayerLevel` / `PlayerSpellbook` | `{id=int, stats={dynamic, attributes, skills, level}?, spells={…}?, inventory={…}?, itemStates={…}?, itemStatesV={[recordId]={int, …}}?, factions={…}?, bounty=number?}` — the character doc the peer builds the avatar from (a dead doc is sent at 10 % health so the body stands). The peer's `applyAvatarDoc` reconciles shortfall, **surplus** and item states without duplicating what the body already holds; progression has to reach the peer or it fights with a character who never improved |
+| `AvatarItemStatesBatch` | PEER→S (2 s, diffed, 10 s refresh) | `{entries={{id=int, vSeen=int?, itemStates={[recordId]={{condition=,charge=,soul=}, …}, …}}, …}}` — the doc's own positional shape; dropped from any non-system sender. `vSeen`: the newest `itemStatesV` stamp the body has applied |
+| `SelfItemStates` | S→C (owner only, per accepted entry) | `{itemStates={…}, seq=int}` — applied positionally per record id to the owner's own items; `seq` comes back as `PlayerInventory.statesSeen` |
+
+**Item-state stamps (OT3-278).** Both sides write a stack's condition/charge/soul and each
+report is an absolute figure that is old on arrival. The server stamps every change the record
+takes from one per-session counter, per `record#stackIndex`: `v` for a client change (repair,
+recharge, a cast from the item, a stack just acquired), `pv` for a peer report that changed it.
+`AvatarState.itemStatesV` carries `v`; the peer seeds a body from the states on its first doc and
+afterwards writes only stacks whose `v` is newer than it applied, so a refresh never refunds wear.
+A peer report with `vSeen` older than a stack's `v` does not overwrite that stack (the repair
+stands), and a `PlayerInventory` whose `statesSeen` is older than a stack's `pv` makes no claim
+about it (the wear stands). A sender without `vSeen` / `statesSeen` is merged as before.
 
 Why: the peer swings the weapon now (4C), so the peer is where wear, charge spend and soul
 capture happen — and the avatar must be *holding* what the owner holds (a weapon picked up

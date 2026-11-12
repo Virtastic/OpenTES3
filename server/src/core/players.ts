@@ -109,6 +109,16 @@ export interface Player {
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;
+  // OT3-278: WHO LAST CHANGED EACH ITEM STATE, and when (playerstate.ts stampItemState). One
+  // monotonic counter per session; per "<record>#<stack index>" the stamp of the last CLIENT
+  // change the record took (`v`: repair, recharge, a cast from the item, a newly acquired
+  // stack) and of the last PEER report that changed it (`pv`: wear, cast-on-strike drain, a
+  // soul). AvatarState carries `v` (the peer applies only stamps newer than it has applied),
+  // SelfItemStates carries the counter (the client echoes what it has seen as `statesSeen`), so
+  // neither side's older report overwrites the other's newer change. Memory only: a new
+  // session seeds both sides from the doc again.
+  itemStateSeq?: number;
+  itemStateStamps?: Map<string, { v?: number; pv?: number }>;
   // Wall-clock of the last resurrect sent to this player. For a short window the peer's
   // dead-avatar bar reports (hp 0) are ignored so the respawned player is not re-killed
   // while the avatar body is being replaced on the peer.

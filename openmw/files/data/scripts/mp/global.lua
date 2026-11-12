@@ -1508,7 +1508,10 @@ local eventHandlers = {
         for rid, bucket in pairs(data.itemStates) do
             pcall(applyItemStates, inventory, worldmp.toLocal(rid), bucket)
         end
-        player:sendEvent('MP_SelfItemStatesApplied', { any = next(data.itemStates) ~= nil })
+        -- seq (OT3-278): handed to the player script, whose next inventory snapshot -- taken after
+        -- this write -- echoes it as statesSeen (identity.lua), so the server can tell a claim
+        -- about a stack from one that predates the peer's latest wear on it.
+        player:sendEvent('MP_SelfItemStatesApplied', { any = next(data.itemStates) ~= nil, seq = tonumber(data.seq) })
     end,
 
     -- Phase 4A/2: the peer replaced this player's avatar body after a respawn; resurrect the
@@ -1942,6 +1945,7 @@ local eventHandlers = {
         -- are re-sent on the next join, so nothing is lost by dropping them here.
         av.avatarDocs[data.id] = nil
         av.avatarDocGranted[data.id] = nil
+        av.avatarStateGate[data.id] = nil
         remoteIdentity[data.id] = nil
         -- The input seqs too, here and NOT in despawnPuppet (a rebuild keeps its stream): ids are
         -- reused, the next player's inputs count from 1 again, and mpAvatarApplied refused every
@@ -3041,7 +3045,7 @@ local eventHandlers = {
         end
         local states = {}
         for id, bucket in pairs(data.itemStates or {}) do states[worldmp.toNet(id)] = bucket end
-        mp.sendEvent('PlayerInventory', { items = items, itemStates = states })
+        mp.sendEvent('PlayerInventory', { items = items, itemStates = states, statesSeen = tonumber(data.statesSeen) })
         if pending then toPlayer('MP_ForgetDeclared', { kind = 'PlayerInventory' }) end
     end,
     -- Same pending rule as the inventory: a just-made item on the hand maps to itself this

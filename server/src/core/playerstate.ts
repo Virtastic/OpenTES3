@@ -805,7 +805,12 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // fidelity, never an item. Bounded by the same entry cap so it cannot grow unchecked.
   countInventory(player, before, out); // OT3-189
   const states = parseItemStatesL(tbl(body.get('itemStates')));
+  // OT3-278: the newest SelfItemStates counter this client had applied when it took this
+  // snapshot. Absent from an older client: its claims are taken as before.
+  const seenRaw = finite(body.get('statesSeen'));
+  const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
   ctx.store.update(player.charId, (doc) => {
+    const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
@@ -833,6 +838,10 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
           const theirs = have[i] ?? {};
           // `own` is the CLIENT's current claim, never inherited from the doc (340: not sticky).
           const out: ItemStateDoc = { ...theirs, ...(mine.n !== undefined ? { n: mine.n } : {}) };
+          // OT3-278: a snapshot taken before this client applied the peer's latest change to
+          // this stack (wear, a drain) is not a claim about it: its figure is the old one, and
+          // taking it raised the record back (a free repair or refill once per report).
+          if (stalePeerChange(player, recId, i, statesSeen)) return out;
           delete out.own;
           if (mine.own) out.own = true;
           if (mine.charge !== undefined) out.charge = mine.charge;
@@ -844,12 +853,13 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
       }
       doc.itemStates = merged;
     }
+    stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v');
     // Phase 4D owner->avatar sync: the peer's copy must track what the player carries --
     // a weapon picked up mid-session has to be IN the avatar's hands for 4C to compute the
     // right damage. Same AvatarState the join sends; applyAvatarDoc reconciles shortfall,
     // surplus and states without duplicating what the body already holds.
     const worldPeer = ctx.peerFor(player.cellKey);
-    if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION));
+    if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
   });
   // The snapshot now accounts for everything credited since the last one, so the credit is
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
@@ -1063,6 +1073,59 @@ function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[
   return states;
 }
 
+// ---------------------------------------------------------------- item-state stamps (OT3-278)
+// An item's condition / charge / soul has TWO writers: the peer (wear and cast-on-strike drain
+// on the avatar's swings, the soul its trap catches) and the client (a repair, a soul-gem
+// recharge, a cast from the item, a stack it just acquired). Each report is an absolute figure
+// that is already old when it lands, so whichever came second used to undo the other: every
+// AvatarState re-applied the record's wear figure on the peer (wear since the last report
+// refunded), every peer report clipped a repair the body had not applied yet. Fix: each change
+// the record takes is stamped from one counter with who made it, and each side tells the
+// server the newest stamp it has applied (peer: AvatarItemStatesBatch `vSeen`; client:
+// PlayerInventory `statesSeen`). A report about a stack the other side changed after that is
+// stale for that stack and does not overwrite it; AvatarState carries the client stamps
+// (`itemStatesV`) so the peer applies a stack's state on first sight and then only when a
+// client change is newer than what it applied (avatars.lua applyAvatarDoc).
+const stampKey = (rid: string, i: number): string => `${rid}#${i}`;
+const MAX_STAMPS = 4096;
+function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]>, after: Record<string, ItemStateDoc[]>, who: 'v' | 'pv'): void {
+  const same = (a: ItemStateDoc | undefined, b: ItemStateDoc | undefined): boolean =>
+    a?.condition === b?.condition && a?.charge === b?.charge && a?.soul === b?.soul;
+  for (const [rid, bucket] of Object.entries(after)) {
+    bucket.forEach((st, i) => {
+      if (same(st, before[rid]?.[i])) return;
+      const stateful = st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
+      const stamps = (p.itemStateStamps ??= new Map());
+      if (!stateful && !stamps.has(stampKey(rid, i))) return;
+      if (stamps.size >= MAX_STAMPS && !stamps.has(stampKey(rid, i))) stamps.clear(); // bounded; a cleared stamp is "as before"
+      const seq = (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1);
+      stamps.set(stampKey(rid, i), { ...stamps.get(stampKey(rid, i)), [who]: seq });
+    });
+  }
+}
+/** The peer changed this stack after the client's snapshot was taken (OT3-278). */
+function stalePeerChange(p: Player, rid: string, i: number, statesSeen: number | undefined): boolean {
+  if (statesSeen === undefined) return false;
+  const pv = p.itemStateStamps?.get(stampKey(rid, i))?.pv;
+  return pv !== undefined && pv > statesSeen;
+}
+/** The client changed this stack after the peer's body last applied a client stamp (OT3-278). */
+function staleClientChange(p: Player, rid: string, i: number, vSeen: number | undefined): boolean {
+  if (vSeen === undefined) return false;
+  const v = p.itemStateStamps?.get(stampKey(rid, i))?.v;
+  return v !== undefined && v > vSeen;
+}
+/** Per record, the client stamp of each stack (0 = none), parallel to doc.itemStates. */
+function itemStatesV(p: Player | undefined, states: Record<string, ItemStateDoc[]> | undefined): Record<string, number[]> | undefined {
+  if (!p?.itemStateStamps || !states) return undefined;
+  const out: Record<string, number[]> = {};
+  for (const [rid, bucket] of Object.entries(states)) {
+    const vs = bucket.map((_, i) => p.itemStateStamps!.get(stampKey(rid, i))?.v ?? 0);
+    if (vs.some((v) => v > 0)) out[rid] = vs;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
   if (sender.system !== true || !ctx.isPeer(sender)) return; // only THE world peer reports avatars
   const body = tbl(value);
@@ -1112,12 +1175,20 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     // peer's); the soul is the peer's outright (the kill resolves in the avatar's gem).
     // ponytail: a client raise (repair, recharge) that lands between two peer reports is
     // clipped to the older figure once; a seq stamp on AvatarState would close that window.
+    // OT3-278: the newest client stamp (`v`) this body had applied when the peer took the
+    // report. A stack the client changed after that (a repair, a recharge, a cast from it, a
+    // stack just acquired) is described by the record, not by this report: the body still holds
+    // the pre-change figure, and the min() below clipped every repair back once (the ponytail
+    // this replaces). Absent from an older peer: merged as before.
+    const vRaw = finite(e.get('vSeen'));
+    const vSeen = vRaw !== undefined && Number.isInteger(vRaw) && vRaw >= 0 ? vRaw : undefined;
     const merged: Record<string, ItemStateDoc[]> = {};
     ctx.store.update(p.charId, (doc) => {
       const have = doc.itemStates ?? {};
       for (const [rid, bucket] of Object.entries(states)) {
         merged[rid] = bucket.map((theirs, i) => {
           const mine = have[rid]?.[i] ?? {};
+          if (staleClientChange(p, rid, i, vSeen) && have[rid]?.[i]) return { ...mine };
           const out: ItemStateDoc = { ...theirs };
           if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
@@ -1137,12 +1208,14 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       const kept: Record<string, ItemStateDoc[]> = {};
       for (const rid of mismatched) if (have[rid]) kept[rid] = have[rid];
       const next = { ...kept, ...merged };
+      stampItemStates(p, have, next, 'pv');
       if (Object.keys(next).length > 0) doc.itemStates = next;
       else delete doc.itemStates;
     }, 'sweep');
     const wire: Record<string, JsLike[]> = {};
     for (const [rid, bucket] of Object.entries(merged)) wire[rid] = bucket as JsLike[];
-    p.peer.sendEvent('SelfItemStates', { itemStates: wire }); // bare name; the engine adds MP_
+    // `seq` (OT3-278): the client echoes it as PlayerInventory.statesSeen once applied.
+    p.peer.sendEvent('SelfItemStates', { itemStates: wire, seq: p.itemStateSeq ?? 0 }); // bare name; the engine adds MP_
   }
 }
 
@@ -1405,7 +1478,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (ok && (name === 'PlayerAttributes' || name === 'PlayerSkills' || name === 'PlayerLevel' || name === 'PlayerSpellbook')) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
-    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION));
+    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
     if (name === 'PlayerSkills') {
@@ -1435,7 +1508,7 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     }
     // Phase 2b: a JOINING PEER gets the whole character of everyone already here.
     if (joiner.system === true && !other.system && doc) {
-      joiner.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED));
+      joiner.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
     }
   }
   const own = ctx.store.getCached(joiner.charId);
@@ -1445,7 +1518,7 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     if (other.system === true || joiner.system === true || cellsVisible(other.cellKey, joiner.cellKey)) sendLooks(ctx.store, other, joiner);
     // Phase 2b: every PEER gets the whole character of a joining player.
     if (other.system === true && joiner.system !== true) {
-      other.peer.sendEvent('AvatarState', avatarStateBody(joiner.id, own, joiner.bounty, JOIN_SEED));
+      other.peer.sendEvent('AvatarState', avatarStateBody(joiner.id, own, joiner.bounty, JOIN_SEED, joiner));
     }
   }
 }
@@ -1467,7 +1540,7 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
   for (const other of ctx.roster.inWorld()) {
     if (other.system === true) continue;
     const doc = ctx.store.getCached(other.charId);
-    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED));
+    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
     // The first pose the NEW peer streams for each player goes on record too (s69 #132: a
     // watcher ended up at the world origin after a restart, and the log had no first pose).
     other.avatarPoseLogged = false;
@@ -1492,7 +1565,7 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 // AvatarRestore `g`). Respawn/revive bars travel on AvatarResurrect, never on AvatarState.
 const MID_SESSION = { bars: false } as const;
 const JOIN_SEED = { bars: true } as const;
-export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }): JsLike {
+export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills
@@ -1514,6 +1587,9 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     ...(doc.spells ? { spells: doc.spells } : {}),
     ...(doc.inventory ? { inventory: doc.inventory } : {}),
     ...(doc.itemStates ? { itemStates: doc.itemStates } : {}),
+    // OT3-278: the client stamp of each stack's state (stampItemStates). The peer seeds a body
+    // from the states and afterwards applies only a stack whose stamp is newer than it applied.
+    ...(() => { const v = itemStatesV(player, doc.itemStates); return v ? { itemStatesV: v } : {}; })(),
     ...(doc.factions ? { factions: doc.factions } : {}),
     ...(bounty !== undefined ? { bounty } : {}),
   } as unknown as JsLike;

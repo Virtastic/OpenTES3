@@ -807,6 +807,9 @@ function identity.tick(now)
     -- record the new engine had minted under that number.
     if baselineReady then
         diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
+            -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
+            -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
+            snap.statesSeen = identity.statesSeen
             core.sendGlobalEvent('mpInventoryOut', snap)
         end)
     end
@@ -896,6 +899,7 @@ function identity.reset()
     forgets = {}
     for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil end
     peerBarsAt = nil
+    identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.
     last.acquired = nil

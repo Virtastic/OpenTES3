@@ -185,6 +185,35 @@ function R.reconcileInventory(opts)
     return out
 end
 
+-- ---------------------------------------------------------------- item states a doc may write
+-- Which of a record's item-state entries a doc applied to an avatar body may write (OT3-278).
+-- The body's wear and cast-on-strike drain are the PEER's: the doc's figure for them is the
+-- server's copy of the body's last report, older than any swing since, and writing it on every
+-- refresh refunded that wear (a free repair per inventory change). So: on a body's FIRST doc
+-- (appliedV nil) every entry seeds the body; afterwards only an entry whose client stamp `vs[i]`
+-- (AvatarState.itemStatesV, server playerstate.ts stampItemStates) is newer than the newest the
+-- body has applied -- a repair, a recharge, a cast from the item, a stack just acquired. The
+-- others become bare {n} so the positional walk stays aligned and writes nothing.
+-- Returns the bucket to hand applyItemStates, or nil when nothing in it may be written.
+function R.itemStatesToApply(bucket, vs, appliedV)
+    if appliedV == nil then return bucket end
+    local out, any = {}, false
+    for i, st in ipairs(bucket or {}) do
+        local v = (vs and tonumber(vs[i])) or 0
+        if v > appliedV then out[i] = st; any = true
+        else out[i] = { n = st.n } end
+    end
+    return any and out or nil
+end
+-- The newest client stamp a doc's itemStatesV carries (0 when none).
+function R.maxStateV(statesV)
+    local m = 0
+    for _, vs in pairs(statesV or {}) do
+        for _, v in ipairs(vs) do if (tonumber(v) or 0) > m then m = tonumber(v) end end
+    end
+    return m
+end
+
 -- ---------------------------------------------------------------- spells a doc sheds
 -- Which spells to take off an avatar's body when its doc is (re)applied (OT3-278). On a body's
 -- FIRST apply (prevGranted nil) everything the doc does not list goes: that is the template

@@ -8199,5 +8199,70 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+-- ====================================== OT3-278: a later doc never undoes the peer's newer state
+-- Shared loader: avatars.lua under the stubs with an identity record map and a stub pack.
+local function loadAvatarsForDocTests()
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.avatars'] = nil
+  local saved = {}
+  local fake = { objects = {}, actors = {}, quests = {},
+    world = { toLocal = function(x) return x end, toNet = function(x) return x end } }
+  for m, v in pairs(fake) do saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = v end
+  local ok, av = pcall(require, 'scripts.mp.avatars')
+  for m in pairs(fake) do package.loaded['scripts.mp.' .. m] = saved[m] end
+  local T = package.loaded['openmw.types']
+  T.Actor.spells = function() return setmetatable({}, { __index = { add = function() end, remove = function() end } }) end
+  return ok, av, T
+end
+
+print('avatars.lua -- item states: seeded on a body\'s first doc, then only newer client stamps (OT3-278)')
+do
+  local R = require('scripts.mp.reconcile')
+  local b = { { n = 1, condition = 100 }, { n = 2, condition = 40 } }
+  check('first doc: the whole bucket seeds the body', R.itemStatesToApply(b, { 3, 0 }, nil) == b)
+  check('later doc, nothing newer: nothing is written', R.itemStatesToApply(b, { 3, 0 }, 3) == nil)
+  local only = R.itemStatesToApply(b, { 3, 7 }, 3)
+  check('later doc, the second stack repaired: only it is written, the first walks as a bare {n}',
+    only and only[1].condition == nil and only[1].n == 1 and only[2].condition == 40)
+  check('no stamps at all after the seed: nothing is written', R.itemStatesToApply(b, nil, 0) == nil)
+  check('maxStateV reads the newest stamp', R.maxStateV({ a = { 1, 9 }, b = { 4 } }) == 9 and R.maxStateV(nil) == 0)
+
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local written = {}
+    local body = { id = 'b1', isValid = function() return true end, sendEvent = function() end }
+    local function init(obj)
+      av.init({ puppets = { [4] = { obj = obj } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+        kit = { idKey = tostring },
+        applyItemStates = function(_, rid, bucket) written[#written + 1] = { rid = rid, bucket = bucket } end })
+    end
+    init(body)
+    local function cond() return written[#written] and written[#written].bucket[1].condition end
+    av.avatarDocs[4] = { itemStates = { sword = { { n = 1, condition = 100 } } }, itemStatesV = { sword = { 5 } } }
+    av.applyAvatarDoc(4)
+    check('the first doc seeds the sword at 100', #written == 1 and cond() == 100)
+    -- The body swings; the sword wears to 80 HERE. An inventory change re-sends the record,
+    -- whose condition is the server's copy of an older report (still 100, same stamp).
+    written = {}
+    av.applyAvatarDoc(4)
+    check('a re-sent doc with no newer stamp does not raise the worn sword back', #written == 0)
+    check('...and the body reports which stamp it has applied', av.avatarStateGate[4].v == 5)
+    av.avatarDocs[4] = { itemStates = { sword = { { n = 1, condition = 95 } } }, itemStatesV = { sword = { 9 } } }
+    av.applyAvatarDoc(4)
+    check('a repair on the client (newer stamp) is written', #written == 1 and cond() == 95 and av.avatarStateGate[4].v == 9)
+    written = {}
+    av.avatarDocs[4] = { itemStates = { sword = { { n = 1, condition = 95 } } }, itemStatesV = { sword = { 9 } } }
+    av.applyAvatarDoc(4)
+    check('...once: the same stamp again writes nothing', #written == 0)
+    -- A rebuilt body (respawn) has none of this body's state: seeded again.
+    init({ id = 'b2', isValid = function() return true end, sendEvent = function() end })
+    av.applyAvatarDoc(4)
+    check('a new body for the same id is seeded again', #written == 1 and cond() == 95)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

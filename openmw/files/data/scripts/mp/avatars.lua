@@ -74,6 +74,9 @@ local avatarDocAppliedGen = {}
 -- id -> { obj = body id, spells = { spellId -> true } }: what the last doc applied to THAT body
 -- listed, so a later doc sheds only what a doc granted (OT3-278, reconcile.spellsToShed).
 local avatarDocGranted = {}
+-- id -> { obj = body id, v = newest client item-state stamp applied to THAT body, nil before its
+-- first doc } (OT3-278, reconcile.itemStatesToApply). Reported back as vSeen.
+local avatarStateGate = {}
 
 -- Backlog 507: ids whose avatar shed something, and when to read what the shed left them
 -- able to do (a frame later: the engine applies a Lua inventory change at the end of the
@@ -144,13 +147,24 @@ local function applyAvatarDoc(id)
         end
         -- Per-item state onto what has LANDED; a record still in flight gets its state on the
         -- pass that finds it there. Idempotent: a layout already applied splits nothing.
+        -- SEEDED ONCE, THEN ONLY NEWER CLIENT CHANGES (OT3-278, reconcile.itemStatesToApply):
+        -- the doc's wear/charge is the server's copy of this body's last report, so after the
+        -- first doc only a stack the client changed since (repair, recharge, a new stack) is
+        -- written. The gate belongs to THIS body: a rebuilt one is seeded again.
+        local sg = avatarStateGate[id]
+        if not sg or sg.obj ~= obj.id then sg = { obj = obj.id, v = nil }; avatarStateGate[id] = sg end
+        local statesV = doc.itemStatesV or {}
         for recId, bucket in pairs(doc.itemStates or {}) do
-            pcall(applyItemStates, inventory, worldmp.toLocal(recId), bucket, key)
+            local b = reconcile.itemStatesToApply(bucket, statesV[recId], sg.v)
+            if b then pcall(applyItemStates, inventory, worldmp.toLocal(recId), b, key) end
         end
         -- What the shed left the body able to do, read a frame later (backlog 507).
         if r.removed > 0 then shedProbeAt[id] = core.getRealTime() + 1.0 end
-        -- Not finished while anything is in flight: again next frame, and it converges.
-        if r.pending or reconcile.anyInFlight(key) then avatarDocDirty[id] = true end
+        -- Not finished while anything is in flight: again next frame, and it converges. The
+        -- state gate advances only on a pass with nothing in flight: the pass that finds the
+        -- last stack landed is the one that writes its seed or its repair.
+        if r.pending or reconcile.anyInFlight(key) then avatarDocDirty[id] = true
+        else sg.v = math.max(sg.v or 0, reconcile.maxStateV(statesV)) end
     end)
     if doc.spells ~= nil then
     pcall(function()
@@ -442,7 +456,11 @@ local function avatarItemStatesTick(now)
                     or now - (avatarItemStatesSentAt[id] or 0) >= AVATAR_ITEMSTATES_REFRESH_S then
                     avatarItemStatesLast[id] = key
                     avatarItemStatesSentAt[id] = now
-                    entries[#entries + 1] = { id = id, itemStates = states }
+                    -- vSeen (OT3-278): the newest client stamp this body has applied, so the
+                    -- server knows which stacks this report is too old to speak for.
+                    local sg = avatarStateGate[id]
+                    local vSeen = (sg and sg.obj == p.obj.id and sg.v) or 0
+                    entries[#entries + 1] = { id = id, itemStates = states, vSeen = vSeen }
                 end
             end
         end
@@ -995,6 +1013,7 @@ M.avatarDocs = avatarDocs
 M.avatarDocDirty = avatarDocDirty
 M.avatarDocAppliedGen = avatarDocAppliedGen
 M.avatarDocGranted = avatarDocGranted
+M.avatarStateGate = avatarStateGate
 M.applyAvatarDoc = applyAvatarDoc
 M.avatarDocTick = avatarDocTick
 M.avatarLanded = avatarLanded
