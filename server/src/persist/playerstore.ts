@@ -727,10 +727,13 @@ export class PlayerStore {
     return row.ts;
   }
 
+  /** OT3-278: is this character key erased (a tombstone)? For the cell docs' pruning. */
+  isErased(key: string): boolean {
+    return this.erased(key);
+  }
+
   // OT3-87: a sweep reads the tombstones once instead of one SELECT per doc.
   private erasedSet?: Set<string>;
-  /** OT3-278: was this character deleted (an erased tombstone, kept ERASED_TTL_MS)? */
-  isErased(key: string): boolean { return this.erased(key); }
   private erased(key: string): boolean {
     if (this.erasedSet) return this.erasedSet.has(key);
     try { return this.db.prepare('SELECT 1 FROM erased WHERE key = ?').get(key) !== undefined; }

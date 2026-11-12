@@ -246,7 +246,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   const playerStore = new PlayerStore(sharedDir, worldId);
   const cellStore = new CellStore(opts.dataDir, true);
-  cellStore.setErasedCheck((charId) => playerStore.isErased(charId)); // OT3-278: deleted characters' cell rows
+  cellStore.setCharacterGone((charId) => playerStore.isErased(charId)); // OT3-278: an erased character's pickups and copies go
   // SHARED, not per world (backlog 315): the player doc carries custom-record ids across
   // worlds, so the registry that mints them must be one per deployment.
   const recordStore = new RecordStore(sharedDir);

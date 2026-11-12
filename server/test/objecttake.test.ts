@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
-import { CellStore } from '../src/persist/cellstore';
+import { CellStore, emptyCellDoc, pruneCharacters } from '../src/persist/cellstore';
 import { TestClient, tmpDataDir } from './helpers';
 
 test('two players take the same item: one wins, the other is told gone', async (t) => {
@@ -80,7 +80,6 @@ test('a take in a cell whose tombstones are full is refused; a net ref never tom
   const seed = new CellStore(dataDir);
   const doc = await seed.get('0,0');
   for (let i = 0; i < 2000; i++) doc.deleted.push(`c:${i}:0`); // MAX_DELETED_PER_CELL
-  doc.taken = { 'c:1:0': Array.from({ length: 20_000 }, (_, i) => `ch${i}`) }; // MAX_TAKEN_PER_CELL
   seed.markDirty('0,0');
   await seed.close();
 
@@ -98,6 +97,13 @@ test('a take in a cell whose tombstones are full is refused; a net ref never tom
   const a = await join('Alice');
   const b = await join('Bob');
 
+  // OT3-278: the take cap is Alice's own (MAX_TAKEN_PER_CHAR_PER_CELL): one real take tells us
+  // her charId, then she is filled to 2,000.
+  a.sendEvent('ObjectTakeRequest', { opId: 9, ref: { __refnum: { index: 5000, contentFile: 0 } }, cellKey: '0,0' });
+  assert.equal(((await a.waitEvent('ObjectTakeResult')).value as { ok: boolean }).ok, true);
+  const live = (server.world as unknown as { cells: CellStore }).cells.getCached('0,0')!;
+  const aliceChar = live.taken!['c:5000:0']![0]!;
+  for (let i = 1; i < 2000; i++) live.taken![`c:${5000 + i}:0`] = [aliceChar];
   a.sendEvent('ObjectTakeRequest', { opId: 1, ref: { __refnum: { index: 9999, contentFile: 0 } }, cellKey: '0,0' });
   const full = (await a.waitEvent('ObjectTakeResult')).value as { ok: boolean; reason?: string };
   assert.equal(full.ok, false);
@@ -118,7 +124,8 @@ test('a take in a cell whose tombstones are full is refused; a net ref never tom
   a.inbox.events.length = 0;
   a.sendEvent('ResyncRequest', { cellKey: '0,0' });
   const state = (await a.waitEvent('WorldCellState')).value as { placed: unknown[]; deleted: string[] };
-  assert.equal(state.deleted.length, 2000, 'no tombstone for the net ref');
+  assert.equal(state.deleted.length, 4000, 'no tombstone for the net ref (2,000 tombstones + Alice\'s own 2,000 takes)');
+  assert.ok(!state.deleted.includes(`n:${netId}`));
   assert.deepEqual(state.placed, []);
 });
 
@@ -199,4 +206,51 @@ test('litter caps: a drop past the per-account or per-cell cap expires the oldes
   b.sendEvent('ObjectSpawnRequest', { tempId: 2, recordId: 'gold_001', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1 });
   await b.waitEvent('ObjectSpawnAck');
   assert.equal(((await a.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net !== ids[0])).value as { net?: number }).net, ids[1]);
+});
+
+// OT3-278: the pickup cap is per character. 20,000 takes by OTHER characters used to close the
+// cell to every pickup for good (cell_full).
+test('a cell full of other characters\' pickups still lets a new character take', async (t) => {
+  const dataDir = tmpDataDir();
+  const seed = new CellStore(dataDir);
+  const doc = await seed.get('0,0');
+  doc.taken = {};
+  for (let r = 0; r < 100; r++) doc.taken[`c:${1000 + r}:0`] = Array.from({ length: 250 }, (_, i) => `old-${i}`); // 25,000
+  seed.markDirty('0,0');
+  await seed.close();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  await a.waitEvent('WorldCellState');
+  a.sendEvent('ObjectTakeRequest', { opId: 1, ref: { __refnum: { index: 77, contentFile: 0 } }, cellKey: '0,0' });
+  const r = (await a.waitEvent('ObjectTakeResult')).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, `refused: ${r.reason}`);
+});
+
+test('an erased character\'s pickups and container copies are pruned from a cell doc', () => {
+  const doc = emptyCellDoc();
+  doc.taken = { 'c:1:0': ['gone', 'kept'], 'c:2:0': ['gone'] };
+  doc.containers['c:3:0'] = { items: [], stateSeq: 2, views: { gone: { items: [], stateSeq: 3 } } };
+  doc.containers['c:4:0'] = { items: [], stateSeq: 2, views: { gone: { items: [], stateSeq: 3 }, kept: { items: [], stateSeq: 3 } } };
+  assert.equal(pruneCharacters(doc, (id) => id === 'gone'), 4);
+  assert.deepEqual(doc.taken, { 'c:1:0': ['kept'] });
+  assert.equal(doc.containers['c:3:0']!.views, undefined);
+  assert.deepEqual(Object.keys(doc.containers['c:4:0']!.views!), ['kept']);
+});
+
+test('a cell loaded after a character erase drops that character\'s rows', async () => {
+  const dataDir = tmpDataDir();
+  const seed = new CellStore(dataDir);
+  const doc = await seed.get('0,0');
+  doc.taken = { 'c:1:0': ['gone', 'kept'] };
+  seed.markDirty('0,0');
+  await seed.close();
+  const again = new CellStore(dataDir);
+  again.setCharacterGone((id) => id === 'gone');
+  assert.deepEqual((await again.get('0,0')).taken, { 'c:1:0': ['kept'] });
+  await again.close();
 });

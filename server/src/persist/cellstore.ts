@@ -160,25 +160,10 @@ export interface CellDoc {
 // cannot edit a running world's cell cache, so a world prunes these when it loads the doc
 // (CellStore.get) against the player store's erased tombstones. Its facts live in its own
 // PlayerDoc and go with it. Returns whether anything was removed.
+// OT3-278 (integration): one prune for both fixes (progression's views/follows/takes, the
+// containers fix's pickups/copies); see pruneCharacters below.
 export function pruneErasedChars(doc: CellDoc, isErased: (charId: string) => boolean): boolean {
-  let changed = false;
-  for (const c of Object.values(doc.containers ?? {})) {
-    if (!c.views) continue;
-    for (const id of Object.keys(c.views)) if (isErased(id)) { delete c.views[id]; changed = true; }
-    if (Object.keys(c.views).length === 0) delete c.views;
-  }
-  if (doc.follows) {
-    for (const [ref, f] of Object.entries(doc.follows)) if (isErased(f.charId)) { delete doc.follows[ref]; changed = true; }
-  }
-  if (doc.taken) {
-    for (const [ref, ids] of Object.entries(doc.taken)) {
-      const keep = ids.filter((id) => !isErased(id));
-      if (keep.length === ids.length) continue;
-      changed = true;
-      if (keep.length > 0) doc.taken[ref] = keep; else delete doc.taken[ref];
-    }
-  }
-  return changed;
+  return pruneCharacters(doc, isErased) > 0;
 }
 
 export function emptyCellDoc(): CellDoc {
@@ -531,6 +516,13 @@ export class CellStore {
 
 
 
+  /** OT3-278: is this character erased (players.db tombstone)? Its per-character rows here
+   *  (`taken`, container `views`, `follows`) are dropped when the cell is next loaded. */
+  private charGone?: (charId: string) => boolean;
+  setCharacterGone(fn: (charId: string) => boolean): void {
+    this.charGone = fn;
+  }
+
   async get(cellKey: string): Promise<CellDoc> {
     const cached = this.cache.get(cellKey);
     if (cached) return cached;
@@ -538,16 +530,15 @@ export class CellStore {
       { doc: string } | undefined;
     const doc = row ? (JSON.parse(row.doc) as CellDoc) : emptyCellDoc();
     this.cache.set(cellKey, doc);
-    if (row && this.isErasedChar && pruneErasedChars(doc, this.isErasedChar)) {
+    if (row && this.charGone && pruneCharacters(doc, this.charGone) > 0) {
       log('info', 'world.cell_pruned_erased_chars', { cellKey });
       this.markDirty(cellKey);
     }
     return doc;
   }
 
-  /** OT3-278: the player store's erased-character check (see pruneErasedChars). */
-  private isErasedChar?: (charId: string) => boolean;
-  setErasedCheck(fn: (charId: string) => boolean): void { this.isErasedChar = fn; }
+  /** OT3-278: the same hook under progression's name (both fixes added one). */
+  setErasedCheck(fn: (charId: string) => boolean): void { this.setCharacterGone(fn); }
 
   /** Every cell this world has stored deltas for — i.e. every cell somebody has CHANGED.
    *
@@ -641,4 +632,25 @@ export class CellStore {
     clearInterval(this.sweepTimer);
     await this.flushAll();
   }
+}
+
+/** OT3-278: drop what `gone` characters left in a cell doc (their pickups, container
+ *  copies/views and follows). Returns how many entries went. */
+export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean): number {
+  let n = 0;
+  for (const [key, ids] of Object.entries(doc.taken ?? {})) {
+    const keep = ids.filter((id) => !gone(id));
+    n += ids.length - keep.length;
+    if (keep.length === 0) delete doc.taken![key];
+    else if (keep.length !== ids.length) doc.taken![key] = keep;
+  }
+  for (const c of Object.values(doc.containers)) {
+    if (!c.views) continue;
+    for (const id of Object.keys(c.views)) if (gone(id)) { delete c.views[id]; n++; }
+    if (Object.keys(c.views).length === 0) delete c.views;
+  }
+  if (doc.follows) {
+    for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  return n;
 }

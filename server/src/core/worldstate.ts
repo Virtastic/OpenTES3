@@ -104,7 +104,13 @@ const MAX_DELETED_PER_CELL = 2000;
 // griefer bot dropping a thousand items leaves at most these, and honest drops never fail.
 export const MAX_LITTER_PER_ACCOUNT = 100;
 export const MAX_LITTER_PER_CELL = 500;
-const MAX_TAKEN_PER_CELL = 20_000; // OT3-165 per-character takes, summed over the cell's refs
+// OT3-165 per-character takes. OT3-278: capped PER CHARACTER (a cell has at most
+// MAX_KEYS_PER_CELL content refs, and a character takes each once), not summed over everyone:
+// the summed cap closed a popular cell to every pickup for good after a few hundred characters.
+// The cell-wide figure is only a memory guard; an erased character's entries are pruned
+// (cellstore.ts pruneCharacters).
+const MAX_TAKEN_PER_CHAR_PER_CELL = 2_000;
+const MAX_TAKEN_PER_CELL = 1_000_000;
 const MAX_MEMBER_VARS_PER_CELL = 2000;
 // The per-map caps do not add up to a cell that fits: every map merely AT its cap is past
 // 65,536 nodes (placed alone is ~40k), and a doc that cannot be decoded makes every
@@ -2548,10 +2554,14 @@ export class WorldState {
       return;
     }
     if (ref.kind === 'ref' && !player.system) {
-      // ponytail: one flat cap per cell; per-ref pruning of long-gone characters if it bites.
-      const total = Object.values(doc.taken ?? {}).reduce((n, ids) => n + ids.length, 0);
-      if (total >= MAX_TAKEN_PER_CELL) {
-        log('warn', 'world.takes_full', { cellKey, by: player.name, cap: MAX_TAKEN_PER_CELL });
+      let total = 0;
+      let mine = 0;
+      for (const ids of Object.values(doc.taken ?? {})) {
+        total += ids.length;
+        if (ids.includes(player.charId)) mine++;
+      }
+      if (mine >= MAX_TAKEN_PER_CHAR_PER_CELL || total >= MAX_TAKEN_PER_CELL) {
+        log('warn', 'world.takes_full', { cellKey, by: player.name, mine, total });
         reply(false, 'cell_full');
         return;
       }

@@ -14,7 +14,10 @@
 // What it deliberately does NOT touch, because the data is not keyed to the account:
 //   * world/cell docs — a chest the player opened is world state, not personal data; the
 //     only personal field is the transient `byId` playerId on spawned objects, which is a
-//     per-session number, not an identifier.
+//     per-session number, not an identifier. OT3-278: the per-character rows a cell doc
+//     keeps (`taken`, container `views`, keyed by charId) are dropped by the world itself the
+//     next time it loads that cell, from the players.db tombstone this writes (cellstore.ts
+//     pruneCharacters) -- world.db belongs to the running world process.
 //   * stdout logs — they are the operator's to rotate (see PRIVACY.md); this tool prints
 //     what to grep for instead of pretending it can rewrite an operator's log pipeline.
 
