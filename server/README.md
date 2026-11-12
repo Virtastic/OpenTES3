@@ -602,6 +602,35 @@ server), the seeded character is verified too.
 Run it after any change to the persistence layer, the flush path, or the backup command
 itself. If it fails, the nightly cron is not a backup, it is a tarball.
 
+### Running the data tools in the production image (OT3-278)
+
+The production (tier2) image has no `tsx` and no `src/`, so the `node --import tsx tools/*.ts`
+lines below only work in a checkout. The image carries the same tools compiled into
+`dist/tools/` (`esbuild.mjs`): `node dist/tools/migrate-quest-facts.mjs` and
+`node dist/tools/repair-fact-keys.mjs`, same flags. Run them where the data is, on a COPY first.
+In the gateway layout `players.db` is in the shared dir (`/data`) and each world's `world.db`
+under `/data/worlds/<worldId>/`, hence `--data /data/worlds/<worldId> --shared /data`.
+
+```sh
+# on the host, in the peer compose directory; <image> = the running peer image tag
+docker compose stop -t 60                        # the tools refuse while the server holds the dbs
+cp -a <DATA_DIR> <DATA_DIR>.copy                 # never point a first run at the live data
+# 1. dry run against the copy (writes nothing); read report.txt
+docker run --rm -v <DATA_DIR>.copy:/data --entrypoint node <image> \
+  dist/tools/migrate-quest-facts.mjs --data /data/worlds/<worldId> --shared /data \
+  --tables /app/phase-tables > report.txt
+# 2. apply on the copy (--apply REQUIRES --backup-dir), check the result, then repeat 1 and 2
+#    against <DATA_DIR> itself with the same flags
+docker run --rm -v <DATA_DIR>.copy:/data --entrypoint node <image> \
+  dist/tools/migrate-quest-facts.mjs --data /data/worlds/<worldId> --shared /data \
+  --tables /app/phase-tables --apply --backup-dir /data/backups/migrate-<date>
+docker compose up -d
+```
+
+`repair-fact-keys.mjs` the same way (`--tables /app/phase-tables`, `--apply --backup-dir <dir>`).
+With `PHASE_TABLES=host` (deploy/build-prod.sh) the image has no tables: mount them and pass
+their path to `--tables`.
+
 ### Runbook: migrating old quest effects into characters' facts (OT3-276)
 
 Worlds that ran before the per-character world hold quest-caused changes to phase-relevant refs

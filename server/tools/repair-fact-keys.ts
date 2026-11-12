@@ -205,4 +205,9 @@ function cli(argv: string[]): number {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = cli(process.argv.slice(2));
+// OT3-278: also by NAME. Bundled into dist/tools/ (esbuild.mjs), repair-fact-keys carries this
+// module inside it and both share the bundle's import.meta.url, so the URL test alone would run
+// BOTH tools' cli from either bundle.
+export const isMainModule = (url: string, argv1: string | undefined): boolean =>
+  url === pathToFileURL(argv1 ?? '').href && /(^|[\\/])repair-fact-keys\.[cm]?[jt]s$/.test(argv1 ?? '');
+if (isMainModule(import.meta.url, process.argv[1])) process.exitCode = cli(process.argv.slice(2));
