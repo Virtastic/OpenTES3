@@ -518,8 +518,9 @@ lodNearMaxAvatars = 12
 # members always included. Busy hubs overload clients before they overload the server; this is
 # the first lever (shards are deferred). 0 = off. Pick the number from a soak with the cap on
 # (bots/soak.ts --onecell at 100 bots), not a guess; a client that already hits its frame budget
-# at lodNearMaxAvatars wants this at about 40-60.
-maxVisiblePlayers = 0
+# at lodNearMaxAvatars wants this at about 40-60. OT3-278: default 50 (nearest first, party
+# members always kept), the middle of that range until a soak measures it.
+maxVisiblePlayers = 50
 # OT3-280 CROWD RULE. A pose normally goes to each near-tier observer the moment it lands (one
 # frame per observer per pose), which in a hub of N is N x (N-1) frames per 66 ms tick: 9 900 at
 # 100 players, ~150k ws.send/s, the measured Node wall. Once a player has MORE than this many
@@ -566,6 +567,10 @@ combatLogWindowSec = 10
 # false = log and count only.
 peerCrashQuarantine = true
 peerCrashWindowMin = 30
+# AFK TIMEOUT. A player (staff exempt) with no input and no keyboard activity (menus, dialogue,
+# chat) for this many minutes is disconnected (KICKED, "idle"), freeing the slot. 0 = off (the
+# playtest default: a full server is not expected).
+afkKickMin = 0
 
 [time]
 # M7: the server owns the clock. Morrowind scale = 30 (30 game seconds per real second);

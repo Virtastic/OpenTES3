@@ -416,6 +416,8 @@ export interface Config {
     /** OT3-278 (core/peerquarantine.ts): disconnect + flag a session in flight at two peer crashes in the window. */
     peerCrashQuarantine: boolean;
     peerCrashWindowMin: number;
+    /** OT3-278: disconnect a player (rank 0) with no input or activity for this long. 0 = off. */
+    afkKickMin: number;
   };
   // Cell actor authority (see core/authority.ts). The sim peer is the only eligible holder,
   // so what remains is the RTT probe cadence and a liveness check on the peer itself.
@@ -991,7 +993,7 @@ function validate(t: Tree): Config {
       lodFarHz: reqPosNum(t, 'limits', 'lodFarHz'),
       renderLod: reqEnum(t, 'limits', 'renderLod', ENUM_OPTIONS['limits.renderLod']),
       lodNearMaxAvatars: reqNum(t, 'limits', 'lodNearMaxAvatars'),
-      maxVisiblePlayers: optNum(t, 'limits', 'maxVisiblePlayers', 0),
+      maxVisiblePlayers: optNum(t, 'limits', 'maxVisiblePlayers', 50),
       relayCrowdThreshold: optCount(t, 'limits', 'relayCrowdThreshold', 12),
       actorCullRadius: optNonNeg(t, 'limits', 'actorCullRadius', 14336),
       clientAuthority: optBool(t, 'limits', 'clientAuthority', true),
@@ -1000,6 +1002,7 @@ function validate(t: Tree): Config {
       combatLogWindowSec: optNonNeg(t, 'limits', 'combatLogWindowSec', 10),
       peerCrashQuarantine: optBool(t, 'limits', 'peerCrashQuarantine', true),
       peerCrashWindowMin: optNonNeg(t, 'limits', 'peerCrashWindowMin', 30),
+      afkKickMin: optNonNeg(t, 'limits', 'afkKickMin', 0),
     },
     authority: {
       rttProbeSec: reqNum(t, 'authority', 'rttProbeSec'),

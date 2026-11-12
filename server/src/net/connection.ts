@@ -1774,7 +1774,8 @@ export class Connection implements Peer {
     // operator infrastructure, and turning it away would be the server refusing to simulate
     // its own world. (humanCount already excludes it; the explicit guard states the intent.)
     if (!this.isSystem && this.ctx.roster.humanCount >= this.ctx.config.server.maxPlayers) {
-      this.disconnect('SERVER_FULL', 'server is full');
+      // OT3-278: a wait message, not a bare refusal (there is no queue yet: they retry).
+      this.disconnect('SERVER_FULL', `The world is full (${this.ctx.roster.humanCount}/${this.ctx.config.server.maxPlayers} players). A place usually opens within a few minutes: try again shortly.`);
       return;
     }
     // OT3-302: a build with the test hooks (give:, setlevel, quest:, MWScript lines) makes state

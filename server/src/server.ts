@@ -2614,7 +2614,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.pushPartyUpdates(); social.sweepAwayLeads(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
+  // OT3-278: [limits] afkKickMin (0 = off). Staff (rank > 0), the peer and bots are exempt.
+  const afkSweep = (): void => {
+    const min = config.limits.afkKickMin;
+    if (!(min > 0)) return;
+    const now = Date.now();
+    for (const p of roster.inWorld()) {
+      if (p.system || p.bot || p.rank > 0) continue;
+      const last = Math.max(p.lastInputAt ?? 0, p.lastActivityAt ?? 0, p.joinedWorldAt ?? now);
+      if (now - last > min * 60_000) {
+        log('info', 'conn.afk_kick', { id: p.id, name: p.name, idleMin: Math.round((now - last) / 60_000) });
+        p.peer.disconnect('KICKED', `Disconnected after ${min} minutes idle. Log in again any time.`);
+      }
+    }
+  };
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.pushPartyUpdates(); social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once
