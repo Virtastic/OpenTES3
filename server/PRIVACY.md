@@ -71,6 +71,10 @@ If you promise players a retention period, configure it — this file cannot enf
 
 ### Chat logs and reports (the one log stream the server *does* manage)
 
+**What players are told (OT3-278).** The chat panel's hint line (play/index.html) says:
+"Chat, including whispers and party chat, is logged and kept for moderation (14 days by
+default)." If you change `[moderation] chatLog` or `retentionDays`, change that line to match.
+
 Unlike stdout, `logs/chat-*.jsonl` and `reports/*.json` are written and pruned by the server
 itself. Retention is `[moderation] retentionDays` (**default 14**, matching the recommended
 log and backup retention); pruning runs at boot and when the day rolls over, so a server that
