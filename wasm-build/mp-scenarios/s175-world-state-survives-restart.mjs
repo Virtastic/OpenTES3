@@ -70,7 +70,12 @@ export default async function run(ctx) {
     await G.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await G.cmd(`social:FriendAccept:${HH}`);
     await H.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
-    const rowOf = (h) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(h)}; }) || {})`;
+    // ONE WORLD (a10d277c; s128 d670c8c5): a roster row may still carry the login name rather than
+    // the handle set since, so rows are found by connection id (global.lua mirrorRoster, selfId),
+    // the identity both sides agree on. s102 covers the rename itself.
+    const idOf = {};
+    for (const [h, c] of [[HH, H], [GH, G]]) { await c.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, `${h} is joined and knows its id`); idOf[h] = String(await c.eval('window.omw.state.selfId')); }
+    const rowOf = (h) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(String(idOf[h]))}; }) || {})`;
     await H.waitFor(`${rowOf(GH)}.id !== undefined`, 300_000, "the guest reached the host's world");
     await G.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined after the redial');
     await grantLockerSession(G, GW_PORT, guest.account);

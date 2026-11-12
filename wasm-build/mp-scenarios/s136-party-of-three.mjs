@@ -13,7 +13,11 @@ const STEP = 30_000;
 const GW_PORT = 19060; // ten apart from its neighbours (see s102)
 export const bootTimeoutMs = 420_000;
 const netCount = 'Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length';
-const rowOf = (handle) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(handle)}; }) || {})`;
+// ONE WORLD (a10d277c; s128 d670c8c5): a roster row may still carry the login name rather than the
+// handle set since, so rows are found by connection id (global.lua mirrorRoster, selfId), filled
+// in run() once each client is joined. s102 covers the rename itself.
+const idOf = {};
+const rowOf = (handle) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(String(idOf[handle]))}; }) || {})`;
 
 // BY NAME, not by id (#127): the test helmet is a record MINTED at runtime, and M7 maps
 // server record ids per world -- the id A's engine knows it by is not the id B's engine
@@ -38,6 +42,10 @@ export default async function run(ctx) {
     for (const [who, cli] of [['host', host.client], ['A', ga.client], ['B', gb.client]]) {
       await cli.waitFor('window.omw.state.profileOk !== undefined', STEP, `${who} profile answered`);
       assert.equal(await cli.eval('window.omw.state.profileOk'), 'true', `${who} needs a handle`);
+    }
+    for (const [h, c] of [[H, host.client], [A, ga.client], [B, gb.client]]) {
+      await c.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, `${h} is joined and knows its id`);
+      idOf[h] = String(await c.eval('window.omw.state.selfId'));
     }
     // The host befriends both.
     for (const [handle, g] of [[A, ga], [B, gb]]) {

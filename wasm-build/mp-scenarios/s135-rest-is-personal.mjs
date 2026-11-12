@@ -42,7 +42,12 @@ export default async function run(ctx) {
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
     await host.client.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
-    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(guestHandle)}; }) || {})`;
+    // ONE WORLD (a10d277c; s128 d670c8c5): the host's roster row for the guest may still carry the
+    // guest's login name rather than the handle set since, so the guest is found by connection id,
+    // the identity both sides agree on (global.lua mirrorRoster, selfId). s102 covers the rename.
+    await guest.client.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, 'guest is joined and knows its id');
+    const guestId = String(await guest.client.eval('window.omw.state.selfId'));
+    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(guestId)}; }) || {})`;
     await host.client.waitFor(`${guestRow}.id !== undefined`, 120_000, 'the host sees the other player');
     await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the other player is joined');
     const [h0, g0] = await converged(ctx, host.client, guest.client, STEP, 'at join');

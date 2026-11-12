@@ -33,11 +33,18 @@ export default async function run(ctx) {
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${H}`);
     await host.client.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
-    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(G)}; }) || {})`;
-    const hostRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(H)}; }) || {})`;
+    // ONE WORLD (a10d277c; s128 d670c8c5): the host's roster row for the guest may still carry the
+    // guest's login name rather than the handle set since, so the guest is found by connection id
+    // (global.lua mirrorRoster, selfId), re-read from each client that joins. s102 covers the rename.
+    const rowById = (id) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(String(id))}; }) || {})`;
+    let guestId = '';
+    await host.client.waitFor('String(window.omw.state.selfId||"") !== ""', STEP, 'the host knows its id');
+    const hostRow = rowById(String(await host.client.eval('window.omw.state.selfId')));
 
     const joinTo = async (cli, what) => {
-      await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, `the host sees the guest ${what}`);
+      await cli.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, `the guest knows its id ${what}`);
+      guestId = String(await cli.eval('window.omw.state.selfId'));
+      await host.client.waitFor(`${rowById(guestId)}.id !== undefined`, 300_000, `the host sees the guest ${what}`);
       await cli.waitFor('window.omw.state.state === "Joined"', 60_000, `the guest is joined ${what}`);
     };
     await joinTo(guest.client, 'the first time');
@@ -51,7 +58,7 @@ export default async function run(ctx) {
     ctx.log(`the guest walked to ${far.x.toFixed(0)},${far.y.toFixed(0)}; the host is at ${hostAt.x.toFixed(0)},${hostAt.y.toFixed(0)} (${dist2(far, hostAt).toFixed(0)} apart)`);
     assert.ok(dist2(far, hostAt) > 400, 'the guest must be well away from the host before leaving (walk hook / terrain)');
     guest.client.close(); // logout flushes the doc with that far spot
-    await host.client.waitFor(`${guestRow}.id === undefined`, 120_000, 'the host sees the guest leave');
+    await host.client.waitFor(`${rowById(guestId)}.id === undefined`, 120_000, 'the host sees the guest leave');
     // A RETURN, NOT A RECONNECT. The server keeps the position of a guest back within
     // GUEST_REBOOT_MS (60 s, server.ts guestSpawn: the auth rescue re-dials a crashed client and
     // must not yank it to the host). A 50 fps client came back inside that window, so every run
@@ -80,7 +87,7 @@ export default async function run(ctx) {
       .filter((l) => /\[mp\] (rejoin|restore|invite|session state|follow|snap)/.test(l)).slice(-20).join(String.fromCharCode(10));
     assert.ok(last < 400, `the returning guest ended ${last} units from the host: the rejoin position hold pulled them back to where they logged out
 ${said}`);
-    assert.equal(await host.client.eval(`${guestRow}.id !== undefined`), true, 'the host must see the returning guest');
+    assert.equal(await host.client.eval(`${rowById(guestId)}.id !== undefined`), true, 'the host must see the returning guest');
     ctx.log('PASS: a returning guest joined straight to the host and stayed beside them');
   } finally {
     host.stop();

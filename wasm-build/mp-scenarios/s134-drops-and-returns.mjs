@@ -37,10 +37,16 @@ export default async function run(ctx) {
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
     await host.client.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
-    const guestRow = `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return p.name === ${JSON.stringify(guestHandle)}; }) || {})`;
+    // ONE WORLD (a10d277c; s128 d670c8c5): the host's roster row for the guest may still carry the
+    // guest's login name rather than the handle set since, so the guest is found by connection id
+    // (global.lua mirrorRoster, selfId), re-read from each client that joins. s102 covers the rename.
+    const rowById = (id) => `(JSON.parse(window.omw.state.players || '[]').find(function (p) { return String(p.id) === ${JSON.stringify(String(id))}; }) || {})`;
+    let guestId = '';
 
     const joinFriend = async (cli, what) => {
-      await host.client.waitFor(`${guestRow}.id !== undefined`, 300_000, `the host sees the guest ${what}`);
+      await cli.waitFor('window.omw.state.state === "Joined" && String(window.omw.state.selfId||"") !== ""', 300_000, `the guest knows its id ${what}`);
+      guestId = String(await cli.eval('window.omw.state.selfId'));
+      await host.client.waitFor(`${rowById(guestId)}.id !== undefined`, 300_000, `the host sees the guest ${what}`);
       await cli.waitFor('window.omw.state.state === "Joined"', 60_000, `the guest is joined ${what}`);
       await cli.waitFor('String(window.omw.state.restored||"") === "1" || String(window.omw.state.baselineReady||"") === "1"', 60_000, `the guest is settled ${what}`);
     };
@@ -63,7 +69,7 @@ export default async function run(ctx) {
 
     // THE TAB DIES. No goodbye, no flip: the socket just closes.
     guest.client.close();
-    await host.client.waitFor(`${guestRow}.id === undefined`, 120_000, 'the host sees the guest drop');
+    await host.client.waitFor(`${rowById(guestId)}.id === undefined`, 120_000, 'the host sees the guest drop');
     ctx.log('ok: the guest dropped');
 
     // Back through the door: the loot must be there -- written at logout, read fresh at the
@@ -75,7 +81,7 @@ export default async function run(ctx) {
     const atHome = await countOf(back, NAME);
     ctx.log(`after the rejoin the player holds ${atHome} "${NAME}" (had ${had} before)`);
     assert.equal(atHome, had + 1, 'the loot taken before the tab died did not survive: the world never flushed it, or served its stale copy');
-    assert.equal(await host.client.eval(`${guestRow}.id !== undefined`), true, 'the other player must see the returning one');
+    assert.equal(await host.client.eval(`${rowById(guestId)}.id !== undefined`), true, 'the other player must see the returning one');
     ctx.log("PASS: the player's tab died; they came back with the loot and the other player sees them return");
   } finally {
     host.stop();
