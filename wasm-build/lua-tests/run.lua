@@ -12368,5 +12368,61 @@ check(string.format('no handler, tick or batch entry failed unexpectedly anywher
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
 
+print("global.lua -- chesttake:<net>:<id>* moves the whole stack natively (OT3-158, s431)")
+do
+  local g = globalSrc()
+  local body = g:match('\n    mpChestTake = (function%(data%).-\n    end),')
+  check('global.lua mpChestTake is extractable', body ~= nil)
+  local a, b = g:find('\n    mpChestTake = function', 1, true), nil
+  local lastBegin, lastEnd = 0, 0
+  if a then
+    local pos = 1
+    while true do
+      local s1 = g:find('-- @testhook begin', pos, true)
+      if not s1 or s1 > a then break end
+      lastBegin = s1; pos = s1 + 1
+    end
+    lastEnd = g:find('-- @testhook end', lastBegin, true) or 0
+  end
+  check('mpChestTake sits inside a @testhook region (stripped from release bakes)', a ~= nil and lastBegin > 0 and lastEnd > a)
+  if body then
+    local function stack(id, n, store)
+      local it = { recordId = id, count = n }
+      function it:moveInto(to) for i, x in ipairs(store.items) do if x == self then table.remove(store.items, i) break end end; to.items[#to.items + 1] = self end
+      return it
+    end
+    local function newStore() local s = { items = {} }; function s:getAll() local c = {}; for i, x in ipairs(self.items) do c[i] = x end; return c end; return s end
+    local chestStore, pack = newStore(), newStore()
+    chestStore.items = { stack('gold_001', 25000, chestStore), stack('iron dagger', 1, chestStore) }
+    local chest = { isValid = function() return true end, store = chestStore }
+    local player = { pack = pack }
+    local env = {
+      chestObj = chest, ownCellKeyCache = '0,0', mirrors = {}, ops = {},
+      playerScript = function() return player end,
+      types = { Actor = { objectIsInstance = function() return false end, inventory = function(o) return o.pack end },
+                Container = { content = function(o) return o.store end } },
+    }
+    env.mp = { set = function(k, v) env.mirrors[k] = v end }
+    env.objects = { objOfNet = function() return nil end, netIdOf = function() return 7 end,
+      sendContainerOpByNet = function(net, op, id, n) env.ops[#env.ops + 1] = { net = net, op = op, id = id, n = n }; return 1 end }
+    setmetatable(env, { __index = SANDBOX_G })
+    local chunk = assert((loadstring or load)('return ' .. body, 'chesttake'))
+    if setfenv then setfenv(chunk, env) end
+    local f = chunk()
+    f({ id = 'gold_001*' })
+    check("a trailing '*' moves the whole stack into the pack and sends no server op",
+      #pack.items == 1 and pack.items[1].count == 25000 and #chestStore.items == 1 and #env.ops == 0)
+    check('the result is mirrored as chestTakeAll = <id>=<count>', env.mirrors.chestTakeAll == 'gold_001=25000')
+    f({ id = 'gold_001*' })
+    check('nothing left to take reports 0', env.mirrors.chestTakeAll == 'gold_001=0')
+    f({ id = 'iron dagger' })
+    check('the plain form still asks the server for one unit and moves nothing',
+      #env.ops == 1 and env.ops[1].op == 'take' and env.ops[1].id == 'iron dagger' and env.ops[1].n == 1 and #chestStore.items == 1)
+    env.chestObj = nil
+    f({ id = 'gold_001*' })
+    check('no chest says so instead of throwing', env.mirrors.chestTakeAll == 'no-chest')
+  end
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

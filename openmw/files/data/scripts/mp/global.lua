@@ -2731,6 +2731,30 @@ local eventHandlers = {
         end)
     end,
     mpChestTake = function(data)
+        -- OT3-158 (s431): chesttake:<net>:<id>* -- a trailing '*' takes the WHOLE stack the way
+        -- the container window's click does: a native move out of the chest with the container
+        -- watch armed (chest:open first), so the diff reports ONE take of N. The plain form
+        -- below asks the server for one unit and never moves a stack. Result in chestTakeAll.
+        local wholeId = type(data.id) == 'string' and data.id:match('^(.+)%*$') or nil
+        if wholeId then
+            local player = playerScript()
+            if data.netId then
+                local o = objects.objOfNet(data.netId)
+                if o and o:isValid() then chestObj = o end
+            end
+            if not (player and chestObj and chestObj:isValid()) then mp.set('chestTakeAll', 'no-chest'); return end
+            local store = types.Actor.objectIsInstance(chestObj) and types.Actor.inventory(chestObj)
+                or types.Container.content(chestObj)
+            local moved = 0
+            for _, item in ipairs(store:getAll()) do
+                if item.recordId == wholeId then
+                    local n = item.count or 1
+                    if pcall(function() item:moveInto(types.Actor.inventory(player)) end) then moved = moved + n end
+                end
+            end
+            mp.set('chestTakeAll', wholeId .. '=' .. tostring(moved))
+            return
+        end
         local netId = data.netId or (chestObj and objects.netIdOf(chestObj))
         if netId then
             local opId = objects.sendContainerOpByNet(netId, 'take', data.id, 1, ownCellKeyCache)
