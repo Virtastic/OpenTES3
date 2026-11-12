@@ -77,7 +77,7 @@ export default async function run(ctx) {
       .sort((r1, r2) => (ma ? Math.hypot(pa[r1].x - ma.x, pa[r1].y - ma.y) - Math.hypot(pa[r2].x - ma.x, pa[r2].y - ma.y) : 0))[0];
     va = nearestCreature
       ?? dupCreature
-      ?? pick(pa, ma, (r) => !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|vodunius nuccius/.test(r));
+      ?? pick(pa, ma, (r) => !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|vodunius nuccius|fargoth/.test(r));
     // Any live actor as the last resort, duplicates and distance allowed (#185: B's cell held only 'rat's,
     // n > 1, so the unique-within-reach pick found nothing and the scenario died on its own precondition).
     const anyLive = (q, me) => Object.keys(q).filter((r) => r !== 'player' && !q[r].dead && !q[r].guard)

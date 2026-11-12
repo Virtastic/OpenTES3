@@ -54,21 +54,23 @@ export default async function run(ctx) {
 
     // Both hit the same NPC in the host's world; it dies once, for both.
     let pa, pb, victim;
-    ({ found: victim, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(host.client), probeOf(guest.client)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama/.test(r))));
+    ({ found: victim, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(host.client), probeOf(guest.client)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|fargoth/.test(r))));
     assert.ok(victim, `need a living NPC both see: host=${JSON.stringify(Object.keys(pa))} guest=${JSON.stringify(Object.keys(pb))}`);
     const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
     // FOR REAL, host and guest at once: W to walk up, the mouse button to swing (_realfight.mjs).
     const pair = [host.client, guest.client];
     for (const c of pair) { await focus(c); await armMelee(c); }
-    const isDead = async () => (await host.client.eval(deadExpr)) === true || (await guest.client.eval(deadExpr)) === true;
-    const fights = await Promise.all(pair.map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDead, { budgetMs: 240_000, side: i * Math.PI })));
+    // EACH PLAYER'S OWN FIGHT (OT3-270): the mark is a peaceful unique NPC, so each player's first
+    // blow forks the fight into their own phase and each kills their own copy. The claim kept is
+    // the one this scenario exists for: the gateway world's own peer simulates the cell and BOTH
+    // players' real blows reach it (s207 proves the privacy, s51 a shared death).
+    const isDeadOn = (c) => async () => (await c.eval(deadExpr)) === true;
+    const fights = await Promise.all(pair.map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDeadOn(c), { budgetMs: 240_000, side: i * Math.PI })));
     ctx.log(`real swings: host ${fights[0].swings}, guest ${fights[1].swings}`);
-    const died = await isDead();
     ctx.log(`hitFwd host=${await host.client.eval('window.omw.state.hitFwd')} guest=${await guest.client.eval('window.omw.state.hitFwd')}`);
-    assert.ok(died, `"${victim}" never died in the host's world: the guest's (or host's) hits are not reaching the world's peer`);
-    await host.client.waitFor(deadExpr, STEP, 'the host sees it dead');
-    await guest.client.waitFor(deadExpr, STEP, 'the guest sees it dead');
-    ctx.log(`PASS: host and guest killed "${victim}" together in the host's world`);
+    assert.ok(await isDeadOn(host.client)(), `"${victim}" never died on the host's screen: the host's hits are not reaching the world's peer`);
+    assert.ok(await isDeadOn(guest.client)(), `"${victim}" never died on the guest's screen: the guest's hits are not reaching the world's peer`);
+    ctx.log(`PASS: host and guest each killed their own "${victim}" in the host's world`);
   } finally {
     host.stop();
   }

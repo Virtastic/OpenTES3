@@ -66,7 +66,7 @@ export default async function run(ctx) {
   let victim, pa, pb;
   for (const by = Date.now() + 60_000; !victim && Date.now() < by;) {
     [pa, pb] = await Promise.all([probeOf(a), probeOf(b)]);
-    victim = Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama/.test(r));
+    victim = Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|fargoth/.test(r));
     if (!victim) await ctx.sleep(2_000);
   }
   assert.ok(victim, `need a living NPC both see after the restart (A sees ${Object.keys(pa || {}).join(',')}; B sees ${Object.keys(pb || {}).join(',')})`);

@@ -4,7 +4,8 @@
 // avatar stands in the cell it simulates. An interior is different: it has no grid
 // coordinate, so the peer holds it as a ROOM anchor (MP_SimAnchors) -- loaded and ticked
 // without the peer's own body inside -- and every relay addresses it by name. Two players walk
-// through the same door, both hit the same NPC, and it dies once, for both.
+// through the same door and both fight the same NPC; since OT3-270 each fights a private copy
+// (a peaceful townsperson forks on the first blow) and each sees their own copy die.
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 import { pickUntil } from './_probe.mjs';
@@ -70,13 +71,16 @@ export default async function run(ctx) {
   const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
   // FOR REAL, both players at once: W to walk up, the mouse button to swing (_realfight.mjs).
   for (const c of [a, b]) { await focus(c); await armMelee(c); }
-  const isDead = async () => (await a.eval(deadExpr)) === true || (await b.eval(deadExpr)) === true;
-  const fights = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDead, { budgetMs: 240_000, side: i * Math.PI })));
+  // EACH PLAYER'S OWN FIGHT (OT3-270). The mark is a peaceful unique NPC: a player's first blow
+  // forks the fight into that player's phase, so A and B each fight their own copy and each sees
+  // their own copy die -- "dies once, for both" is no longer the rule for townsfolk (s207 proves
+  // the privacy; s51 the shared death of a hostile actor). What this scenario guards is unchanged:
+  // the room is simulated by the peer as a ROOM anchor and both players' real blows reach it.
+  const isDeadOn = (c) => async () => (await c.eval(deadExpr)) === true;
+  const fights = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), isDeadOn(c), { budgetMs: 240_000, side: i * Math.PI })));
   ctx.log(`real swings: A ${fights[0].swings}, B ${fights[1].swings}`);
-  const died = await isDead();
   ctx.log(`hitFwd A=${await a.eval('window.omw.state.hitFwd')} B=${await b.eval('window.omw.state.hitFwd')}`);
-  assert.ok(died, `"${victim}" never died indoors: hits are not reaching the room's holder, or the peer does not simulate the room`);
-  await a.waitFor(deadExpr, STEP, 'A sees it dead');
-  await b.waitFor(deadExpr, STEP, 'B sees it dead');
-  ctx.log(`ok: "${victim}" died once indoors, for both players`);
+  assert.ok(await isDeadOn(a)(), `"${victim}" never died on A's screen indoors: A's hits are not reaching the room's holder, or the peer does not simulate the room`);
+  assert.ok(await isDeadOn(b)(), `"${victim}" never died on B's screen indoors: B's hits are not reaching the room's holder, or the peer does not simulate the room`);
+  ctx.log(`ok: "${victim}" died indoors on each player's screen, each to that player's own blows`);
 }

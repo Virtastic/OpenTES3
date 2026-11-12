@@ -101,13 +101,27 @@ export default async function run(ctx) {
   await ctx.sleep(3_000);
   const hpA4 = (await probeOf(a)).hp;
   const peerBefore4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).length;
-  for (let i = 0; i < HITS * 3 && !(await probeOf(b))?.dead; i++) { await b.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_500); }
-  await b.waitFor(`!!(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).dead`, STEP,
-    'Fargoth died on B\'s screen (B, on the quest below the kill stage, fought their own copy)');
+  // DEAD OR GONE on B's screen: the fork's end writes B's `dead` fact, and its delta can hide the
+  // body before a probe tick shows the corpse (applyViewerFacts: a dead fact is a hidden ref).
+  const deadOrGoneB = `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}];return !r||r.dead===true;})()`;
+  const tallyA4 = String(await a.eval('window.omw.state.killCountOf||""'));
+  for (let i = 0; i < HITS * 3 && !(await b.eval(deadOrGoneB)); i++) { await b.cmd(`hitn:${NPC}:${DMG}`); await ctx.sleep(1_500); }
+  await b.waitFor(deadOrGoneB, STEP, 'Fargoth died on B\'s screen (B, on the quest below the kill stage, fought their own copy)');
   const peer4 = ctx.peerLogTail(200_000).split(String.fromCharCode(10)).slice(peerBefore4);
   assert.equal(peer4.filter((l) => /story actor fargoth spared a hit/i.test(l)).length, 0, "the licensed player's hits were spared");
   assert.ok(peer4.some((l) => /fargoth: blow from .* withheld, fight forks/i.test(l)), "B's first blow was not withheld for the fork");
   assert.ok(peer4.some((l) => /variant c:\d+:\d+\|f[0-9a-f]+ of fargoth standing up/i.test(l)), 'no variant of Fargoth stood up in B\'s phase');
+  // The server's side of the same fight: ONE fork, B's, for Fargoth, ended by the kill; the shared
+  // world recorded no death of him (no world.kill), and A's tally did not move.
+  const srv = String(ctx.serverLogTail(400_000)).split(String.fromCharCode(10));
+  const ev = (name) => srv.filter((l) => l.includes(`"event":"${name}"`)).map((l) => { try { return JSON.parse(l.slice(l.indexOf('{'))); } catch { return {}; } });
+  const forks = ev('phase.fork').filter((e) => e.refId === NPC);
+  const idB = Number(await b.eval('window.omw.state.playerId'));
+  assert.equal(forks.length, 1, `exactly one fork of Fargoth expected (B's): ${JSON.stringify(forks)}`);
+  assert.equal(Number(forks[0].attacker), idB, `the fork's attacker is not B (${forks[0].attacker} vs ${idB})`);
+  assert.ok(ev('phase.fork_end').some((e) => e.id === forks[0].id && e.why === 'killed'), "B's fork did not end with the kill (phase.fork_end why=killed)");
+  assert.equal(ev('world.kill').filter((e) => String(e.refId).toLowerCase() === NPC).length, 0, 'the SHARED world recorded a death of Fargoth (world.kill)');
+  assert.equal(String(await a.eval('window.omw.state.killCountOf||""')), tallyA4, "A's kill tally moved for B's private kill");
   ctx.log('ok: the licensed player\'s fight forked and they killed their own Fargoth');
   // A, beside B the whole time: Fargoth never took a blow, never died, and still talks to A.
   await ctx.sleep(3_000);

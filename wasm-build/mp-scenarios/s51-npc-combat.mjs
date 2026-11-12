@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s51 (M5): shared NPC combat. Both players attack the SAME NPC — one of them holds the
+// s51 (M5): shared NPC combat. Both players attack the SAME actor -- the mudcrab since OT3-270,
+// whose death is still shared (a peaceful townsperson's fight is private now: s207) — one of them holds the
 // cell's authority (applies damage locally), the other is a non-holder whose hit must be
 // forwarded to the holder. The NPC dies exactly ONCE on both clients and the shared kill
 // tally increments exactly once (M4 ActorDeath dedup by (ref, deathNo)).
@@ -65,9 +66,16 @@ export default async function run(ctx) {
 
 
   let ph, pp, victim;
-  ({ found: victim, probes: [ph, pp] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (ph, pp) => Object.keys(ph).find((r) => r !== 'player' && pp[r]
-    && ph[r].dead !== true && pp[r].dead !== true)));
-  assert.ok(victim, 'need a living NPC visible to both clients');
+  // THE MUDCRAB, not any actor (OT3-270). A peaceful unique townsperson (Fight < 80, a content ref
+  // without the Respawn flag) now FORKS on a player's first blow: the attacker fights a private
+  // copy and the other player keeps seeing the original standing, so "both hit it, it dies once
+  // for both" is no longer true of them (s207 asserts that private fight). Seyda Neen's mudcrab
+  // is hostile by default (Fight 83): it fights in the SHARED world and dies for everyone (an
+  // open-world mob, back after 72 game hours), which is exactly the shared-combat path this
+  // scenario guards: two non-holders' hits routed to the peer, one death, one tally each.
+  ({ found: victim, probes: [ph, pp] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (ph, pp) => ['mudcrab'].find((r) => ph[r] && pp[r]
+    && ph[r].dead !== true && pp[r].dead !== true && (ph[r].n ?? 1) === 1 && (pp[r].n ?? 1) === 1)));
+  assert.ok(victim, `need the living, unique mudcrab visible to both clients (A sees ${JSON.stringify(Object.keys(ph || {}))})`);
   ctx.log(`both clients attacking "${victim}"`);
 
   // BOTH clients are non-holders, so every one of these hits must be intercepted locally,
