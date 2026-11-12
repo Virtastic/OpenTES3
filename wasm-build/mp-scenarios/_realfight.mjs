@@ -118,6 +118,14 @@ export async function snapBeside(ctx, c, t, side = 0) {
 export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn = 300, holdMs = 1500, budgetMs = 180_000, maxSwings = Infinity, side = 0 } = {}) {
   const until = Date.now() + budgetMs;
   let swings = 0, snaps = 0, near = 0, lastMark = null;
+  // IN CONTACT IS IN REACH (OT3-278 s120): `reach` is centre to centre, the engine's is to the
+  // mark's BOUNDS (combat.cpp getDistanceToBounds). A wide creature's own body holds a player
+  // further off than 110 u -- A's mudcrab at the shore stayed 128 u away for 30 close-in steps,
+  // snapped, 217 u, and A never swung once. A close-in that stops gaining inside CONTACT is the
+  // mark's body: swing from there, and give it up (back to the snap) if ten such swings do not
+  // move its health -- an NPC behind a counter at 150 u is the case the 110 exists for (#156).
+  const CONTACT = 170;
+  const contact = { best: Infinity, stall: 0, swings: 0, hp: null };
   while (Date.now() < until && swings < maxSwings) {
     if (await done()) return { done: true, swings, snaps };
     // A DEAD SWINGER SWINGS AT NOTHING: say so and stop (#172 s118: both players died to the mark
@@ -138,12 +146,18 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
       await c.keyHold(S, 250);
       continue;
     }
-    if (d > reach) {
+    let touching = false;
+    if (d > reach && d <= CONTACT) {
+      if (d < contact.best - 10) { contact.best = d; contact.stall = 0; } else contact.stall++;
+      if (t.hp !== undefined && contact.hp !== null && t.hp < contact.hp) contact.swings = 0;
+      touching = contact.stall >= 3 && contact.swings < 10;
+    } else if (d <= reach) contact.best = Infinity;
+    if (d > reach && !touching) {
       if (d <= closeIn) {
         await c.eval(`window.omw.send('face:${Math.round(t.x)},${Math.round(t.y)},${Math.round(t.z + 30)}'); 1`);
         if (++near % 3 === 0) await c.keyHold(W, 300); else await ctx.sleep(400);
         // Squaring up that never gets there is a wall or a counter between: snap in (#172 s157).
-        if (near % 30 === 0) { ctx.log(`  (${Math.round(d)} u off after ${near} close-in steps: snapping beside the mark)`); await snapBeside(ctx, c, t, side); snaps++; }
+        if (near % 30 === 0) { ctx.log(`  (${Math.round(d)} u off after ${near} close-in steps: snapping beside the mark)`); await snapBeside(ctx, c, t, side); snaps++; contact.best = Infinity; contact.stall = 0; contact.swings = 0; }
         continue;
       }
       const w = await walkTo(ctx, c, getTarget, reach - 30, 20_000, side);
@@ -164,6 +178,10 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
       }
     }
     await c.eval(`window.omw.send('face:${Math.round(t.x)},${Math.round(t.y)},${Math.round(t.z + 30)}'); 1`);
+    if (touching) {
+      if (contact.swings === 0) ctx.log(`  (${Math.round(d)} u off and no closer: in contact with the mark's body, swinging from here)`);
+      contact.swings++; contact.hp = t.hp ?? null;
+    }
     await c.mouseHold(holdMs);
     swings++;
     // The mark's health beside the range: whether real blows LAND is the question when a fight
@@ -205,6 +223,14 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
     ctx.log(`  the avatar over the whole fight: ${count(/avatar use press:/)} presses, ${count(/avatar use release:/)} releases, ${count(/avatar use held /)} held-lines; blows: ${count(/avatar blow:.*-> applied/)} applied, ${count(/avatar blow:.*-> out of reach/)} out of reach, ${count(/avatar blow:.*-> victim dead/)} victim dead, ${count(/avatar blow:.*-> no victim/)} no victim`);
     const blows = tail.filter((l) => /avatar blow:/.test(l));
     if (blows.length) ctx.log(`  last avatar blows: ${blows.slice(-3).map((l) => l.replace(/^.*avatar blow: /, '').replace(/"}?$/, '').slice(0, 160)).join(' | ')}`);
+    // OT3-278 (s118/s128): the roll at Long Blade 5 after armMelee's setskill:longblade:100. What
+    // the roll used (npc.cpp), what the avatar's doc carried (avatar.lua) and what the server
+    // pushed (playerstate.ts state.avatar_skills) -- the break is between whichever disagree.
+    await c.eval("window.omw.send('skillof:longblade'); 1");
+    await ctx.sleep(500);
+    const own = String(await c.eval('window.omw.state.skillOf'));
+    const lastOf = (re, n = 2) => tail.filter((l) => re.test(l)).slice(-n).map((l) => l.replace(/^.*?(\[mp\] avatar (hit roll|doc stats): |"event":"state\.avatar_skills",)/, '').slice(0, 200)).join(' | ');
+    ctx.log(`  long blade: own ${own}; peer rolls ${count(/avatar hit roll:/)} -- ${lastOf(/avatar hit roll:/)}; docs ${count(/avatar doc stats:/)} -- ${lastOf(/avatar doc stats:/)}; server pushes ${count(/state\.avatar_skills/)} -- ${lastOf(/state\.avatar_skills/)}`);
     // A MENU HOLDS THE USE BIT (player.lua inputTick inMenu): an arrest dialogue (global.lua avatarArrestTick -> MP_OpenDialogue) swallows every later swing (#181 s157).
     ctx.log(`  the swinger's window at the end: uiMode ${await c.eval('window.omw.state.uiMode')}, bounty ${await c.eval('window.omw.state.bounty')}; peer arrests: ${count(/\[mp\] arrest: /)}`);
     const hits = tail.filter((l) => /hit on peer:/.test(l)).map((l) => { try { return JSON.parse(l).text.replace(/^.*hit on peer: /, ''); } catch { return l.slice(0, 160); } });

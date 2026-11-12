@@ -1405,6 +1405,12 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
     if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty));
+    // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
+    // Diff-bounded (a skill map changes rarely), so one line per change.
+    if (name === 'PlayerSkills') {
+      log('info', 'state.avatar_skills', { from: player.name, cell: player.cellKey, peer: worldPeer?.name ?? null,
+        doc: !!doc, longblade: doc?.stats?.skills?.longblade ?? null });
+    }
   }
   return true;
 }

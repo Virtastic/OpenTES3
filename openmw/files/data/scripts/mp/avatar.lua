@@ -116,6 +116,7 @@ local avatarObjIds = {}
 -- is a corpse (made one if it is not), takes no input, its bars are not written. Protected (a
 -- revive's protectMs): every hit vetoed, health held, harmful effects dropped, no swing. Both
 -- end on their own clock too, so no lost event leaves a body untouchable for good.
+local docSkillsSaid = nil -- OT3-278: the last doc's skills line (mpAvatarStats)
 local dn = { on = false, deadline = 0, protectUntil = 0, floorHp = nil, killSaid = false }
 dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 10, 70
 function dn.protectedNow() return core.getRealTime() < dn.protectUntil end
@@ -632,6 +633,19 @@ return {
                     for name, v in pairs(stats.skills or {}) do
                         local s = types.NPC.stats.skills[name]
                         if s then s(self).base = v end
+                    end
+                end
+                -- OT3-278 DIAGNOSTIC (s118/s128): the peer rolled an avatar's hits at Long Blade 5
+                -- after the owner's setskill:longblade:100. Say what each DOC (not a bar restore)
+                -- carried, once per change: no line at all = no doc reached this body.
+                if stats.skills or stats.attributes then
+                    local n = 0
+                    for _ in pairs(stats.skills or {}) do n = n + 1 end
+                    local said = string.format('skills=%d longblade=%s level=%s', n,
+                        tostring((stats.skills or {}).longblade), tostring(stats.level))
+                    if said ~= docSkillsSaid then
+                        docSkillsSaid = said
+                        print('[mp] avatar doc stats: ' .. said)
                     end
                 end
                 local map = { hp = 'health', mp = 'magicka', ft = 'fatigue' }
