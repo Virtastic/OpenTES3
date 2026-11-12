@@ -667,6 +667,9 @@ end
 
 -- The deferred half of a container open: snapshot the contents once the engine has actually
 -- populated them, tell the server, and start watching for takes from that same snapshot.
+-- declared before openContainerNow, which reads it (a later `local` left it an undefined global there)
+local harvestTaken = {} -- obj.id -> {recordId -> n}: OT3-278, a harvest the deferred open reports as takes
+
 local function openContainerNow(object, now, live, packAtOpen)
     if not (object and object:isValid()) then return end
     local snapshot = snapshotContainer(object, live)
@@ -850,7 +853,6 @@ local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 -- that passes it (a 6th _onItemTransferred argument); nil today.
 local packGains = {}  -- recordId -> { d=, why=, script= }
 local packCandidates = {} -- recordId -> n: engine-made pack adds this frame, a harvest if a plant lost them
-local harvestTaken = {} -- obj.id -> {recordId -> n}: OT3-278, a harvest the deferred open reports as takes
 local packGainAt = nil
 local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
 local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
