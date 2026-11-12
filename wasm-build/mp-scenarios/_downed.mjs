@@ -5,6 +5,10 @@
 // The server rules turn the feature on (it ships off) with short bleed-outs so a run is not
 // minutes of waiting, and PvP on: the KILL is B's hitp: blow through the server's hit path
 // (no test hook spawns a hostile creature; the downed path does not care what killed you).
+// rules.pvp is only the master switch: since OT3-163 a player blow also needs CONSENT, and the
+// pvp builtin blocked every hitp: here as "no consent" (2026-11-12 run). The two agree to a
+// DUEL first -- the one consent that also holds in Seyda Neen -- and again before each kill,
+// because a death ends the duel.
 export const DOWNED_RULES = `
 [content]
 enforce = "off"
@@ -45,8 +49,24 @@ export async function twoPlayers(ctx, nameA = 'downa', nameB = 'downb') {
   return { a, b, idA, idB };
 }
 
+// OT3-163: A and B agree to a duel (the Players row's duel button, both ways) and the server
+// starts it. Same cell only, which twoPlayers and the scenarios keep.
+const duelStarts = (ctx) => (ctx.serverLogTail(1e9).match(/pvp\.duel_start/g) || []).length;
+export async function duel(ctx, { a, b }) {
+  const n = duelStarts(ctx);
+  await b.cmd(`social:DuelRequest:${a.name}`);
+  await ctx.sleep(500);
+  await a.cmd(`social:DuelRequest:${b.name}`);
+  const until = Date.now() + 15_000;
+  while (duelStarts(ctx) <= n) {
+    if (Date.now() > until) throw new Error('timeout (15000ms) waiting for: the server starts the A-B duel (pvp.duel_start)');
+    await ctx.sleep(250);
+  }
+}
+
 // B kills A (raw damage far past any health) and both see A downed.
 export async function downA(ctx, { a, b, idA }) {
+  await duel(ctx, { a, b });
   await b.cmd(`hitp:${idA}:500`);
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.on&&d.self);})()', 60_000, 'A is DOWNED (overlay state), not respawned');
   await a.waitFor('document.getElementById("omw-downed").classList.contains("on")', 5_000, 'the overlay is on screen');
