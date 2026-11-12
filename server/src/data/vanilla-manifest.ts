@@ -75,6 +75,15 @@ export async function ensureVanillaManifest(sharedDir: string, dataFilesDir: str
     await access(out);
     return false; // already present; an operator-supplied one always wins
   } catch { /* not there — build it below */ }
+  // No game data at all (a free-demo or data-less server): nothing to hash, and not an error.
+  // This used to reach readdir and log locker.manifest_generate_failed ENOENT at error level
+  // on every such boot; the gamedata.detect line already says the data is missing.
+  try {
+    await access(dataFilesDir);
+  } catch {
+    log('info', 'locker.manifest_skipped', { from: dataFilesDir, reason: 'no game data directory' });
+    return false;
+  }
   try {
     // Hashing a full install is minutes of I/O on first boot and nothing thereafter. Say so,
     // or it reads as a hang.
