@@ -7195,8 +7195,23 @@ do
   check('toggle: ...and the activation event of that same press does not restart it', s.activate(2) == 'cancel' and names() == 'ReviveStart,ReviveCancel')
   t = t + 1
   check('toggle: pressing on the body again starts again', s.activate(2) == 'start')
+  check('toggle: the activation event of the starting press does not stop it', s.activate(2) == nil and s.reviving())
+  t = t + 0.5
   check('toggle: pressing on the body while holding stops', s.activate(2) == 'cancel' and not s.reviving())
   s.setMode('hold')
+  -- s204 2026-11-12: the key edge starts a hold on the PROMPTED body (the engine focus ray may miss it)
+  t = t + 1
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  s.tick(ctx({ activateHeld = false }))
+  sent = {}
+  check('the prompt is up', s.prompt and s.prompt.id == 2)
+  check('Activate pressed with the prompt up: ReviveStart on the prompted body', s.activatePressed() == 'start' and names() == 'ReviveStart' and sent[1].b.id == 2)
+  check('...and the engine activation of the same press sends nothing more', s.activate(2) == nil and names() == 'ReviveStart')
+  s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
+  s.revive = nil
+  s.tick(ctx({ activateHeld = false, yaw = math.pi }))
+  sent = {}
+  check('no prompt: a key press starts nothing', s.activatePressed() == nil and #sent == 0)
 
   -- completion, DownedEnd, help ping, late joiner
   sounds = {}

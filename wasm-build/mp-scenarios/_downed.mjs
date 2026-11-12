@@ -65,8 +65,10 @@ export async function duel(ctx, { a, b }) {
 }
 
 // B kills A (raw damage far past any health) and both see A downed.
-export async function downA(ctx, { a, b, idA }) {
-  await duel(ctx, { a, b });
+// opts.duel = false when a duel is already running (a second request would be refused as
+// "already in a duel" and no pvp.duel_start would come).
+export async function downA(ctx, { a, b, idA }, opts = {}) {
+  if (opts.duel !== false) await duel(ctx, { a, b });
   await b.cmd(`hitp:${idA}:500`);
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.on&&d.self);})()', 60_000, 'A is DOWNED (overlay state), not respawned');
   await a.waitFor('document.getElementById("omw-downed").classList.contains("on")', 5_000, 'the overlay is on screen');

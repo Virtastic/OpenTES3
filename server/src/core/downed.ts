@@ -215,6 +215,7 @@ export class Downed {
   }
 
   private refuse(p: Player, id: number, reason: RefuseReason): void {
+    log('info', 'downed.revive_refused', { id, by: p.id, reason }); // s204: a silent refusal read as "never sent"
     this.d.send(p, 'ReviveResult', { ok: false, id, reason });
   }
 

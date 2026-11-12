@@ -8,7 +8,7 @@
 //       where it paused (it did not run while the hold was on).
 // Written without a run (no client bake in the authoring session): see the ticket's checklist.
 import assert from 'node:assert/strict';
-import { DOWNED_RULES, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, bars } from './_downed.mjs';
+import { DOWNED_RULES, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, bars, duel } from './_downed.mjs';
 
 export const serverRules = DOWNED_RULES;
 export const managedPeer = true;
@@ -33,7 +33,19 @@ export default async function run(ctx) {
   await b.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.revive&&d.revive.state==="holding");})()', 3_000, 'B\'s centre ring runs (server accepted the hold)');
   await hold;
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 5_000, 'A is up: no overlay');
-  assert.ok(/downed\.revived/.test(ctx.serverLogTail(4000)), 'the server logged downed.revived');
+  // Protection, FIRST (the window is 3 s): A's death ended the duel, and without a duel the pvp
+  // consent gate drops the blow anyway, which would prove nothing. So a fresh duel, then a blow
+  // that only the protection window can refuse -- and the server must say that is why.
+  assert.equal(await a.eval('document.getElementById("omw-protect").classList.contains("on")'), true, 'the protected indicator shows');
+  await duel(ctx, p);
+  const dropsBefore = (ctx.serverLogTail(1e9).match(/target is downed or protected/g) || []).length;
+  const hpProt = Number(await a.eval('window.omw.state.hp'));
+  await b.cmd(`hitp:${idA}:5`);
+  await ctx.sleep(1_000);
+  assert.equal(Number(await a.eval('window.omw.state.hp')), hpProt, 'no damage inside the protection window');
+  assert.ok((ctx.serverLogTail(1e9).match(/target is downed or protected/g) || []).length > dropsBefore,
+    'the server dropped the blow as "target is downed or protected" (not for want of consent)');
+  assert.ok(/downed\.revived/.test(ctx.serverLogTail(1e9)), 'the server logged downed.revived');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 5_000, 'A alive');
   ctx.log(`B's revive-complete toast: ${JSON.stringify((await downedOf(b)).msg)}`); // "+20 gold" when the helper credit was granted
   const up = await bars(a) ?? { c: Number(await a.eval('window.omw.state.hp')), b: 0 };
@@ -42,15 +54,10 @@ export default async function run(ctx) {
   if (up.b > 0) assert.ok(Math.abs(up.c - Math.round(up.b * 0.25)) <= 2, `A stands at 25 % (${up.c}/${up.b})`);
   const posUp = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   assert.ok(Math.hypot(posUp.x - posDown.x, posUp.y - posDown.y) < 100, 'stood up where they lay (no teleport)');
-  assert.equal(await a.eval('document.getElementById("omw-protect").classList.contains("on")'), true, 'the protected indicator shows');
-  // Protection: a blow right away is refused by the server; A's hp does not move for 3 s.
-  await b.cmd(`hitp:${idA}:5`);
-  await ctx.sleep(2_000);
-  assert.equal(Number(await a.eval('window.omw.state.hp')), hpNow, 'no damage inside the protection window');
-  await ctx.sleep(1_500);
+  await ctx.sleep(2_500); // past the protection window before the next down
 
   // ---- (b) let go after 3 s: still down, the bleed resumed --------------------------------
-  await downA(ctx, p);
+  await downA(ctx, p, { duel: false }); // the protection test's duel is still on (nobody fell)
   await bToBody(ctx, p);
   const before = (await downedOf(a)).self.bleedMs;
   await b.keyHold(SPACE, 3_000);

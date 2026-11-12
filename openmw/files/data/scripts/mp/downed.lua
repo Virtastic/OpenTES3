@@ -306,6 +306,9 @@ function M.new(deps)
         if S.mode == 'toggle' and S.toggleCancelAt and now() - S.toggleCancelAt < 0.4 then return 'cancel' end
         local r = S.revive
         if r and r.id == id then
+            -- The same press seen twice (the key edge started it from the prompt, then the
+            -- engine's activation event): not a second press.
+            if S.mode == 'toggle' and now() - (r.pressedAt or 0) < 0.25 then return nil end
             if S.mode == 'toggle' then stopRevive(true); return 'cancel' end
             return nil -- a repeat press while holding (the server ignores it too)
         end
@@ -321,11 +324,16 @@ function M.new(deps)
     end
 
     -- Toggle mode: a second press anywhere (not only on the body) lets go.
+    -- The key edge also STARTS a hold on the prompted body: the prompt is our own geometry
+    -- (range + facing), while the engine's activation needs its focus ray to land on the body,
+    -- and on a body lying on the ground it often does not (s204, 2026-11-12: the prompt showed,
+    -- Space was held 5.6 s, and no ReviveStart ever reached the server).
     function S.activatePressed()
         if S.revive and S.mode == 'toggle' and now() - (S.revive.pressedAt or 0) > 0.25 then
             stopRevive(true)
             return 'cancel'
         end
+        if not S.revive and S.prompt and not S.self then return S.activate(S.prompt.id) end
         return nil
     end
 
