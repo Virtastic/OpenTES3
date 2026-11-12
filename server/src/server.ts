@@ -1244,6 +1244,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       ?? roster.activeForAccount(acct)?.name,
     // Resolution must accept what players SEE, which is now the username.
     resolveName: (name) => accounts.keyForUsername(name) ?? (accounts.existsNow(name) ? name.toLowerCase() : undefined),
+    characterAccount: (name) => accounts.characterByName(name)?.key, // OT3-278 (wire F7)
     now: () => Date.now(),
     levelOf,
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},

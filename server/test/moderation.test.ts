@@ -227,12 +227,17 @@ test('/report writes a well-formed report with context', async (t) => {
   });
 
   await t.test('an offline target is still reportable', async () => {
+    // OT3-278 (wire F7): a real character that has logged off -- an invented name is refused.
+    const gone = await TestClient.connect(server.port);
+    await gone.joinAsNew('Ghost');
+    gone.close();
+    await gone.closed;
+    assert.equal(await fileReport(reporter, 'Nobody Ever', 'made up'), 'no_such_player');
     assert.equal(await fileReport(reporter, 'Ghost', 'logged off after griefing'), 'ok');
     await server.flush();
     const ghost = listReports(dataDir).map((r) => r.doc).find((d) => d.target.name === 'Ghost');
     assert.ok(ghost, 'a report naming an offline player is written');
     assert.equal(ghost!.target.id, null);
-    assert.equal(ghost!.target.account, null);
     assert.equal(ghost!.target.cellKey, null);
   });
 

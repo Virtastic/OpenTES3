@@ -105,6 +105,8 @@ interface SocialDeps {
   displayName(acct: AccountKey): string | undefined;
   // Resolve a typed-in display name to an account key (case-insensitive).
   resolveName(name: string): AccountKey | undefined;
+  /** OT3-278 (wire F7): the account of a CHARACTER by its name (players report what they saw). */
+  characterAccount?(name: string): AccountKey | undefined;
   now(): number;
   // OT3-67: the character's level, for the Novice channel and the mentor opt-in. Absent = 1.
   levelOf?(player: Player): number;
@@ -170,6 +172,11 @@ export class Social {
   // two griefers in one minute is two reports, the same one twice is spam.
   private readonly lastReportAt = new Map<string, number>();
   private static readonly REPORT_COOLDOWN_MS = 30_000;
+  // OT3-278 (wire F7): and per REPORTER, whatever the target: five in ten minutes is a bad evening,
+  // fifty is a flood. Over it the report is answered 'too_soon' and not written.
+  private readonly reportsBy = new Map<AccountKey, number[]>();
+  private static readonly REPORTS_PER_WINDOW = 5;
+  private static readonly REPORT_WINDOW_MS = 10 * 60_000;
 
   // OT3-278: invite/request spam. In memory per world process: a sender spread across worlds
   // gets a cap per world, which still bounds the toasts any one target sees per window.
@@ -800,9 +807,22 @@ export class Social {
         // the moment they are done is the ordinary case, not the edge. An online player
         // resolves to an account; an offline name is recorded as typed, with no account.
         const typed = str('name').trim().slice(0, 64);
-        const targetAcct = this.targetAcct(body) ?? (typed !== '' ? this.d.resolveName(typed) : undefined);
+        // OT3-278 (wire F7): the reporter's own budget first (a name lookup is not free).
+        {
+          const t0 = this.d.now();
+          const recent = (this.reportsBy.get(player.accountKey) ?? []).filter((at) => t0 - at < Social.REPORT_WINDOW_MS);
+          if (recent.length >= Social.REPORTS_PER_WINDOW) {
+            log('warn', 'social.report_flood', { by: player.accountKey, inWindow: recent.length });
+            this.reply(player, 'ReportPlayer', false, 'too_soon');
+            return true;
+          }
+        }
+        // ...and it must be a name that exists: an account, or a character by
+        // the name players saw. An invented name is a free new target per report.
+        const targetAcct = this.targetAcct(body)
+          ?? (typed !== '' ? this.d.resolveName(typed) ?? this.d.characterAccount?.(typed) : undefined);
         const reason = str('reason').slice(0, 500);
-        if (targetAcct === undefined && typed === '') { this.reply(player, 'ReportPlayer', false, 'no_such_player'); return true; }
+        if (targetAcct === undefined) { this.reply(player, 'ReportPlayer', false, 'no_such_player'); return true; }
         if (targetAcct === player.accountKey) {
           this.reply(player, 'ReportPlayer', false, 'self');
           return true;
@@ -812,11 +832,18 @@ export class Social {
           return true;
         }
         const nowMs = this.d.now();
-        const pair = `${player.accountKey}->${targetAcct ?? typed.toLowerCase()}`;
+        const pair = `${player.accountKey}->${targetAcct}`;
         const last = this.lastReportAt.get(pair) ?? 0;
+        const mine = (this.reportsBy.get(player.accountKey) ?? []).filter((at) => nowMs - at < Social.REPORT_WINDOW_MS);
         if (nowMs - last < Social.REPORT_COOLDOWN_MS) {
           this.reply(player, 'ReportPlayer', false, 'too_soon');
           return true;
+        }
+        mine.push(nowMs);
+        this.reportsBy.set(player.accountKey, mine);
+        if (this.lastReportAt.size > 10_000) { // bounded: the cooldown only needs the last 30 s
+          for (const [k, at] of this.lastReportAt) if (nowMs - at >= Social.REPORT_COOLDOWN_MS) this.lastReportAt.delete(k);
+          for (const [k, l] of this.reportsBy) if (l.every((at) => nowMs - at >= Social.REPORT_WINDOW_MS)) this.reportsBy.delete(k);
         }
         this.lastReportAt.set(pair, nowMs);
         const target = targetAcct ? this.onlinePlayer(targetAcct) : undefined;
