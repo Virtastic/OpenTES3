@@ -411,6 +411,10 @@ export const metrics = {
   // result: placed | unasked (a holder named one nobody asked for: shared) | owner_left | timeout.
   privateSpawns: reg(
     new Counter('omwmp_private_spawns_total', 'Script-placed actors private to one character\'s world.', ['result'])),
+  // OT3-278: a quest item from a quest actor's body given to a credited character (once).
+  // result: granted | offline (they had left when it fell due).
+  questCorpseLoot: reg(
+    new Counter('omwmp_quest_corpse_loot_total', 'Quest items from a quest actor\'s body given to a credited character.', ['result'])),
   // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky
   // ([sharing] weatherOverrides = "character"). kind: modregion | weather; result: stored (a
   // character's override) | peer_dropped (the sim peer's copy of a client script: never the

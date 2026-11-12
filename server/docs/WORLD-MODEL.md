@@ -364,7 +364,17 @@ reported, but no code comment states it.
   (variants.lua). AI packages and script locals are not in that list, so a copy does not carry
   them.
 - A dead variant's corpse cannot be looted: container requests on the original stay
-  phase-checked (variants.ts, P10 note).
+  phase-checked (variants.ts, P10 note). OT3-278: what a quest needs from it is not lost. A
+  quest item it carries (content-table `questCarriers`) is given to each fork member when the
+  copy dies, once per character (`[sharing] questCorpseLoot`). The rest of its loot is still
+  out of reach. A character credited with a SHARED death of a quest actor loots their own copy
+  of the body while it lies there. If they have not taken the quest item after
+  `questCorpseLootSeconds`, it is given to them then.
+- OT3-278: `questItems` (never deplete, so each character has a copy) is derived from the data
+  by `tools/gen-content-table.mjs` (`quest-items.mjs`). It covers every item an Item dialogue
+  filter or a journal-writing script's GetItemCount / RemoveItem checks, when at most 3 copies
+  are placed in the world. The vanilla defaults are added. `questContainers` lists the
+  containers holding one.
 - An abandoned escort ends at its last cell crossing, the only pose the server holds, and after a
   restart a live escort also stays at its last crossing point for that character (escort.ts).
 - An escort that never left its home cell is simply dropped on abandonment, because the peer

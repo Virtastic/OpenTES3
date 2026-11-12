@@ -264,6 +264,13 @@ peerUnattributedPhase = "drop"
 # shown it, one per requesting character (no cross-player dedupe), removed when the owner leaves
 # the world or after 15 minutes. false = the OT3-109 shared spawn, deduplicated per record+cell.
 privateScriptSpawns = true
+# OT3-278: a quest item (content-table questItems, derived from the data by gen-content-table.mjs)
+# carried by a quest actor (questCarriers: Sunder on Dagoth Vemyn, the Morag Tong writ items) is
+# each credited character's, once. The members of a private fight get it when its copy dies (that
+# corpse cannot be looted); a character credited with a SHARED death loots their own copy of the
+# body while it lies there, or gets the item after questCorpseLootSeconds if they had not.
+questCorpseLoot = true
+questCorpseLootSeconds = 180
 # OT3-319: a sim-peer journal entry that names no causer and that no recent death reaches. With
 # scriptClasses off every client runs the same local scripts in its active cells (the peer runs
 # only those within some player's range) and its own character's global scripts (a global the

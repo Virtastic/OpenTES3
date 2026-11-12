@@ -504,3 +504,19 @@ test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async 
   for (const p of players) assert.equal(server.phases.wantedKeyOf(p.charId, CELL), undefined);
   assert.equal(server.phases.overlays(CELL), undefined, 'the cell stays unphased');
 });
+
+// OT3-278: whoever ends up holding `dead` for an actor is reported once, with its record id, so
+// the server can give them the quest items its body carries (a private fight's corpse cannot be
+// looted; a shared one after the grace).
+test('pure: a fork copy\'s death and a shared death report who holds dead now (quest corpse loot)', () => {
+  const h = harness();
+  const dead: [string[], string, string | undefined, string][] = [];
+  (h.forks as unknown as { deps: ForkDeps }).deps.onDead = (cs, _cell, ref, rid, how) => { dead.push([cs, ref, rid, how]); };
+  assert.equal(h.forks.request(req(1)), 'forked');
+  const K = h.keyOf('B')!;
+  h.variants.set(`${CELL}|${X}|${K}`, { state: 'dead' });
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(dead, [[['B'], X, 'fargoth', 'fork']]);
+  h.forks.sharedDeath(CELL, 'c:77:0', [2, 3], 'Dagoth Vemyn');
+  assert.deepEqual(dead[1], [['A', 'C'], 'c:77:0', 'dagoth vemyn', 'shared']);
+});

@@ -20,6 +20,10 @@
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
+import { newState, collect, finish } from './quest-items.mjs';
+// OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
+// `questContainers` (who holds them).
+const questState = newState();
 
 const ITEM_TYPES = new Set(['WEAP', 'ARMO', 'CLOT', 'MISC', 'BOOK', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
 // OpenMW Lua's ids, in ESM index order.
@@ -96,6 +100,7 @@ function itemFacts(type, id, rec) {
 function scan(path) {
   let n = 0;
   for (const rec of readRecords(path)) {
+    collect(questState, rec); // OT3-278
     const { type } = rec;
     if (type === 'SCPT') {
       // SCHD: name char[32], then counts. SCTX: the source text.
@@ -208,7 +213,10 @@ for (const [speaker, m] of Object.entries(dialogueMagic)) {
   if (e.length > 0) dialogueEffects[speaker] = e;
 }
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax });
+const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
+Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax,
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
+console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
   `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima`);

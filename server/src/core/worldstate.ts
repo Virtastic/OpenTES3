@@ -723,7 +723,9 @@ export class WorldState {
   /** OT3-292: the same death and credited humans, with the actor's address, for OnDeath delivery. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
-  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[]) => void;
+  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
+  /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
+  onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
   storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
@@ -2284,7 +2286,7 @@ export class WorldState {
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses,
         refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) });
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses); // OT3-270: phase-relevant / story only
+      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses, killedRecordId); // OT3-270: phase-relevant / story only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
@@ -3737,7 +3739,11 @@ export class WorldState {
       // (OT3-82 per-character loot) loses it like any item: the shared row and everyone else's
       // copies are untouched anyway, and keeping it there let the same character take it again
       // and again (a sellable dupe).
-      if (shared && this.questItems.has(itemId.toLowerCase())) {
+      // (OT3-278 worldevents: every quest-item take is noted, kept or depleted, for the quest
+      // corpse-loot rule's "already looted it".)
+      const questItem = this.questItems.has(itemId.toLowerCase());
+      if (questItem && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
+      if (shared && questItem) {
         reply(true, undefined, view.stateSeq);
         log('debug', 'world.quest_item_kept', { itemId, by: player.name, cellKey });
         return;

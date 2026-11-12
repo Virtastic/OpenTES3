@@ -29,6 +29,10 @@ import { remapRefKey } from '../proto/ref';
 
 interface ContentTableDoc {
   questItems?: string[];
+  // OT3-278 (tools/gen-content-table.mjs, quest-items.mjs): actor / container record id -> the
+  // quest items it holds (lowercase). Carriers drive the per-character corpse loot.
+  questCarriers?: Record<string, string[]>;
+  questContainers?: Record<string, string[]>;
   uniqueActors?: string[];
   notableItems?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
@@ -456,6 +460,12 @@ export class ContentTable {
       skills[s] = base + (Math.floor(i / 9) === cls.specialization ? 5 : 0) + (race.skills[s] ?? 0);
     });
     return { attributes, skills };
+  }
+
+  /** OT3-278: the quest items an actor record carries (questCarriers), lowercased; [] = none. */
+  questItemsCarriedBy(recordId: string): string[] {
+    const list = this.doc.questCarriers?.[recordId.toLowerCase()];
+    return Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
   }
 
   isQuestItem(recordId: string): boolean {

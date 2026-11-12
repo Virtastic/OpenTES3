@@ -179,6 +179,10 @@ export interface Config {
     /** OT3-278: a human's script actor spawn (PlaceAtPC on sleep) is private to its character's
      *  world (default on); off = the shared, deduplicated spawn of OT3-109. */
     privateScriptSpawns: boolean;
+    /** OT3-278: a character credited with a quest actor's death gets its quest items once
+     *  (at once for a private fight's corpse; after questCorpseLootSeconds for a shared one). */
+    questCorpseLoot: boolean;
+    questCorpseLootSeconds: number;
   };
   // Phase 3 public sandbox economy. Enabled on the public realm only: it resets by
   // construction, so unique NPCs respawn — and a respawning unique that drops loot is an
@@ -840,6 +844,8 @@ function validate(t: Tree): Config {
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       privateScriptSpawns: optBool(t, 'sharing', 'privateScriptSpawns', true),
+      questCorpseLoot: optBool(t, 'sharing', 'questCorpseLoot', true),
+      questCorpseLootSeconds: optNum(t, 'sharing', 'questCorpseLootSeconds', 180),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
       talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),

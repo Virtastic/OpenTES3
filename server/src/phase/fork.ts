@@ -138,6 +138,9 @@ export interface ForkDeps {
   sharers?(attacker: ForkPlayer, ctx: { cellKey: string; refKey: string; recordId?: string }): string[];
   tell?(playerId: number, text: string): void;
   now?(): number;
+  /** OT3-278: these characters now hold `dead` for this actor (a fork's copy died, or a shared
+   *  death credited them): their quest loot from its body (server.ts questCorpseLoot). */
+  onDead?(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
 }
@@ -287,6 +290,7 @@ export class PhaseForks {
   private release(f: Fork, a: ForkActor): void {
     const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; });
     if (holding.length) this.deps.writeFacts(holding, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
+    if (holding.length && a.state === 'dead') this.deps.onDead?.(holding, f.cellKey, a.refKey, a.recordId, 'fork');
   }
 
   /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
@@ -331,7 +335,7 @@ export class PhaseForks {
   /** OT3-270: a unique actor (content, not Respawn-flagged) died in the SHARED world (a hostile-
    *  by-default fight, or any death no fork held). Every credited character who does not yet hold
    *  a fact on it gets `dead`: it stays gone for them when the shared body stands again. */
-  sharedDeath(cellKey: string, refKey: string, credited: number[]): string[] {
+  sharedDeath(cellKey: string, refKey: string, credited: number[], recordId?: string): string[] {
     const chars: string[] = [];
     for (const id of new Set(credited)) {
       const p = this.deps.player(id);
@@ -341,6 +345,7 @@ export class PhaseForks {
     }
     if (chars.length) this.deps.writeFacts(chars, cellKey, refKey, { t: 'dead' });
     if (chars.length) metrics.phaseForks.inc({ result: 'shared_death' });
+    if (chars.length) this.deps.onDead?.(chars, cellKey, refKey, recordId?.toLowerCase(), 'shared');
     return chars;
   }
 
