@@ -1127,19 +1127,47 @@ function parseItemStatesL(raw: LTable | undefined): Record<string, ItemStateDoc[
 // client change is newer than what it applied (avatars.lua applyAvatarDoc).
 const stampKey = (rid: string, i: number): string => `${rid}#${i}`;
 const MAX_STAMPS = 4096;
-function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]>, after: Record<string, ItemStateDoc[]>, who: 'v' | 'pv'): void {
+// OT3-300: A STACK THAT MOVED KEEPS ITS STAMP. The key is the stack's position, and positions
+// shift mid-session (a stack used up or sold ahead of it, a split, two stacks merged, a stack
+// equipped out of a pile): every shifted stack compared unequal at its index and took a NEW stamp
+// for a change nobody made -- a client report then stamped the doc's (possibly stale) wear as a
+// fresh client change and the peer wrote it over its newer wear. A record carries no per-stack
+// identity across the two engines, so the stack's state tuple stands in for one: an entry equal
+// to the old entry at its own index keeps that stamp, else one equal to an unused old entry
+// elsewhere carries THAT entry's stamp (it moved), and only a genuinely new tuple is stamped.
+// Two identical stacks may swap stamps, which is harmless (same state). What stays wrong: a stack
+// that moved AND changed in the same report is stamped as a change by this writer (one stale
+// write of that stack, bounded to it), and the peer's own positional walk (applyItemStates) is
+// the client's layout, so a body whose stacks are laid out differently writes by position.
+export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]>, after: Record<string, ItemStateDoc[]>, who: 'v' | 'pv'): void {
   const same = (a: ItemStateDoc | undefined, b: ItemStateDoc | undefined): boolean =>
     a?.condition === b?.condition && a?.charge === b?.charge && a?.soul === b?.soul;
-  for (const [rid, bucket] of Object.entries(after)) {
-    bucket.forEach((st, i) => {
-      if (same(st, before[rid]?.[i])) return;
-      const stateful = st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
-      const stamps = (p.itemStateStamps ??= new Map());
-      if (!stateful && !stamps.has(stampKey(rid, i))) return;
-      if (stamps.size >= MAX_STAMPS && !stamps.has(stampKey(rid, i))) stamps.clear(); // bounded; a cleared stamp is "as before"
+  const statefulOf = (st: ItemStateDoc | undefined): boolean =>
+    st !== undefined && (st.condition !== undefined || st.charge !== undefined || st.soul !== undefined);
+  const stamps = (p.itemStateStamps ??= new Map());
+  const rids = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const rid of rids) {
+    const b = before[rid] ?? [], a = after[rid] ?? [];
+    const old: ({ v?: number; pv?: number } | undefined)[] = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) old[i] = stamps.get(stampKey(rid, i));
+    if (!old.some((x) => x !== undefined) && !a.some(statefulOf)) continue; // nothing stamped, nothing to stamp
+    const used = new Set<number>(); // old indexes whose stamp has a home
+    const kept = new Set<number>(); // new indexes already resolved
+    const next: ({ v?: number; pv?: number } | undefined)[] = [];
+    a.forEach((st, i) => { if (i < b.length && same(st, b[i])) { next[i] = old[i]; used.add(i); kept.add(i); } });
+    a.forEach((st, i) => {
+      if (kept.has(i)) return;
+      if (statefulOf(st)) {
+        const j = b.findIndex((bs, k) => !used.has(k) && same(st, bs) && old[k] !== undefined);
+        if (j >= 0) { next[i] = old[j]; used.add(j); return; }
+      }
+      if (!statefulOf(st) && old[i] === undefined) return;
+      if (stamps.size >= MAX_STAMPS && old[i] === undefined) stamps.clear(); // bounded; a cleared stamp is "as before"
       const seq = (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1);
-      stamps.set(stampKey(rid, i), { ...stamps.get(stampKey(rid, i)), [who]: seq });
+      next[i] = { ...old[i], [who]: seq };
     });
+    for (let i = 0; i < old.length; i++) stamps.delete(stampKey(rid, i));
+    next.forEach((v, i) => { if (v !== undefined) stamps.set(stampKey(rid, i), v); });
   }
 }
 /** The peer changed this stack after the client's snapshot was taken (OT3-278). */

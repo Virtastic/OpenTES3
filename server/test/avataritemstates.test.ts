@@ -375,3 +375,29 @@ test("a client snapshot older than the peer's latest drain does not refill it (O
   const cast = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.ring_of_fire?.[0]?.charge === 25);
   assert.ok(((cast.value as AvBody).itemStatesV?.ring_of_fire?.[0] ?? 0) > v0);
 });
+
+// OT3-300: stamps are keyed by stack position; a stack that only MOVED keeps its stamp.
+test('a stack that moves (one ahead of it used up, a split, an equip) keeps its stamp; only a real change is stamped', async () => {
+  const { stampItemStates } = await import('../src/core/playerstate');
+  const p = {} as never as { itemStateStamps?: Map<string, { v?: number; pv?: number }>; itemStateSeq?: number };
+  const st = (condition: number, n = 1) => ({ n, condition });
+  // Three daggers: the peer wore #1 (pv), the client repaired #2 (v).
+  stampItemStates(p as never, {}, { dagger: [st(100), st(80), st(60)] }, 'pv');
+  const s0 = new Map(p.itemStateStamps);
+  // The client uses up the first (sold it): the other two shift down one place, unchanged.
+  stampItemStates(p as never, { dagger: [st(100), st(80), st(60)] }, { dagger: [st(80), st(60)] }, 'v');
+  assert.deepEqual(p.itemStateStamps!.get('dagger#0'), s0.get('dagger#1'), 'the 80 dagger moved with its stamp');
+  assert.deepEqual(p.itemStateStamps!.get('dagger#1'), s0.get('dagger#2'), 'the 60 dagger moved with its stamp');
+  assert.equal(p.itemStateStamps!.has('dagger#2'), false, 'the vacated slot has no stamp');
+  assert.equal(p.itemStateStamps!.get('dagger#0')?.v, undefined, 'a move is not a client change');
+  const seq = p.itemStateSeq;
+  // A real repair of the 60 dagger is stamped as the client's.
+  stampItemStates(p as never, { dagger: [st(80), st(60)] }, { dagger: [st(80), st(95)] }, 'v');
+  assert.equal(p.itemStateStamps!.get('dagger#1')?.v, (seq ?? 0) + 1, 'the repair is a client change');
+  assert.deepEqual(p.itemStateStamps!.get('dagger#0'), s0.get('dagger#1'), 'the untouched one keeps its stamp');
+  // An equip out of a pile reorders two stacks: both keep theirs.
+  const before = new Map(p.itemStateStamps);
+  stampItemStates(p as never, { dagger: [st(80), st(95)] }, { dagger: [st(95), st(80)] }, 'v');
+  assert.deepEqual(p.itemStateStamps!.get('dagger#0'), before.get('dagger#1'));
+  assert.deepEqual(p.itemStateStamps!.get('dagger#1'), before.get('dagger#0'));
+});

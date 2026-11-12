@@ -497,7 +497,7 @@ werewolf / vampire look (the appearance relay), level progress, reputation and w
 
 **Item-state stamps (OT3-278).** Both sides write a stack's condition/charge/soul and each
 report is an absolute figure that is old on arrival. The server stamps every change the record
-takes from one per-session counter, per `record#stackIndex`: `v` for a client change (repair,
+takes from one per-session counter, per `record#stackIndex` (OT3-300: a stack that only moved — one ahead of it used up, a split, a merge, an equip out of a pile — is recognised by its unchanged state tuple and keeps its stamp; only a changed tuple is stamped, so a layout change is not a fresh write; a stack that moves and changes in one report is the bounded leftover): `v` for a client change (repair,
 recharge, a cast from the item, a stack just acquired), `pv` for a peer report that changed it.
 `AvatarState.itemStatesV` carries `v`; the peer seeds a body from the states on its first doc and
 afterwards writes only stacks whose `v` is newer than it applied, so a refresh never refunds wear.
