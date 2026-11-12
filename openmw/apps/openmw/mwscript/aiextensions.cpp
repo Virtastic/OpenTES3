@@ -64,6 +64,12 @@ namespace MWScript
             note.mPos[1] = y;
             note.mPos[2] = z;
             MWMP::recordScriptNote(std::move(note));
+            // OT3-307: an ordered package is a NEW package, so it is not done -- what stack() does
+            // (aisequence.cpp, backlog 221). The order skips stack(), so the puppet kept the holder's
+            // sticky aidone from the PREVIOUS leg and a GetAiPackageDone poller (lookoutScript,
+            // HentusTravel) raced through every leg at once with [sharing] scriptClasses on.
+            if (order && ptr.getClass().isActor())
+                ptr.getClass().getCreatureStats(ptr).getAiSequence().setPackageDone(false);
             return order;
         }
 
