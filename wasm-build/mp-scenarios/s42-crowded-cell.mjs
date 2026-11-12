@@ -294,7 +294,9 @@ export default async function run(ctx) {
       .filter((_, i) => batches1[i] <= batches0[i] && peerIsHolderNow[i] !== 'true')
       .map((p) => p.name);
     const promoted = peers.filter((_, i) => peerIsHolderNow[i] === 'true').map((p) => p.name);
-    if (promoted.length) ctx.log(`note: ${promoted.join(', ')} became holder mid-run (fitness re-election); not a stall`);
+    // ONLY THE SIM PEER HOLDS A CELL (core/worldstate.ts:808 canSimulate). The fitness
+    // re-election this used to forgive is gone; a browser reading isHolder=true is the bug s41 guards.
+    assert.equal(promoted.length, 0, `${promoted.join(', ')} became cell holder mid-run: only the sim peer may hold a cell`);
     ctx.log(`under load (${clients.length} clients + ${BOTS} bots): ${under.shared} shared NPCs, `
       + `worst ${under.worst === null ? 'n/a' : under.worst.toFixed(1)} units (${under.rec}); `
       + `actorBatchesIn ${batches0.join(',')} -> ${batches1.join(',')}`);
