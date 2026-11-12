@@ -605,6 +605,9 @@ local function spawnPuppet(id, pose)
     end
     puppets[id] = { obj = obj, name = name }
     puppetBodies[obj.id] = id
+    -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
+    -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
+    if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
     combat.noteAvatarBody(obj, true) -- OT3-164: a player's body, mapped or not
     applyAvatarPhase(id) -- a new body (respawn, rebuild) keeps its player's phase
     -- THE WOLF. The appearance relay carries isWerewolf and a change rebuilds the body -- and
@@ -634,6 +637,7 @@ local function despawnPuppet(id)
     if not p then return end
     puppets[id] = nil
     pcall(combat.noteAvatarBody, p.obj, false) -- OT3-164
+    if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, p.obj, 0) end -- OT3-283
     if mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, p.obj, {}) end -- OT3-207: drop the body's tag
     pcall(function() puppetBodies[p.obj.id] = nil end)
     av.avatarStatsLast[id] = nil
@@ -2961,7 +2965,7 @@ local eventHandlers = {
     -- onQuestUpdate is a PLAYER-context engine handler; player.lua forwards it here so the
     -- journal cache/echo guard lives in exactly one place.
     mpQuestUpdate = function(data)
-        quests.onQuestUpdate(data.questId, data.stage)
+        quests.onQuestUpdate(data.questId, data.stage, data.by) -- OT3-283: the peer's causer
     end,
     -- Dialogue window closed on the player side -> release the lock.
     -- Barter opened/closed on a merchant. Routed through the global script because the

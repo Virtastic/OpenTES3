@@ -1131,7 +1131,11 @@ namespace MWScript
                     value = stats.hasDied();
 
                     if (value)
+                    {
                         stats.clearHasDied();
+                        // OT3-283: the avatar that killed it is the causer for the rest of the run.
+                        MWMP::consumeRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Death);
+                    }
                 }
 
                 runtime.push(value);
@@ -1153,7 +1157,10 @@ namespace MWScript
                     value = stats.hasBeenMurdered();
 
                     if (value)
+                    {
                         stats.clearHasBeenMurdered();
+                        MWMP::consumeRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Death); // OT3-283
+                    }
                 }
 
                 runtime.push(value);

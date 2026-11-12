@@ -515,9 +515,11 @@ namespace MWMP
                 if (pending.mKind == "aidone" && pending.mRef == note.mRef)
                     return;
         }
-        // OT3-286: which script. Stamped here so no producer has to know.
+        // OT3-286/283: which script, and for whom. Stamped here so no producer has to know.
         if (note.mScript.empty())
             note.mScript = runningScript();
+        if (note.mBy == 0)
+            note.mBy = currentCauser();
         // OT3-286: a script effect is a level per (kind, ref, item), not a count of calls: a
         // script that runs AddItem / MoveWorld / AiWander every frame leaves ONE pending note
         // (counts summed for items, the latest args otherwise) until the queue drains. And the
@@ -530,7 +532,8 @@ namespace MWMP
                 if (!isEffectKind(pending.mKind))
                     continue;
                 ++effects;
-                if (pending.mKind == note.mKind && pending.mRef == note.mRef && pending.mRecordId == note.mRecordId)
+                if (pending.mKind == note.mKind && pending.mRef == note.mRef && pending.mRecordId == note.mRecordId
+                    && pending.mBy == note.mBy)
                 {
                     const int count = (note.mKind == "additem" || note.mKind == "removeitem")
                         ? pending.mCount + note.mCount
@@ -576,22 +579,138 @@ namespace MWMP
     namespace
     {
         std::string sRunningScript;
+        int sCauser = 0;
+
+        // Pending causes (puppets.hpp CauseTrigger), keyed by ref and trigger.
+        struct PendingCause
+        {
+            ESM::RefNum mRef;
+            CauseTrigger mTrigger;
+            int mPlayer;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        constexpr std::size_t sMaxCauses = 256;
+        constexpr int sCauseTtlSeconds = 30;
+        std::vector<PendingCause>& causes()
+        {
+            static std::vector<PendingCause> v;
+            return v;
+        }
+
+        std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& avatarPlayers()
+        {
+            static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> v;
+            return v;
+        }
+
+        std::unordered_map<std::string, int>& globalCausers()
+        {
+            static std::unordered_map<std::string, int> v;
+            return v;
+        }
     }
 
-    ScriptRunScope::ScriptRunScope(std::string scriptId)
+    ScriptRunScope::ScriptRunScope(std::string scriptId, int causer)
         : mPrevScript(std::move(sRunningScript))
+        , mPrevCauser(sCauser)
     {
         sRunningScript = std::move(scriptId);
+        if (causer >= 0)
+            sCauser = causer;
     }
 
     ScriptRunScope::~ScriptRunScope()
     {
         sRunningScript = std::move(mPrevScript);
+        sCauser = mPrevCauser;
     }
 
     const std::string& runningScript()
     {
         return sRunningScript;
+    }
+
+    int currentCauser()
+    {
+        return sCauser;
+    }
+
+    void noteRefCause(ESM::RefNum ref, CauseTrigger trigger, int playerId)
+    {
+        if (playerId <= 0 || !ref.isSet())
+            return;
+        auto& v = causes();
+        const auto now = std::chrono::steady_clock::now();
+        // Expired ones go, and so does an older cause on the same (ref, trigger): the latest wins.
+        v.erase(std::remove_if(v.begin(), v.end(),
+                    [&](const PendingCause& c) {
+                        return (c.mRef == ref && c.mTrigger == trigger)
+                            || now - c.mAt > std::chrono::seconds(sCauseTtlSeconds);
+                    }),
+            v.end());
+        if (v.size() >= sMaxCauses)
+            v.erase(v.begin());
+        v.push_back(PendingCause{ ref, trigger, playerId, now });
+    }
+
+    bool consumeRefCause(ESM::RefNum ref, CauseTrigger trigger)
+    {
+        auto& v = causes();
+        if (v.empty())
+            return false;
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = v.begin(); it != v.end(); ++it)
+        {
+            if (it->mRef == ref && it->mTrigger == trigger)
+            {
+                const bool fresh = now - it->mAt <= std::chrono::seconds(sCauseTtlSeconds);
+                const int player = it->mPlayer;
+                v.erase(it);
+                if (!fresh)
+                    return false;
+                sCauser = player; // until the enclosing ScriptRunScope ends
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void setAvatarPlayer(ESM::RefNum ref, int playerId)
+    {
+        if (playerId > 0)
+            avatarPlayers()[ref] = playerId;
+        else
+            avatarPlayers().erase(ref);
+    }
+
+    int avatarPlayer(ESM::RefNum ref)
+    {
+        auto it = avatarPlayers().find(ref);
+        return it == avatarPlayers().end() ? 0 : it->second;
+    }
+
+    void setGlobalScriptCauser(std::string_view scriptId, int playerId)
+    {
+        std::string key = Misc::StringUtils::lowerCase(scriptId);
+        if (playerId > 0)
+            globalCausers()[std::move(key)] = playerId;
+        else
+            globalCausers().erase(key);
+    }
+
+    int globalScriptCauser(std::string_view scriptId)
+    {
+        if (globalCausers().empty())
+            return 0;
+        auto it = globalCausers().find(Misc::StringUtils::lowerCase(scriptId));
+        return it == globalCausers().end() ? 0 : it->second;
+    }
+
+    void forgetGlobalScriptCauser(std::string_view scriptId)
+    {
+        if (globalCausers().empty())
+            return;
+        globalCausers().erase(Misc::StringUtils::lowerCase(scriptId));
     }
 
     std::vector<ScriptNote> takeScriptNotes()

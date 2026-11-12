@@ -181,9 +181,15 @@ namespace MWScript
             if (script.second->mRunning && MWMP::scriptRunsHere(script.first.getRefIdString()))
             {
                 MWScript::InterpreterContext context(script.second);
+                // OT3-283: a global started for a player runs as that player's, every frame.
+                MWMP::ScriptRunScope runScope(
+                    script.first.getRefIdString(), MWMP::globalScriptCauser(script.first.getRefIdString()));
                 if (!MWBase::Environment::get().getScriptManager()->run(script.first, context))
                     script.second->mRunning = false;
             }
+            // ...until it stops (StopScript, or it failed above).
+            if (!script.second->mRunning)
+                MWMP::forgetGlobalScriptCauser(script.first.getRefIdString());
         }
     }
 

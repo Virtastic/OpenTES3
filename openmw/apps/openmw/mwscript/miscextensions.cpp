@@ -196,6 +196,9 @@ namespace MWScript
                 }
 
                 MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(name, target);
+                // OT3-283: a global started while a player's run is current runs as theirs.
+                if (MWMP::currentCauser() > 0)
+                    MWMP::setGlobalScriptCauser(name.getRefIdString(), MWMP::currentCauser());
                 // OT3-95: a client starting a WORLD script cannot run it (the class gate skips it
                 // here); the peer must. Note it; Lua forwards it (ScriptStart).
                 if (MWMP::isClient() && MWMP::scriptClassOf(name.getRefIdString()) == MWMP::ScriptClass::World)
@@ -356,7 +359,12 @@ namespace MWScript
             {
                 MWWorld::Ptr ptr = R()(runtime);
 
-                runtime.push(ptr.getRefData().onActivate());
+                const bool activated = ptr.getRefData().onActivate();
+                // OT3-283: a forwarded activation's player is the causer from here to the end
+                // of this run (mp.activateForScript noted it on the ref).
+                if (activated)
+                    MWMP::consumeRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Activate);
+                runtime.push(activated);
             }
         };
 

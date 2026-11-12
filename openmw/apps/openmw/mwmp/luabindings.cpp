@@ -613,6 +613,8 @@ namespace MWMP
                     e["level"] = n.mLevel;
                 if (!n.mScript.empty())
                     e["script"] = n.mScript;
+                if (n.mBy > 0) // OT3-283: the causing player (sim peer)
+                    e["by"] = n.mBy;
                 out[i++] = e;
             }
             return out;
@@ -657,16 +659,37 @@ namespace MWMP
         // OT3-95: the holder's half of a forwarded activation of a world-script object. Buffers
         // OnActivate for its script exactly as a local activation would (RefData::activate); an
         // object whose script never asked for OnActivate gets the standard action instead.
-        api["activateForScript"] = [luaManager = context.mLuaManager](const MWLua::GObject& object) {
+        // OT3-283: `by` is the activating player's server id. The object's script consumes the
+        // activation when it reads OnActivate (a later frame); the cause waits on the ref until
+        // then (noteRefCause Activate) and is current for the rest of that run, no longer.
+        api["activateForScript"] = [luaManager = context.mLuaManager](
+                                       const MWLua::GObject& object, sol::optional<int> by) {
+            const int causer = by.value_or(0);
             luaManager->addAction(
-                [object] {
+                [object, causer] {
                     const MWWorld::Ptr& ptr = object.ptr();
                     if (!ptr.getRefData().activate())
-                        return; // OnActivate is now set; the script runs it next frame
+                    {
+                        // OnActivate is now set; the script runs it next frame
+                        noteRefCause(ptr.getCellRef().getRefNum(), CauseTrigger::Activate, causer);
+                        return;
+                    }
+                    ScriptRunScope scope("@activate", causer);
                     MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
                     ptr.getClass().activate(ptr, player)->execute(player);
                 },
                 "mpActivateForScript");
+        };
+        // OT3-283: the player whose action the running script serves (0 = none / not the peer).
+        // Meaningful only DURING a script run -- the engine hooks that call into Lua
+        // synchronously (_onGlobalVariableChanged, onQuestUpdate) read it there.
+        api["currentCauser"] = []() { return currentCauser(); };
+        // OT3-283: the player id an avatar belongs to (peer), so a kill or a hit by that body
+        // hands its player to the victim's script (noteRefCause Death / Hit). 0 forgets it.
+        api["setAvatarPlayer"] = [](const sol::object& obj, int playerId) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setAvatarPlayer(obj.as<MWLua::Object>().id(), playerId);
         };
         api["runningGlobalScripts"] = [](sol::this_state state) {
             sol::table out(state, sol::create);
@@ -687,14 +710,20 @@ namespace MWMP
                 out[i++] = id;
             return out;
         };
-        api["startGlobalScript"] = [luaManager = context.mLuaManager](std::string_view id) {
+        api["startGlobalScript"] = [luaManager = context.mLuaManager](std::string_view id, sol::optional<int> by) {
             // stringRefId, not deserializeText: the latter only resolves ids already interned
             // (see getDeadCount above) and a script this session never ran is exactly that.
             ESM::RefId script = ESM::RefId::stringRefId(id);
+            // OT3-283: the player who started it (ScriptStart `by`) is its causer while it runs.
+            const int causer = by.value_or(0);
             // Queued like setDeadCount: script bookkeeping belongs to the main update, not a
             // Lua call in the middle of it. An unknown record logs and does nothing (addScript).
             luaManager->addAction(
-                [script] { MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script); },
+                [script, causer] {
+                    if (causer > 0)
+                        setGlobalScriptCauser(script.getRefIdString(), causer);
+                    MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script);
+                },
                 "MPStartGlobalScript");
         };
         // OT3-88: the server's [rules].difficulty wins over the local slider (scaleDamage).

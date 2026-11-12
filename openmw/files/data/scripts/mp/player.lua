@@ -1489,7 +1489,11 @@ local script = {
         -- M6: the ONLY quest-layer signal that is player-context-only. Forward it to the
         -- global hub (scripts/mp/quests.lua), which owns the journal cache + echo guard.
         onQuestUpdate = function(questId, stage)
-            core.sendGlobalEvent('mpQuestUpdate', { questId = questId, stage = stage })
+            -- OT3-283: read NOW, inside the script run that wrote the journal (the global
+            -- event lands next frame, after the run's causer has ended). 0 off the peer.
+            local okBy, by = pcall(function() return mp.currentCauser and mp.currentCauser() or 0 end)
+            core.sendGlobalEvent('mpQuestUpdate', { questId = questId, stage = stage,
+                by = (okBy and type(by) == 'number' and by > 0) and by or nil })
         end,
         onKeyPress = function(key)
             -- INPUT DIAGNOSTIC. "Player cannot attack" / "escape must be pressed twice" were

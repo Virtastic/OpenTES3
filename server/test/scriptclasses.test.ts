@@ -69,7 +69,7 @@ test("a client's StartScript of a world script is started on the peer", () => {
   start('x'.repeat(65));
   start('bad;id');
   start(5);
-  assert.deepEqual(sentOf(h.peer, 'ScriptStart'), [{ script: 'sleepers_script' }]);
+  assert.deepEqual(sentOf(h.peer, 'ScriptStart'), [{ script: 'sleepers_script', by: 1 }]); // OT3-283: the starter rides along
 });
 
 const TABLE = resolve(import.meta.dirname, '../../openmw/files/data/scripts/mp/scriptclasses.lua');

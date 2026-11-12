@@ -230,6 +230,11 @@ void OMW::Engine::executeLocalScripts()
         if (!MWMP::scriptRunsHere(script.first.getRefIdString()))
             continue;
         MWScript::InterpreterContext interpreterContext(&script.second.getRefData().getLocals(), script.second);
+        // OT3-283: a local script run starts with no causer; an avatar's blow (OnPCHitMe set
+        // since the last run) makes its player the causer for this one run.
+        MWMP::ScriptRunScope runScope(script.first.getRefIdString(), 0);
+        if (script.second.isInCell())
+            MWMP::consumeRefCause(script.second.getCellRef().getRefNum(), MWMP::CauseTrigger::Hit);
         mScriptManager->run(script.first, interpreterContext);
     }
 }

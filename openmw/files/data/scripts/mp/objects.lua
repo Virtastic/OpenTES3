@@ -1433,6 +1433,16 @@ objects.handlers = handlers
 
 -- ---------------------------------------------------------------- script notes
 
+-- OT3-283: `by` is the causing player id from the sim peer's engine (ScriptNote mBy). Only the
+-- peer sends it: a human's engine is the causer of what its own scripts do.
+local function causerArg(by)
+    if not mp.isSystem() then return nil end
+    by = tonumber(by)
+    if by == nil or by <= 0 then return nil end
+    return math.floor(by)
+end
+local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
+
 -- WHAT A SCRIPT DID THAT THE OWN-CELL POLL CANNOT SEE (mp.takeScriptNotes, backlog 213/214/218).
 -- The engine records every Enable/Disable at its one choke point (World::enable), so a Startup
 -- or dialogue script toggling a ref in a cell the player has never visited is reported under
@@ -1449,7 +1459,7 @@ function objects.onScriptNote(n)
         if enableWatch[obj.id] == on then return end
         enableWatch[obj.id] = on
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
-        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script })
+        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })
     elseif n.kind == 'spawn' then
         if type(n.recordId) ~= 'string' or type(n.cellKey) ~= 'string' or isChargenCell(n.cellKey) then return end
         mp.sendEvent('ObjectSpawnRequest', {
@@ -1496,8 +1506,11 @@ function objects.onScriptEffect(n)
     if not EFFECT_KINDS[n.kind] then return false end
     local obj = n.ref
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' or isChargenCell(n.cellKey) then return false end
+    local by = causerArg(n.by)
+    -- OT3-283: the lock poll reports the state a scripted Lock leaves; it carries the same causer.
+    if (n.kind == 'lock' or n.kind == 'unlock') and obj.id then lockCauser[obj.id] = by end
     return sendAddressed('ScriptEffect', obj, {
-        kind = n.kind, cellKey = n.cellKey, args = effectArgs(n), script = n.script,
+        kind = n.kind, cellKey = n.cellKey, args = effectArgs(n), script = n.script, by = by,
     })
 end
 
@@ -1581,7 +1594,9 @@ function objects.tick(now)
                                 scriptLockWatch[obj.id] = level
                             elseif had ~= level and not lockWatch[obj.id] then -- an activation's own watch reports its own
                                 scriptLockWatch[obj.id] = level
-                                sendAddressed('ObjectLock', obj, { lockLevel = level or nil })
+                                local by = lockCauser[obj.id] -- OT3-283
+                                lockCauser[obj.id] = nil
+                                sendAddressed('ObjectLock', obj, { lockLevel = level or nil, by = by })
                             end
                         end
                     end

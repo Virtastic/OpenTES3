@@ -22,6 +22,7 @@ import { daysPassed } from './worldtime';
 import { log } from '../log';
 import { hintGold } from './economy';
 import type { ScriptClassLists } from './content-table';
+import { countedCauserOf } from './causer';
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
 // The bound is the JournalSync frame: an entry is 12 LSER nodes ({q,i,d,m,dm}), so 5000 is
@@ -169,6 +170,12 @@ function index(v: LValue | undefined): number | undefined {
 
 export const DIALOGUE_IDLE_MS = 5 * 60_000;
 
+// OT3-283: the quest events a sim peer's `by` attributes (peerCredit). A StartScript a human
+// forwarded is remembered this long, so the peer's GlobalScriptsUpdate that reports it running
+// is credited to the starter even though that diff carries no `by`.
+const CAUSED_QUEST_EVENTS = new Set(['JournalEntry', 'GlobalVarUpdate', 'GlobalScriptsUpdate']);
+const SCRIPT_START_CREDIT_MS = 60_000;
+
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
   // twenty new players all talk to Fargoth at once), each with the cell it started in.
@@ -176,6 +183,45 @@ export class Quests {
   private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number }>>();
 
   constructor(private readonly ctx: QuestCtx) {}
+
+  // OT3-283: script id -> who asked the peer to start it (scriptStart), for GlobalScriptsUpdate.
+  private startedBy = new Map<string, { charId: string; at: number }>();
+
+  // OT3-283: ONE SHAPE FOR WHO CAUSED IT. A human sender is the causer of its own scripts' writes;
+  // a peer names the causing player as `by`, mapped here to the character, and handed to
+  // peerCredit as `charId` (the field it always read and nothing ever set). A human's `by` or
+  // `charId` is dropped: it cannot speak for another character. Returns the causer's charId.
+  private stampCauser(player: Player, name: string, body: LTable): string | undefined {
+    if (player.system !== true) {
+      body.delete('by');
+      body.delete('charId');
+      return countedCauserOf(player, body, this.ctx.roster, name).causerCharId;
+    }
+    let c = countedCauserOf(player, body, this.ctx.roster, name);
+    if (c.causerCharId === undefined && name === 'GlobalScriptsUpdate') {
+      const charId = this.starterOf(body);
+      if (charId !== undefined) c = { causerCharId: charId, source: 'peer' };
+    }
+    if (c.causerCharId !== undefined) body.set('charId', c.causerCharId);
+    else body.delete('charId'); // `by` named a player who has gone: unattributed, not misfiled
+    return c.causerCharId;
+  }
+
+  // The one character who started every script this diff reports started, if any.
+  private starterOf(body: LTable): string | undefined {
+    const started = body.get('started');
+    if (!(started instanceof Map) || started.size === 0) return undefined;
+    const now = Date.now();
+    let who: string | undefined;
+    for (const [, v] of started) {
+      const id = str(v)?.toLowerCase();
+      const s = id === undefined ? undefined : this.startedBy.get(id);
+      if (!s || now - s.at > SCRIPT_START_CREDIT_MS || (who !== undefined && who !== s.charId)) return undefined;
+      who = s.charId;
+    }
+    for (const [, v] of started) { const id = str(v)?.toLowerCase(); if (id) this.startedBy.delete(id); }
+    return who;
+  }
 
   private drop(player: Player, name: string, why: string): void {
     log('warn', 'quest.dropped', { from: player.name, name, why });
@@ -230,6 +276,7 @@ export class Quests {
       return true;
     }
     if (!player.system) this.touchDialogue(player.id, Date.now());
+    if (CAUSED_QUEST_EVENTS.has(name)) this.stampCauser(player, name, body);
     switch (name) {
       case 'JournalEntry': this.journal(player, body); break;
       case 'GlobalVarUpdate': this.globalVar(player, body); break;
@@ -288,7 +335,12 @@ export class Quests {
     if (!peer) { this.drop(player, 'ScriptStart', 'no peer'); return; }
     player.questTriggerAt = Date.now();
     log('info', 'quest.script_start', { from: player.name, script });
-    peer.peer.sendEvent('ScriptStart', { script: script.toLowerCase() });
+    // OT3-283: the peer runs the script as this player's (its notes and writes carry `by`), and
+    // the GlobalScriptsUpdate that reports it running is credited to this character.
+    const id = script.toLowerCase();
+    if (this.startedBy.size >= MAX_SCRIPTS) this.startedBy.delete(this.startedBy.keys().next().value as string);
+    this.startedBy.set(id, { charId: player.charId, at: Date.now() });
+    peer.peer.sendEvent('ScriptStart', { script: id, by: player.id });
   }
 
   // ---------------------------------------------------------------- global scripts
@@ -453,7 +505,11 @@ export class Quests {
         }, 'now');
         h.peer.sendEvent('JournalEntry', { questId, index: idx });
       }
-      if (credited.length === 0) log('info', 'quest.peer_journal_unattributed', { questId, index: idx });
+      // OT3-283: no causer named (or nobody to credit) -- counted in omwmp_event_causers_total
+      // {event="JournalEntry",source="unattributed"} too; `credited` is the fallback's reach.
+      if (credited.length === 0 || body.get('charId') === undefined) {
+        log('info', 'quest.peer_journal_unattributed', { questId, index: idx, credited: credited.length });
+      }
       return;
     }
     // THE PLAYER'S OWN LOG (backlog 320), never relayed (OT3-51). Same arbitration the shared log

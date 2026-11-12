@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { hintGold } from './economy';
 import { peerPhaseView, type PhaseOverlay } from '../phase/peertags';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, type CellFacts, type Fact } from '../phase/facts';
+import { countedCauserOf } from './causer';
 
 const MAX_RECORD_ID = 64;
 const MAX_COUNT = 10000;
@@ -162,6 +163,16 @@ export interface ScriptEffect {
   script?: string;
   fromId: number;
   system: boolean;
+  // OT3-283: the character whose action ran the script (core/causer.ts): the sender for a
+  // human, the peer's `by` mapped to a character, absent when the peer named nobody.
+  causerCharId?: string;
+}
+/** OT3-283: an accepted ObjectEnabled / ObjectLock / ObjectMove and who caused it. */
+export interface CausedObjectEvent {
+  event: 'ObjectEnabled' | 'ObjectLock' | 'ObjectMove';
+  cellKey: string;
+  key: string;
+  causerCharId?: string;
 }
 
 // M4 actor events (all holder-only, epoch-guarded). ActorSnapshot is stored, not relayed;
@@ -561,6 +572,8 @@ export class WorldState {
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
   onScriptEffect?: (effect: ScriptEffect) => void;
+  // OT3-283: every applied object event that a script may have caused, with its causer.
+  onCausedObjectEvent?: (e: CausedObjectEvent) => void;
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
@@ -1905,6 +1918,7 @@ export class WorldState {
       doc.moved[ref.key] = { x, y, z, rotZ };
     }
     this.cells.markDirty(cellKey);
+    this.noteCaused(player, body, 'ObjectMove', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectMove', { ...objRefToJs(ref), cellKey, x, y, z, rotZ, byId: player.id });
   }
 
@@ -1925,6 +1939,7 @@ export class WorldState {
     doc.locks[ref.key] = lockLevel;
     this.cells.markDirty(cellKey);
     if (lockLevel === null && !player.system && !alreadyOpen) this.onUnlock?.(player, cellKey);
+    this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectLock', {
       ...objRefToJs(ref),
       cellKey,
@@ -1984,7 +1999,14 @@ export class WorldState {
     if (cellMapFull(map, ref.key, cellKey, 'enabled', player.name)) return;
     map[ref.key] = on;
     this.cells.markDirty(cellKey);
+    this.noteCaused(player, body, 'ObjectEnabled', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: on, byId: player.id });
+  }
+
+  // OT3-283: who caused an applied object event, in the one shape later tickets read.
+  private noteCaused(player: Player, body: LTable, event: CausedObjectEvent['event'], cellKey: string, key: string): void {
+    const { causerCharId } = countedCauserOf(player, body, this.roster, event);
+    this.onCausedObjectEvent?.({ event, cellKey, key, ...(causerCharId !== undefined ? { causerCharId } : {}) });
   }
 
   // OT3-286: see SCRIPT_EFFECT_KINDS. Synchronous and doc-free: nothing is stored, so a far
@@ -2012,13 +2034,14 @@ export class WorldState {
       return;
     }
     metrics.scriptEffects.inc({ kind, result: 'accepted' });
+    const { causerCharId } = countedCauserOf(player, body, this.roster, 'ScriptEffect');
     const effect: ScriptEffect = {
       kind, cellKey, key: ref.key, args, ...(script !== undefined ? { script } : {}),
-      fromId: player.id, system: player.system === true,
+      fromId: player.id, system: player.system === true, ...(causerCharId !== undefined ? { causerCharId } : {}),
     };
     // move / ai come once per settled pose per ref; the rest are rare quest beats.
     log(kind === 'move' || kind === 'ai' ? 'debug' : 'info', 'world.script_effect', {
-      from: player.name, kind, cellKey, key: ref.key, script: script ?? null,
+      from: player.name, kind, cellKey, key: ref.key, script: script ?? null, causer: causerCharId ?? null,
     });
     this.onScriptEffect?.(effect);
   }

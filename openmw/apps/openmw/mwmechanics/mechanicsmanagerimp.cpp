@@ -1665,6 +1665,10 @@ namespace MWMechanics
         if (victim == attacker)
             return; // known to happen
 
+        // OT3-283: an avatar's kill hands its player to the victim's OnDeath (creatures too).
+        if (const int killer = MWMP::avatarPlayer(attacker.getCellRef().getRefNum()))
+            MWMP::noteRefCause(victim.getCellRef().getRefNum(), MWMP::CauseTrigger::Death, killer);
+
         if (!victim.getClass().isNpc())
             return; // TODO: implement animal rights
 

@@ -543,7 +543,7 @@ do
   check('global.lua drains mp.takeScriptNotes inside the Joined tick',
     g:find("if net.state == 'Joined' then.-scriptNotesTick%(%)") ~= nil and g:find('pcall(mp.takeScriptNotes)', 1, true) ~= nil)
   check("objects.onScriptNote sends ObjectEnabled under the OBJECT's cell key",
-    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script })", 1, true) ~= nil)
+    ob:find("sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })", 1, true) ~= nil)
   check('objects.onScriptNote asks the server for a scripted actor spawn',
     ob:find("mp.sendEvent%('ObjectSpawnRequest', {%s*tempId = 0, actor = true") ~= nil)
   check('WorldCellState applies persisted re-enables', ob:find('for _, refKey in ipairs(data.enabled or {}) do', 1, true) ~= nil)
@@ -5508,9 +5508,9 @@ do
     av:find('quests.noteScriptActivate(n)', 1, true) ~= nil and av:find('quests.noteStartScript(n)', 1, true) ~= nil
     and av:find('quests.reportUnclassifiedScripts()', 1, true) ~= nil)
   local ha = q:match('handlers%.MP_ScriptActivate = function%(data%)(.-)\nend') or ''
-  check('only the peer applies a forwarded activation', ha:find('if not mp.isSystem()', 1, true) ~= nil and ha:find('pcall(mp.activateForScript, obj)', 1, true) ~= nil)
+  check('only the peer applies a forwarded activation', ha:find('if not mp.isSystem()', 1, true) ~= nil and ha:find('pcall(mp.activateForScript, obj, causerArg(data.by))', 1, true) ~= nil)
   local hs = q:match('handlers%.MP_ScriptStart = function%(data%)(.-)\nend') or ''
-  check('only the peer starts a forwarded script', hs:find('if not mp.isSystem()', 1, true) ~= nil and hs:find('pcall(mp.startGlobalScript, data.script)', 1, true) ~= nil)
+  check('only the peer starts a forwarded script', hs:find('if not mp.isSystem()', 1, true) ~= nil and hs:find('pcall(mp.startGlobalScript, data.script, causerArg(data.by))', 1, true) ~= nil)
   check('scriptclasses.lua is in the install list', cm:find('scripts/mp/scriptclasses.lua', 1, true) ~= nil)
   local t = dofile('./openmw/files/data/scripts/mp/scriptclasses.lua')
   check('the table has the three classes as arrays', type(t) == 'table' and type(t.world) == 'table' and type(t.client) == 'table' and type(t.both) == 'table')
@@ -5876,6 +5876,8 @@ do
   local nl = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
   check('net.lua stores the server\'s hitPrediction flag for puppet.lua (absent = on)',
     nl:find("globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction ~= false)", 1, true) ~= nil)
+end
+
 -- OT3-286: every quest-script effect on a ref is noted at its opcode, client and peer alike, and
 -- goes out as one ScriptEffect (not applied by the server yet).
 print('OT3-286 the engine reports every quest ref effect as a ScriptEffect')
@@ -5949,6 +5951,79 @@ do
   objects.onScriptEffect({ kind = 'enable', ref = npc, cellKey = '-2,-9' })
   objects.onScriptEffect({ kind = 'kill', ref = npc })
   check('chargen cells, non-effect kinds and keyless notes send nothing', #env.calls.events == n0, tostring(#env.calls.events - n0))
+end
+
+-- OT3-283: the peer keeps the causing player through a script run and stamps it on what goes out.
+print('OT3-283 peer events carry the causing character')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local hp, pp, lb = src('mwmp/puppets.hpp'), src('mwmp/puppets.cpp'), src('mwmp/luabindings.cpp')
+  local me, se, en, gs = src('mwscript/miscextensions.cpp'), src('mwscript/statsextensions.cpp'), src('engine.cpp'), src('mwscript/globalscripts.cpp')
+  local mm, npc, cr = src('mwmechanics/mechanicsmanagerimp.cpp'), src('mwclass/npc.cpp'), src('mwclass/creature.cpp')
+  local act = lb:match('api%["activateForScript"%](.-)\n        };') or ''
+  check('a forwarded activation notes its player on the ref when OnActivate is buffered, and runs the default action as theirs',
+    act:find('noteRefCause(ptr.getCellRef().getRefNum(), CauseTrigger::Activate, causer);', 1, true) ~= nil
+    and act:find('ScriptRunScope scope("@activate", causer);', 1, true) ~= nil and act:find('sol::optional<int> by', 1, true) ~= nil)
+  local oa = me:match('class OpOnActivate(.-)\n        };') or ''
+  check('the activation cause is consumed when the script reads OnActivate as 1 (current for the rest of that run)',
+    oa:find('if (activated)\n                    MWMP::consumeRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Activate);', 1, true) ~= nil)
+  local ctor = pp:match('ScriptRunScope::ScriptRunScope%(std::string scriptId, int causer%)(.-)\n    }') or ''
+  local dtor = pp:match('ScriptRunScope::~ScriptRunScope%(%)(.-)\n    }') or ''
+  check('a run scope restores the outer causer when it ends, so a cause never outlives its run',
+    ctor:find('if (causer >= 0)', 1, true) ~= nil and dtor:find('sCauser = mPrevCauser;', 1, true) ~= nil)
+  check('each local script run starts with no causer; an avatar hit is consumed by the next run',
+    (en:match('executeLocalScripts%(%)(.-)\n}') or ''):find('MWMP::ScriptRunScope runScope(script.first.getRefIdString(), 0);', 1, true) ~= nil
+    and en:find('MWMP::consumeRefCause(script.second.getCellRef().getRefNum(), MWMP::CauseTrigger::Hit);', 1, true) ~= nil)
+  check('a global started for a player runs as theirs until it stops',
+    gs:find('MWMP::globalScriptCauser(script.first.getRefIdString())', 1, true) ~= nil
+    and gs:find('MWMP::forgetGlobalScriptCauser(script.first.getRefIdString());', 1, true) ~= nil
+    and lb:find('setGlobalScriptCauser(script.getRefIdString(), causer);', 1, true) ~= nil
+    and me:find('MWMP::setGlobalScriptCauser(name.getRefIdString(), MWMP::currentCauser());', 1, true) ~= nil)
+  check('an avatar kill / hit notes its player for OnDeath / OnMurder / OnPCHitMe',
+    mm:find('MWMP::noteRefCause(victim.getCellRef().getRefNum(), MWMP::CauseTrigger::Death, killer);', 1, true) ~= nil
+    and select(2, se:gsub('MWMP::CauseTrigger::Death%)', '')) == 2
+    and npc:find('MWMP::CauseTrigger::Hit, hitter);', 1, true) ~= nil and cr:find('MWMP::CauseTrigger::Hit, hitter);', 1, true) ~= nil)
+  check('pending causes expire and are bounded', pp:find('constexpr int sCauseTtlSeconds = 30;', 1, true) ~= nil
+    and pp:find('if (v.size() >= sMaxCauses)', 1, true) ~= nil)
+  check('every note carries the causer current when it was recorded', pp:find('note.mBy = currentCauser();', 1, true) ~= nil
+    and hp:find('int mBy = 0;', 1, true) ~= nil and lb:find('e["by"] = n.mBy;', 1, true) ~= nil
+    and lb:find('api["currentCauser"]', 1, true) ~= nil and lb:find('api["setAvatarPlayer"]', 1, true) ~= nil)
+  local MP = './openmw/files/data/scripts/mp/'
+  local gl = io.open(MP .. 'global.lua'):read('*a')
+  local pl = io.open(MP .. 'player.lua'):read('*a')
+  local q = io.open(MP .. 'quests.lua'):read('*a')
+  check('the peer maps each avatar body to its player id (and forgets it on despawn)',
+    gl:find('pcall(mp.setAvatarPlayer, obj, id)', 1, true) ~= nil and gl:find('pcall(mp.setAvatarPlayer, p.obj, 0)', 1, true) ~= nil)
+  check('the journal hook reads the causer inside the run and the global hook too',
+    pl:find('mp.currentCauser and mp.currentCauser() or 0', 1, true) ~= nil
+    and gl:find('quests.onQuestUpdate(data.questId, data.stage, data.by)', 1, true) ~= nil
+    and q:find("mp.sendEvent('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })", 1, true) ~= nil
+    and q:find('by = globalCauser[name] })', 1, true) ~= nil)
+
+  -- Behaviour: the peer stamps `by`; a human never does.
+  for _, system in ipairs({ true, false }) do
+    fresh()
+    package.loaded['scripts.mp.objects'] = nil
+    package.loaded['scripts.mp.world'] = nil
+    local env = stubs.install({ system = system })
+    local ty = package.loaded['openmw.types']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+    local npc = { id = 'fargoth', contentFile = 'morrowind.esm', recordId = 'fargoth' }
+    local function last() return env.calls.events[#env.calls.events] end
+    objects.onScriptEffect({ kind = 'kill', ref = npc, cellKey = 'seyda neen', script = 'fargothscript', by = 3 })
+    local e1 = last()
+    objects.onScriptNote({ kind = 'enable', ref = npc, cellKey = 'seyda neen', on = false, script = 'fargothscript', by = 3 })
+    local e2 = last()
+    if system then
+      check('the peer puts the causer on ScriptEffect and ObjectEnabled', e1.body.by == 3 and e2.name == 'ObjectEnabled' and e2.body.by == 3)
+    else
+      check('a human never sends a by (it IS the causer)', e1.body.by == nil and e2.name == 'ObjectEnabled' and e2.body.by == nil)
+    end
+  end
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

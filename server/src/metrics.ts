@@ -364,6 +364,11 @@ export const metrics = {
   combatDropped: reg(
     new Counter('omwmp_combat_dropped_total', 'Combat events dropped, by reason. Each one is a swing the player lost.', ['reason'])),
 
+  // OT3-283: who caused a quest / object event (core/causer.ts). source: human | peer |
+  // peer_charid | unattributed | unknown. A rising peer `unattributed` is a script path the
+  // engine does not yet follow to a player.
+  eventCausers: reg(
+    new Counter('omwmp_event_causers_total', 'Quest and object events by how their causing character was known.', ['event', 'source'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(

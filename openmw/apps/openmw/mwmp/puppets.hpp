@@ -265,8 +265,10 @@ namespace MWMP
         int mLevel = 0; // lock: the lock level
         // Stamped by recordScriptNote, never by the producer: the script that was executing
         // when the note was recorded ("" outside any script; "@dialogue:<speaker>" for a
-        // dialogue result). See ScriptRunScope below.
+        // dialogue result) and, OT3-283, the player whose action caused that run (the sim
+        // peer's causer, 0 = nobody known). See ScriptRunScope below.
         std::string mScript;
+        int mBy = 0;
     };
     void recordScriptNote(ScriptNote note);
     /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey
@@ -276,22 +278,54 @@ namespace MWMP
      *  not the local player, not a player's avatar or puppet, and multiplayer is on. */
     bool notesEffectOn(const MWWorld::Ptr& target);
 
-    /** OT3-286: WHICH SCRIPT IS RUNNING. A scope around one script run (ScriptManager::run, a
-     *  dialogue result). It names the script for its lifetime and restores the outer one when
-     *  it ends. */
+    /** OT3-286 / OT3-283: WHICH SCRIPT IS RUNNING, AND FOR WHOM. A scope around one script run
+     *  (ScriptManager::run, a dialogue result, a local or global script's frame, a forwarded
+     *  activation's default action). It names the script and the causing player for its
+     *  lifetime and restores the outer ones when it ends. `causer` < 0 keeps the enclosing
+     *  run's causer (ScriptManager::run inside a frame loop that already chose one). */
     class ScriptRunScope
     {
     public:
-        explicit ScriptRunScope(std::string scriptId);
+        explicit ScriptRunScope(std::string scriptId, int causer = -1);
         ~ScriptRunScope();
         ScriptRunScope(const ScriptRunScope&) = delete;
         ScriptRunScope& operator=(const ScriptRunScope&) = delete;
 
     private:
         std::string mPrevScript;
+        int mPrevCauser;
     };
     /** The id of the script executing now, "" outside any. */
     const std::string& runningScript();
+    /** The player (server id) whose action this script run serves, 0 when none is known. */
+    int currentCauser();
+    /** OT3-283: what hands a causer to a script run on the sim peer. A pending cause is noted
+     *  on the ref whose local script will react, and consumed by that script:
+     *    Activate -- a forwarded activation (mp.activateForScript with `by`): consumed when the
+     *                ref's script reads OnActivate as 1, and current for the rest of that run.
+     *    Death    -- an avatar killed it (actorKilled) or was the last to hit it: consumed when
+     *                the ref's script reads OnDeath / OnMurder as 1, current for the rest of
+     *                that run.
+     *    Hit      -- an avatar hit it (OnPCHitMe is set): consumed by the ref's next local
+     *                script run, current for that whole run.
+     *  A cause nobody consumes is dropped after 30 s, and the table is bounded (256). */
+    enum class CauseTrigger : char
+    {
+        Activate,
+        Death,
+        Hit,
+    };
+    void noteRefCause(ESM::RefNum ref, CauseTrigger trigger, int playerId);
+    /** Makes a pending cause current for the running script; false when none was pending. */
+    bool consumeRefCause(ESM::RefNum ref, CauseTrigger trigger);
+    /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
+    void setAvatarPlayer(ESM::RefNum ref, int playerId);
+    int avatarPlayer(ESM::RefNum ref);
+    /** A global script started for a player (ScriptStart `by`, or a StartScript run while a
+     *  causer was current) keeps that causer for every run until it stops. */
+    void setGlobalScriptCauser(std::string_view scriptId, int playerId);
+    int globalScriptCauser(std::string_view scriptId);
+    void forgetGlobalScriptCauser(std::string_view scriptId);
     /** OT3-75: an MWScript PlaceItem / PlaceItemCell / PlaceAt* just created this object. The
      *  scripts/mp item-active hook cannot tell it from an item the player dropped (both appear
      *  near the player), so it reported a placement as a drop out of the player's pack. The

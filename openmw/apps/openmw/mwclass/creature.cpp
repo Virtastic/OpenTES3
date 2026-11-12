@@ -48,6 +48,8 @@
 #include "../mwrender/objects.hpp"
 #include "../mwrender/renderinginterface.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwgui/tooltips.hpp"
 
 #include "classmodel.hpp"
@@ -397,6 +399,15 @@ namespace MWClass
             /* Set the OnPCHitMe script variable. The script is responsible for clearing it. */
             if (!script.empty())
                 ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+        }
+        // OT3-283: see Npc::onHit -- the avatar's player for OnPCHitMe and OnDeath.
+        if (!attacker.isEmpty())
+        {
+            if (const int hitter = MWMP::avatarPlayer(attacker.getCellRef().getRefNum()))
+            {
+                MWMP::noteRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Hit, hitter);
+                MWMP::noteRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Death, hitter);
+            }
         }
 
         if (!successful)

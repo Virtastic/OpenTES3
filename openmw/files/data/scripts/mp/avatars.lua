@@ -669,7 +669,8 @@ local pendingEffects = {}
 local function effectKey(n)
     local id = n.ref and n.ref.id
     if not id then return nil end
-    return n.kind .. '|' .. tostring(id) .. '|' .. tostring(n.recordId or '')
+    -- OT3-283: and per causer -- two players' effects on one ref are two facts.
+    return n.kind .. '|' .. tostring(id) .. '|' .. tostring(n.recordId or '') .. '|' .. tostring(n.by or '')
 end
 M.effectKey = effectKey
 local function queueNote(n)

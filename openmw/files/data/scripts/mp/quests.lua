@@ -224,8 +224,20 @@ local function applyJournalEntry(questId, index, stamp, regress)
     return true
 end
 
+-- OT3-283: `by` (a player id) travels only from the sim peer and only when known; a human's
+-- engine is itself the causer of what its scripts do, and the server says so.
+local function causerArg(by)
+    if not mp.isSystem() then return nil end
+    by = tonumber(by)
+    if by == nil or by <= 0 then return nil end
+    return math.floor(by)
+end
+quests.causerArg = causerArg
+-- name -> the causing player of the last hooked write to that global (peer only).
+local globalCauser = {}
+
 -- From player.lua's onQuestUpdate engine handler (PLAYER context) via mpQuestUpdate.
-function quests.onQuestUpdate(questId, stage)
+function quests.onQuestUpdate(questId, stage, by)
     stage = asInt(stage)
     if applying or type(questId) ~= 'string' or stage == nil then return end
     if journal[questId] == stage then return end -- echo of an applied entry
@@ -243,7 +255,9 @@ function quests.onQuestUpdate(questId, stage)
         return
     end
     journalSent = journalSent + 1
-    mp.sendEvent('JournalEntry', { questId = questId, index = stage })
+    -- OT3-283: on the peer, the player whose activation / started script / kill ran the
+    -- script that wrote this entry (the server credits that character alone).
+    mp.sendEvent('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })
 end
 
 -- ================================================================== mwscript globals
@@ -280,7 +294,8 @@ local function diffGlobals()
         if value ~= nil then
             local seq = (globalSeq[name] or 0) + 1
             globalSeq[name] = seq
-            mp.sendEvent('GlobalVarUpdate', { name = name, value = value, seq = seq })
+            mp.sendEvent('GlobalVarUpdate', { name = name, value = value, seq = seq, by = globalCauser[name] })
+            globalCauser[name] = nil
             sent = sent + 1
         end
     end
@@ -296,6 +311,11 @@ function quests.onGlobalWritten(name, value)
     if TIME_GLOBALS[string.lower(name)] then return end
     if globals[name] == value then return end -- echo of our own apply, or no real change
     globals[name] = value
+    -- OT3-283: the hook fires INSIDE the writing script's run, so its causer is current now.
+    if mp.isSystem() and mp.currentCauser then
+        local okBy, by = pcall(mp.currentCauser)
+        globalCauser[name] = (okBy and causerArg(by)) or nil
+    end
     if globalsSeeded and not globalQueued[name] then
         globalQueued[name] = true
         globalQueue[#globalQueue + 1] = name
@@ -1156,14 +1176,17 @@ handlers.MP_ScriptActivate = function(data)
         print('[mp] script activate: object not here (' .. tostring(data.cellKey) .. ')')
         return
     end
-    local ok, err = pcall(mp.activateForScript, obj)
+    -- OT3-283: `by` (the activating player) is the causer of the script run that consumes
+    -- this activation (mwmp/luabindings.cpp activateForScript).
+    local ok, err = pcall(mp.activateForScript, obj, causerArg(data.by))
     if not ok then print('[mp] script activate failed: ' .. tostring(err)) end
 end
 
 -- A world-class global script a client started: the peer runs it.
 handlers.MP_ScriptStart = function(data)
     if not mp.isSystem() or type(data.script) ~= 'string' then return end
-    local ok, err = pcall(mp.startGlobalScript, data.script)
+    -- OT3-283: the player who started it is its causer for as long as it runs.
+    local ok, err = pcall(mp.startGlobalScript, data.script, causerArg(data.by))
     if not ok then print('[mp] script start "' .. data.script .. '" failed: ' .. tostring(err)) end
 end
 

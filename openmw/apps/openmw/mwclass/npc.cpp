@@ -784,6 +784,16 @@ namespace MWClass
             if (!script.empty())
                 ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
         }
+        // OT3-283: an avatar's blow belongs to its player -- for the victim's next script run
+        // (OnPCHitMe) and, should it die of it, its OnDeath.
+        if (!attacker.isEmpty())
+        {
+            if (const int hitter = MWMP::avatarPlayer(attacker.getCellRef().getRefNum()))
+            {
+                MWMP::noteRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Hit, hitter);
+                MWMP::noteRefCause(ptr.getCellRef().getRefNum(), MWMP::CauseTrigger::Death, hitter);
+            }
+        }
 
         if (!successful)
         {
