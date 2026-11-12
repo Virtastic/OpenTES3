@@ -220,7 +220,9 @@ namespace MWGui
                         float fSleepRestMod
                             = world->getStore().get<ESM::GameSetting>().find("fSleepRestMod")->mValue.getFloat();
                         int interruptAtHoursRemaining = int(fSleepRestMod * hoursToWait);
-                        if (interruptAtHoursRemaining != 0)
+                        // Multiplayer (OT3-278): with a peer simulating the cell the ambush is
+                        // never spawned (onWaitingInterrupted), so no interruption either.
+                        if (interruptAtHoursRemaining != 0 && MWMP::localSpawnsEnabled())
                         {
                             mInterruptAt = hoursToWait - interruptAtHoursRemaining;
                             mInterruptCreatureList = region->mSleepList;
