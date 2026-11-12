@@ -93,6 +93,17 @@ export class PvpConsent {
     for (const k of this.asks.keys()) if (k.startsWith(`${p.id}>`) || k.endsWith(`>${p.id}`)) this.asks.delete(k);
   }
 
+  /** OT3-159 staff: end their duel and drop their flag now; the flag cooldown restarts, so it
+   *  cannot be turned back on for 5 minutes. What was ended, for the reply. */
+  staffEnd(p: Player): { duel: boolean; flag: boolean } {
+    const r = { duel: this.duels.has(p.id), flag: this.flagged.has(p.id) };
+    this.end(p);
+    this.flagChangedAt.set(p.name.toLowerCase(), this.d.now());
+    if (r.duel || r.flag) this.d.tell(p, 'A moderator ended your PvP (duel and flag).');
+    log('info', 'pvp.staff_end', { name: p.name, ...r });
+    return r;
+  }
+
   private duel(p: Player, name: string): void {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.d.tell(p, 'There is nobody by that name here to duel.');

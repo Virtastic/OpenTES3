@@ -137,6 +137,8 @@ interface AdminCtx {
       writers: { event: string; at: number; by: string; byChar: string; killer?: string; killerChar?: string }[] }>;
     staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined>;
   };
+  // OT3-159: consent PvP (pvp-consent.ts).
+  pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
   liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number } };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
@@ -563,6 +565,26 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.setMuted(t.accountKey!, false);
       audit(rec, actor, 'unmute', {});
       return `Unmuted ${t.name}.`;
+    },
+  },
+  // OT3-159: a duel that should stop, or a flagged player hunting others. The arena pit is
+  // consent by standing in it: /send them out.
+  pvpoff: {
+    minRank: 1,
+    usage: '/pvpoff <player> [reason]',
+    help: 'end a player\'s duel and drop their PvP flag (it stays off for 5 min)',
+    async run(ctx, actor, args, rec) {
+      const name = arg(args, 0);
+      if (!name) return usage(rec, '/pvpoff <player> [reason]');
+      if (!ctx.pvp) return rec.no('unavailable', 'PvP consent is not available on this world.');
+      rec.reason = args.slice(1).join(' ').slice(0, MAX_ARG);
+      const t = await resolveTarget(ctx, actor, name, 'online');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const r = ctx.pvp.staffEnd(t.online!);
+      audit(rec, actor, 'pvpoff', r);
+      return `${t.name}: ${r.duel ? 'duel ended' : 'no duel'}, ${r.flag ? 'flag dropped' : 'no flag'}; the flag cannot go back on for 5 min.`
+        + (/arena/i.test(t.online!.cellKey ?? '') ? ' They are in the arena pit (PvP by standing there): /send them out.' : '');
     },
   },
   kick: {

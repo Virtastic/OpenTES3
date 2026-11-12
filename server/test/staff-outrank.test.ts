@@ -59,6 +59,7 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
     setMentor: () => 'ok',
     ledger: () => {},
     restore: (k: string) => { fx.restores.push(k); return 1_700_000_000_000; },
+    pvp: { staffEnd: () => { fx.edits.push('pvp'); return { duel: true, flag: false }; } },
     downed: { staffList: () => ({ down: [], parked: [], owed: [], protectedIds: [] }), staffRevive: () => { fx.edits.push('revive'); return true; },
       staffRespawn: () => { fx.edits.push('respawn'); return 'down'; }, staffUnprotect: () => true },
     questRepair: { inspect: () => ({ journal: {}, globals: {} }), setStage: () => true, clearSpawnCooldowns: () => {} },
@@ -88,6 +89,7 @@ const actor = (rank: number, key = `staff${rank}`) => ({ id: 1, name: `Staff${ra
 type Case = { cmd: string; args: (who: string) => string[]; offline: boolean; target: 'char' | 'account' };
 const CASES: Case[] = [
   { cmd: 'kick', args: (w) => [w, 'spam'], offline: false, target: 'char' },
+  { cmd: 'pvpoff', args: (w) => [w], offline: false, target: 'char' },
   { cmd: 'tp', args: (w) => [w], offline: false, target: 'char' },
   { cmd: 'send', args: (w) => [w, '@respawn'], offline: false, target: 'char' },
   { cmd: 'mentor', args: (w) => [w, 'revoke'], offline: false, target: 'char' },

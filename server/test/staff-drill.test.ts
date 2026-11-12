@@ -325,3 +325,26 @@ test('live: the owner changes max players, registration and probation hours in m
   const row = x.rows().find((e) => e.cmd === 'live' && e.targetKey === 'live:maxPlayers' && e.outcome === 'ok');
   assert.equal(row?.fields?.before, 30);
 });
+
+// ----------------------------------------------------------------------------- 7. griefing
+
+import { PvpConsent } from '../src/core/pvp-consent';
+
+test('pvpoff: ends a duel and drops the flag, and the flag stays off for the cooldown', async () => {
+  const told: string[] = [];
+  let x: ReturnType<typeof staffRig> | undefined;
+  const pvp = new PvpConsent({ findByName: (n) => x!.players.find((p) => p.name === n), byId: (id) => x!.players.find((p) => p.id === id),
+    tell: (p, t) => told.push(`${p.name}: ${t}`), now: () => 1_000_000 });
+  x = staffRig({ pvp });
+  const [ann, bob] = x.players;
+  pvp.handleEvent(ann!, 'DuelRequest', new Map([['name', 'Bob']]));
+  pvp.handleEvent(bob!, 'DuelRequest', new Map([['name', 'Ann']]));
+  assert.equal(pvp.consent(ann!.id, bob!.id), 'duel');
+  const r = await x.run('pvpoff Ann spawn camping');
+  assert.equal(r.outcome, 'ok', r.message);
+  assert.match(r.message, /^Ann: duel ended, no flag/);
+  assert.equal(pvp.consent(ann!.id, bob!.id), undefined);
+  ann!.cellKey = 'Balmora, Temple';
+  pvp.handleEvent(ann!, 'PvpFlag', new Map([['state', 'on']]));
+  assert.match(told.at(-1)!, /changed your PvP flag recently/, 'the cooldown restarted');
+});
