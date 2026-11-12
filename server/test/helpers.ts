@@ -28,9 +28,13 @@ export function tmpDataDir(): string {
   return mkdtempSync(join(tmpdir(), 'openmw-mp-test-'));
 }
 
+// OT3-265: as the engine numbers content files: builtin.omwscripts is always file 0, so
+// Morrowind.esm is 1 and a wire key c:<n>:1 is the scanner tables' c:<n>:0. A manifest with
+// Morrowind.esm at 0 made the two key spaces coincide and hid every missing re-key.
 export const MANIFEST: ManifestEntry[] = [
-  { name: 'Morrowind.esm', size: 79837557, idx: 0 },
-  { name: 'mp.omwscripts', size: 1234, idx: 1 },
+  { name: 'builtin.omwscripts', size: 4321, idx: 0 },
+  { name: 'Morrowind.esm', size: 79837557, idx: 1 },
+  { name: 'mp.omwscripts', size: 1234, idx: 2 },
 ];
 
 type JsonMsg = { t: string; [key: string]: unknown };

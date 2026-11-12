@@ -83,7 +83,7 @@ test('override list and no tables accept', () => {
 // ------------------------------------------------------------------ wired
 
 const CELL = '0,0';
-const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
 
 async function world(t: test.TestContext, mode: EffectCheckMode) {
   const dir = join(tmpDataDir(), 'phase-tables');
@@ -114,7 +114,7 @@ test('wired observe: an unexpected client effect is counted and still becomes th
   const b = n('disable', 'unexpected_observed');
   c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:x' });
   await settle();
-  assert.deepEqual(server.world.viewerFacts?.(charId, CELL), { 'c:100:0': { t: 'disabled' } });
+  assert.deepEqual(server.world.viewerFacts?.(charId, CELL), { 'c:100:1': { t: 'disabled' } });
   assert.equal(n('disable', 'unexpected_observed'), b + 1);
 });
 
@@ -130,5 +130,5 @@ test('wired enforce: refused -- no fact, and the client is put back', async (t) 
   await settle();
   c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:x' });
   await settle();
-  assert.deepEqual(server.world.viewerFacts?.(charId, CELL), { 'c:100:0': { t: 'disabled' } });
+  assert.deepEqual(server.world.viewerFacts?.(charId, CELL), { 'c:100:1': { t: 'disabled' } });
 });

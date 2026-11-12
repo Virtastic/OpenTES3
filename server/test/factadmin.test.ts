@@ -18,9 +18,11 @@ import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
 const CELL = '0,0';
-const NPC_A = 'c:10:0'; // killed by q_a:20
-const NPC_B = 'c:11:0'; // disabled by q_a:30 AND by q_b:10 (shared)
-const CHEST = 'c:12:0'; // locked by q_b:5
+// Wire keys (Morrowind.esm = content file 1, helpers.ts MANIFEST). REFS is the table as the
+// server holds it after the re-key; SCAN_REFS what the scanner writes (Morrowind.esm = 0).
+const NPC_A = 'c:10:1'; // killed by q_a:20
+const NPC_B = 'c:11:1'; // disabled by q_a:30 AND by q_b:10 (shared)
+const CHEST = 'c:12:1'; // locked by q_b:5
 const REFS = {
   [CELL]: {
     [NPC_A]: { id: 'npc_a', ops: ['kill'], stages: ['q_a:20'] },
@@ -28,6 +30,7 @@ const REFS = {
     [CHEST]: { id: 'chest_b', ops: ['lock'], stages: ['q_b:5'] },
   },
 };
+const SCAN_REFS = { [CELL]: Object.fromEntries(Object.entries(REFS[CELL]).map(([k, v]) => [k.replace(/:1$/, ':0'), v])) };
 const EFFECTS = { stages: {
   'q_a:20': [{ op: 'kill', target: 'npc_a' }],
   'q_a:30': [{ op: 'disable', target: 'npc_b' }],
@@ -43,7 +46,7 @@ type Body = { enabled: string[]; disabled: string[]; locks: Record<string, unkno
 async function world(t: test.TestContext) {
   const tables = join(tmpDataDir(), 'phase-tables');
   mkdirSync(tables, { recursive: true });
-  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify(REFS));
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify(SCAN_REFS));
   writeFileSync(join(tables, 'phase-ref-effects.json'), JSON.stringify(EFFECTS));
   writeFileSync(join(tables, 'phase-quests.json'), JSON.stringify(QUESTS));
   writeFileSync(join(tables, 'phase-cells.json'), JSON.stringify({ [CELL]: { name: 'Test Field' } }));
@@ -158,7 +161,7 @@ test('list: authorised, grouped by cell with ids, stages, names, totals, caps an
   ]);
   assert.deepEqual(l.quests, [{ id: 'q_a', name: 'Quest A' }, { id: 'q_b', name: 'Quest B' }]);
   // The console form of the same read.
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis']), /Avis: 2 facts in 1 cell[\s\S]*c:10:0 \(npc_a\): dead \[q_a:20\]/);
+  assert.match(await server.admin.exec(staff, 'facts', ['Avis']), /Avis: 2 facts in 1 cell[\s\S]*c:10:1 \(npc_a\): dead \[q_a:20\]/);
 });
 
 test('rank and outrank: a player cannot, a moderator cannot act on an admin, a reason is required', async (t) => {
@@ -197,7 +200,7 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   assert.equal(bad.status, 400, 'no reason');
   const r = await (await http('/facts', { method: 'POST', body: { who: 'Avis', scope: 'one', cellKey: CELL, refKey: NPC_A, reason: 'never killed him' } })).json() as { ok: boolean; message: string };
   assert.match(r.message, /Cleared 1 fact .* for Avis, live on their screen/);
-  assert.match(r.message, /undo: \[\["0,0","c:10:0",\{"t":"dead"\}\]\]/);
+  assert.match(r.message, /undo: \[\["0,0","c:10:1",\{"t":"dead"\}\]\]/);
   const back = await A.c.waitEvent('ObjectEnabled');
   assert.equal((back.value as { enabled: boolean }).enabled, true);
   assert.equal((back.value as { revive?: boolean }).revive, true, 'OT3-277: a cleared death also stands a local corpse back up');
@@ -218,7 +221,7 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   const one = rows.find((x) => /never killed him/.test(x.reason))!;
   assert.equal(one.actorName, '(shared-token)');
   assert.equal(one.target, 'Avis');
-  assert.match(one.result, /c:10:0/, 'the row keeps what was removed');
+  assert.match(one.result, /c:10:1/, 'the row keeps what was removed');
   assert.ok(rows.some((x) => /full reset/.test(x.reason) && /Balmora/.test(x.result)));
 });
 
@@ -256,11 +259,11 @@ test('acceptance: resetting a quest brings back the NPC it killed for that chara
   await settle();
   const r = await server.admin.exec(staff, 'quest', ['clear', 'Avis', 'q_a']);
   assert.match(r, /Cleared Avis's q_a/);
-  assert.match(r, /Cleared 1 fact \(quest q_a\)[\s\S]*c:10:0: dead/);
-  assert.match(r, /Kept 1 another reached quest also produces: 0,0 c:11:0/);
+  assert.match(r, /Cleared 1 fact \(quest q_a\)[\s\S]*c:10:1: dead/);
+  assert.match(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
   const row = audit().find((x) => x.cmd === 'quest')!;
   assert.equal(row.outcome, 'ok');
-  assert.match(row.result, /undo: .*c:10:0/);
+  assert.match(row.result, /undo: .*c:10:1/);
   // A (kicked by the quest tool, as before) logs back in: npc_a is back, npc_b stays gone.
   await settle(300);
   const A2 = await rejoin('Avis');
@@ -271,7 +274,7 @@ test('acceptance: resetting a quest brings back the NPC it killed for that chara
   assert.ok((await cellBody(B.c)).disabled.includes(NPC_A), 'for that character only');
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' }, [NPC_B]: { t: 'disabled' } });
   // /quest set back to 20 on B: the stage-20 kill stays, the stage-30 disable goes.
-  assert.match(await server.admin.exec(staff, 'quest', ['set', 'Brannoc', 'q_a', '20']), /Cleared 1 fact \(quest q_a\)[\s\S]*c:11:0/);
+  assert.match(await server.admin.exec(staff, 'quest', ['set', 'Brannoc', 'q_a', '20']), /Cleared 1 fact \(quest q_a\)[\s\S]*c:11:1/);
   await settle(300);
   const B2 = await rejoin('Brannoc');
   const bb = await cellBody(B2.c);

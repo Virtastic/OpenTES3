@@ -15,9 +15,11 @@ import type { JsLike } from '../src/proto/lser';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CELL = '0,0';
-const PHASED = 'c:100:0';
-const PLAIN = 'c:200:0';
-const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+// Wire keys (Morrowind.esm = content file 1, helpers.ts MANIFEST); the scanner's table keys it 0.
+const PHASED = 'c:100:1';
+const SCAN_PHASED = 'c:100:0';
+const PLAIN = 'c:200:1';
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
 const PEER_PASS = 'peer-secret-p3';
 
 // ------------------------------------------------------------------ pure (PhaseCapture alone)
@@ -180,7 +182,7 @@ function tables(refs: Record<string, Record<string, { id: string }>>): string {
 
 async function world(t: test.TestContext, withTable = true) {
   const prev = process.env.OMW_PHASE_TABLES;
-  process.env.OMW_PHASE_TABLES = withTable ? tables({ [CELL]: { [PHASED]: { id: 'nadene rotheran' } } }) : join(tmpDataDir(), 'none');
+  process.env.OMW_PHASE_TABLES = withTable ? tables({ [CELL]: { [SCAN_PHASED]: { id: 'nadene rotheran' } } }) : join(tmpDataDir(), 'none');
   const dataDir = tmpDataDir();
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { server: { password: PEER_PASS } },

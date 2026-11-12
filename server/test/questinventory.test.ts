@@ -20,13 +20,16 @@ import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CELL = '0,0';
-const NPC = 'c:100:0';
-const CHEST = 'c:101:0';
-const DOOR = 'c:102:0';
-const NOTE = 'c:103:0';
-const LOCKED_CHEST = 'c:104:0'; // locked in the content files (phase-locks.json in the gap-1 test)
-const LOCKED_DOOR = 'c:105:0';
-const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+const NPC = 'c:100:1';
+const CHEST = 'c:101:1';
+const DOOR = 'c:102:1';
+const NOTE = 'c:103:1';
+const LOCKED_CHEST = 'c:104:1'; // locked in the content files (phase-locks.json in the gap-1 test)
+const LOCKED_DOOR = 'c:105:1';
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
+// The keys above are the wire's (Morrowind.esm = content file 1, helpers.ts MANIFEST); the
+// scanner's tables number Morrowind.esm 0, and the server re-keys them at load.
+const scan = (k: string): string => k.replace(/:1$/, ':0');
 const PEER_PASS = 'peer-secret-p10';
 type Items = { id: string; n: number }[];
 
@@ -202,9 +205,9 @@ test('pure: cellStateBody lays the viewer\'s delta over a row; no facts = byte-i
 function tables(locks?: Record<string, { level: number; key?: string }>): string {
   const dir = join(tmpDataDir(), 'phase-tables');
   mkdirSync(dir, { recursive: true });
-  const refs = Object.fromEntries([NPC, CHEST, DOOR, NOTE, LOCKED_CHEST, LOCKED_DOOR].map((r) => [r, { id: `rec${r}` }]));
+  const refs = Object.fromEntries([NPC, CHEST, DOOR, NOTE, LOCKED_CHEST, LOCKED_DOOR].map((r) => [scan(r), { id: `rec${r}` }]));
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify({ [CELL]: refs }));
-  if (locks) writeFileSync(join(dir, 'phase-locks.json'), JSON.stringify({ [CELL]: locks }));
+  if (locks) writeFileSync(join(dir, 'phase-locks.json'), JSON.stringify({ [CELL]: Object.fromEntries(Object.entries(locks).map(([k, v]) => [scan(k), v])) }));
   return dir;
 }
 

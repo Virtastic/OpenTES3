@@ -16,7 +16,7 @@ import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CELL = '0,0';
-const X = 'c:50:0';
+const X = 'c:50:1'; // a wire key (Morrowind.esm = content file 1, helpers.ts MANIFEST)
 
 // ------------------------------------------------------------------ pure: the fact
 
@@ -230,7 +230,9 @@ test('OT3-270 pure: a shared unique death is `dead` for every credited character
 // ---------------------------------------------------------------------------- wired
 
 const PEER_PASS = 'peer-secret-1';
-const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
+// Wire refs: Morrowind.esm is content file 1 (helpers.ts MANIFEST); a phase-refs.json written
+// below keys it as the scanner does (file 0).
+const R = (i: number) => ({ __refnum: { index: i, contentFile: 1 } });
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
@@ -427,7 +429,7 @@ test('OT3-270 wired: killing a quest giver blocks only the killer\'s quest; othe
   const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t);
   const a = await join('Avis');     // the killer: no licence needed for a non-story unique actor
   const b = await join('Brannoc');  // another player who still needs him
-  const GIVER = 'c:60:0';
+  const GIVER = 'c:60:1';
   await lastPeerState(() => forkHit(a.id, 60, 'quest_giver'));
   const K = server.phases.keyOf(a.charId, CELL)!;
   assert.ok(K, 'the attacker forked');
@@ -453,7 +455,7 @@ const deathDoc = async (server: Awaited<ReturnType<typeof startServer>>) =>
 test('OT3-270 wired: a hostile unique actor no quest needs is an open-world mob: shared death, no facts, back for everyone after 72 h (no tables)', async (t) => {
   const { server, peer, epoch, join } = await world(t);
   const a = await join('Avis'); // the killer / witness
-  const BANDIT = 'c:61:0';
+  const BANDIT = 'c:61:1';
   peer.sendEvent('ActorDeath', { ref: R(61), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bandit' });
   peer.sendEvent('ActorDeath', { ref: R(62), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'rat', respawns: true });
   await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'both deaths relayed (shared fights)');
@@ -463,7 +465,7 @@ test('OT3-270 wired: a hostile unique actor no quest needs is an open-world mob:
   const d = await deathDoc(server);
   assert.equal(d[BANDIT]!.openWorld, true);
   assert.equal(d[BANDIT]!.reset, undefined);
-  assert.equal(d['c:62:0']!.respawns, true, 'Respawn-flagged: unchanged');
+  assert.equal(d['c:62:1']!.respawns, true, 'Respawn-flagged: unchanged');
   server.api.world.advanceTime(10);
   const b = await join('Brannoc');
   assert.equal((await viewOf(b)).deaths.includes(BANDIT), true, 'ten hours on the corpse is still there for everyone');
@@ -476,20 +478,20 @@ test('OT3-270 wired: a hostile unique actor no quest needs is an open-world mob:
 test('OT3-270 wired: a hostile unique actor a quest references: dead for the credited, back for others after 2 h', async (t) => {
   const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
   const a = await join('Avis');
-  const QB = 'c:63:0';
+  const QB = 'c:63:1';
   peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit' });
   peer.sendEvent('ActorDeath', { ref: R(64), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'cave_bandit' });
   await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'deaths relayed');
   await settle(300);
   const d = await deathDoc(server);
   assert.equal(d[QB]!.reset, true, 'phase-relevant: the resetting death');
-  assert.equal(d['c:64:0']!.openWorld, true, 'the unlisted one beside it: open world');
+  assert.equal(d['c:64:1']!.openWorld, true, 'the unlisted one beside it: open world');
   assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the witness holds dead:quest_bandit');
   server.api.world.advanceTime(2.5);
   const b = await join('Brannoc');
   const vb = await viewOf(b);
   assert.equal(vb.deaths.includes(QB) || vb.disabled.includes(QB), false, 'past 2 h it stands again for everyone else');
-  assert.equal(vb.deaths.includes('c:64:0'), true, 'the open-world one waits its 72 h');
+  assert.equal(vb.deaths.includes('c:64:1'), true, 'the open-world one waits its 72 h');
   assert.equal((await viewOf(a)).disabled.includes(QB), true, 'but stays gone for the witness');
 });
 
