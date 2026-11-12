@@ -32,8 +32,9 @@ Everything below follows from those two facts.
 > **v2 (OpenTES3) differs from this section and needs legal review before launch.** v2 streams
 > the server's own copy of the game data (`/mwdata`) to any account whose uploaded
 > `Morrowind.esm`, `Tribunal.esm` and `Bloodmoon.esm` pass the vanilla-manifest gate (CL2, CL5).
-> That is the shared-copy pattern the zero-dedup row below warns against. v2 also ships no demo
-> world. Until it is reviewed, this section describes v1.
+> That is the shared-copy pattern the zero-dedup row below warns against. The only game content v2
+> ships is the freely licensed OpenMW Example Suite, as the single-player demo; it never ships
+> retail Morrowind data. Until it is reviewed, this section describes v1.
 
 Single player (added 2026-11-12, factual only): the same v2 deployment also offers single-player
 Morrowind in the browser (`play/launcher.html`, OT3-293), with three data routes: the OpenMW

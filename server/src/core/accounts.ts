@@ -140,6 +140,13 @@ const RESERVED_CHARACTER_NAMES = new Set([
 ]);
 
 /** Why a character name is refused, as a sentence the player can act on; null when it is fine. */
+/** How two character names are compared (uniqueness, staff lookups): trimmed, Unicode NFC (so a
+ *  precomposed and a combining "ñ" are one letter), then case-folded in full Unicode. Accents
+ *  are kept: "Ñandu" and "ñandu" are one name, "Nandu" another. */
+export function characterNameKey(name: string): string {
+  return name.trim().normalize('NFC').toLowerCase();
+}
+
 export function characterNameProblem(name: string): string | null {
   const n = name.trim();
   if (n.length < CHARACTER_NAME_MIN || n.length > CHARACTER_NAME_MAX) {
@@ -593,14 +600,20 @@ export class AccountStore {
     });
   }
 
-  /** OT3-32: another account already has a character by this name (case-insensitive). The
-   *  accounts row is written through on every mutate, so the table is current.
+  /** OT3-32: another account already has a character by this name (case-insensitive, in any
+   *  script: compared by characterNameKey in JS, since SQLite's lower() folds ASCII only, so
+   *  "Ñandu" and "ñandu" are the same name; accents are NOT stripped, so "Nandu" differs).
+   *  Only a NEW name is checked: two existing characters that collide only under this rule
+   *  keep their names (nothing re-checks or renames them). The accounts row is written through
+   *  on every mutate, so the table is current.
    *  ponytail: a JSON scan of every account; add a names table if chargen gets hot. */
   characterNameTaken(name: string, exceptAccountKey: string): boolean {
-    return this.db.prepare(
-      `SELECT 1 FROM accounts, json_each(accounts.doc, '$.characters') c
-        WHERE accounts.key <> ? AND lower(json_extract(c.value, '$.name')) = ? LIMIT 1`,
-    ).get(exceptAccountKey.toLowerCase(), name.trim().toLowerCase()) !== undefined;
+    const want = characterNameKey(name);
+    return (this.db.prepare(
+      `SELECT json_extract(c.value, '$.name') AS name FROM accounts, json_each(accounts.doc, '$.characters') c
+        WHERE accounts.key <> ?`,
+    ).all(exceptAccountKey.toLowerCase()) as { name: unknown }[])
+      .some((r) => typeof r.name === 'string' && characterNameKey(r.name) === want);
   }
 
   /** The refusal for a character name, rules then uniqueness; null when it may be used. */
@@ -643,12 +656,12 @@ export class AccountStore {
    *  tools naming an OFFLINE character. Undefined when none or when two characters share it. */
   characterByName(name: string): { charId: string; key: string; name: string } | undefined {
     // SQLite's lower() folds ASCII only, so a name with an Ñ is compared here, in JS.
-    const want = name.trim().toLowerCase();
+    const want = characterNameKey(name);
     const rows = (this.db.prepare(
       `SELECT accounts.key AS key, json_extract(c.value, '$.id') AS id, json_extract(c.value, '$.name') AS name
         FROM accounts, json_each(accounts.doc, '$.characters') c`,
     ).all() as { key: string; id: string | null; name: string | null }[])
-      .filter((r) => r.id && r.name && r.name.trim().toLowerCase() === want);
+      .filter((r) => r.id && r.name && characterNameKey(r.name) === want);
     return rows.length === 1 ? { charId: rows[0]!.id!, key: rows[0]!.key, name: rows[0]!.name! } : undefined;
   }
 
