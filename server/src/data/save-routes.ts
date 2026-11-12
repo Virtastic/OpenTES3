@@ -5,7 +5,9 @@
 // v2 has no /saves routes (CL6): a multiplayer character is server-owned state, and the client
 // never mirrors saves up. What is left is the index itself, because the dashboard's save
 // browser (net/admin/api-saves.ts) and account erasure still read it — "delete my data" must
-// also take any saves an older server wrote.
+// also take any saves an older server wrote. Scope 'solo' (the v1 cloud locker) is no longer
+// created (OT3-298: dashboard imports are 'mp' only; single player saves stay in the browser),
+// but rows of it are still read for display and erased with the rest.
 
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';

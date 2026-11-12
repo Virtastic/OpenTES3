@@ -2018,9 +2018,9 @@ function sysCards(sys) {
 /**
  * One account's savegames.
  *
- * `mp` and `solo` are separate namespaces in storage — a character's multiplayer saves and its
- * single-player ones do not mix — so the scope is shown rather than quietly flattened, and an
- * import has to say which it is going into.
+ * Server-held .omwsave files. `mp` and the retired v1 cloud-locker `solo` are separate
+ * namespaces in storage, so the scope is shown rather than quietly flattened. Imports go into
+ * `mp` only (OT3-298); single player keeps its saves in the browser and never appears here.
  */
 function renderSaves(account, r) {
   const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -2030,7 +2030,7 @@ function renderSaves(account, r) {
   }
   const rows = r.saves.map((s) => html`
     <tr><td class="vt-mono">${s.name}</td>
-      <td><span class="badge text-bg-secondary">${s.scope === 'solo' ? 'single player' : 'multiplayer'}</span></td>
+      <td><span class="badge text-bg-secondary">${s.scope === 'solo' ? 'old cloud save (v1)' : 'multiplayer'}</span></td>
       <td class="text-secondary">${mb(s.size)}</td>
       <td class="text-secondary">${(new Date(s.mtime)).toISOString().slice(0, 16).replace('T', ' ')}</td>
       <td class="text-end">${raw(can('owner') ? html`<button class="btn btn-sm btn-outline-secondary"
@@ -4070,7 +4070,7 @@ async function pageAccounts() {
           <ul class="mt-2 mb-2 small">${raw((a.characterList || []).map((c) => html`
             <li>${c.name}: level ${c.level}${c.cell ? `, ${c.cell}` : ''}${c.lastPlayedAt
               ? ` · last played ${c.lastPlayedAt.slice(0, 10)}` : ''}</li>`).join(''))}</ul></details>` : '')}
-        <details data-saves="${a.name}"><summary class="small text-secondary">Single-player saves</summary>
+        <details data-saves="${a.name}"><summary class="small text-secondary">Savegames on the server</summary>
           <div class="mt-2 small" data-saves-for="${a.name}">Loading…</div></details></td></tr>`).join('');
     $('#accBody').innerHTML = rows || html`<tr><td colspan="7" class="vt-empty">No accounts match.</td></tr>`;
 

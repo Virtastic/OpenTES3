@@ -23,8 +23,14 @@ import { log } from '../../log';
 
 /** Matches the player path's own rule: a save name is a filename and nothing else. */
 const SAVE_NAME = /^[A-Za-z0-9 ._'()\-]{1,128}\.omwsave$/;
-/** 'mp' is the original layout and 'solo' the cloud-locker one; anything else is not a scope. */
+/** The scopes a stored row can carry: 'mp' is the original layout; 'solo' is the retired
+ *  cloud-locker one (v1). Nothing creates a 'solo' row any more (OT3-298): v2 has no player
+ *  save routes and single player keeps its saves in the browser. It is still READ here, so an
+ *  operator can see and take out a row an older server or an earlier import left behind;
+ *  erasure takes every scope regardless (data/save-routes.ts eraseSaves). */
 const SCOPES = ['mp', 'solo'] as const;
+/** The only scope an import may write. */
+const IMPORT_SCOPE = 'mp';
 
 export interface SaveStorage {
   presignGet(key: string): Promise<string>;
@@ -134,6 +140,7 @@ export function saveUploadUrl(
 ): Promise<SavesResult> | SavesResult {
   const scope = scopeOf(scopeRaw);
   if (account === '' || !scope) return bad(400, 'Which save?');
+  if (scope !== IMPORT_SCOPE) return bad(400, 'Saves are imported into multiplayer only.');
   if (!SAVE_NAME.test(name)) {
     return bad(400, 'A save must be a .omwsave file, named as the game named it.');
   }
@@ -162,6 +169,7 @@ export async function saveUploaded(
 ): Promise<SavesResult> {
   const scope = scopeOf(scopeRaw);
   if (account === '' || !scope) return bad(400, 'Which save?');
+  if (scope !== IMPORT_SCOPE) return bad(400, 'Saves are imported into multiplayer only.');
   if (!SAVE_NAME.test(name)) return bad(400, 'That is not a save name.');
   if (!deps.storage) return bad(503, 'File storage is not configured.');
 

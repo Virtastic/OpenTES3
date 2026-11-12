@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
+import { SaveStore } from '../src/data/save-routes';
 
 async function boot(t: { after(fn: () => unknown): void }) {
   const dataDir = tmpDataDir();
@@ -26,7 +27,7 @@ async function boot(t: { after(fn: () => unknown): void }) {
     body: JSON.stringify({ name: 'sv@example.com', password: 'a-long-enough-passphrase' }),
   });
   const token = (await owner.json() as { token: string }).token;
-  return { base, auth: { authorization: `Bearer ${token}` } };
+  return { base, auth: { authorization: `Bearer ${token}` }, dir: dataDir };
 }
 
 const jsonPost = (auth: Record<string, string>, body: unknown) => ({
@@ -53,7 +54,7 @@ test('a save imported through the dashboard is listed, and comes back byte for b
   const body = Buffer.from('OMWSAVE fake payload'.repeat(64));
 
   const got = await (await fetch(`${base}/admin/api/saves/upload-url`, jsonPost(auth,
-    { account: 'michael', scope: 'solo', name: 'Rescued.omwsave', size: body.length })))
+    { account: 'michael', scope: 'mp', name: 'Rescued.omwsave', size: body.length })))
     .json() as { url: string };
   assert.ok(got.url, 'no upload URL');
 
@@ -63,15 +64,15 @@ test('a save imported through the dashboard is listed, and comes back byte for b
   assert.ok(put.ok, `storage refused the PUT: ${put.status}`);
 
   assert.equal((await fetch(`${base}/admin/api/saves/uploaded`, jsonPost(auth,
-    { account: 'michael', scope: 'solo', name: 'Rescued.omwsave', size: body.length }))).status, 200);
+    { account: 'michael', scope: 'mp', name: 'Rescued.omwsave', size: body.length }))).status, 200);
 
   const list = await (await fetch(`${base}/admin/api/saves?account=michael`, { headers: auth }))
     .json() as { saves: { name: string; scope: string; size: number }[]; usedBytes: number };
-  assert.deepEqual(list.saves.map((s) => [s.scope, s.name]), [['solo', 'Rescued.omwsave']]);
+  assert.deepEqual(list.saves.map((s) => [s.scope, s.name]), [['mp', 'Rescued.omwsave']]);
   assert.equal(list.usedBytes, body.length);
 
   const dl = await (await fetch(
-    `${base}/admin/api/saves/file?account=michael&scope=solo&name=Rescued.omwsave`, { headers: auth },
+    `${base}/admin/api/saves/file?account=michael&scope=mp&name=Rescued.omwsave`, { headers: auth },
   )).json() as { url: string };
   const back = Buffer.from(await (await fetch(`${base}${dl.url}`)).arrayBuffer());
   assert.deepEqual(back, body, 'what came out is not what went in');
@@ -117,7 +118,7 @@ test('a file that is not a savegame is refused before anything is presigned', as
   const { base, auth } = await boot(t);
   for (const name of ['character.txt', '../../etc/passwd', 'a/b.omwsave', '', `${'x'.repeat(200)}.omwsave`]) {
     const r = await fetch(`${base}/admin/api/saves/upload-url`, jsonPost(auth,
-      { account: 'a', scope: 'solo', name, size: 10 }));
+      { account: 'a', scope: 'mp', name, size: 10 }));
     assert.equal(r.status, 400, `${JSON.stringify(name)} should be refused`);
   }
 });
@@ -160,4 +161,19 @@ test('reading is moderator; taking a copy out or putting one in is owner', async
     { headers: modAuth })).status, 403);
   assert.equal((await fetch(`${base}/admin/api/saves/upload-url`, jsonPost(modAuth,
     { account: 'a', scope: 'solo', name: 'A.omwsave', size: 1 }))).status, 403);
+});
+
+test('an import cannot create a retired solo row, but one already stored is still listed and served (OT3-298)', async (t) => {
+  const { base, auth, dir } = await boot(t);
+  for (const path of ['upload-url', 'uploaded']) {
+    const r = await fetch(`${base}/admin/api/saves/${path}`, jsonPost(auth,
+      { account: 'a', scope: 'solo', name: 'Old.omwsave', size: 10 }));
+    assert.equal(r.status, 400, `${path} accepted scope solo`);
+  }
+  new SaveStore(dir).put('a', 'solo', { name: 'Old.omwsave', size: 3, mtime: 1 });
+  const list = await (await fetch(`${base}/admin/api/saves?account=a`, { headers: auth }))
+    .json() as { saves: { name: string; scope: string }[] };
+  assert.deepEqual(list.saves.map((s) => [s.scope, s.name]), [['solo', 'Old.omwsave']]);
+  assert.notEqual((await fetch(`${base}/admin/api/saves/file?account=a&scope=solo&name=Old.omwsave`,
+    { headers: auth, redirect: 'manual' })).status, 404);
 });
