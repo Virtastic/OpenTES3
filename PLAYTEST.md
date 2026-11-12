@@ -4,7 +4,38 @@ Goal: verify the in-browser port is 1:1 with desktop OpenMW. Work top-to-bottom;
 note ✅ works / ⚠️ works-with-glitch / ❌ broken + a one-line symptom (and a screenshot for visual
 bugs). The engine runs; this list is about finding where *browser behavior diverges from desktop*.
 
-Reload gets the latest build (server sends no-cache). Toggle the dev log with the **`** (backtick) key.
+Reload gets the latest build (server sends no-cache). Toggle the dev log with the **`** (backtick) key
+(only with `?hud=1` in the address; without it backtick goes to the game).
+
+## Before you start (testers)
+
+- **Use a desktop or laptop with a keyboard and mouse**, in **Chrome or Edge** (version 133 or
+  later) or **Firefox** (134 or later). Safari, iPhone, iPad and Android phones/tablets cannot play:
+  there are no touch controls, and the page tells you so. 8 GB of memory or more is best; a machine
+  without a working graphics card (software rendering) will be too slow.
+- **Mouse:** click the game to capture the mouse. **Esc** lets it go (the browser shows a notice).
+  If the camera stops turning or the cursor is stuck outside, click inside the game once more. Do
+  not press F5 or Ctrl+R (blocked on purpose; use the in-game menu to leave).
+- **Chat:** **T** or **Enter** opens it, Enter sends, **Tab** switches channel, Esc closes it.
+  **O** opens the Social window (players, friends, party). If keys stop reaching the game, click it.
+- **If you go down** (only if the server has it on): **G** held gives up, **H** calls for help.
+- **Reporting:** one line per problem in the session channel: time (UTC), your character name,
+  where you were, what you saw, and a screenshot. For a stuck or broken game, add `?hud=1` to the
+  address next time, press backtick, and copy the log before reloading.
+
+## Known limits in this build
+
+- No touch controls: phones and tablets cannot play.
+- Some quest scripts run on every player's game, not just the one they belong to. So you may get
+  a journal entry when *someone else* kills a hostile quest NPC near you, and a door or lever a
+  script swings can look different on two screens.
+- Reviving someone: stand by the body, face it and **hold Activate** (about 5 s). If the downed player's
+  connection drops, they stay down and are still down when they come back (until the timer runs
+  out).
+- New accounts are on **probation for 24 hours**: you cannot drop items or put them in shared
+  containers (unless the operator turned this off).
+- Single-player and online characters never mix: nothing carries over either way.
+- Resting and waiting are personal: your clock moves, the shared sky and other players' time do not.
 
 ## 0. Boot & menu
 - [ ] Loads to main menu without a fatal overlay; FPS reasonable
