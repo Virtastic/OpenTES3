@@ -26,8 +26,9 @@
 // sees a melee blow either (the peer's avatar swings, combat.lua), so "the killer" is the set of
 // FIGHTERS: a human killerId (a degraded-mode holder), the actor's combat target at death, and
 // every human it targeted (ActorAI combat) or who landed a relayed hit on it (combat.ts:
-// spells, test hooks) within ASSIST_MS. No fighter = the witness rule. A co-fighter in melee whom
-// the NPC never targeted is still a bystander: hence observe.
+// spells, test hooks) within ASSIST_MS. No fighter = the witness rule. The peer also names, with
+// the death (ActorDeath `hitters`), every player whose avatar, summon or follower landed a blow in
+// the last 30 s, so a melee co-fighter the NPC never targeted, and a summon's kill, are fighters.
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { cellsVisible } from './movement';
@@ -52,7 +53,7 @@ export interface KillEffectsCtx {
 }
 
 /** A death as noteKill / tallyCredit hear it (worldstate.ts actorDeath / variantDeath). */
-export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number }
+export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }
 // `fighters`: the humans who fought it (OT3-319): a human killerId, the actor's last combat
 // target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
@@ -91,6 +92,7 @@ export class KillEffects {
     const human = (id: number | undefined): id is number => id !== undefined && (this.ctx.isHuman?.(id) ?? true);
     if (human(kill.killerId)) out.add(kill.killerId);
     if (human(kill.foe)) out.add(kill.foe);
+    for (const id of kill.hitters ?? []) if (human(id)) out.add(id);
     for (const [id, at] of (kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined) ?? []) {
       if (now - at <= KillEffects.ASSIST_MS) out.add(id);
     }

@@ -174,3 +174,10 @@ test('content table: OnDeath globals come from the attached script\'s analysis',
   assert.equal(ct.isKillStage('ms_bandit', 'ms_bandits', 20), true);
   assert.equal(ct.isKillStage('ms_bandit', 'ms_bandits', 30), false);
 });
+
+// Combat fix: the peer's `hitters` (melee, summons, followers) are fighters of the death.
+test('hitters named by the peer are fighters; a non-human id is not', () => {
+  const k = new KillEffects({ mode: () => 'enforce', isKillStage: () => false, isKillGlobal: () => false,
+    sharesKill: () => false, isHuman: (id) => id !== 99 });
+  assert.deepEqual(k.fightersOf({ recordId: 'rat', cellKey: '0,0', hitters: [3, 99, 4] }).sort(), [3, 4]);
+});

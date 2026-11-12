@@ -59,3 +59,18 @@ test('observe (default): the witness is still counted for, as before', async (t)
   assert.equal(tallies(s.watcher), 1);
   assert.equal(tallies(s.far), 0);
 });
+
+// Combat fix: melee never reaches the server, so the PEER names who landed blows (avatar,
+// summon, follower) with the death. A co-fighter the NPC never targeted is a fighter, not a
+// bystander; a human holder's list is not believed.
+test('enforce: a melee co-fighter the peer names in `hitters` gets the tally', async (t) => {
+  const s = await scene(t, 'enforce');
+  s.peer.sendEvent('ActorAI', { cellKey: '0,0', epoch: s.epoch, ref: REF, combat: s.killer.playerId });
+  s.peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: s.epoch, ref: REF, killerPlayerId: s.peer.playerId, deathNo: 1,
+    killedRecordId: 'smuggler', hitters: [s.watcher.playerId] });
+  s.peer.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
+  for (const c of [s.killer, s.watcher, s.far]) await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+  assert.equal(tallies(s.killer), 1);
+  assert.equal(tallies(s.watcher), 1, 'the co-fighter the NPC never targeted');
+  assert.equal(tallies(s.far), 0);
+});

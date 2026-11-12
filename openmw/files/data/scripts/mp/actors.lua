@@ -464,7 +464,10 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 deathNo = tracked.deathNo,
                 killedRecordId = obj.recordId,
                 respawns = (okR and respawns == true) or nil,
+                -- Kill credit: every player whose hand landed a blow in the last 30 s.
+                hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
             })
+            actors.forgetHits(obj)
             if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
         elseif not dead then
             -- Revive edge (#293): a scripted Resurrect on the holder stands the actor up
@@ -1213,6 +1216,61 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- KILL CREDIT FOR WHAT THE SERVER NEVER SEES. Melee, arrows and summons resolve here on the
+-- peer, so the server's assist list (killeffects.ts) only knew relayed spells and the actor's
+-- own targets. companion.lua reports each blow (mpActorHitBy, once a second per attacker); the
+-- attacker is resolved to a PLAYER (their avatar, a summon of it, a follower of theirs) and the
+-- set within HIT_CREDIT_S rides the actor's ActorDeath as `hitters`.
+local HIT_CREDIT_S = 30
+local hitBy = {} -- refKey -> {[playerId] = real time}
+local hitByN = 0
+function actors.playerOfHand(obj)
+    if not obj then return nil end
+    local okC, combatMod = pcall(require, 'scripts.mp.combat')
+    local function avatarPid(o)
+        return okC and combatMod.avatarPlayerOf and combatMod.avatarPlayerOf(o) or nil
+    end
+    local pid = avatarPid(obj)
+    if pid then return pid end
+    local okm, master = pcall(mp.summonerOf, obj)
+    if okm and master then pid = avatarPid(master) if pid then return pid end end
+    local okid, oid = pcall(function() return obj.id end)
+    if okid then
+        for leader, list in pairs(followersOf) do
+            for _, f in pairs(list) do
+                local okf, same = pcall(function() return f.obj and f.obj.id == oid end)
+                if okf and same then return leader end
+            end
+        end
+    end
+    return nil
+end
+function actors.noteHitBy(actor, attacker, now)
+    if not (actor and attacker) then return end
+    local pid = actors.playerOfHand(attacker)
+    if pid == nil then return end
+    local key = refKeyOf(actor)
+    if not hitBy[key] then
+        if hitByN >= 2048 then hitBy, hitByN = {}, 0 end
+        hitBy[key], hitByN = {}, hitByN + 1
+    end
+    hitBy[key][pid] = now or core.getRealTime()
+end
+function actors.hittersOf(actor, now)
+    local key = refKeyOf(actor)
+    local out = {}
+    now = now or core.getRealTime()
+    for pid, at in pairs(hitBy[key] or {}) do
+        if now - at <= HIT_CREDIT_S then out[#out + 1] = pid end
+    end
+    table.sort(out)
+    return out
+end
+function actors.forgetHits(actor)
+    local key = refKeyOf(actor)
+    if hitBy[key] then hitBy[key], hitByN = nil, hitByN - 1 end
 end
 
 -- OT3-271: an escort's variant follows its player like a recruit (carried through doors with the

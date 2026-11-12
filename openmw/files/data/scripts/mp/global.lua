@@ -2961,6 +2961,9 @@ local eventHandlers = {
     mpActorCombat = function(data)
         actors.noteCombat(data and data.actor, data and data.target)
     end,
+    mpActorHitBy = function(data) -- kill credit: who hurt this actor (companion.lua, peer only)
+        if mp.isSystem() then actors.noteHitBy(data and data.actor, data and data.attacker) end
+    end,
     mpActorTravel = function(data)
         actors.noteTravel(data and data.actor, data and data.dest, data and data.initial)
     end,

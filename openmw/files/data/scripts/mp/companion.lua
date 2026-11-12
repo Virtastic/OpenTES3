@@ -24,6 +24,7 @@ local POLL = 1.0
 local isPeer = nil -- resolved on the first update (openmw.mp answers only once the session runs)
 local reportedCast = false
 local hitLogArmed = false -- the peer-only hit log (onUpdate)
+local hitBySent = {} -- attacker object id -> real time last reported (mpActorHitBy, kill credit)
 local nextPoll = 0
 -- The last thing we told the global script, so a follower standing still says nothing at all.
 -- Starts nil, which is also "following nobody" -- so an ordinary NPC, which is almost all of
@@ -198,6 +199,15 @@ return {
                             core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
                                 damage = d.health, successful = attack.successful == true })
                             return false
+                        end
+                    end
+                    -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
+                    -- global.lua resolves the attacker to a player (avatar, summon, follower).
+                    if aid and attack.successful then
+                        local now = core.getRealTime()
+                        if not hitBySent[aid] or now - hitBySent[aid] >= 1 then
+                            hitBySent[aid] = now
+                            core.sendGlobalEvent('mpActorHitBy', { actor = self.object, attacker = attack.attacker })
                         end
                     end
                 end)

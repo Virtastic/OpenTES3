@@ -2139,6 +2139,36 @@ do
     ac:find('if foeId == nil or foeId ~= own or (mp.isSystem()) then return end', 1, true) ~= nil)
 end
 
+print('combat fix: the peer names who landed blows on an actor (avatar, summon, follower) for kill credit')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local bodies = { b3 = 3, b4 = 4 }
+  package.loaded['scripts.mp.combat'] = { avatarPlayerOf = function(o) return bodies[o.id] end }
+  local mp = package.loaded['openmw.mp']
+  local oldSummoner = rawget(mp, 'summonerOf')
+  mp.summonerOf = function(o) if o.id == 'scamp' then return { id = 'b4' } end return nil end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return 42 end, playerIdOf = function() return nil end })
+  local mob = { id = 'mob' }
+  actors.noteHitBy(mob, { id = 'b3' }, 100)          -- A's sword
+  actors.noteHitBy(mob, { id = 'scamp' }, 110)       -- B's summon
+  actors.noteHitBy(mob, { id = 'npc' }, 110)         -- a guard: nobody's credit
+  local h = actors.hittersOf(mob, 120)
+  check('the avatar and the summon\'s master are hitters, the NPC is not', #h == 2 and h[1] == 3 and h[2] == 4, table.concat(h, ','))
+  check('a blow older than 30 s does not count', #actors.hittersOf(mob, 135) == 1 and actors.hittersOf(mob, 135)[1] == 4)
+  actors.forgetHits(mob)
+  check('a death forgets the list', #actors.hittersOf(mob, 120) == 0)
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('ActorDeath carries hitters', src:find('hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),', 1, true) ~= nil)
+  local cs = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('companion.lua reports a landed blow (once a second per attacker)', cs:find("core.sendGlobalEvent('mpActorHitBy'", 1, true) ~= nil)
+  mp.summonerOf = oldSummoner
+  package.loaded['scripts.mp.combat'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
 do
   -- The peer's creature engages us -> MP_ActorAI stacks Combat on our puppet -> companion.lua
