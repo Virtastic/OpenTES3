@@ -137,6 +137,8 @@ interface AdminCtx {
       writers: { event: string; at: number; by: string; byChar: string; killer?: string; killerChar?: string }[] }>;
     staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined>;
   };
+  // OT3-159: the online party members of a player (ids), for /list.
+  partyOf?(id: number): number[];
   // OT3-159: consent PvP (pvp-consent.ts).
   pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
@@ -313,12 +315,21 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     minRank: 0,
     usage: '/list',
     help: 'list players in world with id, rank and cell',
-    run(ctx) {
+    run(ctx, actor) {
       const players = ctx.roster.inWorld();
       if (players.length === 0) return 'No players in world.';
-      return players
-        .map((p) => `#${p.id} ${p.name} [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`)
-        .join('\n');
+      // OT3-159: the drill's "who is where": account and character key (what the other tools take),
+      // the party, a down, a private fight. Staff only: a player sees the short form.
+      if (actor.rank < 1) return players.map((p) => `#${p.id} ${p.name} [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`).join('\n');
+      const down = new Set(ctx.downed?.staffList().down.map((d) => d.id) ?? []);
+      const forks = ctx.forks?.all() ?? [];
+      return players.map((p) => {
+        const party = ctx.partyOf?.(p.id).map((id) => ctx.roster.get?.(id)?.name ?? `#${id}`) ?? [];
+        const fork = forks.find((f) => f.members.includes(p.charId));
+        return `#${p.id} ${p.name} (${p.accountKey} ${p.charId}) [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`
+          + (p.system === true ? ' SIM PEER' : '') + (party.length ? ` party: ${party.join(', ')}` : '')
+          + (down.has(p.id) ? ' DOWNED' : '') + (fork ? ` fork ${fork.id}` : '');
+      }).join('\n');
     },
   },
   motd: {

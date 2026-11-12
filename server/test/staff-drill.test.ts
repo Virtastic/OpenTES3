@@ -368,3 +368,15 @@ test('logWindow: a time window and one character across the current file and its
   assert.deepEqual(win.map((e) => e.event), ['phase.fork', 'quest.peer_journal_unattributed'], 'oldest first, rotations included, the window and the text both apply');
   assert.deepEqual(logWindow({ filter: 'phase.', limit: 1 }).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
 });
+
+test('list: staff see account, character key, party, a down and a private fight per player', async () => {
+  const x = staffRig({
+    partyOf: (id: number) => (id === 1 ? [2] : id === 2 ? [1] : []),
+    downed: { staffList: () => ({ down: [{ id: 2, name: 'Bob', cellKey: 'x', bleedMs: 1, downs: 1 }], parked: [], owed: [], protectedIds: [] }) },
+    forks: { all: () => [{ id: 'f00d', members: ['ann#1'] }] },
+  });
+  const out = (await x.run('list')).message.split('\n');
+  assert.deepEqual(out, ['#1 Ann (ann ann#1) [player] Seyda Neen party: Bob fork f00d', '#2 Bob (bob bob#1) [player] Seyda Neen party: Ann DOWNED']);
+  const player = { ...x.staff, rank: 0 } as Player;
+  assert.equal((await x.admin.execRec(player, 'list', [])).message, '#1 Ann [player] Seyda Neen\n#2 Bob [player] Seyda Neen');
+});

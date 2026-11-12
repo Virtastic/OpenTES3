@@ -353,6 +353,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get forks() { return forks; },
     refs: world,
     liveConfig: config,
+    partyOf: (id) => api.partyOnline?.(id) ?? [],
     pvp: { staffEnd: (p) => pvpConsent.staffEnd(p) },
     itemSourceOf: (charKey) => itemSources.tally(charKey),
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
