@@ -4320,6 +4320,12 @@ window.omw = (function(){
 #omw-chat *, #omw-chat *::before, #omw-chat *::after{ box-sizing:border-box; }
 #omw-social *, #omw-social *::before, #omw-social *::after{ box-sizing:border-box; }
 
+/* OT3-278: server prompts (trade ask, follow, finder) are a toast: no focus, no clicks, expires. */
+#omwPrompt{ position:fixed; left:50%; top:22%; transform:translateX(-50%); z-index:55; max-width:min(520px, calc(100vw - 32px));
+  padding:8px 14px; border-radius:6px; background:rgba(20,16,10,.82); color:var(--ink, #e8dcc0); font:600 calc(14px * var(--omw-ui-scale, 1)) system-ui, sans-serif;
+  text-shadow:0 1px 2px #000; pointer-events:none; opacity:0; transition:opacity .2s ease; }
+#omwPrompt.show{ opacity:1; }
+
 /* ================= CHAT — MMO style, bottom-right ================= */
 #omw-chat{ position:fixed; right:14px; bottom:14px; width:440px; max-width:calc(100vw - 28px);
   z-index:50; display:flex; flex-direction:column; color:var(--ink); pointer-events:none; }
@@ -5461,6 +5467,27 @@ window.omw = (function(){
   // the ack is the real signal, and a line that vanishes on a clock lies about both outcomes.
   var sStatusText = '';
   function setStatus(t){ sStatusText = t || ''; sStatus.textContent = sStatusText; }
+  // OT3-278: the prompt toast. One at a time (the newest wins), expires on its own, takes no
+  // focus and no UI mode. window.__omwPrompt is what the key route reads.
+  var promptEl = null, promptTimer = 0;
+  var PROMPT_TTL_MS = 25000; // inside the server's 30 s ask TTL
+  function omwPromptShow(p){
+    if (!promptEl){ promptEl = document.createElement('div'); promptEl.id = 'omwPrompt'; promptEl.setAttribute('role', 'status'); promptEl.setAttribute('aria-live', 'polite'); document.body.appendChild(promptEl); }
+    window.__omwPrompt = p;
+    promptEl.textContent = p.text;
+    promptEl.classList.add('show');
+    clearTimeout(promptTimer);
+    promptTimer = setTimeout(omwPromptClear, PROMPT_TTL_MS);
+    if (document.hidden) attentionCue();
+  }
+  function omwPromptClear(){ window.__omwPrompt = null; if (promptEl) promptEl.classList.remove('show'); }
+  function omwPromptAnswer(yes){
+    var p = window.__omwPrompt; omwPromptClear();
+    if (!p || p.kind !== 'trade') return;
+    answeredTradeSeq = p.seq;
+    if (yes){ cmd('social:TradeAccept:' + p.from); }
+  }
+  window.__omwPromptAnswer = omwPromptAnswer;
   // The server answers refusals with a CODE. Showing it raw ("Couldn't PartyInvite:
   // party_full.") tells a player nothing about what to do next, and reads like a crash.
   // THE SAME SENTENCES AS social.lua (SOCIAL_FAIL): the engine toasts one and
@@ -6887,14 +6914,19 @@ window.omw = (function(){
       if (os > seenOpenSocial){ seenOpenSocial = os; socialOpen ? closeSocial() : openSocial(); }
       // OT3-73: leaving the census office as a solo sprout opens the party finder once.
       var pfs = pj(m.partyFinder);
-      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; if (!socialOpen) openSocial(); }
-      // OT3-79: a follow prompt is time-limited, so it opens the panel too.
+      // OT3-278: A SERVER PROMPT NEVER TAKES THE SCREEN. A trade ask, a follow prompt or a
+      // party-finder nudge used to open the Social panel, which pushes the Interface mode: the
+      // mouse and movement were taken mid-fight, and a dialogue/barter underneath lost its NPC
+      // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
+      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: 'Looking for a party? Press O to open Social.' }); }
       var pfw = pj(m.partyFollow);
-      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; if (!socialOpen) openSocial(); }
-      // OT3-177: a trade ask, and the trade opening, bring the card up.
+      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: 'A party member asks you to follow. Press O to answer.' }); }
+      // OT3-177: a trade ask is a toast; the trade OPENING (you accepted) brings the card up.
       var tro = pj(m.trade);
       if (tro && tro.seq > seenTradeSeq){ seenTradeSeq = tro.seq;
-        if (tro.phase === 'ask' || (tro.phase === 'open' && !socialOpen)){ sTab = 'friends'; if (!socialOpen) openSocial(); } }
+        if (tro.phase === 'ask') omwPromptShow({ kind: 'trade', from: String(tro.from || ''), seq: tro.seq,
+          text: String(tro.from || 'Someone') + ' wants to trade. Y: accept · N: decline' });
+        else if (tro.phase === 'open' && !socialOpen){ sTab = 'friends'; openSocial(); } }
     }
     if (cs > seenChatSeq){ appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
     // The engine mirrors the server's ack for every social action. Surface it: an action that
@@ -7151,6 +7183,11 @@ window.omw = (function(){
     // An engine window (dialogue, Rest, a message box, a name field) owns Enter and O, unless
     // the window the engine reports is the Interface mode one of OUR overlays pushed.
     if (!s.chatOpen && !s.socialOpen && s.engineWindow) return null;
+    // OT3-278: a live trade toast answers to Y / N (unbound in Morrowind's defaults), in the world only.
+    if (s.prompt && !s.chatOpen && !s.socialOpen){
+      if (is('KeyY', 'y')) return 'accept';
+      if (is('KeyN', 'n')) return 'decline';
+    }
     if (code === 'Enter' || code === 'NumpadEnter' || (!code && key === 'enter')) return 'chat'; // open, or back into the field if focus left it
     if (is('KeyO', 'o')) return 'social';
     return null;
@@ -7204,7 +7241,9 @@ window.omw = (function(){
     // dialogue that opened meanwhile still owns the keys.
     var justReleased = Date.now() - (window.__omwUiReleasedAt || 0) < 5000;
     var act = omwKeyRoute(e, { ready: ready, netHold: netHold, chatOpen: chatOpen, socialOpen: socialOpen,
-      downed: false, engineWindow: !!(um && um !== 'none' && !(um === 'Interface' && justReleased)) });
+      downed: false, engineWindow: !!(um && um !== 'none' && !(um === 'Interface' && justReleased)),
+      prompt: !!(window.__omwPrompt && window.__omwPrompt.kind === 'trade') });
+    if (act === 'accept' || act === 'decline'){ e.preventDefault(); e.stopPropagation(); try { window.__omwPromptAnswer(act === 'accept'); } catch (err) {} return; }
     if (act !== 'chat' && act !== 'social') return;
     e.preventDefault(); e.stopPropagation(); suppressSignals();
     // An impatient first-timer pressing the keys the tour is describing has understood it.

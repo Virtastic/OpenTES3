@@ -1275,6 +1275,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       });
       led.clear();
     },
+    blocked: (a, b) => socialStore.blockedEitherWay(a.accountKey, b.accountKey), // OT3-278 request gate
+    inCombat: (id) => busy.inCombat(id),
+    busy: (id) => busy.isBusy(id),
   });
   world.tradeLock = (p, id) => trades.lockedFor(p, id);
 

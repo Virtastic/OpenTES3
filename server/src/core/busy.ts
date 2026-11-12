@@ -195,14 +195,14 @@ export class BusyFlags {
   }
 
   private uiClaimed(s: State, now: number): boolean { return s.uiUntil !== undefined && now < s.uiUntil; }
-  private inCombat(s: State, now: number): boolean {
+  private inCombat_(s: State, now: number): boolean {
     const w = this.cfg.recentCombatMs;
     return (s.lastHit !== undefined && now - s.lastHit < w) || (s.lastAct !== undefined && now - s.lastAct < w);
   }
   private arriving(s: State, now: number): boolean { return s.arriveUntil !== undefined && now < s.arriveUntil; }
   private computeBusy(s: State, now: number): boolean {
     if (this.arriving(s, now)) return true;
-    if (this.inCombat(s, now)) return false;
+    if (this.inCombat_(s, now)) return false;
     if (s.lastMove !== undefined && now - s.lastMove < ACTING_MS) return false; // acting
     if (this.uiClaimed(s, now)) return true;
     return s.hiddenSince !== undefined;
@@ -226,6 +226,12 @@ export class BusyFlags {
   /** No PvP damage lands, no duel can be asked. */
   pvpShielded(id: number): boolean {
     return this.cfg.pvpShield && this.isBusy(id);
+  }
+
+  /** Hit, or attacked/cast, within recentCombatMs. */
+  inCombat(id: number): boolean {
+    const s = this.st.get(id);
+    return s !== undefined && this.inCombat_(s, this.d.now());
   }
 
   isArriving(id: number): boolean {

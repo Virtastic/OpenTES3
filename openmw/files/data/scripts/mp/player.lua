@@ -130,6 +130,10 @@ local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest
 -- the server ends it while we are in a fight or moving (server/src/core/busy.ts). The claim is
 -- RENEWED every BUSY_RENEW_S while it lasts; the server lets an unrenewed claim lapse.
 local uiBusy = false
+-- OT3-278: the page pushed Interface for an overlay (uimode:on). Its edges are transparent to the
+-- dialogue/barter lock logic: an overlay over a conversation must not release the NPC lock or
+-- close the barter session (and the return edge must not reopen it).
+local pageHold = false
 local uiBusySentAt = -1e9
 local BUSY_RENEW_S = 20
 local GOLD_SERVICE_MODES = {
@@ -1169,7 +1173,7 @@ local function dispatch(cmd)
         -- found no 'Interface' in the mirror, removed nothing, queued nothing, and the engine
         -- sat in Interface with no overlay up: no movement, and the live "Escape twice" report.
         -- addMode records the mode in the mirror at once, so the off always finds it.
-        if ui_mode == 'on' then I.UI.addMode('Interface', { windows = {} })
+        if ui_mode == 'on' then pageHold = true; I.UI.addMode('Interface', { windows = {} })
         elseif ui_mode == 'off' then I.UI.removeMode('Interface') end
         -- NO-OP ON PURPOSE. This used to try to stop the world behind the pre-chargen intro
         -- modal, first through UI modes (which never took effect: omw/ui.lua only recomputes
@@ -1996,6 +2000,10 @@ local script = {
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
             -- OT3-105/278: the busy claim follows the UI mode mirror (uiModeMirrorTick, renewed).
+            if pageHold and (data.newMode == 'Interface' or data.oldMode == 'Interface') then
+                if data.oldMode == 'Interface' then pageHold = false end
+                return
+            end
             -- M6: leaving the dialogue window releases the NPC's conversation lock
             -- (PROTOCOL.md §M6: "released on close, cell change, or disconnect").
             -- A service window opened FROM the dialogue (Dialogue -> Barter -> Dialogue) is still

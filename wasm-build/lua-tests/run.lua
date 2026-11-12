@@ -6087,6 +6087,10 @@ do
     and pls:find("local busyNow = mode ~= 'none'", 1, true) ~= nil)
   check('the claim is renewed while it lasts', pls:find('busyNow and t - uiBusySentAt >= BUSY_RENEW_S', 1, true) ~= nil)
   check('the door announces the load before the main loop blocks', (gl:match('local function signalCellLoad%(%).-\nend') or ''):find("kind = 'loading'", 1, true) ~= nil)
+  local umc = pls:match('UiModeChanged = function%(data%)(.-)\n        end,') or ''
+  local holdAt, lockAt = umc:find('if pageHold and', 1, true), umc:find("mpDialogueClosed", 1, true)
+  check('a page overlay over a dialogue/barter does not release the lock or the session', holdAt ~= nil and lockAt ~= nil and holdAt < lockAt
+    and pls:find("if ui_mode == 'on' then pageHold = true", 1, true) ~= nil)
   check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.

@@ -52,6 +52,11 @@ export interface TradeDeps {
   /** Economy fix 3: per-stack item states (doc.itemStates) move with the items. Absent = none. */
   statesOf?(charId: string): States | undefined;
   setStates?(charId: string, states: States): void;
+  /** OT3-278: request gate. Blocked either way, either side in combat, target busy (a window,
+   *  away, loading): the request is refused and nothing reaches the target. */
+  blocked?(a: Player, b: Player): boolean;
+  inCombat?(id: number): boolean;
+  busy?(id: number): boolean;
 }
 
 export interface LedgerEntry {
@@ -69,6 +74,8 @@ interface Trade { id: number; a: Side; b: Side }
 
 const MAX_LINES = 12;          // distinct stacks per offer
 const ASK_TTL_MS = 30_000;
+export const ASK_COOLDOWN_MS = 10_000; // OT3-278: one ask per sender per target per 10 s
+export const ASK_PER_TARGET = 3; // OT3-278: live asks a target can hold
 export const HOLD_MS = 20_000; // longest a declaration waits on an unacked apply
 const ACK_GRACE_MS = 2_500;    // the apply's adds land a frame late; one more declaration's worth
 
@@ -102,8 +109,14 @@ export class Trades {
     if (!t || t.id === p.id || !t.inWorld) return this.fail(p, 'no_such_player');
     if (t.cellKey !== p.cellKey) return this.fail(p, 'too_far');
     if (this.byPlayer.has(t.id) || this.byPlayer.has(p.id) || this.d.downed?.(t.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
+    if (this.d.blocked?.(p, t)) return this.fail(p, 'no_such_player'); // a block is not announced
+    if (this.d.inCombat?.(p.id) || this.d.inCombat?.(t.id) || this.d.busy?.(t.id)) return this.fail(p, 'busy');
     const now = this.d.now();
-    const list = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS && a.from !== p.id);
+    const live = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS);
+    const mine = live.find((a) => a.from === p.id);
+    if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.fail(p, 'cooldown');
+    const list = live.filter((a) => a.from !== p.id);
+    if (list.length >= ASK_PER_TARGET) return this.fail(p, 'busy');
     list.push({ from: p.id, at: now });
     this.asks.set(t.id, list);
     this.d.send(t, 'TradeAsk', { fromName: p.name });

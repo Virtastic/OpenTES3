@@ -253,3 +253,40 @@ test('duel: a busy player cannot be challenged', () => {
   pc.handleEvent(a, 'DuelRequest', new Map([['name', 'Ann']]) as never);
   assert.deepEqual(told, ['Alice: Ann is busy right now.']);
 });
+
+// ---------------------------------------------------------------- trade requests (OT3-278)
+
+import { Trades, ASK_COOLDOWN_MS, ASK_PER_TARGET } from '../src/core/trade';
+
+test('trade requests: per-sender cooldown, per-target cap, block, busy target and combat refuse; nothing reaches the target', () => {
+  let now = 0;
+  const flags = { blocked: false, combat: new Set<number>(), busy: new Set<number>() };
+  const mk = (id: number) => ({ id, name: `N${id}`, charId: `c${id}`, accountKey: `a${id}`, cellKey: 'x', inWorld: true }) as unknown as Player;
+  const ps = [1, 2, 3, 4, 5].map(mk);
+  const sent: { to: number; event: string; why?: unknown }[] = [];
+  const tr = new Trades({
+    findByName: (n) => ps.find((p) => p.name === n), inventoryOf: () => [], setInventory: () => {}, ledger: () => {}, now: () => now,
+    send: (p, event, body) => void sent.push({ to: p.id, event, why: body.why }),
+    blocked: () => flags.blocked, inCombat: (id) => flags.combat.has(id), busy: (id) => flags.busy.has(id),
+  });
+  const ask = (from: number, to: number) => tr.handleEvent(ps[from - 1]!, 'TradeRequest', new Map([['name', `N${to}`]]) as never);
+  const asks = (to: number) => sent.filter((e) => e.to === to && e.event === 'TradeAsk').length;
+  ask(1, 2);
+  assert.equal(asks(2), 1, 'control');
+  ask(1, 2);
+  assert.equal(asks(2), 1, 'a repeat inside the cooldown is refused');
+  assert.equal(sent.at(-1)!.why, 'cooldown');
+  now += ASK_COOLDOWN_MS;
+  ask(1, 2);
+  assert.equal(asks(2), 2, 'after the cooldown it goes');
+  for (let i = 3; i <= 2 + ASK_PER_TARGET; i++) ask(i, 2);
+  assert.equal(asks(2), 2 + ASK_PER_TARGET - 1, 'at most ASK_PER_TARGET live asks per target');
+  const before = asks(3);
+  flags.blocked = true; ask(1, 3); flags.blocked = false;
+  flags.combat.add(1); ask(1, 3); flags.combat.clear();
+  flags.combat.add(3); ask(1, 3); flags.combat.clear();
+  flags.busy.add(3); ask(1, 3); flags.busy.clear();
+  assert.equal(asks(3), before, 'block, either side fighting, a busy target: refused');
+  ask(1, 3);
+  assert.equal(asks(3), before + 1, 'control');
+});

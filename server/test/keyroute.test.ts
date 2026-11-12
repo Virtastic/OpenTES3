@@ -13,7 +13,7 @@ const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the serve
 const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
 
 type Ev = { code?: string; key?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number };
-type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean };
+type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean };
 function route(): (e: Ev, s: St) => string | null {
   const m = /\/\*KEYROUTE\*\/([\s\S]*?)\/\*END KEYROUTE\*\//.exec(html);
   assert.ok(m, 'route block present');
@@ -75,4 +75,20 @@ test('gamepad: the page says honestly what a controller cannot reach', opts, () 
   assert.match(note, /Chat, the Social window and the page's pop-ups still need the keyboard and mouse/);
   assert.match(html, /addEventListener\('gamepadconnected'/);
   assert.match(html, /n\.id = 'omw-pad-note'; n\.setAttribute\('role', 'status'\)/);
+});
+
+test('OT3-278: a live trade toast answers to Y/N in the world, never inside an engine window or a panel', opts, () => {
+  const r = route();
+  const s = { ...world, prompt: true } as St;
+  assert.equal(r({ code: 'KeyY', key: 'y' }, s), 'accept');
+  assert.equal(r({ code: 'KeyN', key: 'n' }, s), 'decline');
+  assert.equal(r({ code: 'KeyY', key: 'y' }, world), null, 'no toast: Y is the game\'s');
+  assert.equal(r({ code: 'KeyY', key: 'y' }, { ...s, engineWindow: true }), null);
+  assert.equal(r({ code: 'KeyY', key: 'y' }, { ...s, chatOpen: true }), null, 'typing a y in chat');
+});
+
+test('OT3-278: server prompts never open the Social panel by themselves', opts, () => {
+  const poll = html.slice(html.indexOf('OT3-278: A SERVER PROMPT'), html.indexOf('var tro = pj(m.trade);') + 600);
+  assert.doesNotMatch(poll.replace(/tro\.phase === 'open' && !socialOpen\)\{ sTab = 'friends'; openSocial\(\);/, ''), /openSocial\(\)/);
+  assert.match(poll, /omwPromptShow\(\{ kind: 'trade'/);
 });
