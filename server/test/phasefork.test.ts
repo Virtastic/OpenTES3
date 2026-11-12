@@ -235,12 +235,18 @@ const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
-async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world') {
+async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
+  const savedTables = process.env.OMW_PHASE_TABLES;
+  if (phaseRefs) {
+    writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs));
+    process.env.OMW_PHASE_TABLES = dataDir;
+  } else process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 } },
   });
+  if (savedTables === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = savedTables;
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
   t.after(close);
@@ -440,27 +446,59 @@ test('OT3-270 wired: killing a quest giver blocks only the killer\'s quest; othe
   assert.equal(ra.granted, false, 'the killer cannot talk to a man dead in their world');
 });
 
-test('OT3-270 wired: a hostile unique actor dies in the shared world: dead for the credited, back for others after 2 h; a Respawn-flagged death untouched', async (t) => {
+const deathDoc = async (server: Awaited<ReturnType<typeof startServer>>) =>
+  (await (server.world as unknown as { cells: { get(k: string): Promise<{ actorDeaths?: Record<string, { reset?: true; openWorld?: true; respawns?: true }> }> } })
+    .cells.get(CELL)).actorDeaths ?? {};
+
+test('OT3-270 wired: a hostile unique actor no quest needs is an open-world mob: shared death, no facts, back for everyone after 72 h (no tables)', async (t) => {
   const { server, peer, epoch, join } = await world(t);
-  const a = await join('Avis');
+  const a = await join('Avis'); // the killer / witness
   const BANDIT = 'c:61:0';
   peer.sendEvent('ActorDeath', { ref: R(61), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bandit' });
   peer.sendEvent('ActorDeath', { ref: R(62), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'rat', respawns: true });
   await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'both deaths relayed (shared fights)');
   await settle(300);
-  assert.equal(server.phases.wantedKeyOf(a.charId, CELL) !== undefined, true, 'the witness now holds dead:bandit');
-  const cells = (server.world as unknown as { cells: { get(k: string): Promise<{ actorDeaths?: Record<string, { reset?: true; respawns?: true }> }> } }).cells;
-  const doc = await cells.get(CELL);
-  assert.equal(doc.actorDeaths![BANDIT]!.reset, true, 'the shared body is a resetting death');
-  assert.equal(doc.actorDeaths!['c:62:0']!.reset, undefined, 'a Respawn-flagged actor keeps the 72 h rule');
+  assert.deepEqual(evs(a.c, 'WorldKillCount').map((e) => e['refId']).sort(), ['bandit', 'rat'], 'the tally is still per character');
+  assert.equal(server.phases.wantedKeyOf(a.charId, CELL), undefined, 'no fact: a hostile kill mints no peer key');
+  const d = await deathDoc(server);
+  assert.equal(d[BANDIT]!.openWorld, true);
+  assert.equal(d[BANDIT]!.reset, undefined);
+  assert.equal(d['c:62:0']!.respawns, true, 'Respawn-flagged: unchanged');
+  server.api.world.advanceTime(10);
+  const b = await join('Brannoc');
+  assert.equal((await viewOf(b)).deaths.includes(BANDIT), true, 'ten hours on the corpse is still there for everyone');
+  server.api.world.advanceTime(63);
+  assert.equal((await viewOf(b)).deaths.includes(BANDIT), false, 'past 72 h it stands again for a newcomer');
   const va = await viewOf(a);
-  assert.deepEqual(va.deaths.sort(), [BANDIT, 'c:62:0'], 'the corpses lie there while fresh');
+  assert.equal(va.deaths.includes(BANDIT) || va.disabled.includes(BANDIT), false, '...and for the killer too');
+});
+
+test('OT3-270 wired: a hostile unique actor a quest references: dead for the credited, back for others after 2 h', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const QB = 'c:63:0';
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit' });
+  peer.sendEvent('ActorDeath', { ref: R(64), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'cave_bandit' });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(300);
+  const d = await deathDoc(server);
+  assert.equal(d[QB]!.reset, true, 'phase-relevant: the resetting death');
+  assert.equal(d['c:64:0']!.openWorld, true, 'the unlisted one beside it: open world');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the witness holds dead:quest_bandit');
   server.api.world.advanceTime(2.5);
-  const b = await join('Brannoc');  // never saw it
+  const b = await join('Brannoc');
   const vb = await viewOf(b);
-  assert.equal(vb.deaths.includes(BANDIT) || vb.disabled.includes(BANDIT), false, 'past 2 h the bandit stands again for everyone else');
-  assert.equal(vb.deaths.includes('c:62:0'), true, 'the Respawn-flagged one waits its 72 h');
-  const va2 = await viewOf(a);
-  assert.equal(va2.disabled.includes(BANDIT), true, 'but stays gone for the character who saw it die');
-  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the later arrival holds no fact');
+  assert.equal(vb.deaths.includes(QB) || vb.disabled.includes(QB), false, 'past 2 h it stands again for everyone else');
+  assert.equal(vb.deaths.includes('c:64:0'), true, 'the open-world one waits its 72 h');
+  assert.equal((await viewOf(a)).disabled.includes(QB), true, 'but stays gone for the witness');
+});
+
+test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
+  const { server, peer, epoch, join } = await world(t);
+  const players = [await join('Avis'), await join('Brannoc'), await join('Cyrus')];
+  for (let i = 0; i < 12; i++) peer.sendEvent('ActorDeath', { ref: R(80 + i), cellKey: CELL, epoch, deathNo: 1, killedRecordId: `bandit${i}` });
+  await players[0]!.c.waitUntil(() => evs(players[0]!.c, 'ActorDeath').length >= 12, 'deaths');
+  await settle(300);
+  for (const p of players) assert.equal(server.phases.wantedKeyOf(p.charId, CELL), undefined);
+  assert.equal(server.phases.overlays(CELL), undefined, 'the cell stays unphased');
 });

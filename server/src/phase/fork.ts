@@ -55,14 +55,17 @@
 //     licence), so the fight, the death and the corpse are private from the first blow;
 //   - hostile by default (Fight >= 80: the bandit in a quest cave, most creatures): they aggro
 //     on sight, and forking on aggro would copy a whole cave once per player and exhaust the
-//     phase budget, so they fight in the SHARED world. Their death is captured at death: every
-//     credited human (the kill-credit rule: the killer and everyone in phase who saw it, the
-//     same set whose GetDeadCount it bumped) gets `dead` (sharedDeath), and the shared body is
-//     recorded `reset` and stands again for everyone else after UNIQUE_RESET_HOURS
-//     (worldstate.ts);
+//     phase budget, so they fight in the SHARED world. At death (worldstate.ts actorDeath):
+//       - phase-relevant (phase-refs.json) or a story actor: every credited human (the killer and
+//         everyone in phase who saw it, the set whose GetDeadCount it bumped) gets `dead`
+//         (sharedDeath); the shared body is `reset` and stands again for others after 2 h;
+//       - any other (no quest needs it; with no tables, every non-story one): an open-world mob.
+//         No fact for anyone (a fact per witness would give every player in a dungeon their own
+//         peer key and exhaust the budget); shared lootable corpse; back for everyone, the
+//         killer included, after 72 h. Tallies stay per character;
 //   - levelled spawns, Respawn-flagged actors and summons: shared, today's rules.
-// The same `reset` + witnesses' facts covers any other shared death of a unique actor (a guard or
-// a creature killing an NPC, a fall), so no unique actor stays dead for the whole world.
+// The same split covers any other shared death of a unique actor (a guard or a creature killing
+// an NPC, a fall), so no unique actor stays dead for the whole world.
 // A character already fighting in a fork who strikes a second actor in the cell adds it to the
 // SAME fork (same id: the peer key does not move; the new variant joins the phase). A death in a
 // fork with other fights still running is held until the last of them ends, then every `dead` is

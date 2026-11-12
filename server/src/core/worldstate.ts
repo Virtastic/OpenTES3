@@ -120,13 +120,22 @@ const GOLD_RESTOCK_HOURS = 24;
 // each boot is a fresh game, so a forgotten Fargoth would stand back up for good. No GMST
 // table is read server-side; the value is the unmodded default, like GOLD_RESTOCK_HOURS.
 const CORPSE_RESPAWN_HOURS = 72;
-// OT3-270: a UNIQUE actor (a content ref without the Respawn flag) that dies in the shared world
-// is gone only for the characters credited with the death (their `dead` fact, phase/fork.ts
-// sharedDeath); for everyone else the body is forgotten after this many game hours and the
-// engine's CellStore::respawn stands it up again. Two game hours is about four minutes of real
-// time at the default timescale: long enough to loot the corpse, short enough that nobody's
-// story waits on it.
+// OT3-270: WHEN A UNIQUE ACTOR (a content ref without the Respawn flag) DIES IN THE SHARED WORLD
+// -- a hostile-by-default fight, or any death no fork held (a guard, a fall) -- one of two delays:
+//   UNIQUE_RESET_HOURS (2): the ref matters to a story -- it is phase-relevant (phase-refs.json:
+//     some quest references or changes it) or a story actor. The credited witnesses keep it dead
+//     through their own `dead` fact (phase/fork.ts sharedDeath); for everyone else the body is
+//     back soon (about four real minutes at the default timescale), so nobody's quest waits on it.
+//   UNIQUE_OPEN_WORLD_HOURS (72 = CORPSE_RESPAWN_HOURS): it matters to no quest (a cave bandit, a
+//     tomb guardian). No fact for anyone -- a fact per witness would mint a peer phase key per
+//     player in every dungeon and exhaust the budget -- so it is an open-world mob: one shared
+//     death, a shared lootable corpse, back for everyone (the killer too) after the vanilla
+//     corpse delay. Kill tallies stay per character, so "kill N of X" is unaffected.
+//   With NO phase tables loaded (no game data in the build) nothing can say which refs a quest
+//   needs, so every unique actor that is not a story actor takes the open-world rule.
+// Levelled spawns and Respawn-flagged actors keep CORPSE_RESPAWN_HOURS as before.
 const UNIQUE_RESET_HOURS = 2;
+const UNIQUE_OPEN_WORLD_HOURS = CORPSE_RESPAWN_HOURS;
 
 // Morrowind's calendar collapsed to one number so two readings can be compared; only
 // DIFFERENCES matter, so the epoch is arbitrary.
@@ -578,6 +587,8 @@ export class WorldState {
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[]) => void;
+  /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
+  storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -1688,13 +1699,16 @@ export class WorldState {
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
+    const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
     // OT3-269: a licensed fight with a story actor forks into the killer's phase (phase/fork.ts)
     // and an unlicensed blow is vetoed on the peer, so a story actor no longer dies here at the
     // hands of a player; any other death of it is an ordinary content death.
     const respawns = body.get('respawns') === true;
     // OT3-270: a unique actor's shared death resets for the world (the credited keep it dead).
     const unique = !phased && !respawns && ref.key.startsWith('c:');
-    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}), ...(unique ? { reset: true } : {}) };
+    const storied = unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true;
+    if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
+      ...(storied ? { reset: true } : unique ? { openWorld: true } : {}) };
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
@@ -1741,7 +1755,7 @@ export class WorldState {
       }
       this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses });
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
-      if (unique) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses); // OT3-270
+      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses); // OT3-270: phase-relevant / story only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
@@ -2803,8 +2817,9 @@ export class WorldState {
       const legacyStory = d.story === true;
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
       // shared death (`reset`), which the credited characters keep through their own fact.
-      if (!legacyStory && !key.startsWith('n:') && d.respawns !== true && d.reset !== true) continue;
-      if (!legacyStory && nowH - d.atH < (d.reset === true ? UNIQUE_RESET_HOURS : CORPSE_RESPAWN_HOURS)) continue;
+      if (!legacyStory && !key.startsWith('n:') && d.respawns !== true && d.reset !== true && d.openWorld !== true) continue;
+      const after = d.reset === true ? UNIQUE_RESET_HOURS : d.openWorld === true ? UNIQUE_OPEN_WORLD_HOURS : CORPSE_RESPAWN_HOURS;
+      if (!legacyStory && nowH - d.atH < after) continue;
       delete deaths[key];
       delete doc.placed[key];
       this.cells.markDirty(cellKey);

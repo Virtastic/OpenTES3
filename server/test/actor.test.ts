@@ -634,9 +634,9 @@ test('a follow claim survives a world restart', async (t) => {
 // even the engine's own CellStore::respawn was undone the moment the cell was entered again.
 // A death now carries the world hour it happened at and is forgotten after
 // fCorpseRespawnDelay (72 h), together with the placed entry of a peer-rolled levelled spawn.
-// OT3-10: only levelled spawns and Respawn-flagged records expire after 72 h. OT3-270: a plain
-// (unique) content NPC's shared death resets after 2 h: it stays dead only for the characters
-// credited with it, through their own fact (phasefork.test.ts).
+// OT3-10: levelled spawns and Respawn-flagged records expire after 72 h. OT3-270: so does a unique
+// content NPC no quest needs (an open-world death, no facts); a story-relevant one resets after
+// 2 h for the world and stays dead for its credited witnesses (phasefork.test.ts).
 test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse with it', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
@@ -675,11 +675,11 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
   const at1 = await stateAfter(1);
   assert.deepEqual(at1.deaths.sort(), ['c:42:0', 'c:43:0', `n:${netId}`].sort(), 'an hour on, all three are still dead');
   const at10 = await stateAfter(9);
-  assert.deepEqual(at10.deaths.sort(), ['c:43:0', `n:${netId}`].sort(), 'ten hours on the unique NPC stands again for the world (OT3-270)');
+  assert.deepEqual(at10.deaths.sort(), ['c:42:0', 'c:43:0', `n:${netId}`].sort(), 'ten hours on, all three are still dead');
   assert.equal(at10.placed.length, 1, 'the levelled corpse is still placed');
 
   const at80 = await stateAfter(70);
-  assert.deepEqual(at80.deaths, [], 'past 72 h the flagged one and the levelled spawn may respawn too');
+  assert.deepEqual(at80.deaths, [], 'past 72 h all three stand again (the plain one as an open-world death)');
   assert.equal(at80.placed.length, 0, 'the levelled spawn goes with its death: the peer rolls a fresh one');
 
   // The forgotten record does not shadow a fresh kill of the respawned actor.
