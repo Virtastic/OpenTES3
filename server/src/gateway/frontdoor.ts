@@ -111,9 +111,6 @@ export function characterRoutes(
   accounts: AccountStore,
   lockerSessions: LockerSessionStore,
   players: PlayerStore,
-  // Deleting a character must also retire its solo world: the world id is derived from the
-  // character, so once the character is gone nothing can ever reach that world again.
-  onCharacterDeleted?: (owner: { accountKey: string; username?: string }, charId: string) => void | Promise<void>,
   // Is this character in play right now (#284)? Deleting it from a second device used to stop
   // and remove the world the first device was standing in, which then reconnected forever.
   isPlayed?: (charId: string) => boolean,
@@ -144,14 +141,6 @@ export function characterRoutes(
       if (isPlayed?.(id)) { sendJson(res, 200, { ok: false, error: 'That character is being played right now. Sign out there first.' }); return true; }
       if (!accounts.deleteCharacter(account, id)) { sendJson(res, 200, { ok: false, error: 'No such character.' }); return true; }
       await accounts.flush();
-      await players.erase(id);
-      // AWAIT: the world owning this character has to be GONE before we can be sure the row
-      // stays erased -- its shutdown drain ends in a players flush that would otherwise write
-      // the character back as an orphan row nothing points at.
-      await onCharacterDeleted?.(
-        { accountKey: account.name.toLowerCase(), ...(account.username ? { username: account.username } : {}) }, id);
-      // Erase again now the writer is gone. Idempotent, and the only way the deletion is
-      // actually final: the first erase raced a live process holding the doc dirty.
       await players.erase(id);
       log('info', 'frontdoor.character_deleted', { account: account.name, character: id });
       sendJson(res, 200, { ok: true });
@@ -279,7 +268,6 @@ interface FrontDoor {
 // All state lives in the shared dir; the same files the world processes read and write.
 export async function buildFrontDoor(
   sharedDir: string,
-  onCharacterDeleted?: (owner: { accountKey: string; username?: string }, charId: string) => void,
   // Only used to build blob URLs when storage falls back to this server's disk and the
   // operator set no [locker] publicBase — i.e. a single-machine dev run.
   gatewayPort = 8080,
@@ -379,7 +367,7 @@ export async function buildFrontDoor(
   const blobs = blobRoutes(storage instanceof FsStorage ? storage : undefined);
   const profile = profileRoutes(accounts, lockerSessions, onHandleChanged);
   // In play = the world's /status lists the character (charId is reported to the gateway).
-  const chars = characterRoutes(accounts, lockerSessions, players, onCharacterDeleted, (charId) =>
+  const chars = characterRoutes(accounts, lockerSessions, players, (charId) =>
     (worldsNow?.() ?? []).some((w) => w.up && w.players.some((p) => p.charId === charId)),
     refreshWorlds);
   const reticket = ticketRoutes(accounts, lockerSessions, tickets);

@@ -114,7 +114,7 @@ test('DELETE refuses a character whose own world is up with players, through the
   const dir = tmpDataDir();
   let playerCount = 1;
   const worlds: { id: string; up: boolean; playerCount: number; players: { charId?: string }[] }[] = [];
-  const fd = await buildFrontDoor(dir, undefined, 8080, undefined, () => worlds);
+  const fd = await buildFrontDoor(dir, 8080, undefined, () => worlds);
   t.after(() => fd.close());
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -149,7 +149,7 @@ test('DELETE re-reads the worlds before refusing: a stale "in play" does not blo
   let live = 0; // what the world says now: they have left
   let polls = 0;
   const worlds: { id: string; up: boolean; playerCount: number; players: { charId?: string }[] }[] = [];
-  const fd = await buildFrontDoor(dir, undefined, 8080, undefined, () => worlds,
+  const fd = await buildFrontDoor(dir, 8080, undefined, () => worlds,
     async () => { polls++; cached = live; });
   t.after(() => fd.close());
   const server: Server = createServer((req, res) => {
