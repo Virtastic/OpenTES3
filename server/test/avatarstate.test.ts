@@ -210,3 +210,28 @@ test('an inventory or level change mid-session sends AvatarState without current
   const lvlDyn = (lvl.value as Body).stats?.dynamic;
   assert.ok(lvlDyn && lvlDyn.hp?.c === undefined && lvlDyn.hp?.b === 80, `level refresh: ${JSON.stringify(lvlDyn)}`);
 });
+
+// OT3-278: attribute DAMAGE is the peer's like the bars: a mid-session refresh carries the bases only.
+test('avatarStateBody: a join seed carries attribute damage, a mid-session refresh only the bases', async () => {
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  const doc = { stats: { attributes: { strength: 50, strength_damage: 5, speed: 40, speed_damage: 0 } } };
+  type B = { stats: { attributes: Record<string, number> } };
+  const seed = avatarStateBody(1, doc as never) as unknown as B;
+  assert.deepEqual(seed.stats.attributes, doc.stats.attributes);
+  const mid = avatarStateBody(1, doc as never, undefined, { bars: false }) as unknown as B;
+  assert.deepEqual(mid.stats.attributes, { strength: 50, speed: 40 });
+  assert.equal(doc.stats.attributes.strength_damage, 5, 'the stored doc is not mutated');
+});
+
+test('a PlayerAttributes change mid-session reaches the peer without the stale damage', async (t) => {
+  const { server, a } = await bootWithCharacter(t);
+  t.after(() => a.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number }).id === a.playerId, 8000);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerAttributes', { strength: 60, strength_damage: 0 });
+  const got = await peer.waitEvent('AvatarState', (v) => (v as { stats?: { attributes?: Record<string, number> } }).stats?.attributes?.strength === 60, 8000);
+  const attrs = (got.value as { stats: { attributes: Record<string, number> } }).stats.attributes;
+  assert.equal(attrs.strength_damage, undefined, `mid-session refresh carried damage: ${JSON.stringify(attrs)}`);
+});

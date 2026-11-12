@@ -1581,6 +1581,14 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     for (const [k, v] of Object.entries(stats.dynamic)) if (v) baseOnly[k] = { b: v.b };
     stats = { ...stats, dynamic: baseOnly as unknown as typeof stats.dynamic };
   }
+  // Attribute DAMAGE likewise (OT3-278): the peer applies Damage/Restore Attribute to the body
+  // itself (a creature's touch there, the owner's potion relayed as its effect); the doc's
+  // `<attr>_damage` is the owner's mirror of that, a report behind. Seeds only.
+  if (stats?.attributes && !opts.bars) {
+    const bases: Record<string, number> = {};
+    for (const [k, v] of Object.entries(stats.attributes)) if (!k.endsWith('_damage')) bases[k] = v;
+    stats = { ...stats, attributes: bases };
+  }
   return {
     id,
     ...(stats ? { stats } : {}),

@@ -120,6 +120,8 @@ local docSkillsSaid = nil -- OT3-278: the last doc's skills line (mpAvatarStats)
 -- OT3-278: this body has taken its bars from a doc once. The peer owns them from then on: a
 -- later doc's `c` is the server's copy of an old bar report (mpAvatarStats).
 local barsSeeded = false
+-- OT3-278: the same for attribute damage (`<attr>_damage` in a doc's attributes).
+local damageSeeded = false
 local dn = { on = false, deadline = 0, protectUntil = 0, floorHp = nil, killSaid = false }
 dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 10, 70
 function dn.protectedNow() return core.getRealTime() < dn.protectUntil end
@@ -626,10 +628,19 @@ return {
             if type(stats) ~= 'table' then return end
             local okL, errL = pcall(function()
                 if stats.level then types.Actor.stats.level(self).current = stats.level end
+                -- ATTRIBUTE DAMAGE IS THIS BODY'S TOO (OT3-278), like the bars below: a Damage
+                -- Strength a creature landed HERE reaches the owner only through the effect
+                -- relay and comes back in their next PlayerAttributes, so every doc before that
+                -- (an inventory change, a skill-up) carried the old `_damage` and cured it; and
+                -- a cure the owner drinks is relayed to this body as the effect itself. So the
+                -- first doc seeds it and later docs leave it to the effects. Bases always land.
+                local seedDamage = not (stats.doc and damageSeeded)
                 for name, v in pairs(stats.attributes or {}) do
                     local base = name:match('^(.-)_damage$') -- identity.lua snapProgression
                     local a = types.Actor.stats.attributes[base or name]
-                    if a and base then a(self).damage = v
+                    if a and base then
+                        if seedDamage then a(self).damage = v end
+                        if stats.doc then damageSeeded = true end
                     elseif a then a(self).base = v end
                 end
                 if types.NPC.objectIsInstance(self) then

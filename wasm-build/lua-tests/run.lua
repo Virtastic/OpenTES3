@@ -8264,5 +8264,36 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('avatar.lua -- attribute damage: the first doc seeds it, a later doc does not cure what the peer did (OT3-278)')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local a = select(2, av:find('mpAvatarStats = function(stats)', 1, true))
+  local b = a and av:find('\n        end,\n', a, true)
+  check('mpAvatarStats is where this test expects it', a ~= nil and b ~= nil)
+  if a and b then
+    local attrs = {}
+    local function attr(k) attrs[k] = attrs[k] or { base = 40, damage = 0, modifier = 0 }; return function() return attrs[k] end end
+    local env = setmetatable({
+      self = {}, print = function() end,
+      types = { NPC = { objectIsInstance = function() return false end }, Actor = { stats = {
+        level = function() return {} end,
+        attributes = { strength = attr('strength'), speed = attr('speed') },
+        dynamic = {},
+      } } },
+    }, { __index = _G })
+    local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
+    setfenv(chunk, env)
+    local apply = chunk()
+    apply({ doc = true, attributes = { strength = 50, strength_damage = 5, speed = 40, speed_damage = 0 } })
+    check('the first doc seeds base and damage', attrs.strength.base == 50 and attrs.strength.damage == 5)
+    attrs.speed.damage = 12 -- a creature's Damage Speed on the peer; the owner has not mirrored it yet
+    apply({ doc = true, attributes = { strength = 51, strength_damage = 5, speed = 40, speed_damage = 0 } })
+    check('a later doc with the owner\'s older 0 leaves the peer\'s damage', attrs.speed.damage == 12, tostring(attrs.speed.damage))
+    check('...while a base change (a level-up) lands', attrs.strength.base == 51)
+    apply({ doc = true, attributes = { strength = 51 } }) -- what the server sends mid-session now
+    check('a doc without damage keys moves no damage', attrs.speed.damage == 12 and attrs.strength.damage == 5)
+  end
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
