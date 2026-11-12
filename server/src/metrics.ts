@@ -356,6 +356,14 @@ export const metrics = {
   // unexplained; source: the credit or benign class (pickup, container, trade, staff, reward,
   // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*), 'none' if unexplained.
   itemIncrease: reg(new Counter('omwmp_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
+  // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
+  // credit that names none (a content pickup from an older client, a journal entry); class = a
+  // benign class (baseline, chargen, bound_*, an engine-minted id, a gold hint). The playtest
+  // reads exact vs wildcard: everything on wildcard is a hole a cheat could ride.
+  itemExplained: reg(new Counter('omwmp_item_explained_total', 'Explained inventory increases, by what the explanation rests on.', ['basis'])),
+  // OT3-314: client-reported credits (ObjectTakeRequest itemId, BarterDone, ItemGain), by
+  // kind and result (accepted | over_budget | invalid | implausible).
+  itemCreditReports: reg(new Counter('omwmp_item_credit_reports_total', 'Client-reported item-source credits, by kind and result.', ['kind', 'result'])),
   itemMovers: reg(new TopMovers('omwmp_item_top_movers', 'Items gained most across players over the last 1-2 hours (top 10).')),
 
   movesRefused: reg(

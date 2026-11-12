@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { metrics } from '../src/metrics';
-import { ItemSources, itemSources, PENDING_MS, CREDIT_BACK_MS, RING, MAX_PENDING, MAX_CHARS } from '../src/core/itemsource';
+import { ItemSources, itemSources, PENDING_MS, CREDIT_BACK_MS, RING, MAX_PENDING, MAX_CHARS, REPORT_ENTRIES_PER_MIN, REPORT_MAX_N } from '../src/core/itemsource';
 import type { Player } from '../src/core/players';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
@@ -15,7 +15,8 @@ const P = (charId = 'c1', extra: Partial<Player> = {}) => ({ charId, accountKey:
 const BASE = { iron_dagger: 1 }; // a non-empty `before`, so nothing is the baseline declaration
 const got = (result: string, source: string) => metrics.itemIncrease.get({ result, source }) ?? 0;
 
-function fresh(): ItemSources { metrics.itemIncrease.reset(); return new ItemSources(); }
+function fresh(): ItemSources { metrics.itemIncrease.reset(); metrics.itemExplained.reset(); metrics.itemCreditReports.reset(); return new ItemSources(); }
+const basis = (b: string) => metrics.itemExplained.get({ basis: b }) ?? 0;
 
 test('each server-seen source explains the matching increase', () => {
   for (const kind of ['pickup', 'container', 'trade', 'staff', 'reward', 'script'] as const) {
@@ -60,7 +61,7 @@ test('the test-hook give shape: a known item from nowhere is unexplained, logged
   assert.equal(got('unexplained', 'none'), 0, 'held for a late credit first');
   s.sweep(1000 + PENDING_MS + 1);
   assert.equal(got('unexplained', 'none'), 1);
-  assert.deepEqual(s.tally('c1'), { unexplained: 1, unexplainedItems: 1, unexplainedValue: 0, likely: 0, explained: 0 });
+  assert.deepEqual(s.tally('c1'), { unexplained: 1, unexplainedItems: 1, unexplainedValue: 0, likely: 0, explained: 0, explainedExact: 0, explainedWildcard: 0 });
   assert.equal(JSON.stringify([...b]), bSnap, 'before is read-only');
   assert.equal(JSON.stringify(a), aSnap, 'after is read-only');
   assert.deepEqual(s.worst().map((w) => w.charId), ['c1']);
@@ -150,6 +151,53 @@ test('hot path: a declaration with no increase is cheap', () => {
   assert.ok(perCallUs < 50, `observe took ${perCallUs.toFixed(2)} us per 200-stack report`);
 });
 
+test('OT3-314: explained is split by basis -- exact, wildcard, class', () => {
+  const s = fresh(); const p = P();
+  s.credit(p, 'container', 'netch_leather_boots', 1, 'x', 1000);
+  s.credit(p, 'quest', undefined, 1, 'x', 1000);
+  s.observe(p, before(BASE), inv({ ...BASE, netch_leather_boots: 1, ebony_shield: 1 }), 1500);
+  s.observe(P('c9'), before({}), inv({ common_shirt_01: 1 }), 1500);
+  assert.equal(basis('exact'), 1);
+  assert.equal(basis('wildcard'), 1);
+  assert.equal(basis('class'), 1);
+  assert.deepEqual([s.tally('c1')!.explainedExact, s.tally('c1')!.explainedWildcard], [1, 1]);
+  // A wildcard that settles a PENDING increase is still a wildcard.
+  s.observe(p, before(BASE), inv({ ...BASE, glass_dagger: 1 }), 5000);
+  s.credit(p, 'pickup', undefined, 1, 'x', 5500);
+  assert.equal(s.tally('c1')!.explainedWildcard, 2);
+});
+
+test('OT3-314: client-reported credits are budgeted and capped', () => {
+  const s = fresh(); const p = P();
+  const many = Array.from({ length: REPORT_ENTRIES_PER_MIN + 20 }, (_, i) => ({ id: `r${i}`, n: 1 }));
+  assert.equal(s.reportCredits(p, 'grant', many, 'x', 1000), REPORT_ENTRIES_PER_MIN);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'over_budget' }), 20);
+  assert.equal(s.reportCredits(p, 'grant', [{ id: 'late', n: 1 }], 'x', 30_000), 0, 'still the same minute');
+  assert.equal(s.reportCredits(p, 'grant', [{ id: 'later', n: 1 }, { id: '', n: 1 }, { id: 'x', n: 0 }], 'x', 61_001), 1);
+  assert.equal(metrics.itemCreditReports.get({ kind: 'grant', result: 'invalid' }), 2);
+  // A huge count explains at most REPORT_MAX_N of that id.
+  const q = fresh(); const p2 = P('c2');
+  q.reportCredits(p2, 'grant', [{ id: 'arrow', n: 1e9 }], 'x', 1000);
+  q.observe(p2, before(BASE), inv({ ...BASE, arrow: REPORT_MAX_N + 5 }), 1500);
+  q.sweep(1500 + PENDING_MS + 1);
+  assert.equal(q.tally('c2')!.unexplainedItems, 5);
+});
+
+test('OT3-314 INVARIANT: a credit classifies, it never grants', () => {
+  // The module has no path back into the declaration: observe() reads both maps and returns
+  // nothing, credit()/reportCredits() return nothing a caller could act on but a count.
+  const s = fresh(); const p = P();
+  s.reportCredits(p, 'grant', [{ id: 'daedric_katana', n: 1000 }], 'x', 1000);
+  const b = before(BASE); const a = inv({ ...BASE, daedric_katana: 3 });
+  const snap = JSON.stringify([[...b], a]);
+  assert.equal(s.observe(p, b, a, 1500), undefined);
+  assert.equal(JSON.stringify([[...b], a]), snap, 'neither map is touched');
+  // A credit outlives nothing: after CREDIT_BACK_MS it explains nothing.
+  s.observe(p, before({ ...BASE, daedric_katana: 3 }), inv({ ...BASE, daedric_katana: 4 }), 1000 + CREDIT_BACK_MS + 1);
+  s.sweep(1000 + CREDIT_BACK_MS + PENDING_MS + 2);
+  assert.equal(s.tally('c1')!.unexplained, 1);
+});
+
 // ------------------------------------------------------------------------- through the server
 
 async function play(mode: 'observe' | 'off') {
@@ -200,5 +248,25 @@ test('observe changes neither the record nor the outgoing messages; the admin AP
   assert.deepEqual(off.doc?.['inventory'], on.doc?.['inventory'], 'same record either way');
   assert.deepEqual(off.after, on.after, 'same outgoing messages either way');
   assert.equal(itemSources.tally(off.charId), undefined);
+  itemSources.reset();
+});
+
+test('OT3-314 INVARIANT through the server: a reported credit does not let a refused declaration land', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const c = await TestClient.connect(server.port);
+  t.after(() => { c.close(); return server.close(); });
+  const { welcome } = await c.joinAsNew('Invariant');
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendEvent('ChargenComplete', {});
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 200));
+  // Every client-reported credit shape, naming a stack the declaration caps refuse.
+  c.sendEvent('ItemGain', { items: [{ id: 'daedric_katana', n: 9500, why: 'script' }] });
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id: 'daedric_katana', n: 9500 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  await server.flush();
+  assert.deepEqual(readPlayerDoc(dataDir, charId)?.['inventory'], [{ id: 'iron_dagger', n: 1 }], 'refused exactly as without the credit');
   itemSources.reset();
 });

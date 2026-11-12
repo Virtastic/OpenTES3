@@ -25,15 +25,29 @@
 //                              server cannot see did it: gold fell in the same declaration, or a
 //                              merchant purse rose within the window (purchase);
 //   unexplained                nothing at all.
-// Wildcard credits (a content-ref pickup names no record id on the wire; a journal reward names
-// none) explain any id, a bounded number of times: they are the main hole a cheat could ride.
+// Wildcard credits (a content-ref pickup from an older client names no record id; a journal
+// reward from an older client names none) explain any id, a bounded number of times: they are the
+// main hole a cheat could ride. OT3-314: each `explained` is also counted by what it rests on
+// (omwmp_item_explained_total{basis=exact|wildcard|class}).
+//
+// THE INVARIANT (OT3-314): A CREDIT CLASSIFIES, IT NEVER GRANTS. Nothing here is read by the
+// code that accepts or refuses a declaration (playerstate.ts handleInventory runs its caps before
+// observe() and never asks this module anything), so a credit -- server-seen or client-reported
+// -- can at most move an increase from `unexplained` to `explained`. It cannot make a refused
+// declaration land, raise a cap, add an item, or outlive CREDIT_BACK_MS. That is why a CLIENT
+// may report credits at all (reportCredits: the record id it picked up, what a barter moved, what
+// a script gave it): a lying client gains a cleaner tally, never an item, and every client
+// report is held to a per-character budget so it cannot flush the ring of the server-seen ones.
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
 
 export type ItemSourceMode = 'observe' | 'off';
-export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase';
+export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
+  | 'barter' | 'grant' | 'harvest' | 'alchemy'; // OT3-314: client-reported (reportCredits)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
+/** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
+export type ExplainBasis = 'exact' | 'wildcard' | 'class';
 
 export const CREDIT_BACK_MS = 30_000; // the same window economy.ts gives a gold hint
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
@@ -44,6 +58,11 @@ const WILDCARD_USES: Partial<Record<CreditKind, number>> = { pickup: 1, quest: 4
 const LOG_EVERY_MS = 10_000;          // per character
 const LOG_PER_MINUTE = 30;            // whole process
 const LAST_CREDITS = 5;
+// OT3-314: client-reported credits per character per minute (entries, not messages), and the
+// largest count one entry may name. A real session reports a few per minute (a barter, a quest
+// reward, a pickup); a client over budget loses the excess, never the declaration.
+export const REPORT_ENTRIES_PER_MIN = 60;
+export const REPORT_MAX_N = 1000;
 
 interface Credit { kind: CreditKind; id: string | undefined; n: number; at: number; cellKey: string | undefined }
 interface Pending { id: string; n: number; at: number; cellKey: string | undefined; value: number | undefined }
@@ -56,6 +75,9 @@ interface CharState {
   unexplainedValue: number;
   likely: number;
   explained: number;
+  explainedExact: number;
+  explainedWildcard: number;
+  budget: { at: number; n: number };
   lastLogAt: number;
   suppressed: number;
   accountKey: string;
@@ -63,6 +85,7 @@ interface CharState {
 
 export interface ItemSourceTally {
   unexplained: number; unexplainedItems: number; unexplainedValue: number; likely: number; explained: number;
+  explainedExact: number; explainedWildcard: number; // OT3-314 (the rest of `explained` is a benign class)
 }
 
 const isGenerated = (id: string) => id.startsWith('$') || id.startsWith('generated:');
@@ -81,7 +104,8 @@ export class ItemSources {
     if (!s) {
       if (this.chars.size >= MAX_CHARS) this.chars.delete(this.chars.keys().next().value!);
       s = { ring: new Array(RING), head: 0, pending: [], unexplained: 0, unexplainedCount: 0, unexplainedValue: 0,
-        likely: 0, explained: 0, lastLogAt: 0, suppressed: 0, accountKey };
+        likely: 0, explained: 0, explainedExact: 0, explainedWildcard: 0, budget: { at: 0, n: 0 },
+        lastLogAt: 0, suppressed: 0, accountKey };
       this.chars.set(charId, s);
     }
     return s;
@@ -104,7 +128,7 @@ export class ItemSources {
       left -= lid === undefined ? 1 : take;
       if (pd.n === 0) {
         s.pending.splice(i--, 1);
-        this.count(s, 'explained', kind);
+        this.count(s, 'explained', kind, lid === undefined ? 'wildcard' : 'exact');
       }
     }
     if (left <= 0) return;
@@ -112,6 +136,35 @@ export class ItemSources {
     if (slot) { slot.kind = kind; slot.id = lid; slot.n = left; slot.at = now; slot.cellKey = cellKey; }
     else s.ring[s.head] = { kind, id: lid, n: left, at: now, cellKey };
     s.head = (s.head + 1) % RING;
+  }
+
+  /**
+   * OT3-314: credits a CLIENT reported (the record id it picked up, what a barter moved, what a
+   * script gave it). Same effect as credit() -- classification only, see THE INVARIANT above --
+   * but budgeted: at most REPORT_ENTRIES_PER_MIN entries per character per minute, each entry's
+   * count capped at REPORT_MAX_N, an entry without a usable id or count dropped. Returns how
+   * many entries were taken.
+   */
+  reportCredits(p: Player, kind: CreditKind, items: readonly { id: string; n: number }[], cellKey?: string, now = Date.now()): number {
+    if (this.mode === 'off' || p.system === true || !p.charId) return 0;
+    const s = this.state(p.charId, p.accountKey);
+    if (now - s.budget.at >= 60_000) s.budget = { at: now, n: 0 };
+    let taken = 0;
+    for (const it of items) {
+      if (typeof it.id !== 'string' || it.id === '' || !Number.isInteger(it.n) || it.n < 1) {
+        metrics.itemCreditReports.inc({ kind, result: 'invalid' });
+        continue;
+      }
+      if (s.budget.n >= REPORT_ENTRIES_PER_MIN) {
+        metrics.itemCreditReports.inc({ kind, result: 'over_budget' });
+        continue;
+      }
+      s.budget.n++;
+      taken++;
+      metrics.itemCreditReports.inc({ kind, result: 'accepted' });
+      this.credit(p, kind, it.id, Math.min(it.n, REPORT_MAX_N), cellKey, now);
+    }
+    return taken;
   }
 
   /**
@@ -139,13 +192,13 @@ export class ItemSources {
       const d = e.n - (before.get(e.id) ?? 0);
       if (d <= 0) continue;
       const id = e.id.toLowerCase();
-      if (baseline) { this.count(s, 'explained', 'baseline'); continue; }
-      if (p.inChargen === true) { this.count(s, 'explained', 'chargen'); continue; }
-      if (id.startsWith('bound_')) { this.count(s, 'explained', 'bound'); continue; } // conjured, temporary
-      if (isGenerated(id)) { this.count(s, 'explained', 'crafted'); continue; } // brewed / enchanted
-      if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`); continue; }
-      const { left, kind } = this.match(s, id, d, now);
-      if (left === 0) { this.count(s, 'explained', kind!); continue; }
+      if (baseline) { this.count(s, 'explained', 'baseline', 'class'); continue; }
+      if (p.inChargen === true) { this.count(s, 'explained', 'chargen', 'class'); continue; }
+      if (id.startsWith('bound_')) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
+      if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
+      if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
+      const { left, kind, wild } = this.match(s, id, d, now);
+      if (left === 0) { this.count(s, 'explained', kind!, wild ? 'wildcard' : 'exact'); continue; }
       // Purchase: the server sees the purse, not the sale. Gold leaving in the same declaration
       // (or a merchant purse that rose within the window) is the sound tell of a barter buy.
       if (id !== 'gold_001' && goldDelta < 0) { this.count(s, 'unobservable-source-likely', 'purchase_gold_fell'); continue; }
@@ -163,7 +216,7 @@ export class ItemSources {
   tally(charId: string): ItemSourceTally | undefined {
     const s = this.chars.get(charId);
     return s && { unexplained: s.unexplained, unexplainedItems: s.unexplainedCount, unexplainedValue: s.unexplainedValue,
-      likely: s.likely, explained: s.explained };
+      likely: s.likely, explained: s.explained, explainedExact: s.explainedExact, explainedWildcard: s.explainedWildcard };
   }
 
   /** Characters with at least one unexplained increase, worst first (the admin overview). */
@@ -173,8 +226,9 @@ export class ItemSources {
     return out.sort((a, b) => b.unexplained - a.unexplained).slice(0, limit);
   }
 
-  private match(s: CharState, id: string, need: number, now: number, only?: CreditKind): { left: number; kind: CreditKind | undefined } {
+  private match(s: CharState, id: string, need: number, now: number, only?: CreditKind): { left: number; kind: CreditKind | undefined; wild: boolean } {
     let kind: CreditKind | undefined;
+    let wild = false; // any part of it rode a wildcard
     // Exact ids first (newest first), then wildcards: a named credit is spent before a guess.
     for (let pass = 0; pass < 2 && need > 0; pass++) {
       for (let k = 1; k <= RING && need > 0; k++) {
@@ -182,11 +236,11 @@ export class ItemSources {
         if (!c || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
         if (only ? c.kind !== only : c.kind === 'purchase') continue;
         if (pass === 0 ? c.id !== id : c.id !== undefined) continue;
-        if (pass === 0) { const t = Math.min(c.n, need); c.n -= t; need -= t; } else { c.n -= 1; need = 0; }
+        if (pass === 0) { const t = Math.min(c.n, need); c.n -= t; need -= t; } else { c.n -= 1; need = 0; wild = true; }
         kind ??= c.kind;
       }
     }
-    return { left: need, kind };
+    return { left: need, kind, wild };
   }
 
   private settle(charId: string, s: CharState, now: number): void {
@@ -198,9 +252,14 @@ export class ItemSources {
     }
   }
 
-  private count(s: CharState, result: ItemResult, source: string): void {
+  private count(s: CharState, result: ItemResult, source: string, basis?: ExplainBasis): void {
     metrics.itemIncrease.inc({ result, source });
-    if (result === 'explained') s.explained++;
+    if (result === 'explained') {
+      s.explained++;
+      metrics.itemExplained.inc({ basis: basis ?? 'class' });
+      if (basis === 'exact') s.explainedExact++;
+      else if (basis === 'wildcard') s.explainedWildcard++;
+    }
     else if (result === 'unobservable-source-likely') s.likely++;
   }
 
