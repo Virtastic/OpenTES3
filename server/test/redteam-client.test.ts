@@ -85,10 +85,22 @@ test('#359 an active effect needs a source the player has, and adds are budgeted
   await settle();
   c.sendEvent('PlayerActiveSpells', { add: [{ key: '2', id: rid, effects: [0, 1, 2, 3, 4, 5, 6, 7] }], remove: [] });
   await peer.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === c.playerId);
+  // OT3-278 (false-positives F7): an honest second (third, fourth) maximal self-buff in the window
+  // reaches the avatar whole; past the 4,000 budget the add is CLAMPED and the client told.
+  for (let k = 3; k <= 6; k++) {
+    peer.inbox.events.length = 0;
+    c.sendEvent('PlayerActiveSpells', { add: [{ key: String(k), id: rid, effects: [0, 1, 2, 3, 4, 5, 6, 7] }], remove: [] });
+    const ev = await peer.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === c.playerId);
+    const op = (ev.value as { add: { mags?: number[] }[] }).add[0]!;
+    assert.equal(op.mags, undefined, `buff ${k} was cut although under the budget`);
+  }
+  const told = c.waitEvent('Refused', (v) => (v as { what?: string }).what === 'active_spell_magnitude');
   peer.inbox.events.length = 0;
-  c.sendEvent('PlayerActiveSpells', { add: [{ key: '3', id: rid, effects: [0, 1, 2, 3, 4, 5, 6, 7] }], remove: [] }); // 800 more in the window
-  await fence(c, peer);
-  assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'the magnitude budget did not hold');
+  c.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: rid, effects: [0, 1, 2, 3, 4, 5, 6, 7] }], remove: [] }); // 5,600 in the window
+  const ev = await peer.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === c.playerId);
+  const mags = (ev.value as { add: { mags?: number[] }[] }).add[0]!.mags!;
+  assert.ok(mags.reduce((a, b) => a + b, 0) <= 0, `the magnitude budget did not hold: ${JSON.stringify(mags)}`);
+  await told;
 });
 
 // A potion looted (or bought) and drunk before the 2 s inventory snapshot was never in the doc:

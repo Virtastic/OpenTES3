@@ -1896,18 +1896,25 @@ const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 // magnitude they carry, per 10 s: a custom record's own magnitudeMax per effect index (the
 // exploit vector -- m7 caps it at 100 now), a nominal 50 for a retail id the server cannot
 // read. 800 is one maximal eight-effect custom spell; a potion binge is a few hundred.
+// OT3-278 (false-positives F7): 800 per 10 s was ONE such spell, and the next add was dropped
+// silently -- the player's own Fortify / Resist / Water Breathing never reached the body NPCs hit.
+// Honest worst case at the m7 cap (100 per effect): a self-buff spellmaker spell of 8 effects
+// (800) + four 4-effect brewed potions drunk back to back (1,600) + an enchanted ring cast (up
+// to 800) = 3,200. The budget is 4,000, and over it an add is CLAMPED (its rolled magnitudes
+// scaled into what is left) and the client is told (Refused), never dropped.
 const ACTIVE_MAG_WINDOW_MS = 10_000;
-const ACTIVE_MAG_BUDGET = 800;
+const ACTIVE_MAG_BUDGET = 4_000;
 const NOMINAL_EFFECT_MAG = 50;
-function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {
+function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
   const data = ctx.recordOf?.(op.id)?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
   const fx = Array.isArray(data?.effects) ? data.effects : undefined;
-  let sum = 0;
-  for (const i of op.effects ?? []) {
+  return (op.effects ?? []).map((i) => {
     const m = fx?.[i]?.magnitudeMax;
-    sum += typeof m === 'number' && Number.isFinite(m) ? Math.max(0, m) : NOMINAL_EFFECT_MAG;
-  }
-  return sum;
+    return typeof m === 'number' && Number.isFinite(m) ? Math.max(0, m) : NOMINAL_EFFECT_MAG;
+  });
+}
+function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {
+  return effectMagnitudes(ctx, op).reduce((a, b) => a + b, 0);
 }
 type ActiveOp = { key: string; id: string; effects?: number[]; mags?: number[] };
 // The sender's ROLLED magnitude per effect (identity.lua snapActive / global.lua
@@ -1981,7 +1988,13 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     player.activeOpsWindowAt = nowMs;
     player.activeOpsInWindow = 0;
   }
-  player.activeOpsInWindow = (player.activeOpsInWindow ?? 0) + add.length + remove.length;
+  // integration (state F1 x false-positives F7): THE JOIN RESTORE IS NOT A BINGE. The effects the
+  // record carried over (doc.actives, up to 64) are re-added by the client's restore and mirrored
+  // here in one diff; they were budgeted when first applied. Each such id is exempt from the op
+  // and magnitude budgets ONCE per session (the set is taken at the first diff after the join).
+  player.restoredActives ??= new Set((ctx.store.getCached(player.charId)?.actives ?? []).map((a) => a.id));
+  const restoredOps = new Set(add.filter((op) => player.restoredActives!.delete(op.id)));
+  player.activeOpsInWindow = (player.activeOpsInWindow ?? 0) + add.length - restoredOps.size + remove.length;
   if (player.activeOpsInWindow > ACTIVE_OPS_BUDGET) {
     noteGain(ctx, player, 'active_spell_flood', { inWindow: player.activeOpsInWindow });
     return true; // consumed, not forwarded
@@ -2010,12 +2023,28 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     player.activeMagWindowAt = nowMs;
     player.activeMagInWindow = 0;
   }
-  const mag = add.reduce((n, op) => n + effectMagnitude(ctx, op), 0);
+  const mag = add.reduce((n, op) => n + (restoredOps.has(op) ? 0 : effectMagnitude(ctx, op)), 0);
   if ((player.activeMagInWindow ?? 0) + mag > ACTIVE_MAG_BUDGET) {
+    // OT3-278 (F7): clamped, not dropped. Ops are charged in order; the first that does not fit
+    // and every later one carry their magnitudes scaled into what is left (0 once it is spent).
     noteGain(ctx, player, 'active_spell_magnitude', { magnitude: mag, inWindow: player.activeMagInWindow ?? 0 });
-    return true; // consumed, not forwarded
+    let left = Math.max(0, ACTIVE_MAG_BUDGET - (player.activeMagInWindow ?? 0));
+    for (let k = 0; k < add.length; k++) {
+      const op = add[k]!;
+      if (restoredOps.has(op)) continue; // carried over by the record: not charged, not scaled
+      const maxes = effectMagnitudes(ctx, op);
+      const m = maxes.reduce((a, b) => a + b, 0);
+      if (m <= left) { left -= m; continue; }
+      const f = m > 0 ? left / m : 0;
+      const rolled = op.mags ?? maxes;
+      add[k] = { ...op, mags: rolled.map((r) => (r < 0 ? -1 : Math.floor(r * f))) };
+      left = 0;
+    }
+    player.activeMagInWindow = ACTIVE_MAG_BUDGET;
+    refusals.refuse(player, 'active_spell_magnitude', 'clamped', { detail: { magnitude: mag } });
+  } else {
+    player.activeMagInWindow = (player.activeMagInWindow ?? 0) + mag;
   }
-  player.activeMagInWindow = (player.activeMagInWindow ?? 0) + mag;
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();

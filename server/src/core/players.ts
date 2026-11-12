@@ -195,6 +195,9 @@ export interface Player {
   // #359: Σ(magnitude) of PlayerActiveSpells adds in the current window (playerstate.ts).
   activeMagWindowAt?: number;
   activeMagInWindow?: number;
+  // integration (OT3-278): ids of doc.actives at the first active diff after the join; each is
+  // exempt from the active-spell budgets once (the restore's re-adds). playerstate.ts.
+  restoredActives?: Set<string>;
   recentlyUsed?: Map<string, number>; // record id -> when it left the inventory (#359)
   /** OT3-278 (wire F4): the last equipment this client reported, and a pending re-check of the
    *  slots whose items the server did not yet see it hold. */
