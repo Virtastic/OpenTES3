@@ -278,7 +278,8 @@ namespace MWScript
                         ptr, osg::Vec3f(ax, ay, angle), MWBase::RotationFlag_none);
                 if (note)
                     noteScriptMove(ptr, noteCell, false);
-                notePose(ptr, moveEffectCell(ptr)); // OT3-307
+                if (MWMP::worldScriptRunning()) // OT3-307; off mode: no cell key built per frame
+                    notePose(ptr, moveEffectCell(ptr));
             }
         };
 
@@ -791,7 +792,8 @@ namespace MWScript
                 else if (axis == "y")
                     rot.y() += rotation;
                 MWBase::Environment::get().getWorld()->rotateObject(ptr, rot);
-                notePose(ptr, moveEffectCell(ptr)); // OT3-307: per frame; the latest pose is kept
+                if (MWMP::worldScriptRunning()) // OT3-307: per frame; the latest pose is kept
+                    notePose(ptr, moveEffectCell(ptr));
             }
         };
 

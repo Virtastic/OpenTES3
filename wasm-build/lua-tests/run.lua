@@ -9118,6 +9118,17 @@ do
   check('...once', #sent == 1)
   check('a pose is consumed before the meter', fx.take({ kind = 'pose', ref = gate, cellKey = 'x', x = 0 }, now) == true)
   sent = {}
+  fx.flushPoses(now + 1); sent = {} -- the gate's pose above
+  local wheel = { id = 'wheel1', isValid = function() return true end }
+  local t0 = 500
+  for i = 0, 89 do -- three seconds of a wheel that never stops
+    fx.take({ kind = 'pose', ref = wheel, cellKey = 'x', x = 0, y = 0, z = 0, rotX = 0, rotY = 0, rotZ = i * 0.05 }, t0 + i / 30)
+    fx.flushPoses(t0 + i / 30)
+  end
+  check('an object that never rests still goes out, once per POSE_MAX_WAIT_S (not a frame)',
+    #sent == 1 and sent[1].name == 'ObjectPose' and sent[1].body.ref == wheel, tostring(#sent))
+  fx.flushPoses(t0 + 10)
+  sent = {}
   local lava = { id = 'lava1', isValid = function() return true end }
   local loop = { kind = 'soundloop', ref = lava, cellKey = 'x', recordId = 'lava layer', value = 1, pitch = 1 }
   check('a first loop note is queued', fx.take(loop, 200) == false)
@@ -9179,6 +9190,46 @@ do
     and ops[4][1] == 'play' and ops[4][3] == me)
   fx.handlers.MP_ScriptMessage({ text = 'This door is blocked.' })
   check('a message is handed to the player script', ops[5][1] == 'event' and ops[5][2] == 'MP_ScriptMessage' and ops[5][3].text == 'This door is blocked.')
+  -- The composition with real numbers: osg::Quat as the engine has it (Quat(angle, axis), its
+  -- operator* and rotation of a vector), the Lua product as utilpackage.cpp defines it (a * b =
+  -- TransformQ{ b.mQ * a.mQ }), against Misc::Convert::makeOsgQuat, and back through
+  -- Misc::toEulerAnglesZYX (what teleport stores for a non-actor): the client keeps the peer's angles.
+  do
+    local function Q(a, x, y, z) local s = math.sin(a / 2); return { x * s, y * s, z * s, math.cos(a / 2) } end
+    local function qmul(l, r)
+      return { r[4]*l[1] + r[1]*l[4] + r[2]*l[3] - r[3]*l[2], r[4]*l[2] - r[1]*l[3] + r[2]*l[4] + r[3]*l[1],
+               r[4]*l[3] + r[1]*l[2] - r[2]*l[1] + r[3]*l[4], r[4]*l[4] - r[1]*l[1] - r[2]*l[2] - r[3]*l[3] }
+    end
+    local function cross(a, b) return { a[2]*b[3] - a[3]*b[2], a[3]*b[1] - a[1]*b[3], a[1]*b[2] - a[2]*b[1] } end
+    local function qv(q, v)
+      local u = { q[1], q[2], q[3] }; local uv = cross(u, v); local uuv = cross(u, uv)
+      return { v[1] + 2*q[4]*uv[1] + 2*uuv[1], v[2] + 2*q[4]*uv[2] + 2*uuv[2], v[3] + 2*q[4]*uv[3] + 2*uuv[3] }
+    end
+    local function unit(v) local l = math.sqrt(v[1]^2 + v[2]^2 + v[3]^2); return { v[1]/l, v[2]/l, v[3]/l } end
+    local function eulerZYX(q)
+      local f, u = unit(qv(q, { 0, 1, 0 })), unit(qv(q, { 0, 0, 1 }))
+      local y = -math.asin(u[1]); local x = math.atan2(u[2], u[3])
+      local fz = qv(qmul(Q(x, 1, 0, 0), Q(y, 0, 1, 0)), f)
+      return x, y, math.atan2(fz[1], fz[2])
+    end
+    local qmt = {}
+    qmt.__mul = function(a, b) return setmetatable({ q = qmul(b.q, a.q) }, qmt) end
+    util.transform = {
+      rotateX = function(a) return setmetatable({ q = Q(a, -1, 0, 0) }, qmt) end,
+      rotateY = function(a) return setmetatable({ q = Q(a, 0, -1, 0) }, qmt) end,
+      rotateZ = function(a) return setmetatable({ q = Q(a, 0, 0, -1) }, qmt) end,
+    }
+    local worst, back = 0, 0
+    for _, t in ipairs({ { 0, 0, 1.5 }, { 1.92, 0, 1.5708 }, { 0.3, -0.7, 2.9 }, { -2.5, 1.2, -0.4 }, { 3.0, 0.1, -3.0 } }) do
+      local lq = fx.rotationOf(t[1], t[2], t[3]).q
+      local eq = qmul(qmul(Q(t[3], 0, 0, -1), Q(t[2], 0, -1, 0)), Q(t[1], -1, 0, 0))
+      for i = 1, 4 do worst = math.max(worst, math.abs(lq[i] - eq[i])) end
+      local x, y, z = eulerZYX(lq)
+      back = math.max(back, math.abs(x - t[1]), math.abs(y - t[2]), math.abs(z - t[3]))
+    end
+    check('rotationOf is makeOsgQuat for known angle triples, and teleport keeps the same three angles',
+      worst < 1e-9 and back < 1e-6, string.format('quat %.2g, angles %.2g', worst, back))
+  end
   package.loaded['scripts.mp.scriptfx'] = nil
 end
 

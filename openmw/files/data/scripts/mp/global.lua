@@ -2697,7 +2697,7 @@ local eventHandlers = {
     -- OT3-307: objpose:<recordId> -- the pose of the nearest content ref of that record on THIS
     -- engine, published as objPose = "<recordId>|<rotX>|<rotY>|<rotZ>|<x>|<y>|<z>" (radians, the
     -- angles a teleport with obj.rotation would keep): a world script's Rotate on the peer
-    -- reaches this copy as ObjectPose (s216).
+    -- reaches this copy as ObjectPose (s225).
     mpTestObjPose = function(data)
         local best = nearestContentRef(data.id, function() return true end)
         if not best then mp.set('objPose', 'none'); return end

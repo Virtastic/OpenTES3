@@ -1445,7 +1445,7 @@ local function dispatch(cmd)
         -- (a lever, a crank, a chest), through the engine's own activation (s211).
         local actRec = cmd:match('^activate:(.+)$')
         if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
-        -- objpose:<recordId>: publish objPose for the nearest ref of that record (s216, OT3-307).
+        -- objpose:<recordId>: publish objPose for the nearest ref of that record (s225, OT3-307).
         local poseRec = cmd:match('^objpose:(.+)$')
         if poseRec then core.sendGlobalEvent('mpTestObjPose', { id = poseRec }) end
         -- mwscript:<recordId>:<line>: one MWScript line on the nearest content ref of that
@@ -1858,7 +1858,7 @@ local script = {
         MP_ScriptMessage = function(data)
             if type(data.text) == 'string' and data.text ~= '' then
                 pcall(ui.showMessage, data.text)
-                mp.set('scriptMessage', data.text) -- the page mirror (s216 reads it)
+                mp.set('scriptMessage', data.text) -- the page mirror (s225 reads it)
             end
         end,
         -- M2 respawn: global.lua already teleported us; revive + optionally top up stats.

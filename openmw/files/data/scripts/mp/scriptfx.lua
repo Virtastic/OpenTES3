@@ -22,6 +22,8 @@ local util = require('openmw.util')
 local M = {}
 
 M.POSE_SETTLE_S = 0.3
+-- An object a script never lets rest (a turning wheel) still goes out, its latest pose this often.
+M.POSE_MAX_WAIT_S = 2
 M.LOOP_REFRESH_S = 30
 M.MAX_TEXT = 512
 local MAX_LOOPS = 256
@@ -29,7 +31,7 @@ local SOUND_MODE = { sound3d = 'once', soundloop = 'loop', soundstop = 'stop' }
 
 -- injected by objects.init: { sendAddressed, send, resolveBody, cellArgFor, teleport, playerFn }
 local deps = {}
-local settling = {} -- obj.id -> { obj, n, at }: a pose not yet at rest
+local settling = {} -- obj.id -> { obj, n, at, since }: a pose not yet at rest
 local loopsSent, loopsSentN = {}, 0 -- 'objId|sound' -> realtime it last went out
 
 function M.init(d) deps = d or {} end
@@ -60,7 +62,8 @@ function M.take(n, now)
     if n.kind == 'pose' then
         local obj = n.ref
         if obj and obj.id and str(n.cellKey) and type(n.x) == 'number' then
-            settling[obj.id] = { obj = obj, n = n, at = now }
+            local prev = settling[obj.id]
+            settling[obj.id] = { obj = obj, n = n, at = now, since = prev and prev.since or now }
         end
         return true
     elseif n.kind == 'soundloop' then
@@ -111,10 +114,11 @@ end
 
 M.KINDS = { messagebox = true, sound2d = true, sound3d = true, soundloop = true, soundstop = true }
 
--- Every frame on the peer: each pose that has not changed for POSE_SETTLE_S goes out once.
+-- Every frame on the peer: each pose that has not changed for POSE_SETTLE_S goes out once
+-- (and one still changing after POSE_MAX_WAIT_S goes out as it stands, then waits again).
 function M.flushPoses(now)
     for id, p in pairs(settling) do
-        if now - p.at >= M.POSE_SETTLE_S then
+        if now - p.at >= M.POSE_SETTLE_S or now - p.since >= M.POSE_MAX_WAIT_S then
             settling[id] = nil
             local n = p.n
             if valid(p.obj) then

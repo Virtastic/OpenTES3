@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s223: WITH SCRIPT CLASSES ON, WHAT A WORLD SCRIPT SHOWS ON THE PEER REACHES THE PLAYERS
+// s225: WITH SCRIPT CLASSES ON, WHAT A WORLD SCRIPT SHOWS ON THE PEER REACHES THE PLAYERS
 // (OT3-307; PROTOCOL.md ObjectPose / ScriptSound / ScriptMessage).
 //
 // THE SWITCH: `[sharing] scriptClasses = true` with the scanner's real tables (_phase.mjs), so
