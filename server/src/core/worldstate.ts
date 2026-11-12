@@ -534,6 +534,9 @@ export class WorldState {
     this.stashes = keys;
   }
 
+  /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
+  questItemsCarriedBy?: (recordId: string) => string[];
+
   setQuestItems(ids: Iterable<string>): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
   }
@@ -2248,7 +2251,10 @@ export class WorldState {
       // OT3-278: QUEST ITEMS STAY ON THE BODY. The strip is against minting artifacts, not
       // against the note or key a quest needs from this NPC; `keep` names them (the content
       // table's short list) so every engine's strip leaves them.
-      const keep = [...this.questItems].slice(0, MAX_STRIP_KEEP);
+      // Integration: with the generated list (~290 ids on retail) the whole set no longer fits
+      // MAX_STRIP_KEEP, so this actor's own quest items (questCarriers) go first.
+      const carried = this.questItemsCarriedBy?.(killedRecordId) ?? [];
+      const keep = [...new Set([...carried, ...this.questItems])].slice(0, MAX_STRIP_KEEP);
       this.relayActor(cellKey, -1, 'ActorStripLoot', { ...objRefToJs(ref), cellKey, reason: 'unique', ...(keep.length ? { keep } : {}) }, ref.key);
       // The canonical corpse is empty too. The holder snapshots the fresh corpse before its own
       // strip lands, and that first open became the contents: the next looter's ContainerState

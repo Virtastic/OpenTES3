@@ -298,6 +298,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
   logProfileCheck(config, log, phaseTablesDir);
   world.setQuestItems(contentTable.questItems);
+  world.questItemsCarriedBy = (rid) => contentTable.questItemsCarriedBy(rid); // integration: ActorStripLoot keep order
   world.setStashes(contentTable.stashes); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
