@@ -271,6 +271,7 @@ local FAIL_TEXT = {
     SHUTDOWN = 'the server shut down',
     TEST_BUILD = 'this client is a test build; load the release game', -- OT3-302
     UNREACHABLE = 'could not reach the server',
+    CLIENT_ERROR = 'joining failed (a client error; it was logged)', -- OT3-278: net.lua setupFailures
 }
 
 local wasJoined = false

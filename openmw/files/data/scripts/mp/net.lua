@@ -5,6 +5,7 @@ local core = require('openmw.core')
 local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
+local guard = require('scripts.mp.guard') -- OT3-278
 -- OT3-302: the same read as player.lua's TEST_HOOKS gate, so the hello and the hooks agree.
 local BUILD_TEST_HOOKS = (function()
     local ok, flags = pcall(require, 'scripts.mp.buildflags')
@@ -110,6 +111,12 @@ local reconnectAt = nil -- real time to redial at, nil = not scheduled
 -- oscillates Reconnecting -> Connecting -> (closed) -> Reconnecting on every failed dial,
 -- so keying "should I retry?" off the state alone gives up after exactly one attempt.
 local reconnecting = false
+-- OT3-278: a session handler that threw while joining (HelloOk, Welcome) left the client in
+-- Authing for good: no pcall around dispatch, and the receive watchdog runs only when Joined.
+-- It now fails CLOSED: the error is shown (lastError CLIENT_ERROR), the socket is closed and
+-- redialled on the backoff, SETUP_TRIES times, then Failed.
+local setupFailures, SETUP_TRIES = 0, 3
+local redialAfterSetupError = false
 
 -- Set by global.lua, the same way objects.init takes a noticeFn: this module cannot reach the
 -- player script itself, and on the headless sim peer there is no player to tell, so an unset
@@ -361,6 +368,14 @@ function net.onClose()
     -- only THIS close is excused.
     if closingForSwitch then
         closingForSwitch = false
+        return
+    end
+    -- OT3-278: our own hang-up after a join step threw (net.onJson): redial on the backoff, on
+    -- the token the Welcome may already have handed us.
+    if redialAfterSetupError then
+        redialAfterSetupError = false
+        if net.resumeToken then authMode = 'resume'; triedResume = false end
+        scheduleReconnect()
         return
     end
     -- PROTOCOL.md has no in-band "account already exists" reply: a failed SessionRegister is a
@@ -635,10 +650,15 @@ dispatch.SessionWelcome = function(msg)
     net.characterId = tostring(msg.characterId or '')
     net.profile = (type(msg.profile) == 'table' and msg.profile ~= json.null) and msg.profile or {}
     desiredCharId = nil -- confirmed (or refused before we got here); default is right now
-    if net.onCharacters then net.onCharacters() end
+    -- OT3-278: the callback and the mirrors are not the join: one that throws (json.null in a
+    -- slot list) must not stop SessionReady below.
+    if net.onCharacters then
+        local okC, errC = pcall(net.onCharacters)
+        if not okC then guard.log('handler', 'session.onCharacters', errC) end
+    end
     mp.set('characterId', net.characterId)
     mp.set('characterCount', tostring(#net.characters))
-    mp.set('characters', json.encode(net.characters))
+    pcall(function() mp.set('characters', json.encode(net.characters)) end)
     mp.set('profileRequired', tostring(net.profile.required == true))
     -- SSO already captured the email; the picker only has to ask for a handle, and it needs
     -- the address to send back with it (ProfileSetup takes both).
@@ -663,6 +683,8 @@ dispatch.SessionWelcome = function(msg)
     end
     send({ t = 'SessionReady' })
     everJoined = true
+    setupFailures = 0
+    if net.lastError == 'CLIENT_ERROR' then net.lastError, net.lastErrorDetail = nil, nil end
     setState('Joined')
 end
 
@@ -751,7 +773,24 @@ function net.onJson(str)
     end
     local handler = dispatch[msg.t]
     if handler then
-        handler(msg)
+        -- OT3-278: isolated; a join step that threw fails closed (see setupFailures).
+        local okH, errH = pcall(handler, msg)
+        if not okH then
+            guard.log('handler', 'session.' .. msg.t, errH)
+            if (msg.t == 'SessionWelcome' or msg.t == 'SessionHelloOk')
+                and net.state ~= 'Joined' and net.state ~= 'ProfileNeeded' then
+                setupFailures = setupFailures + 1
+                net.lastError = 'CLIENT_ERROR'
+                net.lastErrorDetail = 'joining failed: ' .. tostring(errH)
+                mp.set('lastError', 'CLIENT_ERROR ' .. net.lastErrorDetail)
+                if setupFailures < SETUP_TRIES then
+                    redialAfterSetupError = true
+                else
+                    setState('Failed')
+                end
+                pcall(mp.disconnect)
+            end
+        end
     else
         print('[mp] unhandled session message: ' .. msg.t)
     end

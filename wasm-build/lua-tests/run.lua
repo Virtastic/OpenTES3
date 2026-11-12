@@ -10850,6 +10850,45 @@ do
   end
 end
 
+-- Finding 21: a throw inside SessionWelcome stranded the client in Authing.
+do
+  fresh()
+  package.loaded['scripts.mp.guard'] = nil
+  local env = stubs.install({})
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  local mpm = package.loaded['openmw.mp']
+  local function welcome() return json.encode({ t = 'SessionWelcome', playerId = 3, sessionToken = 'tok', characters = {} }) end
+  net.onCharacters = function() error('json.null in a slot') end
+  local logged, ok = captureLog(function() net.onJson(welcome()) end)
+  check('SessionWelcome: a throwing onCharacters callback is logged and the join still completes',
+    ok and net.state == 'Joined' and saidLine(logged, '[mp] handler session.onCharacters failed'), net.state)
+  fresh()
+  package.loaded['scripts.mp.guard'] = nil
+  env = stubs.install({})
+  net = require('scripts.mp.net')
+  json = require('scripts.mp.json')
+  mpm = package.loaded['openmw.mp']
+  mpm.setResumeToken = function() error('storage refused') end
+  local disconnects = 0
+  mpm.disconnect = function() disconnects = disconnects + 1 end
+  local states = {}
+  logged, ok = captureLog(function()
+    for _ = 1, 3 do
+      net.onJson(welcome())
+      states[#states + 1] = net.state
+      net.onClose()
+      states[#states + 1] = net.state
+    end
+  end)
+  check('a Welcome that throws fails closed: shown (CLIENT_ERROR), hung up and redialled, then Failed after 3 (never stuck in Authing)',
+    ok and disconnects == 3 and states[2] == 'Reconnecting' and states[4] == 'Reconnecting' and states[6] == 'Failed'
+      and net.lastError == 'CLIENT_ERROR' and saidLine(logged, '[mp] handler session.SessionWelcome failed')
+      and (env.calls.testSet['lastError'] or ''):find('CLIENT_ERROR', 1, true) ~= nil,
+    table.concat(states, ','))
+  fresh()
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
