@@ -879,13 +879,13 @@ local function tickMap(now)
     if now - lastMapFlush < MAP_FLUSH then return end
     lastMapFlush = now
     local keys = {}
-    for key in pairs(exploredPending) do
-        keys[#keys + 1] = key
-        exploredSent[key] = true
-    end
+    for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
-    exploredPending = {}
     mp.sendEvent('WorldMapExplored', { cellKeys = keys })
+    -- OT3-278: remembered as sent only once the send went out (it is tried again at the next
+    -- flush otherwise; the cells were marked sent and dropped before it).
+    for _, key in ipairs(keys) do exploredSent[key] = true end
+    exploredPending = {}
 end
 
 -- ================================================================== tick / mirror
@@ -945,17 +945,19 @@ local function tickRecordDeps(now)
 end
 
 function worldmp.tick(now)
-    tickRecordDeps(now)
+    -- OT3-278: each isolated (guard.step): the clock, the weather, the map and the mirror do not
+    -- depend on each other, and one that threw skipped every later one.
+    guard.step('worldmp.tickRecordDeps', tickRecordDeps, now)
     if now >= nextTickAt then
         nextTickAt = now + TICK
-        tickClock(now)
-        tickRegion()
+        guard.step('worldmp.tickClock', tickClock, now)
+        guard.step('worldmp.tickRegion', tickRegion)
     end
-    tickWeather(now)
-    tickMap(now)
+    guard.step('worldmp.tickWeather', tickWeather, now)
+    guard.step('worldmp.tickMap', tickMap, now)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
-        mirror()
+        guard.step('worldmp.mirror', mirror)
     end
 end
 

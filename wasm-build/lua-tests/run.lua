@@ -10674,8 +10674,8 @@ do
   local cw, diffs = {}, 0
   local names = { containerWatch = cw, guard = freshGuard(), CONTAINER_POLL = 0.25, dropOut = function() end,
     diffContainer = function(obj) diffs = diffs + 1; if obj.bad then error("bad argument #3 to 'format' (number has no integer representation)") end end }
-  local fn, err = excerpt(OB, '    for id, watch in pairs(containerWatch) do\n        local obj = watch.obj\n',
-    '\n    for id, t in pairs(recentPickups) do', 'local now = ...', nil, names)
+  local fn, err = excerpt(OB, '        for id, watch in pairs(containerWatch) do\n            local obj = watch.obj\n',
+    '\n    end)\n\n    for id, t in pairs(recentPickups) do', 'local now = ...', nil, names)
   check('the container watch loop is where this test expects it', fn ~= nil, tostring(err))
   if fn then
     local function live(bad) return { bad = bad, isValid = function() return true end } end
@@ -11262,6 +11262,98 @@ do
   local q = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
   check('MP_ScriptClasses applies its collected table guarded (the queue is cleared, the apply cannot throw out)',
     q:find("guard.entry('ScriptClasses', applyScriptClasses, t)", 1, true) ~= nil)
+end
+
+-- Sweep (c)/(d): module ticks run their sections isolated; queues are let go before (or only
+-- after) what they feed, never between.
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.guard'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local o = io.open(OB):read('*a')
+  local tick = o:match('\nfunction objects%.tick%(now%)\n(.-)\nend\n') or ''
+  local missing = {}
+  for _, n in ipairs({ 'containerRedo', 'enablePoll', 'containerOpenPending', 'flushScriptItemOps', 'equipPending', 'doorPending',
+    'lockWatch', 'containerWatch', 'mirror' }) do
+    if not tick:find("guard.step('objects." .. n .. "'", 1, true) then missing[#missing + 1] = n end
+  end
+  check('objects.tick runs each of its sections as an isolated step', #missing == 0, table.concat(missing, ', '))
+  -- The lock watch, executed: an object valid but unreadable here is let go, the next one is read.
+  local lw, sent = {}, {}
+  local stale = { id = 'gone', isValid = function() return true end, unloaded = true }
+  local good = { id = 'ok', isValid = function() return true end }
+  local fn, err = excerpt(OB, '        for id, watch in pairs(lockWatch) do\n', '\n    end)\n\n    guard.step(\'objects.containerWatch\'',
+    'local now = ...', nil, { lockWatch = lw, scriptLockWatch = {}, pairs = pairs, pcall = pcall,
+      types = { Lockable = { isLocked = function(obj) if obj.unloaded then error('Object is not available') end; return true end,
+        getLockLevel = function() return 40 end } },
+      sendAddressed = function(name, obj, body) sent[#sent + 1] = name .. ':' .. obj.id .. ':' .. tostring(body.lockLevel) end })
+  check('the lock watch loop is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    lw.gone = { obj = stale, until_ = 1e9, locked = false }
+    lw.ok = { obj = good, until_ = 1e9, locked = false }
+    local ok, e = pcall(fn, 10)
+    check('a lock watch on an object that cannot be read here is let go; the other watch still reports',
+      ok and lw.gone == nil and lw.ok ~= nil and #sent == 1 and sent[1] == 'ObjectLock:ok:40', tostring(e) .. ' ' .. table.concat(sent, ','))
+  end
+  -- flushPackGains: a gain that cannot be reported does not poison every later flush.
+  local fp = o:match('\nfunction objects%.flushPackGains%(now%)\n(.-)\nend\n') or ''
+  check('flushPackGains takes its batch before building the report',
+    (fp:find('local gains = packGains\n    packGains = {}', 1, true) or 1e9) < (fp:find('for _, id in ipairs(ids) do', 1, true) or 0))
+  package.loaded['scripts.mp.objects'] = nil
+
+  -- world.lua: the tick's parts are steps; explored cells are remembered once sent.
+  local w = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
+  local wt = w:match('\nfunction worldmp%.tick%(now%)\n(.-)\nend\n') or ''
+  local wmissing = {}
+  for _, n in ipairs({ 'tickRecordDeps', 'tickClock', 'tickRegion', 'tickWeather', 'tickMap', 'mirror' }) do
+    if not wt:find("guard.step('worldmp." .. n .. "'", 1, true) then wmissing[#wmissing + 1] = n end
+  end
+  check('worldmp.tick runs each of its parts as an isolated step', #wmissing == 0, table.concat(wmissing, ', '))
+  local pend, sentKeys, throwSend, flushes = { ['1,2'] = true }, {}, true, 0
+  local names = { MAP_FLUSH = 1, lastMapFlush = -10, exploredPending = pend, exploredSent = sentKeys, pairs = pairs, ipairs = ipairs,
+    mp = { sendEvent = function(_, body) flushes = flushes + 1; if throwSend then error('send refused') end end } }
+  local tm, terr = excerpt('./openmw/files/data/scripts/mp/world.lua', 'local function tickMap(now)\n', '\n-- ====', nil, 'return tickMap', names)
+  check('tickMap is where this test expects it', tm ~= nil, tostring(terr))
+  if tm then
+    local tickMap = tm()
+    local ok1 = pcall(tickMap, 0)
+    throwSend = false
+    local ok2 = pcall(tickMap, 5)
+    check('tickMap: a send that threw leaves the cells pending and unsent; the next flush sends them',
+      not ok1 and ok2 and flushes == 2 and sentKeys['1,2'] == true, 'flushes=' .. flushes)
+  end
+
+  -- global.lua: notices are taken then sent one by one; the cell-change fan-out is isolated.
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local got = {}
+  local player = { sendEvent = function(_, name, n) if n.text == 'bad' then error('cannot serialize') end; got[#got + 1] = n.text end }
+  local queue = { { text = 'a' }, { text = 'bad' }, { text = 'c' } }
+  local fnN, errN = excerpt('./openmw/files/data/scripts/mp/global.lua', 'local function flushNotices()\n', '\n-- Human-readable reasons',
+    'local pendingNotices = ...', 'flushNotices(); return pendingNotices',
+    { guard = freshGuard(), playerScript = function() return player end, ipairs = ipairs })
+  check('flushNotices is where this test expects it', fnN ~= nil, tostring(errN))
+  if fnN then
+    local left
+    local logged, ok = captureLog(function() left = fnN(queue) end)
+    check('flushNotices: a notice that cannot be sent is dropped and said; the others are sent; the queue is empty',
+      ok and #got == 2 and got[1] == 'a' and got[2] == 'c' and type(left) == 'table' and #left == 0
+        and saidLine(logged, '[mp] entry notice failed'), table.concat(got, ','))
+  end
+  local pt = g:match('\nlocal function puppetTick%(%)\n(.-)\nend\n') or ''
+  check('puppetTick fans a cell change out as isolated steps (the cell is remembered before them)',
+    pt:find("guard.step('puppetTick.refreshVisibility', refreshVisibility)", 1, true) ~= nil
+      and pt:find("guard.step('puppetTick.quests.onCellChanged', quests.onCellChanged)", 1, true) ~= nil
+      and pt:find("guard.step('puppetTick.worldmp.onCellEntered', worldmp.onCellEntered, key)", 1, true) ~= nil
+      and pt:find("guard.step('puppetTick.mirrorPuppets', mirrorPuppets)", 1, true) ~= nil)
+  local st = g:match('\nlocal function selfStatesTick%(%)\n(.-)\nend\n') or ''
+  check('selfStatesTick reads the inventory before it lets the queued states go',
+    (st:find('types.Actor.inventory(player)', 1, true) or 1e9) < (st:find('pendingSelfStates = nil', 1, true) or 0))
 end
 
 -- THE COUNT (OT3-278): every entry script of mp.omwscripts is LOADED here under permissive

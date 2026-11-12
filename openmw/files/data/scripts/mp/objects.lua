@@ -939,12 +939,16 @@ function objects.flushPackGains(now)
     if not packGainAt or now < packGainAt then return end
     packGainAt = nil
     packCandidates = {} -- a pack add no plant matched is some other path's (a pickup, a take)
+    -- OT3-278: the batch is taken first: one unreadable gain threw before the table was cleared
+    -- and every later flush threw on it again (no ItemGain for the rest of the session).
+    local gains = packGains
+    packGains = {}
     local items = {}
     local ids = {}
-    for id in pairs(packGains) do ids[#ids + 1] = id end
+    for id in pairs(gains) do ids[#ids + 1] = id end
     table.sort(ids)
     for _, id in ipairs(ids) do
-        local g = packGains[id]
+        local g = gains[id]
         if g.d > 0 then
             if #items < ITEM_GAIN_MAX then
                 items[#items + 1] = { id = worldmp.toNet(id), n = g.d, why = g.why, script = g.script }
@@ -953,7 +957,6 @@ function objects.flushPackGains(now)
             end
         end
     end
-    packGains = {}
     if #items > 0 then mp.sendEvent('ItemGain', { items = items }) end
 end
 
@@ -2157,203 +2160,226 @@ end
 
 function objects.tick(now)
     frameNo = frameNo + 1
-    -- Finish container rewrites whose adds have landed since (setContainerContents).
-    for id, redo in pairs(containerRedo) do
-        if redo.gen < reconcile.generation() then
-            containerRedo[id] = nil
-            if redo.obj:isValid() then setContainerContents(redo.obj, redo.items) end
+    -- OT3-278: each section runs isolated (guard.step, '[mp] onUpdate tick objects.<section>
+    -- failed'): the tick was one chain, so a stored object that could not be read in one
+    -- section cut every later one short, frame after frame.
+    guard.step('objects.containerRedo', function()
+        -- Finish container rewrites whose adds have landed since (setContainerContents).
+        for id, redo in pairs(containerRedo) do
+            if redo.gen < reconcile.generation() then
+                containerRedo[id] = nil
+                if redo.obj:isValid() then setContainerContents(redo.obj, redo.items) end
+            end
         end
-    end
-    -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read
-    -- per object at 1 Hz) and only for the cell we are standing in. The fallback behind
-    -- onScriptNote above, for an engine baked before the choke-point hook existed.
-    if now >= nextEnablePoll then
-        nextEnablePoll = now + ENABLE_POLL
-        local player = deps.playerFn()
-        local cell = player and player.cell
-        if cell then
-            for _, obj in ipairs(cell:getAll()) do
-                if obj:isValid() and not types.Player.objectIsInstance(obj) then
-                    local on = obj.enabled
-                    local was = enableWatch[obj.id]
-                    if was == nil then
-                        enableWatch[obj.id] = on -- first sighting: baseline, never reported
-                    elseif was ~= on then
-                        enableWatch[obj.id] = on
-                        -- A client-local body (a puppet being retired: retry.remove disables it
-                        -- when the remove is refused mid-teleport) has no wire address and is
-                        -- nobody's scripted change. This poll is not a player action, so it is
-                        -- skipped rather than logged as OUTBOUND DROPPED on every join.
-                        if addrOf(obj) then
-                            sendAddressed('ObjectEnabled', obj, { enabled = on })
+    end)
+    guard.step('objects.enablePoll', function()
+        -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read
+        -- per object at 1 Hz) and only for the cell we are standing in. The fallback behind
+        -- onScriptNote above, for an engine baked before the choke-point hook existed.
+        if now >= nextEnablePoll then
+            nextEnablePoll = now + ENABLE_POLL
+            local player = deps.playerFn()
+            local cell = player and player.cell
+            if cell then
+                for _, obj in ipairs(cell:getAll()) do
+                    if obj:isValid() and not types.Player.objectIsInstance(obj) then
+                        local on = obj.enabled
+                        local was = enableWatch[obj.id]
+                        if was == nil then
+                            enableWatch[obj.id] = on -- first sighting: baseline, never reported
+                        elseif was ~= on then
+                            enableWatch[obj.id] = on
+                            -- A client-local body (a puppet being retired: retry.remove disables it
+                            -- when the remove is refused mid-teleport) has no wire address and is
+                            -- nobody's scripted change. This poll is not a player action, so it is
+                            -- skipped rather than logged as OUTBOUND DROPPED on every join.
+                            if addrOf(obj) then
+                                sendAddressed('ObjectEnabled', obj, { enabled = on })
+                            end
                         end
                     end
                 end
-            end
-            -- Locks, over the 3x3 (doors and containers only, so it stays cheap): the door a
-            -- script locks is often in the NEXT cell over from where the player stands --
-            -- an exterior loads its neighbours, and a village straddles a cell line.
-            -- On the peer, every held cell too (the dummy's 3x3 is not where the NPCs are).
-            local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
-            local cells, seen = { cell }, { [keyOf(cell)] = true }
-            local function addCell(c)
-                local k = keyOf(c)
-                if not seen[k] then seen[k] = true; cells[#cells + 1] = c end
-            end
-            if cell.isExterior then
-                for dx = -1, 1 do
-                    for dy = -1, 1 do
-                        if dx ~= 0 or dy ~= 0 then
-                            local okC, c = pcall(world.getExteriorCell, cell.gridX + dx, cell.gridY + dy)
-                            if okC and c then addCell(c) end
+                -- Locks, over the 3x3 (doors and containers only, so it stays cheap): the door a
+                -- script locks is often in the NEXT cell over from where the player stands --
+                -- an exterior loads its neighbours, and a village straddles a cell line.
+                -- On the peer, every held cell too (the dummy's 3x3 is not where the NPCs are).
+                local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
+                local cells, seen = { cell }, { [keyOf(cell)] = true }
+                local function addCell(c)
+                    local k = keyOf(c)
+                    if not seen[k] then seen[k] = true; cells[#cells + 1] = c end
+                end
+                if cell.isExterior then
+                    for dx = -1, 1 do
+                        for dy = -1, 1 do
+                            if dx ~= 0 or dy ~= 0 then
+                                local okC, c = pcall(world.getExteriorCell, cell.gridX + dx, cell.gridY + dy)
+                                if okC and c then addCell(c) end
+                            end
                         end
                     end
                 end
-            end
-            local peer = mp.isSystem()
-            if peer and deps.heldCellsFn then
-                for _, c in ipairs(deps.heldCellsFn()) do addCell(c) end
-            end
-            for _, c in ipairs(cells) do
-                for _, kind in ipairs({ types.Door, types.Container }) do
-                    local okL, list = pcall(function() return c:getAll(kind) end)
-                    for _, obj in ipairs(okL and list or {}) do
-                        if obj:isValid() then
-                            if peer and kind == types.Door and not types.Door.isTeleport(obj) then
-                                -- Door swing (#289): report once settled (Idle), like doorPending.
-                                local okS, st = pcall(types.Door.getDoorState, obj)
-                                if okS and st == types.Door.STATE.Idle then
-                                    local open = not types.Door.isClosed(obj)
-                                    local had = doorStateWatch[obj.id]
-                                    if had == nil then
-                                        doorStateWatch[obj.id] = open
-                                    elseif had ~= open then
-                                        doorStateWatch[obj.id] = open
-                                        sendAddressed('DoorState', obj, { open = open })
+                local peer = mp.isSystem()
+                if peer and deps.heldCellsFn then
+                    for _, c in ipairs(deps.heldCellsFn()) do addCell(c) end
+                end
+                for _, c in ipairs(cells) do
+                    for _, kind in ipairs({ types.Door, types.Container }) do
+                        local okL, list = pcall(function() return c:getAll(kind) end)
+                        for _, obj in ipairs(okL and list or {}) do
+                            if obj:isValid() then
+                                if peer and kind == types.Door and not types.Door.isTeleport(obj) then
+                                    -- Door swing (#289): report once settled (Idle), like doorPending.
+                                    local okS, st = pcall(types.Door.getDoorState, obj)
+                                    if okS and st == types.Door.STATE.Idle then
+                                        local open = not types.Door.isClosed(obj)
+                                        local had = doorStateWatch[obj.id]
+                                        if had == nil then
+                                            doorStateWatch[obj.id] = open
+                                        elseif had ~= open then
+                                            doorStateWatch[obj.id] = open
+                                            sendAddressed('DoorState', obj, { open = open })
+                                        end
                                     end
                                 end
-                            end
-                            local level = types.Lockable.isLocked(obj) and types.Lockable.getLockLevel(obj) or false
-                            local had = scriptLockWatch[obj.id]
-                            if had == nil then
-                                scriptLockWatch[obj.id] = level
-                            elseif had ~= level and not lockWatch[obj.id] then -- an activation's own watch reports its own
-                                scriptLockWatch[obj.id] = level
-                                local by = lockCauser[obj.id] -- OT3-283
-                                lockCauser[obj.id] = nil
-                                sendAddressed('ObjectLock', obj, { lockLevel = level or nil, by = by })
+                                local level = types.Lockable.isLocked(obj) and types.Lockable.getLockLevel(obj) or false
+                                local had = scriptLockWatch[obj.id]
+                                if had == nil then
+                                    scriptLockWatch[obj.id] = level
+                                elseif had ~= level and not lockWatch[obj.id] then -- an activation's own watch reports its own
+                                    scriptLockWatch[obj.id] = level
+                                    local by = lockCauser[obj.id] -- OT3-283
+                                    lockCauser[obj.id] = nil
+                                    sendAddressed('ObjectLock', obj, { lockLevel = level or nil, by = by })
+                                end
                             end
                         end
                     end
                 end
             end
         end
-    end
+    end)
 
-    for id, pending in pairs(containerOpenPending) do
-        if now >= pending.at then
-            containerOpenPending[id] = nil
-            local hadWatch = containerWatch[id]
-            openContainerNow(pending.obj, now, pending.live, pending.pack)
-            -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
-            if pending.once and not hadWatch then containerWatch[id] = nil end
-        end
-    end
-    objects.flushScriptItemOps(now)
-    for w in pairs(barterOpen) do
-        if now >= (w.deadline or 0) then settleBarter(w) end -- an op never answered: settle what we know
-    end
-
-    -- Put equipment back once the recreated items have landed. Applied the moment they are
-    -- all present, and abandoned at the deadline so a record that never rematerialises (a
-    -- mod removed between sessions, say) does not retry for the life of the session.
-    for id, pending in pairs(equipPending) do
-        local obj = pending.obj
-        if not (obj and obj:isValid()) then
-            equipPending[id] = nil
-        else
-            local have = {}
-            local okinv = pcall(function()
-                for _, item in ipairs(types.Actor.inventory(obj):getAll()) do have[item.recordId] = true end
-            end)
-            local ready = okinv
-            for _, rid in pairs(pending.slots) do
-                if not have[rid] then ready = false end
-            end
-            if ready or now > pending.until_ then
-                equipPending[id] = nil
-                -- ON THE ACTOR. setEquipment is Self-gated (mwlua/types/actor.cpp), so called
-                -- from here it threw inside the pcall and every merchant stayed stripped;
-                -- companion.lua is on every NPC and creature and equips itself.
-                pcall(function() obj:sendEvent('mpSetEquipment', pending.slots) end)
+    guard.step('objects.containerOpenPending', function()
+        for id, pending in pairs(containerOpenPending) do
+            if now >= pending.at then
+                containerOpenPending[id] = nil
+                local hadWatch = containerWatch[id]
+                openContainerNow(pending.obj, now, pending.live, pending.pack)
+                -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
+                if pending.once and not hadWatch then containerWatch[id] = nil end
             end
         end
-    end
+    end)
+    guard.step('objects.flushScriptItemOps', objects.flushScriptItemOps, now)
+    guard.step('objects.barterDeadline', function()
+        for w in pairs(barterOpen) do
+            if now >= (w.deadline or 0) then settleBarter(w) end -- an op never answered: settle what we know
+        end
+    end)
 
-    for id, pending in pairs(doorPending) do
-        if now >= pending.at then
-            doorPending[id] = nil
+    guard.step('objects.equipPending', function()
+        -- Put equipment back once the recreated items have landed. Applied the moment they are
+        -- all present, and abandoned at the deadline so a record that never rematerialises (a
+        -- mod removed between sessions, say) does not retry for the life of the session.
+        for id, pending in pairs(equipPending) do
             local obj = pending.obj
-            if obj:isValid() then
-                -- ONCE THE SWING IS OVER. isClosed is only true in the Idle state, and a
-                -- closing door at 90 deg/s is still Closing 0.4 s after the touch -- so every
-                -- close was reported as "open", nobody else ever saw a door shut, and the
-                -- closer found it open again on their next visit. Wait for Idle (bounded).
-                local okS, st = pcall(types.Door.getDoorState, obj)
-                local idle = not okS or st == nil or st == types.Door.STATE.Idle
-                if not idle and (pending.tries or 0) < 8 then
-                    pending.tries = (pending.tries or 0) + 1
-                    pending.at = now + 0.3
-                    doorPending[id] = pending
-                else
-                    local open = not types.Door.isClosed(obj)
-                    if pending.sent ~= open then sendAddressed('DoorState', obj, { open = open }) end
+            if not (obj and obj:isValid()) then
+                equipPending[id] = nil
+            else
+                local have = {}
+                local okinv = pcall(function()
+                    for _, item in ipairs(types.Actor.inventory(obj):getAll()) do have[item.recordId] = true end
+                end)
+                local ready = okinv
+                for _, rid in pairs(pending.slots) do
+                    if not have[rid] then ready = false end
+                end
+                if ready or now > pending.until_ then
+                    equipPending[id] = nil
+                    -- ON THE ACTOR. setEquipment is Self-gated (mwlua/types/actor.cpp), so called
+                    -- from here it threw inside the pcall and every merchant stayed stripped;
+                    -- companion.lua is on every NPC and creature and equips itself.
+                    pcall(function() obj:sendEvent('mpSetEquipment', pending.slots) end)
                 end
             end
         end
-    end
+    end)
 
-    for id, watch in pairs(lockWatch) do
-        local obj = watch.obj
-        if now > watch.until_ or not obj:isValid() then
-            lockWatch[id] = nil
-        else
-            local locked = types.Lockable.isLocked(obj)
-            if locked ~= watch.locked then
-                watch.locked = locked
-                local level = locked and types.Lockable.getLockLevel(obj) or nil
-                scriptLockWatch[id] = level or false -- the cell poll must not report it again
-                sendAddressed('ObjectLock', obj, { lockLevel = level })
+    guard.step('objects.doorPending', function()
+        for id, pending in pairs(doorPending) do
+            if now >= pending.at then
+                doorPending[id] = nil
+                local obj = pending.obj
+                if obj:isValid() then
+                    -- ONCE THE SWING IS OVER. isClosed is only true in the Idle state, and a
+                    -- closing door at 90 deg/s is still Closing 0.4 s after the touch -- so every
+                    -- close was reported as "open", nobody else ever saw a door shut, and the
+                    -- closer found it open again on their next visit. Wait for Idle (bounded).
+                    local okS, st = pcall(types.Door.getDoorState, obj)
+                    local idle = not okS or st == nil or st == types.Door.STATE.Idle
+                    if not idle and (pending.tries or 0) < 8 then
+                        pending.tries = (pending.tries or 0) + 1
+                        pending.at = now + 0.3
+                        doorPending[id] = pending
+                    else
+                        local open = not types.Door.isClosed(obj)
+                        if pending.sent ~= open then sendAddressed('DoorState', obj, { open = open }) end
+                    end
+                end
             end
         end
-    end
+    end)
 
-    for id, watch in pairs(containerWatch) do
-        local obj = watch.obj
-        if not obj:isValid() then
-            -- The object went away while we were watching it. Whatever was taken since the last
-            -- poll is UNREPORTABLE now -- the contents cannot be read and the object cannot be
-            -- addressed -- so say so rather than dropping the watch in silence. A harvested plant
-            -- that disables itself lands here.
-            dropOut('ContainerOpRequest', 'object-gone-while-watched', tostring(id))
-            containerWatch[id] = nil
-        elseif now > watch.until_ then
-            -- FINAL DIFF BEFORE LETTING GO. The window expiring is not evidence that nothing was
-            -- taken in it: the object is still valid here, so read it one last time. Dropping the
-            -- watch without this lost every take made in the last poll interval.
-            -- OT3-278: and let go FIRST: a final diff that threw left the watch in place, and it
-            -- threw again every frame, cutting the rest of objects.tick short.
-            containerWatch[id] = nil
-            guard.entry('containerWatch.final', diffContainer, obj, watch)
-        elseif now >= watch.nextPoll then
-            watch.nextPoll = now + CONTAINER_POLL
-            -- A poll that throws is retried on the next poll, three times at most, then dropped.
-            if not guard.entry('containerWatch.poll', diffContainer, obj, watch) then
-                watch.failed = (watch.failed or 0) + 1
-                if watch.failed >= 3 then containerWatch[id] = nil end
+    guard.step('objects.lockWatch', function()
+        for id, watch in pairs(lockWatch) do
+            local obj = watch.obj
+            if now > watch.until_ or not obj:isValid() then
+                lockWatch[id] = nil
+            else
+                -- OT3-278: a watched object that cannot be read here (its cell unloaded) is let
+                -- go: it threw every frame until the window closed.
+                local okL, locked = pcall(types.Lockable.isLocked, obj)
+                if not okL then
+                    lockWatch[id] = nil
+                elseif locked ~= watch.locked then
+                    watch.locked = locked
+                    local level = locked and types.Lockable.getLockLevel(obj) or nil
+                    scriptLockWatch[id] = level or false -- the cell poll must not report it again
+                    sendAddressed('ObjectLock', obj, { lockLevel = level })
+                end
             end
         end
-    end
+    end)
+
+    guard.step('objects.containerWatch', function()
+        for id, watch in pairs(containerWatch) do
+            local obj = watch.obj
+            if not obj:isValid() then
+                -- The object went away while we were watching it. Whatever was taken since the last
+                -- poll is UNREPORTABLE now -- the contents cannot be read and the object cannot be
+                -- addressed -- so say so rather than dropping the watch in silence. A harvested plant
+                -- that disables itself lands here.
+                dropOut('ContainerOpRequest', 'object-gone-while-watched', tostring(id))
+                containerWatch[id] = nil
+            elseif now > watch.until_ then
+                -- FINAL DIFF BEFORE LETTING GO. The window expiring is not evidence that nothing was
+                -- taken in it: the object is still valid here, so read it one last time. Dropping the
+                -- watch without this lost every take made in the last poll interval.
+                -- OT3-278: and let go FIRST: a final diff that threw left the watch in place, and it
+                -- threw again every frame, cutting the rest of objects.tick short.
+                containerWatch[id] = nil
+                guard.entry('containerWatch.final', diffContainer, obj, watch)
+            elseif now >= watch.nextPoll then
+                watch.nextPoll = now + CONTAINER_POLL
+                -- A poll that throws is retried on the next poll, three times at most, then dropped.
+                if not guard.entry('containerWatch.poll', diffContainer, obj, watch) then
+                    watch.failed = (watch.failed or 0) + 1
+                    if watch.failed >= 3 then containerWatch[id] = nil end
+                end
+            end
+        end
+    end)
 
     for id, t in pairs(recentPickups) do
         if now - t > ECHO_GUARD_SECONDS then recentPickups[id] = nil end
@@ -2369,29 +2395,31 @@ function objects.tick(now)
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
     end
 
-    if now - lastMirror >= 0.5 then
-        lastMirror = now
-        local netObjs = {}
-        for netId, obj in pairs(netToObj) do
-            -- OT3-278: valid is not loaded: an object whose cell unloaded throws on recordId.
-            if obj:isValid() then pcall(function() netObjs[string.format('%.0f', netId)] = obj.recordId end) end
-        end
-        mp.set('netObjects', json.encode(netObjs))
-        -- Display names of the net objects: a PLACEHOLDER stand-in still "exists", so the
-        -- scenarios have to compare the resolved record, not the count (§M7 records).
-        local netNames = {}
-        for netId, obj in pairs(netToObj) do
-            if obj:isValid() then
-                pcall(function() netNames[string.format('%.0f', netId)] = worldmp.recordNameOf(obj.recordId) or '' end)
+    guard.step('objects.mirror', function()
+        if now - lastMirror >= 0.5 then
+            lastMirror = now
+            local netObjs = {}
+            for netId, obj in pairs(netToObj) do
+                -- OT3-278: valid is not loaded: an object whose cell unloaded throws on recordId.
+                if obj:isValid() then pcall(function() netObjs[string.format('%.0f', netId)] = obj.recordId end) end
             end
+            mp.set('netObjects', json.encode(netObjs))
+            -- Display names of the net objects: a PLACEHOLDER stand-in still "exists", so the
+            -- scenarios have to compare the resolved record, not the count (§M7 records).
+            local netNames = {}
+            for netId, obj in pairs(netToObj) do
+                if obj:isValid() then
+                    pcall(function() netNames[string.format('%.0f', netId)] = worldmp.recordNameOf(obj.recordId) or '' end)
+                end
+            end
+            mp.set('netObjectNames', json.encode(netNames))
+            local conts = {}
+            for key, c in pairs(containerData) do
+                conts[key] = c.items
+            end
+            mp.set('containerItems', json.encode(conts))
         end
-        mp.set('netObjectNames', json.encode(netNames))
-        local conts = {}
-        for key, c in pairs(containerData) do
-            conts[key] = c.items
-        end
-        mp.set('containerItems', json.encode(conts))
-    end
+    end)
 end
 
 function objects.sendContainerOp(obj, op, itemId, n)

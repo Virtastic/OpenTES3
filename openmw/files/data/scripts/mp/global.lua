@@ -249,10 +249,13 @@ local function flushNotices()
     if #pendingNotices == 0 then return end
     local player = playerScript()
     if not player then return end
-    for _, n in ipairs(pendingNotices) do
-        player:sendEvent('MP_UiChatMessage', n)
-    end
+    -- OT3-278: taken, then sent one by one: a notice that could not be sent threw before the
+    -- queue was cleared, and the whole queue was sent again (and threw again) every frame.
+    local queue = pendingNotices
     pendingNotices = {}
+    for _, n in ipairs(queue) do
+        guard.entry('notice', player.sendEvent, player, 'MP_UiChatMessage', n)
+    end
 end
 
 -- Human-readable reasons for the codes a real player can actually hit.
@@ -1009,8 +1012,8 @@ local function selfStatesTick()
     local player = playerScript()
     if not player then return end
     local states = pendingSelfStates.states
+    local inventory = types.Actor.inventory(player) -- OT3-278: read before the queue is let go
     pendingSelfStates = nil
-    local inventory = types.Actor.inventory(player)
     local restored = 0
     for recId, bucket in pairs(states) do
         local okAll, n = pcall(applyItemStates, inventory, worldmp.toLocal(recId), bucket, 'self')
@@ -1224,17 +1227,19 @@ local function puppetTick()
         if key ~= ownCellKeyCache then
             ownCellKeyCache = key
             pcall(function() mp.set('cell', tostring(key)) end) -- scenario mirror
-            refreshVisibility()
+            -- OT3-278: each isolated: the new cell is already remembered above, so one that
+            -- threw lost the cell change for the ones after it (no retry).
+            guard.step('puppetTick.refreshVisibility', refreshVisibility)
             if net.state == 'Joined' then
-                quests.onCellChanged()
-                worldmp.onCellEntered(key)
+                guard.step('puppetTick.quests.onCellChanged', quests.onCellChanged)
+                guard.step('puppetTick.worldmp.onCellEntered', worldmp.onCellEntered, key)
             end
         end
     end
     if now - lastPuppetMirror >= 0.5 then
         lastPuppetMirror = now
-        mirrorPuppets()
-        pushNameplates()
+        guard.step('puppetTick.mirrorPuppets', mirrorPuppets)
+        guard.step('puppetTick.pushNameplates', pushNameplates)
         -- OT3-278: ghosts and (flags.playerCollision off) strangers do not block us.
         pcall(require('scripts.mp.ghosts').syncBodies, puppets)
     end
