@@ -153,8 +153,10 @@ function M.new(deps)
         S.dirty = true
     end
 
-    -- PlayerDowned {id, name, bleedMs, bleedTotalMs, downs, cellKey, x, y, z} (bleedMs = remaining
-    -- NOW; bleedTotalMs = this down's full bleed, the ring's fixed size)
+    -- PlayerDowned {id, name, bleedMs, bleedTotalMs, downs, cellKey, x, y, z, resumed?} (bleedMs =
+    -- remaining NOW; bleedTotalMs = this down's full bleed, the ring's fixed size; resumed = the
+    -- same down taken up after our connection dropped: the session reset cleared it, this brings
+    -- the overlay, ring and camera back with the time away already gone -- no second 'down' sting)
     function S.onDowned(d)
         if not take(d) then return end
         local bleed = math.max(0, num(d.bleedMs, 0))
@@ -165,7 +167,8 @@ function M.new(deps)
             S.self = { bleedMs = bleed, total = total, at = now(), downs = num(d.downs, 1), held = nil }
             S.protectUntil = 0
             stopRevive(false) -- going down ends our own hold (the server cancels it too)
-            if fresh then sound('down') end
+            if fresh and d.resumed == true then say('You are still down.')
+            elseif fresh then sound('down') end
         else
             local o = S.others[d.id] or {}
             o.id, o.bleedMs, o.at = d.id, bleed, now()

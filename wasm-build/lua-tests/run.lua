@@ -7213,6 +7213,38 @@ do
   s.onResurrect({ standUp = true, protectMs = 3000, hp = 10 })
   check('a stand-up PlayerResurrect alone starts the protection indicator', s.protectUntil > t)
 
+  -- OT3-294 resume: the connection drops while down (the session reset clears it), the new
+  -- session has a NEW id, and the server's PlayerDowned {resumed} brings the same down back.
+  s = mk()
+  s.onDowned(ev({ id = 1, bleedMs = 45000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0 }))
+  s.onReviveState(ev({ id = 1, byId = 2, holdMs = 5000, bleedMs = 40000 }))
+  s.reset()
+  s.flush()
+  check('resume: the drop clears the overlay and the hold ring', pub and pub.on == false and not s.isDowned())
+  local nsounds = #sounds
+  local r = { id = 7, bleedMs = 28000, bleedTotalMs = 45000, downs = 1, cellKey = '0,0', x = 0, y = 0, z = 0, resumed = true }
+  r.me = 7; r.flag = FLAG
+  s.onDowned(r)
+  s.flush()
+  check('resume: our new id is down again, with what the server says is left of the same ring',
+    s.isDowned() and pub.on and pub.self and pub.self.bleedMs == 28000 and pub.self.bleedTotalMs == 45000 and not pub.self.paused and pub.self.held == nil)
+  check('resume: no second "down" sting, a plain notice instead', #sounds == nsounds and s.msg and s.msg.text == 'You are still down.')
+  t = t + 2
+  check('resume: the bleed runs from the server\'s number', s.snapshot().self.bleedMs == 26000)
+  -- The REVIVER drops mid-hold: their session reset leaves no hold, prompt or ring.
+  s = mk()
+  s.onDowned(ev({ id = 2, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }))
+  s.activate(2, t)
+  s.onReviveState(ev({ id = 2, byId = 1, holdMs = 5000, bleedMs = 30000 }))
+  check('reviver: holding before the drop', s.reviving())
+  s.reset()
+  check('reviver: the drop leaves no hold, no prompt, no bodies', not s.reviving() and s.prompt == nil and next(s.others) == nil)
+  local r2 = { id = 2, bleedMs = 29000, downs = 1, cellKey = '0,0', x = 0, y = 50, z = 0 }
+  r2.me = 9; r2.flag = FLAG
+  s.onDowned(r2)
+  s.flush()
+  check('reviver: the late-joiner sync shows the body, unheld (no ghost ring)', #pub.others == 1 and pub.others[1].held == nil and pub.revive == nil)
+
   -- give up (the 2 s hold is timed on the page; the command fires once) and help's bucket
   s = mk()
   check('give up while not down sends nothing', not s.giveUp())
