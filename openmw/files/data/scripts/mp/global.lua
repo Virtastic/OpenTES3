@@ -571,81 +571,6 @@ local function noteAvatarPhase(id, key)
     applyAvatarPhase(id)
 end
 
-local function spawnPuppet(id, pose)
-    if puppets[id] then return end
-    if not poseInView(pose) then return end -- the next pose in range spawns it (480)
-    -- ON THE PEER, NO CELL MEANS NO SPAWN. Falling back to destCellArg() puts the avatar in
-    -- the PEER's own cell at the player's coordinates -- interior coords in an exterior, say
-    -- -- and its pose stream then hard-snaps the owner into the void. The PlayerCellChange
-    -- relay always arrives; waiting for it costs a frame, guessing costs the session.
-    if mp.isSystem() and not remoteCell[id] then return end
-    -- OT3-278: NO STRANGER'S BODY FIRST. Without a PlayerAppearance yet the body would be the
-    -- template (another race, another face) and pop into the real look a moment later. A
-    -- viewer waits for the look up to APPEARANCE_WAIT_S from the first pose, then falls back
-    -- to the template as before (a lost relay must not leave a friend invisible). The peer
-    -- never waits: its avatar is the simulation, not a picture.
-    if not mp.isSystem() and not (remoteIdentity[id] and remoteIdentity[id].appearance) then
-        remoteIdentity[id] = remoteIdentity[id] or {}
-        local now = core.getRealTime()
-        remoteIdentity[id].waitSince = remoteIdentity[id].waitSince or now
-        if now - remoteIdentity[id].waitSince < 2.5 then return end -- APPEARANCE_WAIT_S
-    end
-    -- On the peer the body goes to the PLAYER'S cell (remoteCell relay); destCellArg is the
-    -- LOCAL player's cell, which on a one-peer-many-anchors world is just where the peer
-    -- happens to be parked.
-    local cellArg
-    if mp.isSystem() and remoteCell[id] then
-        cellArg = inviteCellArg(remoteCell[id])
-    else
-        cellArg = destCellArg()
-    end
-    if not cellArg then return end
-    -- %d, not tostring(): ids arrive through the JSON decoder as Lua floats, so tostring(2.0)
-    -- is "2.0" and the fallback name rendered in the crosshair tooltip as "player 2.0".
-    local name = rosterName(id) or string.format('player %d', math.floor(tonumber(id) or 0))
-    local recordId = puppetRecordId(id, name)
-    if not recordId then return end
-    local obj = world.createObject(recordId)
-    obj:teleport(cellArg, util.vector3(pose.x, pose.y, pose.z))
-    -- Phase 3: on the SIM PEER the body is an AVATAR — driven by the owner's raw input
-    -- (avatar.lua), producing the authoritative pose. Everywhere else it stays a puppet
-    -- steered toward reported poses. Attaching both would have them fight over controls.
-    if mp.isSystem() then
-        print(string.format('[mp] avatar spawned for #%d at (%.0f,%.0f,%.0f) cell=%s',
-            id, pose.x or 0, pose.y or 0, pose.z or 0, tostring(remoteCell[id])))
-        obj:addScript('scripts/mp/avatar.lua', { playerId = id })
-    else
-        obj:addScript('scripts/mp/puppet.lua', { playerId = id })
-    end
-    puppets[id] = { obj = obj, name = name }
-    puppetBodies[obj.id] = id
-    -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
-    -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
-    if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
-    combat.noteAvatarBody(obj, true, id) -- OT3-164: a player's body, mapped or not (OT3-269: and whose)
-    applyAvatarPhase(id) -- a new body (respawn, rebuild) keeps its player's phase
-    -- THE WOLF. The appearance relay carries isWerewolf and a change rebuilds the body -- and
-    -- the body was always built a man: nothing set the form on it. A transformed player looked
-    -- human on every other screen, and the avatar fought with human hands on the peer.
-    local app = remoteIdentity[id] and remoteIdentity[id].appearance
-    if app and app.isWerewolf then
-        pcall(function() types.NPC.setWerewolf(obj, true) end)
-    end
-    -- THE FANGS (backlog 154): the head swap reads the Vampirism effect, and the spellbook only
-    -- reaches the avatar. The one spell that carries it goes on every puppet.
-    if app and type(app.vampireSpell) == 'string' and app.vampireSpell ~= '' then
-        pcall(function() types.Actor.spells(obj):add(app.vampireSpell) end)
-    end
-    if mp.isSystem() then actors.refollow(id, obj) end -- companions aim at the new body
-    av.pushAvatarPolicy()
-    av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
-    print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
-    -- Identity that arrived before the spawn applies now, so the first visible frame
-    -- already has the right look/equipment/health.
-    pushEquipmentToPuppet(id)
-    pushStatsToPuppet(id)
-end
-
 local function despawnPuppet(id)
     local p = puppets[id]
     if not p then return end
@@ -692,6 +617,102 @@ local function despawnPuppet(id)
     -- collision with it, so the retry can take as long as the teleport does.
     retry.remove(p.obj)
     print('[mp] puppet despawned for ' .. p.name .. ' (#' .. tostring(id) .. ')')
+end
+
+local function spawnPuppet(id, pose)
+    -- OT3-278: AN ENTRY WHOSE BODY IS GONE IS NO ENTRY. A body placed into a cell that then
+    -- unloaded (or was removed under us) stays in `puppets`, and every later pose returned
+    -- here -- that player had no avatar on the peer until they left view. Dropped and rebuilt.
+    local had = puppets[id]
+    if had then
+        local okV, v = pcall(function() return had.obj:isValid() end)
+        if okV and v then return end
+        despawnPuppet(id)
+    end
+    if type(pose) ~= 'table' then return end
+    if not poseInView(pose) then return end -- the next pose in range spawns it (480)
+    -- ON THE PEER, NO CELL MEANS NO SPAWN. Falling back to destCellArg() puts the avatar in
+    -- the PEER's own cell at the player's coordinates -- interior coords in an exterior, say
+    -- -- and its pose stream then hard-snaps the owner into the void. The PlayerCellChange
+    -- relay always arrives; waiting for it costs a frame, guessing costs the session.
+    if mp.isSystem() and not remoteCell[id] then return end
+    -- OT3-278: NO STRANGER'S BODY FIRST. Without a PlayerAppearance yet the body would be the
+    -- template (another race, another face) and pop into the real look a moment later. A
+    -- viewer waits for the look up to APPEARANCE_WAIT_S from the first pose, then falls back
+    -- to the template as before (a lost relay must not leave a friend invisible). The peer
+    -- never waits: its avatar is the simulation, not a picture.
+    if not mp.isSystem() and not (remoteIdentity[id] and remoteIdentity[id].appearance) then
+        remoteIdentity[id] = remoteIdentity[id] or {}
+        local now = core.getRealTime()
+        remoteIdentity[id].waitSince = remoteIdentity[id].waitSince or now
+        if now - remoteIdentity[id].waitSince < 2.5 then return end -- APPEARANCE_WAIT_S
+    end
+    -- On the peer the body goes to the PLAYER'S cell (remoteCell relay); destCellArg is the
+    -- LOCAL player's cell, which on a one-peer-many-anchors world is just where the peer
+    -- happens to be parked.
+    local cellArg
+    if mp.isSystem() and remoteCell[id] then
+        cellArg = inviteCellArg(remoteCell[id])
+    else
+        cellArg = destCellArg()
+    end
+    if not cellArg then return end
+    -- %d, not tostring(): ids arrive through the JSON decoder as Lua floats, so tostring(2.0)
+    -- is "2.0" and the fallback name rendered in the crosshair tooltip as "player 2.0".
+    local name = rosterName(id) or string.format('player %d', math.floor(tonumber(id) or 0))
+    local recordId = puppetRecordId(id, name)
+    if not recordId then return end
+    local obj = world.createObject(recordId)
+    -- OT3-278: THE CELL NAME CAME OFF THE WIRE. An unknown interior (or a malformed pose) threw
+    -- here, before the row below existed: the rest of MP_MoveBatch was lost for every later
+    -- player, and each batch (~15 a second) orphaned one more body. Guarded; on a refusal the
+    -- new body is removed and the refusal said once per player and cell.
+    local okP, errP = pcall(function()
+        obj:teleport(cellArg, util.vector3(pose.x, pose.y, pose.z))
+        -- Phase 3: on the SIM PEER the body is an AVATAR — driven by the owner's raw input
+        -- (avatar.lua), producing the authoritative pose. Everywhere else it stays a puppet
+        -- steered toward reported poses. Attaching both would have them fight over controls.
+        if mp.isSystem() then
+            print(string.format('[mp] avatar spawned for #%s at (%.0f,%.0f,%.0f) cell=%s',
+                guard.int(id), pose.x or 0, pose.y or 0, pose.z or 0, tostring(remoteCell[id])))
+            obj:addScript('scripts/mp/avatar.lua', { playerId = id })
+        else
+            obj:addScript('scripts/mp/puppet.lua', { playerId = id })
+        end
+    end)
+    if not okP then
+        guard.once('spawn:' .. tostring(id) .. ':' .. tostring(remoteCell[id]), string.format(
+            '[mp] puppet spawn for #%s refused (cell %s): %s', guard.int(id), tostring(remoteCell[id]), tostring(errP)))
+        retry.remove(obj)
+        return
+    end
+    puppets[id] = { obj = obj, name = name }
+    puppetBodies[obj.id] = id
+    -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
+    -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
+    if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
+    combat.noteAvatarBody(obj, true, id) -- OT3-164: a player's body, mapped or not (OT3-269: and whose)
+    applyAvatarPhase(id) -- a new body (respawn, rebuild) keeps its player's phase
+    -- THE WOLF. The appearance relay carries isWerewolf and a change rebuilds the body -- and
+    -- the body was always built a man: nothing set the form on it. A transformed player looked
+    -- human on every other screen, and the avatar fought with human hands on the peer.
+    local app = remoteIdentity[id] and remoteIdentity[id].appearance
+    if app and app.isWerewolf then
+        pcall(function() types.NPC.setWerewolf(obj, true) end)
+    end
+    -- THE FANGS (backlog 154): the head swap reads the Vampirism effect, and the spellbook only
+    -- reaches the avatar. The one spell that carries it goes on every puppet.
+    if app and type(app.vampireSpell) == 'string' and app.vampireSpell ~= '' then
+        pcall(function() types.Actor.spells(obj):add(app.vampireSpell) end)
+    end
+    if mp.isSystem() then actors.refollow(id, obj) end -- companions aim at the new body
+    av.pushAvatarPolicy()
+    av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
+    print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
+    -- Identity that arrived before the spawn applies now, so the first visible frame
+    -- already has the right look/equipment/health.
+    pushEquipmentToPuppet(id)
+    pushStatsToPuppet(id)
 end
 
 -- Appearance changed for a live puppet: records are immutable, so swap the object —

@@ -78,6 +78,18 @@ function guard.script(s, opts)
     return s
 end
 
+-- A message said once per key for the life of the script (a bounded set: past 512 keys it is
+-- forgotten and starts again), for a refusal that would otherwise repeat every batch.
+local onceSaid, onceN = {}, 0
+function guard.once(key, msg)
+    if onceSaid[key] then return false end
+    if onceN >= 512 then onceSaid, onceN = {}, 0 end
+    onceSaid[key] = true
+    onceN = onceN + 1
+    print(msg)
+    return true
+end
+
 -- A GameObject that is valid AND loaded enough to read through Object::ptr(): .recordId (or the
 -- field asked for) answers. A stored handle can be valid and still throw on every accessor once
 -- its cell unloaded, so isValid() alone is not the test. Never throws.

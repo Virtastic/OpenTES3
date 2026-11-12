@@ -62,6 +62,23 @@ local function check(name, ok, detail)
   if ok then pass = pass + 1; print('  ok   ' .. name)
   else fail = fail + 1; print('  FAIL ' .. name .. (detail and ('  -- ' .. detail) or '')) end
 end
+-- OT3-278: guard.lua turns a throwing handler or tick into a log line, so `pcall(handler)` in a
+-- test no longer sees the throw. Every such line printed outside a test that captures it on
+-- purpose is collected here and fails the run at the end.
+local guardLines = {}
+do
+  local rawPrint = print
+  print = function(...)
+    local parts = {}
+    for i = 1, select('#', ...) do parts[i] = tostring((select(i, ...))) end
+    local l = table.concat(parts, ' ')
+    if l:find('^%[mp%] onUpdate tick %S+ failed: ') or l:find('^%[mp%] onFrame step %S+ failed: ')
+      or l:find('^%[mp%] handler %S+ failed: ') or l:find('^%[mp%] entry %S+ failed: ') then
+      guardLines[#guardLines + 1] = l
+    end
+    return rawPrint(...)
+  end
+end
 local function fresh()
   for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json' }) do
     package.loaded[m] = nil
@@ -10504,5 +10521,88 @@ do
   package.loaded['scripts.mp.guard'] = nil
 end
 
+-- An excerpt of an mp file run with the names it reads answered from `names`, and anything else
+-- by a permissive stand-in (calls, fields and arithmetic all answer), in the sandbox env.
+local function anythingValue()
+  local anything
+  local mt = {}
+  mt.__index = function() return anything end
+  mt.__call = function() return anything end
+  mt.__add = function() return 0 end; mt.__sub = mt.__add; mt.__mul = mt.__add; mt.__div = mt.__add
+  mt.__concat = function(a, b) return tostring(type(a) == 'table' and '' or a) .. tostring(type(b) == 'table' and '' or b) end
+  anything = setmetatable({}, mt)
+  return anything
+end
+local function excerpt(path, fromNeedle, toNeedle, prelude, epilogue, names)
+  local src = io.open(path):read('*a')
+  local a = src:find(fromNeedle, 1, true)
+  local b = a and src:find(toNeedle, a + 1, true)
+  if not (a and b) then return nil, 'excerpt not found in ' .. path end
+  local fn, err = loadstring((prelude or '') .. '\n' .. src:sub(a, b - 1) .. '\n' .. (epilogue or ''))
+  if not fn then return nil, err end
+  local anything = anythingValue()
+  local env = setmetatable({}, { __index = function(_, k)
+    if names[k] ~= nil then return names[k] end
+    local v = SANDBOX_G[k]; if v ~= nil then return v end
+    return anything
+  end })
+  setfenv(fn, env)
+  return fn
+end
+local function freshGuard() package.loaded['scripts.mp.guard'] = nil; return require('scripts.mp.guard') end
+
+-- Findings 10 + 11: spawnPuppet on an entry whose body went stale, and on a cell name off the wire
+-- that the engine does not know (teleport throws before the row exists).
+do
+  local GL = './openmw/files/data/scripts/mp/global.lua'
+  local puppets, removed, created = {}, {}, 0
+  local function body(n)
+    local o = { id = 'b' .. n, isValid = function() return true end }
+    function o:teleport(cell) if cell == 'no such interior' then error('Cell not found: ' .. cell) end end
+    function o:addScript() end
+    return o
+  end
+  local names = {
+    puppets = puppets, puppetBodies = {}, remoteCell = { [1] = 'no such interior', [2] = 'balmora, guild of mages', [3] = '0,0' },
+    mp = { isSystem = function() return true end }, guard = freshGuard(),
+    inviteCellArg = function(k) return k:match('^%-?%d+,%-?%d+$') and '' or k end,
+    poseInView = function() return true end, rosterName = function(id) return 'p' .. id end,
+    puppetRecordId = function() return 'rec' end, remoteIdentity = {},
+    world = { createObject = function() created = created + 1; return body(created) end },
+    util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+    retry = { remove = function(o) removed[#removed + 1] = o.id end },
+    av = setmetatable({ downedForget = function() end, pushAvatarPolicy = function() end, applyAvatarDoc = function() end },
+      { __index = function(t, k) local v = {}; rawset(t, k, v); return v end }),
+    combat = { noteAvatarBody = function() end }, actors = { refollow = function() end },
+    applyAvatarPhase = function() end, pushEquipmentToPuppet = function() end, pushStatsToPuppet = function() end,
+    lastFlags = {}, jumpEdges = {},
+  }
+  local fn, err = excerpt(GL, 'local function despawnPuppet(id)\n', '-- Appearance changed for a live puppet', nil,
+    'return spawnPuppet', names)
+  check('spawnPuppet/despawnPuppet are where this test expects them', fn ~= nil, tostring(err))
+  if fn then
+    local spawnPuppet = fn()
+    local pose = { x = 1, y = 2, z = 3 }
+    local logged, ok, e = captureLog(function()
+      for _, id in ipairs({ 1, 2 }) do spawnPuppet(id, pose) end -- one MP_MoveBatch: 1 refused, 2 later in the batch
+      spawnPuppet(1, pose) -- the next batch: refused again, said once
+    end)
+    local said = 0
+    for _, l in ipairs(logged) do if l:find('puppet spawn for #1 refused (cell no such interior)', 1, true) then said = said + 1 end end
+    check('an unknown interior off the wire does not throw: the body is removed, no row, said once; the next entry spawns',
+      ok and puppets[1] == nil and puppets[2] ~= nil and #removed == 2 and removed[1] == 'b1' and said == 1,
+      tostring(e) .. ' removed=' .. #removed .. ' said=' .. said)
+    puppets[3] = { obj = sandbox.staleObject('old3'), name = 'p3' }
+    logged, ok, e = captureLog(function() spawnPuppet(3, pose) end)
+    check('an entry whose body is invalid is dropped and the body rebuilt (no early return on a dead row)',
+      ok and puppets[3] ~= nil and puppets[3].obj.id ~= 'old3' and removed[#removed] == 'old3', tostring(e))
+    local before = puppets[2].obj
+    spawnPuppet(2, pose)
+    check('...a live entry is still left alone', puppets[2].obj == before)
+  end
+end
+
+check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
+  #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
