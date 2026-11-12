@@ -169,21 +169,29 @@ export const CAVE = {
   cell: 'Addamasartus', outsideCell: '-1,-9', outside: { x: -6735, y: -67063, z: 377 },
   slavers: ['tanisie verethi', 'mulvisie othril', 'melar baram'],
 };
-/** From anywhere outdoors: snap to the cave mouth (snapto: crosses exterior cells, s198) and walk
- *  through the nearest load door (door:enter, s117). */
-export async function enterCave(ctx, c) {
-  await c.cmd(`snapto:${CAVE.outside.x},${CAVE.outside.y},${CAVE.outside.z}`);
-  await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CAVE.outsideCell)}`, LONG, `${c.name}: never arrived at the cave mouth in ${CAVE.outsideCell} (snapto:)`);
+// Odaishah Yasalmibaal's yurt in Bensiberib Camp (exterior 13,3): one room, one NPC (Fight 90,
+// level 7, script BILL_MT_WritYasalmibaal). Its door is the only load door within 6,000 u.
+export const YURT = {
+  cell: "Bensiberib Camp, Odaishah's Yurt", outsideCell: '13,3', outside: { x: 108467, y: 25856, z: 336 },
+  npc: 'odaishah yasalmibaal',
+};
+/** From anywhere outdoors: snap to the spot outside `place`'s door (snapto: crosses exterior
+ *  cells, s198) and walk through the nearest load door (door:enter, s117). `place.outside` is
+ *  the interior's own exit destination, so the nearest load door there is the way back in. */
+export async function enterDoor(ctx, c, place) {
+  await c.cmd(`snapto:${place.outside.x},${place.outside.y},${place.outside.z}`);
+  await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(place.outsideCell)}`, LONG, `${c.name}: never arrived outside ${place.cell} in ${place.outsideCell} (snapto:)`);
   await ctx.sleep(1_500); // the cell's doors are in the scene before door:enter looks for the nearest
   for (let i = 0; i < 3; i++) {
     await c.eval('window.omw.state.doorEnter = ""; 1');
     await c.cmd('door:enter');
-    const inside = await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CAVE.cell.toLowerCase())}`, 40_000, 'inside').then(() => true, () => false);
+    const inside = await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(place.cell.toLowerCase())}`, 40_000, 'inside').then(() => true, () => false);
     if (inside) return;
-    ctx.log(`  ${c.name}: door:enter try ${i + 1} did not reach ${CAVE.cell} (doorEnter="${await c.eval('String(window.omw.state.doorEnter||"")')}", cell="${await cellOf(c)}")`);
+    ctx.log(`  ${c.name}: door:enter try ${i + 1} did not reach ${place.cell} (doorEnter="${await c.eval('String(window.omw.state.doorEnter||"")')}", cell="${await cellOf(c)}")`);
   }
-  throw new Error(`${c.name}: could not walk into ${CAVE.cell} through its door (door:enter x3); cell is "${await cellOf(c)}"`);
+  throw new Error(`${c.name}: could not walk into ${place.cell} through its door (door:enter x3); cell is "${await cellOf(c)}"`);
 }
+export const enterCave = (ctx, c) => enterDoor(ctx, c, CAVE);
 
 /** More health for a fight that must last: `steps` legal base steps of +60 (playerstate
  *  MAX_BASE_STEP per 10 s; s147's ladder), then the bar filled to it. Returns the new base. */
@@ -197,4 +205,20 @@ export async function toughen(ctx, c, steps = 2) {
   }
   await c.cmd(`sethp:${base}`);
   return base;
+}
+
+// ---------------------------------------------------------------- the server's stored characters
+/** Every character record in players.db (read-only, as s197 reads it). Call inside try/catch
+ *  only when a failed read should not fail the scenario. */
+export async function storedDocs(ctx) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { join } = await import('node:path');
+  const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
+  try { return db.prepare('SELECT doc FROM players').all().map((r) => JSON.parse(r.doc)); }
+  finally { db.close(); }
+}
+/** The one stored character whose story global `name` equals `value` (a marker a scenario set). */
+export async function docByGlobal(ctx, name, value) {
+  const hits = (await storedDocs(ctx)).filter((d) => pick(d.globals ?? {}, name) === value);
+  return hits.length === 1 ? hits[0] : null;
 }
