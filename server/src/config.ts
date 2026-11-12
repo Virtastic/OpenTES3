@@ -1198,7 +1198,7 @@ export function loadConfig(dataDir: string, override?: DeepPartial<Config>, shar
     // controls. Deliberately env-only and single-purpose: production sets neither.
     if (process.env.OMW_ALLOW_HARNESS_AUTH === '1') {
       // The harness makes a fresh account per scenario; H2 probation would refuse its drops.
-      tree = deepMerge(tree, { login: { allowHarnessAuth: true }, limits: { probationHours: 0 } } as Tree);
+      tree = deepMerge(tree, { login: { allowHarnessAuth: true }, limits: { probationHours: 0, cellLoadsPer10s: 0 } } as Tree);
     }
     // OT3-302: s170 (the fresh-install rehearsal) plays a genuine wizard-made world -- no harness
     // auth -- with the harness's TEST_HOOKS=1 engine. Env-only like the line above; prod sets neither.
