@@ -753,10 +753,14 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
     mp.sendEvent('ResyncRequest', { cellKey = cellKey }) -- doors, locks, the dead (see broadcastCell)
     -- Apply the handoff snapshot: teleport actors to their last authoritative pose + stats.
     local snap = data.snapshot and data.snapshot.actors or {}
-    for _, a in ipairs(snap) do
+    if type(snap) ~= 'table' then snap = {} end
+    -- OT3-278: each entry isolated, and one with a coordinate missing is skipped whole (it
+    -- threw half-way: an actor teleported but given no stats, every later entry lost).
+    for _, a in ipairs(snap) do guard.entry('ActorAuthorityGrant.snapshot', function()
         -- A dead entry stays where the death left it: teleport + hp 0 here re-killed every
         -- respawned guard at each re-anchor. WorldCellState -> noteCellDeaths re-asserts a
         -- death that still stands (#287).
+        if type(a) ~= 'table' or type(a.x) ~= 'number' or type(a.y) ~= 'number' or type(a.z) ~= 'number' then return end
         local obj = (not a.dead) and actorOf(a) or nil
         -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
         -- base the next snapshot's deltas are measured against.
@@ -778,7 +782,7 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
                 end
             end
         end
-    end
+    end) end
     print('[mp] actor authority GRANTED for ' .. cellKey .. ' epoch ' .. tostring(data.epoch))
 end
 
@@ -831,11 +835,19 @@ end
 actors.handlers.MP_ActorMoveBatch = function(batch)
     local now = core.getRealTime()
     batchesIn = batchesIn + 1
-    for _, e in ipairs(batch) do
+    -- OT3-278: each entry isolated (an unloaded handle threw in objectIsInstance and lost every
+    -- later actor's pose), and a puppet row whose body went stale is dropped and re-attached.
+    for _, e in ipairs(batch) do guard.entry('ActorMoveBatch', function()
+        if type(e) ~= 'table' then return end
         local obj = nil
         if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end -- OT3-274: a ghost-addressed entry
         if obj and not types.Player.objectIsInstance(obj) then
             local key = refKeyOf(obj)
+            local row = puppetActors[key]
+            if row then
+                local okV, same = pcall(function() return row.obj:isValid() and row.obj.id == obj.id end)
+                if not (okV and same) then puppetActors[key] = nil end
+            end
             if not puppetActors[key] then
                 -- We got a pose for an actor we aren't puppeting yet (entered the cell after
                 -- the holder): attach now.
@@ -848,7 +860,7 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             e.actorKey = key -- re-arms a puppet detached a moment ago (puppet.lua MP_Pose)
             pcall(function() obj:sendEvent('MP_Pose', e) end)
         end
-    end
+    end) end
 end
 
 -- The holder says an actor has LEFT the cell it was being simulated in. Without this the

@@ -11021,6 +11021,38 @@ do
   end
 end
 
+-- Findings 32 + 33: a stale puppet row was never re-attached; the grant applied half an entry.
+do
+  local AC = './openmw/files/data/scripts/mp/actors.lua'
+  local attached, posed = {}, {}
+  local function actor(id)
+    local o = { id = id, isValid = function() return true end }
+    function o:addScript() attached[#attached + 1] = id end
+    function o:sendEvent(n) posed[#posed + 1] = id end
+    return o
+  end
+  local A, B = actor('a'), actor('b')
+  local unloaded = sandbox.staleObject('u'); rawset(unloaded, 'isValid', function() return true end)
+  local pa = { ['k:a'] = { obj = sandbox.staleObject('a-old') } }
+  local names = { core = { getRealTime = function() return 1 end }, batchesIn = 0, ghosts = { isGhostNet = function() return false end },
+    actorOf = function(e) return e.o end, types = { Player = { objectIsInstance = function(o) return o.recordId == 'player' end } },
+    refKeyOf = function(o) return 'k:' .. o.id end, puppetActors = pa, guard = freshGuard(),
+    actors = { handlers = {}, cellKeyFor = function() return '0,0' end } }
+  local mb = excerpt(AC, 'actors.handlers.MP_ActorMoveBatch = function(batch)\n', '\n-- The holder says an actor has LEFT', nil,
+    'return actors.handlers.MP_ActorMoveBatch', names)
+  check('MP_ActorMoveBatch is where this test expects it', mb ~= nil)
+  if mb then
+    local logged, ok = captureLog(function() mb()({ { o = unloaded }, { o = A }, 'junk', { o = B } }) end)
+    check('ActorMoveBatch: an unloaded handle is isolated, a stale puppet row is re-attached, the later entries still pose',
+      ok and pa['k:a'].obj == A and #attached == 2 and posed[1] == 'a' and posed[2] == 'b'
+        and saidLine(logged, '[mp] entry ActorMoveBatch failed'), table.concat(attached, ','))
+  end
+  local ac = io.open(AC):read('*a')
+  check('ActorAuthorityGrant applies each snapshot entry isolated and skips one missing a coordinate',
+    ac:find("for _, a in ipairs(snap) do guard.entry('ActorAuthorityGrant.snapshot', function()", 1, true) ~= nil
+      and ac:find("if type(a) ~= 'table' or type(a.x) ~= 'number' or type(a.y) ~= 'number' or type(a.z) ~= 'number' then return end", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
