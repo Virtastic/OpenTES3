@@ -65,7 +65,7 @@ const AMBIENT = new Set([
   'DecompressionStream', 'ReadableStream', 'WritableStream', 'TransformStream', 'Notification',
   'CSS', 'devicePixelRatio', 'innerWidth', 'innerHeight', 'scrollTo', 'scrollBy', 'gc',
   'WebAssembly', 'OffscreenCanvas', 'createImageBitmap', 'showOpenFilePicker', 'showDirectoryPicker',
-  'showSaveFilePicker', 'reportError', 'isSecureContext', 'origin', 'name',
+  'showSaveFilePicker', 'reportError', 'isSecureContext', 'origin', 'name', 'DOMException',
   // emscripten glue + the engine's own module-level vars (play/openmw.js, play/streamfs.js)
   'Module', 'FS', 'ENV', 'StreamFS', 'addRunDependency', 'removeRunDependency', 'IDBFS', 'MEMFS',
   'HEAP8', 'HEAPU8', 'HEAP16', 'HEAPU16', 'HEAP32', 'HEAPU32', 'HEAPF32', 'HEAPF64',
@@ -265,6 +265,36 @@ test('every identifier in play/launcher.html resolves in its own scope chain',
     for (const n of saved) AMBIENT.add(n);
   }
 });
+
+// OT3-293 part 2: the two plain scripts every single-player page loads (spsaves.js,
+// spmods.js), each against the BASE allowlist plus only
+// what it declares itself (and, for the page, what those two scripts put on window).
+for (const [label, file, extra] of [
+  ['play/spsaves.js', 'spsaves.js', [] as string[]],
+  ['play/spmods.js', 'spmods.js', []],
+] as const) {
+  const path = join(import.meta.dirname, '..', '..', 'play', file);
+  test(`every identifier in ${label} resolves in its own scope chain`,
+    { skip: existsSync(path) ? false : `${label} is not in this build context` }, () => {
+    const saved = new Set(AMBIENT);
+    try {
+      AMBIENT.clear();
+      for (const n of BASE_AMBIENT) AMBIENT.add(n);
+      for (const n of extra) AMBIENT.add(n);
+      const text = readFileSync(path, 'utf8');
+      const blocks = file.endsWith('.html') ? scriptBlocks(text) : [text];
+      const globals = newScope(undefined, true);
+      for (const src of blocks) hoist(ts.createSourceFile('b.js', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS), globals);
+      for (const n of globals.names) AMBIENT.add(n);
+      const offences: string[] = [];
+      blocks.forEach((src, i) => { for (const u of unresolvedIn(src, `${file}${i + 1}.js`)) offences.push(`block ${i + 1}: ${u}`); });
+      assert.deepEqual(offences, []);
+    } finally {
+      AMBIENT.clear();
+      for (const n of saved) AMBIENT.add(n);
+    }
+  });
+}
 
 // A checker that cannot fail is not a checker. This proves the walk catches the exact shape
 // that shipped: a helper declared inside one closure, called from a sibling closure, which is

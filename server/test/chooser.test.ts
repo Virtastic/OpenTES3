@@ -180,3 +180,11 @@ test('index.html: the own-disk route is single player only and boots no hosted d
     assert.match(before, /__omwMPEnabled|mpCfg/, 'mp.omwscripts must be gated on multiplayer');
   }
 });
+
+test('safe mode rides in the query, beside any fragment, once (OT3-293 part 2)', opts, () => {
+  const C = loadChooser() as Chooser & { withSafe(u: string): string };
+  assert.equal(C.withSafe('index.html?nomw'), 'index.html?nomw&safe=1');
+  assert.equal(C.withSafe('index.html?src=hosted#mwdata=1'), 'index.html?src=hosted&safe=1#mwdata=1');
+  assert.equal(C.withSafe('index.html?nomw&safe=1'), 'index.html?nomw&safe=1');
+  assert.doesNotMatch(C.withSafe(C.singleUrl('local')!), MP_KEYS);
+});

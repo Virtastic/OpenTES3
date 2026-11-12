@@ -1,0 +1,269 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-293 part 2: single player's own mods (play/spmods.js) with the REAL shared module
+// (src/modlib): the zip reader on archives built here, the data-folder pick on realistic trees,
+// the boot cfg for every plugin kind, groundcover and the operator's optional mods, safe mode,
+// profiles, the save/profile mapping, and that nothing in the mod flow sends anything anywhere.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { deflateRawSync, crc32 } from 'node:zlib';
+import vm from 'node:vm';
+import * as modlib from '../src/modlib/index';
+
+const PLAY = join(import.meta.dirname, '..', '..', 'play');
+const SRC = join(PLAY, 'spmods.js');
+const opts = existsSync(SRC) ? {} : { skip: 'play/ is not part of the server image' };
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+function load(storage: Record<string, string> = {}): Any {
+  const g: Record<string, unknown> = {
+    Blob, TextDecoder, TextEncoder, DecompressionStream, Uint8Array, Map, Set, Promise, Date, JSON, Math, DOMException,
+    localStorage: { getItem: (k: string) => (k in storage ? storage[k] : null), setItem: (k: string, v: string) => { storage[k] = v; }, removeItem: (k: string) => { delete storage[k]; } },
+  };
+  g.globalThis = g;
+  vm.runInNewContext(readFileSync(SRC, 'utf8'), g);
+  return g.OmwSpMods;
+}
+const J = (x: unknown): Any => JSON.parse(JSON.stringify(x));
+
+// ---- a zip written here, byte by byte -----------------------------------------------------
+interface ZEnt { name: string; data?: Uint8Array; method?: 0 | 8 | 12; flags?: number; dir?: boolean }
+function makeZip(ents: ZEnt[], o: { zip64Locator?: boolean } = {}): Uint8Array {
+  const enc = new TextEncoder(), parts: Uint8Array[] = [], central: Uint8Array[] = [];
+  let off = 0;
+  for (const e of ents) {
+    const name = enc.encode(e.name), raw = e.data ?? new Uint8Array(0), method = e.dir ? 0 : (e.method ?? 8);
+    const body = method === 8 ? new Uint8Array(deflateRawSync(raw)) : raw;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE((e.flags ?? 0) | 0x800, 6); lh.writeUInt16LE(method, 8);
+    lh.writeUInt32LE(crc32(raw), 14); lh.writeUInt32LE(body.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(name.length, 26);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE((e.flags ?? 0) | 0x800, 8); ch.writeUInt16LE(method, 10);
+    ch.writeUInt32LE(crc32(raw), 16); ch.writeUInt32LE(body.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(off, 42);
+    parts.push(lh, name, body); central.push(ch, name);
+    off += 30 + name.length + body.length;
+  }
+  const cdSize = central.reduce((n, p) => n + p.length, 0);
+  const tail: Uint8Array[] = [];
+  if (o.zip64Locator) { const l = Buffer.alloc(20); l.writeUInt32LE(0x07064b50, 0); tail.push(l); }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(ents.length, 8); end.writeUInt16LE(ents.length, 10);
+  end.writeUInt32LE(cdSize, 12); end.writeUInt32LE(off, 16);
+  return new Uint8Array(Buffer.concat([...parts, ...central, ...tail, end]));
+}
+async function readStream(s: ReadableStream<Uint8Array>): Promise<string> {
+  return new TextDecoder().decode(new Uint8Array(await new Response(s).arrayBuffer()));
+}
+
+test('zip: stored and deflated entries read back exactly; folders and names as written', opts, async () => {
+  const M = load();
+  const big = 'x'.repeat(50_000) + 'end';
+  const z = new Blob([makeZip([
+    { name: 'TestMod/', dir: true },
+    { name: 'TestMod/testmod.omwscripts', data: new TextEncoder().encode('GLOBAL: scripts/t.lua\n'), method: 0 },
+    { name: 'TestMod/scripts/t.lua', data: new TextEncoder().encode(big) },
+    { name: 'TestMod/Textures/Ü.dds', data: new Uint8Array([1, 2, 3]) },
+  ])]);
+  const r = await M.zipEntries(z);
+  assert.equal(r.ok, true, r.why);
+  assert.deepEqual(J(r.entries.map((e: Any) => [e.path, e.isDir, e.size])), [
+    ['TestMod', true, 0], ['TestMod/testmod.omwscripts', false, 22], ['TestMod/scripts/t.lua', false, big.length], ['TestMod/Textures/Ü.dds', false, 3]]);
+  assert.equal(await readStream(await M.zipStream(z, r.entries[1])), 'GLOBAL: scripts/t.lua\n');
+  assert.equal(await readStream(await M.zipStream(z, r.entries[2])), big);
+});
+
+test('zip: ZIP64, encryption, other compression, path escapes and non-zips are refused', opts, async () => {
+  const M = load();
+  const one = { name: 'a.esp', data: new Uint8Array([1]) };
+  assert.match((await M.zipEntries(new Blob([makeZip([one], { zip64Locator: true })]))).why, /ZIP64/);
+  assert.match((await M.zipEntries(new Blob([makeZip([{ ...one, flags: 1 }])]))).why, /encrypted/);
+  assert.match((await M.zipEntries(new Blob([makeZip([{ ...one, method: 12 }])]))).why, /compression/);
+  assert.match((await M.zipEntries(new Blob([makeZip([{ name: '../evil.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
+  assert.match((await M.zipEntries(new Blob([makeZip([{ name: '/abs.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
+  assert.match((await M.zipEntries(new Blob([new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ...new Array(40).fill(0)])]))).why, /not a zip/);
+  assert.equal(M.safeRel('a\\b\\c.dds'), 'a/b/c.dds');
+  assert.equal(M.safeRel('a/../b'), null);
+});
+
+const L = (paths: string[]) => paths.map((p) => ({ path: p, size: 10, isDir: p.endsWith('/') ? true : false }))
+  .map((e) => ({ ...e, path: e.path.replace(/\/$/, '') }));
+
+test('mod root: the data folder is found by modlib on the shapes archives come in', opts, () => {
+  const M = load();
+  const deep = M.pickRoot(modlib, L(['MyMod/', 'MyMod/Data Files/', 'MyMod/Data Files/Foo.esp', 'MyMod/Data Files/Meshes/a.nif', 'MyMod/readme.txt']));
+  assert.equal(deep.root, 'MyMod/Data Files');
+  assert.deepEqual(J(deep.files.map((f: Any) => f.rel)), ['Foo.esp', 'Meshes/a.nif']);
+  const flat = M.pickRoot(modlib, L(['Foo.esp', 'Textures/x.dds', 'fomod/info.xml']));
+  assert.equal(flat.root, '');
+  assert.deepEqual(J(flat.files.map((f: Any) => f.rel)), ['Foo.esp', 'Textures/x.dds'], 'fomod is never data');
+  const two = M.pickRoot(modlib, L(['00 Core/Core.esp', '00 Core/Meshes/m.nif', '01 Options/Opt.esp']));
+  assert.equal(two.root, '00 Core');
+  assert.equal(two.candidates.length, 2, 'the other folder is reported, not silently dropped');
+  const lua = M.pickRoot(modlib, L(['TestMod/testmod.omwscripts', 'TestMod/scripts/t/g.lua']));
+  assert.equal(lua.root, 'TestMod');
+  assert.equal(M.pickRoot(modlib, L(['readme.txt', 'pics/a.png'])).ok, false);
+});
+
+function installed(slug: string, plugins: Array<string | { file: string; masters?: string[]; groundcover?: boolean }>, archives: string[] = [], enabled = true): Any {
+  return { slug, name: slug.toUpperCase(), archive: '', source: '', installedAt: '', enabled, archives, files: 1, bytes: 1,
+    plugins: plugins.map((p) => (typeof p === 'string' ? { file: p, enabled: true } : { enabled: true, ...p })) };
+}
+
+test('boot cfg: every plugin kind, groundcover, archives and masters, through modlib', opts, () => {
+  const M = load();
+  const lines = ['data=./resources/vfs-mw', 'data=/gamedata', 'data-local=/userdata/data', 'content=openmw-template.omwgame', 'content=Land.esp', 'fallback=X,1'];
+  const r = M.buildCfg(modlib, lines, {
+    base: { dataDir: '/gamedata', content: ['openmw-template.omwgame', 'Land.esp'], archives: [] }, pack: null,
+    playerRoot: '/omwspmods',
+    playerMods: [
+      installed('kinds', ['Kinds.esp', 'Master.esm', 'Game.omwgame', 'Add.omwaddon', 'Lua.omwscripts'], ['Kinds.bsa']),
+      installed('grass', ['Vurt Grass.esp', { file: 'Lawn.esp', groundcover: false }]),
+      installed('needy', [{ file: 'Needy.esp', masters: ['Absent.esm'] }, { file: 'Ok.esp', masters: ['Master.esm'] }]),
+      installed('off', ['Off.esp'], [], false),
+    ],
+  });
+  assert.deepEqual(J(r.lines), [
+    'data=./resources/vfs-mw', 'data=/gamedata', 'data-local=/userdata/data', 'fallback=X,1',
+    'data=/omwspmods/kinds', 'data=/omwspmods/grass', 'data=/omwspmods/needy',
+    'content=openmw-template.omwgame', 'content=Land.esp',
+    'content=Master.esm', 'content=Game.omwgame', 'content=Kinds.esp', 'content=Add.omwaddon', 'content=Lua.omwscripts',
+    'content=Lawn.esp', 'content=Ok.esp',
+    'groundcover=Vurt Grass.esp',
+    'fallback-archive=Kinds.bsa',
+  ]);
+  // The groundcover override: "Lawn" is not grass by name; a "grass" file switched off as
+  // groundcover still loads, as content= (modlib alone would keep it groundcover=).
+  const over = M.buildCfg(modlib, lines, { base: { dataDir: '/gamedata', content: [], archives: [] }, pack: null, playerRoot: '/r',
+    playerMods: [installed('g', [{ file: 'Not Grass.esp', groundcover: false }, 'Real Grass.esp'])] });
+  assert.ok(over.lines.includes('content=Not Grass.esp'));
+  assert.ok(over.lines.includes('groundcover=Real Grass.esp'));
+  // Needy.esp's master is not there: that plugin alone is left out.
+  assert.ok(!r.lines.includes('content=Needy.esp'));
+});
+
+test('boot cfg: operator mods are switches (singlePlayerDefault, the profile, safe mode); online-only dirs are rebuilt', opts, () => {
+  const M = load();
+  const lines = ['data=/mwdata', 'config="/userdata/config/openmw"', 'fallback-archive=Morrowind.bsa', 'data=/mods', 'fallback-archive=openmw-web-assets.bsa',
+    'data=/mwmods/tr', 'data=/mwmods/hd', 'content=Morrowind.esm', 'content=TR.esm', 'fallback=Movies_New_Game,mw_intro.bik'];
+  const ops = [
+    { slug: 'tr', name: 'Tamriel Rebuilt', root: '/mwmods/tr', plugins: ['TR.esm'], archives: ['TR.bsa'], groundcover: [], masters: {} },
+    { slug: 'hd', name: 'HD', root: '/mwmods/hd', plugins: ['HD.esp'], archives: [], groundcover: [], masters: { 'hd.esp': ['TR.esm'] }, singlePlayerDefault: false },
+  ];
+  const base = { dataDir: '/mwdata', content: ['Morrowind.esm'], archives: ['Morrowind.bsa'] };
+  const def = M.buildCfg(modlib, lines, { base, pack: 'openmw-web-assets.bsa', operatorMods: ops, operator: {}, playerMods: [installed('mine', ['Mine.esp'])], playerRoot: '/omwspmods' });
+  assert.deepEqual(J(def.lines), ['data=/mwdata', 'config="/userdata/config/openmw"', 'fallback=Movies_New_Game,mw_intro.bik',
+    'data=/mods', 'data=/mwmods/tr', 'data=/omwspmods/mine',
+    'content=Morrowind.esm', 'content=TR.esm', 'content=Mine.esp',
+    'fallback-archive=Morrowind.bsa', 'fallback-archive=openmw-web-assets.bsa', 'fallback-archive=TR.bsa']);
+  const flipped = M.buildCfg(modlib, lines, { base, pack: null, operatorMods: ops, operator: { tr: false, hd: true }, playerMods: [], playerRoot: '/omwspmods' });
+  assert.ok(!flipped.lines.includes('content=TR.esm'));
+  assert.ok(!flipped.lines.includes('content=HD.esp'), 'HD needs TR, which the player switched off');
+  assert.ok(flipped.lines.includes('data=/mwmods/hd'));
+  const safe = M.buildCfg(modlib, lines, { base, pack: null, operatorMods: ops, operator: { tr: false, hd: true }, playerMods: [installed('mine', ['Mine.esp'])], playerRoot: '/omwspmods', safe: true });
+  assert.deepEqual(J(safe.stack.content), ['TR.esm'], 'safe mode: the operator defaults, none of the player\'s mods or overrides');
+  assert.equal(M.retailBase(modlib, ['Morrowind.esm', 'Morrowind.bsa', 'Tribunal.esm', 'Tribunal.bsa', 'A.omwaddon', 'B.esp'], []).content.join(','),
+    'Morrowind.esm,Tribunal.esm,A.omwaddon,B.esp', 'all plugin kinds in the player\'s own Data Files');
+  assert.equal(M.retailBase(modlib, ['Tribunal.esm'], []), null);
+});
+
+test('safe mode: offered only after a boot with mods that never reached its first frame', opts, () => {
+  const M = load();
+  const stack = (c: string[]) => ({ content: c, groundcover: [], archives: [], dataDirs: [] });
+  const good = M.bootRecord(stack(['A.esp']), ['Mod A'], 'custom', 'mw');
+  const pending = M.bootRecord(stack(['A.esp', 'B.esp']), ['Mod A', 'Mod B'], 'custom', 'mw');
+  assert.equal(M.safeModeDecision(null, good).offer, false, 'the last boot reached its first frame');
+  assert.equal(M.safeModeDecision({ ...good }, good).offer, false, 'same list as the last good boot: not the mods');
+  assert.equal(M.safeModeDecision(M.bootRecord(stack([]), [], 'vanilla', 'mw'), good).offer, false, 'no mods: nothing to turn off');
+  const d = M.safeModeDecision({ ...pending, error: 'Fatal error: Failed loading B.esp' }, good);
+  assert.equal(d.offer, true);
+  assert.deepEqual(J(d.added), ['Mod B']);
+  assert.match(d.error, /B\.esp/);
+  assert.deepEqual(J(M.safeModeDecision(pending, null).changed), ['Mod A', 'Mod B'], 'never a good boot: every mod is a suspect');
+  assert.notEqual(good.hash, pending.hash);
+  assert.equal(M.listHash(['a.esp']), M.listHash(['A.ESP']));
+});
+
+test('profiles: Vanilla always exists and loads no player mod; switch, duplicate, delete, reorder', opts, () => {
+  const M = load();
+  let ps = M.parseProfiles(modlib, null);
+  assert.deepEqual(J(ps.profiles.map((p: Any) => p.id)), ['vanilla', 'custom']);
+  const inst = [installed('a', ['A.esp']), installed('b', ['B.esp'])];
+  ps = { ...ps, profiles: ps.profiles.map((p: Any) => M.reconcile(p, inst, 'custom')) };
+  assert.deepEqual(J(M.activeProfile(ps).doc.mods.map((m: Any) => [m.slug, m.enabled])), [['a', true], ['b', true]]);
+  assert.deepEqual(J(ps.profiles[0].doc.mods.map((m: Any) => m.enabled)), [false, false], 'Vanilla: no player mods');
+  ps = M.duplicateProfile(ps, 'custom', 'Heavy');
+  assert.equal(M.activeProfile(ps).name, 'Heavy');
+  const heavy = M.activeProfile(ps);
+  heavy.doc = M.moveMod(heavy.doc, 1, 0);
+  assert.deepEqual(J(heavy.doc.mods.map((m: Any) => m.slug)), ['b', 'a']);
+  assert.deepEqual(J(M.activeProfile(M.switchProfile(ps, 'custom')).doc.mods.map((m: Any) => m.slug)), ['a', 'b'], 'profiles are independent');
+  assert.equal(M.switchProfile(ps, 'nope').active, ps.active);
+  assert.equal(M.deleteProfile(ps, 'vanilla').profiles.length, ps.profiles.length, 'Vanilla cannot be deleted');
+  let only = M.deleteProfile(M.deleteProfile(ps, heavy.id), 'custom');
+  assert.ok(only.profiles.some((p: Any) => p.id !== 'vanilla'), 'a custom profile always remains');
+  // A removed mod drops out; a plugin keeps its switch and groundcover choice across an update.
+  const p0 = { ...M.activeProfile(ps), doc: { ...M.activeProfile(ps).doc, mods: [{ ...installed('a', [{ file: 'A.esp', groundcover: false }]), plugins: [{ file: 'A.esp', enabled: false, groundcover: false }] }] } };
+  const re = M.reconcile(p0, [installed('a', ['A.esp', 'A2.esp'])], null);
+  assert.deepEqual(J(re.doc.mods[0].plugins), [{ file: 'A.esp', enabled: false, groundcover: false }, { file: 'A2.esp', enabled: true }]);
+  only = M.parseProfiles(modlib, J(only));
+  assert.ok(only.profiles.length >= 2);
+});
+
+test('saves remember the profile that made them; a mismatch names the missing plugins', opts, () => {
+  const M = load();
+  const rec = { profile: 'custom', profileName: 'My mods', hash: 'h1', content: ['A.esp', 'B.esp'], at: 1 };
+  let r = M.recordSaves({}, ['/s/1.omwsave'], rec);
+  assert.deepEqual(J(r.added), ['/s/1.omwsave']);
+  r = M.recordSaves(r.map, ['/s/1.omwsave', '/s/2.omwsave'], { ...rec, profile: 'vanilla', content: [] });
+  assert.equal(r.map['/s/1.omwsave'].profile, 'custom', 'first seen wins: a later boot never re-labels a save');
+  assert.equal(r.map['/s/2.omwsave'].profile, 'vanilla');
+  const ps = M.parseProfiles(modlib, null);
+  const mm = M.saveMismatch(r.map['/s/1.omwsave'], ['A.esp'], ps);
+  assert.deepEqual(J(mm), { missing: ['B.esp'], profile: 'custom', profileName: 'My mods', canSwitch: true });
+  assert.equal(M.saveMismatch(r.map['/s/1.omwsave'], ['a.esp', 'b.esp', 'c.esp'], ps), null);
+  assert.equal(M.saveMismatch({ profile: null, content: null }, [], ps), null, 'an unknown save is never flagged');
+  assert.equal(M.saveMismatch({ ...rec, profile: 'gone' }, [], ps).canSwitch, false);
+});
+
+test('space: refused with the numbers when it will not fit; the large-set warning names its threshold', opts, () => {
+  const M = load();
+  assert.equal(M.fits(100 * 2 ** 20, { usage: 0, quota: 10 * 2 ** 30 }).ok, true);
+  const no = M.fits(900 * 2 ** 20, { usage: 200 * 2 ** 20, quota: 1024 * 2 ** 20 });
+  assert.equal(no.ok, false);
+  assert.equal(no.free, 824 * 2 ** 20);
+  assert.equal(M.fits(1, null).ok, true, 'no estimate: the copy itself is the check');
+  assert.equal(M.sizeWarning([{ enabled: true, bytes: 10 }]), null);
+  assert.equal(M.sizeWarning([{ enabled: true, bytes: M.LARGE_BYTES + 1 }]).limit, M.LARGE_BYTES);
+  assert.equal(M.sizeWarning([{ enabled: false, bytes: M.LARGE_BYTES + 1 }]), null);
+});
+
+test('the mod flow uploads nothing: no fetch, XHR, beacon or socket in its modules and pages', opts, () => {
+  for (const f of ['spmods.js', 'spsaves.js', 'mods.html']) {
+    const p = join(PLAY, f);
+    if (!existsSync(p)) continue;
+    const src = readFileSync(p, 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(src, /XMLHttpRequest|sendBeacon|new WebSocket|FormData|\bmethod\s*:\s*['"](POST|PUT|PATCH|DELETE)|\bbody\s*:(?!:)/i, `${f} must not send anything`);
+    // The only request in the whole mod flow is the manager's GET of the server's own mod list.
+    const fetches = src.match(/\bfetch\s*\([^)]*\)/g) ?? [];
+    assert.deepEqual(fetches, f === 'mods.html' ? ["fetch('mwdata-mods.json', { cache: 'no-store' })"] : [], `${f}: unexpected request`);
+  }
+});
+
+test('index.html: the mod store is read only by single player', { skip: existsSync(join(PLAY, 'index.html')) ? false : 'no play/' }, () => {
+  const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const m = /\/\/ ---- OT3-293 SP MODS \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP MODS \(end\) ----/.exec(page);
+  assert.ok(m);
+  const outside = page.replace(m[0], '');
+  assert.doesNotMatch(outside, /OmwSpMods\.(state|mountMods|loadProfiles|listInstalled|install|addZip)/, 'nothing else opens the mod store');
+  assert.doesNotMatch(page, /omw-sp-mods/, 'only spmods.js names the store');
+  // __spPrepareMods is only ever called from the single-player branch.
+  const calls = page.match(/(?<!function )__spPrepareMods\(\)/g) ?? [];
+  assert.equal(calls.length, 1);
+  assert.match(page, /if \(window\.__omwSpSource\) \{[\s\S]{0,400}window\.__omwSpModsReady = __spPrepareMods\(\);/);
+  // spsaves's gate is what sets __omwSpSource, and only without multiplayer.
+  assert.match(page, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\) \{\s*window\.__omwSpSource =/);
+  assert.equal((page.match(/window\.__omwSpSource = /g) ?? []).length, 1);
+});

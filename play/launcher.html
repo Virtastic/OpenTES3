@@ -244,6 +244,14 @@
       <span class="st" id="online-st" role="status" aria-live="polite">Checking the server…</span>
     </button></li>
   </ul>
+  <div class="sv-safe" id="ch-safe" role="alert" hidden>
+    <b>Your last Morrowind game did not start.</b> <span id="ch-safe-why"></span>
+    <span class="sv-meta" id="ch-safe-err" style="display:block; white-space:pre-wrap; margin-top:6px"></span>
+    <div class="sv-acts" style="margin-top:4px">
+      <button id="ch-safe-go" class="btn btn-primary" type="button">Play without mods</button>
+      <button id="ch-safe-no" class="btn btn-ghost" type="button">Dismiss</button>
+    </div>
+  </div>
   <p class="note muted" id="ch-separate">Characters are separate: a Morrowind character never appears online, and an online one never appears here.</p>
 </main>
 
@@ -261,6 +269,9 @@
   <div class="sp-tools">
     <button id="sp-saves" class="btn btn-ghost" type="button">Saves</button>
   </div>
+  <label class="note muted" style="display:block; margin-top:14px; cursor:pointer">
+    <input type="checkbox" id="sp-safe"> Play without my mods (safe mode)
+  </label>
   <div class="cs-actions"><button id="sp-back" class="btn btn-ghost" type="button">‹ Back</button></div>
 </section>
 
@@ -358,8 +369,10 @@
  // bootSingle(source): SINGLE PLAYER (OT3-293), beside bootGame(). Never a world, never a
  // ticket: the URL OmwChooser.singleUrl builds carries no mp, mphome or mpticket key.
  function bootSingle(source, opts){
-   const url = window.OmwChooser.singleUrl(source, opts || {});
+   let url = window.OmwChooser.singleUrl(source, opts || {});
    if (!url) return false;
+   const safe = document.getElementById('sp-safe');
+   if (safe && safe.checked) url = window.OmwChooser.withSafe(url);
    window.OmwChooser.remember('sp');
    location.href = url;
    return true;
@@ -735,6 +748,7 @@
  })();
 </script>
 <script src="spsaves.js"></script>
+<script src="spmods.js"></script>
 <script id="chooser-logic">
  // THE CHOOSER'S DECISIONS, as plain functions (OT3-293), so server/test/chooser.test.ts can run
  // them without a browser. No DOM in here.
@@ -787,10 +801,16 @@
    function singlePlayerOn(res){
      return !(res && res.ok && res.body && res.body.singlePlayer === false);
    }
+   // "Play without mods": ?safe=1, in the query (the fragment carries the hosted copy's flag).
+   function withSafe(url){
+     if (!url || /[?&]safe=1\b/.test(url)) return url;
+     var h = url.indexOf('#'), head = h < 0 ? url : url.slice(0, h), tail = h < 0 ? '' : url.slice(h);
+     return head + (head.indexOf('?') < 0 ? '?' : '&') + 'safe=1' + tail;
+   }
    function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
    function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
    return { singleUrl: singleUrl, deepLink: deepLink, hostedOption: hostedOption, worldStatus: worldStatus,
-            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall };
+            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe };
  })();
 </script>
 <script>
@@ -854,6 +874,30 @@
      bootSingle('hosted', { lockerToken: s && s.lockerToken, gwHttp: location.origin });
    });
    $('src-signin').addEventListener('click', () => { try { sessionStorage.setItem('omw.chooser.intent', 'sp'); } catch(e){} });
+
+   // SAFE MODE, OFFERED (OT3-293): a single-player boot that never reached its first frame
+   // after the mod list changed. Names what changed and what the engine said; one click plays
+   // without the player's mods.
+   (function safeOffer(){
+     const M = window.OmwSpMods;
+     if (!M) return;
+     const pending = M.lsGet('omw.sp.boot');
+     const d = M.safeModeDecision(pending, pending ? M.lsGet('omw.sp.good.' + pending.source) : null);
+     if (!d.offer) return;
+     const parts = [];
+     if (d.added.length) parts.push('Added or changed since the last game that started: ' + d.added.join(', ') + '.');
+     if (d.removed.length) parts.push('Removed: ' + d.removed.join(', ') + '.');
+     if (!parts.length) parts.push('It loaded: ' + d.changed.join(', ') + '.');
+     $('ch-safe-why').textContent = parts.join(' ');
+     $('ch-safe-err').textContent = d.error ? 'The game said: ' + d.error : '';
+     $('ch-safe').hidden = false;
+     $('ch-safe-go').addEventListener('click', () => {
+       $('sp-safe').checked = true;
+       if (d.source === 'demo') { M.lsSet('omw.sp.boot', null); bootSingle('demo'); return; }
+       showSource();
+     });
+     $('ch-safe-no').addEventListener('click', () => { M.lsSet('omw.sp.boot', null); $('ch-safe').hidden = true; });
+   })();
 
    // First paint: the deep link, a sign-in for the Morrowind card, or the two cards.
    const deep = C.deepLink(location.search);

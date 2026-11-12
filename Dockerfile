@@ -76,12 +76,28 @@ RUN --mount=type=cache,target=/ccache,id=omw-wasm64-ccache \
  && cp "$BUILD_DIR"/openmw.js "$BUILD_DIR"/openmw.wasm "$BUILD_DIR"/openmw.data "$BUILD_DIR"/openmw.js.symbols play/ \
  && bash wasm-build/make_br.sh
 
+# ---- modlib (OT3-293) -----------------------------------------------------------------------
+# The shared mod module (server/src/modlib) bundled for the browser as modlib.mjs, which the
+# single-player mod manager imports beside index.html. Built from source here, never copied in
+# by hand: only esbuild (at the version server/package-lock.json pins) and src/modlib/ are
+# needed, through the same options file `npm run build` uses (server/modlib-build.mjs).
+FROM node:22-alpine AS modlib
+WORKDIR /m
+COPY server/package-lock.json ./
+RUN npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund \
+      "esbuild@$(node -p "require('./package-lock.json').packages['node_modules/esbuild'].version")"
+COPY server/modlib-build.mjs ./
+COPY server/src/modlib ./src/modlib
+RUN node modlib-build.mjs /m/modlib.mjs
+
 # ---- runtime ---------------------------------------------------------------------------------
 FROM caddy:2-alpine AS runtime
 # Web root: the built engine artifacts (raw + .br — both needed; Range uses raw, full GET uses .br)
 # plus the tracked HTML/JS. The demo dataset, if any, is mounted at /srv/data.
 # Static web files straight from the build context.
-COPY play/index.html play/launcher.html play/streamfs.js play/spsaves.js /srv/
+COPY play/index.html play/launcher.html play/streamfs.js play/spsaves.js play/spmods.js /srv/
+# The single-player mod manager's rules, from the modlib stage above (OT3-293).
+COPY --from=modlib /m/modlib.mjs /srv/
 # Built engine artifacts from the builder stage (raw + .br).
 COPY --from=builder /build/play/openmw.js      /build/play/openmw.js.br      /srv/
 COPY --from=builder /build/play/openmw.wasm    /build/play/openmw.wasm.br    /srv/

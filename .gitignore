@@ -180,3 +180,4 @@ wasm-build/harness-out/
 # tracked copies went stale between bakes and read as the client that ships.
 fsroot/resources/vfs/scripts/mp/
 fsroot/resources/vfs/mp.omwscripts
+play/modlib.mjs

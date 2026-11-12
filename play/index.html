@@ -2389,16 +2389,19 @@ window.omw = (function(){
        if (window.__omwSpSource) {
          // Every single-player cfg (the baked demo one and both retail rewrites) passes through
          // here last: user-data= (saves), data-local= and config= move to the subtree.
-         window.__omwSpFinishCfg = function(lines){ return window.OmwSpSaves.rewriteCfg(lines, window.__omwSpSource); };
+         window.__omwSpFinishCfg = function(lines, o){ return window.OmwSpSaves.rewriteCfg(__spModCfg(lines, o || {}), window.__omwSpSource); };
+         window.__omwSpModsReady = __spPrepareMods();
          if (window.__omwSpSource === 'demo') {
            addRunDependency('sp-cfg');
            (function spDemoCfg(){
              if (!FS.analyzePath('/openmw.cfg').exists) { setTimeout(spDemoCfg, 25); return; }
+             Promise.resolve(window.__omwSpModsReady).then(function(){
              try {
                var dl = FS.readFile('/openmw.cfg', {encoding:'utf8'}).split('\n');
                FS.writeFile('/openmw.cfg', window.__omwSpFinishCfg(dl, { dataDir: '/gamedata', demo: true }).join('\n'));
              } catch(e){ append('[sp] demo cfg: ' + e, 'err'); }
              removeRunDependency('sp-cfg');
+             });
            })();
          }
          // DURABLE STORAGE ON THE FIRST SAVE. The engine's save hook syncs through __omwSyncfs;
@@ -2408,6 +2411,7 @@ window.omw = (function(){
          try { __spAsked = !!localStorage.getItem('omw.sp.persistAsked'); } catch(e){}
          window.__omwSyncfs = function(){
            __spSync0.apply(this, arguments);
+           __spTrackSaves(false);
            if (__spAsked) return;
            try {
              var sv = __userRoot + '/saves', any = FS.analyzePath(sv).exists && FS.readdir(sv).some(function(d){
@@ -2423,6 +2427,107 @@ window.omw = (function(){
            });
          };
        }
+       // ---- OT3-293 SP MODS (begin) ----
+       // The player's own mods (play/spmods.js; OPFS, never uploaded) and the operator's, each
+       // a switch, built into the cfg through the shared modlib (resolveMods + cfgLines). A
+       // failure anywhere here boots the game without player mods rather than not at all.
+       // ?safe=1 ("Play without mods") loads no player mod and the operator's defaults.
+       // Every boot is recorded (omw.sp.boot) until its first frame (omw.sp.good.<source>):
+       // a boot that never got there makes the front page offer safe mode next time.
+       async function __spPrepareMods(){
+         var M = window.__omwSpMods = { modlib: null, profile: null, profiles: null, playerMods: [], safe: /[?&]safe=1\b/.test(location.search) };
+         try { M.modlib = await import('./modlib.mjs'); }
+         catch(e){ append('[sp-mods] the mod rules (modlib.mjs) did not load: playing without mods (' + (e && e.message || e) + ')', 'err'); return; }
+         if (!window.OmwSpMods || !navigator.storage || !navigator.storage.getDirectory) return;
+         try {
+           var st = await window.OmwSpMods.state(M.modlib);
+           M.profile = st.active; M.profiles = st.profiles;
+           var on = st.active.doc.mods.filter(function(m){ return m.enabled; });
+           if (M.safe) { if (on.length) append('[sp-mods] safe mode: ' + on.length + ' mod(s) of "' + st.active.name + '" left out'); return; }
+           if (!on.length) return;
+           StreamFS.init();
+           var ok = await window.OmwSpMods.mountMods(on, function(p, h, n){ StreamFS.mountLocal(p, h, n); },
+             function(d){ FS.mkdirTree(d); }, '/omwspmods', append);
+           M.playerMods = on.filter(function(m){ return ok.indexOf(m.slug) >= 0; });
+         } catch(e){ append('[sp-mods] mods could not be read: playing without them (' + (e && e.message || e) + ')', 'err'); M.playerMods = []; }
+       }
+       function __spModCfg(lines, o){
+         var M = window.__omwSpMods, S = window.OmwSpMods;
+         if (!M || !M.modlib || !S) return lines;
+         try {
+           var base = null;
+           if (window.__omwSpSource === 'demo') base = { dataDir: '/gamedata',
+             content: lines.filter(function(l){ return /^content=/.test(l); }).map(function(l){ return l.slice(8); }),
+             archives: lines.filter(function(l){ return /^fallback-archive=/.test(l); }).map(function(l){ return l.slice(17); }) };
+           else {
+             var rb = S.retailBase(M.modlib, Array.from((window.__mwRootFiles || new Map()).values()), window.__mwDisabled);
+             if (rb) base = { dataDir: o.dataDir || '/mwdata', content: rb.content, archives: rb.archives };
+           }
+           if (!base) return lines;
+           var ops = ((window.__serverMods || {}).perMod) || [];
+           var r = S.buildCfg(M.modlib, lines, { base: base, pack: o.pack || null, operatorMods: ops,
+             operator: M.profile ? M.profile.operator : {}, playerMods: M.playerMods, playerRoot: '/omwspmods', safe: M.safe,
+             warn: function(ev, f){ append('[sp-mods] ' + ev + ' ' + JSON.stringify(f), 'err'); } });
+           var names = M.playerMods.map(function(m){ return m.name; }).concat(ops.filter(function(m){
+             return M.safe ? m.singlePlayerDefault !== false : (M.profile && typeof M.profile.operator[m.slug] === 'boolean' ? M.profile.operator[m.slug] : m.singlePlayerDefault !== false);
+           }).map(function(m){ return m.name; }));
+           var rec = S.bootRecord(r.stack, M.safe ? [] : M.playerMods.map(function(m){ return m.name; }), M.profile ? M.profile.id : '', window.__omwSpSource);
+           rec.profileName = M.profile ? M.profile.name : ''; rec.safe = M.safe; rec.all = names;
+           // What the PROFILE controls (the player's plugins), for the save list's mismatch badge.
+           var mine = new Set(); M.playerMods.forEach(function(m){ m.plugins.forEach(function(p){ if (p.enabled) mine.add(p.file.toLowerCase()); }); });
+           rec.content = M.safe ? [] : rec.content.filter(function(f){ return mine.has(f.toLowerCase()); });
+           window.__omwSpBoot = rec;
+           S.lsSet('omw.sp.boot', rec);
+           if (r.stack.content.length || r.stack.groundcover.length || r.stack.dataDirs.length)
+             append('[sp-mods] ' + (M.profile ? '"' + M.profile.name + '": ' : '') + (names.length ? names.join(', ') : 'no mods')
+               + ' -> ' + r.stack.content.concat(r.stack.groundcover.map(function(g){ return g + ' (groundcover)'; })).join(', '));
+           (r.stack.refused || []).forEach(function(x){ append('[sp-mods] ' + x.name + ' left out: it ships ' + x.files.join(', ') + ', a stock game file', 'err'); });
+           return r.lines;
+         } catch(e){ append('[sp-mods] cfg not built, playing without mods: ' + (e && e.message || e), 'err'); return lines; }
+       }
+       if (window.__omwSpSource && window.OmwSpMods) (function(){
+         // First frame = a good boot. Before it, the engine's error lines are kept with the
+         // boot record so the front page can say what went wrong.
+         var errs = [], prevShip = window.__omwShipLog;
+         window.__omwShipLog = function(t, cls){
+           if (cls === 'err' && window.__omwSpBoot && !window.__omwSpBoot.good && /error|fail|missing|abort|exception|cannot|unable/i.test(t)) {
+             errs.push(String(t).slice(0, 300)); if (errs.length > 4) errs.shift();
+             window.__omwSpBoot.error = errs.join('\n'); window.OmwSpMods.lsSet('omw.sp.boot', window.__omwSpBoot);
+           }
+           if (prevShip) return prevShip.apply(this, arguments);
+         };
+         var iv = setInterval(function(){
+           if (!(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return;
+           clearInterval(iv);
+           var rec = window.__omwSpBoot;
+           if (!rec) return;
+           rec.good = true; delete rec.error;
+           if (!rec.safe) window.OmwSpMods.lsSet('omw.sp.good.' + rec.source, rec);   // safe mode proves nothing about the mods
+           window.OmwSpMods.lsSet('omw.sp.boot', null);
+           window.OmwSpMods.lsSet('omw.sp.modsChanged', null);
+           __spTrackSaves(true);
+         }, 1000);
+       })();
+       // Which profile made a save: a save not seen before is stamped with this boot's record
+       // (page-side, in localStorage; the save file is never touched). Saves already there at
+       // the first frame are recorded as unknown, not as this profile's.
+       function __spTrackSaves(atBoot){
+         var rec = window.__omwSpBoot;
+         if (!rec || !rec.good) return;
+         try {
+           var sv = __userRoot + '/saves', keys = [];
+           if (FS.analyzePath(sv).exists) FS.readdir(sv).forEach(function(d){
+             if (d === '.' || d === '..') return;
+             try { FS.readdir(sv + '/' + d).forEach(function(f){ if (/\.omwsave$/i.test(f)) keys.push(sv + '/' + d + '/' + f); }); } catch(e){}
+           });
+           var k = 'omw.sp.saveProfiles.' + rec.source, map = window.OmwSpMods.lsGet(k) || {};
+           var r = window.OmwSpMods.recordSaves(map, keys, atBoot && !window.OmwSpMods.lsGet(k)
+             ? { profile: null, profileName: '', hash: '', content: null, at: Date.now() }
+             : { profile: rec.profile, profileName: rec.profileName, hash: rec.hash, content: rec.content, at: Date.now(), prune: true });
+           if (r.added.length || Object.keys(r.map).length !== Object.keys(map).length) window.OmwSpMods.lsSet(k, r.map);
+         } catch(e){}
+       }
+       // ---- OT3-293 SP MODS (end) ----
        function __spToast(msg){
          try {
            var t = document.createElement('div');
@@ -2617,7 +2722,7 @@ window.omw = (function(){
         * the ordinary case, and a mod that cannot be mounted is not a reason to refuse the game.
         */
        async function mountServerMods(){
-         var out = { dirs: [], content: [], groundcover: [], archives: [] };
+         var out = { dirs: [], content: [], groundcover: [], archives: [], perMod: [] };
          if (/[?&]nomods=1\b/.test(location.search)) return out;
          var doc;
          try {
@@ -2688,6 +2793,14 @@ window.omw = (function(){
              continue;
            }
            out.dirs.push(root);
+           // OT3-293: the same mod, per mod, for single player, where each is a switch the
+           // player may turn off (default: the dashboard's singlePlayerDefault, else on). Online
+           // reads only the flat lists above and below.
+           out.perMod.push({ slug: mod.slug, name: mod.name || mod.slug, root: root, singlePlayerDefault: mod.singlePlayerDefault,
+             plugins: (mod.plugins || []).map(function(p){ return mounted[p.toLowerCase()]; }).filter(Boolean),
+             archives: (mod.archives || []).map(function(a){ return mounted[a.toLowerCase()]; }).filter(Boolean),
+             groundcover: (doc.groundcover || []).filter(function(g){ return (mod.plugins || []).some(function(p){ return p.toLowerCase() === String(g).toLowerCase(); }); }),
+             masters: (mod.masters || []).reduce(function(m, e){ m[String(e.file).toLowerCase()] = e.needs || []; return m; }, {}) });
            (mod.plugins || []).forEach(function(p){ ok[p.toLowerCase()] = mounted[p.toLowerCase()]; });
            (mod.archives || []).forEach(function(a){
              var real = mounted[a.toLowerCase()];
@@ -3492,6 +3605,7 @@ window.omw = (function(){
            window.__noMovies = !hasVideo || /[?&]novid\b/.test(location.search);
            var lo = buildLoadOrder(rootFiles);
            var pack = await mountAssetPack();
+           await window.__omwSpModsReady;   // OT3-293: the player's own mods, mounted (single player only)
            (function waitCfg(){
              if (!FS.analyzePath('/openmw.cfg').exists) { setTimeout(waitCfg, 25); return; }
              var cfg = FS.readFile('/openmw.cfg', {encoding:'utf8'}).split('\n').filter(function(l){
@@ -3590,6 +3704,7 @@ window.omw = (function(){
          .then(function(){ return mountAssetPack().then(function(n){ window.__assetPack = n; }); })
          // After the pack, so a mod's archive registers later than it and therefore wins.
          .then(function(){ return mountServerMods().then(function(m){ window.__serverMods = m; }); })
+         .then(function(){ return window.__omwSpModsReady; })   // OT3-293: single player's own mods (undefined online)
          .then(function(){
            // Rewrite openmw.cfg once the preloaded copy is present in MEMFS. Full GOTY load order,
            // and replace the OpenMW example-suite movie names with Morrowind's real .bik files
@@ -3956,6 +4071,7 @@ window.omw = (function(){
 <!-- OT3-293: single player's own storage (spsaves.js) and mod store (spmods.js). Plain scripts,
      no engine code; online boots never call into them. -->
 <script src="spsaves.js"></script>
+<script src="spmods.js"></script>
 <script>
   // Load the version-stamped engine loader from the versioned dir; its wasm/data follow via
   // Module.locateFile. (streamfs.js above is unversioned + loaded first — StreamFS is used in preRun.)

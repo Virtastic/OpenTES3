@@ -147,6 +147,17 @@ def _is_gateway_path(path):
 
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, '.mjs': 'text/javascript'}
+
+    # OT3-293: the single-player mod manager imports ./modlib.mjs, which is BUILT from
+    # server/src/modlib (`cd server && npm run build` -> server/dist/modlib.mjs), never kept in
+    # play/. The image copies it next to index.html; locally it is served from the build output.
+    MODLIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server', 'dist', 'modlib.mjs')
+
+    def translate_path(self, path):
+        if path.split('?', 1)[0] == '/modlib.mjs' and not os.path.exists(super().translate_path(path)):
+            return self.MODLIB
+        return super().translate_path(path)
 
     def _relay_to_gateway(self):
         """Splice this connection to the MP gateway, verbatim in both directions."""

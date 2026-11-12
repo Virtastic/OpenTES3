@@ -6,6 +6,7 @@
 // try/catch require of them survives bundling.
 
 import { build } from 'esbuild';
+import { modlibOptions } from './modlib-build.mjs';
 
 // Two bundles: the world server (what a self-hoster and every test runs) and the F3
 // gateway (an ADDITION for operators running many worlds). Shared options so they can never
@@ -40,14 +41,5 @@ await build({ ...common, entryPoints: ['src/testpeer.ts'], outfile: 'dist/testpe
 // entry points so a deploy can run it out of the shipped image with no world and no player.
 await build({ ...common, entryPoints: ['src/peercheck.ts'], outfile: 'dist/peercheck.mjs' });
 // OT3-293: the shared mod module (src/modlib/) as ONE browser ES module, for the single-player
-// mod manager to import next to play/. platform 'browser' and no banner: it must not touch a
-// Node built-in, and test/modlib-bundle.test.ts fails the suite if it ever does.
-await build({
-  entryPoints: ['src/modlib/index.ts'],
-  outfile: 'dist/modlib.mjs',
-  bundle: true,
-  platform: 'browser',
-  target: 'es2022',
-  format: 'esm',
-  logLevel: 'info',
-});
+// mod manager next to play/. Options live in modlib-build.mjs, which the engine image runs too.
+await build(modlibOptions);
