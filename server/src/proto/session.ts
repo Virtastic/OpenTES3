@@ -34,6 +34,11 @@ export interface SessionHello {
   // surfaces — player list, playerCount, maxPlayers, idle/AFK — because it is
   // infrastructure the operator runs, not a participant. Absent = false.
   system?: boolean;
+  // OT3-302: this build carries the test hooks (give items, set stats/quests, run MWScript:
+  // link-openmw.sh's buildflags.lua, OMW_TEST_HOOKS=1). An HONESTY flag, not security: a
+  // modified client can omit it. A world that is not a harness world refuses it ([engine]
+  // refuseTestBuilds). Absent = false, so every older client is unaffected.
+  testHooks?: boolean;
 }
 export interface SessionRegister {
   t: 'SessionRegister';
@@ -110,6 +115,7 @@ export type DisconnectCode =
   | 'BACKLOG' // outbound buffer overflow: the client stopped reading (background tab), transient
   | 'IP_CAP'
   | 'SERVER_FULL'
+  | 'TEST_BUILD' // OT3-302: a test-hook build in a world that is not a harness world; terminal
   | 'SHUTDOWN';
 
 type Json = { [key: string]: unknown };
@@ -180,6 +186,7 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
         ...(typeof o['resumeToken'] === 'string' ? { resumeToken: o['resumeToken'] } : {}),
         ...(o['simulatesActors'] === true ? { simulatesActors: true } : {}),
         ...(o['system'] === true ? { system: true } : {}),
+        ...(o['testHooks'] === true ? { testHooks: true } : {}),
       };
     case 'SessionRegister':
       return {

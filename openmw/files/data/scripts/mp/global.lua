@@ -268,6 +268,7 @@ local FAIL_TEXT = {
     RATE = 'disconnected for flooding',
     SUPERSEDED = 'this character logged in from somewhere else',
     SHUTDOWN = 'the server shut down',
+    TEST_BUILD = 'this client is a test build; load the release game', -- OT3-302
     UNREACHABLE = 'could not reach the server',
 }
 

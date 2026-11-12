@@ -173,7 +173,9 @@ function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
     env: { ...process.env, OMW_DATA: dataDir, OMW_DEFAULT_MODE: 'gateway',
-      OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000) },
+      OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000),
+      // OT3-302: the harness engine is a TEST_HOOKS=1 bake, and this world is not a harness world.
+      OMW_ALLOW_TEST_BUILDS: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true, // its worlds and their peers go with it
   });

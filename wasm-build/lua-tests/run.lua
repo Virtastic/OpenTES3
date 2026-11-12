@@ -1996,6 +1996,35 @@ do
   check('no page hashes = the old manifest shape', plain and plain.manifest[1].sha256 == nil)
 end
 
+-- ============================================================ net.lua: testHooks in the hello (OT3-302)
+print('net.lua — SessionHello.testHooks only when the bake wrote buildflags')
+do
+  local function helloWith(flags)
+    fresh()
+    package.loaded['scripts.mp.buildflags'] = nil
+    package.preload['scripts.mp.buildflags'] = flags and function() return flags end or nil
+    local env = stubs.install({})
+    local net = require('scripts.mp.net')
+    local json = require('scripts.mp.json')
+    net.onOpen()
+    package.preload['scripts.mp.buildflags'] = nil
+    package.loaded['scripts.mp.buildflags'] = nil
+    for _, raw in ipairs(env.calls.json) do
+      local m = json.decode(raw); if m.t == 'SessionHello' then return m, raw end
+    end
+  end
+  local h, raw = helloWith(nil)
+  check('no buildflags module: the hello carries no testHooks field', h ~= nil and h.testHooks == nil
+    and not raw:find('testHooks', 1, true), raw)
+  h = helloWith({ testHooks = true })
+  check('buildflags testHooks = true: the hello says testHooks = true', h ~= nil and h.testHooks == true)
+  h, raw = helloWith({ testHooks = false })
+  check('buildflags testHooks = false: no field', h ~= nil and h.testHooks == nil, raw)
+  local link = io.open('./wasm-build/link-openmw.sh'):read('*a')
+  check("link-openmw.sh still writes exactly 'return { testHooks = true }'",
+    link:find("echo 'return { testHooks = true }' > \"$MP_DST/buildflags.lua\"", 1, true) ~= nil)
+end
+
 print('creature swings, peer-run scripts, topics/talked-to persisted, AI done, avatar factions, crime witnesses (288, 217, 51, 230, 221, 145, 146)')
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')

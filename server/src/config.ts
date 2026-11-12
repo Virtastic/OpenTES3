@@ -209,6 +209,9 @@ export interface Config {
     pin: string;
     /** OT3-210: [Models] mesh cleanup for the peer AND every browser (mwdata-mods.json). */
     meshCleanup: boolean;
+    /** OT3-302: refuse a client whose hello says testHooks, unless this is a harness world
+     *  ([login] allowHarnessAuth or [limits] harness). Default true. */
+    refuseTestBuilds: boolean;
   };
   // M7 world state.
   time: { scale: number };
@@ -779,6 +782,7 @@ function validate(t: Tree): Config {
       // into first-arrival-wins on the next deploy.
       pin: (process.env.OMW_ENGINE_PIN ?? '').trim() || optStr(t, 'engine', 'pin', ''),
       meshCleanup: optBool(t, 'engine', 'meshCleanup', true),
+      refuseTestBuilds: optBool(t, 'engine', 'refuseTestBuilds', true),
     },
     time: { scale: reqNum(t, 'time', 'scale') },
 
@@ -1062,6 +1066,11 @@ export function loadConfig(dataDir: string, override?: DeepPartial<Config>, shar
     if (process.env.OMW_ALLOW_HARNESS_AUTH === '1') {
       // The harness makes a fresh account per scenario; H2 probation would refuse its drops.
       tree = deepMerge(tree, { login: { allowHarnessAuth: true }, limits: { probationHours: 0 } } as Tree);
+    }
+    // OT3-302: s170 (the fresh-install rehearsal) plays a genuine wizard-made world -- no harness
+    // auth -- with the harness's TEST_HOOKS=1 engine. Env-only like the line above; prod sets neither.
+    if (process.env.OMW_ALLOW_TEST_BUILDS === '1') {
+      tree = deepMerge(tree, { engine: { refuseTestBuilds: false } } as Tree);
     }
     // Same for the server test suite (test/helpers.ts sets it): its fresh accounts stand in
     // for established players.

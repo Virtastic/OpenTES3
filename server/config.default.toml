@@ -75,6 +75,11 @@ pin = ""
 # changes what collides (it only drops geometry nothing can touch), so a client that could not
 # read the value still agrees with the peer on collision.
 meshCleanup = true
+# OT3-302: refuse (TEST_BUILD) a client whose SessionHello says testHooks: a TEST_HOOKS=1 bake that
+# can give items, set levels/skills/quest stages and run MWScript lines from the page. Ignored in
+# a harness world ([login] allowHarnessAuth or [limits] harness), which is where those builds
+# belong; the sim peer is exempt. An honesty flag, not security: a modified client can omit it.
+refuseTestBuilds = true
 
 [rules]
 # A fixed respawn point for the respawn plugin (src/plugins/builtin/respawn.ts). Order a dead

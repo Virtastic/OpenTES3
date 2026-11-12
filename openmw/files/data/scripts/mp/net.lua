@@ -5,6 +5,11 @@ local core = require('openmw.core')
 local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
+-- OT3-302: the same read as player.lua's TEST_HOOKS gate, so the hello and the hooks agree.
+local BUILD_TEST_HOOKS = (function()
+    local ok, flags = pcall(require, 'scripts.mp.buildflags')
+    return ok and type(flags) == 'table' and flags.testHooks == true
+end)()
 
 local PING_IDLE_SECONDS = 30
 
@@ -341,6 +346,11 @@ function net.onOpen()
         -- near-perfect RTT candidate that simulates nothing, freezing every NPC in the cell
         -- for everyone in it.
         simulatesActors = true,
+        -- OT3-302: an honesty flag, not security. A bake with the page-command test hooks
+        -- (link-openmw.sh writes scripts/mp/buildflags.lua only under OMW_TEST_HOOKS=1) says
+        -- so, and a world that is not a harness world refuses it. Absent otherwise: json.lua
+        -- drops a nil field, so a release hello keeps its exact old shape.
+        testHooks = BUILD_TEST_HOOKS or nil,
     })
     setState('HelloSent')
 end

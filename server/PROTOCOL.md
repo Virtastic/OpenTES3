@@ -303,7 +303,14 @@ Client → server:
 
 - `{"t":"SessionHello", "proto":3, "engineHash":"<12-hex or empty>", "lserVersion":0,
    "manifest":[{"name":"Morrowind.esm","size":123,"idx":0}, …], "resumeToken":"<opt>",
-   "simulatesActors":<opt bool>, "system":<opt bool>}` — `proto ≠ 3` → `BAD_PROTO`.
+   "simulatesActors":<opt bool>, "system":<opt bool>, "testHooks":<opt bool>}` — `proto ≠ 3` → `BAD_PROTO`.
+  **`testHooks: true`** (OT3-302) is sent only by a bake with the page-command test hooks
+  (`TEST_HOOKS=1`: `scripts/mp/buildflags.lua`), and is absent otherwise. Unless the world is a
+  harness world (`[login] allowHarnessAuth` or `[limits] harness`) and while `[engine]
+  refuseTestBuilds` is on (default), such a client is refused with `TEST_BUILD` ("this client is a
+  test build"), counted in `omwmp_test_builds_refused_total` and logged as
+  `conn.test_build_refused` at most once a minute. A system peer is exempt. It is an honesty
+  flag, not a security control: a modified client can leave it out.
   **`engineHash` may only be empty under `[engine] enforce = "warn"` or `"off"`.** Under
   `"refuse"` a client that sends none is refused with `BAD_ENGINE` — an absent hash used to be
   an unconditional pass, which let anything opt out of the check by declining to identify
@@ -380,7 +387,8 @@ Server → client:
 - `{"t":"SessionPong", "clientTime":<ms>, "serverTime":<ms>}`
 - `{"t":"SessionDisconnect", "code":"<CODE>", "detail":"human-readable"}` then close.
   Codes: `BAD_PROTO BAD_ENGINE BAD_CONTENT AUTH_FAILED BANNED SUPERSEDED KICKED RATE
-  BACKLOG IP_CAP SERVER_FULL SHUTDOWN`. `BACKLOG` = outbound buffer overflow past
+  BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN`. `TEST_BUILD` = a test-hook client in a
+  world that is not a harness world (terminal). `BACKLOG` = outbound buffer overflow past
   `maxBufferedBytesHard` (the client stopped reading; transient, reconnect). A tab that reported
   itself hidden (`ClientVisibility`) is held idle instead, up to 4 × that ceiling.
   `IP_CAP` = too many connections from one address, sent at socket accept (close 1008).

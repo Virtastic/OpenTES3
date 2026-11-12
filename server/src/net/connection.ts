@@ -53,6 +53,17 @@ const REBASE_MAX = 8192;
  *  and PROTOCOL.md already promises the global tier is rate limited. Nobody sustains five
  *  lines a second, and the burst absorbs a pasted paragraph or a client catching up, so this
  *  is invisible to a person and ends a flood without disconnecting anybody. */
+// OT3-302: one 'conn.test_build_refused' warn a minute per process (a stale cached build can
+// redial in a loop); the counter counts every refusal. Exported for the tests.
+let testBuildLogAt = -Infinity;
+let testBuildSuppressed = 0;
+export function noteTestBuildRefused(ip: string, now = Date.now()): void {
+  metrics.testBuildsRefused.inc();
+  if (now - testBuildLogAt < 60_000) { testBuildSuppressed++; return; }
+  log('warn', 'conn.test_build_refused', { ip, ...(testBuildSuppressed > 0 ? { suppressed: testBuildSuppressed } : {}) });
+  testBuildLogAt = now;
+  testBuildSuppressed = 0;
+}
 // OT3-90/105: events only a player at the keyboard sends (no timer or regen sends these), so
 // they count as presence for party credit alongside PlayerInput (Player.lastActivityAt).
 const USER_ACTIVITY_EVENTS = new Set([
@@ -1713,6 +1724,16 @@ export class Connection implements Peer {
     // its own world. (humanCount already excludes it; the explicit guard states the intent.)
     if (!this.isSystem && this.ctx.roster.humanCount >= this.ctx.config.server.maxPlayers) {
       this.disconnect('SERVER_FULL', 'server is full');
+      return;
+    }
+    // OT3-302: a build with the test hooks (give:, setlevel, quest:, MWScript lines) makes state
+    // a player could not, and it would be stored as normal play. Only a harness world takes it.
+    // The sim peer is exempt: it is the operator's own native binary (tier2 has no buildflags.lua,
+    // so it never sends the flag anyway) and still has to pass [server] password at login.
+    if (msg.testHooks === true && !this.isSystem && this.ctx.config.engine.refuseTestBuilds
+        && !this.ctx.config.login.allowHarnessAuth && !this.ctx.config.limits.harness) {
+      noteTestBuildRefused(this.ip);
+      this.disconnect('TEST_BUILD', 'this client is a test build (test hooks compiled in); this world only admits release builds');
       return;
     }
     // THE SIM PEER IS NOT A CLIENT TO BE VETTED. It is the operator's own binary, spawned by

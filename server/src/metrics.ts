@@ -449,6 +449,10 @@ export const metrics = {
     new Counter('omwmp_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),
   ),
+  testBuildsRefused: reg(
+    new Counter('omwmp_test_builds_refused_total',
+      'Clients refused because their hello said testHooks in a world that is not a harness world (OT3-302).', []),
+  ),
   recordsRefused: reg(
     new Counter('omwmp_records_refused_total',
       'Custom records (RecordCreate) refused for a field beyond the vanilla caps.', []),
