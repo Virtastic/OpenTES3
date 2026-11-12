@@ -291,13 +291,22 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
       await spawnServer();
     },
     stop: () => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
+        return; // already gone (killed by the scenario): no exit event is coming
+      }
       // TERM the server itself so it drains (stores flushed, peers told to leave), then sweep
       // the group once it has exited -- or after a bound, so a wedged server cannot hold the
       // suite. The server's own stopAll() already SIGKILLs its peers; this is the backstop.
       try { proc.kill('SIGTERM'); } catch {}
       const t = setTimeout(killGroup, 15_000); t.unref?.();
-      proc.once('exit', () => { clearTimeout(t); killGroup(); });
-      try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
+      // The data dir goes only once the server has EXITED: its drain writes into it to the end
+      // (resume-tickets.json is the last write), and removing it under a live server logged
+      // `resume.save_failed ENOENT` on every scenario.
+      proc.once('exit', () => {
+        clearTimeout(t); killGroup();
+        try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
+      });
     },
   };
 }
