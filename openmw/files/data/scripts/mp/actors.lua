@@ -112,6 +112,26 @@ local function aiFp(ai)
     return ai and (tostring(ai.fight) .. '/' .. tostring(ai.flee) .. '/' .. tostring(ai.alarm)) or ''
 end
 
+-- OT3-505: COMBAT MEMORY (the dialogue filters FriendHit / Attacked / Alarmed). The engine
+-- that ran the fight holds it (CreatureStats on the holder); a talker's own engine never
+-- did, so those INFO lines never matched. Rides ActorDisposition as `cm`, change-only like
+-- `ai`. nil on an engine without the binding, and then nothing changes on the wire.
+function actors.combatMemory(obj)
+    if not mp.combatMemory then return nil end
+    local ok, m = pcall(mp.combatMemory, obj)
+    if not ok or type(m) ~= 'table' then return nil end
+    return { fh = math.max(0, math.min(4, math.floor(tonumber(m.fh) or 0))), att = m.att == true, al = m.al == true }
+end
+local function cmFp(cm)
+    return cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')) or ''
+end
+-- The receiving half: the holder's flags onto our copy of the actor.
+function actors.applyCombatMemory(obj, cm)
+    if type(cm) ~= 'table' or not mp.setCombatMemory then return false end
+    local t = { fh = math.max(0, math.min(4, math.floor(tonumber(cm.fh) or 0))), att = cm.att == true, al = cm.al == true }
+    return (pcall(mp.setCombatMemory, obj, t))
+end
+
 local function withAddr(body, obj)
     local a = actorAddr(obj)
     if not a then return nil end
@@ -450,12 +470,14 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                     return types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj)
                 end)
                 local ai = actors.aiSettings(obj)
-                local dispFp = tostring(disp) .. '|' .. aiFp(ai)
+                local cm = actors.combatMemory(obj) -- OT3-505
+                local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '')
                 if okD and type(disp) == 'number' and dispFp ~= tracked.dispVal then
                     tracked.dispVal = dispFp
                     tracked.nextDisp = now + EQUIP_MIN_INTERVAL
-                    mp.sendEvent('ActorDisposition',
-                        withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj))
+                    local body = withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj)
+                    if body then body.cm = cm end
+                    mp.sendEvent('ActorDisposition', body)
                 end
             end
         end
@@ -1023,6 +1045,7 @@ actors.handlers.MP_ActorDisposition = function(data)
         if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
         return
     end
+    actors.applyCombatMemory(obj, data.cm) -- OT3-505: only a holder's beat carries it
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
     -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server

@@ -520,6 +520,45 @@ namespace MWMP
                 return;
             luaManager->addAction([ptr] { ptr.getClass().getCreatureStats(ptr).talkedToPlayer(); }, "MPSetTalkedTo");
         };
+        // OT3-505: COMBAT MEMORY for the dialogue filters FriendHit / Attacked / Alarmed
+        // (mwdialogue/filter.cpp). The flags live on CreatureStats of the engine that ran the
+        // fight -- the sim peer -- while the dialogue runs on the talker's client, where they
+        // were always 0/false. combatMemory reads them (the holder puts them on its
+        // ActorDisposition beat), setCombatMemory writes them onto the client's puppet.
+        // {fh = friendly hits (0..4), att = attacked, al = alarmed}.
+        api["combatMemory"] = [](sol::this_state state, const sol::object& obj) {
+            sol::table out(state, sol::create);
+            if (!obj.is<MWLua::Object>())
+                return out;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return out;
+            const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            out["fh"] = std::min(stats.getFriendlyHits(), 4);
+            out["att"] = stats.getAttacked();
+            out["al"] = stats.isAlarmed();
+            return out;
+        };
+        api["setCombatMemory"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& t) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return;
+            const int hits = std::clamp(t.get_or("fh", 0), 0, 4);
+            const bool attacked = t.get_or("att", false);
+            const bool alarmed = t.get_or("al", false);
+            luaManager->addAction(
+                [ptr, hits, attacked, alarmed] {
+                    MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+                    stats.resetFriendlyHits();
+                    for (int i = 0; i < hits; ++i)
+                        stats.friendlyHit();
+                    stats.setAttacked(attacked);
+                    stats.setAlarmed(alarmed);
+                },
+                "MPSetCombatMemory");
+        };
         // Backlog 221: the holder's "top AI package finished", written onto a client's puppet
         // (AI off, so nothing there would ever set it) for the mwscript GetAiPackageDone pollers.
         api["setAiPackageDone"] = [luaManager = context.mLuaManager](const sol::object& obj) {

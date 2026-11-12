@@ -724,6 +724,29 @@ async function heldCell(t: { after(fn: () => unknown): void }) {
 }
 const NPC = { __refnum: { index: 300, contentFile: 0 } };
 
+// OT3-505: the holder's combat memory (`cm`) relays bounded; a talker cannot state it.
+test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-505)', async (t) => {
+  const { bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 50, flee: 10, alarm: 100 }, cm: { fh: 9.5, att: true, al: 1, junk: 'x' } });
+  const got = (await bob.waitEvent('ActorDisposition')).value as { cm?: Record<string, unknown> };
+  assert.deepEqual(got.cm, { fh: 4, att: true, al: false }, 'three bounded fields, nothing else');
+
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, cm: 'nope' });
+  const plain = (await bob.waitEvent('ActorDisposition')).value as { cm?: unknown };
+  assert.equal(plain.cm, undefined, 'a malformed cm is dropped, the beat still relays');
+
+  bob.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30 }, cm: { fh: 4, att: true, al: true } });
+  const fromTalker = (await bob.waitEvent('ActorDisposition')).value as { cm?: unknown; ai?: unknown };
+  assert.deepEqual(fromTalker.ai, { fight: 30 });
+  assert.equal(fromTalker.cm, undefined, "a talker's cm never reaches another screen");
+});
+
 // #229: Fight/Flee/Alarm ride ActorDisposition as `ai`. From the talking client (the
 // dialogue-lock holder) each value is bounded to [0,100] -- out of bounds is refused whole
 // (worldstate.ts `aiOk` beside the disposition bound); from the cell holder it relays verbatim.

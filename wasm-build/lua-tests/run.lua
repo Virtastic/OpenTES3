@@ -10327,6 +10327,33 @@ do
   check('the holder keeps one modifier per avatar and does not write them into the NPC',
     actors.dispositionToward(npc, 3) == 85 and actors.dispositionToward(npc, 4) == 35
     and actors.dispositionToward(npc, 5) == 45 and engine[npc.id] == 60)
+  -- OT3-505: combat memory (FriendHit / Attacked / Alarmed) rides the holder's beat as `cm`.
+  do
+    local mpPkg = package.loaded['openmw.mp']
+    local oldGet, oldSet = rawget(mpPkg, 'combatMemory'), rawget(mpPkg, 'setCombatMemory')
+    local applied
+    rawset(mpPkg, 'combatMemory', function() return { fh = 9, att = true, al = false } end)
+    rawset(mpPkg, 'setCombatMemory', function(o, t) applied = { o = o, t = t } end)
+    local cm = actors.combatMemory(npc)
+    check('combatMemory reads the engine flags, friendly hits bounded to 4',
+      cm and cm.fh == 4 and cm.att == true and cm.al == false)
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 45, cm = { fh = 2.7, att = 1, al = true } })
+    check("a holder's cm lands on our copy through mp.setCombatMemory (integers and booleans only)",
+      applied and applied.o == npc and applied.t.fh == 2 and applied.t.att == false and applied.t.al == true)
+    applied = nil
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 45 })
+    check('a beat without cm writes nothing', applied == nil)
+    rawset(mpPkg, 'combatMemory', false)
+    rawset(mpPkg, 'setCombatMemory', false)
+    check('an engine without the bindings: nothing read, nothing applied, no error',
+      actors.combatMemory(npc) == nil and actors.applyCombatMemory(npc, { fh = 1 }) == false)
+    rawset(mpPkg, 'combatMemory', oldGet)
+    rawset(mpPkg, 'setCombatMemory', oldSet)
+    local acSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    check('the holder beat fingerprints cm with disposition and ai (change-only) and sends it',
+      acSrc:find("local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '')", 1, true) ~= nil
+      and acSrc:find('if body then body.cm = cm end', 1, true) ~= nil)
+  end
   -- F5: a refused follow claim takes the dialogue's package back off our puppet.
   local got = {}
   npc.sendEvent = function(_, name, arg) got[#got + 1] = name .. ':' .. tostring(arg) end

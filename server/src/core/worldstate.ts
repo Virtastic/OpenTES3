@@ -2209,7 +2209,7 @@ export class WorldState {
       }
       this.personalDisposition?.(player, ref, cellKey, disposition, mod === undefined ? undefined : Math.round(mod));
       if (ai !== undefined) {
-        const { disposition: _mine, mod: _myMod, ...shared } = lToJs(body) as Record<string, JsLike>;
+        const { disposition: _mine, mod: _myMod, cm: _cm, ...shared } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505) is the holder's to state
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
         // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
         // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
@@ -2285,6 +2285,16 @@ export class WorldState {
       delete out['personal']; delete out['personalFor']; delete out['own']; delete out['mod'];
       const d = out['disposition'];
       if (typeof d === 'number' && Number.isFinite(d)) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
+    }
+    // OT3-505: the holder's combat memory (dialogue filters FriendHit/Attacked/Alarmed):
+    // three bounded fields or nothing.
+    if (name === 'ActorDisposition' && out['cm'] !== undefined) {
+      const cm = out['cm'];
+      if (cm !== null && typeof cm === 'object' && !Array.isArray(cm)) {
+        const m = cm as Record<string, JsLike>;
+        const fh = typeof m['fh'] === 'number' && Number.isFinite(m['fh']) ? Math.max(0, Math.min(4, Math.floor(m['fh']))) : 0;
+        out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true };
+      } else delete out['cm'];
     }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
       out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));
