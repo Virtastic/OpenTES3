@@ -371,6 +371,7 @@ export function load(files) {
   // ESM::Cell::getNextRef. A later file's ref with the same key replaces it; DELE removes it.
   const placed = new Map();       // refKey -> { id, cell }
   const interiors = new Set();    // cell keys of interior cells
+  const kinds = new Map();        // OT3-278 (wire F3): obj id -> its record type, for the interactable ones
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -459,6 +460,7 @@ export function load(files) {
           } else if (k === 'DELE' && refKey) { placed.delete(refKey); cur = null; }
           // OT3-272: the ref's content lock (ESM::CellRef: FLTV level, KNAM key, TNAM trap; it
           // is locked when the level is > 0 or a key is named).
+          else if (cur && k === 'DATA' && v.length >= 12) cur.pos = [v.readFloatLE(0), v.readFloatLE(4), v.readFloatLE(8)];
           else if (cur && k === 'FLTV' && v.length >= 4) cur.lock = v.readInt32LE(0);
           else if (cur && k === 'KNAM') cur.key = zstr(v).toLowerCase() || undefined;
           else if (cur && k === 'TNAM') cur.trap = zstr(v).toLowerCase() || undefined;
@@ -467,6 +469,7 @@ export function load(files) {
         // Any record with a SCRI is an object carrying a local script.
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        if (id && INTERACTABLE.has(t)) kinds.set(id, t);
         if (s && id) {
           const sid = zstr(s).toLowerCase();
           if (!attached.has(sid)) attached.set(sid, []);
@@ -482,7 +485,25 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds };
+}
+
+// OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
+// item records. Statics, lights on walls and the rest are never the object of a claim.
+const INTERACTABLE = new Set(['CONT', 'DOOR', 'ACTI', 'WEAP', 'ARMO', 'CLOT', 'MISC', 'BOOK', 'ALCH', 'INGR', 'APPA',
+  'LOCK', 'PROB', 'REPA', 'LIGH', 'LEVI']);
+// Actors (NPC_, CREA, LEVC) are left out on purpose: they walk away from where the file put them,
+// so their content position would refuse an honest barter or corpse loot.
+
+/** OT3-278 (wire F3): ref-positions.json -- cellKey -> refKey -> [x, y, z] (whole units) of every
+ *  placed interactable ref, where the content files put it; the server's reach check reads it. */
+export function refPositions(placed, kinds) {
+  const out = {};
+  for (const [refKey, p] of placed) {
+    if (!p.pos || !kinds.has(p.id)) continue;
+    (out[p.cell] ??= {})[refKey] = p.pos.map((n) => Math.round(n));
+  }
+  return out;
 }
 
 /** OT3-272: is a placed ref locked in the content files (ESM::CellRef::mIsLocked on load)? */
@@ -792,7 +813,9 @@ export function scan(files, opts = {}) {
   const locks = phaseLocks(db.placed, refTables.refs);
   report.locks = { phaseLocked: Object.values(locks).reduce((n, c) => n + Object.keys(c).length, 0),
     allLocked: [...db.placed.values()].filter(contentLocked).length };
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, report };
+  const positions = refPositions(db.placed, db.kinds);
+  report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, report };
 }
 
 /*
@@ -1016,6 +1039,8 @@ export function writeTables(outDir, t) {
   w('phase-refs.json', t.refs);
   w('phase-ref-effects.json', t.refEffects);
   if (t.locks) w('phase-locks.json', t.locks);
+  // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
+  if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
   // tables into the world's content list (which also counts builtin.omwscripts).
   if (t.loadOrder) w('phase-load-order.json', t.loadOrder);

@@ -534,6 +534,11 @@ castCheck = "observe"
 # unless that script is one the tables list as teleporting refs. "observe" = counted
 # (omwmp_wire_checks_total{check="position"}), logged and let through. "off" = no cause needed.
 positionClaimCheck = "enforce"
+# Reach for objects the game files placed (containers, doors, items, activators: the scanner's
+# ref-positions.json): a take, container open/op, door, lock, move or delete more than 800 units
+# from the player's last pose is counted (omwmp_wire_checks_total{check="reach"}) and logged;
+# "enforce" also refuses one past 3000 units (beyond any Telekinesis). "off" = known positions only.
+reachCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

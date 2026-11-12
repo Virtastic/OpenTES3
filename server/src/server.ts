@@ -321,6 +321,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.isKnownItem = (id) => knownItem(id); // OT3-314
   world.privateScriptSpawns = config.sharing.privateScriptSpawns; // OT3-278
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
+  world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
+  world.reachCheck = config.limits.reachCheck;
   world.positionClaimCheck = config.limits.positionClaimCheck;
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);

@@ -1,0 +1,47 @@
+// OT3-278 (wire F3): a container, door or item the game files placed is reach-checked against
+// where the files put it (ref-positions.json), graded for latency and Telekinesis.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { ContentTable } from '../src/core/content-table';
+import { TestClient, tmpDataDir } from './helpers';
+
+test('content table: ref positions, re-keyed into the world list, case-insensitive cells', () => {
+  const t = ContentTable.defaults();
+  t.setRefPositions({ 'Balmora, Guild': { 'c:5:0': [1, 2, 3] }, '0,0': { 'c:6:0': [10, 20, 30], 'c:7:0': ['x', 1, 2] } });
+  assert.deepEqual(t.refPosition('balmora, guild', 'c:5:0'), { x: 1, y: 2, z: 3 });
+  assert.equal(t.refPosition('0,0', 'c:7:0'), undefined);
+  t.adoptContentList(['builtin.omwscripts', 'Morrowind.esm']);
+  assert.deepEqual(t.refPosition('0,0', 'c:6:1'), { x: 10, y: 20, z: 30 }, 'Morrowind.esm is 1 on the wire');
+});
+
+test('ContainerOpen / DoorState far from the content position: observed, refused under enforce', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const CHEST = { __refnum: { index: 77, contentFile: 0 } };
+  const DOOR = { __refnum: { index: 78, contentFile: 0 } };
+  server.world.contentRefPos = (cell, key) => cell === '0,0' && (key === 'c:77:0' || key === 'c:78:0') ? { x: 5000, y: 5000, z: 0 } : undefined;
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Looter');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  const me = server.roster.inWorld().find((p) => p.name === 'Looter')!;
+  me.pose = { ...(me.pose ?? { rotZ: 0 }), x: 0, y: 0, z: 0 } as typeof me.pose;
+  const doors = () => c.inbox.events.filter((e) => e.name === 'DoorState').length;
+  // observe (the default): let through
+  c.sendEvent('DoorState', { ref: DOOR, cellKey: '0,0', open: true });
+  await c.waitEvent('DoorState');
+  server.world.reachCheck = 'enforce';
+  c.inbox.events.length = 0;
+  c.sendEvent('DoorState', { ref: DOOR, cellKey: '0,0', open: false });
+  c.sendEvent('ContainerOpen', { ref: CHEST, cellKey: '0,0', contents: [{ id: 'gold_001', n: 40 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(doors(), 0, 'a door 7000 units away');
+  assert.equal(c.inbox.events.filter((e) => e.name.startsWith('Container')).length, 0, 'a chest 7000 units away');
+  // Honest: standing at it (or within Telekinesis range) passes.
+  me.pose = { ...me.pose!, x: 4000, y: 4000, z: 0 };
+  c.sendEvent('DoorState', { ref: DOOR, cellKey: '0,0', open: false });
+  await c.waitEvent('DoorState');
+});

@@ -96,6 +96,11 @@ const MAX_FIRST_OPEN_STACK = 100;
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
 const OBJECT_REACH = 512;
+// OT3-278 (wire F3): the content-position reach (see docAndRef). Not ObjectEnabled: scripts toggle
+// far refs as a matter of course. Not BarterDone: its ref is the merchant, an actor.
+const REACH_CHECKED = new Set(['ObjectTakeRequest', 'ObjectDelete', 'ObjectMove', 'ObjectLock', 'DoorState', 'ContainerOpen', 'ContainerOpRequest']);
+const REACH_NEAR = 800;
+const REACH_FAR = 3000;
 // #364: an actor the holder has streamed is not loot. Refs seen in ActorMoveBatch are
 // remembered per cell for this long; take/delete/move on one is refused as `actor_ref`.
 const ACTOR_REF_TTL_MS = 10 * 60_000;
@@ -740,6 +745,11 @@ export class WorldState {
   /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
    *  quest touches). Unset/undefined = unknown. */
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
+  /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
+  contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
+  /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
+   *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
+  reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
   /** OT3-314: is this a record id the deployment's content defines? (content table `items`) */
   isKnownItem?: (recordId: string) => boolean;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
@@ -2791,6 +2801,25 @@ export class WorldState {
           log('warn', 'object.out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) });
           this.moderationNote?.(player.accountKey, 'object_reach');
           return undefined;
+        }
+      }
+    }
+    // OT3-278 (wire F3): THE SAME REACH FOR WHAT THE GAME FILES PLACED, and for containers and
+    // doors. A content ref that never moved has the pose the files gave it (ref-positions.json).
+    // Graded: within REACH_NEAR is a hand's reach plus lag; up to REACH_FAR is what Telekinesis
+    // allows (vanilla tops out near 50 ft, a custom spell at 100 ft = ~2200 units), counted as
+    // observed and let through; past that the claim is refused under 'enforce'.
+    if (!player.system && this.reachCheck !== 'off' && !fare && REACH_CHECKED.has(name)
+      && doc.placed[ref.key] === undefined && doc.moved[ref.key] === undefined && ref.kind === 'ref') {
+      const at = this.contentRefPos?.(cellKey, ref.key);
+      const pose = player.pose;
+      if (at && pose && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
+        const d = Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2);
+        if (d > REACH_NEAR) {
+          const refuse = this.reachCheck === 'enforce' && d > REACH_FAR;
+          metrics.wireChecks.inc({ check: 'reach', result: refuse ? 'refused' : 'observed' });
+          log(refuse ? 'warn' : 'info', 'object.content_out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(d), refused: refuse });
+          if (refuse) { this.moderationNote?.(player.accountKey, 'object_reach'); return undefined; }
         }
       }
     }

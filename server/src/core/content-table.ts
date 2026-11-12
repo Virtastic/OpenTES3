@@ -335,6 +335,24 @@ export class ContentTable {
   }
   get phaseLockCount(): number { return this.phaseLocks.size; }
 
+  /** OT3-278 (wire F3): ref-positions.json -- where the content files put each interactable ref
+   *  (containers, doors, activators, items), in the world's key space. ~130k refs / ~40 MB for
+   *  Morrowind + Tribunal + Bloodmoon. Empty = no table: the reach check knows no content pose. */
+  private rawRefPositions: Record<string, Record<string, unknown>> = {};
+  private refPositions: Record<string, Record<string, unknown>> = {};
+  setRefPositions(table: Record<string, Record<string, unknown>>): void {
+    this.rawRefPositions = table;
+    const lower: Record<string, Record<string, unknown>> = {};
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) lower[cell.toLowerCase()] = refs;
+    this.refPositions = lower;
+  }
+  refPosition(cellKey: string, refKey: string): { x: number; y: number; z: number } | undefined {
+    const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
+    if (!Array.isArray(p) || p.length < 3 || !p.every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
+    return { x: p[0] as number, y: p[1] as number, z: p[2] as number };
+  }
+  get refPositionCells(): number { return Object.keys(this.refPositions).length; }
+
   // OT3-278: THE SCANNER'S FILE INDEX IS NOT THE ENGINE'S. scan-quests.mjs keys a ref
   // "c:<refnum>:<i>" with i its position among the .esm/.esp/.omwaddon files it read; the
   // engine's contentFile index counts its whole content list, which starts with the implicit
@@ -366,6 +384,7 @@ export class ContentTable {
     this.scanIdxMap = map;
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
+    this.setRefPositions(this.rawRefPositions);
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
@@ -583,6 +602,13 @@ export class ContentTable {
         log('info', 'content_table.phase_locks', { refs: table.phaseLockCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_phase_locks', { error: String(err) });
+      }
+      // OT3-278 (wire F3): content ref positions for the reach check. Missing = none, as before.
+      try {
+        table.setRefPositions(JSON.parse(await readFile(join(phaseDir, 'ref-positions.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.ref_positions', { cells: table.refPositionCells });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_positions', { error: String(err) });
       }
       // OT3-287: every quest effect the scan found, by stage (and the quests' stage lists, for "one step from").
       try {
