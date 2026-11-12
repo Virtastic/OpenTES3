@@ -1072,6 +1072,10 @@ local function rankTitle(t)
     return ok and name or nil
 end
 local function pushNameplates()
+    -- The sim peer draws nothing: its player script must never build plates (openmw.ui on a
+    -- headless engine took the whole peer down with a stack overflow the first time an avatar
+    -- stood beside its dummy player).
+    if mp.isSystem() then return end
     local player = playerScript()
     if not player then return end
     local list, parts = {}, {}

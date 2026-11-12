@@ -1412,6 +1412,17 @@ for (const file of files) {
     for (const buf of peerBufs) {
       const mpl = buf.join('').split(NL).filter((l) => /\[mp\]|Lua error|AiFollow|StartAIPackage/.test(l)).slice(-80);
       if (mpl.length) console.error(`--- SIM PEER mp LOG (last ${mpl.length}) ---\n${mpl.join(NL)}`);
+      // A peer that died on a signal leaves gdb's backtrace here (the engine's crash catcher;
+      // the harness image carries gdb for it). Print it once, then clear it for the next scenario.
+      try {
+        if (existsSync('/tmp/openmw-crash.log')) {
+          const cl = readFileSync('/tmp/openmw-crash.log', 'utf8').split(NL);
+          // The signal and address, then the stack frames: gdb lists the crashing main thread LAST,
+          // after one short stack per worker thread, so the tail is what matters.
+          console.error(`--- SIM PEER CRASH LOG ---\n${cl.slice(0, 5).join(NL)}\n...\n${cl.filter((l) => /^#\d+ |^Thread /.test(l)).slice(-160).map((l) => l.slice(0, 400)).join(NL)}`);
+          rmSync('/tmp/openmw-crash.log', { force: true });
+        }
+      } catch { /* unreadable: the signal line above still says it crashed */ }
     }
   }
   else if (skipReason !== null) console.log(`SKIP ${file} (${secs}s): ${skipReason}`);

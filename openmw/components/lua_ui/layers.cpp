@@ -14,6 +14,8 @@ namespace LuaUi
 
     void Layer::insert(size_t index, std::string_view name, Options options)
     {
+        if (MyGUI::LayerManager::getInstancePtr() == nullptr)
+            return; // headless: see Layer::count
         if (index > count())
             throw std::logic_error("Invalid layer index");
         if (indexOf(name) < count())

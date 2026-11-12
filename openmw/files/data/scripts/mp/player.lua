@@ -775,7 +775,7 @@ local downedState = require('scripts.mp.downed').new({
         downedUi.others = snap.others or {}
         -- The marker over each downed body: drawn by the engine UI as part of that player's
         -- nameplate (nameplates.lua markerText), anchored to the world there.
-        if not plates and next(downedUi.others) then
+        if not plates and next(downedUi.others) and not mp.isSystem() then
             local ok, env = pcall(nameplates.engineEnv)
             if ok then plates = nameplates.new(env); plates.setEnabled(platesOn) end
         end
@@ -1833,6 +1833,7 @@ local script = {
             local names = {}
             for _, p in ipairs(data.plates or {}) do if type(p.id) == 'number' then names[p.id] = p.name end end
             downedState.setNames(names)
+            if mp.isSystem() then return end -- headless: no engine UI (see global.lua pushNameplates)
             if not plates then
                 local ok, env = pcall(nameplates.engineEnv)
                 if not ok then return end

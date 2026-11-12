@@ -34,7 +34,14 @@ namespace LuaUi
             bool mInteractive;
         };
 
-        static size_t count() { return MyGUI::LayerManager::getInstance().getLayerCount(); }
+        // HEADLESS (the sim peer): MyGUI was never created. getInstance() on a missing singleton
+        // asserts, the assert logs through another missing singleton, and the process recurses
+        // until the stack is gone (signal 11, uncatchable by a Lua pcall). No layers there.
+        static size_t count()
+        {
+            MyGUI::LayerManager* manager = MyGUI::LayerManager::getInstancePtr();
+            return manager == nullptr ? 0 : manager->getLayerCount();
+        }
 
         static size_t indexOf(std::string_view name);
 
