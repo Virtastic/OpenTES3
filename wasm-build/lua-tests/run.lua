@@ -6,6 +6,35 @@
 package.path = './openmw/files/data/?.lua;./wasm-build/lua-tests/?.lua;' .. package.path
 
 local stubs = require('stubs')
+-- OT3-278: THE CODE UNDER TEST RUNS IN THE ENGINE'S SANDBOX, NOT IN THIS FILE'S _G. Every
+-- scripts.mp.* module and every dofile() of an mp script gets an environment holding only what
+-- openmw/components/lua/luastate.cpp exposes (sandbox.lua), so `debug.traceback`, `io`,
+-- `loadstring`, `os.getenv`, `math.pow`... fail here as they fail in the game. The TEST code
+-- (this file) keeps the full Lua library.
+local sandbox = require('sandbox')
+-- Excerpts of mp code that a test runs with its own locals fall back to this, never to _G.
+local SANDBOX_G = sandbox.env(_G)
+do
+  local MPDIR = './openmw/files/data/scripts/mp/'
+  local function sandboxed(path, chunkname)
+    local fn, err = loadfile(path)
+    if not fn then error(err, 3) end
+    setfenv(fn, sandbox.env(_G))
+    return fn
+  end
+  table.insert(package.loaders, 2, function(name)
+    local m = name:match('^scripts%.mp%.([%w_]+)$')
+    if not m then return nil end
+    local path = MPDIR .. m .. '.lua'
+    local f = io.open(path); if not f then return nil end; f:close()
+    return sandboxed(path)
+  end)
+  local rawDofile = dofile
+  dofile = function(path)
+    if type(path) == 'string' and path:find('/scripts/mp/', 1, true) then return sandboxed(path)() end
+    return rawDofile(path)
+  end
+end
 -- A Windows checkout (core.autocrlf) hands the source checks CRLF files; the checks look for
 -- '\n'-delimited hunks. Normalise every read here so a check means the same on both hosts.
 do
@@ -513,7 +542,7 @@ do
   local f, lerr = loadstring(src)
   check('the helper loads on its own', f ~= nil, tostring(lerr))
   if f then
-    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types') }, { __index = _G })
+    local env = setmetatable({ core = core, ipairs = ipairs, pcall = pcall, types = require('openmw.types') }, { __index = SANDBOX_G })
     setfenv(f, env)
     local without = f()
     local kept = without('heal_and_light', { 0, 1, 2 })
@@ -1725,7 +1754,7 @@ do
     }
     env.mirrorRoster = function() env.mirrored = env.mirrored + 1 end
     env.toPlayer = function(ev, d) env.chats[#env.chats + 1] = d.text end
-    setmetatable(env, { __index = _G })
+    setmetatable(env, { __index = SANDBOX_G })
     local chunk = assert((loadstring or load)('return ' .. body, 'joinworld'))
     if setfenv then setfenv(chunk, env) end
     local f = chunk()
@@ -2867,7 +2896,7 @@ do
       util = { vector3 = vec }, self = { position = vec(300, 0, 0) }, cellKey = function() return 'Addamasartus' end,
       mp = { set = function() end, sendEvent = function(name, body) sent[#sent + 1] = { name = name, body = body } end },
       inputSeq = 42, TELEPORT_GRACE_S = 4,
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = assert(loadstring(p:sub(s, e) .. '\nreturn tryCatchUp'))
     setfenv(chunk, env)
     local try = chunk()
@@ -4340,7 +4369,7 @@ do
         getCapacity = function() return opts.cap or 100 end,
         isSwimming = function() return opts.swim == true end,
       } },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(av:sub(a, b) .. '\nreturn placedFatigue')
     if not chunk then return nil end
     setfenv(chunk, env)
@@ -4394,7 +4423,7 @@ do
       level = function() return {} end, attributes = {},
       dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') },
     } } },
-  }, { __index = _G })
+  }, { __index = SANDBOX_G })
   local chunk = a and b and loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
   check('mpAvatarStats is where this test expects it', chunk ~= nil)
   if chunk then
@@ -4424,7 +4453,7 @@ do
         level = function() return {} end, attributes = {},
         dynamic = { health = bar('hp'), magicka = bar('mp'), fatigue = bar('ft') },
       } } },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
     setfenv(chunk, env)
     return chunk(), bars
@@ -4506,7 +4535,7 @@ do
   b = b and select(2, id:find('\nend\n', b, true))
   local owed = {}
   local env = setmetatable({ identity = {}, mp = { takeFallDamage = function() return table.remove(owed, 1) or 0 end } },
-    { __index = _G })
+    { __index = SANDBOX_G })
   local chunk = a and b and loadstring(id:sub(a, b) .. '\nreturn identity')
   check('fallWatch is where this test expects it', chunk ~= nil)
   if chunk then
@@ -4582,7 +4611,7 @@ do
         isSwimming = function() return o.swim == true end,
         activeEffects = function() return { getEffect = function(_, id) return id == 'levitate' and { magnitude = o.fly and 10 or 0 } or nil end } end,
       } },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(av:sub(a, b) .. '\nreturn placedFatigue')
     if not chunk then return nil end
     setfenv(chunk, env)
@@ -4666,7 +4695,7 @@ do
       Actor = { stats = { dynamic = {
         health = function() return st.health end, magicka = function() return st.magicka end, fatigue = function() return st.fatigue end } },
         activeSpells = function() return o.spells or {} end },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(id:sub(a, b) .. '\nreturn tracked, trackLocalChange')
     if not chunk then return nil end
     setfenv(chunk, env)
@@ -4707,7 +4736,7 @@ do
   fb = fb and select(2, id:find('\nend\n', fb, true))
   local kds = { false, true }
   local fenv = setmetatable({ identity = {}, mp = { takeFallDamage = function() return 0 end,
-    takeFallKnockdown = function() return table.remove(kds, 1) end } }, { __index = _G })
+    takeFallKnockdown = function() return table.remove(kds, 1) end } }, { __index = SANDBOX_G })
   local fchunk = fa and fb and loadstring(id:sub(fa, fb) .. '\nreturn identity')
   if fchunk then
     setfenv(fchunk, fenv)
@@ -4755,7 +4784,7 @@ do
       deps = { ownIdFn = function() return 42 end },
       withAddr = function(t) return t end,
       mp = { sendEvent = function(name, body) sent[#sent + 1] = { name, body } end },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = a and b and loadstring(al:sub(a, b))
     check('noteCrimeCombat (pursue version) is where this test expects it', chunk ~= nil)
     if chunk then
@@ -8658,7 +8687,7 @@ do
         attributes = { strength = attr('strength'), speed = attr('speed') },
         dynamic = {},
       } } },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
     setfenv(chunk, env)
     local apply = chunk()
@@ -8851,7 +8880,7 @@ do
         attributes = { strength = attr('strength'), speed = attr('speed') },
         dynamic = {},
       } } },
-    }, { __index = _G })
+    }, { __index = SANDBOX_G })
     local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
     setfenv(chunk, env)
     local apply = chunk()
@@ -9578,6 +9607,89 @@ do
     idle ~= nil and idle < q:find('if not lockPending or lockPending.id ~= obj.id then', 1, true)
     and q:find("quests.releaseLock('idle')", 1, true) ~= nil)
   check('a busy_combat refusal tells the player why', q:find("if data.reason == 'busy_combat' then", 1, true) ~= nil)
+end
+
+
+-- ============================================================ OT3-278: the engine sandbox
+-- Every mp/*.lua is scanned against what the engine's sandbox actually offers (sandbox.lua:
+-- luastate.cpp safeFunctions/safePackages/os, luabindings.cpp packages per context, LuaJIT AND
+-- Lua 5.4.7 library members). A miss names file:line. Code inside -- @testhook regions is
+-- reported on its own line: release bakes strip it, harness bakes run it.
+print('sandbox -- static conformance of mp/*.lua')
+do
+  local MP = './openmw/files/data/scripts/mp/'
+  local names = {}
+  local p = io.popen('ls ' .. MP)
+  for f in p:lines() do local nm = f:match('^([%w_]+)%.lua$'); if nm then names[#names + 1] = nm end end
+  p:close()
+  local function rd(path) local h = assert(io.open(path)); local s = h:read('*a'); h:close(); return s end
+  local all, ctxOf = sandbox.checkAll(MP, rd, names, rd('./openmw/files/data/mp.omwscripts'))
+  local rel, hook = {}, {}
+  for _, it in ipairs(all) do
+    local s = it.file .. ':' .. it.line .. ' [' .. it.kind .. '] ' .. it.msg
+    if it.testhook then hook[#hook + 1] = s else rel[#rel + 1] = s end
+  end
+  for _, s in ipairs(rel) do print('       ' .. s) end
+  check('every mp/*.lua uses only what the engine sandbox offers (' .. #names .. ' files)', #rel == 0, #rel .. ' issue(s) above')
+  for _, s in ipairs(hook) do print('       @testhook ' .. s) end
+  check('...and so does every @testhook region (harness bakes run them)', #hook == 0, #hook .. ' issue(s) above')
+  local unreached = {}
+  for _, nm in ipairs(names) do if not ctxOf[nm] and nm ~= 'buildflags' then unreached[#unreached + 1] = nm end end
+  check('every mp/*.lua is reachable from mp.omwscripts (so its context is known)', #unreached == 0, table.concat(unreached, ','))
+
+  -- The checker catches what bit us, and the neighbours of it.
+  local function kinds(src)
+    local issues = sandbox.scan(src); local out = {}
+    for _, it in ipairs(issues) do out[#out + 1] = it.line .. ':' .. it.kind end
+    return table.concat(out, ' ')
+  end
+  check('static: debug.traceback is caught (run 5)', kinds('local f\nlocal ok = xpcall(f, debug.traceback)') == '2:global')
+  check('static: io / loadstring / setfenv / collectgarbage are caught',
+    kinds('io.write(1)\nlocal f = loadstring("x")\nsetfenv(f, {})\ncollectgarbage()') == '1:global 2:global 3:global 4:global')
+  check('static: os.getenv, math.pow, string.pack, table.getn are caught',
+    kinds('os.getenv("A")\nlocal x = math.pow(2, 3)\nstring.pack("i", 1)\ntable.getn({})') == '1:library 2:library 3:library 4:library')
+  check('static: 5.4-only syntax (//, &, goto) is caught', kinds('local a = 7 // 2\nlocal b = a & 1\ngoto x') == '1:syntax 2:syntax 3:syntax')
+  check('static: an undefined name and a missing `local` are caught',
+    kinds('local function f() return chatElement end\ncounter = 1') == '1:global 2:implicit-global')
+  check('static: locals, params, fields, table keys, comments and strings are not',
+    kinds('local debug = {}\nlocal t = { io = 1, [\'os\'] = 2 }\n-- debug.traceback\nlocal s = "io.write"\n'
+      .. 'local function g(loadstring) return loadstring, t.io, debug.x end\nfor k, setfenv in pairs(t) do print(k, setfenv) end\n'
+      .. 'local o = {}; function o:m() return self end\nprint(string.format("%d", 1), math.floor(1.5), os.time())') == '')
+  check('static: `-- sandbox-ok` silences one line', kinds('local x = debug -- sandbox-ok: test') == '')
+  do
+    local all2 = sandbox.checkAll('', function(path) return ({
+      ['a.lua'] = "local world = require('openmw.world')\nlocal m = require('scripts.mp.b')",
+      ['b.lua'] = "local ui = require('openmw.ui')\nlocal ok, w = pcall(require, 'openmw.world')",
+      ['c.lua'] = "local ui = require('openmw.ui')\nlocal m = require('scripts.mp.b')" })[path] end,
+      { 'a', 'b', 'c' }, 'GLOBAL: scripts/mp/a.lua\nPLAYER: scripts/mp/c.lua\n')
+    local got = {}
+    for _, it in ipairs(all2) do got[#got + 1] = it.file .. ':' .. it.line end
+    check('static: a module required from a global script may not require openmw.ui unguarded (pcall is fine)',
+      table.concat(got, ' ') == 'b.lua:1', table.concat(got, ' '))
+  end
+
+  -- The other failure of the day: a stored object read after it stopped resolving.
+  local stale = sandbox.staleObject('0x300656d')
+  check('staleObject: .id and :isValid() work, .recordId throws as Object::ptr() does',
+    stale.id == '0x300656d' and stale:isValid() == false
+    and select(2, pcall(function() return stale.recordId end)):find('Object is not available', 1, true) ~= nil)
+
+  -- The executing side: the code under test runs in the sandbox env, not in _G.
+  local env = sandbox.env(_G)
+  local f = assert(loadstring('return xpcall(function() error("x") end, debug.traceback)'))
+  setfenv(f, env)
+  local ok = pcall(f)
+  check('runtime: debug.traceback throws in the runner as in the engine', not ok)
+  check('runtime: io, loadstring, os.getenv are absent', env.io == nil and env.loadstring == nil
+    and not pcall(function() return env.os.getenv end))
+  check('runtime: string/table/math work, and are read-only', env.string.format('%d', 3) == '3'
+    and env.math.floor(2.5) == 2 and not pcall(function() env.math.pow = 1 end))
+  check('runtime: getmetatable is tables-only', not pcall(env.getmetatable, 'x') and env.getmetatable(setmetatable({}, {})) ~= nil)
+  check('runtime: scripts.mp modules load in the sandbox env', (function()
+    package.loaded['scripts.mp.retry'] = nil
+    local ok2, r = pcall(require, 'scripts.mp.retry'); package.loaded['scripts.mp.retry'] = nil
+    return ok2 and type(r) == 'table'
+  end)())
 end
 
 print(string.format('\n%d passed, %d failed', pass, fail))

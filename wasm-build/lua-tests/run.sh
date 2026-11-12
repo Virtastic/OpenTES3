@@ -22,7 +22,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 if [ -n "${LUA:-}" ]; then
-  exec "$LUA" wasm-build/lua-tests/run.lua
+  # OT3-278: the local path used to skip the browser's 5.4 compile entirely. Run it whenever a
+  # luac5.4 is on PATH (set LUAC54= to point at another one).
+  LUAC54="${LUAC54:-$(command -v luac5.4 || true)}"
+  if [ -n "$LUAC54" ]; then
+    tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+    for f in openmw/files/data/scripts/mp/*.lua; do
+      "$LUAC54" -p "$f" || { echo "FAIL $f does not compile under Lua 5.4 (the browser engine)"; exit 1; }
+      awk -f wasm-build/strip-testhooks.awk "$f" > "$tmp" && "$LUAC54" -p "$tmp" \
+        || { echo "FAIL $f does not compile once its @testhook regions are stripped (the release bake)"; exit 1; }
+    done
+    echo "  ok   every mp/*.lua compiles under Lua 5.4, with and without its test hooks"
+  else
+    echo "  skip no luac5.4 on PATH: the browser's Lua 5.4 compile was NOT checked" >&2
+  fi
+  "$LUA" wasm-build/lua-tests/run.lua; exit $?
 fi
 if ! command -v docker >/dev/null 2>&1; then
   echo "need docker (or set LUA=/path/to/lua5.1)" >&2
