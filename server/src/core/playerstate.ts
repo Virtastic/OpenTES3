@@ -16,7 +16,7 @@ import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources } from './itemsource';
-import { cureCheck, type Eff } from './curecheck';
+import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { triageLevel } from './triage';
 
 const MAX_RECORD_ID = 64;
@@ -853,6 +853,9 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
   const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
   if (isProtected) {
     if (cureCheck.causes(player).includes('quest')) return true;
+    // A curse (SPDT 4) that is not vampirism/lycanthropy/corprus also goes with a Remove Curse
+    // effect the server saw (a potion, scroll, spell or shrine whose effects the table knows).
+    if (t === SPELL_CURSE && !PROTECTED_SPELL_ID.test(id) && cureCheck.hasEffect(player, EFFECT.RemoveCurse)) return true;
     cureCheck.protectedSpell(player, id);
     return false;
   }

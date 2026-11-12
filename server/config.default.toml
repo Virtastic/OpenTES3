@@ -363,8 +363,9 @@ itemSourceCheck = "observe"
 # cure is counted (omwmp_cure_refused_total{kind="*_observed"}), logged and applied; "enforce" =
 # it waits 3 s for its cause, then is refused and the client corrected back. ALWAYS refused in
 # both: an attribute cure within 5 s of the player being hurt on the peer without a relayed effect
-# restoring it, more than 4 cures of one attribute a minute, and removing a curse/ability/
-# vampirism/lycanthropy/corprus without a journal write.
+# restoring it, more than 4 unexplained cures of one attribute a minute, and removing an ability/
+# vampirism/lycanthropy/corprus without a journal write (a curse: or a Remove Curse effect).
+# PLAYTEST: keep "observe" (see the OT3-322 cure-cause notes: not every honest path is matched).
 cureCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.

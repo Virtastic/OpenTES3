@@ -31,7 +31,8 @@
 //   combat    an attribute cure while the player was hurt on the peer (an hp fall, an effect the
 //             world landed on the avatar, or that attribute's damage rising) inside COMBAT_MS,
 //             without a relayed `effect` cause that restores that attribute;
-//   budget    more than CURE_BUDGET cures of one attribute per CURE_BUDGET_WINDOW_MS;
+//   budget    more than CURE_BUDGET cures of one attribute per CURE_BUDGET_WINDOW_MS that no
+//             cause with known effects explains (a timed Restore lowers damage every second);
 //   protected (H2, spells) a curse, ability, vampirism, lycanthropy or corprus a bare
 //             declaration removes (playerstate.ts spellRemovable; only a journal write lets one go).
 // In `enforce` also: a cure with no cause (`*_nocause`) or only causes that cure something else
@@ -223,9 +224,14 @@ export const cureCheck = {
     if (need.what === 'attr') {
       const lastHit = Math.max(s.hitAt ?? -Infinity, s.attrHitAt.get(need.attr) ?? -Infinity);
       combat = now - lastHit <= COMBAT_MS;
-      const b = s.budget.get(need.attr);
-      const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
-      if (n >= CURE_BUDGET) { this.refuse(p, 'attr_budget', { attr: need.attr, n }); return 'refuse'; }
+      // A cure a KNOWN effect explains is not budgeted: a Restore Attribute with a duration
+      // lowers the damage every second, one report each. The budget is for the rest (an
+      // unmatched cure under observe, a cause the table cannot describe).
+      if (!this.precise(need, combat, live)) {
+        const b = s.budget.get(need.attr);
+        const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
+        if (n >= CURE_BUDGET) { this.refuse(p, 'attr_budget', { attr: need.attr, n }); return 'refuse'; }
+      }
     }
     const verdict = this.judge(need, combat, live);
     if (verdict === 'ok') return this.accepted(p, need, live, false);
@@ -245,14 +251,19 @@ export const cureCheck = {
     return 'refuse';
   },
 
+  precise(need: Need, combat: boolean, live: Cause[]): boolean {
+    const pool = combat ? live.filter((c) => c.kind === 'effect') : live;
+    return pool.some((c) => (c.effects !== undefined || ANY_ATTR.has(c.kind)) && matches(c, need));
+  },
+
   judge(need: Need, combat: boolean, live: Cause[]): 'ok' | 'nocause' | 'mismatch' {
     const pool = combat ? live.filter((c) => c.kind === 'effect') : live;
     if (pool.some((c) => matches(c, need))) return 'ok';
     return pool.length === 0 ? 'nocause' : 'mismatch';
   },
 
-  accepted(p: Player, need: Need, _live: Cause[], _observed: boolean): 'accept' {
-    if (need.what === 'attr') {
+  accepted(p: Player, need: Need, live: Cause[], _observed: boolean): 'accept' {
+    if (need.what === 'attr' && !this.precise(need, false, live)) {
       const s = stateOf(p);
       const now = this.now();
       const b = s.budget.get(need.attr);
@@ -295,6 +306,11 @@ export const cureCheck = {
 
   detail(need: Need, live: Cause[]): Record<string, unknown> {
     return { ...(need.what === 'attr' ? { attr: need.attr } : { spell: need.id }), causes: [...new Set(live.map((c) => c.kind))] };
+  },
+
+  /** A live cause whose KNOWN effects include `eff` (no causes-only fallback). */
+  hasEffect(p: Player, eff: number): boolean {
+    return this.live(p).some((c) => c.effects?.some(([e]) => e === eff) === true);
   },
 
   /** H2: a spell no bare declaration may remove. Always refused. */

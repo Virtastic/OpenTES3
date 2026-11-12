@@ -377,3 +377,34 @@ test('invariant: cause reports grant nothing (no restore, no spell, no item, rec
   assert.ok(!peer.inbox.events.some((e) => granted.includes(e.name)), 'nothing reached the avatar');
   assert.ok(!a.inbox.events.some((e) => granted.includes(e.name)), 'nothing reached the client');
 });
+
+// ---------------------------------------------------------------- what enforce refuses (item 2)
+test('enforce: a timed Restore Strength lowers damage every second: not budgeted; an unexplained run is', () => {
+  const u = unit('observe');
+  try {
+    const p = { name: 'tick', accountKey: 'k' } as Player;
+    cureCheck.noteCause(p, 'effect', [[74, 0]]);
+    for (let i = 0; i < CURE_BUDGET + 4; i++) { assert.equal(attr(p, 'strength'), 'accept', `tick ${i}`); u.advance(1_000); }
+    for (let i = 0; i < CURE_BUDGET; i++) assert.equal(attr(p, 'agility'), 'accept', 'observed, budgeted');
+    assert.equal(attr(p, 'agility'), 'refuse', 'budget');
+  } finally { u.restore(); }
+});
+
+test('protected spells: a curse only with a Remove Curse effect; an ability or vampirism only after a journal write', async () => {
+  const { spellRemovable } = await import('../src/core/playerstate');
+  const u = unit('enforce');
+  try {
+    const p = { name: 'curse', accountKey: 'k' } as Player;
+    const ctx = { spellType: (id: string) => (id === 'hex' ? 4 : id === 'mark' ? 1 : undefined) } as never;
+    cureCheck.noteActivate(p, 'shrine_x');
+    cureCheck.noteTalk(p, 'healer_npc');
+    cureCheck.noteCause(p, 'item', [[74, -1], [69, -1]]);
+    assert.equal(spellRemovable(ctx, p, 'hex', 'p'), false, 'curse, with only Restore/Cure Disease causes');
+    cureCheck.noteCause(p, 'item', [[100, -1]]); // a Remove Curse potion
+    assert.equal(spellRemovable(ctx, p, 'hex', 'p'), true, 'a curse goes with a Remove Curse effect');
+    assert.equal(spellRemovable(ctx, p, 'mark', 'c'), false, 'an ability never does');
+    assert.equal(spellRemovable(ctx, p, 'vampire attributes', 'p'), false, 'nor vampirism (id denylist)');
+    cureCheck.noteCause(p, 'quest');
+    assert.equal(spellRemovable(ctx, p, 'vampire attributes', 'p'), true, 'the cure quest');
+  } finally { u.restore(); }
+});
