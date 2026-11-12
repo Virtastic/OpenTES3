@@ -52,7 +52,7 @@
                         <Property key="TextAlign" value="Right"/>
                     </Widget>
                 </Widget>
-                <Widget type="Widget" position="4 124 352 54" align="Left Top HStretch">
+                <Widget type="Widget" position="4 124 352 54" align="Left Top HStretch" name="DifficultyBox">
                     <Widget type="TextBox" skin="NormalText" position="0 0 352 16" align="Left Top" name="DifficultyText">
                         <Property key="Caption" value="#{OMWEngine:Difficulty}"/>
                     </Widget>

@@ -46,6 +46,7 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwlua/luamanagerimp.hpp"
+#include "../mwmp/puppets.hpp"
 
 #include "confirmationdialog.hpp"
 #include "weightedsearch.hpp"
@@ -247,6 +248,15 @@ namespace MWGui
         MyGUI::Widget* unusedSlider;
         getWidget(unusedSlider, widgetName);
         unusedSlider->setVisible(false);
+
+        // OT3-505: on a multiplayer client the server's [rules] difficulty replaces this
+        // slider (MWMP::effectiveDifficulty), so it is not shown: moving it changed nothing.
+        if (MWMP::isClient())
+        {
+            MyGUI::Widget* difficultyBox;
+            getWidget(difficultyBox, "DifficultyBox");
+            difficultyBox->setVisible(false);
+        }
 
         configureWidgets(mMainWidget, true);
 
