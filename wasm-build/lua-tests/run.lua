@@ -1673,7 +1673,7 @@ do
       and q:find('mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm)', 1, true) ~= nil
       and q:find('quest:addJournalEntry(index)', 1, true) ~= nil)
   check('a pre-player entry keeps its stamp and order through the retry',
-    q:find('for _, e in ipairs(retry) do applyJournalEntry(e.q, e.i, e.stamp, e.regress) end', 1, true) ~= nil)
+    q:find("for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end", 1, true) ~= nil)
   -- 259: only a named exterior becomes a visited location.
   local h = w:match('handlers%.MP_WorldMapExplored = function%(data%)(.-)\nend')
   check('MP_WorldMapExplored skips unnamed cells', h ~= nil
@@ -10770,6 +10770,33 @@ do
     check('...and is given up after 3 tries (until its next state)', av.avatarDocDirty[1] == nil and #pushed == 1)
   end
   package.loaded['scripts.mp.avatars'] = nil
+end
+
+-- Finding 17: quests.tickMemberVars -> flushMemberVars unguarded (userdata variables throw).
+do
+  local mw, flushed = {}, {}
+  local names = { memberWatch = mw, guard = freshGuard(), armHeldWatches = function() error('heldCellsFn boom') end,
+    MEMBER_POLL = 0.5,
+    flushMemberVars = function(w) if w.bad then error('variables: attempt to index userdata') end; flushed[#flushed + 1] = w.name end }
+  local fn, err = excerpt('./openmw/files/data/scripts/mp/quests.lua', 'local function tickMemberVars(now)\n',
+    '\n-- A CONVERSATION IS NOT A 6 s WINDOW.', nil, 'return tickMemberVars', names)
+  check('tickMemberVars is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local tick = fn()
+    local function live() return { isValid = function() return true end } end
+    mw.a = { obj = live(), bad = true, until_ = math.huge, nextPoll = 0, name = 'a' }
+    mw.b = { obj = live(), until_ = math.huge, nextPoll = 0, name = 'b' }
+    mw.c = { obj = sandbox.staleObject('c'), until_ = math.huge, nextPoll = 0, name = 'c' }
+    local logged, ok, e = captureLog(function() tick(1) end)
+    check('a flush that throws drops its watch; the arming scan failing and a stale watch do not stop the others',
+      ok and mw.a == nil and mw.b ~= nil and mw.c == nil and flushed[1] == 'b'
+        and saidLine(logged, '[mp] entry quests.flushMemberVars failed'), tostring(e))
+  end
+  local q = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  check('quests.tick runs tickMemberVars and mirror() isolated, and arms no watch on an unreadable baseline',
+    q:find("guard.step('quests.tickMemberVars', tickMemberVars, now)", 1, true) ~= nil
+      and q:find("guard.step('quests.mirror', mirror)", 1, true) ~= nil
+      and not q:find('last = scriptVarSnapshot(script)', 1, true))
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

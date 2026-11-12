@@ -23,6 +23,7 @@ local I = require('openmw.interfaces')
 
 local json = require('scripts.mp.json')
 local shared = require('scripts.mp.shared')
+local guard = require('scripts.mp.guard') -- OT3-278
 local scriptClasses = require('scripts.mp.scriptclasses')
 
 local quests = {}
@@ -636,6 +637,12 @@ local function scriptVarSnapshot(script)
     end
     return snap
 end
+-- OT3-278: `variables` is userdata that throws (see armCellWatches): a baseline that cannot be
+-- read is an empty one, never a throw out of the activation or the arming scan.
+local function safeSnapshot(script)
+    local ok, snap = pcall(scriptVarSnapshot, script)
+    return ok and snap or {}
+end
 
 -- Called from the GLOBAL onActivate hook: an object with a local MWScript was touched, so
 -- its locals may be about to change. Watch them for a short window and relay the deltas
@@ -657,7 +664,7 @@ function quests.onActivate(object, actor)
     memberWatch[object.id] = {
         obj = object,
         script = script,
-        last = scriptVarSnapshot(script),
+        last = safeSnapshot(script),
         nextPoll = core.getRealTime() + MEMBER_POLL,
         until_ = core.getRealTime() + MEMBER_WATCH_SECONDS,
     }
@@ -701,7 +708,7 @@ local function armCellWatches(cell, now, poll, dialogue)
             end
             if hasVars then
                 memberWatch[obj.id] = {
-                    obj = obj, script = script, last = scriptVarSnapshot(script), cellKey = cellKey,
+                    obj = obj, script = script, last = safeSnapshot(script), cellKey = cellKey,
                     nextPoll = now + poll, poll = poll, until_ = math.huge, dialogue = dialogue,
                 }
             end
@@ -715,14 +722,18 @@ local function armHeldWatches(now)
     for _, cell in ipairs(deps.heldCellsFn()) do armCellWatches(cell, now, HELD_WATCH_POLL) end
 end
 
+-- OT3-278: each watch isolated. A flush that threw (script.variables is userdata that throws,
+-- watch.obj a handle gone stale) starved every later watch and mirror() for good; that watch
+-- is dropped now, said once per 5 s.
 local function tickMemberVars(now)
-    armHeldWatches(now)
+    guard.step('quests.armHeldWatches', armHeldWatches, now)
     for id, watch in pairs(memberWatch) do
-        if now > watch.until_ or not watch.obj:isValid() then
+        local okV, valid = pcall(function() return watch.obj:isValid() end)
+        if now > watch.until_ or not (okV and valid) then
             memberWatch[id] = nil
         elseif now >= watch.nextPoll then
             watch.nextPoll = now + (watch.poll or MEMBER_POLL)
-            flushMemberVars(watch)
+            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil end
         end
     end
 end
@@ -735,7 +746,7 @@ local function armLockWatch(obj)
     local ok, script = pcall(world.mwscript.getLocalScript, obj)
     if not (ok and script) then return end
     memberWatch[obj.id] = {
-        obj = obj, script = script, last = scriptVarSnapshot(script),
+        obj = obj, script = script, last = safeSnapshot(script),
         nextPoll = core.getRealTime() + MEMBER_POLL, until_ = math.huge,
     }
     -- A dialogue result may write ANOTHER object's locals ("lever"->Set state to 1): every
@@ -1623,33 +1634,34 @@ local function exitRepairTick(now)
 end
 
 function quests.tick(now)
-    exitRepairTick(now)
-    restoreScriptVars(core.getRealTime())
+    guard.step('quests.exitRepairTick', exitRepairTick, now)
+    guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}
-        for _, e in ipairs(retry) do applyJournalEntry(e.q, e.i, e.stamp, e.regress) end
+        -- OT3-278: each isolated: one that throws must not lose the entries after it.
+        for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
     if now >= nextDiffAt then
         nextDiffAt = now + DIFF_INTERVAL
-        diffGlobals()
-        diffFactions()
-        diffCrime()
-        diffTopics()
+        guard.step('quests.diffGlobals', diffGlobals)
+        guard.step('quests.diffFactions', diffFactions)
+        guard.step('quests.diffCrime', diffCrime)
+        guard.step('quests.diffTopics', diffTopics)
     end
-    if journalSynced then quests.diffReactions(now) end -- OT3-278 (state F7)
+    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
         nextScriptsAt = now + SCRIPTS_INTERVAL
-        diffGlobalScripts()
+        guard.step('quests.diffGlobalScripts', diffGlobalScripts)
     end
     if lockGrantedAt and now - lockGrantedAt > LOCK_OPEN_TIMEOUT then
         print('[mp] dialogue lock: no window opened within ' .. LOCK_OPEN_TIMEOUT .. ' s of the grant, releasing')
         quests.releaseLock('noopen')
     end
-    tickMemberVars(now)
+    guard.step('quests.tickMemberVars', tickMemberVars, now)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
-        mirror()
+        guard.step('quests.mirror', mirror)
     end
 end
 
