@@ -223,6 +223,22 @@ peer-owned actors:
 3. **OnDeath grants (OT3-292).** An NPC dies on the peer. Only the credited characters' clients
    get `ActorOnDeath`, so a client-class script there reads OnDeath for them only.
 
+**The peer holds no character quest state (OT3-284).** With script classes in force (`[sharing]
+scriptClasses` on and the table loaded), a *story global* is any non-world GLOB a client-class
+script reads or writes (script-classes.json `analysis.globalsRead/globalsWritten` of `run: client`
+rows, `ContentTable.storyGlobals`). Then:
+
+- the peer's `GlobalVarSync` carries world globals and globals no quest script touches, never a
+  story global (filtered out of the shared `campaignGlobals` seed too);
+- a human's story-global write lands on that character's doc only: not relayed to any peer, not
+  written to `campaignGlobals`;
+- a peer story-global write or `JournalEntry` without a causer (`charId`, from `by`) is counted in
+  `omwmp_peer_story_dropped_total{kind=global|journal}` and dropped: no fallback credit. With a
+  causer it reaches that character alone.
+
+With script classes off (or no table) the peer still runs quest scripts, so all of the above is
+as before: one shared campaign seed, last writer wins, and the journal fallback credit.
+
 **`[sharing] scriptClasses` is OFF by default.** Turning it on moves about 886 scripts off the
 peer and about 199 off the clients, and the follow-up tickets that make that safe are not done.
 With it off, or with no table in the image, every engine runs every script as before. The three

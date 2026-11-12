@@ -852,6 +852,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
     busyOf: (p) => busy.isBusy(p.id), // OT3-105: a member in a menu still earns party credit
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
+    storyGlobals: () => (config.sharing.scriptClasses ? contentTable.storyGlobals : undefined), // OT3-284
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292

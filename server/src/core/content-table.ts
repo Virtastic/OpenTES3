@@ -119,6 +119,10 @@ export class ContentTable {
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
+  /** OT3-284: the GLOBs a client-class (quest) script reads or writes (script-classes.json
+   *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
+   *  These are character story state: the peer is never seeded with them (quests.ts). */
+  storyGlobals: ReadonlySet<string> | undefined = undefined;
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -137,16 +141,23 @@ export class ContentTable {
   }
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown; analysis?: { onActivate?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; analysis?: { onActivate?: unknown; globalsRead?: unknown; globalsWritten?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     const onActivate: string[] = [];
+    const story = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+      if (run === 'client') {
+        for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
+          if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') story.add(g.toLowerCase());
+        }
+      }
       if (run === 'world' && row?.analysis?.onActivate === true) onActivate.push(id.toLowerCase());
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
+    this.storyGlobals = this.scriptClasses ? story : undefined;
   }
 
   /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys

@@ -1,0 +1,138 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-284: with script classes in force the sim peer holds no character quest state. It is
+// seeded with world globals only, a human's story-global write stays that character's (never
+// relayed to a peer or another human), and a peer story write naming no character is dropped,
+// not credited by fallback. With script classes off (or no table) every rule is today's.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Quests } from '../src/core/quests';
+import { ContentTable } from '../src/core/content-table';
+import { tmpDataDir } from './helpers';
+import type { Player, Roster } from '../src/core/players';
+
+type Sent = { name: string; body: Record<string, unknown> };
+function fake(id: number, system = false): Player {
+  const sent: Sent[] = [];
+  return {
+    id, name: `P${id}`, accountKey: `p${id}`, charId: `c${id}`, inWorld: true, cellKey: '0,0', system,
+    peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ name, body }), sent },
+  } as unknown as Player;
+}
+const sentOf = (p: Player, name: string) =>
+  (p.peer as unknown as { sent: Sent[] }).sent.filter((e) => e.name === name).map((e) => e.body);
+const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
+
+const STORY = 'ms_quest_state';
+const AMBIENT = 'random100'; // a GLOB no quest script touches
+const WORLD = 'mp_world_flag';
+
+function harness(story: ReadonlySet<string> | undefined) {
+  const players = new Map<number, Player>();
+  const docs = new Map<string, { globals?: Record<string, number>; journal?: Record<string, number> }>();
+  const shared: { globals: Record<string, { value: number; seq: number }>; campaignGlobals?: Record<string, number> } = { globals: {} };
+  const roster = {
+    get: (id: number) => players.get(id),
+    inWorld: () => [...players.values()],
+    humansInWorld: () => [...players.values()].filter((p) => !p.system),
+  } as unknown as Roster;
+  const peer = fake(99, true);
+  players.set(99, peer);
+  const quests = new Quests({
+    roster,
+    cells: { worldShared: () => shared, saveShared: () => {}, worldM7: () => ({ time: { daysPassed: 0, hour: 9 } }) },
+    players: {
+      getCached: (id: string) => docs.get(id),
+      update: (id: string, fn: (d: object) => void) => { const d = docs.get(id) ?? {}; fn(d); docs.set(id, d); },
+    },
+    regressAllowed: () => false,
+    worldGlobals: [WORLD],
+    worldPeer: () => peer,
+    allPeers: () => [peer],
+    storyGlobals: () => story,
+  } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const add = (id: number) => { const p = fake(id); players.set(id, p); return p; };
+  return { quests, peer, add, docs, shared };
+}
+
+// The scanner's shape: story globals are what client-class scripts read or write.
+const table = (): ReadonlySet<string> => new Set([STORY]);
+
+test('content table: storyGlobals come from client-class scripts in script-classes.json', async () => {
+  const ct = await ContentTable.load(tmpDataDir());
+  assert.equal(ct.storyGlobals, undefined, 'no table, no story set');
+  ct.setScriptClasses({
+    questscript: { run: 'client', analysis: { globalsRead: ['MS_Quest_State'], globalsWritten: ['other_q'] } },
+    ambient: { run: 'world', analysis: { globalsRead: [AMBIENT] } },
+  } as never);
+  assert.deepEqual([...(ct.storyGlobals ?? [])].sort(), ['ms_quest_state', 'other_q']);
+});
+
+test('two characters at different stages share a cell: neither moves the other, the peer gets neither', () => {
+  const h = harness(table());
+  const a = h.add(1);
+  const b = h.add(2);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: STORY, value: 10 }));
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: STORY, value: 50 }));
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 10);
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 50);
+  for (const p of [h.peer, a, b]) assert.deepEqual(sentOf(p, 'GlobalVarUpdate'), [], 'nobody hears a story write');
+  assert.equal(h.shared.campaignGlobals?.[STORY], undefined, 'not the peer seed');
+
+  // A peer write credited to A (charId) reaches A only; one naming nobody is dropped.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 20, by: 1 }));
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 20);
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 50);
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), []);
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 99 }));
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 20);
+  assert.equal(h.docs.get('c2')?.globals?.[STORY], 50);
+  assert.equal(h.shared.campaignGlobals?.[STORY], undefined);
+
+  // A pre-split campaign map holding a story value is filtered out of the peer's sync.
+  h.shared.campaignGlobals = { [STORY]: 7, [AMBIENT]: 3 };
+  h.quests.sendGlobalSync(h.peer);
+  const sync = sentOf(h.peer, 'GlobalVarSync').at(-1) as { globals: Record<string, number> };
+  assert.equal(sync.globals[STORY], undefined);
+  assert.equal(sync.globals[AMBIENT], 3, 'a global no quest script touches still seeds the peer');
+});
+
+test('a peer journal entry naming no character is dropped with script classes on', () => {
+  const h = harness(table());
+  const a = h.add(1);
+  h.docs.set('c1', { journal: { ms_q: 10 } });
+  h.quests.handleEvent(h.peer, 'JournalEntry', ev({ questId: 'ms_q', index: 20 }));
+  assert.equal(h.docs.get('c1')?.journal?.['ms_q'], 10, 'no fallback credit');
+  h.quests.handleEvent(h.peer, 'JournalEntry', ev({ questId: 'ms_q', index: 20, by: 1 }));
+  assert.equal(h.docs.get('c1')?.journal?.['ms_q'], 20, 'a named causer is credited');
+  assert.equal(sentOf(a, 'JournalEntry').length, 1);
+});
+
+test('a world global still reaches the peer and other clients', () => {
+  const h = harness(table());
+  const a = h.add(1);
+  const b = h.add(2);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: WORLD, value: 1, seq: 1 }));
+  for (const p of [h.peer, b]) assert.deepEqual(sentOf(p, 'GlobalVarUpdate'), [{ name: WORLD, value: 1, seq: 1 }]);
+  h.quests.sendGlobalSync(h.peer);
+  const sync = sentOf(h.peer, 'GlobalVarSync').at(-1) as { globals: Record<string, number> };
+  assert.equal(sync.globals[WORLD], 1);
+});
+
+test('script classes off (no story set): today\'s behaviour, campaign seed and fallback credit', () => {
+  const h = harness(undefined);
+  const a = h.add(1);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: STORY, value: 10 }));
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [{ name: STORY, value: 10 }], 'the peer hears it');
+  assert.equal(h.shared.campaignGlobals?.[STORY], 10, 'and is seeded with it');
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: STORY, value: 30 }));
+  assert.equal(h.shared.campaignGlobals?.[STORY], 30, 'an unattributed peer write still seeds the peer');
+  assert.equal(h.docs.get('c1')?.globals?.[STORY], 10, 'and credits nobody, as before');
+  h.quests.sendGlobalSync(h.peer);
+  const sync = sentOf(h.peer, 'GlobalVarSync').at(-1) as { globals: Record<string, number> };
+  assert.equal(sync.globals[STORY], 30);
+  h.docs.set('c1', { journal: { ms_q: 10 } });
+  h.quests.handleEvent(h.peer, 'JournalEntry', ev({ questId: 'ms_q', index: 20 }));
+  assert.equal(h.docs.get('c1')?.journal?.['ms_q'], 20, 'the journal fallback still credits holders');
+});

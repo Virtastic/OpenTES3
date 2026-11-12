@@ -24,6 +24,7 @@ import { log } from '../log';
 import { hintGold } from './economy';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
+import { metrics } from '../metrics';
 
 // 5000 (backlog 321): 2000 dropped the BEGINNING of a long campaign (Tamriel Rebuilt passes it).
 // The bound is the JournalSync frame: an entry is 12 LSER nodes ({q,i,d,m,dm}), so 5000 is
@@ -149,6 +150,9 @@ export interface QuestCtx {
   inQueue?(fn: () => Promise<void> | void): Promise<void>;
   // OT3-282: the script-class table to ship at join; undefined = none (switch off or no table).
   scriptClasses?(): ScriptClassLists | undefined;
+  // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
+  // lowercased; undefined = script classes off or no table = today's shared campaign seed.
+  storyGlobals?(): ReadonlySet<string> | undefined;
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -569,6 +573,13 @@ export class Quests {
     // OT3-51: every journal is the character's own; there is no shared log any more. The peer
     // advances only the characters it credits, and only they hear it.
     if (player.system === true) {
+      // OT3-284: with script classes in force the peer runs no quest scripts, so a journal entry
+      // it reports with no causer is nobody's: counted and dropped, no fallback credit.
+      if (this.ctx.storyGlobals?.() !== undefined && body.get('charId') === undefined) {
+        metrics.peerStoryDropped.inc({ kind: 'journal' });
+        log('info', 'quest.peer_journal_unattributed', { questId, index: idx, credited: 0 });
+        return;
+      }
       const credited = this.peerCredit(body,
         (h) => this.ctx.players.getCached(h.charId)?.journal?.[questId] !== undefined);
       // Max: the one peer runs every character's scripts, so its lower stage is another
@@ -773,17 +784,27 @@ export class Quests {
       // other. The peer hears a human's write (it runs the world's copy of the scripts), and
       // a peer write reaches only the character it credits. The campaign map stays as the
       // peer's seed (OT3-62/116 decide what that union should be).
+      // OT3-284: with script classes in force a story global (one a quest script reads or
+      // writes) is the character's alone: never the peer's seed, never relayed to a peer, and a
+      // peer write naming no character is counted and dropped.
+      const story = this.isStoryGlobal(lower);
       if (player.system === true) {
+        if (story && body.get('charId') === undefined) {
+          metrics.peerStoryDropped.inc({ kind: 'global' });
+          log('debug', 'quest.peer_story_global_unattributed', { name });
+          return;
+        }
         for (const h of this.peerCredit(body, () => false)) {
           this.ctx.players.update(h.charId, (doc) => { (doc.globals ??= {})[name] = value; });
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
         }
-        this.noteCampaignGlobal(name, value);
+        if (!story) this.noteCampaignGlobal(name, value);
         return;
       }
       this.ctx.players.update(player.charId, (doc) => {
         (doc.globals ??= {})[name] = value;
       });
+      if (story) return;
       for (const pr of this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined)) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
       this.noteCampaignGlobal(name, value); // the peer's seed
       return;
@@ -815,6 +836,13 @@ export class Quests {
     this.ctx.cells.saveShared();
   }
 
+  // OT3-284: a non-world global some quest script reads or writes, when script classes are in
+  // force. With them off (or no table) nothing is "story" here and every rule is today's.
+  private isStoryGlobal(lowerName: string): boolean {
+    const story = this.ctx.storyGlobals?.();
+    return story !== undefined && story.has(lowerName) && !this.isWorldGlobal(lowerName);
+  }
+
   private isWorldGlobal(lowerName: string): boolean {
     if (WORLD_GLOBALS.has(lowerName)) return true;
     return (this.ctx.worldGlobals ?? []).some((g) => g.toLowerCase() === lowerName);
@@ -842,6 +870,9 @@ export class Quests {
     for (const k of Object.keys(globals)) {
       const l = k.toLowerCase();
       if (CLIENT_GLOBALS.has(l) || CHARACTER_GLOBALS.has(l)) delete globals[k];
+      // OT3-284: the peer runs world scripts only; a campaign map from before the split may
+      // still hold story values, last writer's, which are nobody's to seed it with.
+      else if (player.system === true && this.isStoryGlobal(l)) delete globals[k];
     }
     if (player.system !== true) {
       const own = this.ctx.players.getCached(player.charId)?.globals ?? {};

@@ -369,6 +369,11 @@ export const metrics = {
   // engine does not yet follow to a player.
   eventCausers: reg(
     new Counter('omwmp_event_causers_total', 'Quest and object events by how their causing character was known.', ['event', 'source'])),
+  // OT3-284: a sim peer's story-global write or journal entry with no causing character. With
+  // the script-class table on, story state is a character's, so it is dropped, not credited by
+  // fallback. kind: global | journal.
+  peerStoryDropped: reg(
+    new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(
