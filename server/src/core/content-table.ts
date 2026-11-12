@@ -145,6 +145,7 @@ export class ContentTable {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     const onActivate: string[] = [];
     const story = new Set<string>();
+    const worldWritten = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
@@ -153,10 +154,15 @@ export class ContentTable {
           if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') story.add(g.toLowerCase());
         }
       }
+      // A global a world-run script writes is the world's, whoever reads it: it stays shared.
+      if ((run === 'world' || run === 'both') && Array.isArray(row?.analysis?.globalsWritten)) {
+        for (const g of row.analysis.globalsWritten) if (typeof g === 'string') worldWritten.add(g.toLowerCase());
+      }
       if (run === 'world' && row?.analysis?.onActivate === true) onActivate.push(id.toLowerCase());
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
+    for (const g of worldWritten) story.delete(g);
     this.storyGlobals = this.scriptClasses ? story : undefined;
   }
 
