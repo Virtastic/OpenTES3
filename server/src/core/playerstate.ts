@@ -1082,6 +1082,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     }
     p.statsDropLogged = false;
     p.peerStatsAt = now;
+    p.peerBars = { at: now, hp, mp, ft }; // OT3-323: staff /inventory
     // 'now' on the dead TRANSITION only (backlog 346): a dead idle avatar reports hp 0 at
     // 1 Hz, and every report flushed sync SQLite.
     const died = hp.c <= 0;
@@ -1339,6 +1340,12 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     const states = parseItemStatesL(tbl(e.get('itemStates')));
     if (Object.keys(states).length > MAX_INVENTORY) continue;
     p.peerItemStatesAt = now;
+    // OT3-323: what the avatar held, as the peer counted it (before the layout check drops any).
+    const counts: Record<string, number> = {};
+    for (const [rid, bucket] of Object.entries(states)) {
+      if (bucket.length > 0 && bucket.every((st) => st.n !== undefined)) counts[rid] = bucket.reduce((sum, st) => sum + (st.n as number), 0);
+    }
+    p.peerItemCounts = { at: now, counts };
     // THE AVATAR'S STACKS ARE ONLY THE OWNER'S STACKS WHEN THEY HOLD THE SAME NUMBER (backlog
     // 507). A bucket is POSITIONAL -- one entry per stack, with its size -- and the owner's
     // client applies it by splitting its own stacks to match (applyItemStates). While the

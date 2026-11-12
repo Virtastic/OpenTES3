@@ -109,6 +109,11 @@ export interface Player {
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;
+  /** OT3-323: the peer's last word on the avatar, for staff /inventory (memory only): the item
+   *  count per record its stateful stacks summed to (AvatarItemStatesBatch, every bucket that
+   *  sizes its stacks, layout mismatches included), and its bars (AvatarStatsBatch). */
+  peerItemCounts?: { at: number; counts: Record<string, number> };
+  peerBars?: { at: number; hp: { c: number; b: number }; mp: { c: number; b: number }; ft: { c: number; b: number } };
   // OT3-278: WHO LAST CHANGED EACH ITEM STATE, and when (playerstate.ts stampItemState). One
   // monotonic counter per session; per "<record>#<stack index>" the stamp of the last CLIENT
   // change the record took (`v`: repair, recharge, a cast from the item, a newly acquired

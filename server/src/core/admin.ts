@@ -974,11 +974,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
     },
   },
   // OT3-159: what the server has on record for a character's inventory, and its item-source
-  // tally. The peer's avatar may hold something newer until the next inventory sync.
+  // tally. The peer's avatar may hold something newer until the next inventory sync; OT3-323
+  // shows the peer's last report beside it.
   inventory: {
     minRank: 1,
     usage: '/inventory <player|account|charKey> [recordId text]',
-    help: 'read a character\'s saved inventory (online or offline) and their unexplained-item tally',
+    help: 'read a character\'s saved inventory (online or offline), the sim peer\'s last report on the live avatar (items, bars, age), and their unexplained-item tally',
     async run(ctx, actor, args, rec) {
       const who = arg(args, 0);
       if (!who) return usage(rec, '/inventory <player|account|charKey> [recordId text]');
@@ -993,7 +994,31 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const tally = ctx.itemSourceOf?.(t.charKey!);
       const head = `${t.name} [${t.charKey}] ${t.online ? 'online (record = last sync from their client)' : 'offline'}: ${inv.length} stack(s)`
         + (tally ? `; item sources: ${tally.unexplained} unexplained (${tally.unexplainedItems} items), ${tally.likely} likely, ${tally.explained} explained` : '');
-      return [head, ...inv.slice(0, 60).map((st) => `  ${st.id} x${st.n}`), ...(inv.length > 60 ? [`  (+${inv.length - 60} more; add a filter)`] : [])].join('\n');
+      // OT3-323: beside the record, the sim peer's last report on the live avatar (no new query:
+      // what AvatarItemStatesBatch / AvatarStatsBatch last said, with its age). The item part
+      // covers stateful stacks only (weapons, armour, enchanted, soul gems): the peer reports no
+      // plain items.
+      const peerItems = t.online?.peerItemCounts;
+      const bars = t.online?.peerBars;
+      const age = (at: number) => `${Math.max(0, Math.round((Date.now() - at) / 1000))} s ago`;
+      const peerOf = (id: string) => {
+        const k = Object.keys(peerItems?.counts ?? {}).find((r) => r.toLowerCase() === id.toLowerCase());
+        return k === undefined ? undefined : peerItems!.counts[k];
+      };
+      const saved = new Map<string, number>();
+      for (const st of inv) saved.set(st.id.toLowerCase(), (saved.get(st.id.toLowerCase()) ?? 0) + st.n);
+      const peerOnly = Object.entries(peerItems?.counts ?? {}).filter(([r]) => !saved.has(r.toLowerCase()) && (!filter || r.toLowerCase().includes(filter)));
+      const lines = inv.slice(0, 60).map((st) => {
+        const pv = peerOf(st.id);
+        return `  ${st.id} x${st.n}` + (pv !== undefined && pv !== saved.get(st.id.toLowerCase()) ? `  (peer: x${pv})` : '');
+      });
+      const peerHead = !t.online ? [] : [
+        bars ? `  peer bars ${age(bars.at)}: health ${Math.round(bars.hp.c)}/${Math.round(bars.hp.b)}, magicka ${Math.round(bars.mp.c)}/${Math.round(bars.mp.b)}, fatigue ${Math.round(bars.ft.c)}/${Math.round(bars.ft.b)}`
+          : '  peer bars: none reported (not driving input, or a cell the peer does not hold)',
+        peerItems ? `  peer items ${age(peerItems.at)} (stateful stacks only; shown where they differ from the record)` : '  peer items: none reported',
+      ];
+      return [head, ...peerHead, ...lines, ...peerOnly.slice(0, 20).map(([r, n]) => `  ${r} (peer only: x${n})`),
+        ...(inv.length > 60 ? [`  (+${inv.length - 60} more; add a filter)`] : [])].join('\n');
     },
   },
   tp: {

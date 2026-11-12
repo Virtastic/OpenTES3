@@ -294,7 +294,7 @@ test('items: /inventory reads the saved record with the item-source tally; /take
   });
   x.players[0]!.peer.disconnect = (() => disconnects.push('Ann')) as never;
   const inv = await x.run('inventory Ann dagger');
-  assert.match(inv.message, /^Ann \[ann#1\] online .*: 2 stack\(s\); item sources: 2 unexplained \(4 items\), 0 likely, 9 explained\n {2}Daedric_Dagger x3\n {2}daedric_dagger x1$/);
+  assert.match(inv.message, /^Ann \[ann#1\] online .*: 2 stack\(s\); item sources: 2 unexplained \(4 items\), 0 likely, 9 explained\n {2}peer bars: none reported .*\n {2}peer items: none reported\n {2}Daedric_Dagger x3\n {2}daedric_dagger x1$/);
   const admin = { ...x.staff, rank: 2 } as Player;
   const r = await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', '3', 'duplicated', 'by', 'a', 'trade', 'bug']);
   assert.equal(r.outcome, 'ok', r.message);
