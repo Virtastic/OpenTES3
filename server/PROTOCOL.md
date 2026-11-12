@@ -29,6 +29,14 @@ Corrections, each checked against the validator or handler named:
 - `StoryLicense {actors: recordId[], players: {[playerId]: recordId[]}}` server -> world peer
   every 2 s (OT3-164): the story actors, and which of them each in-world human may hurt
   (a kill quest started by them or an online party member). The peer vetoes the rest.
+- `PvpPairs {v: {[victimId]: attackerId[]}}` server -> every world peer, every 2 s (a full
+  table: a new or restarted peer is current within one pass), on a peer's hello, and at once
+  when a duel or a PvP flag changes. Per ordered pair of in-world players, the pvp plugin's own
+  `onPlayerHit` answer (duel, flags, Arena, zone, Seyda Neen, sprout, party friendly fire), so
+  the damage the peer resolves natively -- melee, arrows, thrown weapons, on-strike enchantments,
+  a player's summons and followers -- obeys the rule relayed spells do. The peer refuses any
+  avatar->avatar damage whose pair is absent (default deny; an older server sends no table, so
+  its peers allow no PvP melee at all). Victims nobody may hurt are left out.
 - Trade (OT3-177), client -> server: `TradeRequest {name}`, `TradeAccept {name}`, `TradeOffer
   {payload: JSON [{id,n}] <=12 lines}`, `TradeConfirm` (1st = lock, 2nd = accept once both
   locked; any offer change unlocks both), `TradeCancel`, `TradeApplied {id, short}`. Server ->

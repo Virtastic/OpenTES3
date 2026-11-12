@@ -8,6 +8,7 @@
 // players flagged (then every zone rule below still applies). Never open-world by default.
 
 import type { Plugin } from '../api';
+import { PVP_POLICY_EVENT } from '../../core/pvp-pairs';
 
 // OT3-162, onboarding: whatever the operator's zoning, nobody is killed by a player where
 // chargen leaves them, or before they have found their feet. (UO lost most of its new players
@@ -24,12 +25,19 @@ export const pvp: Plugin = {
   },
   onPlayerHit(api, attacker, victimId, name) {
     const block = (why: string): false => {
+      // The peers' pair table asks every pair every 2 s (pvp-pairs.ts): no line per pair.
+      if (name === PVP_POLICY_EVENT) return false;
       api.log('info', 'pvp.blocked', { attacker: attacker.name, victimId, event: name, why });
       return false;
     };
     if (!api.config.rules.pvp) return block('disabled');
     const consent = api.pvpConsent?.(attacker.id, victimId);
-    if (consent === 'duel' || consent === 'arena') return true;
+    if (consent === 'duel') return true;
+    // No friendly fire inside a party unless the two agreed to a duel (the Arena and the flag
+    // included: a party member's stray arrow there is not consent).
+    const party = api.partyIdOf?.(attacker.id);
+    if (party !== undefined && party === api.partyIdOf?.(victimId)) return block('party');
+    if (consent === 'arena') return true;
     if (consent !== 'flag') return block('no consent');
     if (inSeydaNeen(api.cellOfPlayer?.(victimId)) || inSeydaNeen(api.cellOfPlayer?.(attacker.id)))
       return block('seyda neen');

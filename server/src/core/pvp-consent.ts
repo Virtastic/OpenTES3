@@ -30,6 +30,8 @@ export interface ConsentDeps {
   byId(id: number): Player | undefined;
   tell(p: Player, text: string): void;
   now(): number;
+  /** A duel or a flag changed: the peers' PvpPairs table is stale (pvp-pairs.ts). */
+  changed?(): void;
 }
 
 export class PvpConsent {
@@ -68,6 +70,7 @@ export class PvpConsent {
       this.duels.delete(id);
       this.duels.delete(duel.with);
       const me = this.d.byId(id), them = this.d.byId(duel.with);
+      this.d.changed?.();
       if (now < duel.until) {
         this.duelDeaths.set(id, now);
         const text = `${them?.name ?? 'Someone'} won the duel against ${me?.name ?? 'someone'}.`;
@@ -89,7 +92,9 @@ export class PvpConsent {
       const them = this.d.byId(duel.with);
       if (them) this.d.tell(them, `${p.name} left; the duel is over.`);
     }
+    const was = duel !== undefined || this.flagged.has(p.id);
     this.flagged.delete(p.id);
+    if (was) this.d.changed?.();
     for (const k of this.asks.keys()) if (k.startsWith(`${p.id}>`) || k.endsWith(`>${p.id}`)) this.asks.delete(k);
   }
 
@@ -121,6 +126,7 @@ export class PvpConsent {
       this.duels.set(t.id, { with: p.id, until });
       for (const x of [p, t]) this.d.tell(x, `The duel between ${t.name} and ${p.name} begins. The first to fall loses.`);
       log('info', 'pvp.duel_start', { a: t.name, b: p.name });
+      this.d.changed?.();
       return;
     }
     this.asks.set(`${p.id}>${t.id}`, now);
@@ -142,6 +148,7 @@ export class PvpConsent {
     }
     this.flagChangedAt.set(key, now);
     if (on) this.flagged.add(p.id); else this.flagged.delete(p.id);
+    this.d.changed?.();
     this.d.tell(p, on ? 'PvP flag ON: other flagged players can attack you, and you them.' : 'PvP flag OFF.');
     log('info', 'pvp.flag', { name: p.name, on });
   }

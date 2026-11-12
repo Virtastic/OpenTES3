@@ -1034,30 +1034,52 @@ local function avatarArrestTick()
 end
 
 -- Phase 4C safety: the peer resolves avatar-vs-avatar melee natively, so the server's
--- allowPlayerHit veto never sees it. Tell every avatar whether pvp is on and which bodies
--- are avatars, so avatar.lua can veto player-on-player damage while it is off. PvE is
--- untouched -- an NPC is not in the set.
+-- allowPlayerHit veto never sees it. ONE RULE (server pvp-pairs.ts): the server pushes, per
+-- victim, the players who may hurt them right now (duel, flags, Arena, zone, sprout and party
+-- rules: the same plugin that judges spells), and every avatar gets the hands that count as a
+-- player's (their avatar body, their followers) plus its own "who may hurt me". Default deny:
+-- until the first PvpPairs nobody may hurt another player here. PvE is untouched -- an NPC is
+-- not a hand.
 M.pushAvatarPolicyQueued = false
 M.pushAvatarPolicyAt = 0
+M.pvpMay = {} -- [victim playerId string] = {[attacker playerId string] = true}, from PvpPairs
 local AVATAR_POLICY_EVERY = 5.0 -- re-push cadence; a dropped event must not disable the veto
 local function pushAvatarPolicy()
     if not (mp.isSystem()) then return end
-    local ids = {}
-    for _, p in pairs(puppets) do
+    local hands = {} -- [object id] = owning player id (string)
+    for pid, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
             local ok, oid = pcall(function() return p.obj.id end)
-            if ok and oid then ids[oid] = true end
+            if ok and oid then hands[oid] = tostring(pid) end
+            -- A follower fights for its leader: its blow is the leader's.
+            pcall(function()
+                for _, f in pairs(actors.followersOf(pid)) do
+                    local okf, fid = pcall(function() return f.obj and f.obj:isValid() and f.obj.id end)
+                    if okf and fid and hands[fid] == nil then hands[fid] = tostring(pid) end
+                end
+            end)
         end
     end
-    local pvp = (net.flags and net.flags.pvp) == true
     local placed = (net.flags and net.flags.clientAuthority) == true
     -- ...and the engine's fall damage: a placed avatar's falls are its owner's to claim.
     if mp.setAvatarsPlaced then pcall(mp.setAvatarsPlaced, placed) end
-    for _, p in pairs(puppets) do
+    for pid, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
-            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { pvp = pvp, avatarObjIds = ids, placed = placed }) end)
+            local may = M.pvpMay[tostring(pid)] or {}
+            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = hands, mayHitMe = may, placed = placed }) end)
         end
     end
+end
+-- Server truth (PvpPairs {v = {[victim] = {attackerIds}}}), a full table each time.
+function M.applyPvpPairs(data)
+    local may = {}
+    for victim, list in pairs(type(data) == 'table' and type(data.v) == 'table' and data.v or {}) do
+        local set = {}
+        for _, a in pairs(type(list) == 'table' and list or {}) do set[tostring(a)] = true end
+        may[tostring(victim)] = set
+    end
+    M.pvpMay = may
+    pushAvatarPolicy()
 end
 
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
@@ -1196,6 +1218,7 @@ local function downedTick(now)
 end
 M.downedTick = downedTick
 M.handlers = {
+    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
     MP_PlayerDowned = function(data)
         if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
         local id = data.id

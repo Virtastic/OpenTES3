@@ -38,6 +38,7 @@ import { KillEffects } from './core/killeffects';
 import { Social } from './core/social';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
+import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
@@ -465,11 +466,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   m7.clock.setTimeScale(config.time.scale); // config is operator truth for the scale
 
+  let pushPvpPairsImpl: () => void = () => {}; // assigned once the peers exist (below)
+  const pushPvpPairs = (): void => pushPvpPairsImpl();
   const pvpConsent = new PvpConsent({ // OT3-163
     findByName: (name) => roster.findByName(name),
     byId: (id) => roster.get(id),
     tell: serverWhisper,
     now: () => Date.now(),
+    changed: () => pushPvpPairs(), // the peers refuse/allow avatar blows by this table
   });
   // The dashboard operator as a command actor (runCommand, factsAction).
   const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):
@@ -2525,10 +2529,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = contentTable.storyLicence(humans);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
+  // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
+  // players, a full table each pass, so a restarted or new peer is current within 2 s.
+  pushPvpPairsImpl = (): void => {
+    const ids = roster.humansInWorld().map((p) => p.id);
+    const body = pvpPairs(ids, (a, v) => {
+      const ap = roster.get(a);
+      return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
+    });
+    for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
+  };
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); social.pushPartyUpdates(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {

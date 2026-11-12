@@ -4256,7 +4256,7 @@ do
   check('a placed avatar is not walked from inputs', av:find('\n                moveAxis, sideAxis = 0, 0\n', 1, true) ~= nil)
   check('a placed avatar does not jump from inputs', av:find("if placed then\n                if jumpDue or jumpLatch then placedFatigue.jump(bit(ctl.flags, 1)) end -- a jump the owner's engine made\n                self.controls.jump = false", 1, true) ~= nil)
   check('the policy carries the placement mode', av:find('if data.placed ~= nil then placed = data.placed == true end', 1, true) ~= nil
-    and g:find('avatarObjIds = ids, placed = placed', 1, true) ~= nil)
+    and g:find('mayHitMe = may, placed = placed', 1, true) ~= nil)
   if mk then
     local V = {}
     V.__index = V
@@ -5335,20 +5335,77 @@ do
   if okA and av then
     local eh = av.engineHandlers
     check('avatar.lua has onSave and onLoad', type(eh.onSave) == 'function' and type(eh.onLoad) == 'function')
-    av.eventHandlers.mpAvatarPolicy({ pvp = true, placed = true, avatarObjIds = { a1 = true, a2 = true } })
+    av.eventHandlers.mpAvatarPolicy({ me = '1', placed = true, hands = { a1 = '1', a2 = '2' }, mayHitMe = { ['2'] = true } })
     local data = eh.onSave()
     local okB, again = pcall(dofile, './openmw/files/data/scripts/mp/avatar.lua')
     if okB and again then
       check('a fresh copy starts with no policy', again.engineHandlers.onSave().placed == false)
       again.engineHandlers.onLoad(data)
       local back = again.engineHandlers.onSave()
-      check('onLoad restores placed, pvpEnabled and avatarObjIds',
-        back.placed == true and back.pvpEnabled == true and back.avatarObjIds.a1 == true and back.avatarObjIds.a2 == true)
+      check('onLoad restores placed and the pvp table (hands, who may hit me, me)',
+        back.placed == true and back.pvp.hands.a1 == '1' and back.pvp.hands.a2 == '2' and back.pvp.mayHitMe['2'] == true and back.pvp.me == '1')
       again.engineHandlers.onLoad(nil)
       check('an empty save (an older body) is a no-op', again.engineHandlers.onSave().placed == true)
     end
   end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
+print('combat fix: one PvP rule on the peer -- every avatar->avatar damage source obeys the server pair table')
+do
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local handler
+  local removed = {}
+  local actives = setmetatable({
+    { activeSpellId = 's-npc', caster = { id = 'npc' } },
+    { activeSpellId = 's-b', caster = { id = 'bodyB' } },   -- B's on-strike enchantment
+    { activeSpellId = 's-c', caster = { id = 'bodyC' } },
+  }, { __index = { remove = function(_, id) removed[id] = true end } })
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end, sendGlobalEvent = function() end }
+  package.loaded['openmw.self'] = { controls = {}, object = { id = 'bodyA' }, enableAI = function() end }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return 0 end,
+    setStance = function() end, inventory = function() return { getAll = function() return {} end } end,
+    activeSpells = function() return actives end } }
+  package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(h) handler = h end } }
+  local mpS = mpStub({})
+  mpS.summonerOf = function(o) if o.id == 'scampB' then return { id = 'bodyB' } end if o.id == 'scampC' then return { id = 'bodyC' } end return nil end
+  mpS.setAvatar = function() end
+  package.loaded['openmw.mp'] = mpS
+  package.loaded['openmw.util'] = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end }
+  local ok, av = pcall(dofile, './openmw/files/data/scripts/mp/avatar.lua')
+  check('avatar.lua loads with a Combat interface', ok and av, tostring(av))
+  if ok and av then
+    pcall(av.engineHandlers.onActive)
+    check('the hit veto is registered', type(handler) == 'function')
+    local function hit(id) return handler({ attacker = { id = id } }) ~= false end
+    -- Spawned, no PvpPairs yet: avatars.lua knows the bodies but nobody may hit (default deny).
+    av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2' }, mayHitMe = {} })
+    check('no table yet: another avatar cannot hit', not hit('bodyB'))
+    check('no table yet: an NPC still hits', hit('npc'))
+    -- A=1 duels B=2; C=3 has no consent. Followers count for their leader.
+    av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2', bodyC = '3', guarB = '2', guarC = '3' },
+      mayHitMe = { ['2'] = true } })
+    check('melee/arrow from the duel partner lands', hit('bodyB'))
+    check('melee/arrow from a player without consent is refused', not hit('bodyC'))
+    check("the partner's summon lands", hit('scampB'))
+    check("another player's summon is refused", not hit('scampC'))
+    check("the partner's follower lands", hit('guarB'))
+    check("another player's follower is refused", not hit('guarC'))
+    check('an NPC is never judged', hit('npc'))
+    pcall(av.engineHandlers.onUpdate, 0.016)
+    check('an on-strike effect from a refused player is taken off', removed['s-c'] == true)
+    check("the partner's and an NPC's effects stay", not removed['s-b'] and not removed['s-npc'])
+    -- The duel ends: the server's next table lists nobody.
+    av.eventHandlers.mpAvatarPolicy({ me = '1', hands = { bodyA = '1', bodyB = '2' }, mayHitMe = {} })
+    check('after the duel the former partner is refused', not hit('bodyB') and not hit('scampB'))
+  end
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('avatars.lua applies PvpPairs on the peer and pushes the policy at once',
+    avs:find("MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end", 1, true) ~= nil
+    and avs:find("M.pvpMay = may\n    pushAvatarPolicy()", 1, true) ~= nil)
 end
 
 print('1.7.1 silent failures are said: a refused drop that cannot go back, an avatar detach that throws')
@@ -7187,7 +7244,7 @@ do
     and gl:find('av.busyOf = function(id) return busyPlayers[id] == true end', 1, true) ~= nil)
   local avsrc = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('avatar.lua: the hit veto checks downed/protected before the pvp policy',
-    avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if pvpEnabled then return end', 1, true) ~= nil)
+    avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if not pvp.allows(attack.attacker) then return false end', 1, true) ~= nil)
 end
 
 -- OT3-294: downed, not dead -- the downed player's own client (scripts/mp/downed.lua, wired in

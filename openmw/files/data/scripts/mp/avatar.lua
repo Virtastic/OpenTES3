@@ -22,12 +22,13 @@ local mp = require('openmw.mp')
 local util = require('openmw.util')
 local shared = require('scripts.mp.shared')
 
--- PvP POLICY, pushed by global.lua (mpAvatarPolicy) on spawn and whenever it changes.
--- The peer resolves avatar-vs-avatar melee NATIVELY, so with pvp off the server's
--- allowPlayerHit veto never runs -- a pvp-off world would still let players kill each other
--- on the peer. avatarObjIds is the set of bodies that ARE avatars, so an NPC's blow (PvE)
--- is untouched: only player-on-player damage is vetoed.
-local pvpEnabled = false
+-- PvP POLICY, pushed by avatars.lua (mpAvatarPolicy) on spawn, on every server PvpPairs and on
+-- a cadence. The peer resolves avatar-vs-avatar melee NATIVELY, so the server's pvp plugin
+-- never sees it: the server asks the plugin per pair and this body learns who may hurt it.
+-- hands = {[object id] = player id} (avatar bodies and their followers); mayHitMe = {[player
+-- id] = true}; me = this body's player id. A blow from a hand not in mayHitMe is refused;
+-- an NPC's blow (not a hand) is untouched. Default deny: nothing pushed = no PvP.
+local pvp = { hands = {}, mayHitMe = {}, me = nil }
 local placed = false -- the WoW model: global.lua stands this body on its owner's poses (mpAvatarPolicy)
 -- A PLACED BODY PAYS FOR ITS OWNER'S MOVEMENT. The engine charges fatigue for running, swimming,
 -- sneaking (mwmechanics/character.cpp) and jumping (mwphysics/physicssystem.cpp) only to a body
@@ -111,7 +112,6 @@ function placedFatigue.jump(sneak)
     if sneak or (okw and swim) or placedFatigue.flying() or over or (okk and down) then return end
     placedFatigue.spend(core.getGMST('fFatigueJumpBase') + enc * core.getGMST('fFatigueJumpMult'))
 end
-local avatarObjIds = {}
 -- OT3-294 part 4: DOWNED / PROTECTED, pushed by avatars.lua (mpAvatarDowned). Downed: this body
 -- is a corpse (made one if it is not), takes no input, its bars are not written. Protected (a
 -- revive's protectMs): every hit vetoed, health held, harmful effects dropped, no swing. Both
@@ -254,28 +254,46 @@ local function pressProbe(when)
 end
 local hitHandlerRegistered = false
 
--- Veto player-on-player damage while pvp is off: the peer resolves avatar-vs-avatar melee
--- natively, so the server's allowPlayerHit veto never sees it. An NPC's blow is untouched --
--- only bodies in avatarObjIds (other players' avatars) are vetoed.
+-- Veto player-on-player damage the server's one rule does not allow (pvp-pairs.ts). An NPC's
+-- blow is untouched -- only a player's hand (their avatar, follower or summon) is judged.
+-- Whose hand is this object? A player id (string) or nil for the world's own actors.
+function pvp.ownerOf(a)
+    local ok, aid = pcall(function() return a and a.id end)
+    if not (ok and aid) then return nil end
+    if pvp.hands[aid] then return pvp.hands[aid] end
+    -- A SUMMON IS ITS SUMMONER'S HAND. The peer summons for every player, and a summon attacks
+    -- what its master engages; the engine records who summoned what.
+    local okm, master = pcall(mp.summonerOf, a)
+    local okid, mid = pcall(function() return master and master.id end)
+    if okm and okid and mid then return pvp.hands[mid] end
+    return nil
+end
+-- May this object hurt this body? true for the world's actors and for the body's own hands.
+function pvp.allows(a)
+    local owner = pvp.ownerOf(a)
+    if owner == nil or owner == pvp.me then return true end
+    return pvp.mayHitMe[owner] == true
+end
+-- ON-STRIKE ENCHANTMENTS land before the Lua hit handler runs (npc.cpp/combat.cpp apply them
+-- first), so a refused blow could still burn with its weapon's enchantment. Each frame, an
+-- effect a refused player put on this body is taken off (at most one frame of it applies).
+function pvp.sweep()
+    pcall(function()
+        local actives = types.Actor.activeSpells(self)
+        local drop = {}
+        for _, sp in pairs(actives) do
+            if sp.caster and not pvp.allows(sp.caster) then drop[#drop + 1] = sp.activeSpellId end
+        end
+        for _, aid in ipairs(drop) do pcall(function() actives:remove(aid) end) end
+    end)
+end
 local function registerHitVeto()
     if hitHandlerRegistered or not I.Combat then return end
     hitHandlerRegistered = true
     I.Combat.addOnHitHandler(function(attack)
         -- OT3-294: downed or inside a revive's protection: nothing lands, from anyone.
         if dn.on or dn.protectedNow() then return false end
-        if pvpEnabled then return end
-        local a = attack.attacker
-        local ok, aid = pcall(function() return a and a.id end)
-        if not (ok and aid) then return end
-        if avatarObjIds[aid] then return false end
-        -- A SUMMON IS ITS SUMMONER'S HAND. The peer summons for every player now, and a
-        -- summon attacks what its master engages: with pvp off another player's scamp could
-        -- bite this avatar when the player could not. The engine records who summoned what.
-        do
-            local okm, master = pcall(mp.summonerOf, a)
-            local okid, mid = pcall(function() return master and master.id end)
-            if okm and okid and mid and avatarObjIds[mid] then return false end
-        end
+        if not pvp.allows(attack.attacker) then return false end
     end)
 end
 
@@ -396,17 +414,21 @@ return {
         -- is only re-pushed on a cadence -- until then a reloaded avatar walked by its own
         -- physics (placed false) and let every player's blow through (an empty veto set).
         onSave = function()
-            return { placed = placed, pvpEnabled = pvpEnabled, avatarObjIds = avatarObjIds,
+            return { placed = placed, pvp = { hands = pvp.hands, mayHitMe = pvp.mayHitMe, me = pvp.me },
                 downed = dn.on and dn.deadline or nil } -- OT3-294: real time, so the safety net still ends it
         end,
         onLoad = function(data)
             if type(data) ~= 'table' then return end
             placed = data.placed == true
-            pvpEnabled = data.pvpEnabled == true
-            if type(data.avatarObjIds) == 'table' then avatarObjIds = data.avatarObjIds end
+            if type(data.pvp) == 'table' then
+                pvp.hands = type(data.pvp.hands) == 'table' and data.pvp.hands or {}
+                pvp.mayHitMe = type(data.pvp.mayHitMe) == 'table' and data.pvp.mayHitMe or {}
+                pvp.me = data.pvp.me
+            end
             if type(data.downed) == 'number' then dn.on, dn.deadline = true, data.downed end
         end,
         onUpdate = function(dt)
+            pvp.sweep() -- first: nothing below may skip it
             frameNo = frameNo + 1
             frameDt = dt or 0
             do
@@ -757,9 +779,10 @@ return {
             end
         end,
         mpAvatarPolicy = function(data)
-            if data.pvp ~= nil then pvpEnabled = data.pvp == true end
             if data.placed ~= nil then placed = data.placed == true end
-            if type(data.avatarObjIds) == 'table' then avatarObjIds = data.avatarObjIds end
+            if type(data.hands) == 'table' then pvp.hands = data.hands end
+            if type(data.mayHitMe) == 'table' then pvp.mayHitMe = data.mayHitMe end
+            if data.me ~= nil then pvp.me = tostring(data.me) end
         end,
         mpAvatarInput = function(data)
             -- Stale-drop on the input's own seq: UDP-like reordering cannot happen on one
