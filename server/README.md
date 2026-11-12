@@ -768,7 +768,16 @@ Off-box retention is the bucket's lifecycle rule. The server exports
 `omwmp_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
 when it passes 7200.
 
-Restore: stop the container, untar the archive into `data/`, `docker compose up -d`.
+Restore: stop the container, then
+`node tools/restore-sqlite.mjs --archive <sqlite-*.tar.gz> --data <data dir> --apply`, then
+`docker compose up -d`. Without `--apply` the tool only checks the archive (unpack,
+`integrity_check` on every database) and can run beside a live server. With it, everything in
+the data dir is moved to `<data>/pre-restore-<time>/` (databases with their `-wal`/`-shm`) and
+the archive's files are moved in; `gamedata/`, `backups/` and `backup-status.json` stay. Do not
+untar over a data dir that still has files in it: an old `-wal` would sit next to a restored
+database. `backup-sqlite.mjs --verify-ship '<listing command>' [--max-age-hours N]` checks that
+the newest archive off the box is recent. The commands and how often to run them:
+docs/PLAYTEST-OPS.md "Backups and restore"; test: `test/backuprestore.test.ts`.
 Before OT3-305 the tool copied `social.sqlite` (a WAL database) raw, with its `-wal`/`-shm` and
 no integrity check: an archive taken while the server ran could hold a torn friends/party store.
 Archives from a stopped server (deploy-compose.sh step 3) were consistent.

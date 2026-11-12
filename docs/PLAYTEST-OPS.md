@@ -84,3 +84,58 @@ checked by reading the code only.
 | `omwmp_backpressure_dropped_total`, `omwmp_outbound_buffered_bytes` | drops growing: a client or the box cannot keep up |
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
+
+## Backups and restore (OT3-397)
+
+`<PEER>` is the gateway+peer container, `<PEER_TAG>` its image, `<DATA_DIR>` the host directory
+mounted at `/data`, `<REMOTE>` your off-box target (an rclone remote, for example). The tools
+are in the image at `/app/tools`. Credentials for `<REMOTE>` live in your own rclone/aws
+config, never in the repo.
+
+Marks: **T** = `server/test/backuprestore.test.ts` and `backupsqlite.test.ts` run this tool on a
+scratch data dir. **N** = the command line as written here was not run by the author (it needs
+docker or the off-box target).
+
+| When | Command | Check after | |
+|---|---|---|---|
+| Every hour (host cron, minute 7) | `docker exec <PEER> node tools/backup-sqlite.mjs --data /data --ship 'rclone copy {} <REMOTE>'` | Prints `backup ok: <n> dbs -> … , shipped`. Exit nonzero = no good backup this hour. The server keeps running: each database is copied with `VACUUM INTO` and integrity-checked; the other files are copied as they are. Archives land in `<DATA_DIR>/backups/` (newest 48 kept). | tool **T**, line **N** |
+| One hour before the session, and once a day | `docker exec <PEER> node tools/backup-sqlite.mjs --verify-ship 'rclone lsf <REMOTE>' --max-age-hours 2` | `verify-ship ok: newest of <n> off-box archive(s) is from …`. Exit 1 = the newest archive off the box is older than 2 h, or none is listed, or the listing failed: fix the ship before testers arrive. It reads archive names only. | tool **T**, line **N** |
+| Just before the session opens, and right after it ends | The hourly line, run by hand | Keep the second one with the session notes. | **N** |
+| Once before 2026-11-16, then weekly | Fetch the newest archive back into an empty directory (`rclone copy <REMOTE>/<archive> <SCRATCH>/`), then `docker run --rm -v <SCRATCH>:/drill --entrypoint node <PEER_TAG> tools/restore-sqlite.mjs --archive /drill/<archive> --data /drill` | `archive ok: <n> dbs, <m> files`. No `--apply`: it unpacks, integrity-checks every database and restores nothing. `<n>` is the same as in that hour's `backup ok` line. A full boot on the archive, from a checkout: `server/scripts/restore-drill.sh --from <archive>`. | tool **T**, line **N** |
+
+Any time, from the dashboard: `GET /admin/api/export` (incident row 10) is a tar of the data dir
+for the session notes. It is not shipped anywhere and not checked by the lines above.
+
+The server also reports the age of the last good local backup as `omwmp_backup_age_seconds`
+(alerts `BackupStale` / `BackupNeverRan` at 2 h, `deploy/monitoring/RUNBOOK.md`). That gauge
+says nothing about the ship; `--verify-ship` does.
+
+### Restore
+
+Only the owner, and only after deciding that everything since the archive may be lost
+(characters, items, chat). To undo one character, use `/restore` (incident row 2) instead.
+
+1. Broadcast a warning (incident row 9), then stop the container: `docker compose stop` in the
+   peer directory. **N**
+2. Check the archive, changing nothing:
+   `docker run --rm -v <DATA_DIR>:/data --entrypoint node <PEER_TAG> tools/restore-sqlite.mjs --archive /data/backups/<archive> --data /data` **N**
+3. Restore: the same line plus `--apply`. It moves everything now in the data dir (databases
+   with their `-wal`/`-shm` files) into `<DATA_DIR>/pre-restore-<time>/`, then moves the
+   archive's files in. `gamedata/`, `backups/` and `backup-status.json` stay where they are.
+   Prints `restore ok: … the previous data (<k> entries) is in /data/pre-restore-<time>`.
+   Nothing is deleted. **T** for the tool, **N** for the docker line.
+4. Start the container (`docker compose up -d`), sign in, check one known character. **N**
+5. Wrong archive: stop again, move the restored files out of `<DATA_DIR>` and the contents of
+   `pre-restore-<time>/` back, start. Delete `pre-restore-<time>/` by hand once the restored
+   server has run a session; backups skip it. **N**
+
+Do not untar an archive over a data dir that still has files in it: an old `-wal` file would
+sit next to a restored database, and files made after the backup would stay.
+
+A refused archive (`restore FAIL: …`, exit 1) leaves the data dir as it was. The tool refuses
+an archive with a database that fails `integrity_check`, with no database, with a link in it,
+or that does not unpack.
+
+**Uptime from outside.** `deploy/monitoring/probes/` already probes `https://<PUBLIC_HOST>/` and
+`/worlds` once a minute from a box outside the host (`deploy/monitoring/README.md` "Outside
+probes"); `ProbeDown` pages after two failures. It needs that box set up once. **N**

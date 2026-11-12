@@ -13,6 +13,14 @@
 //   node server/tools/backup-sqlite.mjs --data /data --out /data/backups \
 //        [--keep 48] [--ship 'rclone copy {} offsite:openmw-backups/']
 // `{}` in --ship is replaced by the archive path. Exit nonzero = no good backup this hour.
+//
+// OT3-397: is the newest archive OFF the box recent enough?
+//   node server/tools/backup-sqlite.mjs --verify-ship 'rclone lsf offsite:openmw-backups/' [--max-age-hours 2]
+// Runs your own listing command (same credentials as --ship), reads the sqlite-<time>.tar.gz
+// names it prints and takes the newest. Exit 0 = it is at most --max-age-hours old; exit 1 = it
+// is older, or the listing shows no archive, or the command failed. It reads names only: that an
+// archive restores is what tools/restore-sqlite.mjs and scripts/restore-drill.sh --from prove.
+// Restore: tools/restore-sqlite.mjs.
 
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
@@ -25,6 +33,24 @@ const data = resolve(opt('--data', ''));
 const out = resolve(opt('--out', join(data, 'backups')));
 const keep = Number(opt('--keep', '48'));
 const ship = opt('--ship', '');
+
+const ARCHIVE_NAME = /sqlite-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.tar\.gz/g;
+if (args.includes('--verify-ship')) {
+  const list = opt('--verify-ship', '');
+  const maxHours = Number(opt('--max-age-hours', '2'));
+  if (!list || list.startsWith('--') || !(maxHours > 0)) { console.error("usage: backup-sqlite.mjs --verify-ship '<command that lists the off-box archives>' [--max-age-hours N]"); process.exit(2); }
+  let listing;
+  try { listing = execSync(list, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }); }
+  catch (err) { console.error(`verify-ship FAIL: the listing command failed (${err.status ?? err.message})`); process.exit(1); }
+  const times = [...listing.matchAll(ARCHIVE_NAME)].map((m) => Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`)).filter(Number.isFinite);
+  if (times.length === 0) { console.error('verify-ship FAIL: the listing names no sqlite-<time>.tar.gz archive'); process.exit(1); }
+  const newest = Math.max(...times);
+  const ageHours = (Date.now() - newest) / 3_600_000;
+  const line = `newest of ${times.length} off-box archive(s) is from ${new Date(newest).toISOString()}, ${ageHours.toFixed(1)} h ago (limit ${maxHours} h)`;
+  if (ageHours > maxHours) { console.error(`verify-ship FAIL: ${line}`); process.exit(1); }
+  console.log(`verify-ship ok: ${line}`);
+  process.exit(0);
+}
 if (!opt('--data')) { console.error('usage: backup-sqlite.mjs --data <dir> [--out <dir>] [--keep N] [--ship <cmd {}>]'); process.exit(2); }
 
 // gamedata is the operator's own Morrowind files; the backup dir must not back itself up.
@@ -40,7 +66,8 @@ function walk(dir) {
     const p = join(dir, e.name);
     if (e.isSymbolicLink()) { console.warn(`skipped symlink ${relative(data, p)}`); continue; }
     if (!e.isDirectory() && !e.isFile()) continue;
-    if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out) found.push(...walk(p)); }
+    // pre-restore-*: the data a restore moved aside (tools/restore-sqlite.mjs); .restore-*: its staging dir.
+    if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out && !(dir === data && /^(pre-restore-|[.]restore-)/.test(e.name))) found.push(...walk(p)); }
     else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json') found.push(p);
   }
   return found;
