@@ -320,7 +320,8 @@ Client → server:
 
 - `{"t":"SessionHello", "proto":3, "engineHash":"<12-hex or empty>", "lserVersion":0,
    "manifest":[{"name":"Morrowind.esm","size":123,"idx":0}, …], "resumeToken":"<opt>",
-   "simulatesActors":<opt bool>, "system":<opt bool>, "testHooks":<opt bool>}` — `proto ≠ 3` → `BAD_PROTO`.
+   "simulatesActors":<opt bool>, "system":<opt bool>, "testHooks":<opt bool>, "outbox":<opt 1>}` — `proto ≠ 3` → `BAD_PROTO`.
+  **`outbox: 1`** (OT3-278): the client keeps a one-shot outbox; see "One-shot outbox" under Ops.
   **`testHooks: true`** (OT3-302) is sent only by a bake with the page-command test hooks
   (`TEST_HOOKS=1`: `scripts/mp/buildflags.lua`), and is absent otherwise. Unless the world is a
   harness world (`[login] allowHarnessAuth` or `[limits] harness`) and while `[engine]
@@ -404,6 +405,8 @@ Server → client:
   server's own network-LOD radii so an avatar receiving poses at 1 Hz is not also being
   asked to walk smoothly between them.
 - `{"t":"SessionPong", "clientTime":<ms>, "serverTime":<ms>}`
+- `{"t":"Ack", "seq":<int>}` — OT3-278 outbox acknowledgement (only to a client whose hello said
+  `outbox: 1`; see "One-shot outbox" under Ops).
 - `{"t":"SessionDisconnect", "code":"<CODE>", "detail":"human-readable"}` then close.
   Codes: `BAD_PROTO BAD_ENGINE BAD_CONTENT AUTH_FAILED BANNED SUPERSEDED KICKED RATE
   BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN`. `TEST_BUILD` = a test-hook client in a
@@ -1079,6 +1082,59 @@ its previous cell is restored server-side, a `PlayerCellChange` for it is broadc
 peers re-place the player, `WorldCellState` for that cell is re-sent, and cell authority is
 re-claimed (`ActorAuthorityGrant`/`Info`). The client therefore needs no special resume
 handling beyond sending the token: the post-Ready stream is a superset of the normal one.
+
+### One-shot outbox (OT3-278)
+
+A one-shot progress event is sent once; a connection that dies without closing (WiFi, a NAT
+timeout) swallows everything sent until the client notices, and the rejoin's syncs then roll
+the client back to the server's older state. Both sides now keep a sequence:
+
+- **Hello** `outbox: 1` — the client stamps one-shots and replays them. Absent (an older
+  client, every sim peer): nothing below happens.
+- **Welcome** `flags.oseq` — the highest seq applied for this CHARACTER (`doc.oseq`, persisted
+  in the same doc row as the state those events wrote, so a restart neither replays nor loses).
+  Sent only to an outbox client. The client's next stamp is above it; held events at or below it
+  are dropped (their ack was lost).
+- **Stamp** — a covered event's LSER body carries `oseq=<int>` (per character, +1 each). The
+  server strips it before the handler: `seq <= applied` is a duplicate (acked again, not
+  applied); `applied+1` applies; higher applies too and logs `outbox.gap` (the client's outbox
+  overflowed). A refused event still counts as applied. `omwmp_outbox_events_total{verdict}`.
+- **`{"t":"Ack","seq":<int>}`** (S→C, session tier) — cumulative, batched (≤ one per 200 ms).
+- **Replay** — after `SessionReady` (same socket, so the server is IN_WORLD) the client sends
+  every un-acked event in seq order, ahead of anything newer, paced at 20/s (burst 30) inside
+  `msgsPerSec`. The client holds at most 400 events / ~192 KB; when full it drops the oldest and
+  tells the player once. A Welcome for another character empties it. Rolled back to a server
+  without `flags.oseq`: what was held is sent once, unstamped.
+- **Syncs name their seq** — `JournalSync.oseq` and `GlobalVarSync.oseq` (outbox clients only).
+  The client keeps its OWN value for a quest / global / faction / bounty that it still holds
+  un-acked above that seq (or wrote while not connected) instead of regressing; everything else
+  takes the server's value as before (staff edits, party credit). After the ack covering a
+  replayed cell edit (`ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose`,
+  `ContainerOpRequest`, `BarterDone`) the client sends `ResyncRequest` for that cell, so the
+  cell state the resume sent (older) is replaced.
+- **Liveness** — while Joined the client sends `SessionPing` every 3 s and presumes the
+  connection dead after 12 s of SILENCE (no frame received), counted in real-time steps capped
+  at 1 s per tick: a long frame (a cell load) or a throttled hidden tab cannot add up to it. It
+  then hangs up and redials ("Connection lost"); one-shots wait in the outbox meanwhile.
+
+Covered (stamped) client→server events: `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`,
+`CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `MemberVarUpdate`,
+`PlayerTalkedTo`, `PlayerBooksRead`, `PlayerDeath` (the edge; the 5 s re-send while dead is
+not stamped), `PlayerSpellbook`, `PlayerItemAcquired`, `ItemGain`, `ContainerOpRequest`,
+`BarterDone`, `ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose`, `WorldTimeRequest`
+(rest), `WorldMapExplored`. Not stamped: periodic declarations (`PlayerInventory`,
+`PlayerEquipment`, stats, progression), lossy/real-time streams, request/response pairs whose
+native action waits for the answer (`ObjectTakeRequest`, `ObjectSpawnRequest`, `RecordCreate`,
+`DialogueLock`), triggers (`ScriptActivate`, `ScriptDefaultActivate`, `ScriptStart`,
+`ObjectActivated`), everything a sim peer sends.
+
+**Warm-resume inventory.** The Welcome's `playerRecord.invSrv` (outbox clients) lists the record
+ids whose count the SERVER changed since the character's last accepted `PlayerInventory` (a
+trade's apply, a container take/put, a drop: `doc.invSrv`, cleared by each accepted
+declaration). A client whose engine already holds this character (a redial, not a page load)
+brings only those ids to the record's count, both ways, and leaves every other id alone (its
+next declaration reports it through the normal checks). It no longer grants a "shortfall"
+against a record older than its own pack. A cold boot (a page load) restores as before.
 
 ## Single sign-on (Phase B)
 
