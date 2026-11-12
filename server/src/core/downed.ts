@@ -31,7 +31,7 @@ import { cellsVisible } from './movement';
 import { log } from '../log';
 
 export type ReviveBy = 'anyone' | 'party';
-export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing';
+export type RefuseReason = 'too_far' | 'busy' | 'already' | 'not_downed' | 'not_allowed' | 'self' | 'not_facing' | 'cooldown';
 export type EndReason = 'bleedout' | 'giveup' | 'wipe' | 'disconnect' | 'away';
 /** Why the reviver's client let go (downed.lua cancelCause + its own presses), for the log only. */
 const CLIENT_CAUSES = new Set(['released', 'menu', 'combat', 'knocked', 'too_far', 'down', 'toggle', 'replaced',
@@ -63,6 +63,13 @@ export const ARRIVED_DEAD_MS = 15_000;
 /** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend. */
 export const RESEND_GUARD_MS = 10_000;
 const HELP_BURST = 2;
+/** OT3-322 (M3): a hold pauses the bleed, so start/cancel loops just short of completion kept a
+ *  victim down forever (and blocked every other reviver while held). Total paused time per down
+ *  is capped at this many full holds; past it a hold still revives but the bleed keeps running. */
+export const PAUSE_CAP_HOLDS = 3;
+/** ...and the same reviver re-holding the same body after its second cancel waits 1 s, then 2 s,
+ *  4 s ... (max 16 s) per repeat (the first re-press after a slip is free). Another reviver is never held up by it. */
+export const RECANCEL_BASE_MS = 1_000, RECANCEL_MAX_MS = 16_000;
 /** Closer than this (horizontal units) the facing check passes: crouched over the body. */
 export const FACING_NEAR = 40;
 const HELP_EVERY_MS = 5_000;
@@ -107,7 +114,7 @@ export interface DownedDeps {
   peers?(): Player[];
 }
 
-interface Hold { byId: number; timer: Timer; at: number }
+interface Hold { byId: number; timer: Timer; at: number; paused: boolean }
 interface Down {
   id: number;
   charId: string;
@@ -124,6 +131,9 @@ interface Down {
   bleedTimer?: Timer;
   hold?: Hold;
   wipeTimer?: Timer;
+  /** OT3-322 (M3): bleed time paused by holds so far, and each reviver's cancel count/cooldown. */
+  pausedMs?: number;
+  cancels?: Map<number, { n: number; until: number }>;
 }
 
 export class Downed {
@@ -258,12 +268,16 @@ export class Downed {
       if (s.hold.byId === r.id) return; // a repeated press: already holding
       return this.refuse(r, targetId, 'already');
     }
+    const cd = s.cancels?.get(r.id);
+    if (cd && this.d.now() < cd.until) return this.refuse(r, targetId, 'cooldown');
     if (this.d.isBusy(r.id)) return this.refuse(r, targetId, 'busy');
     if (!this.inRange(r, s)) return this.refuse(r, targetId, 'too_far');
     if (!this.facing(r, s)) return this.refuse(r, targetId, 'not_facing');
     this.cancelHoldBy(r.id, 'replaced'); // one revive per reviver
-    this.pauseBleed(s);
-    s.hold = { byId: r.id, timer: this.d.setTimer(() => this.complete(targetId), this.rules.holdMs), at: this.d.now() };
+    const paused = (s.pausedMs ?? 0) + this.rules.holdMs <= PAUSE_CAP_HOLDS * this.rules.holdMs;
+    if (paused) this.pauseBleed(s);
+    else log('info', 'downed.pause_cap', { id: targetId, by: r.id, pausedMs: s.pausedMs });
+    s.hold = { byId: r.id, timer: this.d.setTimer(() => this.complete(targetId), this.rules.holdMs), at: this.d.now(), paused };
     this.reviving.set(r.id, targetId);
     this.tell(s, 'ReviveState', this.holdBody(s, r.name), r);
     log('info', 'downed.revive_start', { id: targetId, by: r.id });
@@ -281,9 +295,19 @@ export class Downed {
     this.reviving.delete(reviverId);
     if (!s?.hold) return;
     this.d.clearTimer(s.hold.timer);
+    const h = s.hold;
+    if (h.paused) s.pausedMs = (s.pausedMs ?? 0) + (this.d.now() - h.at);
+    else s.left = this.left(s); // the bleed ran through this hold: fold its time in
     s.hold = undefined;
-    this.resumeBleed(s);
-    this.tell(s, 'ReviveState', { id: s.id, bleedMs: s.left, reason }, this.d.byId(reviverId));
+    if (h.paused) this.resumeBleed(s);
+    else { s.since = this.d.now(); if (s.bleedTimer === undefined) this.runBleed(s); }
+    if (reason !== 'reviver_down' && reason !== 'reviver_left' && reason !== 'replaced') {
+      const c = (s.cancels ??= new Map()).get(reviverId) ?? { n: 0, until: 0 };
+      c.n++;
+      c.until = c.n < 2 ? 0 : this.d.now() + Math.min(RECANCEL_MAX_MS, RECANCEL_BASE_MS * 2 ** (c.n - 2)); // the first re-press is free
+      s.cancels.set(reviverId, c);
+    }
+    this.tell(s, 'ReviveState', { id: s.id, bleedMs: this.left(s), reason }, this.d.byId(reviverId));
     log('info', 'downed.revive_cancel', { id: s.id, by: reviverId, reason, ...(clientCause ? { clientCause } : {}) });
   }
 
@@ -664,7 +688,7 @@ export class Downed {
   }
 
   private left(s: Down): number {
-    return s.hold ? s.left : Math.max(0, s.left - (this.d.now() - s.since));
+    return s.hold?.paused ? s.left : Math.max(0, s.left - (this.d.now() - s.since));
   }
 
   private runBleed(s: Down): void {
@@ -689,7 +713,7 @@ export class Downed {
   private holdBody(s: Down, byName: string | undefined): Record<string, unknown> {
     const h = s.hold!;
     const holdLeftMs = Math.max(0, this.rules.holdMs - (this.d.now() - h.at));
-    return { id: s.id, byId: h.byId, ...(byName ? { byName } : {}), holdMs: this.rules.holdMs, holdLeftMs, bleedMs: s.left };
+    return { id: s.id, byId: h.byId, ...(byName ? { byName } : {}), holdMs: this.rules.holdMs, holdLeftMs, bleedMs: this.left(s) };
   }
 
   /** The reviver's pose yaw against the vector to the body. Yaw is the engine's (netmanager.cpp

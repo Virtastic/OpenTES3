@@ -222,6 +222,7 @@ test('OT3-278: the reviver\'s own cancel cause is logged (never trusted); an unk
     r.d.start(r.players.get(2)!, 1);
     r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map([['cause', '<script>'.repeat(50)]]));
     assert.equal(seen.at(-1)!['clientCause'], undefined, 'not a known cause: not logged');
+    r.advance(1000); // OT3-322 M3: the second cancel starts a 1 s re-hold cooldown
     r.d.start(r.players.get(2)!, 1);
     r.d.handleEvent(r.players.get(2)!, 'ReviveCancel', new Map()); // an older client
     assert.equal(seen.length, 3);
@@ -907,4 +908,37 @@ test('OT3-322 M2: a client heal off a stored 0 is refused while a respawn is owe
   handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL(claim));
   assert.equal(doc.stats!.dynamic!.hp.c, 80, 'after the respawn (nothing owed) the bars flow');
   void sent;
+});
+
+test('OT3-322 M3: a start/cancel loop cannot keep a victim down forever; the looper cools down, another reviver can take over', () => {
+  const r = rig();
+  const a = mk(1), b = mk(2, '0,0', 50), c = mk(3, '0,0', 60);
+  r.add(a, b, c);
+  r.d.onDeath(a); // 45 s bleed, 5 s hold
+  const cancel = (p: P) => r.d.handleEvent(p, 'ReviveCancel', new Map());
+  const why = (to: number) => r.named('ReviveResult').filter((e) => e.to === to).at(-1)?.body.reason;
+  // Loop: hold 4.9 s, cancel, retry as soon as allowed -- for far longer than the bleed.
+  let t = 0;
+  while (r.d.isDowned(1) && t < 600_000) {
+    r.d.start(b, 1);
+    if (r.d.reviverOf(1) === 2) { r.advance(4_900); t += 4_900; cancel(b); }
+    r.advance(250); t += 250;
+  }
+  assert.equal(r.d.isDowned(1), false, 'the bleed ran out despite the loop');
+  assert.ok(t < 45_000 + 3 * 5_000 + 20_000, `bounded: ${t} ms`);
+  assert.deepEqual(r.respawns.map((x) => x.reason), ['bleedout']);
+  // Cooldown applies to the looper only.
+  const r2 = rig();
+  const a2 = mk(1), b2 = mk(2, '0,0', 50), c2 = mk(3, '0,0', 60);
+  r2.add(a2, b2, c2);
+  r2.d.onDeath(a2);
+  r2.d.start(b2, 1); r2.advance(4_000); r2.d.handleEvent(b2, 'ReviveCancel', new Map());
+  r2.d.start(b2, 1); r2.advance(4_000); r2.d.handleEvent(b2, 'ReviveCancel', new Map());
+  r2.d.start(b2, 1);
+  assert.equal(r2.named('ReviveResult').filter((e) => e.to === 2).at(-1)?.body.reason, 'cooldown');
+  r2.d.start(c2, 1);
+  assert.equal(r2.d.reviverOf(1), 3, 'another reviver takes over at once');
+  r2.advance(5_000);
+  assert.equal(r2.d.isDowned(1), false, 'and completes the revive');
+  void why;
 });

@@ -45,6 +45,7 @@ M.REFUSE_TEXT = {
     not_allowed = 'You cannot revive %s.',
     self = 'You cannot revive yourself.',
     not_facing = 'Face %s to revive them.',
+    cooldown = 'Wait a moment before trying to revive %s again.', -- OT3-322
 }
 M.END_TEXT = {
     bleedout = 'You bled out.',
