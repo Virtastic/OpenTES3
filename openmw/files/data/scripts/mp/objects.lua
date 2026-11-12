@@ -543,8 +543,8 @@ local function diffContainer(obj, watch)
         if a.c == 0 and a.p == 0 then acc[recId] = nil
         elseif now - a.since > MATCH_WINDOW_S then
             if a.c ~= 0 then
-                print(string.format('[mp] loot: %s %d x %s changed with no matching change in our pack -- not ours, not reported',
-                    tostring(obj.recordId), a.c, tostring(recId)))
+                print(string.format('[mp] loot: %s %s x %s changed with no matching change in our pack -- not ours, not reported',
+                    tostring(obj.recordId), guard.int(a.c), tostring(recId))) -- OT3-278: %d threw on a non-integer under 5.4
             end
             acc[recId] = nil -- a lone pack change (a potion drunk, a pickup) is not this container's business
         end
@@ -1104,7 +1104,8 @@ function objects.onBarterClose()
     end
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then
-            diffContainer(watch.obj, watch)
+            containerWatch[id] = nil -- OT3-278: let go FIRST: a diff that throws must not leave it watched
+            guard.entry('barterClose.diffContainer', diffContainer, watch.obj, watch)
             -- The purse delta, reported once for the whole trade. A DELTA rather than the new
             -- total: two players trading with one merchant at the same time would each compute
             -- a different absolute from their own view and the later write would erase the
@@ -1120,7 +1121,6 @@ function objects.onBarterClose()
                     objects.barterSettleCheck(watch)
                 end
             end
-            containerWatch[id] = nil
         end
     end
     for id, pending in pairs(containerOpenPending) do
@@ -2328,11 +2328,17 @@ function objects.tick(now)
             -- FINAL DIFF BEFORE LETTING GO. The window expiring is not evidence that nothing was
             -- taken in it: the object is still valid here, so read it one last time. Dropping the
             -- watch without this lost every take made in the last poll interval.
-            diffContainer(obj, watch)
+            -- OT3-278: and let go FIRST: a final diff that threw left the watch in place, and it
+            -- threw again every frame, cutting the rest of objects.tick short.
             containerWatch[id] = nil
+            guard.entry('containerWatch.final', diffContainer, obj, watch)
         elseif now >= watch.nextPoll then
             watch.nextPoll = now + CONTAINER_POLL
-            diffContainer(obj, watch)
+            -- A poll that throws is retried on the next poll, three times at most, then dropped.
+            if not guard.entry('containerWatch.poll', diffContainer, obj, watch) then
+                watch.failed = (watch.failed or 0) + 1
+                if watch.failed >= 3 then containerWatch[id] = nil end
+            end
         end
     end
 

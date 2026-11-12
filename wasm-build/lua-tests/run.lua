@@ -10644,6 +10644,32 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- Finding 13: a container watch whose final diff throws was never let go (threw every frame).
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local cw, diffs = {}, 0
+  local names = { containerWatch = cw, guard = freshGuard(), CONTAINER_POLL = 0.25, dropOut = function() end,
+    diffContainer = function(obj) diffs = diffs + 1; if obj.bad then error("bad argument #3 to 'format' (number has no integer representation)") end end }
+  local fn, err = excerpt(OB, '    for id, watch in pairs(containerWatch) do\n        local obj = watch.obj\n',
+    '\n    for id, t in pairs(recentPickups) do', 'local now = ...', nil, names)
+  check('the container watch loop is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local function live(bad) return { bad = bad, isValid = function() return true end } end
+    cw.expiring = { obj = live(true), until_ = 5, nextPoll = 0 }
+    cw.polled = { obj = live(true), until_ = 1e9, nextPoll = 0 }
+    cw.good = { obj = live(false), until_ = 1e9, nextPoll = 0 }
+    local logged, ok, e = captureLog(function() for t = 10, 14 do fn(t) end end)
+    check('a final diff that throws lets the watch go; a throwing poll is dropped after 3; the others keep polling',
+      ok and cw.expiring == nil and cw.polled == nil and cw.good ~= nil and saidLine(logged, '[mp] entry containerWatch.final failed'),
+      tostring(e))
+  end
+  local o = io.open(OB):read('*a')
+  local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
+  check('onBarterClose lets each live watch go before its (guarded) last diff',
+    bc:find('containerWatch[id] = nil -- OT3-278', 1, true) ~= nil and bc:find("guard.entry('barterClose.diffContainer'", 1, true) ~= nil
+      and bc:find('containerWatch[id] = nil', 1, true) < bc:find("guard.entry('barterClose.diffContainer'", 1, true))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print(string.format('\n%d passed, %d failed', pass, fail))
