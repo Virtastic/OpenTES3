@@ -646,7 +646,7 @@ by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.
 | Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
 | Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
 | Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |
-| One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into a non-default region at once. |
+| One region's peer dies (`[[simPeer.regions]]`) | That region only; a warm spare is promoted into it at once. If none is ready, the region is in its own outage (below). |
 
 Every recovery attempt is the full start + hello handshake. The first one that completes logs
 `simpeer.recovered` and the world reopens on its own.
@@ -670,6 +670,19 @@ Every recovery attempt is the full start + hello handshake. The first one that c
   with a resume ticket parked, so the client's redial puts them in once it is back (OT3-301).
 - The front page's Online card says "Recovering, back shortly" (`GET /worlds` row
   `recovering: true`).
+
+**One region down** (OT3-301, `[[simPeer.regions]]` only). A region is judged like the world
+whenever it owns a held cell (a player stands there) and no peer serves it: its players see the
+same "simulation is restarting" banner (SimReady false for their region), client claims in its
+unheld cells are held, and entering the world with a character saved there is refused retryably
+(at SessionReady, after `refuseJoinsAfterSec`; the saved position is only known after login).
+Refusing beats admitting into a frozen region that would evict them after the grace anyway.
+Past `outageGraceSec` its players only go to the reconnect screen; `regionOutageAction = "keep"`
+leaves them in. The outage ends only when a peer for that region is in: its peer stays wanted
+while it lasts, even once its players have left. Players elsewhere are never touched, and one
+region never triggers the last-resort exit. Another region's peer does not take the cells over
+(regions are fixed partitions keyed by peer); the warm spare does. Log lines carry `region`;
+metric `omwmp_region_unsimulated_seconds{region}`; admin status `simRegions`.
 
 **Last resort.** Unsimulated for `exitAfterUnsimulatedSec` (3600; 0 = never), the world process
 shuts down cleanly (`sim.outage_exit`: flush, SHUTDOWN to everyone) and the gateway starts it

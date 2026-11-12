@@ -751,6 +751,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let peerHealthImpl: () => unknown[] = () => [];
   // OT3-278: assigned once the supervisor exists (below); /status and the dashboard read it.
   let simHealthImpl: SimHealth | undefined;
+  let simRegionsImpl: () => Record<string, ReturnType<SimHealth['snapshot']>> | null = () => null;
   let regionOfImpl: (cellKey: string) => string | null = () => null;
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
@@ -1291,6 +1292,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       })),
       peers: peerHealthImpl(),
       sim: simHealthImpl?.snapshot() ?? null, // OT3-278: up / restarting / recovering, and why
+      simRegions: simRegionsImpl(), // OT3-301: the same per region ([[simPeer.regions]] only)
     }),
     reports: async (limit) => ({
       reports: (await moderation.reports.list(Math.min(Math.max(1, limit || 20), 100))).map(reportView),
@@ -1647,6 +1649,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // [simPeer].warmSpare: one extra peer, started and hello'd but holding nothing, promoted into
   // the first region that needs a peer (skips the ~11 s cold start). Only meaningful with 2+ regions.
   const wantSpare = (): boolean => regionMap.size > 1 && config.simPeer.warmSpare !== false;
+  // OT3-301: per-region outage judgement (only with 2+ regions; filled in where simHealth is
+  // built, below). regionNeeded = regions that owned a held cell on the last pass.
+  const regionHealth = new Map<string, SimHealth>();
+  const regionNeeded = new Set<string>();
+  const regionInOutage = (region: string): boolean => regionHealth.get(region)?.inOutage === true;
+  // Is a system peer in the world serving this region? No side effects (peerOfRegion has some).
+  const regionHasPeer = (region: string): boolean => roster.inWorld().some((p) => {
+    if (p.system !== true) return false;
+    const k = simPeers.keyOfAccount(p.name);
+    return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && k !== SPARE_KEY);
+  });
   const lastPeerOfRegion = new Map<string, number>();
   const peerOfRegion = (region: string): Player | undefined => {
     const sys = roster.inWorld().filter((pp) => pp.system === true);
@@ -2057,12 +2070,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Is the cell's region being SIMULATED? A cell with no cellKey yet belongs to the default
   // region. One region's peer dying leaves the others ready (OT3-205).
   ctx.simReady = (cellKey) => {
-    const region = cellKey === undefined ? regionMap.defaultId : regionMap.regionOf(cellKey);
-    const now = roster.inWorld().some((p) => {
-      if (p.system !== true) return false;
-      const k = simPeers.keyOfAccount(p.name);
-      return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && k !== SPARE_KEY);
-    });
+    const now = regionHasPeer(cellKey === undefined ? regionMap.defaultId : regionMap.regionOf(cellKey));
     if (now) peerSeen = true;
     return now || (!config.simPeer.enabled && !peerSeen);
   };
@@ -2247,8 +2255,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
     // Start, promote or idle each region's peer. The default region is always up (OT3-131);
     // others run while they own a held cell. A warm spare is promoted in place of a cold start.
+    regionNeeded.clear();
+    for (const r of regionMap.ids) if (parts.get(r)!.claim.length > 0) regionNeeded.add(r);
     for (const r of regionMap.ids) {
-      if (r === regionMap.defaultId || parts.get(r)!.claim.length > 0) {
+      // OT3-301: a region in an outage keeps its peer wanted even once nobody stands in it (its
+      // players were sent to the reconnect screen); otherwise nothing would ever restart it and
+      // their re-entry would be refused for ever. Back up, it idles and is reaped as usual.
+      if (r === regionMap.defaultId || parts.get(r)!.claim.length > 0 || regionInOutage(r)) {
         if (r !== regionMap.defaultId && !simPeers.has(r) && simPeers.promote(SPARE_KEY, r)) {
           log('info', 'simpeer.spare_promoted', { region: r });
         }
@@ -2417,13 +2430,50 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     roster.inWorld().some((p) => p.system === true && simPeers.keyOfAccount(p.name) !== SPARE_KEY),
     simPeers.disabledState);
   simHealthImpl = simHealth;
-  world.simOutage = () => simHealth.state === 'starting' || simHealth.state === 'restarting' || simHealth.state === 'recovering';
+  // OT3-301: ONE REGION'S PEER DOWN. With [[simPeer.regions]] each region is judged too, the
+  // same way, on "needed (a held cell) and no peer serving it": its players see the region's
+  // SimReady false (the same "simulation is restarting" banner), client claims in its unheld
+  // cells are held, entering the world there is refused retryably, and past outageGraceSec its
+  // players (only) go to the reconnect screen ([simPeer].regionOutageAction = "keep" leaves
+  // them). A warm spare, when ready, is promoted into the region at once (simPeerPass), which
+  // ends the outage before any of this matters. One region = no per-region instance: the world-
+  // level one above is the whole story, exactly as before.
+  if (regionMap.size > 1) {
+    for (const r of regionMap.ids) regionHealth.set(r, new SimHealth({
+      expected: () => config.simPeer.enabled && ctx.gameDataOk === true,
+      refuseJoinsAfterMs: Math.max(0, config.simPeer.refuseJoinsAfterSec ?? 120) * 1000,
+      outageGraceMs: config.simPeer.regionOutageAction === 'keep' ? 0 : Math.max(0, config.simPeer.outageGraceSec ?? 300) * 1000,
+      exitAfterMs: 0, // one region down never restarts the world process
+      region: r,
+    }));
+  }
+  // An outage, once begun, is ended only by a peer: a region its evicted players have left is
+  // still down (and still refuses their re-entry) until the restarted peer is in.
+  simRegionsImpl = () => (regionHealth.size === 0 ? null
+    : Object.fromEntries([...regionHealth].map(([r, h]) => [r, h.snapshot()])));
+  const feedRegionHealth = (): void => {
+    for (const [r, h] of regionHealth) h.update(regionHasPeer(r) || (!regionNeeded.has(r) && !h.inOutage), simPeers.disabledState);
+  };
+  world.simOutage = (cellKey) => simHealth.inOutage || regionInOutage(regionMap.regionOf(cellKey));
   ctx.simHealth = {
-    refusal: () => { feedSimHealth(); return simHealth.refusal(); },
+    refusal: (cellKey) => {
+      feedSimHealth();
+      const whole = simHealth.refusal();
+      if (whole !== undefined || cellKey === undefined || regionHealth.size === 0) return whole;
+      feedRegionHealth();
+      return regionHealth.get(regionMap.regionOf(cellKey))?.refusal();
+    },
     noteRefused: (ip) => { metrics.simOutageRefused.inc({}); simHealth.noteRefused(ip); },
   };
   const simHealthTick = setInterval(() => {
     feedSimHealth();
+    feedRegionHealth();
+    for (const [r, h] of regionHealth) {
+      if (!h.takeEviction()) continue;
+      const inside = roster.humansInWorld().filter((p) => p.cellKey !== undefined && regionMap.regionOf(p.cellKey) === r);
+      log('error', 'sim.outage_evict', { region: r, players: inside.length, unsimulatedMs: h.unsimulatedMs() });
+      for (const p of inside) p.peer.disconnect('SHUTDOWN', h.refusal() ?? 'this part of the world is recovering', { recovering: true });
+    }
     if (simHealth.takeEviction()) {
       // Past the grace: the reconnect screen beats standing in a frozen world. SHUTDOWN parks a
       // resume ticket (cleanup), the client's ladder redials, and the refusal above keeps it
@@ -2447,6 +2497,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metrics.worldSimulated.addCollector(() => (simHealth.state === 'up' || simHealth.state === 'off' ? 1 : 0)),
     metrics.worldUnsimulatedSec.addCollector(() => Math.round(simHealth.unsimulatedMs() / 1000)),
     metrics.simPeerDisabled.addCollector(() => (simPeers.disabledState ? 1 : 0)),
+    metrics.regionUnsimulatedSec.addCollector(() => [...regionHealth].map(([region, h]) => ({ labels: { region }, value: Math.round(h.unsimulatedMs() / 1000) }))),
   );
   const unhookRegionMetrics = [
     metrics.opQueueDepth.addCollector(() => world.queueDepth),

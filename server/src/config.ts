@@ -69,6 +69,10 @@ export interface Config {
     outageGraceSec?: number;
     /** Unsimulated this long: the world process exits cleanly so it is started fresh. 0 = never. */
     exitAfterUnsimulatedSec?: number;
+    /** OT3-301, [[simPeer.regions]] only: what happens to players in ONE region whose peer stays
+     *  down past outageGraceSec. 'evict' (default) = the reconnect screen, as for the world;
+     *  'keep' = they stay, with frozen NPCs, until the region's peer is back. */
+    regionOutageAction?: 'evict' | 'keep';
     /** E1 measurement: path for OPENMW_OSG_STATS_FILE on the peer (resource-cache counts).
      *  Empty = off. Set it for a measurement run, read the file, turn it back off. */
     osgStatsFile: string;
@@ -704,6 +708,7 @@ function validate(t: Tree): Config {
       refuseJoinsAfterSec: optNum(t, 'simPeer', 'refuseJoinsAfterSec', 120),
       outageGraceSec: optNum(t, 'simPeer', 'outageGraceSec', 300),
       exitAfterUnsimulatedSec: optNum(t, 'simPeer', 'exitAfterUnsimulatedSec', 3600),
+      regionOutageAction: ((v: string) => (v === 'evict' || v === 'keep' ? v : fail('[simPeer] regionOutageAction', '"evict" or "keep"')))(optStr(t, 'simPeer', 'regionOutageAction', 'evict')),
       osgStatsFile: optStr(t, 'simPeer', 'osgStatsFile', ''),
       idleReapMs: reqNum(t, 'simPeer', 'idleReapMs'),
       startTimeoutMs: reqNum(t, 'simPeer', 'startTimeoutMs'),

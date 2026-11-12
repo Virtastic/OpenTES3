@@ -1330,9 +1330,9 @@ export class WorldState {
   /** OT3-278: a sim peer is expected but nothing simulates the world (server.ts SimHealth).
    *  While true, a cell with no holder is NOT a peerless cell whose humans decide: client
    *  claims that would stand in for the simulation (spawns, reveal toggles, loot seeds) wait. */
-  simOutage: () => boolean = () => false;
+  simOutage: (cellKey: string) => boolean = () => false; // OT3-301: per region with [[simPeer.regions]]
   private outageHolds(cellKey: string): boolean {
-    return this.simOutage() && !isChargenCell(cellKey) && !this.hasPlayerInChargen(cellKey);
+    return this.simOutage(cellKey) && !isChargenCell(cellKey) && !this.hasPlayerInChargen(cellKey);
   }
 
   hasPlayerInChargen(cellKey: string): boolean {

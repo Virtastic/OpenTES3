@@ -27,6 +27,9 @@ export interface SimHealthSettings {
   exitAfterMs: number;
   /** Minimum gap between two `sim.join_refused` log lines (the counter counts every one). */
   refusalLogEveryMs?: number;
+  /** OT3-301: this instance judges ONE region of a [[simPeer.regions]] world, not the world.
+   *  Logged on every line, and named in the refusal. Absent = the world-level instance. */
+  region?: string;
   now?: () => number;
 }
 
@@ -67,7 +70,7 @@ export class SimHealth {
       this.stateNow = next;
       // ONE line per state change; refusals are logged separately and rate-limited.
       log(next === 'recovering' ? 'error' : next === 'up' || next === 'off' ? 'info' : 'warn', 'sim.state', {
-        from: prev, to: next,
+        ...this.tag(), from: prev, to: next,
         ...(next === 'up' && prev !== 'off' ? { outageMs: now - this.outageSince } : {}),
         ...(next !== 'up' && next !== 'off' ? { unsimulatedMs: now - this.outageSince } : {}),
         ...(disabled ? { reason: disabled.reason, kind: disabled.kind } : {}),
@@ -86,6 +89,11 @@ export class SimHealth {
 
   get state(): SimState { return this.stateNow; }
 
+  /** starting / restarting / recovering: a peer is expected and nothing simulates this. */
+  get inOutage(): boolean { return this.stateNow !== 'up' && this.stateNow !== 'off'; }
+
+  private tag(): { region?: string } { return this.s.region !== undefined ? { region: this.s.region } : {}; }
+
   /** Milliseconds the current outage has lasted; 0 while simulated or not judged. */
   unsimulatedMs(): number {
     return this.stateNow === 'up' || this.stateNow === 'off' ? 0 : this.now() - this.outageSince;
@@ -98,6 +106,9 @@ export class SimHealth {
     if (this.disabled?.kind === 'misconfig') {
       return 'the world’s simulation is down and the server operator has been alerted; you will be let in automatically once it is back';
     }
+    if (this.s.region !== undefined) {
+      return 'this part of the world is recovering — its simulation is restarting; you will be let in automatically';
+    }
     return 'the world is recovering — its simulation is restarting; you will be let in automatically';
   }
 
@@ -106,7 +117,7 @@ export class SimHealth {
     const now = this.now();
     if (now - this.lastRefusalLog < (this.s.refusalLogEveryMs ?? 60_000)) { this.refusalsSuppressed++; return; }
     log('warn', 'sim.join_refused', {
-      ip, state: this.stateNow, unsimulatedMs: this.unsimulatedMs(),
+      ...this.tag(), ip, state: this.stateNow, unsimulatedMs: this.unsimulatedMs(),
       ...(this.disabled ? { reason: this.disabled.reason } : {}),
       ...(this.refusalsSuppressed > 0 ? { suppressed: this.refusalsSuppressed } : {}),
     });

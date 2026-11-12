@@ -769,6 +769,11 @@ outageGraceSec = 300
 # process shuts down cleanly (flushes, SHUTDOWN to everyone) and the gateway starts it fresh on
 # the next dial. At most once per this period, so it cannot become a restart storm. 0 = never.
 exitAfterUnsimulatedSec = 3600
+# OT3-301, with [[simPeer.regions]]: ONE region whose peer is down while players stand in it is
+# judged the same way (refuseJoinsAfterSec, outageGraceSec), for that region's players only.
+# "evict" sends them to the reconnect screen after the grace (they rejoin in place once its peer
+# is back); "keep" leaves them in with frozen NPCs. One region down never exits the process.
+# regionOutageAction = "evict"
 # MEASUREMENT ONLY: a path the peer writes per-frame engine timings to (Script, Mechanics,
 # Physics, World ...; passed as OPENMW_OSG_STATS_FILE). Empty = off. The file is appended every
 # frame and GROWS FOR THE PEER'S WHOLE LIFETIME (20 frames/s, never rotated): set it for a
