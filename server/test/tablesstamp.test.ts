@@ -167,3 +167,21 @@ test('esm-reader decodes with the engine\'s code page (win1252 default, win1250/
     assert.throws(() => r.setEncoding('latin1'));
   } finally { r.setEncoding('win1252'); }
 });
+
+test('script-classes.json carries a textHash per script; an override for another text is warned', () => {
+  const d = mkdtempSync(join(tmpdir(), 'tstamp-scpt-'));
+  const schd = Buffer.alloc(52); schd.write('myscript', 0, 'latin1');
+  const scpt = record('SCPT', [['SCHD', schd], ['SCTX', Buffer.from('begin myscript\nend', 'latin1')]]);
+  writeFileSync(join(d, 'Morrowind.esm'), Buffer.concat([header(), scpt]));
+  const ov = join(d, 'ov.json');
+  writeFileSync(ov, JSON.stringify({ overrides: { myscript: { run: 'world', reason: 't', textHash: '0000000000000000' } } }));
+  const out = join(d, 'out');
+  const r = spawnSync(process.execPath, [join(TOOLS, 'scan-quests.mjs'), '--out-dir', out, '--overrides', ov, '--data-dir', d], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const sc = JSON.parse(readFileSync(join(out, 'script-classes.json'), 'utf8')) as Record<string, { textHash?: string; why: string[] }>;
+  assert.match(sc.myscript?.textHash ?? '', /^[0-9a-f]{16}$/);
+  assert.ok(sc.myscript?.why.includes('override-text-changed'));
+  assert.match(r.stderr, /WARNING script myscript: its text differs/);
+  const rep = JSON.parse(readFileSync(join(out, 'phase-scan-report.json'), 'utf8')) as { scriptRun: { overrideTextChanged?: string[] } };
+  assert.deepEqual(rep.scriptRun.overrideTextChanged, ['myscript']);
+});

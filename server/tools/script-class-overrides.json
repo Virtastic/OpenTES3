@@ -1,4 +1,4 @@
 {
- "_comment": "OT3-279: hand-kept run-class overrides for scan-quests.mjs, applied after the scanner's own rule. Key: script id (any case). Value: { \"run\": \"world\" | \"client\" | \"both\", \"reason\": \"why the rule gets this one wrong\" }.",
+ "_comment": "OT3-279: hand-kept run-class overrides for scan-quests.mjs, applied after the scanner's own rule. Key: script id (any case). Value: { \"run\": \"world\" | \"client\" | \"both\", \"reason\": \"why the rule gets this one wrong\", \"textHash\": \"(OT3-278, optional) the 16-hex textHash script-classes.json shows for the script text this override was written for; a different text under the id (a patch mod) is warned at table build\" }.",
  "overrides": {}
 }

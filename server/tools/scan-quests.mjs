@@ -39,6 +39,7 @@
 //   --overrides <file>: the hand-kept run-class overrides (default: script-class-overrides.json
 //     next to this tool)
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -190,7 +191,14 @@ export function isAmbient(a, onActor) {
 
 export const isStoryGlobal = (g) => !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g);
 
-/** Read the overrides file: { "<script id>": { "run": "world"|"client"|"both", "reason": "..." } }; keys starting _ are comments. */
+/** OT3-278 (tables): the first 16 hex of the sha256 of a script's text (as decoded). */
+export const scriptTextHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
+/** Script ids whose override names a textHash that no longer matches (the last classifyScripts run). */
+let overrideTextChanged;
+
+/** Read the overrides file: { "<script id>": { "run": "world"|"client"|"both", "reason": "...", "textHash"?: "<16 hex>" } };
+ *  keys starting _ are comments. textHash (OT3-278): the script text the override was written
+ *  for (script-classes.json shows each script's); a different text under that id is warned. */
 export function loadOverrides(file) {
   if (!file || !existsSync(file)) return {};
   const j = JSON.parse(readFileSync(file, 'utf8'));
@@ -555,14 +563,26 @@ function classifyScripts(db, classes, overrides, analysis) {
         if (a.onDeath) why.push('on-death');
       }
     }
+    // OT3-278 (tables): a hash of the script's text (never the text), so a patch mod that
+    // replaces a vanilla script under the same id is visible against the hand-kept overrides.
+    const textHash = scriptTextHash(db.scripts.get(id) ?? '');
     const o = overrides[id];
-    if (o) { run = o.run; why = ['override', ...why]; }
+    if (o) {
+      run = o.run; why = ['override', ...why];
+      if (o.textHash && o.textHash !== textHash) {
+        why.push('override-text-changed');
+        (overrideTextChanged ??= []).push(id);
+        console.warn(`WARNING script ${id}: its text differs from the one the override was written for (textHash ${textHash}, override ${o.textHash}); the override still applies: review it`);
+      }
+    }
     const { starts, ...rest } = a;
-    Object.assign(e, { run, why, analysis: rest });
+    Object.assign(e, { run, why, textHash, analysis: rest });
     counts[run]++;
     for (const w of why) reasons[w] = (reasons[w] ?? 0) + 1;
   }
-  return { counts, reasons };
+  const changed = overrideTextChanged ?? [];
+  overrideTextChanged = undefined;
+  return { counts, reasons, ...(changed.length ? { overrideTextChanged: changed } : {}) };
 }
 
 /** Scan a load order; returns the five tables and a report. */
