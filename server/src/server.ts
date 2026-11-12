@@ -490,6 +490,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   let pushPvpPairsImpl: () => void = () => {}; // assigned once the peers exist (below)
   const pushPvpPairs = (): void => pushPvpPairsImpl();
+  // integration (OT3-278): busy edges are frequent (every window); one push per 100 ms covers them.
+  let pvpPairsTimer: ReturnType<typeof setTimeout> | undefined;
+  const pushPvpPairsSoon = (): void => {
+    if (pvpPairsTimer) return;
+    pvpPairsTimer = setTimeout(() => { pvpPairsTimer = undefined; pushPvpPairs(); }, 100);
+    pvpPairsTimer.unref?.();
+  };
   const pvpConsent = new PvpConsent({ // OT3-163
     findByName: (name) => roster.findByName(name),
     byId: (id) => roster.get(id),
@@ -900,6 +907,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const peers = allPeersImpl();
       for (const peer of peers.length > 0 ? peers : [worldPeerImpl()].filter((x): x is Player => x !== undefined)) peer.peer.sendEvent('PlayerBusy', { id: p.id, busy: b });
       downed?.onBusy(p, b);
+      if (config.presence?.pvpShield !== false) pushPvpPairsSoon(); // integration: the peers' PvP table follows the shield
     },
     marks: (marks) => { for (const p of roster.inWorld()) if (p.system !== true) p.peer.sendEvent('PlayerBusyMarks', { marks: marks as unknown as never }); },
   });
@@ -2713,6 +2721,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // integration (OT3-278 x OT3-294): the relayed path (combat.ts) refuses a hit by or on a
       // downed/revive-protected player; the peer's native blows obey the same rule through this table.
       if (downed?.untouchable(a) || downed?.untouchable(v)) return false;
+      // integration (OT3-278 presence x combat): a busy, away or ARRIVING target is shielded on the
+      // relayed path (combat.ts pvpShielded); a weapon blow decided on the peer obeys it through
+      // this table. A busy edge pushes the table at once (BusyFlags.notify below).
+      if (busy.pvpShielded(v)) return false;
       return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
     });
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
@@ -2724,9 +2736,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const now = Date.now();
     for (const p of roster.inWorld()) {
       if (p.system || p.bot || p.rank > 0) continue;
-      const last = Math.max(p.lastInputAt ?? 0, p.lastActivityAt ?? 0, p.joinedWorldAt ?? now);
+      let last = Math.max(p.lastInputAt ?? 0, p.lastActivityAt ?? 0, p.joinedWorldAt ?? now);
+      // integration (OT3-278 social x presence): ONE AFK RULE. A player the presence rule calls
+      // AFK (busy.ts isAfk: in a window or a hidden tab with nothing a person does for
+      // [presence] afkMin; claim renewals and a hidden tab's stuck-key input are not activity)
+      // has been idle since that quiet stretch began, whatever frames their client still sends.
+      const afk = busy.isAfk(p.id);
+      last = busy.idleFrom(p.id, last);
       if (now - last > min * 60_000) {
-        log('info', 'conn.afk_kick', { id: p.id, name: p.name, idleMin: Math.round((now - last) / 60_000) });
+        log('info', 'conn.afk_kick', { id: p.id, name: p.name, idleMin: Math.round((now - last) / 60_000), ...(afk ? { afk: true } : {}) });
         p.peer.disconnect('KICKED', `Disconnected after ${min} minutes idle. Log in again any time.`);
       }
     }
@@ -3229,6 +3247,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // would keep a closed server's config alive and fire on the next server's log lines.
       unhookNotifier();
       clearInterval(simPeerTick);
+      if (pvpPairsTimer) clearTimeout(pvpPairsTimer);
       clearInterval(simHealthTick);
       simPeers.stopAll(); // never leave an engine running after the server it fed is gone
       moveBroadcaster.stop();

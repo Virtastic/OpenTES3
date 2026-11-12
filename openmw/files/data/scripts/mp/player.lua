@@ -2010,6 +2010,7 @@ local script = {
         MP_SessionReset = function()
             pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
             pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
+            restoregate.reset(core.getRealTime()) -- integration: a gate of the dead session never stays shut
             liveContainerOpen, barterTarget = false, nil
             pcall(function()
                 self.controls.movement, self.controls.sideMovement = 0, 0

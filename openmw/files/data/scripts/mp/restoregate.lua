@@ -76,6 +76,18 @@ function gate.tick(now, runs)
     if state.closed and now - state.at >= gate.TIMEOUT_S then open(now, 'timeout') end
 end
 
+-- integration (OT3-278 state x clientux): THE SESSION ENDED (MP_SessionReset: the socket dropped
+-- or the world was left). A gate still shut belongs to the dead session: its RestoreDone will
+-- never come, and its clock and half-notes must not leak into the next Welcome (close() is a
+-- no-op while closed, so a reconnect inside the 20 s would have opened on the OLD timeout or the
+-- old session's 'server' note, before the new restore landed). MWScript goes back on -- absolute,
+-- never a blind toggle -- and the next Welcome with a record closes a fresh gate.
+function gate.reset(now)
+    if not state.closed then return end
+    open(now, 'session reset')
+    state.server, state.record, state.runs = false, false, nil
+end
+
 function gate.isClosed() return state.closed end
 
 return gate

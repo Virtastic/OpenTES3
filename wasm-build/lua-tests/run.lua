@@ -10415,5 +10415,36 @@ do
   end)())
 end
 
+-- integration (OT3-278 state x clientux): a session reset never leaves MWScript off or inverted.
+print('restoregate.lua / player.lua -- session reset vs the restore gate (integration)')
+do
+  stubs.install({})
+  local enabled, toggles = true, 0
+  package.loaded['openmw.debug'] = { isMWScriptEnabled = function() return enabled end,
+    toggleMWScript = function() enabled = not enabled; toggles = toggles + 1 end }
+  package.loaded['scripts.mp.restoregate'] = nil
+  local gate = require('scripts.mp.restoregate')
+  gate.close(0, 'welcome with record')
+  gate.note('server', 0.5) -- the old session's RestoreDone landed, its record pass did not
+  gate.reset(5)
+  check('a session reset with the gate shut switches MWScript back on', enabled == true and not gate.isClosed())
+  gate.reset(6)
+  check('...and a second reset toggles nothing (absolute, never inverted)', enabled == true and toggles == 2)
+  gate.close(18, 'welcome with record') -- reconnect inside the old 20 s
+  check('the reconnect closes a fresh gate', enabled == false and gate.isClosed())
+  gate.tick(18.1, 3)
+  gate.tick(20.5, 4) -- record pass ran; past the OLD timeout (0 + 20)
+  check('...which neither the old timeout nor the old server note opens', enabled == false)
+  gate.note('server', 21)
+  check('...only the new RestoreDone plus the record pass', enabled == true and gate._state.log[#gate._state.log] == 'open(restored)')
+  enabled = false -- something else (a console TSM) left scripts off with the gate open
+  gate.reset(30)
+  check('an open gate is left alone by a reset', enabled == false and toggles == 4)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('MP_SessionReset resets the gate', (pls:match('MP_SessionReset = function%(%).-\n        end,') or ''):find('restoregate.reset(core.getRealTime())', 1, true) ~= nil)
+  package.loaded['openmw.debug'] = nil
+  package.loaded['scripts.mp.restoregate'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -100,3 +100,32 @@ test('the policy questions log nothing (they run for every pair every 2 s)', () 
   w.table();
   assert.deepEqual(w.logs, []);
 });
+
+// integration (OT3-278 presence x combat): a busy, away or arriving player is shielded from
+// relayed hits (combat.ts pvpShielded); the peers' table must say the same for weapon blows.
+import { BusyFlags } from '../src/core/busy';
+import { readFileSync } from 'node:fs';
+
+test('a busy or arriving victim is left out of the table; an edge pushes it', () => {
+  const w = world();
+  for (const p of w.ps) w.ev(p, 'PvpFlag', 'state', 'on');
+  let now = 1_000_000, edges = 0;
+  const busy = new BusyFlags({ now: () => now, notify: () => { edges++; } });
+  const table = () => pvpPairs([1, 2, 3], (a, v) => !busy.pvpShielded(v)
+    && pvp.onPlayerHit!({ config: { rules: { pvp: true, duels: true, pvpZone: 'all', safeCells: [] } }, log: () => {},
+      pvpConsent: (x: number, y: number) => w.c.consent(x, y), cellOfPlayer: () => 'Balmora, Eight Plates', levelOfPlayer: () => 10,
+      partyIdOf: () => undefined } as unknown as PluginApi, { id: a, name: `p${a}`, rank: 0 }, v, PVP_POLICY_EVENT) !== false).v;
+  assert.deepEqual(table(), { 1: [2, 3], 2: [1, 3], 3: [1, 2] });
+  busy.set(w.ps[1]!, true); // Bob opens a window
+  assert.equal(edges, 1);
+  assert.deepEqual(table(), { 1: [2, 3], 3: [1, 2] }, 'nobody may hurt Bob; Bob in a window still may be listed as attacker');
+  busy.set(w.ps[1]!, false);
+  busy.loading(w.ps[2]!); // Carl walks through a door
+  busy.arrived(w.ps[2]!, true);
+  assert.deepEqual(table(), { 1: [2, 3], 2: [1, 3] }, 'arrival grace covers weapon blows too');
+  now += 60_000;
+  assert.deepEqual(table(), { 1: [2, 3], 2: [1, 3], 3: [1, 2] });
+  const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+  assert.match(srv, /if \(busy\.pvpShielded\(v\)\) return false;/);
+  assert.match(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
+});

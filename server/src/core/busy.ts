@@ -257,6 +257,14 @@ export class BusyFlags {
 
   isAfk(id: number): boolean { return this.afkSince(id) !== undefined; }
 
+  /** integration (OT3-278): the idle clock for the AFK timeout ([limits] afkKickMin). `last` is
+   *  the caller's raw clock (latest frame or keyboard event); for a player this rule calls AFK it
+   *  is no later than the start of the quiet stretch, whatever frames the client still sends. */
+  idleFrom(id: number, last: number): number {
+    const at = this.afkSince(id);
+    return at === undefined ? last : Math.min(last, at - this.cfg.afkMs);
+  }
+
   /** Busy in a window (not a hidden tab, not AFK): counts as presence for party credit. */
   inWindow(id: number): boolean {
     const s = this.st.get(id);

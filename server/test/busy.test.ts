@@ -195,7 +195,7 @@ test('wiring: connection feeds input, visibility, arrival and activity; combat a
   assert.match(conn, /this\.ctx\.busy\?\.input\(player,/);
   assert.match(conn, /this\.ctx\.busy\?\.arrived\(player,/);
   const ps = readFileSync(new URL('../src/core/playerstate.ts', import.meta.url), 'utf8');
-  assert.match(ps, /hp\.c < hpBefore\) ctx\.onDamaged\?\.\(p\)/);
+  assert.match(ps, /hp\.c < hpBefore\) \{? ?ctx\.onDamaged\?\.\(p\)/); // the combat-linger note shares the branch (braces)
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   assert.match(srv, /busy\.sweep\(\(id\) => roster\.get\(id\)\)/);
   assert.match(srv, /sendEvent\('PlayerBusy'/);
