@@ -301,6 +301,9 @@ export interface PlayerDoc {
   talkedTo?: string[];
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
+  // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
+  // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).
+  stolen?: { item: string; owner: string; faction?: boolean; count: number }[];
   factions?: Record<string, { rank: number; reputation?: number; expelled?: boolean }>;
   // OT3-278: faction id -> the last VERIFIED rank, for a faction whose stored rank came from an
   // update that failed the plausibility check under [limits] factionCheck = "observe". The

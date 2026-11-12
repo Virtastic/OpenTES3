@@ -24,6 +24,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { countTrade } from './economy';
 import { itemSources } from './itemsource';
+import { moveStolen, type StolenEntry } from './stolen';
 
 export type Item = { id: string; n: number };
 /** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
@@ -58,6 +59,9 @@ export interface TradeDeps {
   blocked?(a: Player, b: Player): boolean;
   inCombat?(id: number): boolean;
   busy?(id: number): boolean;
+  /** OT3-505: the stolen marks (doc.stolen) move with the items. Absent = none. */
+  stolenOf?(charId: string): StolenEntry[] | undefined;
+  setStolen?(charId: string, list: StolenEntry[]): void;
 }
 
 export interface LedgerEntry {
@@ -198,6 +202,12 @@ export class Trades {
     const statesA = cloneStates(this.d.statesOf?.(t.a.p.charId)), statesB = cloneStates(this.d.statesOf?.(t.b.p.charId));
     moveStates(statesA, statesB, t.a.offer);
     moveStates(statesB, statesA, t.b.offer);
+    // STOLEN STATUS MOVES WITH THE ITEM (OT3-505): the giver's marks for the given records
+    // become the receiver's, so a fence is not a laundry. Each side whose marks changed is
+    // sent its whole new list (TradeApply.stolen) and its engine's registry is replaced.
+    const ab = moveStolen(this.d.stolenOf?.(t.a.p.charId) ?? [], this.d.stolenOf?.(t.b.p.charId) ?? [], t.a.offer);
+    const ba = moveStolen(ab.to, ab.from, t.b.offer);
+    const stolenA = ba.to, stolenB = ba.from, stolenMoved = ab.changed || ba.changed;
     // ATOMIC: two synchronous writes, no await between them. The ledger row goes first so a
     // crash between it and the doc flush leaves a record of what was meant to happen.
     const entry: LedgerEntry = {
@@ -205,7 +215,7 @@ export class Trades {
       a: { char: t.a.p.charId, name: t.a.p.name, gave: t.a.offer },
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
     };
-    this.commitTrade(entry, nextA, nextB, statesA, statesB);
+    this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined);
     countTrade([t.a.offer, t.b.offer]); // OT3-189
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
@@ -223,14 +233,16 @@ export class Trades {
         const b = bucketOf(mineNow, i.id);
         if (b?.some(stateful)) states[i.id] = b;
       }
-      this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}) });
+      this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}),
+        ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) });
       this.d.send(s.p, 'TradeEnd', { ok: true });
     }
   }
 
   /** THE COMMIT OF A TRADE: the ledger row and both sides' docs, in one synchronous step. The
    *  single call site that persists a swap (durability work hooks here). */
-  private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[], statesA: States, statesB: States): void {
+  private commitTrade(entry: LedgerEntry, nextA: Item[], nextB: Item[], statesA: States, statesB: States,
+    stolen?: { a: StolenEntry[]; b: StolenEntry[] }): void {
     this.d.ledger(entry);
     // OT3-278 (durability): both characters' packs and item states land in one transaction.
     const both = (): void => {
@@ -238,6 +250,7 @@ export class Trades {
       this.d.setInventory(entry.b.char, nextB);
       this.d.setStates?.(entry.a.char, statesA);
       this.d.setStates?.(entry.b.char, statesB);
+      if (stolen) { this.d.setStolen?.(entry.a.char, stolen.a); this.d.setStolen?.(entry.b.char, stolen.b); }
     };
     if (this.d.atomically) this.d.atomically(both); else both();
   }

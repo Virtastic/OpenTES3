@@ -116,6 +116,19 @@ namespace MWBase
         // Added by Virtastic (OpenMW-Web MP): apply a networked shared kill tally.
         virtual void setDeaths(const ESM::RefId& id, int count) = 0;
 
+        /// MP (OT3-505): the stolen-items registry (what makes an owner recognise their goods),
+        /// flattened for the multiplayer scripts: ids in RefId::serializeText form.
+        struct StolenItem
+        {
+            std::string mItem;
+            std::string mOwner;
+            bool mFaction = false; ///< mOwner is a faction id
+            int mCount = 0;
+        };
+        virtual std::vector<StolenItem> getStolenItems() const = 0;
+        /// Replaces the whole registry.
+        virtual void setStolenItems(const std::vector<StolenItem>& items) = 0;
+
         /// Check if \a observer is potentially aware of \a ptr. Does not do a line of sight check!
         virtual bool awarenessCheck(const MWWorld::Ptr& ptr, const MWWorld::Ptr& observer, bool useCache = true) = 0;
 

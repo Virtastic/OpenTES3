@@ -53,6 +53,17 @@ test('PlayerBooksRead lands the skill books read on the doc, deduplicated; a non
   assert.deepEqual([...(doc?.usedBooks ?? [])].sort(), ['bookskill_alchemy1', 'bookskill_axe3', 'bookskill_block2']);
 });
 
+test('PlayerStolen stores the stolen registry on the doc, replaces it, and refuses junk (OT3-505)', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await player(t, server.port, 'Thief');
+  c.sendEvent('PlayerStolen', { list: [{ item: 'iron dagger', owner: 'arrille', faction: false, count: 2 }, { item: 'limeware bowl', owner: 'hlaalu', faction: true, count: 1 }] });
+  c.sendEvent('PlayerStolen', { list: [{ item: 'iron dagger', owner: '', count: 1 }] });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerStolen');
+  await server.flush();
+  const doc = readPlayerDoc(dataDir, charId) as { stolen?: unknown[] } | undefined;
+  assert.deepEqual(doc?.stolen, [{ item: 'iron dagger', owner: 'arrille', count: 2 }, { item: 'limeware bowl', owner: 'hlaalu', faction: true, count: 1 }]);
+});
+
 test('BlockRemove lifts a block: a friend request refused as blocked goes through after it', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await player(t, server.port, 'Alice');

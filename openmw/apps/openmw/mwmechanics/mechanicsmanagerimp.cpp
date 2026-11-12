@@ -1010,6 +1010,41 @@ namespace MWMechanics
         }
     }
 
+    std::vector<MWBase::MechanicsManager::StolenItem> MechanicsManager::getStolenItems() const
+    {
+        std::vector<MWBase::MechanicsManager::StolenItem> result;
+        for (StolenItemsMap::const_iterator it = mStolenItems.begin(); it != mStolenItems.end(); ++it)
+        {
+            const OwnerMap& owners = it->second;
+            for (OwnerMap::const_iterator ownerIt = owners.begin(); ownerIt != owners.end(); ++ownerIt)
+            {
+                if (ownerIt->second <= 0)
+                    continue;
+                MWBase::MechanicsManager::StolenItem entry;
+                entry.mItem = it->first.serializeText();
+                entry.mOwner = ownerIt->first.first.serializeText();
+                entry.mFaction = ownerIt->first.second;
+                entry.mCount = ownerIt->second;
+                result.push_back(entry);
+            }
+        }
+        return result;
+    }
+
+    void MechanicsManager::setStolenItems(const std::vector<MWBase::MechanicsManager::StolenItem>& items)
+    {
+        mStolenItems.clear();
+        for (const MWBase::MechanicsManager::StolenItem& entry : items)
+        {
+            if (entry.mItem.empty() || entry.mOwner.empty() || entry.mCount <= 0)
+                continue;
+            Owner owner;
+            owner.first = ESM::RefId::deserializeText(entry.mOwner);
+            owner.second = entry.mFaction;
+            mStolenItems[ESM::RefId::deserializeText(entry.mItem)][owner] = entry.mCount;
+        }
+    }
+
     bool MechanicsManager::isItemStolenFrom(const ESM::RefId& itemid, const MWWorld::Ptr& ptr)
     {
         StolenItemsMap::const_iterator it = mStolenItems.find(itemid);

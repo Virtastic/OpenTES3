@@ -1110,6 +1110,47 @@ check('the purge happens BEFORE the spells are re-added',
   seq:find('clearActive', 1, true) < (seq:find('add:', 1, true) or math.huge),
   'seq=' .. seq)
 
+-- OT3-505: the stolen-items registry is reported on change, restored from the record, and
+-- replaced by a trade; all behind the bindings' existence.
+print('identity.lua -- OT3-505 stolen status: reported on change, restored at join')
+do
+  fresh()
+  local env5 = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local engine, sets = { { item = 'iron dagger', owner = 'arrille', faction = false, count = 2 } }, {}
+  rawset(mpPkg, 'getStolenItems', function() return engine end)
+  rawset(mpPkg, 'setStolenItems', function(l) sets[#sets + 1] = l; engine = l end)
+  local idn5 = require('scripts.mp.identity')
+  local function sentStolen()
+    local n, lastBody = 0, nil
+    for _, c in ipairs(env5.calls.events) do if c.name == 'PlayerStolen' then n = n + 1; lastBody = c.body end end
+    return n, lastBody
+  end
+  check('the registry is sent whole the first time', idn5.reportStolen() == true and select(1, sentStolen()) == 1
+    and select(2, sentStolen()).list[1].item == 'iron dagger' and select(2, sentStolen()).list[1].count == 2)
+  check('an unchanged registry is not sent again', idn5.reportStolen() == false and select(1, sentStolen()) == 1)
+  engine = { { item = 'iron dagger', owner = 'arrille', faction = false, count = 3 }, { item = '', owner = 'x', count = 1 }, 'junk' }
+  check('a change is sent, junk entries left out', idn5.reportStolen() == true and #select(2, sentStolen()).list == 1
+    and select(2, sentStolen()).list[1].count == 3)
+  check('the record replaces the registry and seeds the diff (no echo)',
+    idn5.applyStolen({ { item = 'limeware bowl', owner = 'hlaalu', faction = true, count = 1 } }) == true
+    and #sets == 1 and sets[1][1].faction == true and idn5.reportStolen() == false)
+  check('a record without marks empties the registry', idn5.applyStolen(nil) == true and #sets[2] == 0)
+  rawset(mpPkg, 'getStolenItems', false)
+  rawset(mpPkg, 'setStolenItems', false)
+  check('an engine without the bindings reports and applies nothing', idn5.reportStolen() == false and idn5.applyStolen({}) == false)
+  rawset(mpPkg, 'getStolenItems', nil)
+  rawset(mpPkg, 'setStolenItems', nil)
+  local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local glSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local plSrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('wired: the progression diff reports, the restore applies, a trade hands the new list over',
+    idSrc:find('identity.reportStolen() -- OT3-505', 1, true) ~= nil
+    and idSrc:find('identity.applyStolen(record.stolen)', 1, true) ~= nil
+    and glSrc:find("player:sendEvent('MP_SelfStolen', { list = data.stolen })", 1, true) ~= nil
+    and plSrc:find('MP_SelfStolen = function(data) identity.applyStolen(data.list) end', 1, true) ~= nil)
+end
+
 -- ================================ identity.lua: the restore reports a class it could not apply
 -- The other half of the live report -- "the class too". applyChargen sets the class from
 -- record.appearance.class, then phase 2 writes record.stats.attributes over the rebuilt character

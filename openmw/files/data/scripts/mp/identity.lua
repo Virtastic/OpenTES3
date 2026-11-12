@@ -622,6 +622,53 @@ local function talkedToTick()
     end
     if #fresh > 0 then oneShot('PlayerTalkedTo', { list = fresh }) end
 end
+-- OT3-505: STOLEN STATUS. The engine's stolen-items registry (item id -> owner -> count) is
+-- what makes an owner recognise their goods (barter, the guards' confiscation). Only a save
+-- game carried it, so a relog cleaned every stolen item. Reported whole on change
+-- (PlayerStolen, with the progression diff), handed back in the join record, replaced by a
+-- trade (TradeApply.stolen). Nothing happens on an engine without the bindings.
+local STOLEN_MAX = 256
+function identity.stolenList(raw)
+    local out = {}
+    if type(raw) ~= 'table' then return out end
+    for _, e in ipairs(raw) do
+        if #out >= STOLEN_MAX then break end
+        if type(e) == 'table' and type(e.item) == 'string' and e.item ~= '' and type(e.owner) == 'string'
+            and e.owner ~= '' and type(e.count) == 'number' and e.count >= 1 then
+            out[#out + 1] = { item = e.item, owner = e.owner, faction = e.faction == true, count = math.floor(e.count) }
+        end
+    end
+    return out
+end
+function identity.stolenFp(list)
+    local parts = {}
+    for i, e in ipairs(list) do
+        parts[i] = e.item .. '|' .. e.owner .. '|' .. (e.faction and 'f' or 'n') .. '|' .. guard.int(e.count)
+    end
+    table.sort(parts)
+    return table.concat(parts, ';')
+end
+-- The server's list onto the engine (the whole registry is replaced). True when written.
+function identity.applyStolen(raw)
+    if not mp.setStolenItems then return false end
+    local list = identity.stolenList(raw)
+    if not pcall(mp.setStolenItems, list) then return false end
+    last.stolen = identity.stolenFp(list)
+    return true
+end
+-- The engine's list to the server, when it changed. True when sent.
+function identity.reportStolen()
+    if not mp.getStolenItems then return false end
+    local ok, raw = pcall(mp.getStolenItems)
+    if not ok or type(raw) ~= 'table' then return false end
+    local list = identity.stolenList(raw)
+    local fp = identity.stolenFp(list)
+    if fp == last.stolen then return false end
+    last.stolen = fp
+    mp.sendEvent('PlayerStolen', { list = list })
+    return true
+end
+
 -- The doc's set at join (SelfTalkedTo): keyed by object id, re-applied as they come near.
 function identity.applyTalkedTo(list)
     for _, e in ipairs(type(list) == 'table' and list or {}) do
@@ -837,6 +884,7 @@ function identity.tick(now)
                     if #fresh > 0 then oneShot('PlayerBooksRead', { list = fresh }) end
                 end
             end
+            identity.reportStolen() -- OT3-505
             -- Spellbook add/remove diff on the same 1 s cadence.
             local spells = snapSpells()
             if last.spells then
@@ -1214,6 +1262,9 @@ local function applyPhase2(record)
         if record.mark and type(record.mark.cell) == 'string' and record.mark.cell ~= '' then
             pcall(mp.setMark, record.mark.cell, record.mark.x or 0, record.mark.y or 0, record.mark.z or 0)
         end
+        -- OT3-505: this character's stolen marks (none = an empty registry: the last
+        -- character's marks on this engine are not theirs).
+        identity.applyStolen(record.stolen)
         -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing.
         if type(record.usedBooks) == 'table' then
             for _, id in ipairs(record.usedBooks) do

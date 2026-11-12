@@ -1,0 +1,60 @@
+// OT3-505: STOLEN STATUS. The engine's stolen-items registry (MechanicsManager::mStolenItems:
+// item id -> owner -> count) lived only in a save game, so a relog cleaned every stolen item
+// and a trade handed it over clean. The client reports its registry (PlayerStolen, a whole
+// snapshot on change, through mp.getStolenItems), it is stored on the character (doc.stolen,
+// bounded) and handed back in the join record; a trade moves the entries with the items.
+// The registry is per item ID, as in the engine: an owner recognises every copy of an id
+// they lost one of. Nothing here is trusted for anything but the owner's own disadvantage
+// (a stolen mark only ever costs the holder), so the checks are bounds, not plausibility.
+import type { LValue } from '../proto/lser';
+
+export interface StolenEntry { item: string; owner: string; faction?: boolean; count: number }
+
+export const MAX_STOLEN = 256;
+const MAX_ID = 128;
+const MAX_COUNT = 100000;
+
+function id(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_ID ? v : undefined;
+}
+
+/** A client's list (an LSER array of {item, owner, faction?, count}) as bounded entries, one
+ *  per (item, owner, faction); undefined when the body is not a list or exceeds the cap. */
+export function parseStolen(list: LValue | undefined): StolenEntry[] | undefined {
+  if (!(list instanceof Map) || list.size > MAX_STOLEN) return undefined;
+  const out = new Map<string, StolenEntry>();
+  for (const [, v] of list) {
+    if (!(v instanceof Map)) return undefined;
+    const item = id(v.get('item')), owner = id(v.get('owner'));
+    const n = v.get('count');
+    if (!item || !owner || typeof n !== 'number' || !Number.isFinite(n) || n < 1) return undefined;
+    const faction = v.get('faction') === true;
+    const key = `${item.toLowerCase()}|${owner.toLowerCase()}|${faction ? 1 : 0}`;
+    const count = Math.min(MAX_COUNT, Math.floor(n) + (out.get(key)?.count ?? 0));
+    out.set(key, { item, owner, ...(faction ? { faction } : {}), count });
+  }
+  return [...out.values()];
+}
+
+/** Move the stolen marks of the given items from `from` to `to` (both replaced, not mutated).
+ *  The given copies are taken to be the stolen ones first: per owner min(mark, given) moves,
+ *  so a trade never launders. `changed` is false when no given item was marked. */
+export function moveStolen(from: readonly StolenEntry[], to: readonly StolenEntry[], items: readonly { id: string; n: number }[]):
+{ from: StolenEntry[]; to: StolenEntry[]; changed: boolean } {
+  const src = from.map((e) => ({ ...e })), dst = to.map((e) => ({ ...e }));
+  let changed = false;
+  for (const it of items) {
+    const want = it.id.toLowerCase();
+    for (const e of src) {
+      if (e.item.toLowerCase() !== want || e.count <= 0) continue;
+      const n = Math.min(e.count, it.n);
+      if (n <= 0) continue;
+      e.count -= n;
+      const have = dst.find((d) => d.item.toLowerCase() === want && d.owner.toLowerCase() === e.owner.toLowerCase() && (d.faction === true) === (e.faction === true));
+      if (have) have.count = Math.min(MAX_COUNT, have.count + n);
+      else dst.push({ item: e.item, owner: e.owner, ...(e.faction ? { faction: true } : {}), count: n });
+      changed = true;
+    }
+  }
+  return { from: src.filter((e) => e.count > 0), to: dst.slice(-MAX_STOLEN), changed };
+}

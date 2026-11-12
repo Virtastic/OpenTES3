@@ -223,6 +223,46 @@ namespace MWMP
                 [id, count] { MWBase::Environment::get().getMechanicsManager()->setDeaths(id, count); },
                 "MPSetDeadCount");
         };
+        // OT3-505: the STOLEN-ITEMS registry (MechanicsManager::mStolenItems: item id -> owner
+        // -> count), which only a save game carried: after a relog an owner no longer knew
+        // their goods, and a traded stolen item was clean. An array of {item=, owner=,
+        // faction=bool (owner is a faction id), count=}; ids as obj.recordId gives them.
+        // setStolenItems replaces the whole registry (queued, like setDeadCount).
+        api["getStolenItems"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const MWBase::MechanicsManager::StolenItem& entry :
+                MWBase::Environment::get().getMechanicsManager()->getStolenItems())
+            {
+                sol::table e(state, sol::create);
+                e["item"] = entry.mItem;
+                e["owner"] = entry.mOwner;
+                e["faction"] = entry.mFaction;
+                e["count"] = entry.mCount;
+                out[i++] = e;
+            }
+            return out;
+        };
+        api["setStolenItems"] = [luaManager = context.mLuaManager](const sol::table& list) {
+            std::vector<MWBase::MechanicsManager::StolenItem> items;
+            for (size_t i = 1; i <= list.size(); ++i)
+            {
+                sol::optional<sol::table> e = list[i];
+                if (!e)
+                    continue;
+                MWBase::MechanicsManager::StolenItem entry;
+                entry.mItem = (*e).get_or<std::string>("item", "");
+                entry.mOwner = (*e).get_or<std::string>("owner", "");
+                entry.mFaction = (*e).get_or("faction", false);
+                entry.mCount = (*e).get_or("count", 0);
+                items.push_back(entry);
+            }
+            luaManager->addAction(
+                [items = std::move(items)] {
+                    MWBase::Environment::get().getMechanicsManager()->setStolenItems(items);
+                },
+                "MPSetStolenItems");
+        };
         // PUPPET REGISTRY (see puppets.hpp). Lua knows which actors a remote peer simulates;
         // the C++ magic-damage site needs that answer synchronously, because it applies damage
         // itself and there is no Lua veto on that path the way there is for melee.

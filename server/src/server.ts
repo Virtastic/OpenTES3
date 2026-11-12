@@ -1307,6 +1307,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     setStates: (charId, states) => playerStore.update(charId, (doc) => {
       if (Object.keys(states).length) doc.itemStates = states; else delete doc.itemStates;
     }, 'now'),
+    stolenOf: (charId) => playerStore.getCached(charId)?.stolen, // OT3-505
+    setStolen: (charId, list) => playerStore.update(charId, (doc) => {
+      if (list.length) doc.stolen = list; else delete doc.stolen;
+    }, 'now'),
     foldPending: (p) => {
       const led = p.pendingAcquired;
       if (!led || led.size === 0) return;

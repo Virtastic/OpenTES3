@@ -1641,6 +1641,9 @@ local eventHandlers = {
             for rid, bucket in pairs(data.states) do merged[rid] = bucket end
             pendingSelfStates = { states = merged, gen = reconcile.generation() }
         end
+        -- OT3-505: stolen marks moved with the items: our whole list after the trade, into
+        -- the engine's registry (the player script re-seeds its diff from it).
+        if type(data.stolen) == 'table' then player:sendEvent('MP_SelfStolen', { list = data.stolen }) end
         mp.sendEvent('TradeApplied', { id = data.id, short = short })
     end,
 

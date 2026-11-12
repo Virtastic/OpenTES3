@@ -102,6 +102,9 @@ namespace MWMechanics
 
         void setDeaths(const ESM::RefId& id, int count) override;
 
+        std::vector<StolenItem> getStolenItems() const override;
+        void setStolenItems(const std::vector<StolenItem>& items) override;
+
         void getPersuasionDispositionChange(
             const MWWorld::Ptr& npc, PersuasionType type, bool& success, int& tempChange, int& permChange) override;
         ///< Perform a persuasion action on NPC

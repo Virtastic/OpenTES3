@@ -21,6 +21,7 @@ import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
+import { parseStolen } from './stolen';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -848,6 +849,16 @@ function handleBooksRead(ctx: StateCtx, player: Player, body: LTable): boolean {
     const set = new Set(doc.usedBooks ?? []);
     for (const id of ids) set.add(id);
     doc.usedBooks = [...set].slice(-MAX_USED_BOOKS);
+  });
+  return true;
+}
+
+// OT3-505: the character's stolen-items registry, a whole snapshot on change (stolen.ts).
+function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const list = parseStolen(body.get('list'));
+  if (!list) return false;
+  ctx.store.update(player.charId, (doc) => {
+    if (list.length) doc.stolen = list; else delete doc.stolen;
   });
   return true;
 }
@@ -2247,6 +2258,7 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerMark: handleMark,
   PlayerTalkedTo: handleTalkedTo,
   PlayerBooksRead: handleBooksRead,
+  PlayerStolen: handleStolen, // OT3-505
   PlayerSpellbook: handleSpellbook,
   PlayerInventory: handleInventory,
   PlayerItemAcquired: handleItemAcquired,
