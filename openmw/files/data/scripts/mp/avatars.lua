@@ -104,6 +104,31 @@ end
 -- frame). Drained by shedProbeTick on the peer.
 local shedProbeAt = {}
 
+-- WHO OWNS WHAT A DOC CARRIES (OT3-278; the same table is in server/PROTOCOL.md at AvatarState).
+-- A doc is re-applied on every inventory / attribute / skill / level / spellbook change, and
+-- every figure in it is the server's copy of a report that is already old. A field whose truth
+-- is THIS body's is therefore taken from a body's first doc only ("seeded once") and afterwards
+-- moves only by an explicit, newer change; client-owned fields are applied as they stand.
+--   level, attribute/skill bases, bar bases      client  every doc
+--   bars current (hp/mp/ft)                       peer    first doc only (avatar.lua barsSeeded); restores
+--                                                         add a gain `g`; a rebuild carries the old body's
+--   attribute damage (<attr>_damage)              peer    first doc only (avatar.lua damageSeeded); cures
+--                                                         arrive as the relayed effect; a rebuild carries it
+--   spells                                        both    first doc: grant all, shed the template kit; then
+--                                                         add only what is new to the doc, shed only what a
+--                                                         doc granted (a disease caught/cured here stands)
+--   inventory counts                              client  as listed, except ammunition / thrown weapons
+--                                                         (the body looses them): fall to the doc, rise only
+--                                                         by what the doc gained (reconcile.spendableWant)
+--   item condition / charge / soul                both    first doc seeds; then only stacks whose client
+--                                                         stamp (itemStatesV) is newer than applied
+--   factions (rank, reputation, expelled)         client  every doc
+--   bounty                                        server  the newest server statement in arrival order
+--                                                         (this doc's or a later CrimeUpdate's)
+-- Not in the doc: equipment (MP_Equip), active effects (AvatarActiveSpells ops), pose/stance/
+-- flags (input), death/downed/respawn (AvatarResurrect, mpAvatarDowned), werewolf/vampire look
+-- (the appearance relay rebuilds the body), level progress / reputation / werewolf kills (stored
+-- for the owner, never applied here), encumbrance (derived).
 local function applyAvatarDoc(id)
     local doc = avatarDocs[id]
     local p = puppets and puppets[id]

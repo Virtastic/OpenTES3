@@ -464,6 +464,29 @@ peer only; any other sender is dropped.
 | `AvatarItemStatesBatch` | PEER→S (2 s, diffed, 10 s refresh) | `{entries={{id=int, vSeen=int?, itemStates={[recordId]={{condition=,charge=,soul=}, …}, …}}, …}}` — the doc's own positional shape; dropped from any non-system sender. `vSeen`: the newest `itemStatesV` stamp the body has applied |
 | `SelfItemStates` | S→C (owner only, per accepted entry) | `{itemStates={…}, seq=int}` — applied positionally per record id to the owner's own items; `seq` comes back as `PlayerInventory.statesSeen` |
 
+**Who owns each field of `AvatarState` (OT3-278).** A doc is re-sent on every accepted
+`PlayerInventory` / `PlayerAttributes` / `PlayerSkills` / `PlayerLevel` / `PlayerSpellbook`, and every
+figure in it is a report that is already old. A field the peer owns is taken from a body's
+FIRST doc only and afterwards moves only by an explicit newer change; the server's
+`avatarStateBody` drops such fields from mid-session refreshes where it can. The same table is
+a comment above `applyAvatarDoc` (avatars.lua).
+
+| field | owner | after a body's first doc |
+|---|---|---|
+| level, attribute / skill bases, bar bases | client | applied as sent |
+| bar currents (`dynamic.*.c`) | peer | not sent mid-session; ignored on a later doc; restores carry a gain `g`; a rebuilt body (look change) gets the old body's |
+| attribute damage (`<attr>_damage`) | peer | not sent mid-session; ignored on a later doc; cures reach the body as the relayed effect; a rebuilt body gets the old body's |
+| `spells` | client (learn, forget) and peer (a disease, blight or curse caught there; reported back once) | added only when new to the doc; shed only when an earlier doc granted it |
+| `inventory` counts | client | as listed — except ammunition and thrown weapons, which the body spends itself: they may fall to the doc but rise only by what the doc gained since the previous doc |
+| `itemStates` (condition, charge, soul) | peer (wear, cast-on-strike drain, soul) and client (repair, recharge, cast from the item, a new stack) | only stacks whose `itemStatesV` stamp is newer than the body applied |
+| `factions` | client (stored by the server) | applied as sent |
+| `bounty` | server | the newest server statement in arrival order (`AvatarState.bounty` or a later `CrimeUpdate`) |
+
+Not in the doc: equipment (`PlayerEquipment` relay), active effects (`AvatarActiveSpells`),
+pose / stance / flags (the input stream), death, downed and respawn (`AvatarResurrect`), the
+werewolf / vampire look (the appearance relay), level progress, reputation and werewolf kills
+(stored for the owner, never applied to the avatar).
+
 **Item-state stamps (OT3-278).** Both sides write a stack's condition/charge/soul and each
 report is an absolute figure that is old on arrival. The server stamps every change the record
 takes from one per-session counter, per `record#stackIndex`: `v` for a client change (repair,
