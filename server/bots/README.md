@@ -22,17 +22,58 @@ npx tsx bots/soak.ts --mixed 0.5 --bots 24 --minutes 3 --quests       # + quest 
 Standalone writes its own throwaway config (per-IP caps raised, metrics on) and gives a
 `--onecell` run a fake system peer to hold the cell; the actor columns then read zero.
 
-### Playtest soak, one command (`run-playtest-soak.sh`, OT3-308)
+### Playtest soak, one command each (`run-playtest-soak.sh`, OT3-308 / OT3-306)
+
+Before the playtest, on an idle machine, from `server/` (host `npm ci` done). Neither command was
+run by the author of the profiles; `--dry-run` was (test/soak-profiles.test.ts).
 
 ```sh
-MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --capacity  --out <dir>/cap
-MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --isolation --out <dir>/iso
+# Capacity: 10 and 30 in one town, 30 spread, 30 mixed, 5 min each (about 30 min)
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --profile playtest --capacity  --out <dir>/cap
+# Isolation: 24 bots at different quest stages in shared cells, 5 min (about 8 min)
+MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --profile playtest --isolation --out <dir>/iso
 ```
 
-Everything below, done for you: build-lock and memory preflight, a fresh container and volume per
-step, the config, the content list, the tables, teardown, then `soak-verdict.ts` prints a table
-and `VERDICT: PASS|FAIL` (exit 1 on FAIL; missing data is a FAIL). `--dry-run` prints the commands,
-`--full` runs 25/50/100 x 10 min. Gates, cost and limits: server/README.md "Playtest soak".
+`--profile playtest` runs every step's server with the game settings of the playtest config:
+`deploy/config.playtest.example.toml`, or your filled-in file with `--config <config.toml>`. Only
+the tables that decide how the game is simulated and checked are taken (`[rules]`, `[sharing]`,
+`[limits]` without its network keys, `[economy]`, `[phases]`, `[simPeer]` without its paths, and
+the other game tables). `[server]`, `[login]`, `[auth]`, `[engine]`, `[admin]`, `[locker]`,
+`[metrics]`, `[notifications]`, `[setup]`, `[gateway]`, `[dev]` and `[mods]` are never copied, so
+no host name, client id or token reaches the results. Then the fleet keys are set: harness auth,
+`maxPlayers = 256`, raised per-address caps, metrics with a per-run token. Each step directory
+gets `config.kept.txt` (the keys taken) next to the config it ran with.
+
+The run ends with these lines, and exits 1 on FAIL (missing data is a FAIL):
+
+```
+THRESHOLDS (profile playtest, playtest config): peer sim_real_ratio >= 0.95, peer frame p99 < 50 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0
+CAPACITY: PASS (4 of 4 steps; worst sim_real_ratio …, frame p99 … ms, loop p99 … ms, move drops … %)
+ISOLATION: PASS (1 of 1 steps; cross-character writes 0)
+VERDICT: PASS (5 steps)
+```
+
+| threshold | measured as | `--gates` name |
+| --- | --- | --- |
+| peer sim_real_ratio >= 0.95 | `omwmp_peer_sim_real_ratio`, worst region at the end of the step | `simRealMin` |
+| peer frame p99 < 50 ms | `omwmp_peer_frame_interval_ms` p99, worst region | `peerFrameP99MaxMs` |
+| node event-loop p99 < 50 ms | the server's event-loop delay p99 over the step | `loopP99MaxMs` |
+| backpressure move drops < 2 % | `omwmp_backpressure_dropped_total{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step | `bpDropMaxPct` |
+| cross-character writes = 0 | isolation violations: a value of one character seen on another, live, in a resync, in the staff facts listing or after relog | fixed |
+
+`--gates simRealMin=0.9,loopP99MaxMs=80` overrides a threshold for one run; the THRESHOLDS line
+and `<out>/profile.json` record what was used. An unknown name or a value out of range stops the
+run before it starts. The other gates (soak.ts exit status, every bot alive, no peer crash, no
+unexpected quest effect) are not adjustable: server/README.md "Playtest soak".
+
+Other profiles (`npx tsx bots/soak-profiles.ts list`): `hub` (25 and 50 in one Balmora cell with
+the playtest config, 10 min each, OT3-443), `default` (the OT3-308 steps on default settings; what
+runs without `--profile`), `full` (25/50/100 x 10 min on default settings; `--full`). No profile
+yet for Raven Rock (OT3-441), document growth or packet loss (OT3-444).
+
+Also done for you: build-lock and memory preflight, a fresh container and volume per step, the
+content list, the tables, teardown. `--dry-run` prints the plan, the kept config keys and every
+command. A load average above 8 prints a warning: the figures are then not a capacity.
 
 ### Against a real peer (`--attach`)
 

@@ -7,14 +7,22 @@
 # container (tier2 image, single mode) on a throwaway docker volume; bots run on the host with
 # soak.ts --attach; results land in --out; bots/soak-verdict.ts judges them and sets the exit code.
 #
-#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--capacity|--isolation] [--full]
+#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation]
 #
-# Steps (default = both groups, playtest size, 5 minutes each):
-#   capacity   cap15_spread cap30_spread (spread20) | cap30_hub (one Balmora cell) | cap30_mixed (--mixed 0.5)
-#   --full     25/50/100 bots x spread20 / one hub cell / mixed, 10 minutes each (OT3-139 matrix)
-#   isolation  iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 minutes
+# Profiles (bots/soak-profiles.ts; `npx tsx bots/soak-profiles.ts list`):
+#   playtest   WITH THE PLAYTEST CONFIG. capacity: town10 town30 (one Balmora cell) | spread30 | mixed30, 5 min each
+#   hub        with the playtest config. capacity: hub25 hub50 (one Balmora cell), 10 min each (OT3-443)
+#   default    default settings. capacity: cap15_spread cap30_spread | cap30_hub | cap30_mixed, 5 min each
+#   full       default settings. 25/50/100 bots x spread20 / one cell / mixed, 10 min each (OT3-139; --full is the same)
+#   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
+#
+# The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
+# playtest and hub profiles. Only its game tables are used ([rules], [sharing], [limits] without the
+# network keys, [economy], [phases], ...); host names, client ids, tokens, the engine pin and the
+# proxy keys are never copied. Each step's kept keys are written to <step>/config.kept.txt.
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
+#           --gates simRealMin=0.95,peerFrameP99MaxMs=50,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
 #           --dry-run (print the commands; touches neither docker nor the lock)
 # Env:      MWDATA_DIR (required, mounted READ-ONLY, never copied)  PHASE_TABLES (optional host dir, mounted
 #           read-only and used as --iso-tables; default: the tables baked into the image, docker cp'd out)
@@ -26,21 +34,24 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER="$(dirname "$HERE")"
 
-IMAGE='' OUT='' DRY=0 FULL=0 DO_CAP=1 DO_ISO=1
+IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC=''
 MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    --full) FULL=1; shift ;;
+    --full) PROFILE=full; shift ;;
+    --profile) PROFILE="$2"; shift 2 ;;
+    --config) BASE_CONFIG="$2"; shift 2 ;;
+    --gates) GATES_SPEC="$2"; shift 2 ;;
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
     --iso-bots) ISO_BOTS="$2"; shift 2 ;;
     --iso-minutes) ISO_MINUTES="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '4,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '4,31p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -61,33 +72,33 @@ fi
 SOAK_MEM="${SOAK_MEM:-3g}"
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
-# The six OT3-209 cells with the most quest-toggled refs (test/phasesim.ts phasedExteriors on the
-# retail table): 24 bots -> 4 per cell, so cohorts at different stages share each cell.
-ISO_CELLKEYS="${ISO_CELLKEYS:--24,19;-5,-5;10,1;-5,9;-22,17;-9,4}"
-
-# ------------------------------------------------------------------ the plan
-STEPS=() # "name|kind|bots|soak args"
-if [ "$DO_CAP" = 1 ]; then
-  if [ "$FULL" = 1 ]; then
-    M="${MINUTES:-10}"
-    for n in 25 50 100; do
-      STEPS+=("cap${n}_spread|capacity|$n|--cellkeys spread20 --layout spread --bots $n --minutes $M")
-      STEPS+=("cap${n}_hub|capacity|$n|--onecell --cellkey -3,-2 --layout cluster --bots $n --minutes $M")
-      STEPS+=("cap${n}_mixed|capacity|$n|--mixed 0.5 --bots $n --minutes $M")
-    done
-  else
-    M="${MINUTES:-5}"
-    STEPS+=("cap15_spread|capacity|15|--cellkeys spread20 --layout spread --bots 15 --minutes $M")
-    STEPS+=("cap30_spread|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes $M")
-    STEPS+=("cap30_hub|capacity|30|--onecell --cellkey -3,-2 --layout cluster --bots 30 --minutes $M")
-    STEPS+=("cap30_mixed|capacity|30|--mixed 0.5 --bots 30 --minutes $M")
-  fi
-fi
-if [ "$DO_ISO" = 1 ]; then
-  STEPS+=("iso${ISO_BOTS}|isolation|$ISO_BOTS|--isolation --cellkeys $ISO_CELLKEYS --bots $ISO_BOTS --minutes $ISO_MINUTES --admin-token auto")
-fi
 
 say() { echo "[playtest-soak] $*"; }
+
+# ------------------------------------------------------------------ the plan
+# Steps, thresholds and the step config all come from bots/soak-profiles.ts (unit-tested), so the
+# host needs `npm ci` in server/ even for --dry-run.
+TSX="$SERVER/node_modules/.bin/tsx"
+[ -x "$TSX" ] || { say "run npm ci in $SERVER first (the plan and the bots run on the host)"; exit 3; }
+profiles() { (cd "$SERVER" && "$TSX" bots/soak-profiles.ts "$@"); }
+WANTS="$(profiles wants --profile "$PROFILE")" || exit 2
+if [ -z "$BASE_CONFIG" ] && [ "$WANTS" = playtest ]; then BASE_CONFIG="$(dirname "$SERVER")/deploy/config.playtest.example.toml"; fi
+if [ -n "$BASE_CONFIG" ]; then
+  [ -f "$BASE_CONFIG" ] || { say "--config $BASE_CONFIG is not a file"; exit 2; }
+  BASE_CONFIG="$(cd "$(dirname "$BASE_CONFIG")" && pwd)/$(basename "$BASE_CONFIG")"
+fi
+PLAN=(--profile "$PROFILE" --iso-bots "$ISO_BOTS" --iso-minutes "$ISO_MINUTES")
+[ "$DO_ISO" = 0 ] && PLAN+=(--capacity)
+[ "$DO_CAP" = 0 ] && PLAN+=(--isolation)
+[ -n "$MINUTES" ] && PLAN+=(--minutes "$MINUTES")
+[ -n "${ISO_CELLKEYS:-}" ] && PLAN+=(--iso-cellkeys "$ISO_CELLKEYS")
+PLAN_OUT="$(profiles steps "${PLAN[@]}")" || exit 2
+mapfile -t STEPS <<<"$PLAN_OUT" # "name|kind|bots|soak args"
+META=(--profile "$PROFILE")
+[ -n "$GATES_SPEC" ] && META+=(--gates "$GATES_SPEC")
+[ -n "$BASE_CONFIG" ] && META+=(--base "$BASE_CONFIG")
+say "profile $PROFILE; config: ${BASE_CONFIG:-defaults (no playtest config)}"
+PROFILE_JSON="$(profiles meta "${META[@]}")" || exit 2 # prints the thresholds line itself
 run() { # print, then run unless --dry-run
   { printf '+'; printf ' %q' "$@"; printf '\n'; } >&2
   [ "$DRY" = 1 ] || "$@"
@@ -111,9 +122,9 @@ if [ "$DRY" = 0 ]; then
   command -v docker >/dev/null && command -v curl >/dev/null || { say "need docker and curl"; exit 3; }
   docker image inspect "$IMAGE" >/dev/null || { say "no image $IMAGE (build: CLAUDE.md 'peer image')"; exit 3; }
   if ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$PORT\$"; then say "REFUSING: port $PORT is in use"; exit 3; fi
-  [ -x "$SERVER/node_modules/.bin/tsx" ] || { say "run npm ci in $SERVER first (bots run on the host)"; exit 3; }
   mkdir -p "$OUT"
   OUT="$(cd "$OUT" && pwd)"
+  printf '%s\n' "$PROFILE_JSON" > "$OUT/profile.json"
   { echo "image=$IMAGE"; echo "load=$LOAD"; echo "availGb=$AVAIL_GB"; echo "start=$(date -u +%FT%TZ)"; echo "steps=${#STEPS[@]}"; } > "$OUT/preflight.txt"
 fi
 
@@ -159,25 +170,21 @@ for s in "${STEPS[@]}"; do
   if [ "$DRY" = 1 ]; then TOKEN="<per-run-token>"; else TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; fi
   if [ "$DRY" = 0 ]; then mkdir -p "$DIR"; TMPD="$(mktemp -d)"; else TMPD='<tmp>'; fi
   CFG="$TMPD/config.toml"
-  # The soak config: everything a fleet from one address trips raised, metrics on with a per-run
+  # The soak config (bots/soak-profiles.ts soakConfig): the game tables of the playtest config when
+  # there is one, then everything a fleet from one address trips raised, metrics on with a per-run
   # token, harness auth on (the bots arrive through docker's NAT, not loopback, so password login
   # needs it; the port is published on 127.0.0.1 only). No [server] password: the peer's own is
   # generated in the volume. No phases.soakVariantsPerCell: the bots' own isolation cohorts phase.
-  CONFIG="[server]
-maxPlayers = 256
-[login]
-allowHarnessAuth = true
-[limits]
-maxConnsPerIp = 1000
-loginPerMinPerIp = 100000
-[metrics]
-enabled = true
-token = \"$TOKEN\""
-  if [ "${OSG_STATS:-0}" = 1 ]; then CONFIG="$CONFIG
-[simPeer]
-osgStatsFile = \"/data/peer-osgstats.txt\""; fi
-  if [ "$DRY" = 1 ]; then echo "+ write $CFG ([login] allowHarnessAuth, [limits] maxConnsPerIp/loginPerMinPerIp, [metrics] token=<per-run>)"
-  else printf '%s\n' "$CONFIG" > "$CFG"; sed "s/^token = .*/token = \"<redacted>\"/" "$CFG" > "$DIR/config.toml"; fi
+  CFGARGS=(--token "$TOKEN")
+  [ -n "$BASE_CONFIG" ] && CFGARGS+=(--base "$BASE_CONFIG")
+  [ "${OSG_STATS:-0}" = 1 ] && CFGARGS+=(--osg-stats)
+  if [ "$DRY" = 1 ]; then
+    echo "+ write $CFG:"
+    profiles config "${CFGARGS[@]}" 2>&1 >/dev/null | sed 's/^/    /' || { say "the step config could not be made"; exit 2; }
+  else
+    profiles config "${CFGARGS[@]}" > "$CFG" 2> "$DIR/config.kept.txt" || { cat "$DIR/config.kept.txt" >&2; say "the step config could not be made"; exit 2; }
+    sed "s/^token = .*/token = \"<redacted>\"/" "$CFG" > "$DIR/config.toml"
+  fi
 
   PT=()
   if [ -n "${PHASE_TABLES:-}" ]; then PT=(-v "$PHASE_TABLES:/phase-tables:ro" -e OMW_PHASE_TABLES=/phase-tables); fi

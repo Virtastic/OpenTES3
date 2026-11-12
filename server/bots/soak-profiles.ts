@@ -1,0 +1,285 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-308 / OT3-443 (package N13): the named soak profiles of bots/run-playtest-soak.sh, and the
+// config.toml each step's server gets. Pure functions plus a small CLI the script calls, so the
+// step lists, the thresholds and the config are unit-tested without docker or an engine
+// (test/soak-profiles.test.ts).
+//
+//   tsx bots/soak-profiles.ts steps  --profile <name> [--capacity|--isolation] [--minutes N]
+//                                    [--iso-bots N] [--iso-minutes N] [--iso-cellkeys K]
+//        one line per step: name|kind|bots|soak.ts args
+//   tsx bots/soak-profiles.ts config --token <t> [--base <config.toml>] [--osg-stats]
+//        the step's config.toml on stdout; what was kept from --base on stderr
+//   tsx bots/soak-profiles.ts meta   --profile <name> [--gates k=v,...] [--base <config.toml>]
+//        the profile.json bots/soak-verdict.ts reads (profile, config, thresholds)
+//   tsx bots/soak-profiles.ts wants  --profile <name>      playtest | minimal (which config it runs with)
+//   tsx bots/soak-profiles.ts list
+//
+// WHAT "WITH THE PLAYTEST CONFIG" MEANS. A soak fleet cannot use the playtest config.toml as it
+// is: it signs in with passwords from one address, and the file ties the server to a public
+// host, a proxy, an engine pin and OAuth clients. soakConfig() keeps the tables that decide how
+// the game is simulated and checked ([rules], [sharing], [limits] without its network keys,
+// [economy], [phases], [simPeer] without its paths, ...) and never copies the rest ([server],
+// [login], [auth], [engine], [admin], [locker], [metrics], [notifications], [setup], [gateway],
+// [dev], [mods]), so no client id, token or host name reaches the results directory. Then it
+// sets what a fleet needs: harness auth, raised per-address caps, metrics with a per-run token.
+
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { parse, stringify } from 'smol-toml';
+import { GATES, parseGates, describeGates, type Gates } from './soak-verdict';
+
+export interface SoakStep {
+  name: string;
+  kind: 'capacity' | 'isolation';
+  bots: number;
+  /** soak.ts arguments. No value holds a space or a `|` (the script splits on both). */
+  args: string[];
+}
+
+export interface StepOptions {
+  /** Which groups to run. Both by default. */
+  capacity?: boolean;
+  isolation?: boolean;
+  /** Capacity step length; the profile's own default when absent. */
+  minutes?: number;
+  isoBots?: number;
+  isoMinutes?: number;
+  isoCellKeys?: string;
+}
+
+export interface SoakProfile {
+  name: string;
+  about: string;
+  /** 'playtest': each step's server runs soakConfig(<the playtest config.toml>). 'minimal': the
+   *  defaults plus the fleet keys only (what the script did before profiles). */
+  config: 'playtest' | 'minimal';
+  minutes: number;
+  gates: Gates;
+  capacity: (minutes: number) => SoakStep[];
+}
+
+// The six OT3-209 cells with the most quest-toggled refs (test/phasesim.ts phasedExteriors on the
+// retail table): 24 bots -> 4 per cell, so cohorts at different stages share each cell.
+export const ISO_CELLKEYS = '-24,19;-5,-5;10,1;-5,9;-22,17;-9,4';
+/** Balmora's central exterior cell: the one-cell "town" every hub step stands in. */
+const TOWN = '-3,-2';
+
+const spread = (n: number, m: number, name = `cap${n}_spread`): SoakStep =>
+  ({ name, kind: 'capacity', bots: n, args: ['--cellkeys', 'spread20', '--layout', 'spread', '--bots', String(n), '--minutes', String(m)] });
+const hub = (n: number, m: number, name = `cap${n}_hub`): SoakStep =>
+  ({ name, kind: 'capacity', bots: n, args: ['--onecell', '--cellkey', TOWN, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m)] });
+const mixed = (n: number, m: number, name = `cap${n}_mixed`): SoakStep =>
+  ({ name, kind: 'capacity', bots: n, args: ['--mixed', '0.5', '--bots', String(n), '--minutes', String(m)] });
+
+export const PROFILES: Record<string, SoakProfile> = {
+  // Section 4.3 of the audit: "ten testers in one town" is the unmeasured case. town10 is that;
+  // town30 is the whole invite list ([server] maxPlayers = 30) in the same cell; the other two
+  // are the list spread over the map and split half and half.
+  playtest: {
+    name: 'playtest',
+    about: 'the 2026-11-16 playtest: 10 and 30 in one town, 30 spread, 30 mixed, with the playtest config',
+    config: 'playtest',
+    minutes: 5,
+    gates: GATES,
+    capacity: (m) => [hub(10, m, 'town10'), hub(30, m, 'town30'), spread(30, m, 'spread30'), mixed(30, m, 'mixed30')],
+  },
+  // OT3-443 (Phase 3 exit "50 in Balmora with peers"): the one-cell ladder with the peer attached.
+  hub: {
+    name: 'hub',
+    about: 'OT3-443: 25 and 50 in one Balmora cell with the peer, with the playtest config',
+    config: 'playtest',
+    minutes: 10,
+    gates: GATES,
+    capacity: (m) => [hub(25, m, 'hub25'), hub(50, m, 'hub50')],
+  },
+  default: {
+    name: 'default',
+    about: 'the OT3-308 steps on default settings: 15 and 30 spread, 30 in one cell, 30 mixed',
+    config: 'minimal',
+    minutes: 5,
+    gates: GATES,
+    capacity: (m) => [spread(15, m), spread(30, m), hub(30, m), mixed(30, m)],
+  },
+  full: {
+    name: 'full',
+    about: 'the OT3-139 matrix on default settings: 25/50/100 bots x spread / one cell / mixed',
+    config: 'minimal',
+    minutes: 10,
+    gates: GATES,
+    capacity: (m) => [25, 50, 100].flatMap((n) => [spread(n, m), hub(n, m), mixed(n, m)]),
+  },
+};
+
+export function getProfile(name: string): SoakProfile {
+  const p = Object.hasOwn(PROFILES, name) ? PROFILES[name] : undefined;
+  if (!p) throw new Error(`unknown soak profile "${name}" (known: ${Object.keys(PROFILES).join(', ')})`);
+  return p;
+}
+
+const posInt = (what: string, v: number | undefined, dflt: number): number => {
+  const n = v ?? dflt;
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${what} must be a whole number of at least 1, got ${String(v)}`);
+  return n;
+};
+
+/** The steps of a profile, capacity first, then the isolation step. */
+export function profileSteps(name: string, o: StepOptions = {}): SoakStep[] {
+  const p = getProfile(name);
+  const doCap = o.capacity ?? true;
+  const doIso = o.isolation ?? true;
+  if (!doCap && !doIso) throw new Error('nothing to run: capacity and isolation are both off');
+  const steps: SoakStep[] = [];
+  if (doCap) steps.push(...p.capacity(posInt('--minutes', o.minutes, p.minutes)));
+  if (doIso) {
+    const bots = posInt('--iso-bots', o.isoBots, 24);
+    const minutes = posInt('--iso-minutes', o.isoMinutes, 5);
+    const keys = o.isoCellKeys ?? ISO_CELLKEYS;
+    if (!/^-?\d+,-?\d+(;-?\d+,-?\d+)*$/.test(keys)) throw new Error(`--iso-cellkeys must be exterior cell keys like "-3,-2;10,1", got "${keys}"`);
+    steps.push({ name: `iso${bots}`, kind: 'isolation', bots,
+      args: ['--isolation', '--cellkeys', keys, '--bots', String(bots), '--minutes', String(minutes), '--admin-token', 'auto'] });
+  }
+  for (const s of steps) {
+    if (!/^[a-z0-9_]+$/.test(s.name)) throw new Error(`step name "${s.name}" must be [a-z0-9_]+ (it becomes a directory and an account prefix)`);
+    for (const a of s.args) if (/[\s|]/.test(a)) throw new Error(`step ${s.name}: argument "${a}" holds a space or a |`);
+  }
+  return steps;
+}
+
+/** The line format run-playtest-soak.sh reads. */
+export const stepLine = (s: SoakStep): string => `${s.name}|${s.kind}|${s.bots}|${s.args.join(' ')}`;
+
+// ---------------------------------------------------------------- the step's config.toml
+
+/** Tables copied from the base config. Everything else in it is left behind. */
+export const KEPT_TABLES = ['rules', 'sharing', 'limits', 'economy', 'phases', 'simPeer', 'content', 'presence', 'time',
+  'cellReset', 'bounties', 'festivals', 'strongholds', 'worldEvents', 'moderation', 'authority', 'persist'] as const;
+/** Keys of kept tables that describe the deployment, not the game: never copied. */
+export const DROPPED_KEYS: Record<string, readonly string[]> = {
+  limits: ['trustedProxies', 'cdnClientIpHeader', 'cdnRanges', 'maxConnsPerIp', 'loginPerMinPerIp', 'harness'],
+  simPeer: ['binary', 'configDir', 'userDataDir', 'osgStatsFile'],
+};
+/** What a fleet from one address needs. Applied last. */
+export const FLEET = { maxPlayers: 256, maxConnsPerIp: 1000, loginPerMinPerIp: 100000 } as const;
+
+type Table = Record<string, unknown>;
+const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Date);
+
+/** Every string anywhere under `v` that still holds a <PLACEHOLDER>, as dotted key paths. */
+function placeholdersIn(v: unknown, path: string, out: string[]): void {
+  if (typeof v === 'string') { if (/<[A-Z][A-Z0-9_]*>/.test(v)) out.push(path); }
+  else if (Array.isArray(v)) v.forEach((x, i) => placeholdersIn(x, `${path}[${i}]`, out));
+  else if (isTable(v)) for (const [k, x] of Object.entries(v)) placeholdersIn(x, `${path}.${k}`, out);
+}
+
+export interface SoakConfig {
+  toml: string;
+  /** `table.key = value` for every key taken from the base, sorted. Game settings only. */
+  kept: string[];
+  /** Top-level tables of the base that were left behind. */
+  dropped: string[];
+}
+
+export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean }): SoakConfig {
+  if (!/^[A-Za-z0-9<>_-]+$/.test(o.token)) throw new Error('the metrics token must be letters, digits, - or _');
+  const out: Record<string, Table> = {};
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  if (base !== null) {
+    let doc: Table;
+    try { doc = parse(base) as Table; } catch (err) { throw new Error(`the base config is not valid TOML: ${(err as Error).message}`); }
+    for (const [name, value] of Object.entries(doc)) {
+      if (!(KEPT_TABLES as readonly string[]).includes(name) || !isTable(value)) { dropped.push(name); continue; }
+      const t: Table = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (DROPPED_KEYS[name]?.includes(k)) continue;
+        t[k] = v;
+        kept.push(`${name}.${k} = ${JSON.stringify(v)}`);
+      }
+      if (Object.keys(t).length > 0) out[name] = t;
+    }
+    const left: string[] = [];
+    for (const [name, t] of Object.entries(out)) placeholdersIn(t, name, left);
+    if (left.length) throw new Error(`the base config still has a <PLACEHOLDER> in ${left.join(', ')}: fill it in or remove the key`);
+  }
+  out['server'] = { maxPlayers: FLEET.maxPlayers };
+  // The bots arrive through docker's NAT, not loopback, so password login needs harness auth; the
+  // port is published on 127.0.0.1 only. No [server] password: the peer's own is generated.
+  out['login'] = { allowHarnessAuth: true };
+  out['limits'] = { ...(out['limits'] ?? {}), maxConnsPerIp: FLEET.maxConnsPerIp, loginPerMinPerIp: FLEET.loginPerMinPerIp };
+  out['metrics'] = { enabled: true, token: o.token };
+  if (o.osgStats) out['simPeer'] = { ...(out['simPeer'] ?? {}), osgStatsFile: '/data/peer-osgstats.txt' };
+  return { toml: stringify(out) + '\n', kept: kept.sort(), dropped: dropped.sort() };
+}
+
+/** What run-playtest-soak.sh writes to <out>/profile.json for the verdict. */
+export function profileMeta(name: string, o: { gates?: string; base?: string } = {}): { profile: string; config: string; base: string | null; gates: Gates } {
+  const p = getProfile(name);
+  if (p.config === 'playtest' && !o.base) throw new Error(`profile ${p.name} runs with the playtest config: pass --base <config.toml>`);
+  return { profile: p.name, config: o.base ? 'playtest' : 'minimal', base: o.base ?? null, gates: parseGates(o.gates, p.gates) };
+}
+
+// ---------------------------------------------------------------- CLI
+
+function cli(argv: string[]): number {
+  const [cmd, ...rest] = argv;
+  const flags = new Set<string>();
+  const vals = new Map<string, string>();
+  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates'];
+  const FLAG = ['capacity', 'isolation', 'osg-stats'];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!.replace(/^--/, '');
+    if (!rest[i]!.startsWith('--')) throw new Error(`unexpected argument ${rest[i]!}`);
+    if (FLAG.includes(a)) flags.add(a);
+    else if (VALUE.includes(a)) {
+      const v = rest[++i];
+      if (v === undefined) throw new Error(`--${a} needs a value`);
+      vals.set(a, v);
+    } else throw new Error(`unknown option --${a}`);
+  }
+  const n = (k: string): number | undefined => (vals.has(k) ? Number(vals.get(k)) : undefined);
+  const profile = vals.get('profile') ?? 'default';
+  if (cmd === 'list') {
+    for (const p of Object.values(PROFILES)) console.log(`${p.name.padEnd(9)} ${p.about}`);
+    return 0;
+  }
+  if (cmd === 'wants') {
+    console.log(getProfile(profile).config);
+    return 0;
+  }
+  if (cmd === 'steps') {
+    const only = flags.has('capacity') !== flags.has('isolation');
+    const steps = profileSteps(profile, {
+      capacity: only ? flags.has('capacity') : true, isolation: only ? flags.has('isolation') : true,
+      minutes: n('minutes'), isoBots: n('iso-bots'), isoMinutes: n('iso-minutes'), isoCellKeys: vals.get('iso-cellkeys'),
+    });
+    for (const s of steps) console.log(stepLine(s));
+    return 0;
+  }
+  if (cmd === 'config') {
+    const token = vals.get('token');
+    if (!token) throw new Error('config needs --token');
+    const base = vals.get('base');
+    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats') });
+    process.stdout.write(c.toml);
+    if (base) {
+      console.error(`kept from ${base} (${c.kept.length} keys):`);
+      for (const k of c.kept) console.error(`  ${k}`);
+      console.error(`left behind: ${c.dropped.length ? c.dropped.map((t) => `[${t}]`).join(' ') : 'nothing'}`);
+    }
+    console.error(`set for the fleet: [server] maxPlayers = ${FLEET.maxPlayers}; [login] allowHarnessAuth = true; `
+      + `[limits] maxConnsPerIp = ${FLEET.maxConnsPerIp}, loginPerMinPerIp = ${FLEET.loginPerMinPerIp}; [metrics] enabled, a per-run token`);
+    return 0;
+  }
+  if (cmd === 'meta') {
+    const m = profileMeta(profile, { gates: vals.get('gates'), base: vals.get('base') });
+    console.log(JSON.stringify(m));
+    console.error(`thresholds: ${describeGates(m.gates)}`);
+    return 0;
+  }
+  throw new Error('usage: soak-profiles.ts steps|config|meta|wants|list [options] (see the file header)');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { process.exitCode = cli(process.argv.slice(2)); } catch (err) { console.error(`soak-profiles: ${(err as Error).message}`); process.exitCode = 2; }
+}

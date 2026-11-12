@@ -450,7 +450,12 @@ container per step. `bots/run-playtest-soak.sh --full` (below) runs 25/50/100.
 MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --capacity  --out <dir>/cap
 MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --isolation --out <dir>/iso
 # no --capacity/--isolation = both in one run; --full = the 25/50/100 x 10 min matrix; --dry-run prints every command
+# --profile playtest = the playtest sizes on the game settings of the playtest config; --gates overrides a threshold
 ```
+
+Profiles, the playtest config and the thresholds line: `bots/README.md` "Playtest soak, one
+command each" (`bots/soak-profiles.ts`, test/soak-profiles.test.ts). The steps and gates below
+are the `default` profile.
 
 - **Preflight:** refuses while `/tmp/omw-build.lock` is held (and holds it for the whole run, so
   no build or sweep starts mid-soak), refuses under 10 GB available (`MIN_FREE_GB`), warns that
@@ -459,7 +464,8 @@ MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2
   (removed after, also on Ctrl-C), retail data from `MWDATA_DIR` mounted read-only, published on
   127.0.0.1 only, capped at `SOAK_MEM` (3g). Config: `[login] allowHarnessAuth` (the bots arrive
   through docker NAT, not loopback, so password login needs it), raised per-IP caps,
-  `[metrics]` with a token generated per step. It waits for `sim.state -> up`,
+  `[metrics]` with a token generated per step. With `--profile playtest` or `--config`, the game
+  tables of that config.toml come first (`config.kept.txt` lists the keys). It waits for `sim.state -> up`,
   `content.authoritative` (used as `--content`) and `omwmp_world_simulated 1`, scrapes /metrics,
   runs soak.ts `--attach ... --json`, scrapes again and saves `docker logs`.
 - **Steps:** capacity `cap15_spread`, `cap30_spread` (spread20), `cap30_hub` (`--onecell` in
@@ -470,7 +476,7 @@ MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2
   (mounted and set as `OMW_PHASE_TABLES`, the same dir for both sides).
 - **Results** in `--out`: one `NN_<step>/` per step (`rows.jsonl`, `soak.out`, `server.log`,
   `metrics.before.txt`/`metrics.after.txt`, `docker-stats.txt`, `meta.json`, the config with the
-  token redacted) and `verdict.txt`. `OSG_STATS=1` also sets `[simPeer] osgStatsFile` and keeps it.
+  token redacted), `profile.json` (profile and thresholds) and `verdict.txt`. `OSG_STATS=1` also sets `[simPeer] osgStatsFile` and keeps it.
 
 **Reading the verdict** (`bots/soak-verdict.ts`, also runnable alone: `npx tsx bots/soak-verdict.ts <dir>`).
 A table (alive, sim/real, frame p99, loop p99, backpressure %, peer RSS) and per step every

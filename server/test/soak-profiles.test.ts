@@ -1,0 +1,282 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-308 / OT3-443 (package N13): the soak profiles of bots/run-playtest-soak.sh. Step lists,
+// the config a step's server gets (the playtest config's game tables and nothing else of it),
+// threshold parsing, the verdict's pass/fail lines, and the script's own --dry-run.
+//
+// deploy/ lives outside server/, so the tests that read it skip when it is absent (the peer image
+// runs this suite against a copy of server/ alone).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig, type Config } from '../src/config';
+import { getProfile, profileMeta, profileSteps, PROFILES, soakConfig, stepLine, FLEET, ISO_CELLKEYS } from '../bots/soak-profiles';
+import { describeGates, evaluateStep, GATES, gatesFromJson, kindLine, parseGates, readRunInfo, report, type StepInput } from '../bots/soak-verdict';
+
+const SERVER = join(import.meta.dirname, '..');
+const EXAMPLE = join(SERVER, '..', 'deploy', 'config.playtest.example.toml');
+const noExample = existsSync(EXAMPLE) ? false : 'deploy/config.playtest.example.toml is not in this tree';
+
+/** loadConfig on `toml` as the data dir's config.toml. The loader's JSON log lines are dropped. */
+function load(toml: string): Config {
+  const dir = mkdtempSync(join(tmpdir(), 'omw-soak-profiles-'));
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: unknown, ...rest: unknown[]): boolean =>
+    typeof chunk === 'string' && chunk.startsWith('{"ts":') ? true : write(chunk as string, ...(rest as []))) as typeof process.stdout.write;
+  try {
+    writeFileSync(join(dir, 'config.toml'), toml, { mode: 0o600 });
+    return loadConfig(dir);
+  } finally {
+    process.stdout.write = write;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('playtest profile: ten and thirty in one town, thirty spread, thirty mixed, then isolation', () => {
+  const steps = profileSteps('playtest');
+  assert.deepEqual(steps.map((s) => `${s.name}:${s.kind}:${s.bots}`),
+    ['town10:capacity:10', 'town30:capacity:30', 'spread30:capacity:30', 'mixed30:capacity:30', 'iso24:isolation:24']);
+  assert.equal(stepLine(steps[0]!), 'town10|capacity|10|--onecell --cellkey -3,-2 --layout cluster --bots 10 --minutes 5');
+  assert.equal(stepLine(steps[4]!), `iso24|isolation|24|--isolation --cellkeys ${ISO_CELLKEYS} --bots 24 --minutes 5 --admin-token auto`);
+  assert.equal(getProfile('playtest').config, 'playtest');
+  assert.equal(getProfile('hub').config, 'playtest');
+  assert.deepEqual(profileSteps('hub', { isolation: false }).map((s) => stepLine(s)), [
+    'hub25|capacity|25|--onecell --cellkey -3,-2 --layout cluster --bots 25 --minutes 10',
+    'hub50|capacity|50|--onecell --cellkey -3,-2 --layout cluster --bots 50 --minutes 10',
+  ]);
+});
+
+test('default and full profiles are the steps the script had before profiles', () => {
+  assert.deepEqual(profileSteps('default').map(stepLine), [
+    'cap15_spread|capacity|15|--cellkeys spread20 --layout spread --bots 15 --minutes 5',
+    'cap30_spread|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes 5',
+    'cap30_hub|capacity|30|--onecell --cellkey -3,-2 --layout cluster --bots 30 --minutes 5',
+    'cap30_mixed|capacity|30|--mixed 0.5 --bots 30 --minutes 5',
+    'iso24|isolation|24|--isolation --cellkeys -24,19;-5,-5;10,1;-5,9;-22,17;-9,4 --bots 24 --minutes 5 --admin-token auto',
+  ]);
+  const full = profileSteps('full', { isolation: false });
+  assert.equal(full.length, 9);
+  assert.equal(stepLine(full[0]!), 'cap25_spread|capacity|25|--cellkeys spread20 --layout spread --bots 25 --minutes 10');
+  assert.equal(stepLine(full[8]!), 'cap100_mixed|capacity|100|--mixed 0.5 --bots 100 --minutes 10');
+  assert.equal(getProfile('default').config, 'minimal');
+});
+
+test('step options: one group, lengths, isolation size and cells; bad values are refused', () => {
+  assert.deepEqual(profileSteps('playtest', { capacity: false }).map((s) => s.name), ['iso24']);
+  assert.deepEqual(profileSteps('playtest', { isolation: false, minutes: 2 }).map((s) => s.args.at(-1)), ['2', '2', '2', '2']);
+  const iso = profileSteps('playtest', { capacity: false, isoBots: 12, isoMinutes: 3, isoCellKeys: '-3,-2;10,1' })[0]!;
+  assert.equal(stepLine(iso), 'iso12|isolation|12|--isolation --cellkeys -3,-2;10,1 --bots 12 --minutes 3 --admin-token auto');
+  assert.throws(() => profileSteps('nope'), /unknown soak profile "nope"/);
+  assert.throws(() => profileSteps('playtest', { capacity: false, isolation: false }), /nothing to run/);
+  assert.throws(() => profileSteps('playtest', { minutes: 0 }), /--minutes/);
+  assert.throws(() => profileSteps('playtest', { minutes: 2.5 }), /--minutes/);
+  assert.throws(() => profileSteps('playtest', { isoBots: NaN }), /--iso-bots/);
+  assert.throws(() => profileSteps('playtest', { isoCellKeys: 'balmora --server-password x' }), /--iso-cellkeys/);
+  // Every profile's lines survive the script's split on | and on spaces.
+  for (const name of Object.keys(PROFILES)) {
+    for (const s of profileSteps(name)) {
+      const [n, kind, bots, args] = stepLine(s).split('|');
+      assert.equal(n, s.name);
+      assert.equal(kind, s.kind);
+      assert.equal(Number(bots), s.bots);
+      assert.deepEqual(args!.split(' '), s.args);
+    }
+  }
+});
+
+test('step config without a base: the fleet keys only, and the real loader takes it', () => {
+  const c = soakConfig(null, { token: 'abc123', osgStats: true });
+  assert.deepEqual(c.kept, []);
+  const cfg = load(c.toml);
+  assert.equal(cfg.server.maxPlayers, FLEET.maxPlayers);
+  assert.equal(cfg.login.allowHarnessAuth, true);
+  assert.equal(cfg.limits.maxConnsPerIp, FLEET.maxConnsPerIp);
+  assert.equal(cfg.limits.loginPerMinPerIp, FLEET.loginPerMinPerIp);
+  assert.equal(cfg.metrics.enabled, true);
+  assert.equal(cfg.metrics.token, 'abc123');
+  assert.equal(cfg.simPeer.osgStatsFile, '/data/peer-osgstats.txt');
+  assert.throws(() => soakConfig(null, { token: 'a"b' }), /metrics token/);
+});
+
+test('step config from the playtest example: the decided game values stay, the deployment keys do not', { skip: noExample }, () => {
+  const c = soakConfig(readFileSync(EXAMPLE, 'utf8'), { token: 'abc123' });
+  assert.doesNotMatch(c.toml, /<[A-Z][A-Z0-9_]*>/, 'no placeholder may reach the step config');
+  const cfg = load(c.toml);
+  const dflt = load('');
+  // Decided for 2026-11-16 (playtest-profile.test.ts asserts the file itself).
+  assert.equal(cfg.rules.downed, false);
+  assert.equal(cfg.limits.probationHours, 0);
+  assert.equal(cfg.limits.positionClaimCheck, 'observe');
+  assert.equal(cfg.limits.cureCheck, 'observe');
+  assert.equal(cfg.sharing.killEffectCheck, 'observe');
+  assert.ok(c.kept.includes('rules.downed = false'));
+  assert.ok(c.kept.includes('limits.probationHours = 0'));
+  // The front door of the example is gone: defaults, plus what a fleet needs.
+  assert.deepEqual(cfg.limits.trustedProxies, dflt.limits.trustedProxies);
+  assert.equal(cfg.engine.pin, dflt.engine.pin);
+  assert.equal(cfg.engine.enforce, dflt.engine.enforce);
+  assert.equal(cfg.auth.requireSso, dflt.auth.requireSso);
+  assert.equal(cfg.auth.google.enabled, dflt.auth.google.enabled);
+  assert.deepEqual(cfg.admin.allowFrom, dflt.admin.allowFrom);
+  assert.equal(cfg.notifications.webhookUrl, dflt.notifications.webhookUrl);
+  assert.deepEqual(cfg.locker.hosts, dflt.locker.hosts);
+  assert.equal(cfg.server.maxPlayers, FLEET.maxPlayers);
+  assert.equal(cfg.login.allowHarnessAuth, true);
+  for (const t of ['auth', 'engine', 'admin', 'locker', 'notifications', 'server', 'login']) assert.ok(c.dropped.includes(t), `${t} left behind`);
+});
+
+test('step config from a filled-in config: no secret, host or proxy key is copied', () => {
+  const base = [
+    '[server]', 'maxPlayers = 30', 'password = "peer-secret"',
+    '[limits]', 'trustedProxies = ["10.9.0.0/16"]', 'cdnClientIpHeader = "x-real"', 'cdnRanges = ["10.8.0.0/16"]',
+    'maxConnsPerIp = 2', 'loginPerMinPerIp = 1', 'harness = true', 'probationHours = 0',
+    '[rules]', 'downed = false', 'pvp = false',
+    '[simPeer]', 'binary = "/opt/own/openmw"', 'startCell = "Balmora"',
+    '[admin]', 'dashboardToken = "dash-secret"', 'allowFrom = ["192.0.2.1"]',
+    '[metrics]', 'enabled = true', 'token = "old-metrics-secret"',
+    '[gateway]', 'serverToken = "gw-secret"',
+    '[auth.google]', 'enabled = true', 'clientId = "cid"', 'clientSecret = "oauth-secret"',
+    '[notifications]', 'webhookUrl = "https://hooks.example.org/secret-path"',
+    '[locker]', 'hosts = ["play.example.org"]', 'secretAccessKey = "s3-secret"',
+  ].join('\n');
+  const c = soakConfig(base, { token: 'run-token' });
+  for (const leak of ['secret', 'example.org', '10.9.0.0', '10.8.0.0', 'x-real', '192.0.2.1', '/opt/own', 'cid', 'harness =']) {
+    assert.ok(!c.toml.includes(leak), `"${leak}" must not be in the step config:\n${c.toml}`);
+    assert.ok(!c.kept.join('\n').includes(leak), `"${leak}" must not be in the kept list`);
+  }
+  const cfg = load(c.toml);
+  assert.equal(cfg.rules.downed, false);
+  assert.equal(cfg.limits.probationHours, 0);
+  assert.equal(cfg.limits.maxConnsPerIp, FLEET.maxConnsPerIp); // the fleet value, not the base's 2
+  assert.equal(cfg.limits.harness, false);
+  assert.equal(cfg.simPeer.startCell, 'Balmora');
+  assert.equal(cfg.metrics.token, 'run-token');
+  assert.deepEqual(c.kept, ['limits.probationHours = 0', 'rules.downed = false', 'rules.pvp = false', 'simPeer.startCell = "Balmora"']);
+});
+
+test('step config: a placeholder left in a game table, or a file that is not TOML, is refused', () => {
+  assert.throws(() => soakConfig('[rules]\nrespawnCellKey = "<RESPAWN_CELL>"\n', { token: 't' }), /<PLACEHOLDER> in rules\.respawnCellKey/);
+  assert.throws(() => soakConfig('[rules\ndowned = ', { token: 't' }), /not valid TOML/);
+});
+
+test('thresholds: defaults, overrides, and refusal of unknown names and values out of range', () => {
+  assert.deepEqual(parseGates(undefined), GATES);
+  assert.deepEqual(parseGates(''), GATES);
+  assert.deepEqual(parseGates('simRealMin=0.9, loopP99MaxMs=80'), { ...GATES, simRealMin: 0.9, loopP99MaxMs: 80 });
+  assert.deepEqual(GATES, { simRealMin: 0.95, peerFrameP99MaxMs: 50, loopP99MaxMs: 50, bpDropMaxPct: 2 });
+  for (const bad of ['simReal=0.9', 'simRealMin', 'simRealMin=abc', 'simRealMin=0', 'simRealMin=-1', 'bpDropMaxPct=101', 'peerFrameP99MaxMs=0', 'constructor=1', 'simRealMin=0.9;loopP99MaxMs=1']) {
+    assert.throws(() => parseGates(bad), /threshold/, bad);
+  }
+  assert.deepEqual(gatesFromJson(JSON.parse(JSON.stringify(GATES))), GATES);
+  assert.throws(() => gatesFromJson({ ...GATES, simRealMin: '0.95' }), /simRealMin/);
+  assert.throws(() => gatesFromJson({ simRealMin: 0.95 }), /peerFrameP99MaxMs/);
+  assert.throws(() => gatesFromJson(null), /not an object/);
+  assert.equal(describeGates(GATES),
+    'peer sim_real_ratio >= 0.95, peer frame p99 < 50 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0');
+  const m = profileMeta('default', { gates: 'simRealMin=0.9' });
+  assert.deepEqual(m, { profile: 'default', config: 'minimal', base: null, gates: { ...GATES, simRealMin: 0.9 } });
+  assert.throws(() => profileMeta('playtest'), /--base/);
+  assert.equal(profileMeta('playtest', { base: '/x/config.toml' }).config, 'playtest');
+});
+
+// ---------------------------------------------------------------- the verdict with thresholds
+
+const T0 = '2026-11-16T10:00:00.000Z';
+const T1 = '2026-11-16T10:05:00.000Z';
+const PROM = (frames: number, bp: number): string => [
+  `omwmp_move_batch_frames_total ${frames}`, 'omwmp_simpeer_crashed_total 0', 'omwmp_simpeer_spawned_total 1',
+  'omwmp_world_simulated 1', 'omwmp_peer_up{region="world"} 1', `omwmp_backpressure_dropped_total{kind="move"} ${bp}`,
+].join('\n') + '\n';
+const LOG = '{"ts":"2026-11-16T09:59:00.000Z","level":"info","event":"sim.state","from":"starting","to":"up"}';
+const ISO = (violations: unknown[]) => ({ isolation: { violations, crossovers: violations.length, persistence: 0, failures: [], metrics: { effectUnexpected: 0, captured: 12 }, actions: { effects: 40 } } });
+function step(name: string, kind: 'capacity' | 'isolation', row: Record<string, unknown>, extra: Record<string, unknown>[] = []): StepInput {
+  return {
+    meta: { step: name, kind, bots: 10, exitCode: 0, startedAt: T0, endedAt: T1 },
+    rows: [{ n: 10, alive: 10, peerSimReal: 1, peerFrameP99: 30, loopP99Ms: 10, peerRssMb: 400, ...row }, ...extra],
+    log: LOG, before: PROM(0, 0), after: PROM(10000, 50),
+  };
+}
+
+test('a step is judged against the thresholds the run was started with', () => {
+  const slow = step('town10', 'capacity', { peerSimReal: 0.92, peerFrameP99: 61, loopP99Ms: 55 });
+  assert.deepEqual(evaluateStep(slow).checks.filter((c) => !c.ok).map((c) => c.gate),
+    ['peer sim/real >= 0.95', 'peer frame p99 < 50 ms', 'node event-loop p99 < 50 ms']);
+  const loose = parseGates('simRealMin=0.9,peerFrameP99MaxMs=70,loopP99MaxMs=60');
+  assert.equal(evaluateStep(slow, loose).pass, true);
+  assert.ok(evaluateStep(slow, loose).checks.some((c) => c.gate === 'peer sim/real >= 0.9'));
+  // 0.5 % of move frames dropped: under the default 2 %, over a 0.25 % threshold.
+  assert.deepEqual(evaluateStep(step('town10', 'capacity', {}), parseGates('bpDropMaxPct=0.25')).checks.filter((c) => !c.ok).map((c) => c.gate),
+    ['backpressure move drops < 0.25 %']);
+});
+
+test('the report ends with the thresholds, one line per kind, and the verdict', () => {
+  const good = [evaluateStep(step('town10', 'capacity', {})), evaluateStep(step('town30', 'capacity', { peerSimReal: 0.97, peerFrameP99: 44 })),
+    evaluateStep(step('iso24', 'isolation', {}, [ISO([])]))];
+  const text = report(good, { profile: 'playtest', config: 'playtest', gates: GATES }).split('\n');
+  assert.deepEqual(text.slice(-4), [
+    `THRESHOLDS (profile playtest, playtest config): ${describeGates(GATES)}`,
+    'CAPACITY: PASS (2 of 2 steps; worst sim_real_ratio 0.97, frame p99 44 ms, loop p99 10 ms, move drops 0.5 %)',
+    'ISOLATION: PASS (1 of 1 steps; cross-character writes 0)',
+    'VERDICT: PASS (3 steps)',
+  ]);
+  const bad = [evaluateStep(step('town10', 'capacity', { peerSimReal: 0.5 })), evaluateStep(step('iso24', 'isolation', {}, [ISO([{ kind: 'crossover' }, { kind: 'crossover' }])]))];
+  const lines = report(bad).split('\n').slice(-3);
+  assert.equal(lines[0], 'CAPACITY: FAIL (0 of 1 steps; worst sim_real_ratio 0.5, frame p99 30 ms, loop p99 10 ms, move drops 0.5 %)');
+  assert.equal(lines[1], 'ISOLATION: FAIL (0 of 1 steps; cross-character writes 2)');
+  assert.equal(lines[2], 'VERDICT: FAIL (town10, iso24)');
+  // No isolation report: the count was not read, and that is not a zero.
+  assert.equal(kindLine([evaluateStep(step('iso24', 'isolation', {}))], 'isolation'), 'ISOLATION: FAIL (0 of 1 steps; cross-character writes not read)');
+  assert.equal(kindLine(good, 'capacity')!.startsWith('CAPACITY: PASS'), true);
+  assert.equal(kindLine([], 'capacity'), null);
+});
+
+test('profile.json: absent = defaults; present = its thresholds; unreadable is refused', () => {
+  const out = mkdtempSync(join(tmpdir(), 'soakprofile-'));
+  try {
+    assert.deepEqual(readRunInfo(out), { profile: 'default', config: 'minimal', gates: GATES });
+    writeFileSync(join(out, 'profile.json'), JSON.stringify(profileMeta('playtest', { base: '/x/config.toml', gates: 'simRealMin=0.9' })));
+    assert.deepEqual(readRunInfo(out), { profile: 'playtest', config: 'playtest', gates: { ...GATES, simRealMin: 0.9 } });
+    writeFileSync(join(out, 'profile.json'), '{"profile":"playtest","config":"playtest","gates":{"simRealMin":0}}');
+    assert.throws(() => readRunInfo(out), /profile\.json/);
+    writeFileSync(join(out, 'profile.json'), '{"torn');
+    assert.throws(() => readRunInfo(out), /profile\.json/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------- the script's --dry-run
+
+const SCRIPT = join(SERVER, 'bots', 'run-playtest-soak.sh');
+const has = (cmd: string): boolean => spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status === 0;
+const noDry = noExample || (!existsSync(join(SERVER, 'node_modules', '.bin', 'tsx')) ? 'no node_modules/.bin/tsx'
+  : !has('bash') || !has('free') || !existsSync('/proc/loadavg') ? 'needs bash, free and /proc/loadavg' : false);
+
+test('run-playtest-soak.sh --dry-run --profile playtest prints the plan and touches nothing', { skip: noDry, timeout: 120_000 }, () => {
+  const out = join(tmpdir(), `soak-dry-${process.pid}-does-not-exist`);
+  const run = (args: string[]) => spawnSync('bash', [SCRIPT, '--dry-run', '--image', 'openmw-mp:none', '--out', out, ...args],
+    { encoding: 'utf8', env: { ...process.env, MWDATA_DIR: '', ISO_CELLKEYS: '', OSG_STATS: '0', PHASE_TABLES: '', SOAK_CONTENT: '' } });
+  const r = run(['--profile', 'playtest', '--capacity', '--minutes', '1']);
+  const text = r.stdout + r.stderr;
+  assert.equal(r.status, 0, text);
+  assert.equal(existsSync(out), false, 'a dry run writes nothing');
+  assert.match(text, /profile playtest; config: .*deploy\/config\.playtest\.example\.toml/);
+  assert.match(text, /thresholds: peer sim_real_ratio >= 0\.95/);
+  assert.deepEqual([...text.matchAll(/=== step \d\/4: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`),
+    ['town10:10', 'town30:30', 'spread30:30', 'mixed30:30']);
+  assert.match(text, /limits\.probationHours = 0/);
+  assert.match(text, /rules\.downed = false/);
+  assert.match(text, /left behind: .*\[auth\]/);
+  assert.match(text, /bots\/soak\.ts --attach 18737 .* --onecell --cellkey -3\\?,-2 --layout cluster --bots 10 --minutes 1/);
+  assert.match(text, /bots\/soak-verdict\.ts/);
+  // A typo in the profile, or a threshold nobody meant, stops before anything is planned.
+  const typo = run(['--profile', 'playtset']);
+  assert.equal(typo.status, 2, typo.stdout + typo.stderr);
+  assert.match(typo.stderr, /unknown soak profile "playtset"/);
+  const gate = run(['--profile', 'playtest', '--gates', 'simRealMin=95']);
+  assert.equal(gate.status, 2, gate.stdout + gate.stderr);
+  assert.match(gate.stderr, /simRealMin=95 is outside/);
+});

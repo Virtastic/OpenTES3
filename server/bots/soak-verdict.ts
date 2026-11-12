@@ -4,6 +4,10 @@
 //
 //   npx tsx bots/soak-verdict.ts <out-dir>        # table + one verdict per step; exit 1 on any FAIL
 //
+// <out>/profile.json { profile, config, gates } says which thresholds the run was started with
+// (bots/soak-profiles.ts; absent = the defaults below). The report ends with a THRESHOLDS line,
+// one CAPACITY and/or ISOLATION line (pass/fail and the worst figures), then VERDICT.
+//
 // Each step is a subdirectory written by run-playtest-soak.sh:
 //   meta.json            { step, kind: "capacity" | "isolation", bots, exitCode, startedAt, endedAt }
 //   rows.jsonl           soak.ts --json output (a step row; an {"isolation": report} row for isolation)
@@ -18,12 +22,62 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const GATES = {
+export interface Gates {
+  /** omwmp_peer_sim_real_ratio, worst region at the end of the step: at least this. */
+  simRealMin: number;
+  /** omwmp_peer_frame_interval_ms p99, worst region: below this. */
+  peerFrameP99MaxMs: number;
+  /** Node event-loop delay p99 over the step: below this. */
+  loopP99MaxMs: number;
+  /** Move frames superseded on backed-up sockets, as a share of move frames sent: below this. */
+  bpDropMaxPct: number;
+}
+export const GATES: Gates = Object.freeze({
   simRealMin: 0.95,
   peerFrameP99MaxMs: 50,
   loopP99MaxMs: 50,
   bpDropMaxPct: 2,
-} as const;
+});
+const DEFAULT_GATES = GATES;
+
+const GATE_RANGE: Record<keyof Gates, [number, number]> = {
+  simRealMin: [0.01, 2], peerFrameP99MaxMs: [1, 10000], loopP99MaxMs: [1, 10000], bpDropMaxPct: [0.01, 100],
+};
+
+/** "simRealMin=0.9,loopP99MaxMs=80" over `base`. An unknown name or a value out of range throws:
+ *  a threshold nobody meant must not judge a run. */
+export function parseGates(spec: string | undefined, base: Gates = GATES): Gates {
+  const out: Gates = { ...base };
+  if (spec === undefined || spec.trim() === '') return out;
+  for (const part of spec.split(',')) {
+    const m = /^\s*([A-Za-z0-9]+)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$/.exec(part);
+    if (!m) throw new Error(`threshold "${part}" is not name=number`);
+    const key = m[1] as keyof Gates;
+    if (!Object.hasOwn(GATE_RANGE, key)) throw new Error(`unknown threshold "${m[1]!}" (known: ${Object.keys(GATE_RANGE).join(', ')})`);
+    const v = Number(m[2]);
+    const [lo, hi] = GATE_RANGE[key];
+    if (!(v >= lo && v <= hi)) throw new Error(`threshold ${key}=${m[2]!} is outside ${lo}..${hi}`);
+    out[key] = v;
+  }
+  return out;
+}
+
+/** The thresholds a run was judged against, as stored in <out>/profile.json. Every field must
+ *  be a number in range, or the file is refused. */
+export function gatesFromJson(v: unknown): Gates {
+  if (typeof v !== 'object' || v === null) throw new Error('gates is not an object');
+  const o = v as Record<string, unknown>;
+  const spec = (Object.keys(GATE_RANGE) as (keyof Gates)[]).map((k) => {
+    if (typeof o[k] !== 'number') throw new Error(`gates.${k} is missing or not a number`);
+    return `${k}=${String(o[k])}`;
+  });
+  return parseGates(spec.join(','));
+}
+
+export function describeGates(g: Gates): string {
+  return `peer sim_real_ratio >= ${g.simRealMin}, peer frame p99 < ${g.peerFrameP99MaxMs} ms, node event-loop p99 < ${g.loopP99MaxMs} ms, `
+    + `backpressure move drops < ${g.bpDropMaxPct} %, cross-character writes = 0`;
+}
 
 export interface StepMeta {
   step: string;
@@ -49,7 +103,8 @@ export interface StepVerdict {
   bots: number;
   pass: boolean;
   checks: Check[];
-  summary: { simReal: number; frameP99: number; loopP99: number; bpPct: number; peerRssMb: number; alive: number };
+  /** crossWrites: isolation violations (a value of one character seen on another); NaN = not an isolation step or no report. */
+  summary: { simReal: number; frameP99: number; loopP99: number; bpPct: number; peerRssMb: number; alive: number; crossWrites: number };
 }
 
 /** Prometheus text -> series key ("name{labels}") -> value. Null when the text holds no omwmp_ series. */
@@ -97,7 +152,9 @@ export function parseLog(text: string): LogLine[] {
 const num = (v: unknown): number => (typeof v === 'number' ? v : NaN);
 const fmt = (v: number, d = 1): string => (Number.isFinite(v) ? v.toFixed(d) : 'n/a');
 
-export function evaluateStep(s: StepInput): StepVerdict {
+// The parameter shadows the module's GATES on purpose: every gate below reads the thresholds
+// this run was started with.
+export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVerdict {
   const checks: Check[] = [];
   const add = (gate: string, ok: boolean, value: string) => checks.push({ gate, ok, value });
   const { meta } = s;
@@ -161,6 +218,7 @@ export function evaluateStep(s: StepInput): StepVerdict {
     !Number.isFinite(t0) || !Number.isFinite(t1) ? 'meta has no step window'
       : `${stateChanges.length} sim.state${stateChanges.map((l) => ` ${String(l['from'])}->${String(l['to'])}`).join(',')}; ${peerTrouble.length} peer events`);
 
+  let crossWrites = NaN;
   if (meta.kind === 'isolation') {
     const isoRow = s.rows.find((r) => r['isolation'] && typeof r['isolation'] === 'object');
     const r = isoRow?.['isolation'] as { violations?: unknown[]; crossovers?: number; persistence?: number; failures?: string[];
@@ -168,6 +226,7 @@ export function evaluateStep(s: StepInput): StepVerdict {
     if (!r) add('isolation report present', false, 'no {"isolation": ...} row');
     else {
       const v = Array.isArray(r.violations) ? r.violations.length : NaN;
+      crossWrites = v;
       add('zero isolation violations', v === 0 && r.crossovers === 0 && r.persistence === 0,
         `violations ${fmt(v, 0)}, crossovers ${String(r.crossovers)}, persistence ${String(r.persistence)}`);
       const f = Array.isArray(r.failures) ? r.failures : null;
@@ -182,7 +241,7 @@ export function evaluateStep(s: StepInput): StepVerdict {
 
   return {
     step: meta.step, kind: meta.kind, bots: meta.bots, pass: checks.every((c) => c.ok), checks,
-    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: row ? num(row['peerRssMb']) : NaN, alive },
+    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: row ? num(row['peerRssMb']) : NaN, alive, crossWrites },
   };
 }
 
@@ -198,7 +257,29 @@ export function readStepDir(dir: string): StepInput {
   return { meta, rows, log: read('server.log') ?? '', before: read('metrics.before.txt'), after: read('metrics.after.txt') };
 }
 
-export function report(verdicts: StepVerdict[]): string {
+export interface RunInfo { profile: string; config: string; gates: Gates }
+
+/** One line per kind of step: "CAPACITY: PASS (4 of 4 steps)". Null when the run had none. */
+export function kindLine(verdicts: StepVerdict[], kind: StepMeta['kind']): string | null {
+  const of = verdicts.filter((v) => v.kind === kind);
+  if (of.length === 0) return null;
+  const ok = of.filter((v) => v.pass).length;
+  let extra = '';
+  if (kind === 'isolation') {
+    const w = of.reduce((n, v) => n + v.summary.crossWrites, 0);
+    extra = `; cross-character writes ${Number.isFinite(w) ? String(w) : 'not read'}`;
+  } else {
+    const worst = (pick: (v: StepVerdict) => number, max: boolean): string => {
+      const xs = of.map(pick);
+      return xs.every(Number.isFinite) ? String(max ? Math.max(...xs) : Math.min(...xs)) : 'n/a';
+    };
+    extra = `; worst sim_real_ratio ${worst((v) => v.summary.simReal, false)}, frame p99 ${worst((v) => v.summary.frameP99, true)} ms, `
+      + `loop p99 ${worst((v) => v.summary.loopP99, true)} ms, move drops ${worst((v) => Number(v.summary.bpPct.toFixed(2)), true)} %`;
+  }
+  return `${kind.toUpperCase()}: ${ok === of.length ? 'PASS' : 'FAIL'} (${ok} of ${of.length} steps${extra})`;
+}
+
+export function report(verdicts: StepVerdict[], run: RunInfo = { profile: 'default', config: 'minimal', gates: GATES }): string {
   const lines: string[] = [];
   const pad = (s: string, n: number) => s.padEnd(n);
   lines.push(`${pad('step', 18)}${pad('bots', 6)}${pad('alive', 7)}${pad('sim/real', 10)}${pad('frameP99', 10)}${pad('loopP99', 9)}${pad('bp%', 7)}${pad('peerRSS', 9)}verdict`);
@@ -212,22 +293,40 @@ export function report(verdicts: StepVerdict[]): string {
     for (const c of v.checks) lines.push(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.gate}: ${c.value}`);
   }
   const failed = verdicts.filter((v) => !v.pass).map((v) => v.step);
-  lines.push('', verdicts.length === 0 ? 'VERDICT: FAIL (no steps found)'
+  lines.push('', `THRESHOLDS (profile ${run.profile}, ${run.config} config): ${describeGates(run.gates)}`);
+  for (const kind of ['capacity', 'isolation'] as const) {
+    const l = kindLine(verdicts, kind);
+    if (l) lines.push(l);
+  }
+  lines.push(verdicts.length === 0 ? 'VERDICT: FAIL (no steps found)'
     : failed.length ? `VERDICT: FAIL (${failed.join(', ')})` : `VERDICT: PASS (${verdicts.length} steps)`);
   return lines.join('\n');
 }
 
-export function evaluateDir(out: string): StepVerdict[] {
+/** <out>/profile.json, written by run-playtest-soak.sh. Absent = the default thresholds (a results
+ *  dir from before profiles). Present but unreadable throws: the run cannot be judged. */
+export function readRunInfo(out: string): RunInfo {
+  const f = join(out, 'profile.json');
+  if (!existsSync(f)) return { profile: 'default', config: 'minimal', gates: GATES };
+  let j: Record<string, unknown>;
+  try { j = JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>; } catch (err) { throw new Error(`${f}: ${(err as Error).message}`); }
+  if (typeof j['profile'] !== 'string' || typeof j['config'] !== 'string') throw new Error(`${f}: no profile or config name`);
+  try { return { profile: j['profile'], config: j['config'], gates: gatesFromJson(j['gates']) }; } catch (err) { throw new Error(`${f}: ${(err as Error).message}`); }
+}
+
+export function evaluateDir(out: string, gates: Gates = readRunInfo(out).gates): StepVerdict[] {
   return readdirSync(out).sort()
     .map((d) => join(out, d))
     .filter((d) => statSync(d).isDirectory() && existsSync(join(d, 'meta.json')))
-    .map((d) => evaluateStep(readStepDir(d)));
+    .map((d) => evaluateStep(readStepDir(d), gates));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const out = process.argv[2];
   if (!out) { console.error('usage: soak-verdict.ts <out-dir>'); process.exit(2); }
-  const verdicts = evaluateDir(out);
-  console.log(report(verdicts));
+  let run: RunInfo;
+  try { run = readRunInfo(out); } catch (err) { console.log(`VERDICT: FAIL (${(err as Error).message})`); process.exit(1); }
+  const verdicts = evaluateDir(out, run.gates);
+  console.log(report(verdicts, run));
   process.exit(verdicts.length > 0 && verdicts.every((v) => v.pass) ? 0 : 1);
 }
