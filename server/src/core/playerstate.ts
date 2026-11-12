@@ -212,11 +212,59 @@ function parseEquipment(body: LTable): Record<number, string> | undefined {
   return out;
 }
 
+// OT3-278 (wire F4): YOU WEAR WHAT YOU HOLD. An equipped id must be in the server's copy of the
+// pack: the last inventory snapshot, an acquisition credited since (PlayerItemAcquired), or an
+// item that left it in the last few seconds (equip-then-drop). The snapshot runs every 2 s and an
+// honest client equips what it just looted or bought before the next one -- and at login the
+// boot outfit is worn before the first snapshot -- so a slot that fails is not refused at once:
+// it is re-checked after EQUIP_RECHECK_MS and at every accepted snapshot, and only then left out
+// of what is stored and relayed. Once the item does turn up the full set goes out, so a slow
+// snapshot costs a viewer a moment of a missing glove, never the avatar its weapon for good.
+// A character that has never declared an inventory is not checked (nothing to check against).
+const EQUIP_RECHECK_MS = 3_000;
+const RECENTLY_HELD_MS = 10_000;
+function heldIds(ctx: StateCtx, player: Player): Set<string> | undefined {
+  const inv = ctx.store.getCached(player.charId)?.inventory;
+  if (inv === undefined) return undefined;
+  const held = new Set(inv.map((i) => i.id.toLowerCase()));
+  for (const id of player.pendingAcquired?.keys() ?? []) held.add(id.toLowerCase());
+  const now = Date.now();
+  for (const [id, at] of player.recentlyUsed ?? []) if (now - at <= RECENTLY_HELD_MS) held.add(id.toLowerCase());
+  return held;
+}
+function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
+  const claim = player.equipClaim;
+  if (!claim) return;
+  const held = player.system || player.bot ? undefined : heldIds(ctx, player);
+  const kept: Record<number, string> = {};
+  const missing: string[] = [];
+  for (const [k, id] of Object.entries(claim.slots)) {
+    if (held && !held.has(id.toLowerCase())) missing.push(id); else kept[Number(k)] = id;
+  }
+  if (missing.length > 0 && !final) {
+    if (!claim.timer) {
+      claim.timer = setTimeout(() => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
+      claim.timer.unref?.();
+    }
+    // Wear what it does hold now; the rest follows when the pack shows it.
+  } else if (missing.length > 0 && !claim.logged) {
+    claim.logged = true;
+    metrics.wireChecks.inc({ check: 'equipment', result: 'refused' });
+    log('warn', 'state.equipment_not_held', { from: player.name, items: missing.join(','), note: 'left out of the stored and relayed set until the inventory holds it' });
+  }
+  const stripped = missing.length;
+  if (stripped === 0 && claim.timer) { clearTimeout(claim.timer); claim.timer = undefined; }
+  claim.stripped = stripped;
+  ctx.store.update(player.charId, (doc) => (doc.equipment = kept), 'debounced');
+  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept) });
+}
+
 function handleEquipment(ctx: StateCtx, player: Player, body: LTable): boolean {
   const slots = parseEquipment(body);
   if (!slots) return false;
-  ctx.store.update(player.charId, (doc) => (doc.equipment = slots), 'debounced');
-  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(slots) });
+  if (player.equipClaim?.timer) clearTimeout(player.equipClaim.timer);
+  player.equipClaim = { slots, stripped: 0 };
+  applyEquipment(ctx, player, false);
   return true;
 }
 
@@ -1157,6 +1205,8 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // double-counting: credit and snapshot are the same items seen twice.
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
+  // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
+  if (player.equipClaim && player.equipClaim.stripped > 0) applyEquipment(ctx, player, player.equipClaim.timer === undefined);
   return true;
 }
 

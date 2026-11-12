@@ -196,6 +196,9 @@ export interface Player {
   activeMagWindowAt?: number;
   activeMagInWindow?: number;
   recentlyUsed?: Map<string, number>; // record id -> when it left the inventory (#359)
+  /** OT3-278 (wire F4): the last equipment this client reported, and a pending re-check of the
+   *  slots whose items the server did not yet see it hold. */
+  equipClaim?: { slots: Record<number, string>; stripped: number; timer?: NodeJS.Timeout; logged?: boolean };
   // #361: the last moments this player did something that legitimately teleports them --
   // a spell cast (Recall/Intervention), an animated door, a conversation (guild guide, a
   // travel fare). A same-cell jump with none of them recent is a declared teleport.
