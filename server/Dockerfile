@@ -20,7 +20,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM deps AS build
-COPY tsconfig.json esbuild.mjs ./
+COPY tsconfig.json esbuild.mjs modlib-build.mjs ./
 COPY src ./src
 COPY test ./test
 COPY bots ./bots
