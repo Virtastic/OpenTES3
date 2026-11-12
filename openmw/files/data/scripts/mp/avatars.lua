@@ -77,6 +77,27 @@ local avatarDocGranted = {}
 -- id -> { obj = body id, v = newest client item-state stamp applied to THAT body, nil before its
 -- first doc } (OT3-278, reconcile.itemStatesToApply). Reported back as vSeen.
 local avatarStateGate = {}
+-- id -> { obj = body id, counts = { recordId -> n } }: the counts the last doc applied to THAT
+-- body listed (OT3-278, reconcile.spendableWant).
+local avatarDocCounts = {}
+-- Records an avatar spends by itself: ammunition and thrown weapons (cached per record id).
+local SPENDABLE_TYPES = nil
+local spendableCache = {}
+local function isSpendable(rid)
+    local c = spendableCache[rid]
+    if c ~= nil then return c end
+    if SPENDABLE_TYPES == nil then
+        SPENDABLE_TYPES = {}
+        pcall(function()
+            local W = types.Weapon.TYPE
+            SPENDABLE_TYPES[W.Arrow], SPENDABLE_TYPES[W.Bolt], SPENDABLE_TYPES[W.MarksmanThrown] = true, true, true
+        end)
+    end
+    local ok, t = pcall(function() return types.Weapon.record(rid).type end)
+    c = ok and t ~= nil and SPENDABLE_TYPES[t] == true
+    spendableCache[rid] = c
+    return c
+end
 
 -- Backlog 507: ids whose avatar shed something, and when to read what the shed left them
 -- able to do (a frame later: the engine applies a Lua inventory change at the end of the
@@ -135,6 +156,20 @@ local function applyAvatarDoc(id)
         for _, entry in ipairs(doc.inventory or {}) do
             items[#items + 1] = { id = worldmp.toLocal(entry.id), n = entry.n or 1 }
         end
+        -- What the body spends by itself is not re-granted from a doc that predates the shot
+        -- (OT3-278, reconcile.spendableWant); a new body takes the doc as it is.
+        local counts = {}
+        for _, e in ipairs(items) do counts[e.id] = (counts[e.id] or 0) + e.n end
+        local prevC = avatarDocCounts[id]
+        local prevCounts = (prevC and prevC.obj == obj.id) and prevC.counts or nil
+        if prevCounts then
+            for _, e in ipairs(items) do
+                if isSpendable(e.id) then
+                    e.n = reconcile.spendableWant(e.n, prevCounts[e.id], reconcile.held(inventory, key, e.id))
+                end
+            end
+        end
+        if doc.inventory ~= nil then avatarDocCounts[id] = { obj = obj.id, counts = counts } end
         local keep = {}
         local eq = remoteIdentity[id] and remoteIdentity[id].equipment
         for _, recordId in pairs((eq and eq.slots) or {}) do keep[worldmp.toLocal(recordId)] = true end
@@ -1016,6 +1051,7 @@ M.avatarDocDirty = avatarDocDirty
 M.avatarDocAppliedGen = avatarDocAppliedGen
 M.avatarDocGranted = avatarDocGranted
 M.avatarStateGate = avatarStateGate
+M.avatarDocCounts = avatarDocCounts
 M.applyAvatarDoc = applyAvatarDoc
 M.avatarDocTick = avatarDocTick
 M.avatarLanded = avatarLanded

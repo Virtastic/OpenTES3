@@ -8353,5 +8353,57 @@ do
   package.loaded['scripts.mp.quests'] = nil
 end
 
+print('avatars.lua -- a stale doc does not re-grant arrows the body loosed itself (OT3-278)')
+do
+  local R = require('scripts.mp.reconcile')
+  check('spendableWant: a shot the record has not caught up with is not re-granted', R.spendableWant(20, 20, 19) == 19)
+  check('...the owner buying more still lands', R.spendableWant(30, 20, 19) == 29)
+  check('...the owner firing/selling lowers it', R.spendableWant(15, 20, 19) == 15)
+  check('...a record new to the doc is granted whole', R.spendableWant(12, nil, 0) == 12)
+
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local FW = require('frameworld')
+    local W = FW.new()
+    local inv = W.inventory()
+    local function frame() R.nextFrame(); W.endFrame() end
+    T.Actor.inventory = function() return inv end
+    package.loaded['openmw.world'].createObject = W.createObject
+    T.Weapon = T.Weapon or {}
+    T.Weapon.TYPE = { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    T.Weapon.record = function(rid) return { type = (rid == 'iron arrow' and 12) or (rid == 'iron throwing knife' and 11) or 1 } end
+    local body = { id = 'ab1', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [6] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    local function doc(arrows, potions)
+      av.avatarDocs[6] = { inventory = { { id = 'iron arrow', n = arrows }, { id = 'p_restore_health_s', n = potions } } }
+      av.applyAvatarDoc(6); frame()
+    end
+    doc(20, 3)
+    check('the first doc fills the quiver', inv:countOf('iron arrow') == 20 and inv:countOf('p_restore_health_s') == 3)
+    for _, it in ipairs(inv:getAll()) do if it.recordId == 'iron arrow' then it:remove(1) end end -- the avatar looses one
+    doc(20, 3) -- a skill-up AvatarState built before the owner's 2 s inventory diff
+    check('the stale doc does not put the loosed arrow back', inv:countOf('iron arrow') == 19, tostring(inv:countOf('iron arrow')))
+    doc(19, 3) -- the owner's own release reaches the record
+    check('the record catching up changes nothing', inv:countOf('iron arrow') == 19)
+    doc(29, 3) -- the owner buys ten
+    check('ten bought land', inv:countOf('iron arrow') == 29)
+    doc(25, 3) -- the owner fired four the body did not (or sold them)
+    check('a lower doc sheds', inv:countOf('iron arrow') == 25)
+    for _, it in ipairs(inv:getAll()) do if it.recordId == 'p_restore_health_s' then it:remove(1) end end
+    doc(25, 3)
+    check('a record the body never spends itself is still the doc\'s (re-granted)', inv:countOf('p_restore_health_s') == 3)
+    -- A rebuilt body is seeded from the doc as it stands.
+    local inv2 = W.inventory()
+    T.Actor.inventory = function() return inv2 end
+    av.init({ puppets = { [6] = { obj = { id = 'ab2', isValid = function() return true end, sendEvent = function() end } } },
+      remoteIdentity = {}, pushEquipmentToPuppet = function() end, kit = { idKey = tostring }, applyItemStates = function() end })
+    doc(25, 3)
+    check('a new body takes the whole count', inv2:countOf('iron arrow') == 25)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

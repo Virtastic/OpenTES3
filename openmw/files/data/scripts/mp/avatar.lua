@@ -310,6 +310,9 @@ local equipRetryUntil = 0
 -- engine re-equips ammo for the player character only, so an archer loosed one stack and then
 -- dry-fired for good (s138: 41 releases, one arrow ever flew; probe: ammo=none at every press).
 -- Thrown weapons are the same story in the right hand: the dart stack IS the weapon.
+-- (OT3-278: weaponanimation.cpp releaseArrow is not MWMP-gated, so a real owner's engine does
+-- spend its own copy and the record follows a diff later; a doc in between no longer re-grants
+-- what this body loosed -- reconcile.spendableWant.)
 local ammoCheckAt = 0
 local function rebindAmmo(now)
     if now < ammoCheckAt or next(ownerSlots) == nil then return end

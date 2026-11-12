@@ -1948,6 +1948,7 @@ local eventHandlers = {
         av.avatarDocs[data.id] = nil
         av.avatarDocGranted[data.id] = nil
         av.avatarStateGate[data.id] = nil
+        av.avatarDocCounts[data.id] = nil
         quests.forgetAvatarBounty(data.id)
         remoteIdentity[data.id] = nil
         -- The input seqs too, here and NOT in despawnPuppet (a rebuild keeps its stream): ids are

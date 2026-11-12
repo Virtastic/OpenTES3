@@ -185,6 +185,21 @@ function R.reconcileInventory(opts)
     return out
 end
 
+-- ---------------------------------------------------------------- what the body spends itself
+-- How many of a record the body SPENDS ON ITS OWN (arrows, bolts, thrown weapons: the avatar
+-- looses them on the peer) a re-applied doc may bring it to (OT3-278). The owner's engine spends
+-- its own copy too (weaponanimation.cpp releaseArrow), so the record follows -- but only on the
+-- owner's next 2 s inventory diff. A doc built in between (a Marksman skill-up right after the
+-- shot is the usual one) still lists the shot arrow, and granting that "shortfall" put it back
+-- on the body: the last arrows of a quiver were fired twice, each landing in the world for anyone
+-- to pick up. So after a body's first doc the doc may LOWER such a count (the owner fired, sold,
+-- dropped) but RAISE it only by what the doc itself gained since the previous doc (bought,
+-- looted, picked up): want = min(docNow, held + max(0, docNow - docPrev)). A shot the peer
+-- loosed and the owner did not leaves the body one short, never one over.
+function R.spendableWant(docNow, docPrev, held)
+    return math.min(docNow, held + math.max(0, docNow - (docPrev or 0)))
+end
+
 -- ---------------------------------------------------------------- item states a doc may write
 -- Which of a record's item-state entries a doc applied to an avatar body may write (OT3-278).
 -- The body's wear and cast-on-strike drain are the PEER's: the doc's figure for them is the
