@@ -85,6 +85,10 @@ local modRegionApplied = 0 -- OT3-83: relayed ModRegion bodies applied (scenario
 local netToLocal = {} -- recordNetId -> local record id
 local localToNet = {} -- local record id -> recordNetId
 local pendingRecords = {} -- tempId -> local record id
+-- A gain of a just-made item whose record has no net id yet: held back by global's
+-- mpItemAcquiredOut and credited the moment the ack names it (see MP_RecordCreateAck).
+local pendingAcquired = {} -- local record id -> count gained before the ack
+local MAX_PENDING_ACQUIRED = 64
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
@@ -504,6 +508,20 @@ toLocalId = function(netId) return worldmp.toLocal(netId) end
 
 function worldmp.isDynamicId(id) return isDynamicId(id) end
 
+-- A just-made item was gained before its record had a net id. The 2 s declaration carries
+-- it only after the ack, so a drop in between was refused as unowned (s108: equiptest, drop
+-- 1.1 s later, `object.unowned_drop_refused held 0`). Credit it at the ack instead -- in the
+-- ack handler itself, so it still precedes the first declaration that names the net id.
+function worldmp.creditOnRegister(localId, n)
+    if type(localId) ~= 'string' or type(n) ~= 'number' or n < 1 then return end
+    if pendingAcquired[localId] == nil then
+        local size = 0
+        for _ in pairs(pendingAcquired) do size = size + 1 end
+        if size >= MAX_PENDING_ACQUIRED then return end
+    end
+    pendingAcquired[localId] = (pendingAcquired[localId] or 0) + n
+end
+
 function worldmp.toNet(localId)
     if localToNet[localId] then return localToNet[localId] end
     if isDynamicId(localId) then
@@ -653,12 +671,19 @@ handlers.MP_RecordCreateAck = function(data)
     if not localId or type(data.recordNetId) ~= 'string' then return end
     netToLocal[data.recordNetId] = localId
     localToNet[localId] = data.recordNetId
+    local gained = pendingAcquired[localId]
+    pendingAcquired[localId] = nil
+    if gained then mp.sendEvent('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
 -- id so a later ack for a reused tempId cannot bind the wrong local record, and say why.
 handlers.MP_RecordCreateRefused = function(data)
-    if data.tempId ~= nil then pendingRecords[data.tempId] = nil end
+    if data.tempId ~= nil then
+        local localId = pendingRecords[data.tempId]
+        if localId then pendingAcquired[localId] = nil end
+        pendingRecords[data.tempId] = nil
+    end
     print('[mp] record refused: ' .. tostring(data.reason))
 end
 
@@ -847,6 +872,7 @@ function worldmp.reset()
     netToLocal = {}
     localToNet = {}
     pendingRecords = {}
+    pendingAcquired = {}
     pendingDeps = {}
     recordsSynced = 0
     exploredPending = {}

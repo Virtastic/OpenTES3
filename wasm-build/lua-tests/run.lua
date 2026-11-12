@@ -931,6 +931,50 @@ do
   end
 end
 
+-- ================================ world.lua: a just-made item is credited when its record is acked
+-- s108: equiptest made a record, the drop went out 1.1 s later, and the server refused it as
+-- unowned (held 0): the per-event credit skipped a record with no net id yet and the 2 s
+-- declaration had not named it. The held-back gain goes out in the ack handler itself.
+print('world.lua -- a gain held for a record in flight is credited at its ack, not lost')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env2 = stubs.install({})
+  local types = package.loaded['openmw.types']
+  local savedArmor = types.Armor
+  types.Armor = { records = { ['Generated:0x5'] = { name = 'Made', value = 1 }, ['Generated:0x6'] = { name = 'Other' } } }
+  local okLoad, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (credit test)', okLoad, tostring(worldmp))
+  if okLoad then
+    local function sent(name)
+      local out = {}
+      for _, c in ipairs(env2.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    worldmp.registerRecord('Generated:0x5')
+    worldmp.creditOnRegister('Generated:0x5', 1)
+    local create = sent('RecordCreate')[1]
+    check('the record went out for a net id', create ~= nil)
+    check('nothing is credited before the net id exists', #sent('PlayerItemAcquired') == 0)
+    worldmp.handlers.MP_RecordCreateAck({ tempId = create and create.tempId, recordNetId = 'mp_armor_1' })
+    local acq = sent('PlayerItemAcquired')
+    check('the ack credits the held gain under the net id',
+      #acq == 1 and acq[1].id == 'mp_armor_1' and acq[1].n == 1,
+      '#acq=' .. #acq .. ' id=' .. tostring(acq[1] and acq[1].id))
+    worldmp.handlers.MP_RecordCreateAck({ tempId = create and create.tempId, recordNetId = 'mp_armor_1' })
+    check('a repeated ack credits nothing twice', #sent('PlayerItemAcquired') == 1)
+    -- A refused record drops what it held: nothing may surface later under another id.
+    worldmp.registerRecord('Generated:0x6')
+    worldmp.creditOnRegister('Generated:0x6', 2)
+    local creates = sent('RecordCreate')
+    local t6 = creates[#creates] and creates[#creates].tempId
+    worldmp.handlers.MP_RecordCreateRefused({ tempId = t6, reason = 'cap' })
+    worldmp.handlers.MP_RecordCreateAck({ tempId = t6, recordNetId = 'mp_armor_2' })
+    check('a refused record credits nothing', #sent('PlayerItemAcquired') == 1)
+  end
+  types.Armor = savedArmor
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- ============================================================ identity.lua: the spell restore REPLACES
 -- Reported from live play: a Redguard carrying Ancestor Guardian, a DUNMER power. applyChargen
 -- runs buildPlayer(), which clears the spellbook and grants this character's race powers,
