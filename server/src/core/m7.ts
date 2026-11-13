@@ -218,6 +218,8 @@ export class WorldM7 {
     }, ms);
     timer.unref();
     this.sentences.set(player.id, timer);
+    // The sentence costs the prisoner game time too, on their own clock (polish OT3-449 list).
+    this.personalRest(player, hours);
   }
 
   // Router, mirroring Quests/WorldState: returns true when `name` belongs to M7.

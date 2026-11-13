@@ -367,6 +367,7 @@ test('a jailed player is released by a server timer and the world clock does not
   a.sendEvent('WorldTimeRequest', { advanceHours: 48, reason: 'jail' });
   await a.waitEvent('ChatMessage', (v) => /served your sentence/.test((v as { text?: string }).text ?? ''));
   assert.deepEqual(server.api.world.time(), before, 'a jail sentence moved the shared clock');
+  assert.equal(((await a.waitEvent('TimeOffset')).value as { hours: number }).hours, 48, 'the sentence is on the personal clock');
   a.close();
   await a.closed;
 });
