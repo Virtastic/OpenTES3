@@ -1205,6 +1205,11 @@ local function restoreTick()
         if type(record.selection.spell) == 'string' then record.selection.spell = worldmp.toLocal(record.selection.spell) end
         if type(record.selection.item) == 'string' then record.selection.item = worldmp.toLocal(record.selection.item) end
     end
+    if type(record.quickKeys) == 'table' then -- OT3-469
+        for _, e in ipairs(record.quickKeys) do
+            if type(e) == 'table' and type(e.id) == 'string' then e.id = worldmp.toLocal(e.id) end
+        end
+    end
     -- OT3-278 (state F1): the saved active effects name records the same way.
     if type(record.actives) == 'table' then
         for _, a in ipairs(record.actives) do
@@ -3395,6 +3400,14 @@ local eventHandlers = {
     mpSelectionOut = function(data) -- OT3-278 (state F6)
         mp.sendEvent('PlayerSelection', { spell = data.spell and worldmp.toNet(data.spell) or nil,
             item = data.item and worldmp.toNet(data.item) or nil, stance = data.stance })
+    end,
+    -- OT3-469: the quick keys, a made item's or spell's id as its net id (identity.reportUi).
+    mpQuickKeysOut = function(data)
+        local list = {}
+        for i, e in ipairs(type(data) == 'table' and type(data.list) == 'table' and data.list or {}) do
+            list[i] = type(e.id) == 'string' and { type = e.type, id = worldmp.toNet(e.id) } or { type = e.type }
+        end
+        mp.sendEvent('PlayerQuickKeys', { list = list })
     end,
     mpActivesSaveOut = function(data)
         local out = {}

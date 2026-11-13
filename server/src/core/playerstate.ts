@@ -916,6 +916,50 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   return true;
 }
 
+// OT3-469: the quick keys (nine, mp.getQuickKeys) and the custom map notes (mp.getMapNotes), whole
+// snapshots on change. A save game carried both and MP uses none. Stored for the owner alone and
+// handed back in the join record; nothing else reads them, so the checks are bounds only.
+export const MAX_MAP_NOTES = 256;
+const MAX_NOTE_LEN = 256;
+const MAX_NOTE_CELL = 128;
+function handleQuickKeys(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const list = body.get('list');
+  if (!(list instanceof Map) || list.size > 9) return false;
+  const keys: NonNullable<PlayerDoc['quickKeys']> = [];
+  for (let i = 1; i <= 9; i++) {
+    if (!list.has(i)) { keys.push({ type: 3 }); continue; }
+    const e = tbl(list.get(i));
+    const type = e ? finite(e.get('type')) : undefined;
+    if (type === 0 || type === 1 || type === 2) {
+      const id = recordId(e?.get('id'));
+      if (!id) return false;
+      keys.push({ type, id });
+    } else if (type === 3 || type === 4) keys.push({ type: 3 });
+    else return false;
+  }
+  ctx.store.update(player.charId, (doc) => {
+    if (keys.some((k) => k.type !== 3)) doc.quickKeys = keys; else delete doc.quickKeys;
+  });
+  return true;
+}
+function handleMapNotes(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const list = body.get('list');
+  if (!(list instanceof Map) || list.size > MAX_MAP_NOTES) return false;
+  const notes: NonNullable<PlayerDoc['mapNotes']> = [];
+  for (const [, v] of list) {
+    const e = tbl(v);
+    const cell = e?.get('cell'), note = e?.get('note') ?? '';
+    const x = e ? finite(e.get('x')) : undefined, y = e ? finite(e.get('y')) : undefined;
+    if (typeof cell !== 'string' || cell.length === 0 || cell.length > MAX_NOTE_CELL
+      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || x === undefined || y === undefined) return false;
+    notes.push({ cell, x, y, note });
+  }
+  ctx.store.update(player.charId, (doc) => {
+    if (notes.length) doc.mapNotes = notes; else delete doc.mapNotes;
+  });
+  return true;
+}
+
 function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   const level = finite(body.get('level'));
   if (level === undefined || !Number.isInteger(level) || level < 1 || level > 255) return false;
@@ -2358,6 +2402,8 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerTalkedTo: handleTalkedTo,
   PlayerBooksRead: handleBooksRead,
   PlayerStolen: handleStolen, // OT3-505
+  PlayerQuickKeys: handleQuickKeys, // OT3-469
+  PlayerMapNotes: handleMapNotes, // OT3-469
   PlayerSpellbook: handleSpellbook,
   PlayerInventory: handleInventory,
   PlayerItemAcquired: handleItemAcquired,

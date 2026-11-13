@@ -311,6 +311,11 @@ export interface PlayerDoc {
   // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
   // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).
   stolen?: { item: string; owner: string; faction?: boolean; count: number }[];
+  // OT3-469: the nine quick keys (type 0 item, 1 spell, 2 magic item, 3 unassigned; id a record
+  // id) and the custom map notes (cell id, world x/y, text). A save game carried both; reported
+  // on change (PlayerQuickKeys / PlayerMapNotes), handed back in the join record.
+  quickKeys?: { type: number; id?: string }[];
+  mapNotes?: { cell: string; x: number; y: number; note: string }[];
   factions?: Record<string, { rank: number; reputation?: number; expelled?: boolean }>;
   // OT3-278: faction id -> the last VERIFIED rank, for a faction whose stored rank came from an
   // update that failed the plausibility check under [limits] factionCheck = "observe". The

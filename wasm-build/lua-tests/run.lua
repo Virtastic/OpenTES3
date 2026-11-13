@@ -1199,6 +1199,57 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-469: the quick keys and map notes are reported on change (keys through global for net
+-- ids), restored from the record, and never read before that restore.
+print('identity.lua -- OT3-469 quick keys and map notes: reported on change, restored at join')
+do
+  fresh()
+  local env6 = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local keys = { { type = 0, id = 'iron dagger' }, { type = 1, id = 'fire bite' }, { type = 3 } }
+  local notes = { { cell = '#-2,-9', x = 10.5, y = -20, note = 'Fargoth' } }
+  local setKeys, setNotes = {}, {}
+  rawset(mpPkg, 'getQuickKeys', function() return keys end)
+  rawset(mpPkg, 'setQuickKeys', function(l) setKeys[#setKeys + 1] = l; keys = l end)
+  rawset(mpPkg, 'getMapNotes', function() return notes end)
+  rawset(mpPkg, 'setMapNotes', function(l) setNotes[#setNotes + 1] = l; notes = l end)
+  local idn6 = require('scripts.mp.identity')
+  local function sent(name)
+    local n, body = 0, nil
+    for _, c in ipairs(env6.calls.events) do if c.name == name then n = n + 1; body = c.body end end
+    return n, body
+  end
+  local k, n = idn6.reportUi()
+  check('both are sent the first time (keys through global, nine of them)', k == true and n == true
+    and select(1, sent('mpQuickKeysOut')) == 1 and #select(2, sent('mpQuickKeysOut')).list == 9
+    and select(2, sent('mpQuickKeysOut')).list[2].id == 'fire bite' and select(2, sent('mpQuickKeysOut')).list[9].type == 3
+    and select(1, sent('PlayerMapNotes')) == 1 and select(2, sent('PlayerMapNotes')).list[1].note == 'Fargoth')
+  k, n = idn6.reportUi()
+  check('unchanged: nothing is sent again', k == false and n == false and select(1, sent('mpQuickKeysOut')) == 1)
+  notes = { notes[1], { cell = '', x = 0, y = 0 }, { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 400) } }
+  k, n = idn6.reportUi()
+  check('a new note is sent, a cell-less one left out, a long text cut', k == false and n == true
+    and #select(2, sent('PlayerMapNotes')).list == 2 and #select(2, sent('PlayerMapNotes')).list[2].note == 256)
+  local wk, wn = idn6.applyUi({ keys = { { type = 2, id = 'ring_x' }, { type = 7, id = 'bad' } }, notes = {} })
+  check('the record is written (bad key types unassigned) and seeds the diff (no echo)',
+    wk == true and wn == true and #setKeys == 1 and #setKeys[1] == 9 and setKeys[1][1].id == 'ring_x'
+    and setKeys[1][2].type == 3 and #setNotes[1] == 0 and select(1, idn6.reportUi()) == false)
+  rawset(mpPkg, 'getQuickKeys', false); rawset(mpPkg, 'setQuickKeys', false)
+  rawset(mpPkg, 'getMapNotes', false); rawset(mpPkg, 'setMapNotes', false)
+  local ak, an = idn6.applyUi({ keys = {}, notes = {} })
+  local rk, rn = idn6.reportUi()
+  check('an engine without the bindings reports and applies nothing', not ak and not an and not rk and not rn)
+  rawset(mpPkg, 'getQuickKeys', nil); rawset(mpPkg, 'setQuickKeys', nil)
+  rawset(mpPkg, 'getMapNotes', nil); rawset(mpPkg, 'setMapNotes', nil)
+  local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local glSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('wired: the progression tick reports, the restore applies with the selection, global maps the ids both ways',
+    idSrc:find('identity.reportUi() -- OT3-469', 1, true) ~= nil
+    and idSrc:find('identity.applyUi(ui)', 1, true) ~= nil
+    and glSrc:find("mp.sendEvent('PlayerQuickKeys', { list = list })", 1, true) ~= nil
+    and glSrc:find("if type(record.quickKeys) == 'table' then -- OT3-469", 1, true) ~= nil)
+end
+
 -- ================================ identity.lua: the restore reports a class it could not apply
 -- The other half of the live report -- "the class too". applyChargen sets the class from
 -- record.appearance.class, then phase 2 writes record.stats.attributes over the rebuilt character

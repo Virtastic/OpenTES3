@@ -64,6 +64,22 @@ test('PlayerStolen stores the stolen registry on the doc, replaces it, and refus
   assert.deepEqual(doc?.stolen, [{ item: 'iron dagger', owner: 'arrille', count: 2 }, { item: 'limeware bowl', owner: 'hlaalu', faction: true, count: 1 }]);
 });
 
+test('PlayerQuickKeys and PlayerMapNotes store the quick keys and map notes on the doc, and refuse junk (OT3-469)', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await player(t, server.port, 'Keys');
+  c.sendEvent('PlayerQuickKeys', { list: [{ type: 0, id: 'iron dagger' }, { type: 1, id: 'fire bite' }, { type: 3 }, { type: 3 }, { type: 3 }, { type: 3 }, { type: 3 }, { type: 3 }, { type: 2, id: 'ring_x' }] });
+  c.sendEvent('PlayerQuickKeys', { list: [{ type: 1 }] });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerQuickKeys');
+  c.sendEvent('PlayerMapNotes', { list: [{ cell: '#-2,-9', x: -14000.5, y: -71000, note: 'Fargoth hides here' }] });
+  c.sendEvent('PlayerMapNotes', { list: [{ cell: '', x: 0, y: 0, note: '' }] });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerMapNotes');
+  await server.flush();
+  const doc = readPlayerDoc(dataDir, charId) as { quickKeys?: unknown[]; mapNotes?: unknown[] } | undefined;
+  assert.deepEqual(doc?.quickKeys, [{ type: 0, id: 'iron dagger' }, { type: 1, id: 'fire bite' }, { type: 3 }, { type: 3 }, { type: 3 },
+    { type: 3 }, { type: 3 }, { type: 3 }, { type: 2, id: 'ring_x' }]);
+  assert.deepEqual(doc?.mapNotes, [{ cell: '#-2,-9', x: -14000.5, y: -71000, note: 'Fargoth hides here' }]);
+});
+
 test('BlockRemove lifts a block: a friend request refused as blocked goes through after it', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await player(t, server.port, 'Alice');

@@ -856,6 +856,7 @@ function identity.tick(now)
             end
             -- OT3-278 (state F6): the selection, through global for the record registry.
             identity.selectionTick()
+            identity.reportUi() -- OT3-469
             local lfp = levelExtraFingerprint(prog)
             if prog.level ~= last.level or prog.reputation ~= last.reputation or lfp ~= last.levelExtra then
                 last.level = prog.level
@@ -1119,6 +1120,88 @@ local function applySelection(sel)
         end)
     end
     if type(sel.stance) == 'number' and sel.stance ~= 0 then pcall(function() Actor.setStance(self, sel.stance) end) end
+end
+
+-- OT3-469: QUICK KEYS AND MAP NOTES. Only a save game carried them (QuickKeysMenu,
+-- CustomMarkerCollection) and MP uses none, so every login came back with empty quick keys and
+-- no notes on the map. Read through mp.getQuickKeys / mp.getMapNotes at the progression cadence,
+-- sent on change (quick keys through global, which maps a made item's or spell's id to its net
+-- id like the selection), restored with the selection (mp.setQuickKeys / mp.setMapNotes) once
+-- the inventory has landed. Nothing is read before that restore, so an empty engine never
+-- overwrites the stored set. Nothing happens on an engine without the bindings.
+local QUICK_KEYS, MAP_NOTES_MAX, NOTE_LEN, CELL_LEN = 9, 256, 256, 128
+local pendingUi = nil -- { keys=, notes= } from the record, applied with the selection
+function identity.quickKeyList(raw)
+    local out = {}
+    if type(raw) ~= 'table' then return out end
+    for i = 1, QUICK_KEYS do
+        local e = raw[i]
+        local t = type(e) == 'table' and tonumber(e.type) or nil
+        if t and (t == 0 or t == 1 or t == 2) and type(e.id) == 'string' and e.id ~= '' and #e.id <= 128 then
+            out[i] = { type = t, id = e.id }
+        else
+            out[i] = { type = 3 }
+        end
+    end
+    return out
+end
+function identity.mapNoteList(raw)
+    local out = {}
+    if type(raw) ~= 'table' then return out end
+    for _, e in ipairs(raw) do
+        if #out >= MAP_NOTES_MAX then break end
+        if type(e) == 'table' and type(e.cell) == 'string' and e.cell ~= '' and #e.cell <= CELL_LEN
+            and type(e.x) == 'number' and type(e.y) == 'number' and e.x == e.x and e.y == e.y then
+            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = string.sub(tostring(e.note or ''), 1, NOTE_LEN) }
+        end
+    end
+    return out
+end
+-- The record's keys and notes onto the engine. Each true when written.
+function identity.applyUi(ui)
+    if type(ui) ~= 'table' then return false, false end
+    local okKeys, okNotes = false, false
+    if type(ui.keys) == 'table' and mp.setQuickKeys then
+        local list = identity.quickKeyList(ui.keys)
+        okKeys = pcall(mp.setQuickKeys, list)
+        if okKeys then last.quickKeys = fingerprint(list) end
+    end
+    if type(ui.notes) == 'table' and mp.setMapNotes then
+        local list = identity.mapNoteList(ui.notes)
+        okNotes = pcall(mp.setMapNotes, list)
+        if okNotes then last.mapNotes = fingerprint(list) end
+    end
+    return okKeys, okNotes
+end
+-- The engine's keys and notes to the server, each when it changed. Returns what was sent.
+function identity.reportUi()
+    if pendingUi or pendingSelection then return false, false end
+    local sentKeys, sentNotes = false, false
+    if mp.getQuickKeys then
+        local ok, raw = pcall(mp.getQuickKeys)
+        if ok and type(raw) == 'table' then
+            local list = identity.quickKeyList(raw)
+            local fp = fingerprint(list)
+            if fp ~= last.quickKeys then
+                last.quickKeys = fp
+                core.sendGlobalEvent('mpQuickKeysOut', { list = list })
+                sentKeys = true
+            end
+        end
+    end
+    if mp.getMapNotes then
+        local ok, raw = pcall(mp.getMapNotes)
+        if ok and type(raw) == 'table' then
+            local list = identity.mapNoteList(raw)
+            local fp = fingerprint(list)
+            if fp ~= last.mapNotes then
+                last.mapNotes = fp
+                mp.sendEvent('PlayerMapNotes', { list = list })
+                sentNotes = true
+            end
+        end
+    end
+    return sentKeys, sentNotes
 end
 
 -- Equipment can only be applied once the granted items exist in the inventory (the global
@@ -1396,6 +1479,11 @@ function identity.equipRetryTick(now)
         if ok or not restoring then -- applied (a throw after the reopen still applied the record)
             phase2Runs = phase2Runs + 1
             if type(record.selection) == 'table' then pendingSelection, selectionAt = record.selection, now + 3 end
+            -- OT3-469: the quick keys and map notes land with it (the keys name inventory items).
+            -- None stored = none (the last character's on this engine are not this one's).
+            pendingUi = { keys = type(record.quickKeys) == 'table' and record.quickKeys or {},
+                notes = type(record.mapNotes) == 'table' and record.mapNotes or {} }
+            if not pendingSelection then selectionAt = now + 3 end
         end
     end
     tryApplyEquipment(now)
@@ -1403,6 +1491,11 @@ function identity.equipRetryTick(now)
         local sel = pendingSelection
         pendingSelection = nil
         applySelection(sel)
+    end
+    if pendingUi and now >= selectionAt then -- OT3-469
+        local ui = pendingUi
+        pendingUi = nil
+        identity.applyUi(ui)
     end
 end
 
