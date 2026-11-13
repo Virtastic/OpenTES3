@@ -52,7 +52,7 @@ alone would have killed that cache; `StreamFS.mount(..., canon)` is why it does 
 6. **Measure** against the live host, with a verified-account cookie:
    `node server/tools/mwdata-bench.mjs --base https://play.opentes3.com --cookie '...' --clients 20 --json out.json`
    Add `--data-base https://data.opentes3.com` to take the manifest from the gated origin and read the
-   chunks from the data host, as the page does (the cookie is sent to both; the data host ignores it). Acceptance: PASS, and the origin access log shows no `/mwdata/` bytes
+   chunks from the data host, as the page does (the cookie goes only to `--base`). Acceptance: PASS, and the origin access log shows no `/mwdata/` bytes
    for a verified account's boot; 2 MB Range chunks and the OPFS cache still work (`__streamfsStats`).
 
 ## Account gate (read before step 1)

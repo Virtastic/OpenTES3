@@ -63,7 +63,7 @@ export async function runBench(o) {
       const want = ch.end - ch.start + 1;
       const t = Date.now();
       try {
-        const r = await fetch(dataBase + ch.url + (ch.version ? `?v=${ch.version}` : ''), { headers: { ...headers, range: `bytes=${ch.start}-${ch.end}` }, signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now() + 5000)) });
+        const r = await fetch(dataBase + ch.url + (ch.version ? `?v=${ch.version}` : ''), { headers: { ...(dataBase === base ? headers : {}), range: `bytes=${ch.start}-${ch.end}` }, signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now() + 5000)) });
         c.status[r.status] = (c.status[r.status] ?? 0) + 1;
         let got = 0;
         if (r.body) for await (const part of r.body) got += part.length;
