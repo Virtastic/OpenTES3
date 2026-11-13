@@ -32,6 +32,7 @@ import { createAuthRoutes } from '../auth/routes';
 import { Locker, loadVanillaManifest } from '../data/locker';
 import { ensureVanillaManifest } from '../data/vanilla-manifest';
 import { lockerPublicBase, lockerStorageFrom, blobRoutes, FsStorage, requestBase } from '../data/fsstorage';
+import { deleteAccount } from '../persist/erase';
 import { eraseSaves } from '../data/save-routes';
 import { lockerRoutes, esmOwnerGate } from '../data/locker-routes';
 import { corsOrigin, clientIp, json as sendJson, readJsonBody, type HttpRoute } from '../net/http';
@@ -227,6 +228,82 @@ export function characterRoutes(
 // the original SSO ticket was spent (Exit -> character select -> pick another character). The
 // locker Bearer token is the living proof of that SSO login, so minting a fresh single-use
 // login ticket from it grants nothing the session did not already have.
+// OT3-395: the two promises LEGAL.md and PRIVACY.md make, as self-service. Same Bearer locker
+// token as the other front-door routes; the account always comes from the token.
+//   GET  /auth/account/export  -> a JSON download: the profile, every character document, the
+//                                 locker file list (no password hash, no TOTP secret).
+//   POST /auth/account/delete  {"confirm":"DELETE"} -> erases the account everywhere
+//                                 (persist/erase.ts deleteAccount, plus the locker and save
+//                                 bytes, which only a running server can reach on S3).
+// A character in play blocks the deletion (sign out first): the live session would otherwise
+// write its document straight back.
+export interface AccountRouteDeps {
+  accounts: AccountStore;
+  lockerSessions: LockerSessionStore;
+  players: PlayerStore;
+  locker: Pick<Locker, 'filesOf' | 'erase'>;
+  isPlayed?: (charId: string) => boolean;
+  refreshWorlds?: () => Promise<void>;
+  /** Erase everything keyed to the account; defaults to the shared-dir eraser. */
+  erase: (accountKey: string) => Promise<void>;
+}
+
+export function accountRoutes(d: AccountRouteDeps): HttpRoute {
+  return async (req, res, url) => {
+    if (url.pathname !== '/auth/account/export' && url.pathname !== '/auth/account/delete') return false;
+    corsOrigin(req, res);
+    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return true; }
+    const auth = req.headers.authorization ?? '';
+    const accountKey = d.lockerSessions.resolve(auth.startsWith('Bearer ') ? auth.slice(7) : '');
+    if (!accountKey) { sendJson(res, 401, { error: 'sign_in_first' }); return true; }
+    const account = await d.accounts.get(accountKey);
+    if (!account) { sendJson(res, 404, { error: 'no_account' }); return true; }
+
+    if (url.pathname === '/auth/account/export') {
+      if (req.method !== 'GET') { sendJson(res, 405, { error: 'method_not_allowed' }); return true; }
+      const characters = await Promise.all((account.characters ?? []).map(async (c) => {
+        const doc = await d.players.get(c.id);
+        await d.players.releaseCached(c.id);
+        return { slot: c, document: doc ?? null };
+      }));
+      const { name, username, email, emailVerified, createdAt, lastSeenAt, marketingOptIn } = account;
+      const body = JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        account: { name, username, email, emailVerified, createdAt, lastSeenAt, marketingOptIn },
+        characters,
+        locker: await d.locker.filesOf(accountKey),
+      }, null, 2);
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': 'attachment; filename="opentes3-export.json"',
+        'cache-control': 'no-store',
+      });
+      res.end(body);
+      log('info', 'frontdoor.account_exported', { account: account.name });
+      return true;
+    }
+
+    if (req.method !== 'POST') { sendJson(res, 405, { error: 'method_not_allowed' }); return true; }
+    let body: Record<string, unknown>;
+    try { body = (await readJsonBody(req, 1024)) as Record<string, unknown>; } catch { sendJson(res, 400, { error: 'bad_body' }); return true; }
+    if (body.confirm !== 'DELETE') { sendJson(res, 200, { ok: false, error: 'Type DELETE to confirm.' }); return true; }
+    const ids = (account.characters ?? []).map((c) => c.id);
+    if (d.refreshWorlds && ids.some((i) => d.isPlayed?.(i))) await d.refreshWorlds().catch(() => undefined);
+    if (ids.some((i) => d.isPlayed?.(i))) {
+      sendJson(res, 200, { ok: false, error: 'A character is being played right now. Sign out there first.' });
+      return true;
+    }
+    for (const id of ids) await d.players.erase(id);
+    await d.accounts.flush();
+    await d.erase(accountKey);
+    log('info', 'frontdoor.account_deleted', { account: account.name });
+    sendJson(res, 200, { ok: true });
+    return true;
+  };
+}
+
 export function ticketRoutes(
   accounts: AccountStore,
   lockerSessions: LockerSessionStore,
@@ -380,11 +457,20 @@ export async function buildFrontDoor(
     (worldsNow?.() ?? []).some((w) => w.up && w.players.some((p) => p.charId === charId)),
     refreshWorlds);
   const reticket = ticketRoutes(accounts, lockerSessions, tickets);
+  const acct = accountRoutes({
+    accounts, lockerSessions, players, locker, refreshWorlds,
+    isPlayed: (charId) => (worldsNow?.() ?? []).some((w) => w.up && w.players.some((p) => p.charId === charId)),
+    erase: async (key) => {
+      await locker.erase(key); // S3-backed bytes are reachable only from here
+      await eraseSaves(sharedDir, key, storage);
+      await deleteAccount(sharedDir, key);
+    },
+  });
   const social = new SocialStore(sharedDir);
   const also: HttpRoute = async (req, res, url) =>
     (await blobs(req, res, url))
     || (await locker2(req, res, url)) || (await profile(req, res, url))
-    || (await chars(req, res, url)) || (await reticket(req, res, url));
+    || (await chars(req, res, url)) || (await acct(req, res, url)) || (await reticket(req, res, url));
   const route = createAuthRoutes(
     { config, oidc, identities, tickets, sessions, lockerSessions, accounts, bans,
       ...(adminSessions ? { adminSessions } : {}),

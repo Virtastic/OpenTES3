@@ -123,6 +123,25 @@ It deliberately does **not** rewrite world state (it contains no personal data) 
 rewrite your stdout logs — chat text appears there too, and that stream is yours to purge. After erasing, purge the name from rotated logs, e.g.
 `journalctl --vacuum-time=1s` for a full wipe, or grep the name out of archived files.
 
+### Players can do this themselves (OT3-395)
+
+The character-select screen has **Download my data** (a JSON file: profile, every character
+document, the uploaded-files record; no password hash or secrets) and **Delete my account**
+(type DELETE; refused while a character is in play). Deletion runs the same eraser as the
+command above, plus the locker and save bytes, and cannot be undone.
+
+### The erasure window: backups (OT3-396)
+
+Erasure removes live data at once. Backups are point-in-time copies and are not rewritten, so
+an erased account survives in them until they expire: **48 hourly archives locally (about two
+days)** plus whatever the off-box bucket keeps (set its lifecycle rule to at most 30 days, and
+tell players that number). To stop an erased account coming back from a restore, every erasure
+is appended to `<data>/erasures.jsonl` (the SHA-256 of the account key and the random
+character ids, never the name). `backup-sqlite.mjs` keeps that file out of the archives and
+ships it separately under a fixed name; after ANY restore, before the server boots on it, run
+`node dist/tools/replay-erasures.mjs --data <restored data> [--log <off-box erasures.jsonl>]`.
+Logs outside the data dir (stdout, journald) are the operator's to rotate, as above.
+
 ## Retention summary
 
 - Accounts and characters: kept until the account is erased. Operators who want to expire
