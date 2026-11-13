@@ -21,7 +21,7 @@
 // via presigned URLs — routing 4 GB through the relay would be pointless cost and would
 // make us the distributor in a way the presigned model does not.
 
-import { describeEdition } from '../core/editions';
+import { describeEdition, expectedEditionText } from '../core/editions';
 import { readFile } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../persist/sqlite';
@@ -240,7 +240,7 @@ export class Locker {
   async authorizeUpload(
     accountKey: string,
     file: LockerFile,
-  ): Promise<{ ok: true; url: string; key: string } | { ok: false; reason: UploadRefusal }> {
+  ): Promise<{ ok: true; url: string; key: string } | { ok: false; reason: UploadRefusal; detail?: string }> {
     if (!this.settings.storage) return { ok: false, reason: 'not-recognized' };
     if (!(await this.attestationOf(accountKey))) return { ok: false, reason: 'no-attestation' };
     const name = ESM_NAMES.find((n) => n.toLowerCase() === file.name.toLowerCase());
@@ -249,7 +249,7 @@ export class Locker {
     if (!this.esmAccepted.get(name.toLowerCase())?.has(String(file.sha256).toLowerCase())) {
       log('warn', 'locker.refused_esm', { account: accountKey, name: file.name, size: file.size, sha256: file.sha256,
         edition: describeEdition(name, Number(file.size)), fix: 'a genuine release this server does not know: add its hash to [locker] esmHashes (docs/DATA-RELEASE.md)' });
-      return { ok: false, reason: 'not-recognized' };
+      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, Number(file.size)) }; // OT3-369
     }
     file = { ...file, name };
     const existing = await this.filesOf(accountKey);
@@ -276,7 +276,7 @@ export class Locker {
   // so keeping ~95 MB per player would be pure cost.
   async recordUploaded(
     accountKey: string, file: LockerFile,
-  ): Promise<{ ok: true } | { ok: false; reason: UploadRefusal }> {
+  ): Promise<{ ok: true } | { ok: false; reason: UploadRefusal; detail?: string }> {
     const storage = this.settings.storage;
     const name = ESM_NAMES.find((n) => n.toLowerCase() === file.name.toLowerCase());
     if (!storage || !name) return { ok: false, reason: 'not-recognized' };
@@ -301,7 +301,7 @@ export class Locker {
     if (size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
     if (!sha256 || !accepted?.has(sha256)) {
       log('warn', 'locker.rejected_esm_content', { account: accountKey, name, size, sha256, edition: describeEdition(name, size) });
-      return { ok: false, reason: 'not-recognized' };
+      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, size) }; // OT3-369
     }
     const files = (await this.filesOf(accountKey)).filter((f) => f.name.toLowerCase() !== name.toLowerCase());
     files.push({ name, size, sha256, verified: true });

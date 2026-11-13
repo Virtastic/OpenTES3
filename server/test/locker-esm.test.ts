@@ -92,11 +92,15 @@ test('esm: a genuine hash is authorized; wrong hash, wrong name and oversize are
     // The extra-list hash counts too.
     assert.equal((await locker.authorizeUpload('alice', rec('Bloodmoon.esm'))).ok, true);
 
-    assert.deepEqual(await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), sha256: 'f'.repeat(64) }),
-      { ok: false, reason: 'not-recognized' });
+    // OT3-369: a refused master names the release this server accepts.
+    const wrong = await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), sha256: 'f'.repeat(64) });
+    assert.equal(wrong.ok, false);
+    assert.equal(!wrong.ok && wrong.reason, 'not-recognized');
+    assert.match(String(!wrong.ok && wrong.detail), /^Morrowind\.esm: yours is a \d+-byte copy .*accepts English Game of the Year .*79837557 bytes/);
     // A genuine hash is genuine for ITS file only.
-    assert.deepEqual(await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), name: 'Tribunal.esm' }),
-      { ok: false, reason: 'not-recognized' });
+    const swapped = await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), name: 'Tribunal.esm' });
+    assert.equal(!swapped.ok && swapped.reason, 'not-recognized');
+    assert.match(String(!swapped.ok && swapped.detail), /^Tribunal\.esm: .*4554200 bytes/);
     // Not one of the three, even when the server knows the file: esm mode asks for nothing else.
     assert.deepEqual(await locker.authorizeUpload('alice', { name: 'Morrowind.bsa', size: 5, sha256: sha('bsa') }),
       { ok: false, reason: 'not-recognized' });
@@ -129,12 +133,15 @@ test('esm: a genuine claim over foreign bytes is refused and records nothing', a
   const { locker, storage } = await mk();
   try {
     await locker.attest('mallory', [], 'ip');
-    assert.deepEqual(await upload(locker, storage, 'mallory', 'Morrowind.esm', 'not the game'),
-      { ok: false, reason: 'not-recognized' });
+    const r = await upload(locker, storage, 'mallory', 'Morrowind.esm', 'not the game');
+    assert.equal(r.ok, false);
+    assert.equal((r as { reason?: string }).reason, 'not-recognized');
+    assert.match(String((r as { detail?: string }).detail), /^Morrowind\.esm: yours is a 12-byte copy/);
     assert.deepEqual(await locker.filesOf('mallory'), []);
     assert.equal(storage.blobs.size, 0, 'refused bytes are deleted');
     // Confirming an upload that never happened is refused the same way.
-    assert.deepEqual(await locker.recordUploaded('mallory', rec('Tribunal.esm')), { ok: false, reason: 'not-recognized' });
+    const none = await locker.recordUploaded('mallory', rec('Tribunal.esm'));
+    assert.equal(!none.ok && none.reason, 'not-recognized');
   } finally { await storage.stop(); }
 });
 

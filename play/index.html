@@ -3453,13 +3453,14 @@ window.omw = (function(){
                try {
                  if (row) wiz.set(row,'busy','authorizing…');
                  var au=await (await api('/locker/authorize-upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(rec)})).json();
-                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'over quota':'not accepted'); return false; }
+                 // OT3-369: a refused master says which release the server accepts (au.detail).
+                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'over quota':'not accepted'); if(au.detail) wiz.note(au.detail,'err'); return false; }
                  if (row) wiz.set(row,'busy','uploading…');
                  var r=await fetch(au.url,{method:'PUT',body:file});
                  if(!r.ok){ if(row) wiz.set(row,'err','upload failed'); return false; }
                  if (row) wiz.set(row,'busy','verifying…');
                  var conf=await (await api('/locker/uploaded',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(rec)})).json();
-                 if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); return false; }
+                 if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); if(conf.detail) wiz.note(conf.detail,'err'); return false; }
                  if (row) wiz.set(row,'done','uploaded');
                  return true;
                } catch(e){ if(row) wiz.set(row,'err','failed'); return false; }

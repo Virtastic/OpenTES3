@@ -135,7 +135,7 @@ export function lockerRoutes(deps: LockerRouteDeps) {
           }
         }
         const r = await deps.locker.authorizeUpload(accountKey, file);
-        if (!r.ok) { json(res, 200, { ok: false, reason: r.reason }); return true; }
+        if (!r.ok) { json(res, 200, { ok: false, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) }); return true; }
         json(res, 200, { ok: true, url: rebase(r.url, deps.baseFor?.(req)), key: r.key });
         return true;
       }
@@ -144,7 +144,7 @@ export function lockerRoutes(deps: LockerRouteDeps) {
         const file = parseFile((await readJsonBody(req, BODY_LIMIT)) as unknown);
         if (!file) { json(res, 400, { error: 'bad_file' }); return true; }
         const rec = await deps.locker.recordUploaded(accountKey, file);
-        json(res, 200, rec.ok ? { ok: true } : { ok: false, reason: rec.reason });
+        json(res, 200, rec.ok ? { ok: true } : { ok: false, reason: rec.reason, ...(rec.detail ? { detail: rec.detail } : {}) });
         return true;
       }
 

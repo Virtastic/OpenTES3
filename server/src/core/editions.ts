@@ -21,3 +21,15 @@ export function describeEdition(file: string, size: number): string {
   const e = editionOf(file, size);
   return e ? `the ${e.name} copy (${size} bytes)` : `a ${size}-byte copy (an edition this server does not know)`;
 }
+
+/** OT3-369: what a player is told when a master is refused: which file, what they gave, and the
+ *  releases this server accepts (by name and size). One sentence, no hashes. */
+export function expectedEditionText(file: string, size: number): string {
+  const want = KNOWN_EDITIONS.filter((e) => e.sizes[file.toLowerCase()] !== undefined)
+    .map((e) => `${e.name}, ${e.sizes[file.toLowerCase()]} bytes`);
+  const yours = Number.isFinite(size) && size > 0 ? `yours is ${describeEdition(file, size)}` : 'it could not be read';
+  return want.length
+    ? `${file}: ${yours}; this server accepts ${want.join(' or ')} (patched to the final version)`
+    : `${file}: ${yours}; this server does not list an accepted edition for it`;
+}
+
