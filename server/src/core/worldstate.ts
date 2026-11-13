@@ -3909,7 +3909,6 @@ export class WorldState {
     return undefined;
   }
 
-  /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   /** A human op with its request-time half (prePut) already run: a refused or parked put gives
    *  back what came off the server's pack. */
   private async containerOpWith(player: Player, body: LTable, pre: ReturnType<WorldState['prePut']>): Promise<void> {
@@ -3932,6 +3931,7 @@ export class WorldState {
     await this.containerOpWith(player, body, pre);
   }
 
+  /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
