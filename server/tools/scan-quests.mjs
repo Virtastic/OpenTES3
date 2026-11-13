@@ -809,6 +809,8 @@ export function scan(files, opts = {}) {
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
+  // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
+  report.blindSpots = blindSpots(db, sources, report, quests);
   // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").
   const locks = phaseLocks(db.placed, refTables.refs);
   report.locks = { phaseLocked: Object.values(locks).reduce((n, c) => n + Object.keys(c).length, 0),
@@ -851,6 +853,36 @@ export function scan(files, opts = {}) {
 const AMBIENT_GLOBALS = new Set(['mournweather']);
 const DEFINITIONS = ['staged', 'dialogue', 'journal', 'questGlobal', 'storyGlobal', 'all'];
 const CHOSEN = 'questGlobal';
+
+// OT3-359: what the tables cannot see. Statements are counted per command over every script and
+// dialogue result (a command with no table entry changes the shared world on the first player that
+// runs it); the rest come from the report and the quest table. `levelled` = PlaceAtPC/PlaceAtMe
+// spawn runtime refs that no table can name.
+const UNCAPTURED_CMDS = ['rotate', 'setangle', 'playgroup', 'modregion', 'placeatpc', 'placeatme', 'setscale', 'setwind'];
+function blindSpots(db, sources, report, quests) {
+  const statements = Object.fromEntries(UNCAPTURED_CMDS.map((c) => [c, 0]));
+  for (const src of sources) {
+    const text = src.result ?? db.scripts.get(src.from.replace(/^script:/, '')) ?? '';
+    for (const line of text.split(/\r?\n/)) {
+      const body = stripComment(line).trim().replace(/^("[^"]*"|[^\s"]+?)\s*->\s*/, '').toLowerCase();
+      const cmd = body.match(/^(?:if\s+|elseif\s+|while\s+)?([a-z]+)/)?.[1];
+      if (cmd && cmd in statements) statements[cmd]++;
+    }
+  }
+  const qs = Object.values(quests);
+  const re = report.refEffects ?? {};
+  return {
+    statementsWithoutTables: statements,
+    quests: { total: qs.length, factionTagged: qs.filter((q) => q.kind === 'faction').length, main: qs.filter((q) => q.kind === 'main').length },
+    unresolvedTargets: re.unresolved?.total ?? 0,
+    unresolvedByReason: re.unresolved?.byReason ?? {},
+    unattributedEffects: re.unattributed ?? 0,
+    unattributedJournalGated: re.unattributedJournalGated ?? 0,
+    unattributedGlobalsGated: (re.unattributed ?? 0) - (re.unattributedJournalGated ?? 0),
+    startScriptUnresolved: report.unresolved.length,
+    loadOrder: 'the files given on the command line only (the server\'s own mods are not scanned unless listed)',
+  };
+}
 
 function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report) {
   // Script-level reach sets, each closed over StartScript.
@@ -1069,6 +1101,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (r.locks) console.log(`Content locks: ${r.locks.phaseLocked} phase-relevant refs locked (phase-locks.json); ${r.locks.allLocked} locked refs in all`);
   console.log(`Unresolved targets: ${re.unresolved.total} (${Object.entries(re.unresolved.byReason).map(([k, v]) => `${k} ${v}`).join(', ')}); unattributed effects: ${re.unattributed}`);
   for (const [d, v] of Object.entries(re.definitions)) console.log(`  definition ${d}: ${v.effects} effects, ${v.refs} refs, ${v.cells} cells, refs/cell max ${v.refsPerCellMax} p95 ${v.refsPerCellP95}`);
+  const bs = r.blindSpots;
+  if (bs) console.log(`Blind spots: ${Object.entries(bs.statementsWithoutTables).map(([k, v]) => `${k} ${v}`).join(', ')}; ${bs.quests.factionTagged}/${bs.quests.total} quests tagged faction; unresolved ${bs.unresolvedTargets}; unattributed ${bs.unattributedEffects} (${bs.unattributedGlobalsGated} globals-gated)`);
   for (const u of r.unresolved) console.log(`  unresolved: ${u.target} (from ${u.from} line ${u.line})`);
   for (const c of r.cycles) console.log(`  cycle: ${c.join(' -> ')}`);
 }

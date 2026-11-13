@@ -435,3 +435,16 @@ test('phase locks: FLTV / KNAM / TNAM of phase-relevant refs only; a plugin edit
   assert.equal(t2.locks.home[rk('pebble')], undefined);
   assert.ok(t2.locks.home[rk('door_a')]);
 });
+
+// OT3-359: the report counts the blind spots instead of leaving them silent.
+test('report.blindSpots counts uncaptured statements, quest kinds and unattributed effects', () => {
+  const t = run([[...base(), scpt('spinner', 'Begin Spinner\n"akula_door"->Rotate Z 90\n"akula_door"->SetAngle Z 0\nPlaceAtPC "ash_ghoul" 1 64 0\nEnd')]]);
+  const bs = t.report.blindSpots;
+  assert.ok(bs, 'blindSpots is in the report');
+  assert.equal(bs.statementsWithoutTables.rotate, 1);
+  assert.equal(bs.statementsWithoutTables.setangle, 1);
+  assert.equal(bs.statementsWithoutTables.placeatpc, 1);
+  assert.equal(bs.quests.total, Object.keys(t.quests).length);
+  assert.equal(typeof bs.unattributedGlobalsGated, 'number');
+  assert.match(t.stdout, /Blind spots: /);
+});

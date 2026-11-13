@@ -43,6 +43,11 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
 - New accounts are on **probation for 24 hours**: you cannot drop items or put them in shared
   containers (unless the operator turned this off).
 - Single-player and online characters never mix: nothing carries over either way.
+- Lag: the connection is TCP, so a lossy link freezes everything at once for a moment, and melee has no
+  latency compensation: at high ping a swing at a moving NPC can miss more than in single player.
+  (docs/KNOWN-LIMITS-V2.md)
+- No group content yet: world events, festivals and the bounty board are off, and spawns do not scale
+  with party size.
 - Resting and waiting are personal: your clock moves, the shared sky and other players' time do not.
 
 ## 0. Boot & menu
