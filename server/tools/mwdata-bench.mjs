@@ -8,7 +8,7 @@
 //
 //   node tools/mwdata-bench.mjs --base https://host [--clients 20] [--mb 256] [--seconds 120]
 //        [--chunk-kb 2048] [--cookie 'name=value'] [--header 'X-Name: v'] [--json out.json]
-//        [--min-client-mbps 2] [--max-p99-ms 5000] [--player-gb 0.6]
+//        [--data-base https://data.host] [--min-client-mbps 2] [--max-p99-ms 5000] [--player-gb 0.6]
 //
 //   --mb       per client, cap on the bytes fetched (default 256; 0 = the whole library)
 //   --seconds  wall-clock cap for the whole run (default 120)
@@ -41,6 +41,8 @@ export async function runBench(o) {
   const headers = { ...(o.headers ?? {}) };
   if (o.cookie) headers.cookie = o.cookie;
   const base = o.base.replace(/\/$/, '');
+  // OT3-44: with --data-base the manifest still comes from --base (gated) and the chunks from the data origin.
+  const dataBase = (o.dataBase ?? o.base).replace(/\/$/, '');
   const t0 = Date.now();
   const mres = await fetch(`${base}/mwdata-manifest.json`, { headers });
   if (!mres.ok) throw new Error(`manifest: HTTP ${mres.status} (an unverified account gets 404 on purpose: pass --cookie)`);
@@ -61,7 +63,7 @@ export async function runBench(o) {
       const want = ch.end - ch.start + 1;
       const t = Date.now();
       try {
-        const r = await fetch(base + ch.url + (ch.version ? `?v=${ch.version}` : ''), { headers: { ...headers, range: `bytes=${ch.start}-${ch.end}` }, signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now() + 5000)) });
+        const r = await fetch(dataBase + ch.url + (ch.version ? `?v=${ch.version}` : ''), { headers: { ...headers, range: `bytes=${ch.start}-${ch.end}` }, signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now() + 5000)) });
         c.status[r.status] = (c.status[r.status] ?? 0) + 1;
         let got = 0;
         if (r.body) for await (const part of r.body) got += part.length;
@@ -114,6 +116,7 @@ export function parseArgs(argv) {
     if (v === undefined) throw new Error(`${a} needs a value`);
     if (num[a]) { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw new Error(`${a} must be a number`); o[num[a]] = n; }
     else if (a === '--base') o.base = v;
+    else if (a === '--data-base') o.dataBase = v;
     else if (a === '--cookie') o.cookie = v;
     else if (a === '--json') o.json = v;
     else if (a === '--header') { const m = /^([^:]+):\s*(.*)$/.exec(v); if (!m) throw new Error('--header wants "Name: value"'); o.headers[m[1].toLowerCase()] = m[2]; }
