@@ -10658,7 +10658,34 @@ do
     local acSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
     check('the holder beat fingerprints cm with disposition and ai (change-only) and sends it',
       acSrc:find("local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '')", 1, true) ~= nil
-      and acSrc:find('if body then body.cm = cm end', 1, true) ~= nil)
+      and acSrc:find('if body then body.cm = cm; body.ap = ap end', 1, true) ~= nil)
+  end
+  -- OT3-356: the holder's AI package and combat target ride the same beat as `ap`.
+  do
+    local mpPkg = package.loaded['openmw.mp']
+    local oldGet, oldSet = rawget(mpPkg, 'aiState'), rawget(mpPkg, 'setPuppetAiState')
+    local applied
+    rawset(mpPkg, 'aiState', function() return { pkg = 3, targetPlayer = 7 } end)
+    rawset(mpPkg, 'setPuppetAiState', function(o, t, tg) applied = { o = o, t = t, tg = tg } end)
+    local ap = actors.aiPackageState(npc)
+    check('aiState reads the package and an avatar target as a player id', ap and ap.t == 3 and ap.tp == 7 and ap.tr == nil)
+    rawset(mpPkg, 'aiState', function() return { pkg = 99, target = 'mudcrab' } end)
+    ap = actors.aiPackageState(npc)
+    check('an unknown package is none; an NPC target is its record id', ap and ap.t == -1 and ap.tr == 'mudcrab')
+    check('our own avatar as the target is "player" on our puppet',
+      actors.applyAiPackage(npc, { t = 4, tp = 7 }, 7) == true and applied.t == 4 and applied.tg == 'player')
+    check("another player's avatar as the target is no target here",
+      actors.applyAiPackage(npc, { t = 4, tp = 8 }, 7) == true and applied.tg == '')
+    check('an NPC target passes as its record id', actors.applyAiPackage(npc, { t = 3, tr = 'mudcrab' }, 7) == true and applied.tg == 'mudcrab')
+    applied = nil
+    actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = '0,0', disposition = 45, ap = { t = 2 } })
+    check("a holder's ap lands on our puppet through the disposition handler", applied and applied.o == npc and applied.t == 2 and applied.tg == '')
+    rawset(mpPkg, 'aiState', false)
+    rawset(mpPkg, 'setPuppetAiState', false)
+    check('an engine without the bindings: nothing read, nothing applied',
+      actors.aiPackageState(npc) == nil and actors.applyAiPackage(npc, { t = 1 }, 1) == false)
+    rawset(mpPkg, 'aiState', oldGet)
+    rawset(mpPkg, 'setPuppetAiState', oldSet)
   end
   -- F5: a refused follow claim takes the dialogue's package back off our puppet.
   local got = {}

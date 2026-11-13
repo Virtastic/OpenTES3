@@ -537,6 +537,12 @@ namespace MWScript
                     if (!stats.isDead() || !stats.isDeathAnimationFinished())
                     {
                         value = static_cast<Interpreter::Type_Integer>(stats.getAiSequence().getLastRunTypeId());
+                        // OT3-356: a puppet runs no AI; the holder's package is the answer.
+                        int package = -1;
+                        std::string target;
+                        if (MWMP::isPuppet(ptr.getCellRef().getRefNum())
+                            && MWMP::puppetAiState(ptr.getCellRef().getRefNum(), package, target))
+                            value = static_cast<Interpreter::Type_Integer>(package);
                     }
                 }
 
@@ -598,7 +604,15 @@ namespace MWScript
                 runtime.pop();
 
                 bool targetsAreEqual = false;
-                if (actor.getClass().isActor())
+                // OT3-356: a puppet's combat target is the holder's ("player" = ours).
+                int puppetPackage = -1;
+                std::string puppetTarget;
+                const bool mirrored = actor.getClass().isActor() && MWMP::isPuppet(actor.getCellRef().getRefNum())
+                    && MWMP::puppetAiState(actor.getCellRef().getRefNum(), puppetPackage, puppetTarget)
+                    && !puppetTarget.empty();
+                if (mirrored)
+                    targetsAreEqual = ESM::RefId::deserializeText(puppetTarget) == testedTargetId;
+                else if (actor.getClass().isActor())
                 {
                     const MWMechanics::CreatureStats& creatureStats = actor.getClass().getCreatureStats(actor);
                     MWWorld::Ptr targetPtr;

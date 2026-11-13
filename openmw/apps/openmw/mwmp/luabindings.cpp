@@ -841,6 +841,35 @@ namespace MWMP
             out["al"] = stats.isAlarmed();
             return out;
         };
+        // OT3-356: what the holder's copy is doing, for the GetCurrentAIPackage / GetTarget a
+        // client's escort script polls on its puppet. aiState (holder): {pkg=AiPackageTypeId or
+        // -1, target=record id (serialized)?, targetPlayer=avatar's player id?}. setPuppetAiState
+        // (client): pkg and target ("" = none, "player" = our own player) onto a puppet.
+        api["aiState"] = [](sol::this_state state, const sol::object& obj) -> sol::object {
+            if (!obj.is<MWLua::Object>())
+                return sol::nil;
+            MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return sol::nil;
+            sol::table out(state, sol::create);
+            const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            out["pkg"] = static_cast<int>(stats.getAiSequence().getLastRunTypeId());
+            MWWorld::Ptr target;
+            if (stats.getAiSequence().getCombatTarget(target) && !target.isEmpty())
+            {
+                const int player = avatarPlayer(target.getCellRef().getRefNum());
+                if (player > 0)
+                    out["targetPlayer"] = player;
+                else
+                    out["target"] = target.getCellRef().getRefId().serializeText();
+            }
+            return out;
+        };
+        api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setPuppetAiState(obj.as<MWLua::Object>().id(), package, std::string(target));
+        };
         api["setCombatMemory"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& t) {
             if (!obj.is<MWLua::Object>())
                 return;

@@ -132,6 +132,36 @@ function actors.applyCombatMemory(obj, cm)
     return (pcall(mp.setCombatMemory, obj, t))
 end
 
+-- OT3-356: WHAT THE HOLDER'S COPY IS DOING (GetCurrentAIPackage / GetTarget). A client's escort
+-- or follow script polls them on its puppet, which runs no AI: the package read -1 and the target
+-- nothing, so "wait until arrived" never passed. The holder's package type and combat target ride
+-- ActorDisposition as `ap` = {t = type id (-1 none), tr = target record id?, tp = target player
+-- id?}, change-only like `cm`. nil on an engine without the binding.
+function actors.aiPackageState(obj)
+    if not mp.aiState then return nil end
+    local ok, st = pcall(mp.aiState, obj)
+    if not ok or type(st) ~= 'table' then return nil end
+    local t = math.floor(tonumber(st.pkg) or -1)
+    return { t = (t >= -1 and t <= 32) and t or -1,
+        tr = type(st.target) == 'string' and st.target ~= '' and string.sub(st.target, 1, 64) or nil,
+        tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil }
+end
+local function apFp(ap)
+    return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or ''
+end
+-- The receiving half: onto our puppet; an avatar target is "player" when it is our own body.
+function actors.applyAiPackage(obj, ap, ownId)
+    if type(ap) ~= 'table' or not mp.setPuppetAiState then return false end
+    local t = math.floor(tonumber(ap.t) or -1)
+    local target = ''
+    if type(ap.tp) == 'number' then
+        target = (ownId ~= nil and ap.tp == ownId) and 'player' or ''
+    elseif type(ap.tr) == 'string' then
+        target = ap.tr
+    end
+    return (pcall(mp.setPuppetAiState, obj, t, target))
+end
+
 local function withAddr(body, obj)
     local a = actorAddr(obj)
     if not a then return nil end
@@ -471,12 +501,13 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 end)
                 local ai = actors.aiSettings(obj)
                 local cm = actors.combatMemory(obj) -- OT3-505
-                local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '')
+                local ap = actors.aiPackageState(obj) -- OT3-356
+                local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '') .. (ap and ('|' .. apFp(ap)) or '')
                 if okD and type(disp) == 'number' and dispFp ~= tracked.dispVal then
                     tracked.dispVal = dispFp
                     tracked.nextDisp = now + EQUIP_MIN_INTERVAL
                     local body = withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj)
-                    if body then body.cm = cm end
+                    if body then body.cm = cm; body.ap = ap end
                     mp.sendEvent('ActorDisposition', body)
                 end
             end
@@ -1046,6 +1077,7 @@ actors.handlers.MP_ActorDisposition = function(data)
         return
     end
     actors.applyCombatMemory(obj, data.cm) -- OT3-505: only a holder's beat carries it
+    actors.applyAiPackage(obj, data.ap, deps.ownIdFn and deps.ownIdFn()) -- OT3-356: likewise
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
     -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server

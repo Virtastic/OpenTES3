@@ -2297,7 +2297,7 @@ export class WorldState {
       }
       this.personalDisposition?.(player, ref, cellKey, disposition, mod === undefined ? undefined : Math.round(mod));
       if (ai !== undefined) {
-        const { disposition: _mine, mod: _myMod, cm: _cm, ...shared } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505) is the holder's to state
+        const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...shared } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
         // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
         // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
@@ -2383,6 +2383,18 @@ export class WorldState {
         const fh = typeof m['fh'] === 'number' && Number.isFinite(m['fh']) ? Math.max(0, Math.min(4, Math.floor(m['fh']))) : 0;
         out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true };
       } else delete out['cm'];
+    }
+    // OT3-356: the holder's AI package and combat target (GetCurrentAIPackage / GetTarget on a
+    // client's puppet): a type id, a record id or a player id, or nothing.
+    if (name === 'ActorDisposition' && out['ap'] !== undefined) {
+      const ap = out['ap'];
+      if (ap !== null && typeof ap === 'object' && !Array.isArray(ap)) {
+        const a = ap as Record<string, JsLike>;
+        const t = typeof a['t'] === 'number' && Number.isInteger(a['t']) && a['t'] >= -1 && a['t'] <= 32 ? a['t'] : -1;
+        const tr = typeof a['tr'] === 'string' && a['tr'].length > 0 && a['tr'].length <= 64 ? a['tr'] : undefined;
+        const tp = typeof a['tp'] === 'number' && Number.isInteger(a['tp']) && a['tp'] > 0 ? a['tp'] : undefined;
+        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}) };
+      } else delete out['ap'];
     }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
       out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));

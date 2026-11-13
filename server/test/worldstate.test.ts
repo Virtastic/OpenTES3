@@ -747,6 +747,22 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   assert.equal(fromTalker.cm, undefined, "a talker's cm never reaches another screen");
 });
 
+// OT3-356: the holder's AI package (`ap`) relays bounded; a talker cannot state it.
+test('ActorDisposition ap: bounded from the holder, stripped from a talker (OT3-356)', async (t) => {
+  const { bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 50, flee: 10, alarm: 100 }, ap: { t: 3, tp: 2, junk: 'x' } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3, tp: 2 });
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, ap: { t: 99, tr: 'mudcrab' } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: -1, tr: 'mudcrab' }, 'an unknown type is none');
+  bob.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30 }, ap: { t: 1 } });
+  assert.equal(((await bob.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, undefined, "a talker's ap never reaches another screen");
+});
+
 // #229: Fight/Flee/Alarm ride ActorDisposition as `ai`. From the talking client (the
 // dialogue-lock holder) each value is bounded to [0,100] -- out of bounds is refused whole
 // (worldstate.ts `aiOk` beside the disposition bound); from the cell holder it relays verbatim.

@@ -49,6 +49,17 @@ namespace MWMP
     void setPlayerPuppet(ESM::RefNum ref, bool on);
     bool isPlayerPuppet(ESM::RefNum ref);
 
+    /** OT3-356: WHAT THE HOLDER'S COPY IS DOING. A puppet runs no AI, so GetCurrentAIPackage read
+     *  its empty sequence and GetTarget its absent combat target: an escort script polling either
+     *  on a client never progressed. The holder's current package type (AiPackageTypeId, -1 =
+     *  none) and combat target ("" = none, "player" = this client's own player, else the target's
+     *  record id, serialized) are mirrored here by `mp.setPuppetAiState` (actors.lua, the
+     *  ActorDisposition beat's `ap`); aiextensions.cpp reads them for a puppet. Forgotten with
+     *  the puppet. */
+    void setPuppetAiState(ESM::RefNum ref, int package, std::string target);
+    /** False when nothing was mirrored for `ref` (then the engine's own state stands). */
+    bool puppetAiState(ESM::RefNum ref, int& package, std::string& target);
+
     /** Forget every puppet — session loss, world switch. */
     void clearPuppets();
 

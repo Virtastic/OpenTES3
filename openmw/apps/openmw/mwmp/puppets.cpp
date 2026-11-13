@@ -72,6 +72,20 @@ namespace
 
 namespace MWMP
 {
+    namespace
+    {
+        struct PuppetAiState
+        {
+            int mPackage = -1;
+            std::string mTarget;
+        };
+        std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq>& puppetAi()
+        {
+            static std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
     void setPuppet(ESM::RefNum ref, bool on)
     {
         if (on)
@@ -80,7 +94,29 @@ namespace MWMP
         {
             puppets().erase(ref);
             playerPuppets().erase(ref);
+            puppetAi().erase(ref);
         }
+    }
+
+    void setPuppetAiState(ESM::RefNum ref, int package, std::string target)
+    {
+        if (!isPuppet(ref))
+            return;
+        PuppetAiState& state = puppetAi()[ref];
+        state.mPackage = package;
+        state.mTarget = std::move(target);
+    }
+
+    bool puppetAiState(ESM::RefNum ref, int& package, std::string& target)
+    {
+        if (puppetAi().empty())
+            return false;
+        const auto it = puppetAi().find(ref);
+        if (it == puppetAi().end())
+            return false;
+        package = it->second.mPackage;
+        target = it->second.mTarget;
+        return true;
     }
 
     bool isPuppet(ESM::RefNum ref)
@@ -108,6 +144,7 @@ namespace MWMP
     {
         puppets().clear();
         playerPuppets().clear();
+        puppetAi().clear();
         pending().clear();
     }
 
