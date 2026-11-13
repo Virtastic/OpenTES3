@@ -1175,11 +1175,28 @@ test('an empty seed from the holder is served, not asked for again', async (t) =
 });
 
 test('a holder that never answers: the first opener seeds after the wait (fallback)', async (t) => {
-  const { peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 150 });
+  const { server, peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 150 });
+  // OT3-322: the game files place this ref (ref-positions.json), so a fallback may seed it.
+  server.world.contentRefPos = (cell, key) => (cell === '0,0' && key === 'c:77:0' ? { x: 0, y: 0, z: 0 } : undefined);
   bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });
   await peer.waitEvent('ContainerSeedAsk');
   const st = (await bob.waitEvent('ContainerState')).value as { items: unknown };
   assert.deepEqual(st.items, [{ id: 'ash_yam', n: 9 }]);
+});
+
+// OT3-322 (review 2026-11-13): the holder stays silent for a ref it cannot find, so a fallback
+// for a MADE-UP ref made the opener's declared contents canonical: items from nothing.
+test('a holder that never answers about a ref nobody knows: no fallback seed', async (t) => {
+  const { server, peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 100 });
+  server.world.contentRefPos = () => undefined;
+  const FAKE = { __refnum: { index: 999_999, contentFile: 0 } };
+  bob.sendEvent('ContainerOpen', { ref: FAKE, cellKey: '0,0', contents: [{ id: 'gold_001', n: 40_000 }, { id: 'daedric_longsword', n: 100 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  await new Promise((r) => setTimeout(r, 250));
+  bob.sendEvent('ContainerOpRequest', { ref: FAKE, cellKey: '0,0', opId: 1, op: 'take', itemId: 'daedric_longsword', n: 100 });
+  const res = (await bob.waitEvent('ContainerOpResult')).value as { ok: boolean; reason?: string };
+  assert.equal(res.ok, false, 'a made-up container was seeded from the declared contents');
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0);
 });
 
 test('containerSeedFallback = false: no answer leaves the container unseeded', async (t) => {

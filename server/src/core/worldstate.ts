@@ -3611,12 +3611,27 @@ export class WorldState {
     if (!ask) return;
     this.seedAsks.delete(k);
     const waiters = ask.waiters.filter((w) => this.online(w.player));
-    log('warn', 'world.container_seed_timeout', { cellKey, key: k.slice(cellKey.length + 1), waiters: waiters.length, ops: ask.ops.length, fallback: this.seedFallback });
-    if (this.seedFallback && waiters.length) {
+    const refKey = k.slice(cellKey.length + 1);
+    // OT3-322 (review 2026-11-13): the fallback makes a HUMAN's declared contents canonical, and
+    // the holder stays silent for a ref it cannot find -- so a made-up ref was a container of
+    // anything (512 stacks, 50k gold) per request. Only a ref the world knows exists falls back:
+    // one the game files place (ref-positions.json), an object the server placed, or a corpse
+    // whose death it recorded. Anything else waits, as with containerSeedFallback = false.
+    const fallback = this.seedFallback && waiters.length > 0 && await this.fallbackSeedable(cellKey, refKey);
+    log('warn', 'world.container_seed_timeout', { cellKey, key: refKey, waiters: waiters.length, ops: ask.ops.length, fallback });
+    if (this.seedFallback && waiters.length && !fallback) metrics.wireChecks.inc({ check: 'seed_fallback_unknown_ref', result: 'refused' });
+    if (fallback) {
       await this.containerOpen(waiters[0]!.player, waiters[0]!.body, 'fallback');
       for (const w of waiters.slice(1)) await this.containerOpen(w.player, w.body, 'answered');
     }
     for (const o of ask.ops) if (this.online(o.player)) await this.containerOp(o.player, o.body);
+  }
+
+  /** OT3-322: a ref the world knows exists, so a human's roll for it may seed it (seedTimedOut). */
+  private async fallbackSeedable(cellKey: string, refKey: string): Promise<boolean> {
+    if (this.contentRefPos?.(cellKey, refKey) !== undefined) return true;
+    const doc = await this.cells.get(cellKey);
+    return doc.placed[refKey] !== undefined || doc.actorDeaths?.[refKey] !== undefined;
   }
 
   private async containerOpen(player: Player, body: LTable, mode: 'open' | 'answered' | 'fallback' = 'open'): Promise<void> {
