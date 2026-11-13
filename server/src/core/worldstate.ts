@@ -2851,7 +2851,7 @@ export class WorldState {
     }
     // The drop is going ahead, so whatever credit backed it is now spent (see setInventoryDebit).
     const doc = await this.cells.get(cellKey);
-    if (!player.system && !actor) this.expireLitter(doc, cellKey, player.accountKey);
+    if (!player.system && !actor) this.expireLitter(doc, cellKey, player.accountKey, player);
     // Refused BEFORE the debit: a drop that is not going ahead must not spend the credit that
     // backed it, or the item is gone from the count and never appears on the ground.
     if (Object.keys(doc.placed).length >= MAX_PLACED_PER_CELL) {
@@ -2893,8 +2893,12 @@ export class WorldState {
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name });
   }
 
+  static readonly LITTER_EXPIRED_TEXT = 'Items you drop are temporary: your oldest drop here has vanished to make room. Store things you want to keep in a container.';
+  private readonly litterWarnAt = new Map<string, number>();
+
   // OT3-167: make room for one more human drop. Oldest = lowest netId (allocNetId is monotonic).
-  private expireLitter(doc: CellDoc, cellKey: string, accountKey: string): void {
+  private expireLitter(doc: CellDoc, cellKey: string, accountKey: string, dropper?: Player): void {
+    let ownExpired = 0;
     const litter = Object.entries(doc.placed)
       .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true)
       .sort(([, a], [, b]) => a.netId - b.netId);
@@ -2914,6 +2918,16 @@ export class WorldState {
       delete doc.containers[key];
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
       log('info', 'world.litter_expired', { cellKey, netId: p.netId, recordId: p.recordId, account: p.byAccount });
+      if (p.byAccount === accountKey) ownExpired++;
+    }
+    // OT3-449: tell the dropper that drops are transient, at most once a minute so a full cell
+    // does not turn every drop into a notice.
+    if (dropper && ownExpired > 0) {
+      const now = Date.now();
+      if (now - (this.litterWarnAt.get(accountKey) ?? 0) > 60_000) {
+        this.litterWarnAt.set(accountKey, now);
+        dropper.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.LITTER_EXPIRED_TEXT });
+      }
     }
     if (expire.length) this.cells.markDirty(cellKey);
   }

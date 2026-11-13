@@ -201,6 +201,9 @@ test('litter caps: a drop past the per-account or per-cell cap expires the oldes
   a.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'gold_001', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1 });
   await a.waitEvent('ObjectSpawnAck');
   assert.equal(((await b.waitEvent('ObjectDelete')).value as { net?: number }).net, ids[0]);
+  // OT3-449: the dropper is told the drop is temporary.
+  const warn = await a.waitEvent('ChatMessage', (v) => /temporary/.test((v as { text?: string }).text ?? ''));
+  assert.equal((warn.value as { channel?: string }).channel, 'server');
 
   // Bob is far under his own cap, but the cell is full: the oldest drop in the cell goes.
   b.sendEvent('ObjectSpawnRequest', { tempId: 2, recordId: 'gold_001', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1 });
