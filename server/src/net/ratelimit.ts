@@ -30,13 +30,21 @@ export class TokenBucket {
  * disconnected an honest player mid-fight. Over the bucket, take() answers 'over' (the caller
  * still handles the message and counts it) until the overrun has lasted `sustainMs` without the
  * bucket recovering, then 'kick'.
+ *
+ * OT3-322 (review 2026-11-13): an 'over' message is still HANDLED, so the overrun is also bounded
+ * by VOLUME: the bucket runs into debt (negative tokens) and a debt beyond `sustainMs` worth of
+ * the rate is a kick at once. Without it a client flooding at socket speed had every message
+ * handled for 3 s, rested until the bucket was half full, and did it again (no rate limit).
+ * An honest post-stall backlog of up to burst + sustainMs worth of the rate still passes.
  */
 export class SustainedBucket {
   private tokens: number;
   private last: number | undefined;
   private overSince: number | undefined;
+  private readonly maxDebt: number;
   constructor(private readonly ratePerSec: number, private readonly burst: number, private readonly sustainMs = 3_000) {
     this.tokens = burst;
+    this.maxDebt = (ratePerSec * sustainMs) / 1000;
   }
   take(n: number, now = Date.now()): 'ok' | 'over' | 'kick' {
     this.tokens = Math.min(this.burst, this.tokens + ((now - (this.last ?? now)) / 1000) * this.ratePerSec);
@@ -45,8 +53,9 @@ export class SustainedBucket {
     // the bucket scraped empty (one message per refilled token) is still overrunning.
     if (this.overSince !== undefined && this.tokens >= this.burst / 2) this.overSince = undefined;
     if (this.tokens >= n && this.overSince === undefined) { this.tokens -= n; return 'ok'; }
-    this.tokens = Math.max(0, this.tokens - n);
+    this.tokens -= n;
     this.overSince ??= now;
+    if (this.tokens < -this.maxDebt) return 'kick';
     return now - this.overSince >= this.sustainMs ? 'kick' : 'over';
   }
 }

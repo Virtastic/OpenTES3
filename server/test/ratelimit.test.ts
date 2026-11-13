@@ -21,7 +21,7 @@ test('rate limits', async (t) => {
     const c = await TestClient.connect(server.port);
     await c.joinAsNew('Flooder');
     await c.waitEvent('PlayerList');
-    for (let i = 0; i < 50 && !c.isClosed; i++) c.sendEvent('ChatSend', { text: `spam ${i}` });
+    for (let i = 0; i < 2000 && !c.isClosed; i++) c.sendEvent('ChatSend', { text: `spam ${i}` }); // OT3-322: past burst + 3 s of debt
     await c.waitDisconnect('RATE');
     await c.closed;
   });

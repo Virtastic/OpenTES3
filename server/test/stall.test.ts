@@ -69,6 +69,24 @@ test('the message bucket: a post-stall backlog is handled, only a sustained over
   assert.equal(v, 'kick');
 });
 
+test('OT3-322: the message bucket bounds an overrun by volume, not only by time', () => {
+  // A flood at socket speed: every 'over' message is handled, so without a volume bound 3 s of
+  // it was unlimited. Burst (300) + 3 s of the rate (180) is all one instant may carry.
+  const b = new SustainedBucket(60, 300, 3_000);
+  const t0 = 2_000_000;
+  let handled = 0;
+  for (let i = 0; i < 100_000; i++) { if (b.take(1, t0) === 'kick') break; handled++; }
+  assert.ok(handled <= 300 + 180, `handled ${handled} messages in one instant`);
+  // An honest backlog that size (an 8 s stall at the full rate) is not a kick.
+  const h = new SustainedBucket(60, 300, 3_000);
+  for (let i = 0; i < 300 + 179; i++) assert.notEqual(h.take(1, t0), 'kick', `kicked at ${i}`);
+  // The byte bucket the same way: 4 x 64 KB burst + 3 s of 64 KB/s, then a kick.
+  const bytes = new SustainedBucket(65536, 262144, 3_000);
+  let sent = 0;
+  while (bytes.take(16384, t0) !== 'kick') { sent += 16384; assert.ok(sent < 10_000_000, 'never kicked'); }
+  assert.ok(sent <= 262144 + 3 * 65536);
+});
+
 test('an honest 5 s stall of combat events (12/s) does not disconnect', async (t) => {
   const { c } = await world(t);
   for (let i = 0; i < 120; i++) c.sendEvent('PlayerLevel', { level: 1 });

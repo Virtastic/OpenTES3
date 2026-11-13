@@ -168,8 +168,8 @@ test('metrics: counters move through a real session', async (t) => {
     const c = await TestClient.connect(server.port);
     c.hello();
     await c.waitJson('SessionHelloOk');
-    // msgsPerSec is 60 by default and the bucket burst equals the rate.
-    for (let i = 0; i < 200; i++) c.sendJson({ t: 'SessionPing', clientTime: i });
+    // msgsPerSec is 60 by default, burst 300, and an overrun may run 180 into debt (OT3-322).
+    for (let i = 0; i < 2000 && !c.isClosed; i++) c.sendJson({ t: 'SessionPing', clientTime: i });
     await c.waitDisconnect('RATE');
     await c.closed;
     assert.ok((sample(renderMetrics(), 'omwmp_rate_limited_total{budget="msgs"}') ?? 0) >= 1);
