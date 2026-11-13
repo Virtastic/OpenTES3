@@ -19,6 +19,7 @@ local I = require('openmw.interfaces')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
+local shared = require('scripts.mp.shared') -- OT3-447: isBoundRecord
 
 local Actor = types.Actor
 local NPC = types.NPC
@@ -529,22 +530,7 @@ end
 -- BOUND ITEMS ARE NOT POSSESSIONS. A Bound Dagger exists for the spell's duration and the
 -- engine takes it back; the doc recorded it like any dagger, so a relog inside the window
 -- granted a permanent one. The engine names every bound record in a GMST; skip those.
-local boundIds = nil
-local function isBoundRecord(id)
-    if boundIds == nil then
-        boundIds = {}
-        pcall(function()
-            for _, name in ipairs({ 'sMagicBoundBattleAxeID', 'sMagicBoundCuirassID', 'sMagicBoundDaggerID',
-                'sMagicBoundGlovesID', 'sMagicBoundHelmID', 'sMagicBoundLongbowID', 'sMagicBoundLongswordID',
-                'sMagicBoundMaceID', 'sMagicBoundShieldID', 'sMagicBoundSpearID', 'sMagicBoundBootsID',
-                'sMagicBoundLeftGauntletID', 'sMagicBoundRightGauntletID' }) do
-                local v = core.getGMST(name)
-                if type(v) == 'string' and v ~= '' then boundIds[string.lower(v)] = true end
-            end
-        end)
-    end
-    return boundIds[string.lower(tostring(id))] == true
-end
+local function isBoundRecord(id) return shared.isBoundRecord(core, id) end
 
 local function snapInventory()
     local counts, order = {}, {}

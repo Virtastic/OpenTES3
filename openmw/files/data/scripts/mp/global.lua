@@ -499,7 +499,13 @@ local function pushEquipmentToPuppet(id)
         -- frame, each reading 0 because adds land at the end of it, so every equipped item was
         -- granted three times -- a player in heavy armour spawned carrying three sets.
         local key = 'p:' .. kit.idKey(id)
-        if reconcile.held(inventory, key, grantId) == 0 then
+        -- OT3-447 (combat #15): A BOUND ITEM IS THE AVATAR'S OWN EFFECT'S. The owner's Bound
+        -- Dagger effect reaches the avatar (avatars.lua), whose engine conjures the blade and takes
+        -- it back at expiry; one fabricated here first was a second, permanent one beside it.
+        -- The slot still rides MP_Equip, which waits for the conjured item to land.
+        if mp.isSystem() and shared.isBoundRecord(core, grantId) then
+            -- nothing to grant
+        elseif reconcile.held(inventory, key, grantId) == 0 then
             local okc, item = pcall(function() return world.createObject(grantId) end)
             if okc then
                 reconcile.moveInto(item, inventory, key, grantId)

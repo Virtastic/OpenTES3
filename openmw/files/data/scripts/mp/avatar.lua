@@ -390,6 +390,11 @@ end
 -- _onSkillUse; armour through the I.MPAvatar interface local.lua calls when it finds no
 -- SkillProgression on the body.
 local SKILL_USE_FORWARDED = { block = true, lightarmor = true, mediumarmor = true, heavyarmor = true, unarmored = true }
+-- OT3-447: the weapon skills too, a successful hit only (useType 0). This body's blow is the
+-- real one (npc.cpp / combat.cpp count it for an avatar); the owner's own swing hit a puppet and
+-- was cancelled, so player.lua counts only these for the weapon skills.
+local WEAPON_SKILL_HIT = { shortblade = true, longblade = true, bluntweapon = true, axe = true, spear = true,
+    marksman = true, handtohand = true }
 -- Fall probe (backlog 341, s147 diagnostic): isOnGround takes an LObject, so the read has to
 -- happen here. The airborne top is tracked; the landing goes to global.lua, which prints.
 local fallTop = nil
@@ -406,7 +411,7 @@ local function fallProbe()
 end
 
 local function forwardSkillUse(skillid, useType)
-    if not SKILL_USE_FORWARDED[skillid] then return end
+    if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)) then return end
     core.sendGlobalEvent('mpAvatarSkillUse', { obj = self.object, skill = skillid, useType = useType or 0 })
 end
 

@@ -32,6 +32,27 @@ function shared.shortestArc(a)
     return a
 end
 
+-- A BOUND ITEM (Bound Dagger, Bound Cuirass...): the engine names each record in a GMST. `core`
+-- is passed in (this file stays pure); the set is read once. identity.lua keeps them out of the
+-- doc; global.lua (OT3-447) does not fabricate one on an avatar, whose own effect conjures it.
+local boundIds = nil
+local BOUND_GMSTS = { 'sMagicBoundBattleAxeID', 'sMagicBoundCuirassID', 'sMagicBoundDaggerID',
+    'sMagicBoundGlovesID', 'sMagicBoundHelmID', 'sMagicBoundLongbowID', 'sMagicBoundLongswordID',
+    'sMagicBoundMaceID', 'sMagicBoundShieldID', 'sMagicBoundSpearID', 'sMagicBoundBootsID',
+    'sMagicBoundLeftGauntletID', 'sMagicBoundRightGauntletID' }
+function shared.isBoundRecord(core, id)
+    if boundIds == nil then
+        boundIds = {}
+        pcall(function()
+            for _, name in ipairs(BOUND_GMSTS) do
+                local v = core.getGMST(name)
+                if type(v) == 'string' and v ~= '' then boundIds[string.lower(v)] = true end
+            end
+        end)
+    end
+    return boundIds[string.lower(tostring(id))] == true
+end
+
 -- setEquipment only works once the granted items exist in the inventory (createObject+moveInto
 -- lands a frame or more later): wait until every pending record is there or the deadline
 -- passes, then equip. Returns true once it has tried, and the caller drops `pending`.

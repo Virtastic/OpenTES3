@@ -1978,7 +1978,13 @@ do
   check('avatar.lua forwards the armour/block family only',
     fam ~= nil and fam:find('block = true', 1, true) ~= nil and fam:find('unarmored = true', 1, true) ~= nil
     and fam:find('heavyarmor = true', 1, true) ~= nil and not fam:find('blade', 1, true)
-    and av:find('if not SKILL_USE_FORWARDED[skillid] then return end', 1, true) ~= nil, tostring(fam))
+    and av:find('if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)) then return end', 1, true) ~= nil, tostring(fam))
+  -- OT3-447: the weapon skills follow the avatar's real hit; the owner drops its own roll's use.
+  local wfam = av:match('local WEAPON_SKILL_HIT = (%b{})')
+  check("avatar.lua forwards a weapon skill's successful hit; player.lua drops the local one",
+    wfam ~= nil and wfam:find('longblade = true', 1, true) ~= nil and wfam:find('marksman = true', 1, true) ~= nil
+    and p:find("if type(params) == 'table' and (params.useType or 0) == 0 and params.mpForwarded ~= true then return false end", 1, true) ~= nil
+    and p:find("addSkillUsedHandler(guard.hook('player.weaponUseGate', weaponUseGate))", 1, true) ~= nil, tostring(wfam))
   check('global.lua sends the use to the server as AvatarSkillUse with the owner id',
     g:find("mp.sendEvent('AvatarSkillUse', { id = id, skill = data.skill, useType = data.useType or 0 })", 1, true) ~= nil)
   -- THE DELIVERY INVARIANT. Server events reach Lua ONLY as global events (netmanager.cpp:
@@ -2003,7 +2009,7 @@ do
   end
   check('player.lua counts MP_SelfSkillUse through I.SkillProgression',
     p:find('MP_SelfSkillUse = function(data)', 1, true) ~= nil
-    and p:find('pcall(I.SkillProgression.skillUsed, data.skill, { useType = data.useType or 0 })', 1, true) ~= nil)
+    and p:find('pcall(I.SkillProgression.skillUsed, data.skill, { useType = data.useType or 0, mpForwarded = true })', 1, true) ~= nil)
   -- #309: the use latch survives a stagger.
   check('avatar.lua keeps useLatch armed while the body is knocked down or in hit recovery',
     av:find('if not (mp.isKnockedDown(self.object)) then useLatch = false end', 1, true) ~= nil
@@ -2202,6 +2208,13 @@ do
       and not sh.isChargenCell('Vivec, Census and Excise Office') and not sh.isChargenCell(nil)
       and g:find('local isChargenCell = shared.isChargenCell', 1, true) ~= nil
       and ob:find('local isChargenCell = shared.isChargenCell', 1, true) ~= nil)
+    -- OT3-447 (combat #15): bound records by GMST; the peer never fabricates one on an avatar.
+    local gm = { sMagicBoundDaggerID = 'bound_dagger', sMagicBoundCuirassID = 'Bound_Cuirass' }
+    local fakeCore = { getGMST = function(n) return gm[n] end }
+    check('shared.isBoundRecord reads the bound GMSTs (any case); global.lua skips the avatar fabrication for one',
+      sh.isBoundRecord(fakeCore, 'Bound_Dagger') and sh.isBoundRecord(fakeCore, 'bound_cuirass')
+      and not sh.isBoundRecord(fakeCore, 'iron dagger')
+      and g:find('if mp.isSystem() and shared.isBoundRecord(core, grantId) then', 1, true) ~= nil)
     check('shared.cellKeyOf: grid for an exterior, lowercased name inside, nil for no cell',
       sh.cellKeyOf({ isExterior = true, gridX = -2, gridY = 3 }) == '-2,3'
       and sh.cellKeyOf({ isExterior = false, name = 'Balmora, Guild of Mages' }) == 'balmora, guild of mages'
@@ -11847,9 +11860,9 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the teleport-door overlay hook runs through guard.hook (a throw there kept the door shut)',
     gl:find("I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)", 1, true) ~= nil)
-  check('interface hooks in mp/*.lua: 9 reviewed sites (3 guarded: skillUsed, companion onHit, door overlay; 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
-    n == 9, n .. ': ' .. table.concat(sites, ' '))
-  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 3 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 3)
+  check('interface hooks in mp/*.lua: 10 reviewed sites (4 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay; 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
+    n == 10, n .. ': ' .. table.concat(sites, ' '))
+  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 4 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 4)
   package.loaded['scripts.mp.guard'] = nil
 end
 

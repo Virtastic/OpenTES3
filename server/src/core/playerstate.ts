@@ -1679,6 +1679,11 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
 // per owner: a hit lands a few times a second at most, so 10/s is generous for play and
 // useless as a trainer.
 const SKILL_USE_SKILLS = new Set(['block', 'lightarmor', 'mediumarmor', 'heavyarmor', 'unarmored']);
+// OT3-447 (combat #9): THE AVATAR'S HIT IS THE REAL ONE. The owner's local swing hits an AI-off
+// puppet and is cancelled, so its skill use followed a cosmetic roll; the peer's avatar resolves
+// the blow (npc.cpp / combat.cpp isPlayerOrAvatar) and forwards a successful hit (useType 0)
+// for the weapon skills too. The owner's client counts only these (player.lua weaponUseGate).
+const SKILL_USE_WEAPON = new Set(['shortblade', 'longblade', 'bluntweapon', 'axe', 'spear', 'marksman', 'handtohand']);
 const SKILL_USE_WINDOW_MS = 1_000;
 const SKILL_USE_PER_WINDOW = 10;
 const skillUseWindow = new WeakMap<Player, { at: number; n: number }>();
@@ -1690,8 +1695,9 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
   const id = finite(e.get('id'));
   const skill = e.get('skill');
   const useType = finite(e.get('useType'));
-  if (id === undefined || typeof skill !== 'string' || !SKILL_USE_SKILLS.has(skill)) return;
+  if (id === undefined || typeof skill !== 'string') return;
   if (useType === undefined || !Number.isInteger(useType) || useType < 0 || useType > 3) return;
+  if (!SKILL_USE_SKILLS.has(skill) && !(SKILL_USE_WEAPON.has(skill) && useType === 0)) return;
   const p = ctx.roster.get(id);
   if (!p || p.system === true || !p.inWorld || !avatarOwner(ctx, sender, p)) return;
   const now = Date.now();

@@ -1776,6 +1776,22 @@ local function disableMenuPause()
     end
 end
 
+-- OT3-447 (combat #9): A WEAPON SKILL GROWS FROM THE AVATAR'S HIT. This engine's swing hits an
+-- AI-off puppet and is cancelled (puppet.lua onHitIntercept); the peer's avatar swings for real
+-- and its successful hit comes back as MP_SelfSkillUse (avatar.lua, `mpForwarded`). The local
+-- roll's own successful-hit use is dropped, so the skill follows the blow that landed, once.
+local WEAPON_SKILL_HIT = { shortblade = true, longblade = true, bluntweapon = true, axe = true, spear = true,
+    marksman = true, handtohand = true }
+local function weaponUseGate(skillid, params)
+    if mp.isSystem() or not WEAPON_SKILL_HIT[skillid] then return end
+    if type(params) == 'table' and (params.useType or 0) == 0 and params.mpForwarded ~= true then return false end
+end
+pcall(function()
+    if I.SkillProgression and I.SkillProgression.addSkillUsedHandler then
+        I.SkillProgression.addSkillUsedHandler(guard.hook('player.weaponUseGate', weaponUseGate))
+    end
+end)
+
 local script = {
     engineHandlers = {
         onInit = disableMenuPause,
@@ -1957,7 +1973,7 @@ local script = {
         -- only engine with our SkillProgression, so the use is counted here.
         MP_SelfSkillUse = function(data)
             if not (data and data.skill and I.SkillProgression) then return end
-            pcall(I.SkillProgression.skillUsed, data.skill, { useType = data.useType or 0 })
+            pcall(I.SkillProgression.skillUsed, data.skill, { useType = data.useType or 0, mpForwarded = true })
         end,
         -- OT3-322: the server refused a fall of attribute damage it saw no cause for (curecheck.ts);
         -- put the damage back so the sheet shows what the world holds.

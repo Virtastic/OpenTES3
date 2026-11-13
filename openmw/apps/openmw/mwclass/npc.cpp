@@ -699,7 +699,9 @@ namespace MWClass
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& store = world->getStore().get<ESM::GameSetting>();
 
-        if (ptr == MWMechanics::getPlayer())
+        // OT3-447: the avatar's too: on the sim peer its blow is the real one, and avatar.lua forwards
+        // the use to the owner (the owner's own swing hit a puppet and is not counted).
+        if (MWMechanics::isPlayerOrAvatar(ptr))
         {
             ESM::RefId weapskill = ESM::Skill::HandToHand;
             if (!weapon.isEmpty())
@@ -708,8 +710,7 @@ namespace MWClass
         }
 
         // The sneak-attack critical is the avatar's too (backlog 308): the peer swings for a
-        // player, and the row-90 fix reached ranged only. The weapon skill use above stays
-        // player-only (the owner's client claims its own), the message box too.
+        // player, and the row-90 fix reached ranged only. The message box stays player-only.
         if (MWMechanics::isPlayerOrAvatar(ptr))
         {
             const MWMechanics::AiSequence& seq = victim.getClass().getCreatureStats(victim).getAiSequence();

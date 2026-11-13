@@ -1,8 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // Backlog 307: the peer's avatar takes a hit on its armour or blocks; the use reaches the
-// OWNER as SelfSkillUse so their I.SkillProgression counts it. Armour/block family only,
-// world peer only, bounded per owner.
+// OWNER as SelfSkillUse so their I.SkillProgression counts it. Armour/block family, and (OT3-447)
+// a weapon skill's successful hit; world peer only, bounded per owner.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ async function world(t: { after(fn: () => unknown): void }) {
 
 const settle = () => new Promise((r) => setTimeout(r, 300));
 
-test('an armour/block use on the avatar reaches the owner; other skills and forgeries do not', async (t) => {
+test('an armour/block use or a weapon hit on the avatar reaches the owner; other skills and forgeries do not', async (t) => {
   const { server, peer, a } = await world(t);
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
@@ -41,7 +41,12 @@ test('an armour/block use on the avatar reaches the owner; other skills and forg
   const got = await a.waitEvent('SelfSkillUse');
   assert.deepEqual(got.value, { skill: 'heavyarmor', useType: 0 });
 
-  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'longblade', useType: 0 }); // not the family
+  // OT3-447: a weapon skill's successful hit (useType 0) is the avatar's real blow; forwarded.
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'longblade', useType: 0 });
+  assert.deepEqual((await a.waitEvent('SelfSkillUse')).value, { skill: 'longblade', useType: 0 });
+
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'longblade', useType: 1 }); // not a hit
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'alchemy', useType: 0 }); // not the family
   peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'block', useType: 7 }); // no such use type
   b.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'block', useType: 0 }); // not the peer
   await settle();

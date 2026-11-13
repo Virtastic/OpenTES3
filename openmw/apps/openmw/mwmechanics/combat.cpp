@@ -293,7 +293,8 @@ namespace MWMechanics
                 resistNormalWeapon(victim, attacker, projectile, damage);
             applyWerewolfDamageMult(victim, projectile, damage);
 
-            if (attacker == getPlayer())
+            // OT3-447: the avatar's arrow is the real one on the sim peer (avatar.lua forwards the use)
+            if (isPlayerOrAvatar(attacker))
                 attacker.getClass().skillUsageSucceeded(attacker, weaponSkill, ESM::Skill::Weapon_SuccessfulHit);
 
             const MWMechanics::AiSequence& sequence = victim.getClass().getCreatureStats(victim).getAiSequence();
