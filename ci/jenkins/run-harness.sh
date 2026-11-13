@@ -43,7 +43,15 @@ ls -la play/openmw.wasm play/openmw.data
 
 echo "==> harness image on top of $PEER"
 docker tag "$PEER" openmw-simpeer:local
-docker build --no-cache -t openmw-harness-peer:local -f wasm-build/Dockerfile.harness-peer . >/dev/null
+# OT3-256: HARNESS_RENDERER=webgpu adds the Vulkan loader + Mesa ICDs to the image (WEBGPU=1) and
+# runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with the GPU, webgpu-swiftshader without). It
+# needs an engine baked with OMW_WEBGPU=1; the harness stops a client that fell back to WebGL2.
+# Unset or webgl2 (the default): the image and every flag are exactly as before.
+HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
+case "$HARNESS_RENDERER" in webgl2|webgpu) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2 or webgpu (got $HARNESS_RENDERER)"; exit 1;; esac
+WEBGPU_BUILD_ARG=""
+[ "$HARNESS_RENDERER" = webgpu ] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"
+docker build --no-cache ${WEBGPU_BUILD_ARG} -t openmw-harness-peer:local -f wasm-build/Dockerfile.harness-peer . >/dev/null
 
 mkdir -p "$OUT"
 echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
@@ -78,6 +86,14 @@ GPU_ARGS=""
 if [ "${HARNESS_GPU:-0}" != "0" ] && docker info 2>/dev/null | grep -q 'Runtimes:.*nvidia'; then
   GPU_ARGS="--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all -v $HOST_SRC/ci/jenkins/nvidia:/nvjson:ro -e __EGL_VENDOR_LIBRARY_FILENAMES=/nvjson/10_nvidia.json -e SMOKE_GL=angle-gpu"
   echo "==> GPU: the harness renders on the box's NVIDIA GPU (HARNESS_GPU=0 to turn off)"
+fi
+# OT3-256: the WebGPU mode, after the GPU decision (a later -e SMOKE_GL wins over the one in GPU_ARGS).
+if [ "$HARNESS_RENDERER" = webgpu ]; then
+  if [ -n "$GPU_ARGS" ]; then
+    GPU_ARGS="$GPU_ARGS -e SMOKE_GL=webgpu-gpu"; echo "==> renderer: WebGPU on the box's GPU through Vulkan"
+  else
+    GPU_ARGS="-e SMOKE_GL=webgpu-swiftshader"; echo "==> renderer: WebGPU on SwiftShader Vulkan (CPU)"
+  fi
 fi
 # PARALLEL LANES (HARNESS_LANES, default 1). Each lane is its own container -- its own network
 # namespace, play server, game servers and ports -- running every Nth scenario of the list.

@@ -7,6 +7,8 @@
 //
 // Usage: node wasm-build/mp-harness.mjs [s01 s03 ...]   (default: all scenarios, sorted)
 // Env:   SMOKE_GL=swiftshader  -> software GL (default: real GPU via ANGLE Metal, like smoke.mjs)
+//        SMOKE_GL=webgpu-gpu|webgpu-swiftshader -> the client on WebGPU (?renderer=webgpu; needs an
+//        OMW_WEBGPU=1 engine; fails fast if the page falls back to WebGL2). wasm-build/gpu-modes.mjs
 //
 // Each scenario gets a FRESH server (ephemeral port, throwaway data dir) so account state can
 // never leak between runs; account names are additionally suffixed with a per-run id. Teardown
@@ -21,6 +23,7 @@ import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict } from './gpu-modes.mjs'; // OT3-256
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
 const SCENARIO_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -497,7 +500,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // Vulkan, so the GL surface is ANGLE's rather than SwiftShader's. On a GPU-less Linux box that
   // is the one to reach for. `angle-gpu` is ANGLE on the box's real GPU through EGL (the
   // builder's Tesla M40; ci/jenkins/run-harness.sh sets it when Docker has the nvidia runtime).
-  const glArgs = process.env.SMOKE_GL === 'angle-gpu'
+  // OT3-256: SMOKE_GL=webgpu-gpu|webgpu-swiftshader runs the client on WebGPU (gpu-modes.mjs);
+  // null for every mode below, which keep their flags exactly.
+  const gpuMode = webgpuMode(process.env.SMOKE_GL);
+  const glArgs = gpuMode ? gpuMode.chromeArgs
+    : process.env.SMOKE_GL === 'angle-gpu'
     ? ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist']
     : process.env.SMOKE_GL === 'swiftshader'
     ? ['--use-gl=swiftshader', '--enable-unsafe-swiftshader']
@@ -549,9 +556,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // opts.rawPath (OT3-278, s300): a page path on the play server opened AS IS -- no world
   // query, no mp=/mpauto, no fragment -- e.g. '/' (the chooser). Pair with opts.noJoin, which
   // waits only for the document (single player never joins) and skips the loading-screen gate.
-  const url = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
+  const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
+  // A WebGPU mode asks the game page for it (?renderer=webgpu); only the game page, never opts.url/rawPath.
+  const url = gpuMode && opts.rawPath === undefined && opts.url === undefined ? withRenderer(gameUrl, gpuMode) : gameUrl;
   const chrome = spawn(CHROME, [
     '--headless=new', ...glArgs,
     // --no-sandbox only off the developer machine: Chrome's sandbox needs user namespaces
@@ -1020,12 +1029,27 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
 
     console.log(`[harness] ${name}: booting ${url}`);
     const boot0 = Date.now();
+    // OT3-256: a WebGPU run that quietly fell back to WebGL2 would pass every scenario on the
+    // wrong renderer. The page decides before the engine loads, so this fails within seconds.
+    const checkRenderer = async (what) => {
+      if (!gpuMode || url === gameUrl) return;
+      let d = null;
+      for (let i = 0; i < 120 && !d; i++) {
+        try { d = JSON.parse((await handle.eval(RENDERER_EXPR)) || 'null'); } catch {}
+        if (!d) await new Promise((r) => setTimeout(r, 500));
+      }
+      const bad = rendererVerdict(gpuMode, d);
+      if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
+      console.log(`[harness] ${name}: renderer ${d.chosen} adapter=${d.adapter || '?'} (${what})`);
+    };
+    await checkRenderer('before the engine');
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
     const waitExpr = opts.waitExpr ?? (opts.noJoin ? 'document.readyState === "complete"' : 'window.omw.state.state === "Joined"');
     const waitWhat = opts.waitWhat ?? (opts.noJoin ? 'the page loaded (noJoin)' : 'omw.state.state === Joined');
     // Retail boots stream ~hundreds of MB of game data before the world exists.
     await handle.waitFor(waitExpr, opts.joinTimeoutMs ?? JOIN_TIMEOUT_MS, waitWhat);
     console.log(`[harness] ${name}: reached [${waitWhat}] in ${((Date.now() - boot0) / 1000).toFixed(1)}s`);
+    await checkRenderer('engine up'); // an engine baked without WebGPU falls back only at runtime init
 
     // BOOT HEALTH: THE LOADING SCREEN MUST ACTUALLY CLEAR.
     //

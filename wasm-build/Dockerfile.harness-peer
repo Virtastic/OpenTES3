@@ -44,6 +44,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-c
 # chromium. This one carries google-chrome 152, where it does not. angle-swiftshader runs ANGLE
 # -- the translator the engine targets in a real browser -- over SwiftShader's Vulkan, which is
 # what mp-harness.mjs already recommends for a GPU-less Linux box.
+# OT3-256: WEBGPU=1 (ci/jenkins/run-harness.sh HARNESS_RENDERER=webgpu) adds the Vulkan loader and
+# Mesa's Vulkan ICDs, which headless Chrome needs for a WebGPU adapter on a real GPU (the NVIDIA
+# ICD comes from the nvidia runtime). Chrome bundles SwiftShader Vulkan for webgpu-swiftshader.
+# Default 0: the image is what it always was.
+ARG WEBGPU=0
+RUN if [ "$WEBGPU" = 1 ]; then apt-get update && apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools \
+      && rm -rf /var/lib/apt/lists/*; fi
+
 ENV CHROME_BIN=/usr/bin/google-chrome \
     SMOKE_GL=angle-swiftshader \
     JOIN_TIMEOUT_MS=900000 \

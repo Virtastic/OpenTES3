@@ -12,6 +12,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import zlib from 'node:zlib';
+import { webgpuMode, withRenderer } from './gpu-modes.mjs'; // OT3-256
 
 // The server on :8795 MUST send COOP/COEP:
 //   Cross-Origin-Opener-Policy: same-origin
@@ -118,7 +119,10 @@ let contextLost = false;
   // working GL backend, which shows up as a BLACK frame -- i.e. as a product failure, which is
   // precisely the misdiagnosis this test exists to avoid.
   const angle = process.platform === 'darwin' ? 'metal' : 'default';
-  const glArgs = process.env.SMOKE_GL === 'swiftshader'
+  // OT3-256: SMOKE_GL=webgpu-gpu|webgpu-swiftshader boots the page with ?renderer=webgpu.
+  const gpuMode = webgpuMode(process.env.SMOKE_GL);
+  const glArgs = gpuMode ? gpuMode.chromeArgs
+    : process.env.SMOKE_GL === 'swiftshader'
     ? ['--use-gl=swiftshader', '--enable-unsafe-swiftshader']
     : ['--use-gl=angle', `--use-angle=${angle}`, '--enable-unsafe-swiftshader'];
   const args = [
@@ -166,7 +170,7 @@ let contextLost = false;
     if (m.method === 'Runtime.consoleAPICalled') {
       const txt = (m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
       logs.push('[' + m.params.type + '] ' + txt);
-      if (/webglcontextlost|context lost/i.test(txt)) contextLost = true;
+      if (/webglcontextlost|context lost|device lost/i.test(txt)) contextLost = true; // 'device lost': WebGPU (OT3-255)
     } else if (m.method === 'Runtime.exceptionThrown') {
       const e = m.params.exceptionDetails;
       errors.push('EXC: ' + (e.exception?.description || e.text));
@@ -179,7 +183,7 @@ let contextLost = false;
   await sessionSend('Runtime.enable');
   await sessionSend('Log.enable');
   await sessionSend('Runtime.addBinding', {}).catch(() => {});
-  await sessionSend('Page.navigate', { url: URL });
+  await sessionSend('Page.navigate', { url: withRenderer(URL, gpuMode) });
 
   // let it boot
   const deadline = Date.now() + SECONDS * 1000;
