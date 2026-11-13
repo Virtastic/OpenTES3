@@ -88,6 +88,9 @@ interface CombatCtx {
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
+  /** OT3-400 (decision OT3-423): this viewer is phase-capped in the cell (the peer holds them as
+   *  BASE) and their own world has the ref dead or disabled: their hit on it is dropped. */
+  cappedHides?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-274: a blow/spell/projectile routed to a variant: the attacker is fighting it (ghosts). */
   ghostFight?(p: Player, cellKey: string, refKey: string, vphase: string): void;
   /** OT3-319: a human's harmful hit on an actor reached its holder (kill assists, killeffects.ts). */
@@ -374,6 +377,14 @@ export class Combat {
     if (routed === undefined && !attacker.system && this.ctx.refPresentFor && !this.ctx.refPresentFor(attacker, target.cellKey, target.ref.key)) {
       metrics.phaseRefused.inc({ event: name });
       this.drop(attacker, name, 'absent_in_phase');
+      return null;
+    }
+    // OT3-400: a capped viewer's world has this actor dead, but the peer holds them in BASE, where it
+    // stands: a hit from them would land on the shared actor they cannot see. Their own world
+    // already has it dead, so nothing honest is lost.
+    if (routed === undefined && !attacker.system && this.ctx.cappedHides?.(attacker, target.cellKey, target.ref.key)) {
+      metrics.phaseRefused.inc({ event: name });
+      this.drop(attacker, name, 'capped_viewer_hidden_ref');
       return null;
     }
     const holderId = this.ctx.holderOf(target.cellKey);

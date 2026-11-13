@@ -1200,6 +1200,20 @@ export class WorldState {
     return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
   }
 
+  /** OT3-400: is the phase key `p` sees `cellKey` with capped right now (server.ts: PhaseBudget.isCapped)? */
+  phaseCapped?: (cellKey: string, key: string) => boolean;
+
+  /** OT3-400 (decision OT3-423): a capped viewer's own facts have `refKey` dead or disabled. Their
+   *  peer key fell back to BASE, where the ref stands, so their hits on it are dropped at the
+   *  combat router. False for the sim peer, an uncapped viewer, and any ref their world shows. */
+  cappedHides(p: Player, cellKey: string, refKey: string): boolean {
+    if (p.system === true || !this.phaseCapped) return false;
+    const key = this.viewerPhaseKey(p, cellKey);
+    if (key === undefined || !this.phaseCapped(cellKey, key)) return false;
+    const t = this.factsFor(p, cellKey)?.[refKey]?.t;
+    return t === 'dead' || t === 'disabled';
+  }
+
   /** OT3-274: a request naming a ghost target (a viewer-local object with no server ref). */
   ghostRefused(p: Player, name: string, refKey: string): void {
     metrics.phaseRefused.inc({ event: name });

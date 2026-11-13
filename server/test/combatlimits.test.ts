@@ -128,3 +128,41 @@ test('spell hits do not eat the melee budget, and melee does not eat theirs', ()
   for (const v of c.victims) c.combat.handleEvent(c.attacker, 'CombatSpellHit', spellBody(v.id) as never);
   assert.equal(spellHits(c.victims), 15);
 });
+
+// OT3-400 (decision OT3-423): a phase-capped viewer's hit on a ref their own world has dead is dropped.
+test('a capped viewer\'s hit on an actor their world shows dead is dropped at the router', () => {
+  const holder = fakePlayer(9, '0,0');
+  const attacker = fakePlayer(1, '0,0');
+  const hidden = new Set<string>(['n:7']);
+  const roster = { get: (id: number) => (id === 9 ? holder : undefined) } as unknown as Roster;
+  const combat = new Combat({
+    roster, maxHitDamage: 1000, worldPeer: () => undefined, harness: true, // relay under a holder, as the browser scenarios do
+    holderOf: () => 9, epochOf: () => 1, allowPlayerHit: () => true, knowsSource: () => 'item' as const,
+    cappedHides: (_p, _c, refKey) => hidden.has(refKey),
+  });
+  const body = (net: number) => new Map<string, unknown>([
+    ['target', new Map<string, unknown>([['net', net], ['cellKey', '0,0']])],
+    ['damage', new Map<string, unknown>([['health', 10]])], ['strength', 1], ['sourceType', 'weapon'], ['successful', true],
+  ]);
+  combat.handleEvent(attacker, 'CombatHit', body(7) as never);
+  assert.equal(sentOf(holder).length, 0, 'a hit on the actor the capped viewer sees dead reached the shared one');
+  combat.handleEvent(attacker, 'CombatHit', body(8) as never);
+  assert.equal(sentOf(holder).filter((e) => e.name === 'CombatHit').length, 1, 'a ref their world shows is still hittable');
+});
+
+test('WorldState.cappedHides: only a CAPPED viewer, only a ref their own facts have dead or disabled', async () => {
+  const { WorldState } = await import('../src/core/worldstate');
+  const facts: Record<string, { t: string }> = { 'n:1': { t: 'dead' }, 'n:2': { t: 'disabled' }, 'n:3': { t: 'enabled' } };
+  const self = (capped: boolean, key: string | undefined) => ({
+    phaseCapped: () => capped, viewerPhaseKey: () => key, factsFor: () => facts,
+  });
+  const call = (ctx: object, p: unknown, ref: string) => (WorldState.prototype.cappedHides as unknown as (this: object, p: unknown, c: string, r: string) => boolean).call(ctx, p, '0,0', ref);
+  const human = { system: false };
+  assert.equal(call(self(true, 'k'), human, 'n:1'), true);
+  assert.equal(call(self(true, 'k'), human, 'n:2'), true);
+  assert.equal(call(self(true, 'k'), human, 'n:3'), false, 'enabled for them');
+  assert.equal(call(self(true, 'k'), human, 'n:9'), false, 'no fact');
+  assert.equal(call(self(false, 'k'), human, 'n:1'), false, 'not capped: the peer already holds their key');
+  assert.equal(call(self(true, undefined), human, 'n:1'), false, 'base viewer');
+  assert.equal(call(self(true, 'k'), { system: true }, 'n:1'), false, 'the peer');
+});

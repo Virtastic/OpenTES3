@@ -1069,6 +1069,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey),
     epochOf: (cellKey) => world.epochOf(cellKey),
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
+    cappedHides: (p, cellKey, refKey) => world.cappedHides(p, cellKey, refKey), // OT3-400
     variantRouteFor: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-268
     ghostFight: (p, cellKey, refKey, vphase) => world.engageGhost(p, 'fight', cellKey, refKey, { vphase }), // OT3-274
     allowPlayerHit: (attacker, victimId, name) =>
@@ -2124,6 +2125,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     releaseGraceMs: config.phases.releaseGraceSec * 1000,
   }, { regionOf: (cellKey) => regionMap.regionOf(cellKey) });
   world.ghosts.cap = config.phases.maxGhostTargetsPerViewer; // OT3-274
+  world.phaseCapped = (cellKey, key) => phaseBudget.isCapped(cellKey, key); // OT3-400
   // OT3-273: whose world each player sees and acts in (a stronghold host, the party anchor,
   // else themselves). Following is state, moved only by refreshParty below.
   const partyPhase = new PartyPhase({
