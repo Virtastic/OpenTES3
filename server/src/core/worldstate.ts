@@ -16,7 +16,7 @@ import { peekActorMoveBatchEpoch } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { Authority, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
-import { CellStore, cellMapFull, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
+import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
@@ -337,9 +337,13 @@ export function containerView(cont: CellDoc['containers'][string], charId: strin
  *  game hours (30 days, vanilla's monthly refill) is dropped, so they see the shared roll again. */
 export const ORGANIC_REFILL_HOURS = 30 * 24;
 export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: number): boolean {
-  if (!cont.organic || !cont.views) return false;
+  if (!cont.organic || !cont.views || cont.stash) return false;
   let any = false;
   for (const [c, v] of Object.entries(cont.views)) {
+    // OT3-322 (review 2026-11-13): `organic` is the opener's claim, so a griefer could flag any
+    // chest. A view holding anything the shared roll does not (the character PUT it there) is
+    // storage, not a picked plant, and is never dropped: a vanilla plant takes no puts.
+    if (depositsOver(cont.items, v.items).length > 0) continue;
     if (v.atH !== undefined && (nowH - v.atH >= ORGANIC_REFILL_HOURS || v.atH - nowH > ORGANIC_REFILL_HOURS)) { delete cont.views[c]; any = true; }
   }
   if (Object.keys(cont.views).length === 0) delete cont.views;
@@ -3744,7 +3748,7 @@ export class WorldState {
     }
     // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
     if (!player.system && cont.gold === undefined) {
-      if (body.get('organic') === true && !cont.organic) { cont.organic = true; this.cells.markDirty(cellKey); }
+      if (body.get('organic') === true && !cont.organic && !cont.stash) { cont.organic = true; this.cells.markDirty(cellKey); } // OT3-322: never a stash
       if (expireOrganicViews(cont, absGameHours(this.cells.worldM7().time))) this.cells.markDirty(cellKey);
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
