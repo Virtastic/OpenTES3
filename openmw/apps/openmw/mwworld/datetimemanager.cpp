@@ -1,5 +1,7 @@
 #include "datetimemanager.hpp"
 
+#include <cstdlib>
+
 #include <components/l10n/manager.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -258,12 +260,12 @@ namespace MWWorld
     {
         auto stateManager = MWBase::Environment::get().getStateManager();
         auto wm = MWBase::Environment::get().getWindowManager();
-        // OT3-505: a button message box or the post-processor HUD must not stop the local game
-        // while a peer simulates the world (localSpawnsEnabled is false then): everyone else
-        // keeps moving, and the frozen client only fell behind. Singleplayer, the sim peer
-        // (no UI) and a client with no holder keep the vanilla pause.
-        mPaused = !mPausedTags.empty() || wm->isConsoleMode()
-            || (MWMP::localSpawnsEnabled() && (wm->isPostProcessorHudVisible() || wm->isInteractiveMessageBoxActive()))
+        // OT3-483: in multiplayer the world is the server's and keeps running, so a script's
+        // yes/no box and the post-processor HUD must not pause the local game (the mode stack
+        // already never pauses there, scripts/mp/player.lua). Offline play pauses as before.
+        static const bool mp = std::getenv("OPENMW_MP_URL") != nullptr;
+        const bool guiPause = !mp && (wm->isPostProcessorHudVisible() || wm->isInteractiveMessageBoxActive());
+        mPaused = !mPausedTags.empty() || wm->isConsoleMode() || guiPause
             || stateManager->getState() == MWBase::StateManager::State_NoGame;
     }
 }
