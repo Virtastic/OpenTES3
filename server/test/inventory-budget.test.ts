@@ -104,3 +104,19 @@ test('a declared 1,000,000 gold from nowhere is held back, counted and flagged',
   r.declare([{ id: 'gold_001', n: 1_000_100 }, { id: 'iron_dagger', n: 1 }]);
   assert.ok(r.count('gold_001') < 41_000, `refill only: ${r.count('gold_001')}`);
 });
+
+// OT3-322 (review 2026-11-13): the per-key map was WIPED past 2,048 keys, so declaring 2,049
+// held ids at +1 with gold last refilled the gold bucket on every snapshot.
+test('OT3-322: a flood of bucket keys never refills the gold budget', () => {
+  const start: Inv = [{ id: 'gold_001', n: 0 }];
+  for (let i = 0; i < 2100; i++) start.push({ id: `item_${i}`, n: 1 });
+  const r = rig(start);
+  let gold = 0;
+  for (let round = 1; round <= 3; round++) {
+    gold += 40_000;
+    r.declare([...start.slice(1).map((i) => ({ id: i.id, n: 1 + round })), { id: 'gold_001', n: gold }]);
+  }
+  assert.ok(r.count('gold_001') <= 40_000 + 100, `gold stored ${r.count('gold_001')}: the budget was reset`);
+  const p = r.player as { invBucket: Record<string, unknown> };
+  assert.ok(Object.keys(p.invBucket).length <= 2048 + 2, `${Object.keys(p.invBucket).length} buckets kept`);
+});

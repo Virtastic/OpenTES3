@@ -650,6 +650,41 @@ const STAT_BUCKET_REFILL_PER_S = 0.5;
 // client DECLARED is counted as implausible (metric + log) -- a signal, never the refusal.
 const STAT_IMPLAUSIBLE_STEP = 15;
 
+// OT3-322 (review 2026-11-13): A PER-KEY BUCKET MAP IS BOUNDED WITHOUT EVER RESETTING. The
+// inventory map used to be wiped past 2,048 keys ("a reset only ever grants more"): declaring
+// 2,049 held ids at +1 then gold last refilled the gold bucket on every snapshot (~40k gold a
+// second). Past `max` keys, entries
+// that have refilled (a full bucket is the same as none) are dropped, at most once a second;
+// still full, a NEW key gets nothing (its gain is held like any over-budget one).
+type BucketMap = Record<string, { tokens: number; at: number }>;
+const bucketSizes = new WeakMap<BucketMap, number>();
+const bucketPrunedAt = new WeakMap<BucketMap, number>();
+function bucketSize(b: BucketMap): number {
+  let n = bucketSizes.get(b);
+  if (n === undefined) { n = Object.keys(b).length; bucketSizes.set(b, n); }
+  return n;
+}
+function bucketPut(b: BucketMap, key: string, v: { tokens: number; at: number }): void {
+  if (!(key in b)) bucketSizes.set(b, bucketSize(b) + 1);
+  b[key] = v;
+}
+function bucketDrop(b: BucketMap, key: string): void {
+  if (!(key in b)) return;
+  bucketSizes.set(b, bucketSize(b) - 1);
+  delete b[key];
+}
+/** True when `key` has (or may take) a slot in `b`. */
+export function bucketRoom(b: BucketMap, key: string, max: number, nowMs: number,
+  full: (key: string, e: { tokens: number; at: number }) => boolean): boolean {
+  if (key in b || bucketSize(b) < max) return true;
+  if (nowMs - (bucketPrunedAt.get(b) ?? -Infinity) >= 1_000) {
+    bucketPrunedAt.set(b, nowMs);
+    for (const [k, e] of Object.entries(b)) if (full(k, e)) bucketDrop(b, k);
+  }
+  return bucketSize(b) < max;
+}
+const MAX_INV_BUCKETS = 2048;
+
 function bucketTokens(player: Player, key: string, nowMs: number): number {
   const b = (player.statBucket ??= {});
   const cur = b[key];
@@ -1191,11 +1226,15 @@ function invSpend(player: Player, key: string, want: number, nowMs: number): num
   const { cap, perS } = invRule(key);
   const b = (player.invBucket ??= {});
   const cur = b[key];
+  // gold and breadth always keep their slot: they are the two the bound protects.
+  if (!cur && key !== 'gold' && key !== 'breadth' && !bucketRoom(b, key, MAX_INV_BUCKETS, nowMs, (k, e) => {
+    const r = invRule(k);
+    return e.tokens + ((nowMs - e.at) / 1000) * r.perS >= r.cap;
+  })) return 0;
   const have = cur ? Math.min(cap, cur.tokens + ((nowMs - cur.at) / 1000) * perS) : cap;
   const grant = Math.min(want, Math.floor(have));
-  if (have - grant >= cap) delete b[key];
-  else b[key] = { tokens: have - grant, at: nowMs };
-  if (Object.keys(b).length > 2048) player.invBucket = {}; // bounded: a reset only ever grants more
+  if (have - grant >= cap) bucketDrop(b, key);
+  else bucketPut(b, key, { tokens: have - grant, at: nowMs });
   return grant;
 }
 
