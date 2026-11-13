@@ -31,6 +31,10 @@ local guard = require('scripts.mp.guard') -- OT3-278
 -- an NPC's blow (not a hand) is untouched. Default deny: nothing pushed = no PvP.
 local pvp = { hands = {}, mayHitMe = {}, me = nil }
 local placed = false -- the WoW model: global.lua stands this body on its owner's poses (mpAvatarPolicy)
+-- OT3-500: this peer drives this body but another region's peer owns the player's cell (mpAvatarPolicy
+-- `border`). A blow landing here is cancelled and sent on to that peer (avatars.lua mpAvatarBorderHit);
+-- one it sends back (attack.mpBorder) lands normally.
+local border = false
 -- A PLACED BODY PAYS FOR ITS OWNER'S MOVEMENT. The engine charges fatigue for running, swimming,
 -- sneaking (mwmechanics/character.cpp) and jumping (mwphysics/physicssystem.cpp) only to a body
 -- that moves itself, and a placed one never does -- so the avatar's bar stayed full, and the 4 Hz
@@ -296,6 +300,15 @@ local function registerHitVeto()
         -- OT3-294: downed or inside a revive's protection: nothing lands, from anyone.
         if dn.on or dn.protectedNow() then return false end
         if not pvp.allows(attack.attacker) then return false end
+        if border and not attack.mpBorder then
+            if attack.successful ~= false and type(attack.damage) == 'table' then
+                local hp = attack.hitPos
+                core.sendGlobalEvent('mpAvatarBorderHit', { id = pvp.me, damage = attack.damage,
+                    strength = attack.strength, sourceType = attack.sourceType, ammo = attack.ammo,
+                    hitPos = hp and { x = hp.x, y = hp.y, z = hp.z } or nil })
+            end
+            return false
+        end
     end)
     if okAdd then hitHandlerRegistered = true end
 end
@@ -790,6 +803,7 @@ return guard.script({
             if type(data.hands) == 'table' then pvp.hands = data.hands end
             if type(data.mayHitMe) == 'table' then pvp.mayHitMe = data.mayHitMe end
             if data.me ~= nil then pvp.me = tostring(data.me) end
+            if data.border ~= nil then border = data.border == true end
         end,
         mpAvatarInput = function(data)
             -- Stale-drop on the input's own seq: UDP-like reordering cannot happen on one

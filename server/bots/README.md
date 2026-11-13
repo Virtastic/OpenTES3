@@ -75,6 +75,15 @@ Also done for you: build-lock and memory preflight, a fresh container and volume
 content list, the tables, teardown. `--dry-run` prints the plan, the kept config keys and every
 command. A load average above 8 prints a warning: the figures are then not a capacity.
 
+**Peer cluster Stage 1 (`--stage1`, OT3-500).** Six steps, OSG stats on (one file per peer):
+ringMargin 0 vs 7168 on one peer, 2 and 4 regions (the 4-region one with the ring trim, 60 bots),
+a border step (`kind: border`, 2 regions, bots on Seyda Neen's -2,-9 | -1,-9: no actor batch from a
+non-holder, at least one blow routed to the canonical peer, none lost) and the OT3-209 phased step
+(100 bots, 2 synthetic phases per spread20 cell). Every gate holds per region (the worst region is
+the one reported). The region cuts are placeholders: set `STAGE1_REGIONS2` / `STAGE1_REGIONS4` to
+`[[simPeer.regions]]` TOML cut from the Stage-0 heat map. `PIN_CORES=2,3,4,5,6` sets
+`[simPeer] cpuCores`. Memory cap 6g per container. Run it on an idle box (load under 8).
+
 ### Against a real peer (`--attach`)
 
 Run a world from the tier2 image in single mode and attach. In `<datadir>/config.toml` raise

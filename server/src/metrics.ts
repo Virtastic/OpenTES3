@@ -457,6 +457,10 @@ export const metrics = {
 
   combatDropped: reg(
     new Counter('omwmp_combat_dropped_total', 'Combat events dropped, by reason. Each one is a swing the player lost.', ['reason'])),
+  // OT3-500: blows a non-canonical region peer's creature landed on its copy of a player's avatar,
+  // sent on to the peer that owns the player's cell. Zero with one region.
+  combatBorderRouted: reg(
+    new Counter('omwmp_combat_border_routed_total', 'Border hits on a non-canonical avatar routed to the canonical region peer.', [])),
 
   // OT3-283: who caused a quest / object event (core/causer.ts). source: human | peer |
   // peer_charid | unattributed | unknown. A rising peer `unattributed` is a script path the

@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <initializer_list>
 #include <limits>
 #include <random>
 #include <vector>
@@ -116,5 +118,47 @@ namespace
                 for (int j = -2; j <= 2; ++j)
                     expectSameAnswer(grid, osg::Vec3f(cx + i * cell, cy + j * cell, 0), range);
         }
+    }
+
+    // OT3-500: the same vectors as server/test/regions.test.ts "ringCells" -- the server's held
+    // ring and the peer's loaded ring must agree.
+    std::vector<osg::Vec2i> cells(std::initializer_list<std::pair<int, int>> l)
+    {
+        std::vector<osg::Vec2i> out;
+        for (const auto& [x, y] : l)
+            out.emplace_back(x, y);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    TEST(MWWorldSimAnchorGridTest, ringCellsMarginOffIsTheFull3x3)
+    {
+        const auto ring = SimAnchorGrid::ringCells({ osg::Vec3f(1000, 1000, 0) }, 0.f);
+        EXPECT_EQ(ring,
+            cells({ { -1, -1 }, { -1, 0 }, { -1, 1 }, { 0, -1 }, { 0, 0 }, { 0, 1 }, { 1, -1 }, { 1, 0 }, { 1, 1 } }));
+    }
+
+    TEST(MWWorldSimAnchorGridTest, ringCellsAtTheCentreKeepsAllNine)
+    {
+        // 4096 u from every edge, ~5793 from every corner: inside the processing range.
+        EXPECT_EQ(SimAnchorGrid::ringCells({ osg::Vec3f(4096, 4096, 0) }, range).size(), 9u);
+    }
+
+    TEST(MWWorldSimAnchorGridTest, ringCellsNearACornerDropsTheFarFive)
+    {
+        EXPECT_EQ(SimAnchorGrid::ringCells({ osg::Vec3f(1000, 1000, 0) }, range),
+            cells({ { -1, -1 }, { -1, 0 }, { 0, -1 }, { 0, 0 } }));
+    }
+
+    TEST(MWWorldSimAnchorGridTest, ringCellsNegativeCoordinates)
+    {
+        EXPECT_EQ(SimAnchorGrid::ringCells({ osg::Vec3f(-100, -8000, 0) }, range),
+            cells({ { -1, -2 }, { -1, -1 }, { 0, -2 }, { 0, -1 } }));
+    }
+
+    TEST(MWWorldSimAnchorGridTest, ringCellsUnionIsSortedAndUnique)
+    {
+        EXPECT_EQ(
+            SimAnchorGrid::ringCells({ osg::Vec3f(1000, 1000, 0), osg::Vec3f(4096, 4096, 0) }, range).size(), 9u);
     }
 }

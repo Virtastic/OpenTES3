@@ -1059,6 +1059,9 @@ end
 M.pushAvatarPolicyQueued = false
 M.pushAvatarPolicyAt = 0
 M.pvpMay = {} -- [victim playerId string] = {[attacker playerId string] = true}, from PvpPairs
+-- OT3-500: [playerId string] = true for each avatar this peer drives WITHOUT being canonical (a
+-- region border: the player's cell belongs to another peer). Server AvatarCanonical {off = ids}.
+M.borderOf = {}
 local AVATAR_POLICY_EVERY = 5.0 -- re-push cadence; a dropped event must not disable the veto
 local function pushAvatarPolicy()
     if not (mp.isSystem()) then return end
@@ -1082,7 +1085,8 @@ local function pushAvatarPolicy()
     for pid, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
             local may = M.pvpMay[tostring(pid)] or {}
-            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = hands, mayHitMe = may, placed = placed }) end)
+            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = hands, mayHitMe = may, placed = placed,
+                border = M.borderOf[tostring(pid)] == true }) end)
         end
     end
 end
@@ -1245,6 +1249,31 @@ end
 M.downedTick = downedTick
 M.handlers = {
     MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    -- OT3-500: the full list each time; pushed to every body at once (and on the policy cadence).
+    MP_AvatarCanonical = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' then return end
+        local set = {}
+        for _, id in pairs(type(data.off) == 'table' and data.off or {}) do set[tostring(id)] = true end
+        M.borderOf = set
+        pushAvatarPolicy()
+    end,
+    -- OT3-500: a blow on a NON-canonical avatar (avatar.lua cancelled it here); the server hands it
+    -- to the peer that owns the player's cell (combat.ts borderHit).
+    mpAvatarBorderHit = function(d)
+        if not mp.isSystem() or type(d) ~= 'table' then return end
+        local id = tonumber(d.id)
+        if not id or type(d.damage) ~= 'table' then return end
+        local dmg = {}
+        for _, k in ipairs({ 'health', 'fatigue', 'magicka' }) do
+            if type(d.damage[k]) == 'number' then dmg[k] = d.damage[k] end
+        end
+        if next(dmg) == nil then return end
+        local body = { id = id, damage = dmg, strength = tonumber(d.strength) or 0,
+            sourceType = type(d.sourceType) == 'string' and d.sourceType or 'Unspecified' }
+        if type(d.hitPos) == 'table' then body.hitPos = d.hitPos end
+        if type(d.ammo) == 'string' then body.ammoId = d.ammo end
+        mp.sendEvent('AvatarBorderHit', body)
+    end,
     MP_PlayerDowned = function(data)
         if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
         local id = data.id

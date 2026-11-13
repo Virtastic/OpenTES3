@@ -7,7 +7,7 @@
 # container (tier2 image, single mode) on a throwaway docker volume; bots run on the host with
 # soak.ts --attach; results land in --out; bots/soak-verdict.ts judges them and sets the exit code.
 #
-#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation]
+#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation|--stage1]
 #
 # Profiles (bots/soak-profiles.ts; `npx tsx bots/soak-profiles.ts list`):
 #   playtest   WITH THE PLAYTEST CONFIG. capacity: town10 town30 (one Balmora cell) | spread30 | mixed30, 5 min each
@@ -20,6 +20,19 @@
 # playtest and hub profiles. Only its game tables are used ([rules], [sharing], [limits] without the
 # network keys, [economy], [phases], ...); host names, client ids, tokens, the engine pin and the
 # proxy keys are never copied. Each step's kept keys are written to <step>/config.kept.txt.
+#
+# --stage1   OT3-500 peer cluster Stage 1 (instead of the profile's steps), OSG_STATS on, 5 minutes:
+#            s1_base_spread30 / s1_ring_spread30   one peer, [simPeer] ringMargin 0 vs 7168
+#            s1_regions2_spread30                  2 regions (+ warm spare), ringMargin 0
+#            s1_regions4_spread60                  4 regions (+ spare), ringMargin 7168: players per peer
+#            s1_border                             2 regions, 16 bots on Seyda Neen's west/east border
+#                                                  cells (-2,-9 | -1,-9): one simulator per actor, no lost blow
+#            s1_phased100 (OT3-209)                100 bots on spread20, 2 synthetic phases per cell,
+#                                                  10 minutes: peer RSS and frame p99 against 0.5 GB / 50 ms
+#            The region cuts are PLACEHOLDERS around spread20 (x<=-2 | x>=-1, and y<=-1 | y>=0 for 4):
+#            set STAGE1_REGIONS2 / STAGE1_REGIONS4 to [[simPeer.regions]] TOML cut from the Stage-0
+#            heat map (OT3-443) when there is one. PIN_CORES="2,3,4,5,6" pins each peer to a core.
+#            The profile's config (and --config) still applies; each step adds its [simPeer] keys.
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
 #           --gates simRealMin=0.95,peerFrameP99MaxMs=50,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
@@ -34,7 +47,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER="$(dirname "$HERE")"
 
-IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC=''
+IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0
 MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,13 +58,14 @@ while [ $# -gt 0 ]; do
     --profile) PROFILE="$2"; shift 2 ;;
     --config) BASE_CONFIG="$2"; shift 2 ;;
     --gates) GATES_SPEC="$2"; shift 2 ;;
+    --stage1) STAGE1=1; shift ;; # OT3-500
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
     --iso-bots) ISO_BOTS="$2"; shift 2 ;;
     --iso-minutes) ISO_MINUTES="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '4,31p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '4,44p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -69,7 +83,8 @@ fi
 if [ -n "${PHASE_TABLES:-}" ] && [ "$DRY" = 0 ] && [ ! -f "$PHASE_TABLES/phase-refs.json" ]; then
   echo "PHASE_TABLES=$PHASE_TABLES has no phase-refs.json" >&2; exit 2
 fi
-SOAK_MEM="${SOAK_MEM:-3g}"
+# --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
+if [ "$STAGE1" = 1 ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
 
@@ -93,12 +108,70 @@ PLAN=(--profile "$PROFILE" --iso-bots "$ISO_BOTS" --iso-minutes "$ISO_MINUTES")
 [ -n "$MINUTES" ] && PLAN+=(--minutes "$MINUTES")
 [ -n "${ISO_CELLKEYS:-}" ] && PLAN+=(--iso-cellkeys "$ISO_CELLKEYS")
 PLAN_OUT="$(profiles steps "${PLAN[@]}")" || exit 2
-mapfile -t STEPS <<<"$PLAN_OUT" # "name|kind|bots|soak args"
+mapfile -t STEPS <<<"$PLAN_OUT" # "name|kind|bots|soak args[|stage-1 config]"
+
+# OT3-500 Stage-1 region cuts: placeholders around spread20 until the Stage-0 heat map (OT3-443)
+# gives real ones. The FIRST region is also the default owner of every other cell.
+STAGE1_REGIONS2="${STAGE1_REGIONS2:-[[simPeer.regions]]
+id = \"west\"
+rects = [[-100, -100, -2, 100]]
+[[simPeer.regions]]
+id = \"east\"
+rects = [[-1, -100, 100, 100]]}"
+STAGE1_REGIONS4="${STAGE1_REGIONS4:-[[simPeer.regions]]
+id = \"sw\"
+rects = [[-100, -100, -2, -1]]
+[[simPeer.regions]]
+id = \"nw\"
+rects = [[-100, 0, -2, 100]]
+[[simPeer.regions]]
+id = \"se\"
+rects = [[-1, -100, 100, -1]]
+[[simPeer.regions]]
+id = \"ne\"
+rects = [[-1, 0, 100, 100]]}"
+if [ -n "${PIN_CORES:-}" ] && ! [[ "$PIN_CORES" =~ ^[0-9]+(,[0-9]+)*$ ]]; then echo "PIN_CORES must look like 2,3,4" >&2; exit 2; fi
+if [ "$STAGE1" = 1 ]; then
+  OSG_STATS=1
+  M="${MINUTES:-5}"
+  STEPS=(
+    "s1_base_spread30|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes $M|base"
+    "s1_ring_spread30|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes $M|ring"
+    "s1_regions2_spread30|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes $M|regions2"
+    "s1_regions4_spread60|capacity|60|--cellkeys spread20 --layout spread --bots 60 --minutes $M|regions4ring"
+    "s1_border|border|16|--cellkeys -2,-9;-1,-9 --layout spread --bots 16 --minutes $M|regions2"
+    "s1_phased100|capacity|100|--cellkeys spread20 --layout spread --bots 100 --minutes ${MINUTES:-10}|phased"
+  )
+fi
 META=(--profile "$PROFILE")
 [ -n "$GATES_SPEC" ] && META+=(--gates "$GATES_SPEC")
 [ -n "$BASE_CONFIG" ] && META+=(--base "$BASE_CONFIG")
 say "profile $PROFILE; config: ${BASE_CONFIG:-defaults (no playtest config)}"
 PROFILE_JSON="$(profiles meta "${META[@]}")" || exit 2 # prints the thresholds line itself
+# The [simPeer] / [phases] keys a Stage-1 step adds (OT3-500) to the step config $2 (a file, or
+# '-' for stdin -> stdout). Keys go under an existing [simPeer] / [phases] header (TOML refuses a
+# second one), else under a new one; [[simPeer.regions]] go last.
+step_sim_keys() { # $1 stage-1 config name -> key lines
+  [ "${OSG_STATS:-0}" = 1 ] && echo 'osgStatsFile = "/data/peer-osgstats.txt"'
+  [ -n "${PIN_CORES:-}" ] && echo "cpuCores = [${PIN_CORES//,/, }]"
+  case "$1" in ring|regions4ring) echo 'ringMargin = 7168' ;; esac
+  return 0
+}
+step_regions() { case "$1" in regions2) printf '%s\n' "$STAGE1_REGIONS2" ;; regions4ring) printf '%s\n' "$STAGE1_REGIONS4" ;; esac; return 0; }
+add_under() { # $1 table name, $2 key lines; stdin TOML -> stdout
+  local tbl="$1" keys="$2" body; body="$(cat)"
+  [ -z "$keys" ] && { printf '%s\n' "$body"; return 0; }
+  if grep -qx "\[$tbl\]" <<<"$body"; then
+    awk -v t="[$tbl]" -v k="$keys" '{ print } $0 == t { print k }' <<<"$body"
+  else printf '%s\n[%s]\n%s\n' "$body" "$tbl" "$keys"; fi
+}
+stage1_config() { # $1 stage-1 config name; stdin TOML -> stdout
+  local prof="$1" ph=''
+  [ "$prof" = phased ] && ph='soakVariantsPerCell = 2'
+  add_under simPeer "$(step_sim_keys "$prof")" | add_under phases "$ph"
+  step_regions "$prof"
+}
+region_count() { grep -c '^\[\[simPeer.regions\]\]' <<<"$1" || true; }
 run() { # print, then run unless --dry-run
   { printf '+'; printf ' %q' "$@"; printf '\n'; } >&2
   [ "$DRY" = 1 ] || "$@"
@@ -162,7 +235,8 @@ ISO_TABLES_DIR=''
 i=0
 for s in "${STEPS[@]}"; do
   i=$((i + 1))
-  IFS='|' read -r NAME KIND BOTS ARGS <<<"$s"
+  IFS='|' read -r NAME KIND BOTS ARGS SPROF <<<"$s"
+  SPROF="${SPROF:-}" # OT3-500: the Stage-1 config of this step (empty = the profile's own)
   DIR="$OUT/$(printf '%02d' "$i")_$NAME"
   C="omw-soak-$RUN_ID"
   V="omw-soak-$RUN_ID-$i"
@@ -177,12 +251,19 @@ for s in "${STEPS[@]}"; do
   # generated in the volume. No phases.soakVariantsPerCell: the bots' own isolation cohorts phase.
   CFGARGS=(--token "$TOKEN")
   [ -n "$BASE_CONFIG" ] && CFGARGS+=(--base "$BASE_CONFIG")
-  [ "${OSG_STATS:-0}" = 1 ] && CFGARGS+=(--osg-stats)
+  # Stage 1 writes osgStatsFile itself, beside its other [simPeer] keys.
+  [ "${OSG_STATS:-0}" = 1 ] && [ -z "$SPROF" ] && CFGARGS+=(--osg-stats)
+  REGIONS=1
+  if [ -n "$SPROF" ]; then
+    REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1
+  fi
   if [ "$DRY" = 1 ]; then
-    echo "+ write $CFG:"
+    echo "+ write $CFG:${SPROF:+ (stage 1: $SPROF, $REGIONS region(s))}"
     profiles config "${CFGARGS[@]}" 2>&1 >/dev/null | sed 's/^/    /' || { say "the step config could not be made"; exit 2; }
+    if [ -n "$SPROF" ]; then { step_sim_keys "$SPROF"; step_regions "$SPROF"; [ "$SPROF" = phased ] && echo 'soakVariantsPerCell = 2'; } | sed 's/^/+   /'; fi
   else
     profiles config "${CFGARGS[@]}" > "$CFG" 2> "$DIR/config.kept.txt" || { cat "$DIR/config.kept.txt" >&2; say "the step config could not be made"; exit 2; }
+    if [ -n "$SPROF" ]; then stage1_config "$SPROF" < "$CFG" > "$CFG.s1" && mv "$CFG.s1" "$CFG"; fi
     sed "s/^token = .*/token = \"<redacted>\"/" "$CFG" > "$DIR/config.toml"
   fi
 
@@ -226,10 +307,15 @@ for s in "${STEPS[@]}"; do
   if [ "$DRY" = 0 ]; then
     scrape "$TOKEN" "$DIR/metrics.after.txt"
     docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' "$C" > "$DIR/docker-stats.txt" 2>&1 || true
-    [ "${OSG_STATS:-0}" = 1 ] && { docker cp "$C:/data/peer-osgstats.txt" "$DIR/" 2>/dev/null || true; }
+    # One file per peer with regions (simpeer.ts suffixes the region key): copy every one.
+    if [ "${OSG_STATS:-0}" = 1 ]; then
+      for f in $(docker exec "$C" sh -c 'ls /data/peer-osgstats*.txt 2>/dev/null' 2>/dev/null || true); do
+        docker cp "$C:$f" "$DIR/" 2>/dev/null || true
+      done
+    fi
     docker logs "$C" > "$DIR/server.log" 2>&1 || true
-    printf '{"step":"%s","kind":"%s","bots":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s"}\n' \
-      "$NAME" "$KIND" "$BOTS" "$RC" "$STARTED" "$ENDED" > "$DIR/meta.json"
+    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s"}\n' \
+      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" > "$DIR/meta.json"
   else
     echo "+ scrape /metrics -> metrics.after.txt; docker logs -> server.log; write meta.json"
   fi

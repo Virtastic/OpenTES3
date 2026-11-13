@@ -281,6 +281,9 @@ local function attackInfoFrom(data)
         sourceType = data.sourceType or 'Unspecified',
     }
     if data.ammoId then info.ammo = data.ammoId end
+    -- OT3-500: a border blow the server routed here from a non-canonical peer: it lands on this
+    -- (canonical) avatar and is never sent on again (avatar.lua).
+    if data.border == true then info.mpBorder = true end
     if data.hitPos then
         info.hitPos = util.vector3(data.hitPos.x, data.hitPos.y, data.hitPos.z)
     end

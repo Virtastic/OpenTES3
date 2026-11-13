@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { randomBytes } from 'node:crypto';
 import { log } from './log';
-import { parseRegionDefs, type RegionDef } from './peers/regions';
+import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -54,6 +54,13 @@ export interface Config {
     /** OT3-288: skip local scripts (mwscript, Lua onUpdate) on objects outside every player's
      *  processing range on the peer. false = they all run, as before. */
     scriptRangeGate: boolean;
+    /** OT3-500 ring cost: a live anchor loads only the neighbour cells within this many units of
+     *  it (peers/regions.ts ringCells). 0 = the full 3x3 (default). Values under the processing
+     *  range (7168) are refused: a player's own engine would run AI the peer does not. */
+    ringMargin?: number;
+    /** OT3-500: pin each peer process to one of these CPU cores (taskset -c), the first one no
+     *  running peer uses; none free or empty = unpinned. Give the Node process the others. */
+    cpuCores?: number[];
     /** OT3-77: hand-cut region peers, `[[simPeer.regions]]` (id, rects = [[x0,y0,x1,y1],...]). Absent = one region, 'world'. */
     regions?: RegionDef[];
     /** With 2+ regions, keep one started-and-idle peer to promote on demand (default true). */
@@ -854,6 +861,13 @@ function validate(t: Tree): Config {
       anchorIdleSec: optNum(t, 'simPeer', 'anchorIdleSec', 300),
       anchorRingIdleSec: optNum(t, 'simPeer', 'anchorRingIdleSec', 120),
       scriptRangeGate: optBool(t, 'simPeer', 'scriptRangeGate', true),
+      ringMargin: ((v: number) => (v === 0 || (Number.isFinite(v) && v >= PROCESSING_RANGE_UNITS && v <= 3 * EXTERIOR_CELL_UNITS)
+        ? v : fail('[simPeer] ringMargin', `0 (full 3x3) or ${PROCESSING_RANGE_UNITS}..${3 * EXTERIOR_CELL_UNITS} world units`)))(optNum(t, 'simPeer', 'ringMargin', 0)),
+      cpuCores: ((v: unknown) => {
+        if (v === undefined) return [];
+        if (!Array.isArray(v) || !v.every((n) => Number.isInteger(n) && n >= 0 && n < 1024)) return fail('[simPeer] cpuCores', 'an array of core numbers, e.g. [2, 3, 4]');
+        return [...new Set(v as number[])];
+      })((t['simPeer'] as Tree | undefined)?.['cpuCores']),
       regions: (() => { try { return parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']); } catch (e) { return fail('[[simPeer.regions]]', String((e as Error).message)); } })(),
       warmSpare: optBool(t, 'simPeer', 'warmSpare', true),
       recoverRetryMinSec: optNum(t, 'simPeer', 'recoverRetryMinSec', 60),

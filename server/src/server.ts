@@ -108,7 +108,7 @@ import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { SimHealth } from './core/simhealth';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
-import { RegionMap, partitionAnchors, AnchorSender, type AnchorPlayer } from './peers/regions';
+import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer } from './peers/regions';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
@@ -1054,6 +1054,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     actorHit: (p, _ck, refKey) => killEffects.noteFight(refKey, p.id), // OT3-319 assists
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
+    peersNear: (ck) => ctx.peersNear?.(ck) ?? [], // OT3-500: border hits
     maxHitDamage: config.limits.maxHitDamage,
     harness: config.limits.harness,
     holderOf: (cellKey) => world.holderOf(cellKey),
@@ -2057,6 +2058,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Walking a cell border must not flap the peer's grid; dropping an anchor is cheap.
   // `seen`: the last pass a settled player stood in it (OT3-288: idle after anchorRingIdleSec).
   const heldAnchors = new Map<string, { x: number; y: number; z: number; until: number; seen: number }>();
+  // OT3-500 BORDER DAMAGE: every region peer whose ring reaches a player drives an avatar of them
+  // (peersNear); only the owner of the player's cell is canonical. Each peer is told the players
+  // whose avatar it drives WITHOUT being canonical (AvatarCanonical {off}); avatar.lua then cancels
+  // a blow landing on such a body and sends it to the server (AvatarBorderHit, combat.ts), which
+  // hands it to the canonical peer. Sent on change only; a peer process is new by its player id.
+  const borderSent = new Map<number, string>(); // peer player id -> the sorted id list it was sent
+  const pushAvatarCanonical = (players: readonly Player[]): void => {
+    const off = new Map<Player, number[]>();
+    for (const peer of allPeersImpl()) off.set(peer, []);
+    for (const p of players) {
+      if (p.cellKey === undefined || p.system === true) continue;
+      const canonical = peerForImpl(p.cellKey);
+      for (const peer of ctx.peersNear?.(p.cellKey) ?? []) if (peer !== canonical) off.get(peer)?.push(p.id);
+    }
+    for (const id of [...borderSent.keys()]) if (![...off.keys()].some((peer) => peer.id === id)) borderSent.delete(id);
+    for (const [peer, ids] of off) {
+      ids.sort((a, b) => a - b);
+      const line = ids.join(',');
+      const prev = borderSent.get(peer.id);
+      if (prev === line || (prev === undefined && line === '')) continue;
+      borderSent.set(peer.id, line);
+      peer.peer.sendEvent('AvatarCanonical', { off: ids });
+    }
+  };
   // The exterior cells AROUND each player, held for their NPCs (cellKey -> expiry). Both
   // engines load and run the 3x3 around a player; holding only the middle cell left each
   // engine running its own AI for the eight around it, so NPCs across a cell border stood in
@@ -2569,6 +2594,48 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
 
+    // ONE ANCHOR PER PLAYER, not per cell. Keyed by cell, the last player processed won, so
+    // two players at opposite edges of one cell (up to 11,585 u apart, past the 7168 u
+    // processing range) left the NPCs beside one of them held but unsimulated -- frozen
+    // puppets on that player's screen. A cell whose players have all gone keeps its last
+    // position until idle-decay, as before.
+    const anchorPlayers: AnchorPlayer[] = [];
+    const anchoredByPlayer = new Set<string>();
+    for (const p of settled) {
+      const ck = p.cellKey!;
+      if (!heldAnchors.has(ck) || !parseExterior(ck) || !p.pose) continue;
+      anchorPlayers.push({ cellKey: ck, x: p.pose.x, y: p.pose.y, z: p.pose.z });
+      anchoredByPlayer.add(ck);
+    }
+    // Idle anchors go flagged (see idleAnchors above): the peer keeps that ONE cell loaded -- so
+    // a player stepping back out finds it, its actors where they were -- and drops the 3x3
+    // around it, its navmesh and its processing range. Not dropped outright: that would bring
+    // back the cold reload the hold exists to prevent.
+    for (const ck of [...heldAnchors.keys()].sort()) {
+      const a = heldAnchors.get(ck)!;
+      if (!parseExterior(ck) || anchoredByPlayer.has(ck)) continue;
+      const idle = idleAnchors.has(ck);
+      anchorPlayers.push({ cellKey: ck, x: a.x, y: a.y, z: a.z, ...(idle ? { idle: true } : {}) });
+    }
+    // OT3-500 RING COST ([simPeer] ringMargin > 0): a live anchor loads only the neighbours within
+    // ringMargin of it (regions.ts ringCells), not always all 8. The server must hold exactly what
+    // the peer loads (or less: the peer adds RING_MARGIN_PEER_SLACK for its staler positions), so
+    // the ring is rebuilt from this pass's live anchors instead of accumulating with a deadline: a
+    // player walking from one edge of a cell to the other drops the far side's cells at once,
+    // exactly as the peer does. A cell leaving the ring is one the peer unloads, so it goes to
+    // releasedRing for its record to be resent when it is claimed again (as for an idle anchor).
+    // 0 (default) = the 3x3 hold above, unchanged.
+    const ringMargin = Math.max(0, config.simPeer.ringMargin ?? 0);
+    if (ringMargin > 0) {
+      const want = new Set<string>();
+      for (const a of anchorPlayers) {
+        if (a.idle) continue;
+        for (const n of ringCells(a.x, a.y, ringMargin)) if (!heldAnchors.has(n) && !chargenNear(n)) want.add(n);
+      }
+      for (const ck of [...heldRing.keys()]) if (!want.has(ck)) { heldRing.delete(ck); releasedRing.add(ck); }
+      for (const n of want) heldRing.set(n, now + idleMs);
+    }
+
     // EVERY held cell is covered, interior or exterior, by ONE peer. Exteriors anchor by
     // position; interiors anchor by NAME, because an interior has no coordinate. Both are
     // held without the peer standing in them, so players spread across the map are all
@@ -2593,29 +2660,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const here = new Set(humans.map((p) => p.id));
     for (const id of [...lastExterior.keys()]) if (!here.has(id)) lastExterior.delete(id);
     for (const id of [...lastRegionOf.keys()]) if (!here.has(id)) lastRegionOf.delete(id);
-    // ONE ANCHOR PER PLAYER, not per cell. Keyed by cell, the last player processed won, so
-    // two players at opposite edges of one cell (up to 11,585 u apart, past the 7168 u
-    // processing range) left the NPCs beside one of them held but unsimulated -- frozen
-    // puppets on that player's screen. A cell whose players have all gone keeps its last
-    // position until idle-decay, as before.
-    const anchorPlayers: AnchorPlayer[] = [];
-    const anchoredByPlayer = new Set<string>();
-    for (const p of settled) {
-      const ck = p.cellKey!;
-      if (!heldAnchors.has(ck) || !parseExterior(ck) || !p.pose) continue;
-      anchorPlayers.push({ cellKey: ck, x: p.pose.x, y: p.pose.y, z: p.pose.z });
-      anchoredByPlayer.add(ck);
-    }
-    // Idle anchors go flagged (see idleAnchors above): the peer keeps that ONE cell loaded -- so
-    // a player stepping back out finds it, its actors where they were -- and drops the 3x3
-    // around it, its navmesh and its processing range. Not dropped outright: that would bring
-    // back the cold reload the hold exists to prevent.
-    for (const ck of [...heldAnchors.keys()].sort()) {
-      const a = heldAnchors.get(ck)!;
-      if (!parseExterior(ck) || anchoredByPlayer.has(ck)) continue;
-      const idle = idleAnchors.has(ck);
-      anchorPlayers.push({ cellKey: ck, x: a.x, y: a.y, z: a.z, ...(idle ? { idle: true } : {}) });
-    }
     // The split: each region's peer gets its own SimAnchors (a player near a border anchors both
     // sides), and claims only the cells it owns.
     const parts = partitionAnchors(regionMap, anchorPlayers, held);
@@ -2757,6 +2801,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         });
       }
     }
+    // OT3-500: who drives a NON-canonical avatar of whom (regions only; one region has none).
+    if (regionMap.size > 1) pushAvatarCanonical(roster.humansInWorld());
   };
   // Every 2 s (was 5): anchors are player positions, and a running player covers ~1000 u
   // between passes at 5 s -- the edge of the peer's processing range trailing the edge of

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include <osg/Vec2i>
 #include <osg/Vec3f>
 
 namespace MWWorld
@@ -89,6 +90,45 @@ namespace MWWorld
                 best = std::min(best, dx * dx + dy * dy);
             }
             return best;
+        }
+
+        /// OT3-500 RING COST. The cells live anchors load: each anchor's own cell plus each of the 8
+        /// around it whose nearest point is within `margin` units of the anchor (horizontal).
+        /// margin <= 0 = the full 3x3, as before. Sorted, unique. Mirrors server/src/peers/
+        /// regions.ts ringCells exactly; the peer is given the server's margin plus a slack for its
+        /// staler anchor positions (OPENMW_MP_RING_MARGIN), so it loads a superset of what the
+        /// server holds.
+        static std::vector<osg::Vec2i> ringCells(const std::vector<osg::Vec3f>& anchors, float margin)
+        {
+            std::vector<osg::Vec2i> out;
+            out.reserve(anchors.size() * 9);
+            const double m2 = static_cast<double>(margin) * static_cast<double>(margin);
+            for (const osg::Vec3f& a : anchors)
+            {
+                const int cx = bucketOf(a.x());
+                const int cy = bucketOf(a.y());
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        if (margin > 0.f && (dx != 0 || dy != 0))
+                        {
+                            const double x0 = static_cast<double>(cx + dx) * sCellSize;
+                            const double y0 = static_cast<double>(cy + dy) * sCellSize;
+                            const double x1 = x0 + sCellSize;
+                            const double y1 = y0 + sCellSize;
+                            const double px = a.x();
+                            const double py = a.y();
+                            const double ex = px < x0 ? x0 - px : (px > x1 ? px - x1 : 0.0);
+                            const double ey = py < y0 ? y0 - py : (py > y1 ? py - y1 : 0.0);
+                            if (ex * ex + ey * ey > m2)
+                                continue;
+                        }
+                        out.emplace_back(cx + dx, cy + dy);
+                    }
+            }
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
         }
 
         /// The bucket a coordinate falls in. Clamped so a garbage coordinate (NaN, 1e30) from the

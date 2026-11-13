@@ -180,6 +180,52 @@ export function partitionAnchors(
 /** How far an anchor may drift (world units) before a resend is worth it. The engine's
  *  processing range is 7168 u; 512 u of staleness is invisible and cuts the message rate. */
 export const ANCHOR_DRIFT_UNITS = 512;
+
+/** One exterior cell, in world units (Morrowind; the engine's SimAnchorGrid::sCellSize). */
+export const EXTERIOR_CELL_UNITS = 8192;
+/** OT3-500: the engine's `actors processing range`. A ring margin under it would leave a cell
+ *  unloaded on the peer whose actors a player's own engine still runs. */
+export const PROCESSING_RANGE_UNITS = 7168;
+/** OT3-500: what the PEER adds to [simPeer] ringMargin. Its anchor positions may lag the server's
+ *  by up to ANCHOR_DRIFT_UNITS (no resend under that), so it loads a superset of what the server
+ *  holds: a cell the server claims is always loaded there, never claimed-but-absent (its record
+ *  would resolve no refs and its actors would stand frozen on every screen). */
+export const RING_MARGIN_PEER_SLACK = ANCHOR_DRIFT_UNITS + 64;
+
+/** The exterior cell a world position falls in (floor, like ESM::positionToExteriorCellLocation). */
+export function cellOfPosition(x: number, y: number): { x: number; y: number } {
+  return { x: Math.floor(x / EXTERIOR_CELL_UNITS), y: Math.floor(y / EXTERIOR_CELL_UNITS) };
+}
+
+/**
+ * OT3-500 RING COST. The cells a live anchor at (x, y) loads: its own cell plus each of the 8
+ * around it whose nearest point lies within `margin` units of the anchor (horizontal). margin <= 0
+ * = the full 3x3, which is what the engine did before and still does by default. A player at a
+ * cell's centre is 4096 u from every edge and ~5793 u from every corner, so with a margin at or
+ * over the processing range nothing is dropped there; near a corner the far 5 go.
+ *
+ * The engine mirrors this exactly (SimAnchorGrid::ringCells, apps/openmw/mwworld/simanchorgrid.hpp)
+ * with margin + RING_MARGIN_PEER_SLACK. Keep the two in step: tests on both sides use the same
+ * vectors (test/regions.test.ts, apps/openmw_tests/mwworld/testsimanchorgrid.cpp).
+ */
+export function ringCells(x: number, y: number, margin: number): string[] {
+  const c = cellOfPosition(x, y);
+  const out: string[] = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      if (margin > 0 && (dx !== 0 || dy !== 0)) {
+        // Distance from the point to the neighbour's square, per axis (0 when inside its span).
+        const x0 = (c.x + dx) * EXTERIOR_CELL_UNITS, x1 = x0 + EXTERIOR_CELL_UNITS;
+        const y0 = (c.y + dy) * EXTERIOR_CELL_UNITS, y1 = y0 + EXTERIOR_CELL_UNITS;
+        const ex = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+        const ey = y < y0 ? y0 - y : y > y1 ? y - y1 : 0;
+        if (ex * ex + ey * ey > margin * margin) continue;
+      }
+      out.push(`${c.x + dx},${c.y + dy}`);
+    }
+  }
+  return out;
+}
 /** A resend even when nothing moved, so a peer that missed a message converges. */
 export const ANCHOR_HEARTBEAT_MS = 6_000;
 

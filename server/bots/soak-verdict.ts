@@ -9,7 +9,8 @@
 // one CAPACITY and/or ISOLATION line (pass/fail and the worst figures), then VERDICT.
 //
 // Each step is a subdirectory written by run-playtest-soak.sh:
-//   meta.json            { step, kind: "capacity" | "isolation", bots, exitCode, startedAt, endedAt }
+//   meta.json            { step, kind: "capacity" | "isolation" | "border", bots, exitCode, startedAt, endedAt,
+//                          regions? (OT3-500: [[simPeer.regions]] count; absent = 1) }
 //   rows.jsonl           soak.ts --json output (a step row; an {"isolation": report} row for isolation)
 //   server.log           `docker logs` of that step's container (JSON lines)
 //   metrics.before.txt   /metrics scraped after the peer was ready, before the bots joined
@@ -78,11 +79,17 @@ export function describeGates(g: Gates): string {
   return `peer sim_real_ratio >= ${g.simRealMin}, peer frame p99 < ${g.peerFrameP99MaxMs} ms, node event-loop p99 < ${g.loopP99MaxMs} ms, `
     + `backpressure move drops < ${g.bpDropMaxPct} %, cross-character writes = 0`;
 }
+/** OT3-500: with 2+ regions a region's peer starts (or the spare is promoted) when the bots first
+ *  stand in it, inside the step; peer starts and unsimulated-cell warnings in this first window
+ *  are reported, not failed. (Not a threshold: --gates does not set it.) */
+export const REGION_WARMUP_MS = 90_000;
 
 export interface StepMeta {
   step: string;
-  kind: 'capacity' | 'isolation';
+  kind: 'capacity' | 'isolation' | 'border';
   bots: number;
+  /** OT3-500: [[simPeer.regions]] in the step's config; absent = 1. */
+  regions?: number;
   exitCode: number;
   startedAt: string; // ISO, soak.ts start
   endedAt: string; // ISO, soak.ts exit
@@ -158,6 +165,7 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
   const checks: Check[] = [];
   const add = (gate: string, ok: boolean, value: string) => checks.push({ gate, ok, value });
   const { meta } = s;
+  const regions = Math.max(1, meta.regions ?? 1);
 
   add('soak.ts exit 0 (its own drop/leak/latency gate)', meta.exitCode === 0, `exit ${meta.exitCode}`);
 
@@ -199,8 +207,25 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
       const spawned = d('omwmp_simpeer_spawned_total');
       const simulated = sum(m1, 'omwmp_world_simulated');
       const peerUp = sum(m1, 'omwmp_peer_up');
-      add('no peer crash or restart (metrics)', crashed === 0 && spawned === 0 && simulated === 1 && peerUp >= 1,
+      // OT3-500: each non-default region's peer starts when the bots first stand in it (or the
+      // warm spare is promoted and a new spare started): at most 2 starts per extra region.
+      const allowed = 2 * (regions - 1);
+      add(regions > 1 ? `no peer crash; at most ${allowed} region peer starts (metrics)` : 'no peer crash or restart (metrics)',
+        crashed === 0 && spawned <= allowed && simulated === 1 && peerUp >= 1,
         `crashed +${crashed}, spawned +${spawned}, world_simulated ${simulated}, peer_up ${peerUp}`);
+    }
+    if (meta.kind === 'border') {
+      // OT3-500 border correctness. Two simulators for one actor show up as a peer streaming a cell
+      // it does not hold (or under a stale epoch after a handover); a lost blow as an
+      // AvatarBorderHit dropped for anything but a downed/protected target or the one-pass window
+      // where the sender has just become canonical (reported). A border with no fight proves
+      // nothing, so no routed blow is a FAIL.
+      const notHolder = d('omwmp_actor_batch_rejected_total', /reason="(not_holder|stale_epoch)"/);
+      add('zero actor batches from a non-holder or stale epoch (one simulator per actor)', notHolder === 0, String(notHolder));
+      const routed = d('omwmp_combat_border_routed_total');
+      add('a fight crossed the border (border hits routed > 0)', routed > 0, String(routed));
+      const rejected = d('omwmp_avatar_batch_rejected_total', /reason="not_region_peer"/);
+      checks.push({ gate: 'non-canonical avatar poses dropped (info)', ok: true, value: String(rejected) });
     }
   }
 
@@ -212,11 +237,23 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
   const unattributed = log.filter((l) => l.event === 'quest.peer_journal_unattributed').length;
   add('zero quest.peer_journal_unattributed log lines', unattributed === 0, String(unattributed));
   const stateChanges = log.filter((l) => l.event === 'sim.state' && inStep(l));
-  const peerTrouble = log.filter((l) => /^(simpeer\.(disabled|crashed|recovery_failed|spawn_failed|at_cap|cells_unsimulated)|sim\.outage_)/.test(l.event ?? '') && inStep(l));
+  // OT3-500: with regions, a region peer starting in the first regionWarmupMs is expected.
+  const warm = (l: LogLine) => regions > 1 && Date.parse(l.ts ?? '') - t0 <= REGION_WARMUP_MS
+    && /^simpeer\.cells_unsimulated$/.test(l.event ?? '');
+  const peerTrouble = log.filter((l) => /^(simpeer\.(disabled|crashed|recovery_failed|spawn_failed|at_cap|cells_unsimulated)|sim\.outage_)/.test(l.event ?? '') && inStep(l) && !warm(l));
   add('no sim.state change / peer trouble during the step (log)',
     Number.isFinite(t0) && Number.isFinite(t1) && stateChanges.length === 0 && peerTrouble.length === 0,
     !Number.isFinite(t0) || !Number.isFinite(t1) ? 'meta has no step window'
       : `${stateChanges.length} sim.state${stateChanges.map((l) => ` ${String(l['from'])}->${String(l['to'])}`).join(',')}; ${peerTrouble.length} peer events`);
+
+  if (meta.kind === 'border') {
+    const drops = log.filter((l) => l.event === 'combat.dropped' && l['name'] === 'AvatarBorderHit' && inStep(l));
+    const benign = (w: unknown) => w === 'target is downed or protected' || w === 'sender is canonical';
+    const lost = drops.filter((l) => !benign(l['why']));
+    add('zero border blows lost (AvatarBorderHit drops)', lost.length === 0,
+      `${lost.length} lost${lost.length ? ` (${[...new Set(lost.map((l) => String(l['why'])))].join('; ')})` : ''}; `
+      + `${drops.filter((l) => l['why'] === 'sender is canonical').length} in the canonical-switch window`);
+  }
 
   let crossWrites = NaN;
   if (meta.kind === 'isolation') {

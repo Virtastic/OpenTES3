@@ -20,6 +20,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { isPeerTriageLine, triageLevel } from './triage';
+import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -35,6 +36,11 @@ export interface SimPeerSettings {
   osgStatsFile?: string;
   /** OT3-288: OPENMW_MP_SCRIPT_RANGE_GATE for the peer; absent = on. */
   scriptRangeGate?: boolean;
+  /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
+   *  0/absent = the full 3x3 around each anchor. */
+  ringMargin?: number;
+  /** OT3-500: cores to pin peers to, one per peer (taskset -c). Empty/absent = unpinned. */
+  cpuCores?: number[];
   /** OT3-278 recovery: first / largest wait between attempts to bring a DISABLED peer back
    *  (crash loop, start timeouts). Doubles per failed attempt. Absent = 60 s / 300 s. */
   recoverRetryMinSec?: number;
@@ -67,7 +73,17 @@ function operatorHint(reason: string): string {
 
 // Injected so tests can drive the supervisor without launching a real engine.
 export interface Spawner {
-  (key: string, env: NodeJS.ProcessEnv, args: string[]): ChildProcess;
+  (key: string, env: NodeJS.ProcessEnv, args: string[], opts?: SpawnOpts): ChildProcess;
+}
+/** OT3-500: `cpu` = pin the process to this core. */
+export interface SpawnOpts { cpu?: number }
+
+/** OT3-500: the first configured core no running peer is pinned to; undefined = none free (or
+ *  none configured), and the peer runs unpinned rather than sharing a core with another peer. */
+export function pickCore(cores: readonly number[] | undefined, inUse: Iterable<number | undefined>): number | undefined {
+  if (!cores || cores.length === 0) return undefined;
+  const used = new Set(inUse);
+  return cores.find((c) => !used.has(c));
 }
 
 interface Peer {
@@ -76,6 +92,8 @@ interface Peer {
   account: string;
   child: ChildProcess;
   startedAt: number;
+  /** OT3-500: the core it was pinned to at spawn (it keeps it when a spare is promoted). */
+  cpu?: number;
   // Set when the peer completes its SessionHello. Until then it is starting, and a peer that
   // never gets here is wedged rather than working.
   helloAt?: number;
@@ -376,24 +394,31 @@ export class SimPeerSupervisor {
       // BulletShapeManager, KeyframeManager, ImageManager). One flag turns every "how much
       // does the peer cache" estimate into a number, with zero engine change. Off by default:
       // the file grows for the peer's whole life.
-      ...(s.osgStatsFile ? { OPENMW_OSG_STATS_FILE: s.osgStatsFile } : {}),
+      // OT3-500: one file per peer once there are regions (several peers would write one file):
+      // `peer-osgstats.txt` -> `peer-osgstats.west.txt`. The single world peer keeps the plain name.
+      ...(s.osgStatsFile ? { OPENMW_OSG_STATS_FILE: key === 'world' ? s.osgStatsFile : s.osgStatsFile.replace(/(\.[^./]*)?$/, `.${key}$1`) } : {}),
       // OT3-288: '0' = every loaded cell's local scripts run (no processing-range gate);
       // anything else = the gate (actorutil skipSimScripts). Always set, so the peer never guesses.
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
+      // OT3-500: the ring the peer loads around each live anchor (Scene::setSimAnchors); '0' = the
+      // full 3x3. Always set, so the peer never guesses. Wider than the server's own margin by
+      // RING_MARGIN_PEER_SLACK: the server must never hold a cell the peer has not loaded.
+      OPENMW_MP_RING_MARGIN: String((s.ringMargin ?? 0) > 0 ? (s.ringMargin ?? 0) + RING_MARGIN_PEER_SLACK : 0),
     };
+    const cpu = pickCore(s.cpuCores, [...this.peers.values()].map((p) => p.cpu));
     let child: ChildProcess;
     try {
-      child = (this.deps.spawner ?? defaultSpawner(s.binary))(key, env, args);
+      child = (this.deps.spawner ?? defaultSpawner(s.binary))(key, env, args, cpu === undefined ? undefined : { cpu });
     } catch (err) {
       metrics.simPeerRefused.inc({ reason: 'spawn_failed' });
       log('error', 'simpeer.spawn_failed', { key, error: String(err) });
       return;
     }
-    const peer: Peer = { key, account, child, startedAt: this.now(), stopping: false };
+    const peer: Peer = { key, account, child, startedAt: this.now(), stopping: false, ...(cpu === undefined ? {} : { cpu }) };
     this.peers.set(key, peer);
     this.byAccount.set(account, key);
     metrics.simPeerSpawned.inc({});
-    log('info', 'simpeer.spawned', { key, pid: child.pid ?? -1, cell: anchor?.cellKey ?? s.startCell });
+    log('info', 'simpeer.spawned', { key, pid: child.pid ?? -1, cell: anchor?.cellKey ?? s.startCell, cpu: cpu ?? -1 });
 
     // Keep only the tail: a peer logs verbosely at startup and the useful part is the last
     // thing it said before dying. Bounded so a chatty peer cannot grow this without limit.
@@ -605,5 +630,9 @@ function defaultSpawner(binary: string): Spawner {
     // stdout is PIPED now rather than discarded. OpenMW writes most of its own log there, so
     // throwing it away left the process actually simulating the world as the one component
     // nobody could see. Both streams are forwarded into the structured log; see start().
-  return (_key, env, args) => spawn(binary, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: false });
+  // OT3-500: pinned through taskset (util-linux, in the ubuntu runtime image). The peer is mostly
+  // one thread, so one core each keeps two peers (and Node) from trading a core's cache.
+  return (_key, env, args, opts) => opts?.cpu !== undefined
+    ? spawn('taskset', ['-c', String(opts.cpu), binary, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: false })
+    : spawn(binary, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: false });
 }

@@ -38,7 +38,7 @@ export const EFFECTS_NEVER_ON_PLAYERS: ReadonlySet<string> = new Set([...MIND, .
 export const EFFECTS_NEVER_ON_ACTORS: ReadonlySet<string> = new Set(['commandhumanoid', 'frenzyhumanoid', ...TELEPORT]);
 const effectKey = (id: string): string => id.toLowerCase().replace(/_/g, '');
 
-const COMBAT_EVENTS = new Set(['CombatHit', 'CombatSpellHit', 'CombatCast', 'CombatProjectile']);
+const COMBAT_EVENTS = new Set(['CombatHit', 'CombatSpellHit', 'CombatCast', 'CombatProjectile', 'AvatarBorderHit']);
 
 // Target union: a player session, or an actor owned by a cell's authority holder.
 // epoch is OPTIONAL on actor targets: the attacker is usually a NON-holder, and until it
@@ -53,6 +53,8 @@ interface CombatCtx {
   worldPeer(): Player | undefined;
   /** Region peer for a cell; falls back to worldPeer when not wired (single region). */
   peerFor?(cellKey?: string): Player | undefined;
+  /** OT3-500: every region peer loading the 3x3 around a cell, owner first (server.ts peersNear). */
+  peersNear?(cellKey?: string): Player[];
   roster: Roster;
   maxHitDamage: number;
   // #390: the browser scenarios relay hitn:/hitp: under a holder on purpose (limits.harness).
@@ -413,6 +415,7 @@ export class Combat {
       case 'CombatSpellHit': this.spellHit(player, body); break;
       case 'CombatCast': this.cast(player, body); break;
       case 'CombatProjectile': this.projectile(player, body); break;
+      case 'AvatarBorderHit': this.borderHit(player, body); break;
     }
     return true;
   }
@@ -503,6 +506,70 @@ export class Combat {
     if (!this.boundedBody(player, 'CombatHit', body)) return;
     owner.peer.sendEvent('CombatHit', { ...(lToJs(body) as Record<string, JsLike>), attackerId: player.id, ...this.routedField() });
     if (target.kind === 'actor' && !player.system) this.ctx.actorHit?.(player, target.cellKey, target.ref.key); // OT3-319
+  }
+
+  /**
+   * OT3-500 BORDER DAMAGE. With 2+ regions, every peer whose ring reaches a player drives an
+   * avatar of them (peersNear), and its creatures fight that avatar natively. Only the owner of
+   * the player's cell is canonical: the other's bar reports are dropped (playerstate.ts), so a
+   * blow landed on a non-canonical avatar was simply lost. That peer now cancels it locally
+   * (avatar.lua, told by AvatarCanonical) and sends it here; it goes to the canonical peer as a
+   * CombatHit on the player, flagged `border` so that body applies it instead of sending it on.
+   * Only a non-canonical peer near the victim may send one; nothing else about it is trusted
+   * beyond the shape a CombatHit has (damage channels under maxHitDamage).
+   */
+  private borderHit(sender: Player, body: LTable): void {
+    const id = finite(body.get('id'));
+    const victim = id === undefined ? undefined : this.ctx.roster.get(id);
+    if (!victim || !victim.inWorld || victim.system === true || victim.cellKey === undefined) {
+      this.drop(sender, 'AvatarBorderHit', 'unknown target player');
+      return;
+    }
+    if (sender.system !== true || !this.ctx.peersNear || !this.ctx.peerFor || !this.ctx.peersNear(victim.cellKey).includes(sender)) {
+      this.drop(sender, 'AvatarBorderHit', 'not a peer near the target');
+      return;
+    }
+    const canonical = this.ctx.peerFor(victim.cellKey);
+    if (!canonical || canonical === sender) {
+      // Its own avatar is canonical (the map changed under it): the next AvatarCanonical fixes
+      // its view. Not applied here: the sender already cancelled it, and bouncing it back would
+      // loop if the view does not change.
+      this.drop(sender, 'AvatarBorderHit', canonical ? 'sender is canonical' : 'no canonical peer');
+      return;
+    }
+    if (this.ctx.untouchable?.(victim.id)) {
+      this.drop(sender, 'AvatarBorderHit', 'target is downed or protected');
+      return;
+    }
+    const damage = tbl(body.get('damage'));
+    const strength = finite(body.get('strength'));
+    const sourceType = str(body.get('sourceType'));
+    if (!damage || strength === undefined || !sourceType) {
+      this.drop(sender, 'AvatarBorderHit', 'invalid shape');
+      return;
+    }
+    const out: Record<string, number> = {};
+    for (const key of ['health', 'fatigue', 'magicka'] as const) {
+      const raw = damage.get(key);
+      if (raw === undefined) continue;
+      const v = checkedMagnitude(raw, this.ctx.maxHitDamage);
+      if (v === undefined) {
+        this.drop(sender, 'AvatarBorderHit', `damage.${key} over cap`);
+        return;
+      }
+      out[key] = v;
+    }
+    if (Object.keys(out).length === 0) {
+      this.drop(sender, 'AvatarBorderHit', 'damage has no health/fatigue/magicka channel');
+      return;
+    }
+    const hitPos = body.get('hitPos') === undefined ? undefined : vec3(body.get('hitPos'));
+    const ammoId = str(body.get('ammoId'));
+    metrics.combatBorderRouted.inc({});
+    canonical.peer.sendEvent('CombatHit', {
+      target: { playerId: victim.id }, damage: out, strength, sourceType, successful: true, border: true,
+      attackerId: sender.id, ...(hitPos ? { hitPos } : {}), ...(ammoId ? { ammoId } : {}),
+    });
   }
 
   private spellHit(player: Player, body: LTable): void {

@@ -125,3 +125,32 @@ test('evaluateDir reads step directories; an empty results dir is a FAIL verdict
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+// OT3-500: Stage-1 steps run 2-4 regions (a region's peer starts inside the step) and a border
+// step with a fight.
+test('regions: region peer starts and unsimulated warnings in the warm-up pass; later ones and crashes fail', () => {
+  const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+  const unsim = (ms: number) => `{"ts":"${at(ms)}","level":"warn","event":"simpeer.cells_unsimulated","region":"east"}`;
+  const two = { meta: { regions: 2, step: 's1_regions2_spread30' } };
+  assert.deepEqual(failed(step({ ...two, log: `${LOG}\n${unsim(30_000)}`, after: prom({ frames: 10000, bpMove: 50, spawned: 3 }) })), []);
+  assert.ok(failed(step({ ...two, log: `${LOG}\n${unsim(200_000)}` })).some((g) => g.startsWith('no sim.state change')));
+  assert.ok(failed(step({ ...two, after: prom({ frames: 10000, bpMove: 50, spawned: 4 }) })).some((g) => g.includes('region peer starts')));
+  assert.ok(failed(step({ ...two, after: prom({ frames: 10000, bpMove: 50, crashed: 1 }) })).some((g) => g.includes('region peer starts')));
+  // One region keeps the old rule: any start in the step is a restart.
+  assert.ok(failed(step({ after: prom({ frames: 10000, bpMove: 50, spawned: 2 }) })).some((g) => g.startsWith('no peer crash or restart')));
+});
+
+test('border: needs a routed blow, no non-holder stream, and no lost border blow', () => {
+  const border = (extra: string[], log = LOG) => step({
+    meta: { kind: 'border', regions: 2, step: 's1_border' }, log,
+    after: prom({ frames: 10000, bpMove: 50 }) + extra.join('\n') + '\n',
+  });
+  assert.deepEqual(failed(border(['omwmp_combat_border_routed_total 7'])), []);
+  assert.deepEqual(failed(border([])), ['a fight crossed the border (border hits routed > 0)']);
+  assert.ok(failed(border(['omwmp_combat_border_routed_total 7', 'omwmp_actor_batch_rejected_total{reason="not_holder"} 2']))
+    .includes('zero actor batches from a non-holder or stale epoch (one simulator per actor)'));
+  const drop = (why: string) => `{"ts":"${IN}","level":"warn","event":"combat.dropped","name":"AvatarBorderHit","why":"${why}"}`;
+  assert.deepEqual(failed(border(['omwmp_combat_border_routed_total 7'], `${LOG}\n${drop('sender is canonical')}`)), []);
+  assert.deepEqual(failed(border(['omwmp_combat_border_routed_total 7'], `${LOG}\n${drop('not a peer near the target')}`)),
+    ['zero border blows lost (AvatarBorderHit drops)']);
+});

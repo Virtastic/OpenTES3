@@ -1038,6 +1038,16 @@ anchorRingIdleSec = 120
 # the actors there. This differs from vanilla, which runs every loaded cell's scripts; set false
 # to get that back (passed to the peer as OPENMW_MP_SCRIPT_RANGE_GATE, read once at start).
 scriptRangeGate = true
+# OT3-500 (peer cluster Stage 1, ring cost): a live anchor loads only the neighbour cells within
+# this many units of the player, not always the full 3x3. A player at a cell's centre keeps all
+# 8; near a corner the far 5 go (no navmesh, physics or memory for them). 0 = the full 3x3.
+# Allowed: 0, or 7168 (the actors processing range: nothing a player's own engine runs is ever
+# left unloaded on the peer) up to 24576. The peer adds 576 for its staler anchor positions.
+# Off until the Stage-1 soak (bots/run-playtest-soak.sh --stage1) shows it pays.
+ringMargin = 0
+# OT3-500: pin each peer to one of these cores (taskset -c; the first one no running peer uses).
+# Empty = unpinned. With N regions + the spare, list N+1 cores and leave the rest to Node.
+# cpuCores = [2, 3, 4]
 idleReapMs = 120000               # shut down a peer whose region has had no players this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.

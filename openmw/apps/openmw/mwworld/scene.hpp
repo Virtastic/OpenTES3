@@ -155,6 +155,12 @@ namespace MWWorld
         // where they were -- and becomes a full live anchor again the moment they do.
         std::vector<osg::Vec2i> mSimIdleCells;
 
+        // OT3-500 RING COST: with OPENMW_MP_RING_MARGIN > 0, the exact cells the live anchors
+        // load (SimAnchorGrid::ringCells: each anchor's cell plus the neighbours within the
+        // margin), used in place of "the 3x3 around each of mSimAnchors". Empty = margin off.
+        std::vector<osg::Vec2i> mSimRingCells;
+        bool simRingCovers(int x, int y, int halfGridSize) const;
+
         // Interiors held for the server, by cell name. An interior has NO grid coordinate, so
         // it cannot be expressed in mSimAnchors — which is why a peer used to be able to
         // simulate an interior only by standing in it, and why Morrowind's opening (entirely

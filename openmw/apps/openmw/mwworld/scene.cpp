@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <limits>
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
@@ -62,6 +64,20 @@
 
 namespace
 {
+    // OT3-500: OPENMW_MP_RING_MARGIN (world units) from the sim peer supervisor; 0/absent = the
+    // full 3x3 around each anchor. Read once: the server sets it at spawn and never changes it.
+    float simRingMargin()
+    {
+        static const float margin = [] {
+            const char* v = std::getenv("OPENMW_MP_RING_MARGIN");
+            if (v == nullptr)
+                return 0.f;
+            const float m = std::strtof(v, nullptr);
+            return std::isfinite(m) && m > 0.f ? m : 0.f;
+        }();
+        return margin;
+    }
+
     using MWWorld::RotationOrder;
 
     osg::Quat makeActorOsgQuat(const ESM::Position& position)
@@ -725,12 +741,21 @@ namespace MWWorld
                 idleCells.push_back(coord);
         }
 
-        const bool exteriorsChanged = mSimAnchors != derived || mSimIdleCells != idleCells;
+        // OT3-500: with a ring margin the loaded set depends on WHERE in its cell each anchor
+        // stands, not only on the cell, so it is part of the change test. Morrowind's worldspace
+        // only (the grid's cell size); anything else keeps the full 3x3.
+        std::vector<osg::Vec2i> ring;
+        if (simRingMargin() > 0.f && worldspace == ESM::Cell::sDefaultWorldspaceId)
+            ring = SimAnchorGrid::ringCells(anchors, simRingMargin());
+
+        const bool exteriorsChanged
+            = mSimAnchors != derived || mSimIdleCells != idleCells || mSimRingCells != ring;
         const bool interiorsChanged = mSimAnchorInteriors != interiors;
         if (!exteriorsChanged && !interiorsChanged)
             return;
         mSimAnchors = std::move(derived);
         mSimIdleCells = std::move(idleCells);
+        mSimRingCells = std::move(ring);
 
         if (interiorsChanged)
         {
@@ -780,11 +805,20 @@ namespace MWWorld
         if (std::abs(mCurrentGridCenter.x() - x) <= mHalfGridSize
             && std::abs(mCurrentGridCenter.y() - y) <= mHalfGridSize)
             return true;
-        for (const osg::Vec2i& a : mSimAnchors)
-            if (std::abs(a.x() - x) <= mHalfGridSize && std::abs(a.y() - y) <= mHalfGridSize)
-                return true;
+        if (simRingCovers(x, y, mHalfGridSize))
+            return true;
         // An idle anchor's own cell is loaded too (OT3-288), just nothing around it.
         return std::find(mSimIdleCells.begin(), mSimIdleCells.end(), osg::Vec2i(x, y)) != mSimIdleCells.end();
+    }
+
+    bool Scene::simRingCovers(int x, int y, int halfGridSize) const
+    {
+        if (!mSimRingCells.empty())
+            return std::binary_search(mSimRingCells.begin(), mSimRingCells.end(), osg::Vec2i(x, y));
+        for (const osg::Vec2i& a : mSimAnchors)
+            if (std::abs(a.x() - x) <= halfGridSize && std::abs(a.y() - y) <= halfGridSize)
+                return true;
+        return false;
     }
 
     std::vector<osg::Vec3f> Scene::getSimAnchorPositions() const
@@ -814,13 +848,7 @@ namespace MWWorld
                 const auto dy = std::abs(playerCellY - cell->getCell()->getGridY());
                 bool keep = dx <= halfGridSize && dy <= halfGridSize;
                 if (!keep)
-                    for (const osg::Vec2i& a : mSimAnchors)
-                        if (std::abs(a.x() - cell->getCell()->getGridX()) <= halfGridSize
-                            && std::abs(a.y() - cell->getCell()->getGridY()) <= halfGridSize)
-                        {
-                            keep = true;
-                            break;
-                        }
+                    keep = simRingCovers(cell->getCell()->getGridX(), cell->getCell()->getGridY(), halfGridSize);
                 // An idle anchor keeps its own cell, and only that (OT3-288).
                 if (!keep)
                     keep = std::find(mSimIdleCells.begin(), mSimIdleCells.end(),
@@ -902,14 +930,19 @@ namespace MWWorld
         // QUEUED, not loaded here (OT3-123): loading every anchor's 3x3 in this one call took a
         // cold peer ~17 s and stalled the sim for every player. Nearest the player first.
         std::vector<std::pair<int, int>> anchorCells;
-        for (const osg::Vec2i& a : mSimAnchors)
-            iterateOverCellsAround(a.x(), a.y(), mHalfGridSize, [&](int x, int y) {
-                const std::pair<int, int> c(x, y);
-                if (std::abs(x - playerCellX) <= mHalfGridSize && std::abs(y - playerCellY) <= mHalfGridSize)
-                    return; // the player's own grid, loaded synchronously above
-                if (std::find(anchorCells.begin(), anchorCells.end(), c) == anchorCells.end())
-                    anchorCells.push_back(c);
-            });
+        const auto wantAnchorCell = [&](int x, int y) {
+            const std::pair<int, int> c(x, y);
+            if (std::abs(x - playerCellX) <= mHalfGridSize && std::abs(y - playerCellY) <= mHalfGridSize)
+                return; // the player's own grid, loaded synchronously above
+            if (std::find(anchorCells.begin(), anchorCells.end(), c) == anchorCells.end())
+                anchorCells.push_back(c);
+        };
+        if (!mSimRingCells.empty())
+            for (const osg::Vec2i& c : mSimRingCells)
+                wantAnchorCell(c.x(), c.y()); // OT3-500: only the ring cells within the margin
+        else
+            for (const osg::Vec2i& a : mSimAnchors)
+                iterateOverCellsAround(a.x(), a.y(), mHalfGridSize, wantAnchorCell);
         // Idle anchors (OT3-288): their own cell, normally still loaded from when it was live, so
         // this queues nothing. No navmesh grid is added for them above: nothing there processes.
         for (const osg::Vec2i& a : mSimIdleCells)

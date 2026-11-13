@@ -2578,12 +2578,13 @@ export class WorldState {
       // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so
       // a cut stream freezes NPC puppets; that radius is set so none of this cell's NPCs can
       // be inside the client's draw range (actors processing range) out there, and the stream
-      // resumes before one can be. The sim peer is never culled (it has no pose here anyway).
-      if (c && p.pose && p.cellKey !== cellKey) {
+      // resumes before one can be. A sim peer is never culled or strided (OT3-500): another
+      // region's peer hearing this cell drives its border puppets of these actors from it.
+      if (c && p.pose && p.cellKey !== cellKey && p.system !== true) {
         const dx = p.pose.x - cx;
         const dy = p.pose.y - cy;
         const d2 = dx * dx + dy * dy;
-        if (d2 > (this.interest!.actorCullR2 ?? Infinity) && p.system !== true) return;
+        if (d2 > (this.interest!.actorCullR2 ?? Infinity)) return;
         const st = lodStride(d2, this.interest!);
         if (st > 1 && (batchNo + p.id) % st !== 0) return;
       }
@@ -2595,8 +2596,20 @@ export class WorldState {
     // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
     // peers): the interest index keeps them grouped, so no non-matching recipient is visited.
     // OT3-268: a phase-only variant rides its [K] set's batch under its ORIGINAL's ref, unchanged.
+    // OT3-500 BORDER PUPPETS. With 2+ regions the peer of the region NEXT to this cell has it
+    // loaded too (its anchor's ring crosses the border) and, told nothing, ran its own AI on its
+    // copy of every actor here: two simulators for one creature, which fought the other peer's
+    // (non-canonical) avatar and walked into cells where it was then a duplicate. Every system peer
+    // that HEARS the cell (it holds the cell or one next to it, `hears`) now gets the holder's
+    // stream wherever its own dummy stands, and actors.lua puppets an actor on its first pose (AI
+    // off, driven by the owner) -- the same path a browser takes. One region: the only peer is
+    // the holder, which deliver() skips, so nothing changes.
     if (tagKeys) {
       this.roster.interest.inPhases(cellKey, tagKeys, deliver);
+      this.roster.interest.systems((s) => {
+        if (s.cellKey !== undefined && cellsVisible(s.cellKey, cellKey)) return; // inPhases saw it
+        if (this.hears(s, cellKey)) deliver(s);
+      });
       // OT3-274: viewers outside the set who watch a ghost of one of its actors get ONE copy per
       // subscription group, cut to their ghosts and addressed by ghost id (phase/ghosts.ts).
       const groups = this.ghosts.groupsFor(cellKey, tagId);
@@ -2613,7 +2626,7 @@ export class WorldState {
           }
         }
       }
-    } else this.roster.interest.near(cellKey, deliver);
+    } else this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), deliver);
   }
 
   /** The actor stream's LOD/cull for one recipient (handleActorMoveBatch's rule, for the ghost copy). */
