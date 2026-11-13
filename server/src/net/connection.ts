@@ -167,6 +167,7 @@ import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { metrics } from '../metrics';
 import { refusals } from '../core/refusals';
+import type { DoorLinks } from '../core/doorlinks';
 import sameCellDoorTable from '../core/same-cell-doors.json';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
@@ -197,6 +198,8 @@ export interface ServerCtx {
   /** Is the world actually being SIMULATED — the peer holding cells, not merely connected?
    *  Clients hold their loading screen on this. */
   simReady?(cellKey?: string): boolean;
+  /** OT3-388: the door link table (door-links.json); absent = no interior entry is judged. */
+  doorLinks?(): DoorLinks | undefined;
   /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
    *  detail to refuse a joiner with (undefined = admit), and the rate-limited refusal log. */
   simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
@@ -1639,6 +1642,24 @@ export class Connection implements Peer {
     return true;
   }
 
+  /** OT3-388 (decision OT3-426), OBSERVE mode: a load-type cell change to a cell the origin has no
+   *  door to (door-links.json), with nothing behind it that moves a player legitimately, is counted
+   *  (omwmp_refused_total{check="door_link"}) and let through. Cells the table does not know (mods)
+   *  and walking between visible exteriors are never judged. */
+  private observeDoorLink(player: Player, from: string, to: string): void {
+    if (this.ctx.config.limits.doorLinkCheck !== 'observe' || this.ctx.config.limits.harness) return;
+    if (parseExterior(from) !== null && parseExterior(to) !== null && cellsVisible(from, to)) return;
+    const links = this.ctx.doorLinks?.();
+    if (!links || links.verdict(from, to) !== 'unlinked') return;
+    const now = Date.now();
+    const recent = (t: number | undefined, ms = 10_000) => t !== undefined && now - t <= ms;
+    const explained = recent(player.lastCastAt) || recent(player.lastDialogueAt, 60_000) || this.ctx.quests.holdsDialogue(player.id)
+      || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
+      || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000);
+    if (explained) return;
+    refusals.refuse(player, 'door_link', 'observed', { client: false, detail: { from, to } });
+  }
+
   private handleCellChange(body: LValue | undefined): void {
     const player = this.player!;
     const cellKey = body instanceof Map ? body.get('cellKey') : undefined;
@@ -1739,6 +1760,7 @@ export class Connection implements Peer {
     // cannot be checked against doors (the server ships no door data), so this is the bound.
     if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
         && this.cellLoadRefused(player, oldCell, cellKey)) return;
+    if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey);
     if (oldCell !== undefined && oldCell !== cellKey) player.prevCellKey = oldCell;
     // OT3-205: SimReady is per REGION. Crossing into a region whose peer is not up (or back
     // into one that is) changes the answer, and the join-time answer was for the default region.

@@ -567,6 +567,12 @@ reachCheck = "observe"
 # respawn or join behind it. enforce = refused, snapped back, a cell_jump anomaly; observe =
 # counted (omwmp_refused_total{check="same_cell_jump"}) and let through.
 sameCellJump = "enforce"
+# OT3-388: a cell change through a load (an interior on either side, or an exterior jump) to a
+# cell the origin has no door to in door-links.json (built with the tables), and no cast,
+# conversation, respawn, join or staff move behind it. Observe only: counted
+# (omwmp_refused_total{check="door_link"}) and let through; enforcing waits for a playtest's
+# counters to show no false positives. Cells the table does not know (mods) are never judged.
+doorLinkCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

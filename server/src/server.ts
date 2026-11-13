@@ -2469,6 +2469,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let peerSeen = false;
   // Is the cell's region being SIMULATED? A cell with no cellKey yet belongs to the default
   // region. One region's peer dying leaves the others ready (OT3-205).
+  ctx.doorLinks = () => contentTable.doorLinks; // OT3-388
   ctx.simReady = (cellKey) => {
     const now = regionHasPeer(cellKey === undefined ? regionMap.defaultId : regionMap.regionOf(cellKey));
     if (now) peerSeen = true;
