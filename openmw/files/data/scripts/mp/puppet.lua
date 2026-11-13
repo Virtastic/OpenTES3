@@ -396,6 +396,12 @@ local function onHitIntercept(attack)
     if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return false end -- OT3-274: a ghost is untouchable
     if not playerId and not actorKey then return end -- not a live puppet: let the engine be
     local weapon = attack.weapon
+    -- OT3-339: a client-class script on this puppet (the Heart of Lorkhan, the writ bodyguards)
+    -- runs only here and must see the player's blow: OnPCHitMe, and HitOnMe <weapon> for a hit
+    -- that landed (the engine skips any other class; the peer's avatar blow covers those).
+    if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then
+        pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)
+    end
     core.sendGlobalEvent('mpCombatHit', {
         victim = self.object,
         playerId = playerId,

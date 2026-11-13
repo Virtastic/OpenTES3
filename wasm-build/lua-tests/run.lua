@@ -532,6 +532,11 @@ do
     pp:find("{ 'Ability', 'Disease', 'Blight', 'Curse' }", 1, true) ~= nil
     and pp:find('if not passiveSpell(h.spellId) then', 1, true) ~= nil
     and pp:find('if #effects == 0 then return end', 1, true) ~= nil)
+  -- OT3-339: the player's blow on an NPC puppet reaches its client-class script (OnPCHitMe,
+  -- HitOnMe <weapon>): the ammo first, else the weapon, as the engine's own onHit does.
+  check('puppet.lua notes the player\'s blow for a client-class script (OT3-339)',
+    pp:find("pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)", 1, true) ~= nil
+    and pp:find('if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then', 1, true) ~= nil)
   types.Book = nil
 end
 

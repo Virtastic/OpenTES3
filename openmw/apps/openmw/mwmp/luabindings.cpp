@@ -872,6 +872,35 @@ namespace MWMP
             luaManager->addAction(
                 [ptr] { ptr.getClass().getCreatureStats(ptr).getAiSequence().setPackageDone(true); }, "MPAiDone");
         };
+        // OT3-339: THE LOCAL PLAYER STRUCK A PUPPET whose script is CLIENT-class. The blow is
+        // cancelled here (puppet.lua) and resolves on the peer, so Npc/Creature::onHit never ran
+        // on this engine and the only copy of the script that runs (this one) never saw
+        // OnPCHitMe or HitOnMe: the Heart of Lorkhan could not be destroyed, the writ bodyguards
+        // never reacted. Set what onHit would have set for the player's blow: OnPCHitMe (any
+        // swing) and, for a successful one, the last-hit object (the ammo, else the weapon).
+        // Only for a client-class script: a world or both-class script runs on the peer, where
+        // the avatar's real blow already sets both, and running it here too would fire twice.
+        api["notePcHit"] = [luaManager = context.mLuaManager](
+                               const sol::object& obj, sol::optional<std::string_view> hitObject, bool successful) {
+            if (!isClient() || !obj.is<MWLua::Object>())
+                return;
+            MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getClass().isActor()
+                || !isPuppet(ptr.getCellRef().getRefNum()))
+                return;
+            const ESM::RefId script = ptr.getClass().getScript(ptr);
+            if (script.empty() || scriptClassOf(script.getRefIdString()) != ScriptClass::Client)
+                return;
+            const ESM::RefId object
+                = hitObject && !hitObject->empty() ? ESM::RefId::deserializeText(*hitObject) : ESM::RefId();
+            luaManager->addAction(
+                [ptr, script, object, successful] {
+                    ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+                    if (successful && !object.empty())
+                        ptr.getClass().getCreatureStats(ptr).setLastHitObject(object);
+                },
+                "MPNotePcHit");
+        };
         // Drain the harmful magic effects the engine declined to apply to THIS actor, so its
         // puppet script can forward them to whoever owns it. Per-object on purpose: the puppet
         // local script already has the object and already forwards melee the same way
