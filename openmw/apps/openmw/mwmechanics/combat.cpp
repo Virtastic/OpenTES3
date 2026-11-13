@@ -666,8 +666,11 @@ namespace MWMechanics
         int fight = getFightTerm(actor, target);
         if (actor.getClass().isNpc() && target.getClass().isNpc())
         {
+            // OT3-348: an avatar is known by its OWN character's flag (the peer's global is 0).
+            const bool avatar = target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum());
             if (target.getClass().getNpcStats(target).isWerewolf()
-                || (isPlayerOrAvatar(target)
+                || (avatar && MWMP::isAvatarKnownWerewolf(target.getCellRef().getRefNum()))
+                || (!avatar && isPlayerOrAvatar(target)
                     && MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sPCKnownWerewolf)))
             {
                 const ESM::GameSetting* iWerewolfFightMod

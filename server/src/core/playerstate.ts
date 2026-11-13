@@ -2572,6 +2572,12 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 // AvatarRestore `g`). Respawn/revive bars travel on AvatarResurrect, never on AvatarState.
 const MID_SESSION = { bars: false } as const;
 const JOIN_SEED = { bars: true } as const;
+/** OT3-348: is this character a known werewolf (their PCKnownWerewolf global, any case)? */
+export function knownWerewolf(doc: PlayerDoc): boolean {
+  for (const [k, v] of Object.entries(doc.globals ?? {})) if (k.toLowerCase() === 'pcknownwerewolf' && v !== 0) return true;
+  return false;
+}
+
 export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
@@ -2607,6 +2613,9 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     ...(() => { const v = itemStatesV(player, doc.itemStates); return v ? { itemStatesV: v } : {}; })(),
     ...(doc.factions ? { factions: doc.factions } : {}),
     ...(bounty !== undefined ? { bounty } : {}),
+    // OT3-348: the character's PCKnownWerewolf (a CHARACTER global the peer never has): the
+    // peer's NPCs add iWerewolfFightMod against this body.
+    ...(knownWerewolf(doc) ? { kw: 1 } : {}),
     // crime-law F2: the character key the peer files this body's crime marks under.
     ...(typeof player?.charId === 'string' && player.charId.length > 0 ? { ck: player.charId } : {}),
   } as unknown as JsLike;

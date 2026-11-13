@@ -151,6 +151,8 @@ local function applyAvatarDoc(id)
     -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
     -- inherits them and a fine paid now calms the witnesses of the old one.
     if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
+    -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
+    if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then

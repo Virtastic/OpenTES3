@@ -569,6 +569,13 @@ namespace MWMP
                 return;
             setAvatarBounty(obj.as<MWLua::Object>().id(), bounty);
         };
+        // OT3-348: the owner's PCKnownWerewolf, so the peer's NPCs treat a found-out werewolf in
+        // human form as one (combat.cpp isAggressive). Only for a known avatar.
+        api["setAvatarKnownWerewolf"] = [](const sol::object& obj, bool on) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setAvatarKnownWerewolf(obj.as<MWLua::Object>().id(), on);
+        };
         api["clearAvatars"] = []() { clearAvatars(); };
         // The character this body belongs to (AvatarState `ck`): crime marks follow it.
         api["setAvatarKey"] = [](const sol::object& obj, std::string_view character) {

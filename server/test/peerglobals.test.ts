@@ -223,3 +223,19 @@ test('global script locals are stored on the character, bounded, dropped on stop
   h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map(), stopped: new Map([[1, 'sleepers']]) }));
   assert.equal((h.docs.get('c1') as { scriptVars: Record<string, unknown> }).scriptVars['sleepers'], undefined);
 });
+
+// OT3-348: PCKnownWerewolf is the character's alone, but the peer's NPCs must judge that body by
+// it: a change reaches the peer as AvatarKnownWerewolf (only on a change), and AvatarState seeds kw.
+test('a known werewolf: the peer hears the change once, and AvatarState carries kw (OT3-348)', async () => {
+  const h = harness(undefined);
+  const a = h.add(1);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: 'PCKnownWerewolf', value: 1 }));
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: 'PCKnownWerewolf', value: 1 }));
+  assert.deepEqual(sentOf(h.peer, 'AvatarKnownWerewolf'), [{ id: 1, on: true }]);
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'the global itself is still nobody else\'s');
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: 'PCKnownWerewolf', value: 0 }));
+  assert.deepEqual(sentOf(h.peer, 'AvatarKnownWerewolf').at(-1), { id: 1, on: false });
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  assert.equal((avatarStateBody(1, { globals: { PCKnownWerewolf: 1 } } as never) as { kw?: number }).kw, 1);
+  assert.equal((avatarStateBody(1, { globals: { pcknownwerewolf: 0 } } as never) as { kw?: number }).kw, undefined);
+});

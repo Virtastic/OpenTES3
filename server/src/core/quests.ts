@@ -938,7 +938,14 @@ export class Quests {
       // One body's state: the writer's own doc, nobody else's, and nobody told. The peer's
       // dummy and a bot have no character to keep it for.
       if (player.system !== true && player.bot !== true) {
+        const before = this.ctx.players.getCached(player.charId)?.globals?.[name];
         this.ctx.players.update(player.charId, (doc) => { (doc.globals ??= {})[name] = value; });
+        // OT3-348: found out (or forgiven): the peer's NPCs judge this body by it. Join seeds it
+        // through AvatarState.kw; a change mid-session reaches the holder of their cell.
+        if (lower === 'pcknownwerewolf' && (before !== 0 && before !== undefined) !== (value !== 0)) {
+          (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer
+            .sendEvent('AvatarKnownWerewolf', { id: player.id, on: value !== 0 });
+        }
       }
       return;
     }

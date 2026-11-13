@@ -96,6 +96,13 @@ namespace MWMP
     void setAvatarUnharmed(ESM::RefNum ref, bool on);
     bool isAvatarUnharmed(ESM::RefNum ref);
 
+    /** OT3-348: the avatar's owner is a KNOWN werewolf (their PCKnownWerewolf global). That global
+     *  is per character and never reaches the peer, whose own copy stays 0, so NPCs there never
+     *  added iWerewolfFightMod against a found-out werewolf in human form (combat.cpp
+     *  isAggressive). Set from `mp.setAvatarKnownWerewolf` (avatars.lua, AvatarState `kw`). */
+    void setAvatarKnownWerewolf(ESM::RefNum ref, bool on);
+    bool isAvatarKnownWerewolf(ESM::RefNum ref);
+
     /** Under the WoW model ([limits] clientAuthority) the peer PLACES each avatar on its owner's
      * poses instead of walking it, and the owner's own engine measures every real fall and claims
      * it (hp.fall). Set from `mp.setAvatarsPlaced` (global.lua sendAvatarPolicy). While set, an

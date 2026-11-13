@@ -1976,6 +1976,15 @@ local eventHandlers = {
         if data.bounty ~= nil then quests.noteAvatarBounty(data.id, data.bounty) end
         av.avatarDocDirty[data.id] = true -- applied once this frame, by avatarDocTick
     end,
+    -- OT3-348: the owner was found out as a werewolf (or forgiven) mid-session: kept on the doc
+    -- the next AvatarState replaces, and applied with it (applyAvatarDoc).
+    MP_AvatarKnownWerewolf = function(data)
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        local doc = av.avatarDocs[data.id]
+        if not doc then return end
+        doc.kw = data.on == true and 1 or nil
+        av.avatarDocDirty[data.id] = true
+    end,
 
     -- WHERE TO SIMULATE. Sent only to the sim peer: one anchor per populated region, so a
     -- single engine keeps several parts of the world active instead of one ~450MB process per

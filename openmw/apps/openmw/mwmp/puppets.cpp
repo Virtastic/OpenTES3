@@ -192,6 +192,28 @@ namespace MWMP
         return !unharmedAvatars().empty() && unharmedAvatars().find(ref) != unharmedAvatars().end();
     }
 
+    namespace
+    {
+        std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& knownWerewolfAvatars()
+        {
+            static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void setAvatarKnownWerewolf(ESM::RefNum ref, bool on)
+    {
+        if (on && avatars().find(ref) != avatars().end())
+            knownWerewolfAvatars().insert(ref);
+        else
+            knownWerewolfAvatars().erase(ref);
+    }
+
+    bool isAvatarKnownWerewolf(ESM::RefNum ref)
+    {
+        return !knownWerewolfAvatars().empty() && knownWerewolfAvatars().find(ref) != knownWerewolfAvatars().end();
+    }
+
     void setAvatar(ESM::RefNum ref, bool on)
     {
         if (on)
@@ -201,6 +223,7 @@ namespace MWMP
             avatars().erase(ref);
             busyAvatars().erase(ref);
             unharmedAvatars().erase(ref);
+            knownWerewolfAvatars().erase(ref);
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")
                          << " (now " << avatars().size() << ")";
@@ -439,6 +462,7 @@ namespace MWMP
     {
         avatars().clear();
         unharmedAvatars().clear();
+        knownWerewolfAvatars().clear();
         crimeOffenders().clear();
         crimeMarks().clear();
         avatarKeys().clear();

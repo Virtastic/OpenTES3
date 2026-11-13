@@ -1204,6 +1204,42 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-349: a script's move of the player names the jump it explains, and nothing else.
+print('shared.lua -- OT3-349 a scripted same-cell jump names its script')
+do
+  local sh = require('scripts.mp.shared')
+  local m = { script = 'telvosteleport1', cellKey = 'sadrith mora, wolverine hall', x = 100, y = 200, z = 0, at = 10 }
+  check('a fresh move in the cell, landing where we are, names the script',
+    sh.scriptJumpCause(m, 'sadrith mora, wolverine hall', 110, 190, 5, 10.5) == 'telvosteleport1')
+  check('a stale move, another cell or another landing names nothing',
+    sh.scriptJumpCause(m, 'sadrith mora, wolverine hall', 100, 200, 0, 12) == nil
+    and sh.scriptJumpCause(m, '0,0', 100, 200, 0, 10.5) == nil
+    and sh.scriptJumpCause(m, 'sadrith mora, wolverine hall', 900, 200, 0, 10.5) == nil
+    and sh.scriptJumpCause(nil, 'x', 0, 0, 0, 0) == nil)
+  check('a move outside any script is named "?" (the server then finds it unlisted)',
+    sh.scriptJumpCause({ script = '', cellKey = 'c', x = 0, y = 0, z = 0, at = 0 }, 'c', 0, 0, 0, 0) == '?')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('wired: player.lua drains mp.takeSelfScriptMove every frame and names the cause on the jump',
+    pl:find('pcall(mp.takeSelfScriptMove)', 1, true) ~= nil
+    and pl:find('shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now)', 1, true) ~= nil
+    and pl:find('script = scriptCause })', 1, true) ~= nil)
+end
+
+-- OT3-348: the peer judges an avatar by its owner's PCKnownWerewolf (AvatarState.kw, AvatarKnownWerewolf).
+print('avatars.lua / global.lua -- OT3-348 a known werewolf is one on the peer')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  check('applyAvatarDoc sets the flag from doc.kw, MP_AvatarKnownWerewolf keeps it on the doc and reapplies',
+    av:find('pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1)', 1, true) ~= nil
+    and gl:find('MP_AvatarKnownWerewolf = function(data)', 1, true) ~= nil
+    and gl:find("doc.kw = data.on == true and 1 or nil", 1, true) ~= nil)
+  check('combat.cpp reads the avatar\'s own flag, the global only for this engine\'s player',
+    cpp:find('MWMP::isAvatarKnownWerewolf(target.getCellRef().getRefNum())', 1, true) ~= nil
+    and cpp:find('(!avatar && isPlayerOrAvatar(target)', 1, true) ~= nil)
+end
+
 -- OT3-469: the quick keys and map notes are reported on change (keys through global for net
 -- ids), restored from the record, and never read before that restore.
 print('identity.lua -- OT3-469 quick keys and map notes: reported on change, restored at join')
@@ -5484,7 +5520,8 @@ do
 
   -- 11. werewolves
   ac = src(ENG .. 'mwmechanics/actors.cpp')
-  check('PCKnownWerewolf applies to an avatar target', src(ENG .. 'mwmechanics/combat.cpp'):find('|| (isPlayerOrAvatar(target)', 1, true) ~= nil)
+  -- OT3-348: an avatar by its own owner's flag (the peer's global is always 0), the player by the global.
+  check('PCKnownWerewolf applies to an avatar target', src(ENG .. 'mwmechanics/combat.cpp'):find('|| (avatar && MWMP::isAvatarKnownWerewolf(', 1, true) ~= nil)
   check('the guard pursuit skips a werewolf avatar',
     ac:find('if (body.getClass().isNpc() && body.getClass().getNpcStats(body).isWerewolf())', 1, true) ~= nil)
 
