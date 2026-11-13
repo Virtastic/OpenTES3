@@ -31,6 +31,7 @@ import { deleteAccount } from './persist/erase';
 import { MAX_CLAIMS, PlayerStore, newJournalEpoch } from './persist/playerstore';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
+import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
 import { pushAvatarsToPeer } from './core/playerstate';
@@ -485,6 +486,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     roster,
     cells: cellStore,
     records: recordStore,
+    evictRecords: async (target) => { // OT3-377
+      await playerStore.flushAll();
+      await cellStore.flushAll();
+      const r = await evictUnreferenced(recordStore, { target, protectNewest: 1000, files: scanFiles(opts.dataDir, sharedDir, dirname(opts.dataDir)) });
+      return { evicted: r.evicted, ok: r.ok };
+    },
     isMapShared: () => hooks.shareFamily('map'),
     players: playerStore,
     // One world, no owner (OT3-53): 'owner' means the operator's staff, so it keys on rank.

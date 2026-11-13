@@ -42,6 +42,13 @@ const MAX_RECORD_FIELDS = 128;
 // worlds is far past any honest campaign of enchanting and alchemy (~400 frames of 128 on a
 // join) and still below the point where a join becomes a problem.
 const MAX_CUSTOM_RECORDS = 50_000;
+// OT3-377: past this share of the ceiling an unreferenced record is evicted (oldest first) to
+// make room, down to EVICT_TO; at most once per EVICT_COOLDOWN_MS (the scan reads every stored
+// document), or once a minute when the ceiling itself is hit.
+const EVICT_AT = Math.floor(MAX_CUSTOM_RECORDS * 0.9);
+const EVICT_TO = Math.floor(MAX_CUSTOM_RECORDS * 0.8);
+const EVICT_COOLDOWN_MS = 10 * 60_000;
+const EVICT_CEILING_COOLDOWN_MS = 60_000;
 // THE JOIN REPLAY MUST BE CHUNKED, and this is a correctness bound, not a politeness one. LSER
 // refuses to decode a value with more than 65,536 nodes, and a record costs up to ~263 of them
 // (the row, three keys and their values, and two per data field up to MAX_RECORD_FIELDS). Sent
@@ -144,6 +151,8 @@ interface M7Ctx {
   weatherMode?(): 'character' | 'shared';
   /** OT3-273: whose world a player sees (the party anchor's character while following). */
   viewCharOf?(p: Player): string | undefined;
+  /** OT3-377: free records nothing references (recordevict.ts) down to `target` records. */
+  evictRecords?(target: number): Promise<{ evicted: number; ok: boolean }>;
 }
 
 export class WorldM7 {
@@ -413,6 +422,7 @@ export class WorldM7 {
           this.ctx.roster.get(playerId)?.peer.sendEvent('RecordCreateRefused', { tempId, reason: 'record quota reached' });
           return;
         }
+        if (this.ctx.records.count() >= EVICT_AT) await this.evictIfDue();
         if (this.ctx.records.count() >= MAX_CUSTOM_RECORDS) {
           // Refused after the dedupe: a duplicate mints nothing, so it is never the record
           // that hits the ceiling. #323: the client is told, so it can fail loudly instead of
@@ -440,6 +450,16 @@ export class WorldM7 {
         // the record first (deliverRecords), which is when it can matter to them.
       })
       .catch((err) => log('error', 'records.create_failed', { error: String(err) }));
+  }
+
+  private lastEvictAt = 0;
+  /** OT3-377: make room by evicting unreferenced records, when the cooldown allows. */
+  async evictIfDue(now = Date.now()): Promise<void> {
+    if (!this.ctx.evictRecords) return;
+    const full = this.ctx.records.count() >= MAX_CUSTOM_RECORDS;
+    if (now - this.lastEvictAt < (full ? EVICT_CEILING_COOLDOWN_MS : EVICT_COOLDOWN_MS)) return;
+    this.lastEvictAt = now;
+    try { await this.ctx.evictRecords(EVICT_TO); } catch (err) { log('error', 'records.evict_failed', { error: String(err) }); }
   }
 
   // ---------------------------------------------------------- cell resets

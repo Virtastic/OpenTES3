@@ -185,6 +185,39 @@ export class RecordStore {
     return record;
   }
 
+  /** OT3-377: delete these records (ids are never reused: the counter row stays). Resolves to how
+   *  many rows went. Another world process keeps them in memory until it restarts; none of them
+   *  can be named by a stored document, which is why they were chosen. */
+  async remove(ids: readonly string[]): Promise<number> {
+    let removed = 0;
+    this.queue(() => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const del = this.db.prepare('DELETE FROM records WHERE recordNetId = ?');
+        for (const id of ids) removed += Number(del.run(id).changes);
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        removed = 0;
+        throw err;
+      }
+    });
+    await this.write;
+    const gone = new Set(ids);
+    this.records = this.records.filter((r) => !gone.has(r.recordNetId));
+    for (const id of gone) {
+      const rec = this.byId.get(id);
+      if (!rec) continue;
+      this.byId.delete(id);
+      if (rec.byAccount) {
+        const n = (this.perAccount.get(rec.byAccount) ?? 1) - 1;
+        if (n > 0) this.perAccount.set(rec.byAccount, n); else this.perAccount.delete(rec.byAccount);
+      }
+    }
+    for (const [k, rec] of [...this.byContent]) if (gone.has(rec.recordNetId)) this.byContent.delete(k);
+    return removed;
+  }
+
   private queue(fn: () => void): void {
     this.write = this.write.then(() =>
       timeFlush('records', async () => fn()).catch((err) =>
