@@ -51,7 +51,7 @@ import { Downed, discardDownedFile } from './core/downed';
 import { respawnDowned } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
-import { GOLD_ID, hintGold, type GoldSource } from './core/economy';
+import { GOLD_ID, hintGold, wealthSummary, type GoldSource } from './core/economy';
 import { refusals } from './core/refusals';
 import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
@@ -2944,6 +2944,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metrics.worldUnsimulatedSec.addCollector(() => Math.round(simHealth.unsimulatedMs() / 1000)),
     metrics.simPeerDisabled.addCollector(() => (simPeers.disabledState ? 1 : 0)),
     metrics.regionUnsimulatedSec.addCollector(() => [...regionHealth].map(([region, h]) => ({ labels: { region }, value: Math.round(h.unsimulatedMs() / 1000) }))),
+  );
+  // OT3-379: money supply and wealth distribution, pulled from the character docs at scrape.
+  unhooks.push(
+    metrics.goldSupply.addCollector(() => wealthSummary(playerStore.goldBalances()).total),
+    metrics.goldHolders.addCollector(() => wealthSummary(playerStore.goldBalances()).holders),
+    metrics.goldWealth.addCollector(() => {
+      const w = wealthSummary(playerStore.goldBalances());
+      return [{ labels: { q: 'p50' }, value: w.p50 }, { labels: { q: 'p90' }, value: w.p90 }, { labels: { q: 'p99' }, value: w.p99 }, { labels: { q: 'max' }, value: w.max }];
+    }),
   );
   const unhookRegionMetrics = [
     metrics.opQueueDepth.addCollector(() => world.queueDepth),

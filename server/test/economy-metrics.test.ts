@@ -57,3 +57,13 @@ test('top movers keep the top N and age out after two windows', () => {
   m.render(gone, 3600);
   assert.equal(gone.filter((l) => !l.startsWith('#')).length, 0);
 });
+
+test('wealthSummary: total, holders and percentiles ignore empty balances (OT3-379)', async () => {
+  const { wealthSummary } = await import('../src/core/economy');
+  const w = wealthSummary([0, 10, 20, 30, 40, 1000, NaN, -5]);
+  assert.equal(w.total, 1100);
+  assert.equal(w.holders, 5);
+  assert.equal(w.max, 1000);
+  assert.equal(w.p50, 30);
+  assert.deepEqual(wealthSummary([]), { total: 0, holders: 0, p50: 0, p90: 0, p99: 0, max: 0 });
+});

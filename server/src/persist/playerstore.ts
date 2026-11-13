@@ -601,6 +601,20 @@ export class PlayerStore {
   private lastRev = 0;
   private bigDocLogAt = 0;
 
+  private goldCache?: { at: number; v: number[] };
+  /** OT3-379: each character doc's gold (inventory stacks of gold_001), read off disk, cached 60 s
+   *  so a scrape never costs a table scan twice a minute. Unflushed changes show up after a flush. */
+  goldBalances(now = Date.now()): number[] {
+    if (this.goldCache && now - this.goldCache.at < 60_000) return this.goldCache.v;
+    let v: number[] = [];
+    try {
+      v = (this.db.prepare(`SELECT sum(json_extract(j.value, '$.n')) AS g FROM players p, json_each(p.doc, '$.inventory') j
+        WHERE json_extract(j.value, '$.id') = 'gold_001' GROUP BY p.key`).all() as { g: number }[]).map((r) => Number(r.g));
+    } catch { /* best effort: a metrics read must never throw */ }
+    this.goldCache = { at: now, v };
+    return v;
+  }
+
   /** [persist] progressFlushMs (0 = default-mode writes wait for the sweep, as before OT3-278). */
   setProgressFlushMs(ms: number): void { this.soonMs = Math.max(0, ms); }
 

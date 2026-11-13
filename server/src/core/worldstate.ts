@@ -3715,6 +3715,7 @@ export class WorldState {
     const after = Math.max(0, before + goldDelta);
     // A single trade moving more than the merchant's whole starting purse is not a trade the
     // window can make; noted on the moderation ledger (backlog 166).
+    if (goldDelta !== 0 && !player.system) metrics.merchantPurseGold.inc({ dir: goldDelta > 0 ? 'paid_in' : 'paid_out' }, Math.abs(goldDelta)); // OT3-379
     if (cont.goldOrigin !== undefined && Math.abs(goldDelta) > cont.goldOrigin) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
       log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });

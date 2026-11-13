@@ -51,3 +51,10 @@ export function countTrade(offers: { id: string; n: number }[][]): void {
     }
   }
 }
+
+/** OT3-379: total, holder count and percentiles over per-character gold (zero balances ignored). */
+export function wealthSummary(balances: readonly number[]): { total: number; holders: number; p50: number; p90: number; p99: number; max: number } {
+  const v = balances.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  const at = (q: number): number => (v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))]! : 0);
+  return { total: v.reduce((a, b) => a + b, 0), holders: v.length, p50: at(0.5), p90: at(0.9), p99: at(0.99), max: v.length ? v[v.length - 1]! : 0 };
+}

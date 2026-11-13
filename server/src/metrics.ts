@@ -604,6 +604,16 @@ export const metrics = {
   // A TradeApply the client could not honour: it was told to remove items it did not hold, while
   // the other side already received them server-side (core/trade.ts `trade.short`).
   tradeShort: reg(new Counter('omwmp_trade_short_total', 'Player trades where one client did not hold what it traded away.', [])),
+  // OT3-379 (b2): purse movement at merchants (dir: paid_in = the purse rose, the player paid;
+  // paid_out = it fell, the merchant paid), applied purse ops only.
+  merchantPurseGold: reg(
+    new Counter('omwmp_merchant_purse_gold_total', 'Gold moved through merchant purses by applied ops, by direction.', ['dir'])),
+  // Pulled at scrape from the character docs (cached 60 s): total gold held by characters, how
+  // many hold any, and the wealth percentiles (q = p50|p90|p99|max). The omwmp_econ_* figures
+  // above are the same stock from the 5-min sliced pass.
+  goldSupply: reg(new Gauge('omwmp_gold_supply', 'Gold held by every character doc (money supply).')),
+  goldHolders: reg(new Gauge('omwmp_gold_holders', 'Character docs holding any gold.')),
+  goldWealth: reg(new LabeledGauge('omwmp_gold_wealth', 'Per-character gold at a percentile of holders.', ['q'])),
   tradeLocked: reg(
     new Counter('omwmp_trade_locked_total',
       'Puts/drops refused because the stack is offered in an open trade.', ['action']),
