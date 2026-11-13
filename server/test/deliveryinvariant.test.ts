@@ -59,9 +59,21 @@ function globalHandlers(): Set<string> {
     return v;
   });
   const looped = [...g.matchAll(/for name, fn in pairs\((\w+)\.handlers\) do/g)].map((m) => m[1]!);
-  const merged = [...listed, ...looped].map((v) => requires.get(v));
+  // The peer's avatars.lua handlers are chained on after the merge: `end)(av.handlers)`.
+  const chained = [...g.matchAll(/end\)\((\w+)\.handlers\)/g)].map((m) => m[1]!);
+  const merged = [...listed, ...looped, ...chained].map((v) => requires.get(v));
   assert.ok(merged.length >= 6, `found only ${merged.length} merged handler modules in global.lua -- the parser no longer matches it`);
   const sources = [g, ...merged.filter((x): x is string => !!x).map((mod) => readFileSync(join(MP, mod + '.lua'), 'utf8'))];
+  // A merged module may itself merge another's handlers (objects.lua folds in scriptfx.lua's:
+  // `for name, fn in pairs(scriptfx.handlers) do handlers[name] = fn end`).
+  for (const src of [...sources]) {
+    const own = new Map<string, string>();
+    for (const m of src.matchAll(/local (\w+) = require\('scripts\.mp\.(\w+)'\)/g)) own.set(m[1]!, m[2]!);
+    for (const m of src.matchAll(/for name, fn in pairs\((\w+)\.handlers\) do \w+\[name\] = fn end/g)) {
+      const mod = own.get(m[1]!);
+      if (mod && existsSync(join(MP, mod + '.lua'))) sources.push(readFileSync(join(MP, mod + '.lua'), 'utf8'));
+    }
+  }
   const names = new Set<string>();
   for (const src of sources) for (const m of src.matchAll(/\b(MP_[A-Za-z0-9_]+)\s*=\s*function/g)) names.add(m[1]!);
   return names;
