@@ -114,6 +114,9 @@ namespace MWMechanics
         MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos, 1e7f, actors);
         MWWorld::Ptr best;
         float bestDist2 = std::numeric_limits<float>::max();
+        // OT3-341: a script run FOR a player (its causer: the activator, the killer, the hitter,
+        // the player who started it) means that player's body when it qualifies.
+        const int causer = MWMP::currentCauser();
         for (const MWWorld::Ptr& body : actors)
         {
             if (body == ptr || !MWMP::isAvatar(body.getCellRef().getRefNum()))
@@ -122,6 +125,8 @@ namespace MWMechanics
             const MWWorld::CellStore* there = body.getCell();
             if (there == nullptr || (there != here && !(there->isExterior() && here->isExterior())))
                 continue;
+            if (causer > 0 && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
+                return body;
             const float d2 = (body.getRefData().getPosition().asVec3() - pos).length2();
             if (d2 < bestDist2)
             {
@@ -130,6 +135,23 @@ namespace MWMechanics
             }
         }
         return best;
+    }
+
+    MWWorld::Ptr causerAvatar()
+    {
+        static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;
+        const int causer = MWMP::currentCauser();
+        if (!simPeer || causer <= 0)
+            return MWWorld::Ptr();
+        const MWWorld::Ptr player = getPlayer();
+        std::vector<MWWorld::Ptr> actors;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
+            player.getRefData().getPosition().asVec3(), 1e7f, actors);
+        for (const MWWorld::Ptr& body : actors)
+            if (body.getCell() != nullptr && MWMP::isAvatar(body.getCellRef().getRefNum())
+                && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
+                return body;
+        return MWWorld::Ptr();
     }
 
     bool inSimProcessingRange(const MWWorld::Ptr& actor)

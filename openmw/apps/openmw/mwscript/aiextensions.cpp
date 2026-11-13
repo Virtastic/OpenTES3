@@ -119,6 +119,28 @@ namespace MWScript
             return MWBase::Environment::get().getWorld()->searchPtr(id, true, false);
         }
 
+        // OT3-341: AiFollow / AiEscort "Player" ON THE SIM PEER followed its idle dummy: the NPC
+        // walked off to wherever the dummy was parked. There the package follows a player's BODY
+        // (the running script's causer, else the nearest avatar, by RefNum: avatars share a
+        // record); everywhere else, and with no avatar about, the vanilla package by id.
+        template <class Package, class Duration>
+        static void stackFollowLike(const MWWorld::Ptr& ptr, const ESM::RefId& actorID, std::string_view cellId,
+            Duration duration, float x, float y, float z, bool repeat)
+        {
+            if (actorID == "Player")
+            {
+                const MWWorld::Ptr avatar = MWMechanics::nearestAvatarTo(ptr);
+                if (!avatar.isEmpty())
+                {
+                    Package package(avatar.getCellRef().getRefNum(), cellId, duration, x, y, z, repeat);
+                    ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(package, ptr);
+                    return;
+                }
+            }
+            Package package(actorID, cellId, duration, x, y, z, repeat);
+            ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(package, ptr);
+        }
+
         template <class R>
         class OpAiActivate : public Interpreter::Opcode1
         {
@@ -211,8 +233,8 @@ namespace MWScript
 
                 if (noteAiEffect(ptr, "escort", actorID, {}, x, y, z, duration))
                     return; // OT3-291
-                MWMechanics::AiEscort escortPackage(actorID, {}, static_cast<int>(duration), x, y, z, repeat);
-                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
+                stackFollowLike<MWMechanics::AiEscort>(
+                    ptr, actorID, {}, static_cast<int>(duration), x, y, z, repeat); // OT3-341
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -260,8 +282,8 @@ namespace MWScript
 
                 if (noteAiEffect(ptr, "escort", actorID, cellID, x, y, z, duration))
                     return; // OT3-291
-                MWMechanics::AiEscort escortPackage(actorID, cellID, static_cast<int>(duration), x, y, z, repeat);
-                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
+                stackFollowLike<MWMechanics::AiEscort>(
+                    ptr, actorID, cellID, static_cast<int>(duration), x, y, z, repeat); // OT3-341
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -453,8 +475,7 @@ namespace MWScript
 
                 if (noteAiEffect(ptr, "follow", actorID, {}, x, y, z, duration))
                     return; // OT3-291
-                MWMechanics::AiFollow followPackage(actorID, {}, duration, x, y, z, repeat);
-                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
+                stackFollowLike<MWMechanics::AiFollow>(ptr, actorID, {}, duration, x, y, z, repeat); // OT3-341
 
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
@@ -496,8 +517,7 @@ namespace MWScript
 
                 if (noteAiEffect(ptr, "follow", actorID, cellID, x, y, z, duration))
                     return; // OT3-291
-                MWMechanics::AiFollow followPackage(actorID, cellID, duration, x, y, z, repeat);
-                ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
+                stackFollowLike<MWMechanics::AiFollow>(ptr, actorID, cellID, duration, x, y, z, repeat); // OT3-341
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }
         };
@@ -608,7 +628,9 @@ namespace MWScript
                 ESM::RefId targetID = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();
 
-                MWWorld::Ptr target = MWBase::Environment::get().getWorld()->searchPtr(targetID, true, false);
+                // OT3-341: on the sim peer "StartCombat Player" fights a player's body (the causer's,
+                // else the nearest avatar), never the idle dummy; elsewhere the vanilla lookup.
+                MWWorld::Ptr target = searchActorOrAvatar(targetID, actor);
                 if (!target.isEmpty() && !target.getBase()->isDeleted()
                     && !target.getClass().getCreatureStats(target).isDead())
                 {

@@ -64,8 +64,14 @@ namespace MWMechanics
      *  -- for an mwscript that names "Player" (GetLOS, GetDetected). There the player is the
      *  peer's idle dummy, parked wherever, so a guard's "can I see the player" asked about
      *  nobody. Empty everywhere else (singleplayer, clients) and when no avatar qualifies:
-     *  callers fall back to the vanilla lookup, unchanged. */
+     *  callers fall back to the vanilla lookup, unchanged. OT3-341: while a script runs for a
+     *  known player (MWMP::currentCauser), that player's avatar wins when it qualifies. */
     MWWorld::Ptr nearestAvatarTo(const MWWorld::Ptr& ptr);
+
+    /** OT3-341, SIM PEER ONLY: the body (avatar) of the player the running script serves
+     *  (MWMP::currentCauser), wherever it stands. Empty off the peer, with no causer, or when
+     *  that player has no avatar loaded. */
+    MWWorld::Ptr causerAvatar();
 
     /** MP (Phase 2): the werewolf stat swap, actor-generic. These used to live on
      *  MWWorld::Player (saveStats/setWerewolfStats/restoreStats), so only the singleton

@@ -733,6 +733,20 @@ namespace MWScript
                 if (count < 0)
                     throw std::runtime_error("count must be non-negative");
 
+                // OT3-341: PlaceAtPC ON THE SIM PEER placed beside its idle dummy -- an ambush
+                // spawned twice, once where nobody is. Unless the script is WORLD-class (only the
+                // peer runs it), the client that ran the same script has already placed it (or
+                // asked the holder to): the peer's copy is skipped. A world-class one places at
+                // the body of the player it runs for, and is skipped with no such player.
+                if (pc && MWMP::isSimPeer())
+                {
+                    if (MWMP::scriptClassOf(MWMP::runningScript()) != MWMP::ScriptClass::World)
+                        return;
+                    actor = MWMechanics::causerAvatar();
+                    if (actor.isEmpty())
+                        return;
+                }
+
                 if (!actor.isInCell())
                     throw std::runtime_error("actor is not in a cell");
 
