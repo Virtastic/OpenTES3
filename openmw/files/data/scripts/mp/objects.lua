@@ -730,8 +730,11 @@ local function openContainerNow(object, now, live, packAtOpen)
         for id, n in pairs(snapshot) do sent[id] = n end
         for id, n in pairs(harvested) do sent[id] = (sent[id] or 0) + n end
     end
+    -- OT3-380: a plant tells the server it is one, so a character's picked copy regrows after 30 game days.
+    local isOrganic = false
+    pcall(function() isOrganic = types.Container.objectIsInstance(object) and types.Container.record(object).isOrganic == true end)
     local armed = snapshot and sendAddressed('ContainerOpen', object,
-        { contents = countsToItems(sent), gold = gold, restocking = restocking })
+        { contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then

@@ -143,7 +143,9 @@ export interface CellDoc {
     restock?: ContainerItems;
     // OT3-82: each character's own copy, made on its first take/put (charId -> view).
     // `items` above stays the shared roll a character without a view sees.
-    views?: Record<string, { items: ContainerItems; stateSeq: number }>;
+    views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number }>;
+    // OT3-380: a plant (organic container) the client reported: its views refill after 30 game days.
+    organic?: true;
     // OT3-179: a personal stash -- shared `items` stay empty, a reset never touches it.
     stash?: true;
     // OT3-278: a unique's no-drop strip that has not seen the holder's corpse yet: its seed is
@@ -502,7 +504,8 @@ export class CellStore {
           ...(cont.purses ? { purses: Object.fromEntries(Object.entries(cont.purses).map(([c, v]) => [c, { ...v }])) } : {}),
           ...(cont.stash ? { stash: true as const } : {}),
           ...(cont.views ? { views: Object.fromEntries(Object.entries(cont.views).map(([c, v]) =>
-            [c, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq + 1 }])) } : {}) };
+            [c, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}) }])) } : {}),
+          ...(cont.organic ? { organic: true as const } : {}) };
         continue;
       }
       if (!cont.origin) continue; // pre-restock doc: nothing to restore it to
@@ -513,7 +516,7 @@ export class CellStore {
       const views: NonNullable<typeof cont.views> = {};
       for (const [c, v] of Object.entries(cont.views ?? {})) {
         const extra = depositsOver(cont.origin, v.items);
-        if (extra.length) views[c] = { items: [...cont.origin.map((i) => ({ ...i })), ...extra], stateSeq: v.stateSeq + 1 };
+        if (extra.length) views[c] = { items: [...cont.origin.map((i) => ({ ...i })), ...extra], stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}) };
       }
       // stateSeq keeps CLIMBING across a reset. A client that reconnects mid-reset must
       // never see a lower seq than one it already applied, or its own staleness guard
@@ -522,6 +525,7 @@ export class CellStore {
       // still zero cannot buy anything, which is half a restock.
       doc.containers[key] = { items, stateSeq: cont.stateSeq + 1, origin: cont.origin.map((i) => ({ ...i })),
         ...(Object.keys(views).length ? { views } : {}),
+        ...(cont.organic ? { organic: true as const } : {}),
         ...(cont.goldOrigin !== undefined ? { gold: cont.goldOrigin, goldOrigin: cont.goldOrigin } : {}),
         ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
         ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}) };

@@ -323,12 +323,26 @@ function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): b
  *  peer, whose world scripts act on the shared row. The copy is made on the first take/put
  *  (`create`); until then the character sees the shared roll. */
 export function containerView(cont: CellDoc['containers'][string], charId: string | undefined, system: boolean,
-  create: boolean): { items: ContainerItems; stateSeq: number } {
+  create: boolean, nowH?: number): { items: ContainerItems; stateSeq: number; atH?: number } {
   if (system || !charId || cont.gold !== undefined) return cont;
   const own = cont.views?.[charId];
   if (own || !create) return own ?? cont;
   cont.views ??= {};
-  return (cont.views[charId] = { items: cont.items.map((i) => ({ ...i })), stateSeq: cont.stateSeq });
+  return (cont.views[charId] = { items: cont.items.map((i) => ({ ...i })), stateSeq: cont.stateSeq,
+    ...(cont.organic && nowH !== undefined ? { atH: nowH } : {}) });
+}
+
+/** OT3-380: a plant regrows. A character's view of an organic container older than this many
+ *  game hours (30 days, vanilla's monthly refill) is dropped, so they see the shared roll again. */
+export const ORGANIC_REFILL_HOURS = 30 * 24;
+export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: number): boolean {
+  if (!cont.organic || !cont.views) return false;
+  let any = false;
+  for (const [c, v] of Object.entries(cont.views)) {
+    if (v.atH !== undefined && (nowH - v.atH >= ORGANIC_REFILL_HOURS || v.atH - nowH > ORGANIC_REFILL_HOURS)) { delete cont.views[c]; any = true; }
+  }
+  if (Object.keys(cont.views).length === 0) delete cont.views;
+  return any;
 }
 
 /** OT3-165: the content refs this character took here (gone for them, nobody else). */
@@ -3507,6 +3521,7 @@ export class WorldState {
       return;
     }
     let cont = doc.containers[ref.key];
+    // OT3-380: a client-reported plant regrows for a character after 30 game days.
     // OT3-179: a stash starts empty whatever the opener declares; each character's first put
     // makes their own copy (containerView), so nobody sees anyone else's.
     if (!cont && this.stashes.has(`${cellKey}|${ref.key}`.toLowerCase())) {
@@ -3605,6 +3620,11 @@ export class WorldState {
         doc.containers[ref.key] = cont;
         this.cells.markDirty(cellKey);
       }
+    }
+    // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
+    if (!player.system && cont.gold === undefined) {
+      if (body.get('organic') === true && !cont.organic) { cont.organic = true; this.cells.markDirty(cellKey); }
+      if (expireOrganicViews(cont, absGameHours(this.cells.worldM7().time))) this.cells.markDirty(cellKey);
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
     // this a merchant drained on day one stays drained for the life of the world: the engine
@@ -3876,7 +3896,9 @@ export class WorldState {
         }
       }
     }
-    const view = containerView(cont, player.charId, player.system === true, true);
+    const nowHView = absGameHours(this.cells.worldM7().time);
+    if (!player.system && expireOrganicViews(cont, nowHView)) this.cells.markDirty(cellKey);
+    const view = containerView(cont, player.charId, player.system === true, true, nowHView);
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);
     let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
