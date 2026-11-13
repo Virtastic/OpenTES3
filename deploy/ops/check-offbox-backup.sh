@@ -21,6 +21,12 @@ listing="$(eval "$LIST_CMD")"
 newest="$(grep -E 'sqlite-.*\.tar\.gz' <<<"$listing" | sort | tail -1)"
 [ -n "$newest" ] || { echo "FAIL: no sqlite-*.tar.gz in the bucket"; exit 1; }
 name="${newest##*;}"
+# OT3-322: the name comes from the bucket and reaches `eval` below: anything that can write an
+# object there (the game host's backup credentials) could run commands on this machine. Only
+# the shape backup-sqlite.mjs writes is accepted, and it is substituted shell-quoted.
+if ! [[ "$name" =~ ^sqlite-[0-9A-Za-z.-]+\.tar\.gz$ ]]; then
+  echo "FAIL: refusing an unexpected object name from the bucket: $(printf %q "$name")"; exit 1
+fi
 # sqlite-2026-11-13T16-07-00-123Z.tar.gz -> 2026-11-13T16:07:00Z
 ts="$(sed -E 's/^sqlite-([0-9-]+)T([0-9]{2})-([0-9]{2})-([0-9]{2}).*/\1T\2:\3:\4Z/' <<<"$name")"
 when="$(date -u -d "$ts" +%s 2>/dev/null || echo 0)"
@@ -29,7 +35,8 @@ age=$(( (now - when) / 60 ))
 if [ "$when" -eq 0 ]; then echo "WARN: could not parse the age of $name"; elif [ "$age" -gt "$MAX" ]; then echo "FAIL: newest archive $name is $age min old (max $MAX)"; exit 1; else echo "ok: newest archive $name is $age min old"; fi
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 dest="$tmp/$name"
-cmd="${FETCH_CMD//\{dest\}/$dest}"; eval "${cmd//\{\}/$name}"
+qdest="$(printf %q "$dest")"; qname="$(printf %q "$name")"
+cmd="${FETCH_CMD//\{dest\}/$qdest}"; eval "${cmd//\{\}/$qname}"
 tar tzf "$dest" >/dev/null && echo "ok: archive readable ($(du -h "$dest" | cut -f1))"
 if grep -q 'erasures.jsonl' <<<"$listing"; then echo "ok: erasures.jsonl present off-box"; else echo "WARN: no erasures.jsonl off-box (fine only if nobody was ever erased)"; fi
 if [ "$DRILL" = 1 ]; then "$here/server/scripts/restore-drill.sh" --from "$dest"; fi
