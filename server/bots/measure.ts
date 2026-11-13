@@ -133,7 +133,7 @@ export function driftReport(after: string, before: string | null, o: DriftOpts, 
   }
   const text = `OT3-499 puppet drift (${link}): ${windows} windows; window p95 median <= ${fmt(p50, 0)} u (max ${o.maxP50}), tail <= ${fmt(tail, 0)} u (max ${o.maxTail}), `
     + `worst-sample median <= ${fmt(max, 0)} u, mean delay ${fmt(delay, 3)} s (max ${o.maxDelayS}), buffer resets ${fmt(resets, 0)}`
-    + '. Bucket upper bounds, units of 1/70 m. The two-client scenario s448 gives the owner-vs-puppet distance and lag.';
+    + '. Bucket upper bounds, units of 1/70 m. The two-client scenario s471 gives the owner-vs-puppet distance and lag.';
   return { name: 'drift', pass: failures.length === 0, failures, text, json: { link, windows, windowP95Median: p50, tail, worstSampleMedian: max, meanDelayS: delay, resets, thresholds: o } };
 }
 

@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s447 (OT3-442): CLIENT FRAME RATE VS VISIBLE AVATARS ON A SLOW MACHINE. One real browser client
+// s470 (OT3-442): CLIENT FRAME RATE VS VISIBLE AVATARS ON A SLOW MACHINE. One real browser client
 // with its CPU throttled (CDP Emulation.setCPUThrottlingRate, MEASURE_THROTTLE x slower, default
 // 4 = a low-end laptop next to the workstation the 0.086 ms per avatar was measured on) stands in
 // one retail cell while protocol bots (bots/soak.ts --attach --ramp) fill it step by step. Every
@@ -18,7 +18,7 @@
 // publish. Under SwiftShader the figure is a floor, not a laptop.
 //
 //   MEASURE_ON=1 [MEASURE_THROTTLE=4] [MEASURE_STEPS=10,20,40,60] [MEASURE_STEP_MIN=2] \
-//     SCENARIOS="s447" bash ci/jenkins/run-harness.sh
+//     SCENARIOS="s470" bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';

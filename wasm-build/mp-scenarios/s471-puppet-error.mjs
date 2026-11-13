@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s448 (OT3-499): HOW FAR IS A PUPPET FROM ITS OWNER. Two clients in one peer-held cell. A (the
+// s471 (OT3-499): HOW FAR IS A PUPPET FROM ITS OWNER. Two clients in one peer-held cell. A (the
 // owner) stands, walks, runs, sneaks and jumps; every 100 ms the scenario reads A's own pose and
 // posture flags and B's puppet of A (the 10 Hz test mirrors: omw.state.pose / selfFlags on A,
 // omw.state.puppets on B) in the same instant. Per phase it reports
@@ -18,7 +18,7 @@
 // NOT COVERED: levitation and combat (no scripted drive that moves a body in those modes yet); the
 // server's own netdelay is symmetric, so the lag figure includes the owner's send delay.
 //
-//   MEASURE_ON=1 [MEASURE_RTT_MS=150] [MEASURE_LOSS_PCT=2] SCENARIOS="s448" bash ci/jenkins/run-harness.sh
+//   MEASURE_ON=1 [MEASURE_RTT_MS=150] [MEASURE_LOSS_PCT=2] SCENARIOS="s471" bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
 import { linkEnv, measuring, num, quantile, writeResult } from './_measure.mjs';
 

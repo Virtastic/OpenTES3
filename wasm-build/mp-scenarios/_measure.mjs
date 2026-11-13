@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// Shared helpers of the measurement scenarios s447 (client frame rate, OT3-442) and s448
+// Shared helpers of the measurement scenarios s470 (client frame rate, OT3-442) and s471
 // (puppet error, OT3-499). docs/MEASUREMENTS.md lists the commands. These scenarios SKIP unless
 // MEASURE_ON=1, so the full sweep does not pay for them.
 import { mkdirSync, writeFileSync } from 'node:fs';

@@ -54,7 +54,7 @@ echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 #   HARNESS_SCRIPT_CLASSES=1 SCENARIOS="s184 s206" ... bash ci/jenkins/run-harness.sh
 PASS_ENV=""
 # HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
-# MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s447 / s448 skip unless MEASURE_ON=1.
+# MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s470 / s471 skip unless MEASURE_ON=1.
 for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
