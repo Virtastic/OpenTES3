@@ -121,6 +121,8 @@ test('budget: per-cell cap admits the most-populated first, caps the rest, count
   assert.equal(b.cappedTotal, 1);
   assert.match(renderMetrics(), /^omwmp_phase_capped_total 1$/m);
   assert.deepEqual(b.stats(['r']), [{ region: 'r', active: 2, maxPerCell: 2, maxDemandPerCell: 3, overAlert: 0, cappedPlayers: 1 }]);
+  // OT3-400: the staff /phases list
+  assert.deepEqual(b.cappedList(5_000), [{ cellKey: 'X', region: 'r', key: 'k1', near: 1, waitedMs: 5_000 }]);
 });
 
 test('budget: stable -- same demand twice changes nothing, and a bigger newcomer never evicts', () => {

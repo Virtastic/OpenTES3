@@ -251,6 +251,7 @@ export class PhaseForks {
   private capped(p: ForkPlayer, req: ForkRequest, why: string): ForkOutcome {
     metrics.phaseForks.inc({ result: 'capped' });
     census('fork_refused', { why, cell: req.cellKey, record: req.recordId }); // OT3-440 / OT3-400
+    metrics.phaseForkCapped.inc({ why });
     log('warn', 'phase.fork_capped', { cellKey: req.cellKey, refKey: req.refKey, attacker: p.id, why,
       effect: 'the blow stays withheld; the shared actor is untouched' });
     const now = this.now();

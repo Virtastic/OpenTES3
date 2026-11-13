@@ -114,6 +114,15 @@ export class PhaseBudget {
   /** The admitted keys of a cell, sorted. Empty: the peer holds only the base. */
   activeKeys(cellKey: string): string[] { return [...(this.admitted.get(cellKey)?.keys() ?? [])].sort(); }
 
+  /** OT3-400: who is capped right now (staff /phases): cell, key, players near, how long it has waited. */
+  cappedList(now = Date.now()): { cellKey: string; region: string; key: string; near: number; waitedMs: number }[] {
+    const out: { cellKey: string; region: string; key: string; near: number; waitedMs: number }[] = [];
+    for (const [cellKey, w] of this.waiting) {
+      for (const [key, x] of w) out.push({ cellKey, region: this.deps.regionOf(cellKey), key, near: x.near, waitedMs: now - x.since });
+    }
+    return out.sort((a, b) => b.near - a.near || b.waitedMs - a.waitedMs);
+  }
+
   isCapped(cellKey: string, key: string): boolean { return this.waiting.get(cellKey)?.has(key) === true; }
 
   private admit(cellKey: string, key: string, now: number): void {

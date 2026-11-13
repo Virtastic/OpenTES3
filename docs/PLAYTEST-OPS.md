@@ -109,7 +109,8 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_item_increase_total{result="unexplained"}` vs `explained` | a steady stream from ONE character (`/admin/api/itemsources`); a sprinkle across everyone is missing coverage |
 | `omwmp_phase_captures_total{result="unattributed"}` vs `captured` | unattributed growing with quest activity: effects landing in the shared world (incident 3) |
 | `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` | any steady growth: clients claiming stages the tables do not allow |
-| `omwmp_phase_cells_over_alert`, `omwmp_phase_capped_total`, `omwmp_phase_max_per_cell` | over_alert > 0; capped growing (players refused their own world) |
+| `omwmp_phase_cells_over_alert`, `omwmp_phase_capped_total`, `omwmp_phase_max_per_cell` | over_alert > 0; capped growing (players refused their own world). Staff: `/phases` lists who is capped right now; logs `phase.capped`, `phase.cell_over_alert`, `phase.fork_capped` (OT3-400) |
+| `omwmp_phase_fork_capped_total{why}` | growing: players' blows on town NPCs withheld ("too many stories unfolding here"); `why` says budget vs variant cap |
 | `omwmp_phase_forks_total{result}` | `staff_end` > 0 or `stale` growing: forks not ending by themselves |
 | `omwmp_disconnects_total`, `omwmp_pong_timeout_drops_total` | a jump that matches a peer restart or lag |
 | `omwmp_backpressure_dropped_total`, `omwmp_outbound_buffered_bytes` | drops growing: a client or the box cannot keep up |

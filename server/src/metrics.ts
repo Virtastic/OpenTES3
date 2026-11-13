@@ -740,6 +740,8 @@ export const metrics = {
   // OT3-269/270: player attacks on per-character actors (phase/fork.ts). result: forked | already |
   // capped (no peer phase slot: the blow was refused) | killed | disengaged | stale | refused_<why>.
   phaseForks: reg(new Counter('omwmp_phase_forks_total', 'Fights forked into the attacker\'s own phase, by outcome.', ['result'])),
+  // OT3-400: why a fork was refused (budget | not_admitted | variant_refused | ...): each one is a blow withheld from a player.
+  phaseForkCapped: reg(new Counter('omwmp_phase_fork_capped_total', 'Blows withheld because the fight could not be forked, by reason.', ['why'])),
   phaseFactsMax: reg(new Gauge('omwmp_phase_facts_per_character_max', 'Facts held by the online character with the most (all cells).')),
   // TODO(OT3-268): collector from phase/variants.ts once it lands; until then nothing feeds it (0).
   phaseVariantsMax: reg(new Gauge('omwmp_phase_variants_max_per_cell', 'Most ref variants registered for one cell (OT3-268; 0 until wired).')),

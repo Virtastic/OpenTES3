@@ -162,6 +162,12 @@ interface AdminCtx {
     all(): { id: string; home: string; refKey: string; cellKey: string; members: string[]; since: number; awaySince?: number }[];
     staffEnd(id: string, by: string, here: boolean): { cellKey: string; home: string; members: number; at: string } | undefined;
   };
+  // OT3-400: the phase budget (phase/budget.ts), read by /phases.
+  phaseBudget?: {
+    cappedList(): { cellKey: string; region: string; key: string; near: number; waitedMs: number }[];
+    stats(regions: readonly string[]): { region: string; active: number; maxPerCell: number; maxDemandPerCell: number; overAlert: number; cappedPlayers: number }[];
+    regions(): readonly string[];
+  };
   // OT3-159: private fights (phase/fork.ts PhaseForks).
   forks?: {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
@@ -839,6 +845,24 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       for (const w of st.writers) lines.push(`  ${when(w.at)} UTC ${w.event} sent by ${w.by} [${w.byChar}]${w.killer ? `, killer ${w.killer}${w.killerChar ? ` [${w.killerChar}]` : ''}` : ''}`);
       if (st.writers.length === 0) lines.push('  no writes seen since this process started (the log has older ones: world.* events with this refKey).');
       return lines.join('\n');
+    },
+  },
+  // OT3-400: the phase budget degrades a busy cell quietly (a capped player's peer simulates the
+  // base world: they may be hit by what their screen shows dead; a blow on a per-character NPC is
+  // withheld). This makes the state visible to staff, with the same numbers as the metrics.
+  phases: {
+    minRank: 1,
+    usage: '/phases',
+    help: 'who is capped by the phase budget right now (cell, players near, waiting time) and per-region slot use; the same numbers as omwmp_phase_* metrics',
+    async run(ctx) {
+      const b = ctx.phaseBudget;
+      if (!b) return 'The phase budget is not running on this world.';
+      const capped = b.cappedList();
+      const regions = b.stats(b.regions()).filter((s) => s.active > 0 || s.cappedPlayers > 0 || s.overAlert > 0);
+      const lines = regions.map((s) => `${s.region}: ${s.active} peer phases, most per cell ${s.maxPerCell} (demand ${s.maxDemandPerCell}), ${s.overAlert} cell(s) over alert, ${s.cappedPlayers} player(s) capped`);
+      for (const c of capped.slice(0, 20)) lines.push(`CAPPED ${c.cellKey} [${c.region}] key ${c.key}: ${c.near} player(s) near, waiting ${Math.round(c.waitedMs / 1000)} s`);
+      if (capped.length > 20) lines.push(`... and ${capped.length - 20} more`);
+      return lines.length > 0 ? lines.join('\n') : 'No phase pressure: nobody is capped.';
     },
   },
   // OT3-159: a private fight that never ends (the copy is stuck, the members stay ghosts to

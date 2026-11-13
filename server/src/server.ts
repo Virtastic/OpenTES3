@@ -413,6 +413,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get questEffects() { return questEffects; },
     get downed() { return downed; }, // OT3-159
     get forks() { return forks; },
+    get phaseBudget() { return { cappedList: () => phaseBudget.cappedList(), stats: (r: readonly string[]) => phaseBudget.stats(r), regions: () => regionMap.ids }; }, // OT3-400
     get escorts() { return escorts; }, // OT3-323
     refs: world,
     liveConfig: config,
@@ -2810,7 +2811,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) castCheck.sweep(p); social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once
