@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
 import { daysPassed } from '../src/core/worldtime';
+import { recentLogs } from '../src/log';
 
 const NPC_REF = { __refnum: { index: 300, contentFile: 0 } };
 const NPC2_REF = { __refnum: { index: 301, contentFile: 0 } };
@@ -68,6 +69,10 @@ test('journal, factions and crime are per character', async (t) => {
     a.sendEvent('FactionReactions', { list: [{ a: 'fighters guild', b: 'thieves guild', v: -3 }, { a: 'x"; quit', b: 'y', v: 1 }] });
     await fence(a, b);
     assert.equal(b.inbox.events.filter((e) => ['JournalEntry', 'FactionUpdate', 'CrimeUpdate', 'TopicsLearned'].includes(e.name)).length, 0);
+    // OT3-477: a client-claimed raise is logged (observe), uncorroborated by the peer here.
+    const rep = recentLogs(200, 'quest.crime_client_report').find((e) => (e as any).kind === 'theft' || JSON.stringify(e).includes('"theft"'));
+    assert.ok(rep, 'client crime report logged');
+    assert.ok(JSON.stringify(rep).includes('"peerCorroborated":false'));
   });
 
   await t.test('malformed entries are dropped', async () => {

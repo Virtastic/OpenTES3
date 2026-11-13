@@ -1365,8 +1365,11 @@ export class Quests {
 
   // OT3-115: a crime the PEER saw raises the criminal's bounty server-side, so a client that
   // never reports its own CrimeUpdate is still wanted. The record is the character's own (OT3-51).
+  /** OT3-477: when the peer last raised this player's bounty itself (observe-mode corroboration). */
+  private readonly peerCrimeAt = new Map<number, number>();
   raiseBounty(player: Player, delta: number): void {
     if (delta <= 0) return;
+    this.peerCrimeAt.set(player.id, Date.now());
     const bounty = (player.bounty ?? 0) + delta;
     player.bounty = bounty;
     if (player.charId !== undefined) this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
@@ -1440,6 +1443,17 @@ export class Quests {
       return;
     }
     const before = player.bounty ?? 0;
+    // OT3-477 (OBSERVE): theft, trespass, pickpocket and werewolf bounties are decided by the
+    // thief's own client; the server cannot yet roll detection for them. Until the peer does,
+    // record every client-claimed raise, whether the peer corroborated a crime of its own just
+    // before, and the kind, so a client that never reports (or inflates) shows in the log.
+    if (player.system !== true && bounty > before) {
+      const peerAt = this.peerCrimeAt.get(player.id);
+      log('info', 'quest.crime_client_report', {
+        from: player.name, kind: typeof kind === 'string' ? kind : null, delta: bounty - before, total: bounty,
+        peerCorroborated: peerAt !== undefined && Date.now() - peerAt <= 30_000,
+      });
+    }
     if (bounty < before) delete player.arrestBy; // paid: the arrest is over
     this.ctx.players.update(player.charId, (doc) => (doc.bounty = bounty));
     player.bounty = bounty;
