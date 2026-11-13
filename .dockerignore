@@ -45,3 +45,6 @@ wasm-build/refresh-harness-engine.sh
 wasm-build/test-loadorder.mjs
 wasm-build/verify-browser.mjs
 wasm-build/verify-wasm64.mjs
+
+# agent worktrees and local tool state
+.claude
