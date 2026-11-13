@@ -689,7 +689,7 @@ test('map sharing follows the [sharing] toggle', async (t) => {
 });
 
 
-test('a world full of custom records is still joinable, and stops accepting more', async (t) => {
+test('a world full of custom records is still joinable, and makes room for more by evicting what nothing uses', async (t) => {
   // Two failures, one fixture. Every custom record is stored, persisted, and replayed to every
   // player who joins from then on -- a peer must resolve an id before an item bearing it
   // arrives. Nothing bounded the count, and the replay went out as ONE frame.
@@ -721,15 +721,15 @@ test('a world full of custom records is still joinable, and stops accepting more
   assert.equal(synced, 0, `a join must not replay 50,000 records, got ${synced}`);
   assert.equal(c.inbox.events.filter((e) => e.name === 'RecordsSync').length, 1, 'one empty batch, so the client knows the set arrived');
 
-  // 2. AND IT REFUSES MORE. An unacked tempId is how the client learns the creation failed.
-  c.sendEvent('RecordCreate', { tempId: 999, kind: 'enchantment', data: { name: 'one too many' } });
-  await fence(c, c);
-  assert.equal(c.inbox.events.filter((e) => e.name === 'RecordCreateAck'
-    && (e.value as { tempId?: number }).tempId === 999).length, 0,
-    'a record past the ceiling must not be acked');
-  // #323: and it is told why, so the client can fail loudly.
-  assert.deepEqual(c.inbox.events.filter((e) => e.name === 'RecordCreateRefused').map((e) => e.value),
-    [{ tempId: 999, reason: 'record ceiling reached' }]);
+  // 2. AT THE CEILING, ROOM IS MADE (OT3-377): every filler record is unreferenced, so the oldest are
+  //    evicted down to 80% and the new one is stored and acked. (Past the ceiling with every record
+  //    in use, the creation is refused with 'record ceiling reached': m7.ts.)
+  c.sendEvent('RecordCreate', { tempId: 999, kind: 'enchantment', data: { name: 'one more' } });
+  await c.waitEvent('RecordCreateAck', (v) => (v as { tempId?: number }).tempId === 999);
+  assert.deepEqual(c.inbox.events.filter((e) => e.name === 'RecordCreateRefused'), [], 'nothing refused: room was made');
+  const after = new (await import('../src/persist/recordstore')).RecordStore(dataDir);
+  await after.ready();
+  assert.equal(after.count(), 40_001, 'evicted to 80% of the ceiling, then the new record');
   c.close();
   await c.closed;
 });
