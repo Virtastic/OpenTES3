@@ -402,6 +402,8 @@ namespace MWBase
             = 0; ///< @return true if the player is colliding with \a object
         virtual bool getActorCollidingWith(const MWWorld::ConstPtr& object)
             = 0; ///< @return true if any actor is colliding with \a object
+        virtual void getActorsCollidingWith(const MWWorld::ConstPtr& object, std::vector<MWWorld::Ptr>& actors)
+            = 0; ///< OT3-341: get a list of actors colliding with \a object
         virtual void hurtStandingActors(const MWWorld::ConstPtr& object, float dmgPerSecond) = 0;
         ///< Apply a health difference to any actors standing on \a object.
         /// To hurt actors, healthPerSecond should be a positive value. For a negative value, actors will be healed.

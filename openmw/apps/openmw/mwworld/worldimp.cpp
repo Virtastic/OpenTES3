@@ -2463,6 +2463,11 @@ namespace MWWorld
         return mPhysics->isObjectCollidingWith(object, MWPhysics::ScriptedCollisionType_Actor);
     }
 
+    void World::getActorsCollidingWith(const MWWorld::ConstPtr& object, std::vector<MWWorld::Ptr>& actors)
+    {
+        mPhysics->getActorsCollidingWith(object, actors);
+    }
+
     void World::hurtStandingActors(const ConstPtr& object, float healthPerSecond)
     {
         if (MWBase::Environment::get().getWindowManager()->isGuiMode())

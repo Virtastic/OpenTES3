@@ -1006,6 +1006,24 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override {}
         };
 
+        // OT3-341: ON THE SIM PEER "the PC" of GetStandingPC / GetCollidingPC is its idle dummy,
+        // whose collision is off (player.lua), so a pressure plate a WORLD-class script polls
+        // never fired. While a world-class script runs there (only the peer runs it), the check
+        // asks about the players' bodies instead: the avatar of the player the run serves when
+        // one is known (MWMP::currentCauser), else any avatar. Every other engine and script
+        // class (a client runs its own copy for its own player) is unchanged.
+        bool avatarAmong(const std::vector<MWWorld::Ptr>& actors)
+        {
+            const int causer = MWMP::currentCauser();
+            for (const MWWorld::Ptr& actor : actors)
+            {
+                const ESM::RefNum ref = actor.getCellRef().getRefNum();
+                if (MWMP::isAvatar(ref) && (causer <= 0 || MWMP::avatarPlayer(ref) == causer))
+                    return true;
+            }
+            return false;
+        }
+
         template <class R>
         class OpGetStandingPc : public Interpreter::Opcode0
         {
@@ -1013,6 +1031,13 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (MWMP::worldScriptRunning())
+                {
+                    std::vector<MWWorld::Ptr> actors;
+                    MWBase::Environment::get().getWorld()->getActorsStandingOn(ptr, actors);
+                    runtime.push(avatarAmong(actors));
+                    return;
+                }
                 runtime.push(MWBase::Environment::get().getWorld()->getPlayerStandingOn(ptr));
             }
         };
@@ -1035,6 +1060,13 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (MWMP::worldScriptRunning()) // OT3-341: see avatarAmong
+                {
+                    std::vector<MWWorld::Ptr> actors;
+                    MWBase::Environment::get().getWorld()->getActorsCollidingWith(ptr, actors);
+                    runtime.push(avatarAmong(actors));
+                    return;
+                }
                 runtime.push(MWBase::Environment::get().getWorld()->getPlayerCollidingWith(ptr));
             }
         };

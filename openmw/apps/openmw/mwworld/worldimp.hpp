@@ -502,6 +502,8 @@ namespace MWWorld
             const MWWorld::ConstPtr& object) override; ///< @return true if the player is colliding with \a object
         bool getActorCollidingWith(
             const MWWorld::ConstPtr& object) override; ///< @return true if any actor is colliding with \a object
+        void getActorsCollidingWith(const MWWorld::ConstPtr& object,
+            std::vector<MWWorld::Ptr>& actors) override; ///< OT3-341: actors colliding with \a object
         void hurtStandingActors(const MWWorld::ConstPtr& object, float dmgPerSecond) override;
         ///< Apply a health difference to any actors standing on \a object.
         /// To hurt actors, healthPerSecond should be a positive value. For a negative value, actors will be healed.
