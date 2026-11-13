@@ -1245,8 +1245,10 @@ window.omw = (function(){
      typeof matchMedia === 'function' ? function(q){ try { return matchMedia(q).matches; } catch (e) { return false; } } : null,
      navigator.maxTouchPoints || 0)){
    omwPreflightFail('touch-only', 'This needs a keyboard and mouse',
-     'This game has no touch controls yet. Open this page on a desktop or laptop in Chrome, Edge '
-     + 'or Firefox, with a keyboard and mouse.',
+     'The game is built for a keyboard and mouse. Open this page on a desktop or laptop in Chrome, '
+     + 'Edge or Firefox. A tablet can try the on-screen touch prototype (stick, look, attack, use, '
+     + 'menu) by adding ?touchok to the address; it needs about 1.5 GB of memory and is not '
+     + 'expected to work on a phone.',
      { actionLabel: 'Back', actionHref: '/' });
  }
  // OT3-159 TOUCH-ONLY GATE: END
@@ -5230,10 +5232,29 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     } }
   // If the lock somehow lands while an overlay is up (a request already in flight when we
   // opened), shed it — otherwise the cursor stays captured and nothing is clickable.
+  // OT3-326 ESC REACHES THE GAME FIRST. While the pointer is locked the browser takes the first Esc
+  // to release the lock and never delivers it, so the game's menu needed a second press. When the
+  // lock ends in play (no overlay of ours, no engine window, still focused, no Esc key seen in the
+  // last moment, not a release we asked for) the page presses Escape for the game: one key, one
+  // effect, the menu opens and the cursor is already free.
+  var wasLocked = false, escSeenAt = 0;
+  window.addEventListener('keydown', function(e){ if (e.key === 'Escape' && e.isTrusted) escSeenAt = Date.now(); }, true);
   document.addEventListener('pointerlockchange', function(){
     if (uiRefs > 0 && document.pointerLockElement){
       try { document.exitPointerLock(); } catch(e){}
     }
+    var locked = !!document.pointerLockElement;
+    if (wasLocked && !locked && uiRefs === 0 && document.hasFocus() && Date.now() - escSeenAt > 400
+        && Date.now() - (window.__omwUiReleasedAt || 0) > 1500
+        && String(((window.omw && window.omw.state) || {}).uiMode || 'none') === 'none'
+        && typeof window.__omwSendKey === 'function' && !document.getElementById('omw-fatal')) {
+      setTimeout(function(){
+        if (document.pointerLockElement || uiRefs > 0 || Date.now() - escSeenAt <= 400) return;
+        if (String(((window.omw && window.omw.state) || {}).uiMode || 'none') !== 'none') return; // the engine opened a window meanwhile
+        window.__omwSendKey('keydown', 'Escape'); window.__omwSendKey('keyup', 'Escape');
+      }, 250);
+    }
+    wasLocked = locked;
   });
   // THE click fix. SDL/emscripten registers its mouse handlers on document/window, NOT on the
   // canvas — so canvas pointer-events:none does not stop the engine from seeing a click on the
@@ -6759,6 +6780,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try { Object.defineProperty(ev, 'keyCode', { get: function(){ return k.keyCode; } }); Object.defineProperty(ev, 'which', { get: function(){ return k.keyCode; } }); } catch (x) {}
     window.dispatchEvent(ev);
   }
+  window.__omwSendKey = function(type, name){ if (name === 'Escape') tcKey(type, TC_KEYS.menu); }; // OT3-326
   var tc = { root: document.getElementById('omw-touch'), mode: 'none', stick: null, look: null, held: {}, acc: { x: 0, y: 0 }, last: '' };
   function tcStored(){ try { return localStorage.getItem('omw.touch'); } catch (x) { return null; } }
   function tcSetStored(v){ try { localStorage.setItem('omw.touch', v); } catch (x) {} }
