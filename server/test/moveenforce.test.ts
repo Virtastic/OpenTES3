@@ -59,7 +59,8 @@ async function warpsSeenByPeer(
   await makeCharacter(dataDir, 'Watcher');
 
   const server = await startServer({
-    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+
     // ISOLATE THE ONE MECHANISM. A warp far enough to be implausible is also far enough to be
     // culled (interestRadius) AND to be dropped to the far LOD tier, either of which would stop
     // the relay by itself and let this pass — or fail — for entirely the wrong reason. Culling
@@ -274,6 +275,7 @@ test('a session cannot invent unlimited cells', async (t) => {
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { limits: {
       msgsPerSec: 100000, bytesPerSec: 1e9, bytesBurst: 1e9, farTravelPerMin: 0,
+      cellLoadsPer10s: 0, // the per-10 s load cap (and its kick) has its own test (cellloads)
     } },
   });
   t.after(() => server.close());
