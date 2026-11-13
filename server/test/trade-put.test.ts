@@ -201,3 +201,15 @@ test('a landed put debits the pack once: the rest of the stack can still be sold
   const r = await result(a, put(a, SHOP, 'arrow', 4));
   assert.equal(r.ok, true, `the 4 arrows left were refused: ${r.reason}`);
 });
+
+// OT3-367: a bound item (quest item, artifact) may be stored in a character's OWN copy of a
+// chest -- nobody else sees it -- but never in a shared row (a merchant's stock).
+test('a bound item goes into the own chest copy, never into merchant stock', async (t) => {
+  const { server, a } = await setup(t);
+  const { Binding } = await import('../src/core/binding');
+  server.world.setBinding(new Binding(new Set(), new Set(['silver_sword'])), () => []);
+  const shop = await result(a, put(a, SHOP, 'silver_sword'));
+  assert.equal(shop.ok, false);
+  assert.equal(shop.reason, 'bound');
+  assert.equal((await result(a, put(a, CHEST, 'silver_sword'))).ok, true);
+});

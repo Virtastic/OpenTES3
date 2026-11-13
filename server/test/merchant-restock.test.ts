@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CellStore } from '../src/persist/cellstore';
-import { restockStock } from '../src/core/worldstate';
+import { expireSoldStock, restockStock } from '../src/core/worldstate';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -30,6 +30,9 @@ test('a merchant restocks its restocking entries after 24 game hours; uniques an
   await a.joinAsNew('Trader');
   await a.waitEvent('PlayerList');
   a.sendCellChange('0,0', 0, 0, 0);
+  // Economy fix 6: a put into a merchant's shared stock needs the item in the server's pack copy.
+  a.sendEvent('PlayerInventory', { items: [{ id: 'arrow', n: 5 }, { id: 'ash_yam', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 100));
   a.sendEvent('ContainerOpen', {
     ref: REF, cellKey: '0,0', gold: 500,
     contents: [{ id: 'potion_cure', n: 3 }, { id: 'creeper_unique', n: 1 }, { id: 'arrow', n: 10 }, { id: 'dwemer puzzle box', n: 1 }],
@@ -69,7 +72,33 @@ test('a merchant restocks its restocking entries after 24 game hours; uniques an
   c.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [], gold: 500 });
   const again = (await c.waitEvent('ContainerState')).value as { items: { id: string; n: number }[] };
   assert.deepEqual(sorted(again.items), sorted(state.items));
-  a.close(); b.close(); c.close();
+
+  // OT3-367: a restock later the sold-in surplus is still there, so it expires: the arrows go
+  // back to the first-seen 10, the ash yam the merchant never held goes.
+  server.api.world.advanceTime(24);
+  const d = await TestClient.connect(server.port);
+  await d.joinAsNew('Third');
+  await d.waitEvent('PlayerList');
+  d.sendCellChange('0,0', 0, 0, 0);
+  d.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [], gold: 500 });
+  const later = (await d.waitEvent('ContainerState')).value as { items: { id: string; n: number }[] };
+  assert.deepEqual(sorted(later.items), ['arrow:10', 'dwemer puzzle box:1', 'potion_cure:3']);
+  a.close(); b.close(); c.close(); d.close();
+});
+
+test('expireSoldStock trims only a surplus seen at two restocks in a row, never a quest item', () => {
+  const origin = [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 3 }];
+  const items = [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 1 }, { id: 'Ash_Yam', n: 2 }, { id: 'arrow', n: 5 }, { id: 'quest_ring', n: 1 }];
+  const quest = (k: string) => k === 'quest_ring';
+  const first = expireSoldStock(items, origin, undefined, quest);
+  assert.equal(first.removed, 0, 'a fresh sale stays buyable back for a restock period');
+  assert.deepEqual(first.seen.sort(), ['arrow', 'ash_yam']);
+  const second = expireSoldStock(items, origin, ['arrow'], quest);
+  assert.equal(second.removed, 5);
+  assert.deepEqual(second.seen, ['ash_yam'], 'the yam was new at this restock: it waits one more');
+  assert.deepEqual(items, [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 1 }, { id: 'Ash_Yam', n: 2 }, { id: 'quest_ring', n: 1 }]);
+  assert.equal(expireSoldStock(items, origin, second.seen, quest).removed, 2);
+  assert.deepEqual(items, [{ id: 'arrow', n: 10 }, { id: 'potion_cure', n: 1 }, { id: 'quest_ring', n: 1 }]);
 });
 
 test('without a restocking list (old client) only the purse restocks', async (t) => {

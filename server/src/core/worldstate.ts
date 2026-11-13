@@ -470,6 +470,39 @@ export function restockStock(items: ContainerItems, restock: ContainerItems): nu
   return added;
 }
 
+/** OT3-367: SOLD-IN STOCK EXPIRES. A shared merchant kept everything every player ever sold it,
+ *  so its stock (and the cell doc) only grew, up to the 512-entry cap past which every sale of a
+ *  new kind is refused. At each 24h restock, per record id, the surplus over the first-seen
+ *  stock (`origin`; 0 for an id it never held) that was ALSO a surplus at the previous restock
+ *  is removed: a sale stays buyable back for at least one restock period (one to two game days).
+ *  Quest items are never touched. `seen` is the previous restock's surplus ids; returns the
+ *  units removed and this restock's surplus ids (what is still over, after the trim). */
+export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: readonly string[] | undefined,
+  keep: (id: string) => boolean = () => false): { removed: number; seen: string[] } {
+  const base = new Map<string, number>();
+  for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
+  const have = new Map<string, number>();
+  for (const i of items) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
+  const before = new Set(seen ?? []);
+  const next: string[] = [];
+  let removed = 0;
+  for (const [k, n] of have) {
+    if (k === GOLD || keep(k)) continue;
+    let over = n - (base.get(k) ?? 0);
+    if (over <= 0) continue;
+    if (!before.has(k)) { next.push(k); continue; }
+    // Trim the surplus from the last stacks first (a put appends; the roll's stack comes first).
+    for (let j = items.length - 1; j >= 0 && over > 0; j--) {
+      const it = items[j]!;
+      if (it.id.toLowerCase() !== k) continue;
+      const cut = Math.min(it.n, over);
+      it.n -= cut; over -= cut; removed += cut;
+      if (it.n === 0) items.splice(j, 1);
+    }
+  }
+  return { removed, seen: next };
+}
+
 /** OT3-126: the client's list of restocking record ids (strings), bounded like contents. */
 function parseIdList(v: LValue | undefined): Set<string> | undefined {
   if (!(v instanceof Map) || v.size > MAX_CONTAINER_ENTRIES) return undefined;
@@ -3651,6 +3684,16 @@ export class WorldState {
         // duped every unique a merchant held (Creeper's one-off loot); `restock` names only the
         // negative-count entries, and only the shortfall comes back.
         if (cont.restock && restockStock(cont.items, cont.restock) > 0) changed = true;
+        // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
+        if (cont.origin) {
+          const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));
+          if (exp.seen.length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
+          this.cells.markDirty(cellKey);
+          if (exp.removed > 0) {
+            changed = true;
+            log('debug', 'world.merchant_sold_expired', { cellKey, key: ref.key, units: exp.removed });
+          }
+        }
         if (changed) {
           cont.stateSeq += 1;
           this.cells.markDirty(cellKey);
@@ -3876,13 +3919,16 @@ export class WorldState {
       reply(false, 'contained', cont.stateSeq); // a container is how an item reaches someone else
       return;
     }
-    if (op === 'put' && !player.system && this.binding?.isBound(itemId)) {
-      reply(false, 'bound', cont.stateSeq); // OT3-178: a merchant's stock is a container too
+    // OT3-82: take/put land on this character's own copy (shared for merchants and the peer).
+    const sharedRow = player.system === true || !player.charId || cont.gold !== undefined; // containerView returns the row
+    // OT3-178: a bound item never reaches anyone else, so it may not go into a SHARED row (a
+    // merchant's stock, the peer's). OT3-367: a character's OWN copy of a chest is seen by
+    // nobody else (a stronghold guest only looks), so an artifact can be stored at home.
+    if (op === 'put' && !player.system && sharedRow && this.binding?.isBound(itemId)) {
+      reply(false, 'bound', cont.stateSeq);
       return;
     }
-    // OT3-82: take/put land on this character's own copy (shared for merchants and the peer).
     if (itemId.toLowerCase() === GOLD) hintGold(player, 'loot'); // OT3-189
-    const sharedRow = player.system === true || !player.charId || cont.gold !== undefined; // containerView returns the row
     // ECONOMY FIX 6: a put into a SHARED row (merchant stock everyone buys from) of an item the
     // server's copy of the pack does not hold, or of an id nothing defines, is a mint into the
     // shared economy. A private chest only counts it -- except during a trade's apply, where a
@@ -3961,7 +4007,11 @@ export class WorldState {
       // went with the party concept.
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
-      if (player.charId && !player.system) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
+      // OT3-367: taking back what this character stored in its own copy is not loot: no new
+      // trade window for a bound item (only an id the container's own roll has opens one).
+      if (player.charId && !player.system && (shared || cont.items.some((i) => i.id === itemId))) {
+        this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
+      }
     } else {
       // put: always accepted except hard caps (conservation guard, not gameplay).
       if (item && item.n + n > (itemId === GOLD ? MAX_GOLD : MAX_COUNT)) {

@@ -141,6 +141,9 @@ export interface CellDoc {
     // OT3-126: a merchant's restocking entries (negative count in its record) at first-seen
     // counts; the 24h restock tops `items` back up to these and nothing else.
     restock?: ContainerItems;
+    // OT3-367: the record ids (lower case) a merchant held ABOVE its first-seen stock at the
+    // last 24h restock (what players sold in); still above at the next one, the surplus goes.
+    soldSeen?: string[];
     // OT3-82: each character's own copy, made on its first take/put (charId -> view).
     // `items` above stays the shared roll a character without a view sees.
     views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number }>;
