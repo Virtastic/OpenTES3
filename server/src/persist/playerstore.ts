@@ -615,6 +615,35 @@ export class PlayerStore {
     return v;
   }
 
+  private activeCache = new Map<string, { at: number; seen: number | undefined }>();
+  /** OT3-399: when this character's doc was last written by a live session (the stamp every flush puts
+   *  on `positions[world].at`), ms since the epoch; undefined = unknown (no doc, or no stamp). Cached
+   *  10 minutes: a cell load asks about every character with a copy in it. */
+  lastActiveAt(key: string, now = Date.now()): number | undefined {
+    const hit = this.activeCache.get(key);
+    if (hit && now - hit.at < 600_000) return hit.seen;
+    let seen: number | undefined;
+    const cached = this.cache.get(key);
+    try {
+      const positions = cached ? cached.positions : (() => {
+        const row = this.db.prepare("SELECT json_extract(doc, '$.positions') AS p FROM players WHERE key = ?").get(key) as { p: string | null } | undefined;
+        return row?.p ? JSON.parse(row.p) as PlayerDoc['positions'] : undefined;
+      })();
+      for (const v of Object.values(positions ?? {})) {
+        const t = typeof v?.at === 'string' ? Date.parse(v.at) : NaN;
+        if (Number.isFinite(t) && (seen === undefined || t > seen)) seen = t;
+      }
+    } catch { /* unknown stays unknown */ }
+    this.activeCache.set(key, { at: now, seen });
+    return seen;
+  }
+  /** OT3-399: away for more than `days` days (false when unknown or when days <= 0). */
+  idleSince(key: string, days: number, now = Date.now()): boolean {
+    if (!(days > 0)) return false;
+    const seen = this.lastActiveAt(key, now);
+    return seen !== undefined && now - seen > days * 86_400_000;
+  }
+
   /** [persist] progressFlushMs (0 = default-mode writes wait for the sweep, as before OT3-278). */
   setProgressFlushMs(ms: number): void { this.soonMs = Math.max(0, ms); }
 

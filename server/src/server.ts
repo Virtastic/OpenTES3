@@ -260,6 +260,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const playerStore = new PlayerStore(sharedDir, worldId);
   playerStore.setProgressFlushMs(config.persist.progressFlushMs);
   const cellStore = new CellStore(opts.dataDir, true);
+  cellStore.setCharacterIdle(config.persist.viewIdleDays > 0 ? (charId) => playerStore.idleSince(charId, config.persist.viewIdleDays) : undefined); // OT3-399
   cellStore.setCharacterGone((charId) => playerStore.isErased(charId)); // OT3-278: an erased character's pickups and copies go
   // OT3-278: cell + character writes that must land together; a crash's leftovers replay first.
   const atomic = new Atomic(playerStore, cellStore);

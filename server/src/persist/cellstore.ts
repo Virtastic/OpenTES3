@@ -551,6 +551,10 @@ export class CellStore {
     this.charGone = fn;
   }
 
+  /** OT3-399: has this character been away for the configured days? (server.ts: PlayerStore.idleSince) */
+  private charIdle?: (charId: string) => boolean;
+  setCharacterIdle(fn: ((charId: string) => boolean) | undefined): void { this.charIdle = fn; }
+
   async get(cellKey: string): Promise<CellDoc> {
     const cached = this.cache.get(cellKey);
     if (cached) return cached;
@@ -560,6 +564,12 @@ export class CellStore {
     this.cache.set(cellKey, doc);
     if (row && this.charGone && pruneCharacters(doc, this.charGone) > 0) {
       log('info', 'world.cell_pruned_erased_chars', { cellKey });
+      this.markDirty(cellKey);
+    }
+    const idleViews = row && this.charIdle ? pruneIdleViews(doc, this.charIdle) : 0;
+    const orphans = row ? pruneOrphanNetRows(doc) : 0;
+    if (idleViews + orphans > 0) {
+      log('info', 'world.cell_pruned_idle', { cellKey, idleViews, orphanRows: orphans });
       this.markDirty(cellKey);
     }
     const same = row ? pruneRedundantViews(doc) : 0;
@@ -726,6 +736,34 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  return n;
+}
+
+/** OT3-399: the container copies (OT3-82 views) of characters idle for a long time go back to the
+ *  shared row: a returning character finds the container as everyone else does, and a town's
+ *  chests stop carrying one copy per character that ever opened them. NEVER a personal stash
+ *  (`stash`: the copy IS the character's belongings) nor a player-placed container (`placed`),
+ *  and never an unknown character (idle() answers false). Returns how many views went. */
+export function pruneIdleViews(doc: CellDoc, idle: (charId: string) => boolean): number {
+  let n = 0;
+  for (const [key, c] of Object.entries(doc.containers)) {
+    if (!c.views || c.stash || key in doc.placed) continue;
+    for (const id of Object.keys(c.views)) if (idle(id)) { delete c.views[id]; n++; }
+    if (Object.keys(c.views).length === 0) delete c.views;
+  }
+  return n;
+}
+
+/** OT3-399: container rows of net refs (`n:`, a levelled spawn's loot) whose actor is neither placed
+ *  nor recorded dead: what a death expiry left behind in a doc written before liveDeaths dropped
+ *  the row with it. A player-dropped container is `placed`, so it stays. Returns how many went. */
+export function pruneOrphanNetRows(doc: CellDoc): number {
+  let n = 0;
+  for (const key of Object.keys(doc.containers)) {
+    if (!key.startsWith('n:') || key in doc.placed || doc.actorDeaths?.[key] !== undefined) continue;
+    delete doc.containers[key];
+    n++;
   }
   return n;
 }

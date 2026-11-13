@@ -229,7 +229,7 @@ export interface Config {
   };
   // OT3-278: how soon a character's one-shot progress (journal, globals, facts, kills, skills,
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
-  persist: { progressFlushMs: number };
+  persist: { progressFlushMs: number; viewIdleDays: number };
   // Phase 3.5 storage locker, on this server's disk (CL9: v2 has no S3 backend; endpoint,
   // region, bucket and the keys are still parsed for the frozen dashboard, and ignored).
   // maxBytesPerAccount caps one player's library.
@@ -940,7 +940,7 @@ function validate(t: Tree): Config {
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
     },
-    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500) },
+    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },
     locker: {
       // ON UNLESS SOMEBODY SAYS OTHERWISE. There was no off switch: "enabled" meant "storage
       // is configured", and storage is ALWAYS configured because an absent S3 endpoint falls

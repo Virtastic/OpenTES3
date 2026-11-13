@@ -430,6 +430,11 @@ containTrade = true
 # skills, inventory) is written within this many ms, every doc touched meanwhile in one
 # transaction. 0 = wait for the 45 s sweep (the behaviour before; a world crash lost it).
 progressFlushMs = 1500
+# OT3-399: a character away for more than this many days loses its per-character COPIES of
+# shared containers (they go back to the shared row, as for a character who never opened them),
+# when the cell next loads. Personal stashes and player-placed containers are never touched.
+# 0 = keep them forever.
+viewIdleDays = 60
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket
