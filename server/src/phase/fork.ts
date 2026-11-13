@@ -81,6 +81,13 @@ import type { VariantDeath, VariantStats } from './variants';
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
 export const FORK_ENDED_TEXT = 'The fight is over: you broke off, and your opponent recovers.';
+/** OT3-363: the same, when the opponent is wounded and keeps its wounds for a while. */
+export const FORK_ENDED_WOUNDED_TEXT = 'The fight is over: you broke off. Your opponent keeps its wounds for 5 minutes if you return, then recovers.';
+/** OT3-363: said to a member who fell in the fight. */
+export const FORK_FELL_TEXT = 'You fell, and the fight is over. Your opponent keeps its wounds for 5 minutes if you return, then recovers.';
+/** OT3-363: how long a dropped fight's opponent keeps its wounds for the attacker who returns. */
+export const WOUND_KEEP_MS = 5 * 60_000;
+const MAX_WOUNDS = 2048;
 export const FORK_REFUSED_TEXT = 'Too many stories are unfolding here; try again shortly.';
 const CONTENT_REF = /^c:\d+:\d+$/;
 /** How long a refused (capped) fork keeps the attacker from being told again. */
@@ -100,7 +107,7 @@ export interface ForkPlayer { id: number; charId: string; cellKey?: string; syst
 
 /** live: its variant fights; dead: it died in the fork (the fact waits for the fork's end);
  *  gone: its variant was retired without a death (it goes back to the world). */
-export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone' }
+export interface ForkActor { refKey: string; recordId?: string; state: 'live' | 'dead' | 'gone'; /** the variant's last seen health (OT3-363) */ hp?: { c: number; b: number } }
 
 export interface Fork {
   id: string;
@@ -145,6 +152,12 @@ export interface ForkDeps {
   /** OT3-278: these characters now hold `dead` for this actor (a fork's copy died, or a shared
    *  death credited them): their quest loot from its body (server.ts questCorpseLoot). */
   onDead?(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void;
+  /** OT3-363: the variant's last reported health (variants.ts stats). Absent = wounds are not kept. */
+  variantHp?(cellKey: string, refKey: string, phase: string): { c: number; b: number } | undefined;
+  /** OT3-363: did this player just fall (downed, dead or respawned)? Picks the message. */
+  fell?(playerId: number): boolean;
+  /** OT3-363: how long wounds are kept (ms; default WOUND_KEEP_MS, 0 = never). */
+  woundMs?: number;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
 }
@@ -152,6 +165,8 @@ export interface ForkDeps {
 export class PhaseForks {
   private forks = new Map<string, Fork>();
   private told = new Map<number, number>();
+  /** OT3-363: `charId|cell|ref` -> the opponent's health when the fight was dropped, and until when. */
+  private wounds = new Map<string, { hp: { c: number; b: number }; until: number }>();
 
   constructor(private deps: ForkDeps) {}
 
@@ -170,6 +185,32 @@ export class PhaseForks {
   private forkOf(charId: string, cellKey: string): Fork | undefined {
     for (const f of this.forks.values()) if (f.cellKey === cellKey && f.members.includes(charId)) return f;
     return undefined;
+  }
+
+  get woundCount(): number { return this.wounds.size; }
+
+  /** OT3-363: the kept wounds of this attacker's opponent, if the fight is resumed in time. */
+  private takeWound(charId: string, cellKey: string, refKey: string): { c: number; b: number } | undefined {
+    const k = `${charId}|${cellKey}|${refKey}`;
+    const w = this.wounds.get(k);
+    if (!w) return undefined;
+    this.wounds.delete(k);
+    return w.until > this.now() ? w.hp : undefined;
+  }
+
+  private keepWounds(f: Fork, a: ForkActor): boolean {
+    const ms = this.deps.woundMs ?? WOUND_KEEP_MS;
+    if (!(ms > 0) || !a.hp || !(a.hp.c > 0) || !(a.hp.c < a.hp.b)) return false;
+    const until = this.now() + ms;
+    for (const c of f.members) this.wounds.set(`${c}|${f.cellKey}|${a.refKey}`, { hp: { c: a.hp.c, b: a.hp.b }, until });
+    if (this.wounds.size > MAX_WOUNDS) this.pruneWounds();
+    return true;
+  }
+
+  private pruneWounds(): void {
+    const now = this.now();
+    for (const [k, w] of this.wounds) if (w.until <= now) this.wounds.delete(k);
+    for (const k of this.wounds.keys()) { if (this.wounds.size <= MAX_WOUNDS) break; this.wounds.delete(k); }
   }
 
   /** The peer withheld a player's blow on an original and asks for the fork. */
@@ -199,7 +240,12 @@ export class PhaseForks {
       return 'refused';
     }
 
-    const seed: VariantStats | undefined = req.hp ? { hp: req.hp } : undefined;
+    // OT3-363: a fight dropped a few minutes ago resumes with the wounds it left: the opponent starts
+    // at the lower of the two healths (the withheld blow is already in req.hp).
+    const kept = this.takeWound(p.charId, req.cellKey, req.refKey);
+    const hp = kept ? { c: Math.min(kept.c, req.hp?.c ?? kept.c), b: req.hp?.b ?? kept.b } : req.hp;
+    if (kept) log('info', 'phase.fork_wounds_kept', { charId: p.charId, cellKey: req.cellKey, refKey: req.refKey, hp });
+    const seed: VariantStats | undefined = hp ? { hp } : undefined;
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     const running = this.forkOf(p.charId, req.cellKey);
     if (running && this.deps.keyOf(p.charId, req.cellKey) === running.phase) {
@@ -310,7 +356,10 @@ export class PhaseForks {
       for (const a of f.actors.values()) {
         if (a.state !== 'live') continue;
         const st = this.deps.variantState(f.cellKey, a.refKey, f.phase);
-        if (st === 'live' || st === 'dead') continue; // a 'dead' report is on its way to onDeath
+        if (st === 'live' || st === 'dead') { // a 'dead' report is on its way to onDeath
+          if (st === 'live') a.hp = this.deps.variantHp?.(f.cellKey, a.refKey, f.phase) ?? a.hp; // OT3-363
+          continue;
+        }
         a.state = 'gone';
         changed = true;
         metrics.phaseForks.inc({ result: 'disengaged' });
@@ -321,12 +370,19 @@ export class PhaseForks {
       }
       if (changed && ![...f.actors.values()].some((x) => x.state === 'live')) {
         this.finish(f, 'disengaged');
-        // OT3-363: nothing said the fight was dropped. Told, unless every fighter died in it.
-        if ([...f.actors.values()].some((x) => x.state === 'gone')) {
-          for (const m of this.deps.online()) if (f.members.includes(m.charId) && m.system !== true && m.bot !== true) this.deps.tell?.(m.id, FORK_ENDED_TEXT);
+        // OT3-363: nothing said the fight was dropped. Told, unless every fighter died in it. A wounded
+        // opponent keeps its wounds for WOUND_KEEP_MS if the attacker returns.
+        const gone = [...f.actors.values()].filter((x) => x.state === 'gone');
+        if (gone.length) {
+          const wounded = gone.map((x) => this.keepWounds(f, x)).some(Boolean);
+          for (const m of this.deps.online()) {
+            if (!f.members.includes(m.charId) || m.system === true || m.bot === true) continue;
+            this.deps.tell?.(m.id, wounded ? (this.deps.fell?.(m.id) ? FORK_FELL_TEXT : FORK_ENDED_WOUNDED_TEXT) : FORK_ENDED_TEXT);
+          }
         }
       }
     }
+    if (this.wounds.size > 0) this.pruneWounds();
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
       const all = this.deps.allFacts(p.charId);
@@ -381,7 +437,7 @@ export class PhaseForks {
   }
 
   /** Server shutdown / tests. The variants go with the peer's state; facts are swept on return. */
-  clear(): void { this.forks.clear(); }
+  clear(): void { this.forks.clear(); this.wounds.clear(); }
 }
 
 /** The default "who forks with the attacker" (P11's party phase replaces it through the same

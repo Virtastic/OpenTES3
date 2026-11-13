@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
 import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
-import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
+import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, FORK_ENDED_WOUNDED_TEXT, FORK_FELL_TEXT, WOUND_KEEP_MS, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
 import { PhaseBudget } from '../src/phase/budget';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -62,7 +62,7 @@ test('pure: budget.hasRoom counts idle slots it could give up', () => {
 // ------------------------------------------------------------------ pure: the registry
 
 type Facts = Map<string, Record<string, CellFacts>>;
-function harness(opts: { room?: boolean; licensed?: Set<string>; story?: Set<string>; sharers?: string[]; variantOk?: boolean } = {}) {
+function harness(opts: { hp?: { c: number; b: number }; fell?: boolean; clock?: { t: number }; room?: boolean; licensed?: Set<string>; story?: Set<string>; sharers?: string[]; variantOk?: boolean } = {}) {
   const facts: Facts = new Map();
   const players = new Map<number, ForkPlayer>([[1, { id: 1, charId: 'B', cellKey: CELL }], [2, { id: 2, charId: 'A', cellKey: CELL }],
     [3, { id: 3, charId: 'C', cellKey: CELL }]]);
@@ -96,6 +96,9 @@ function harness(opts: { room?: boolean; licensed?: Set<string>; story?: Set<str
     licensed: (p, r) => (opts.licensed ?? new Set(['B'])).has(p.charId) && r === 'fargoth',
     ...(opts.sharers ? { sharers: () => opts.sharers! } : {}),
     tell: (id, text) => told.push([id, text]),
+    ...(opts.hp ? { variantHp: () => opts.hp } : {}),
+    ...(opts.fell !== undefined ? { fell: () => opts.fell === true } : {}),
+    ...(opts.clock ? { now: () => opts.clock!.t } : {}),
   };
   return { forks: new PhaseForks(deps), facts, variants, told, keyOf };
 }
@@ -520,4 +523,39 @@ test('pure: a fork copy\'s death and a shared death report who holds dead now (q
   assert.deepEqual(dead, [[['B'], X, 'fargoth', 'fork']]);
   h.forks.sharedDeath(CELL, 'c:77:0', [2, 3], 'Dagoth Vemyn');
   assert.deepEqual(dead[1], [['A', 'C'], 'c:77:0', 'dagoth vemyn', 'shared']);
+});
+
+// OT3-363: a dropped fight keeps the opponent's wounds for 5 minutes if the attacker returns.
+test('pure: a dropped fight keeps the wounds for 5 minutes for the returning attacker; later, or for a stranger, the opponent is whole', () => {
+  const clock = { t: 1000 };
+  const h = harness({ hp: { c: 30, b: 100 }, clock });
+  h.forks.request(req(1)); // the withheld blow left the original at 70
+  const K = h.keyOf('B')!;
+  h.forks.sweep(); // sees the variant live at 30 / 100
+  h.variants.delete(`${CELL}|${X}|${K}`); // the attacker fled
+  h.forks.sweep();
+  assert.equal(h.forks.woundCount, 1);
+  assert.deepEqual(h.told.filter(([id]) => id === 1).map(([, t]) => t), [FORK_ENDED_WOUNDED_TEXT], 'told the wounds are kept');
+  clock.t += 60_000; // back after a minute: the variant starts at the kept health (30 beats the original's 70)
+  assert.equal(h.forks.request(req(1)), 'forked');
+  const K2 = h.keyOf('B')!;
+  assert.deepEqual((h.variants.get(`${CELL}|${X}|${K2}`) as { seed?: unknown }).seed, { hp: { c: 30, b: 100 } });
+  assert.equal(h.forks.woundCount, 0, 'taken once');
+});
+
+test('pure: wounds expire after 5 minutes, a death in the fork keeps nothing, a fall is said so', () => {
+  const clock = { t: 1000 };
+  const h = harness({ hp: { c: 30, b: 100 }, clock, fell: true });
+  h.forks.request(req(1));
+  const K = h.keyOf('B')!;
+  h.forks.sweep();
+  h.variants.delete(`${CELL}|${X}|${K}`);
+  h.forks.sweep();
+  assert.deepEqual(h.told.filter(([id]) => id === 1).map(([, t]) => t), [FORK_FELL_TEXT], 'the player who fell is told why');
+  clock.t += WOUND_KEEP_MS + 1;
+  h.forks.request(req(1));
+  const K2 = h.keyOf('B')!;
+  assert.deepEqual((h.variants.get(`${CELL}|${X}|${K2}`) as { seed?: unknown }).seed, { hp: { c: 70, b: 100 } }, 'too late: the original\'s health');
+  h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K2, witnesses: [1], deathNo: 1 });
+  assert.equal(h.forks.woundCount, 0, 'a kill leaves no wounds');
 });

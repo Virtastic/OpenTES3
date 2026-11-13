@@ -2400,6 +2400,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
+    variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363
+    fell: (id) => { // OT3-363
+      const h = roster.get(id);
+      const recent = (t: number | undefined) => t !== undefined && Date.now() - t < 120_000;
+      return h !== undefined && (downed?.isDowned(id) === true || recent(h.respawnAt) || recent(h.resurrectedAt));
+    },
     isStory: (recordId) => contentTable.storyActors.has(recordId.toLowerCase()),
     licensed: storyLicensed,
     // P11 (party phase) replaces this through the same hook.
