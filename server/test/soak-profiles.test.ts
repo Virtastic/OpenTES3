@@ -109,7 +109,7 @@ test('step config from the playtest example: the decided game values stay, the d
   // Decided for 2026-11-16 (playtest-profile.test.ts asserts the file itself).
   assert.equal(cfg.rules.downed, false);
   assert.equal(cfg.limits.probationHours, 0);
-  assert.equal(cfg.limits.positionClaimCheck, 'observe');
+  assert.equal(cfg.limits.positionClaimCheck, 'enforce'); // OT3-389: stays at its default
   assert.equal(cfg.limits.cureCheck, 'observe');
   assert.equal(cfg.sharing.killEffectCheck, 'observe');
   assert.ok(c.kept.includes('rules.downed = false'));

@@ -7850,7 +7850,9 @@ do
     pp:find('|| kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect"', 1, true) ~= nil
     and pp:find('const float value = relative ? pending.mValue + note.mValue : note.mValue;', 1, true) ~= nil)
   check('AI packages: an order returns BEFORE the package is stacked on the puppet',
-    select(2, ae:gsub('if %(noteAiEffect%(ptr, "[a-z]+",[^\n]*%)%)\n%s+return; // OT3%-291[^\n]*\n%s+MWMechanics::Ai', '')) == 5
+    -- OT3-341: the follow/escort ones stack through stackFollowLike<MWMechanics::Ai...>.
+    select(2, ae:gsub('if %(noteAiEffect%(ptr, "[a-z]+",[^\n]*%)%)\n%s+return; // OT3%-291[^\n]*\n%s+MWMechanics::Ai', ''))
+      + select(2, ae:gsub('if %(noteAiEffect%(ptr, "[a-z]+",[^\n]*%)%)\n%s+return; // OT3%-291[^\n]*\n%s+stackFollowLike<MWMechanics::Ai', '')) == 5
     and ae:find('static_cast<float>(duration), range))\n                        return; // OT3-291\n                }\n                MWMechanics::AiWander', 1, true) ~= nil
     and ae:find('noteAiEffect(ptr, "travel", ESM::RefId(), {}, x, y, z);', 1, true) == nil)
   local sc = ae:match('class OpStartCombat(.-)\n        };') or ''
