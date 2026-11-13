@@ -2108,7 +2108,7 @@ window.omw = (function(){
                var base;
                switch(code){
                  case 'AUTH_FAILED': base = 'Your sign-in could not be verified, or it expired during loading. Please sign in again.'; break;
-                 case 'BANNED':      base = 'This account is not allowed on the server.'; break;
+                 case 'BANNED':      base = 'This account is not allowed on the server. If you think this is a mistake, you can appeal to the server operators (the message below says where).'; break;
                  case 'BAD_CONTENT': base = 'Your game files do not match the server.'; break;
                  case 'FULL': case 'SERVER_FULL': base = 'The server is full right now. Try again shortly.'; break;
                  default:            base = 'The server could not be reached'+(code?' ('+code+')':'')+'.';

@@ -313,6 +313,12 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
   return dests.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP);
 }
 
+/** OT3-336: a ban says how to contest it. */
+export function banDetail(detail: string, contact?: string): string {
+  const c = (contact ?? '').trim();
+  return `${detail}. If you think this is a mistake, appeal to the server operators${c ? ': ' + c : ''}.`;
+}
+
 export class Connection implements Peer {
   state: SessionState = 'CONNECTED';
   player?: Player;
@@ -586,7 +592,7 @@ export class Connection implements Peer {
     log('info', 'conn.disconnect', { ip: this.ip, code, detail, player: this.player?.name });
     this.closeCounted = true;
     metrics.disconnects.inc({ code });
-    this.sendText(disconnectMsg(code, detail, extra));
+    this.sendText(disconnectMsg(code, code === 'BANNED' ? banDetail(detail, this.ctx.config.moderation.appealContact) : detail, extra));
     this.cleanup();
     // Behind the disconnect frame on the harness FIFO (backlog 339): a synchronous close
     // overtook the delayed frame and the client only ever saw the close code.

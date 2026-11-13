@@ -366,7 +366,7 @@ export interface Config {
     botLooks: string[];
     botRace: string; botHead: string; botHair: string; botClass: string;
   };
-  moderation: { chatLog: boolean; retentionDays: number; contextLines: number };
+  moderation: { chatLog: boolean; retentionDays: number; contextLines: number; appealContact?: string };
   limits: {
     msgsPerSec: number;
     /** OT3-278: the message bucket's burst (default 5 s of msgsPerSec); a kick needs a 3 s sustained overrun. */
@@ -1029,6 +1029,7 @@ function validate(t: Tree): Config {
       chatLog: reqBool(t, 'moderation', 'chatLog'),
       retentionDays: reqNum(t, 'moderation', 'retentionDays'),
       contextLines: reqNum(t, 'moderation', 'contextLines'),
+      appealContact: optStr(t, 'moderation', 'appealContact', ''),
     },
     limits: {
       msgsPerSec: reqNum(t, 'limits', 'msgsPerSec'),

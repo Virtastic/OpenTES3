@@ -366,3 +366,9 @@ test('OT3-392: a stranger who is not in this world, a friend or LFG-listed canno
   const a = w.add('inva');
   assert.equal(w.social.partyInvite(a, 'nobody-here'), 'not_online');
 });
+
+test('OT3-336: a ban message names the appeal path', async () => {
+  const { banDetail } = await import('../src/net/connection.js');
+  assert.match(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
+  assert.match(banDetail('x'), /appeal to the server operators\.$/);
+});

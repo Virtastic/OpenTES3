@@ -799,6 +799,9 @@ retentionDays = 14
 # How many recent chat lines are attached to a /report as context. This is what an admin
 # actually needs: a reason with no surrounding conversation is not actionable.
 contextLines = 20
+# OT3-336: where a banned player can appeal (an email, a Discord invite, a URL). Appended to the
+# ban disconnect message. Empty = the message still says to contact the operators.
+appealContact = ""
 
 [authority]
 # Cell actor authority: ONE connection per cell simulates every NPC there and streams

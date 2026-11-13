@@ -81,6 +81,11 @@ log and backup retention); pruning runs at boot and when the day rolls over, so 
 is restarted regularly prunes regularly. Tell your players these exist — a chat log they did
 not know about is the part operators get wrong.
 
+**Bans and appeals (OT3-336).** A ban's disconnect message tells the player to appeal to the
+operators and quotes `[moderation] appealContact` (an email, Discord invite or URL) when set: set it
+before opening the server. **Minimum age:** the game is not directed at children under 13; state
+the minimum age you enforce in your own terms (the server does not verify age).
+
 Note the reports directory contains a **third party's** words: the context lines quote whoever
 was talking at the time, not only the reporter and the target. Treat the directory as
 restricted; `/reports` and `/chatlog` are rank 1 for the same reason.
