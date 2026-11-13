@@ -868,6 +868,9 @@ namespace MWMP
         api["setPuppetAiState"] = [](const sol::object& obj, int package, std::string_view target) {
             if (!obj.is<MWLua::Object>())
                 return;
+            // Parsed here, where a malformed id throws to the (pcall'd) Lua caller, so the
+            // GetTarget opcode reading it back never does.
+            ESM::RefId::deserializeText(target);
             setPuppetAiState(obj.as<MWLua::Object>().id(), package, std::string(target));
         };
         api["setCombatMemory"] = [luaManager = context.mLuaManager](const sol::object& obj, const sol::table& t) {
