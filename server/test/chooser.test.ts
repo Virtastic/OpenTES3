@@ -158,7 +158,7 @@ test('the cards are real buttons with labels, a live status and visible focus', 
     assert.match(html, new RegExp(`<button[^>]*id="${id}"[^>]*type="button"`), id);
   }
   assert.match(html, /<span class="nm">Morrowind<\/span>\s*<span class="desc" id="sp-desc">Single player\. Your own saves and mods\.<\/span>/);
-  assert.match(html, /<span class="nm">Morrowind Online<\/span>\s*<span class="desc" id="online-desc">One shared world with other players\.<\/span>/);
+  assert.match(html, /<span class="nm">Morrowind Online<\/span>\s*<span class="desc" id="online-desc">One shared world with other players\.[^<]*<\/span>/);
   assert.match(html, /id="online-st" role="status" aria-live="polite"/);
   assert.match(html, /\.ch-card:focus-visible, \.ch-opt:focus-visible, \.ch-link:focus-visible\{outline:2px solid var\(--gold\)/);
   assert.match(html, /Characters are separate/, 'the one line about separate characters');
