@@ -57,6 +57,8 @@ export interface SoakProfile {
   minutes: number;
   gates: Gates;
   capacity: (minutes: number) => SoakStep[];
+  /** false: the profile has no iso24 step of its own (its capacity steps are the measurement). Default true. */
+  isolation?: boolean;
 }
 
 // The six OT3-209 cells with the most quest-toggled refs (test/phasesim.ts phasedExteriors on the
@@ -93,6 +95,43 @@ export const PROFILES: Record<string, SoakProfile> = {
     gates: GATES,
     capacity: (m) => [hub(25, m, 'hub25'), hub(50, m, 'hub50')],
   },
+  // OT3-441: Raven Rock has 407 phase refs (180 in -24,19); phase keys hash every fact in a cell, so
+  // distinct colony stages multiply keys toward the per-cell cap. 15 bots over the cells -24,19 and
+  // -25,19 take the 3 quests with the most refs there at up to 5 cohorts each (at least 10 distinct
+  // stages in the cell). The step judges peer frame time (the gates), zero capped players
+  // (STEP_BUDGETS.ravenrock) and the isolation checks; keys admitted vs capped are in the report.
+  ravenrock: {
+    name: 'ravenrock',
+    about: 'OT3-441: 15 bots at 10+ distinct colony stages in Raven Rock (-24,19 / -25,19), zero capped players',
+    config: 'playtest',
+    minutes: 5,
+    gates: GATES,
+    isolation: false,
+    capacity: (m) => [{ name: 'ravenrock', kind: 'isolation', bots: 15,
+      args: ['--isolation', '--cellkeys', '-24,19;-25,19', '--bots', '15', '--minutes', String(m), '--admin-token', 'auto'] }],
+  },
+  // OT3-444: a long spread soak; the script probes the databases (bots/db-probe.mjs) before and after
+  // and bots/measure.ts growth turns the difference into bytes per active character per month.
+  growth: {
+    name: 'growth',
+    about: 'OT3-444: 30 bots spread for 60 min with the playtest config; cell doc and database growth per character',
+    config: 'playtest',
+    minutes: 60,
+    gates: GATES,
+    isolation: false,
+    capacity: (m) => [spread(30, m, 'growth30')],
+  },
+  // OT3-444 / OT3-402: the same load under a bad link; run-playtest-soak.sh --netem or SOAK_ENV
+  // shapes the link (bots/measure-loss.sh runs the 1/2/5 % ladder). One town, one spread step.
+  loss: {
+    name: 'loss',
+    about: 'OT3-444: 30 in one town and 30 spread under the link the script shapes (--netem / SOAK_ENV)',
+    config: 'playtest',
+    minutes: 5,
+    gates: GATES,
+    isolation: false,
+    capacity: (m) => [hub(30, m, 'loss30_town'), spread(30, m, 'loss30_spread')],
+  },
   default: {
     name: 'default',
     about: 'the OT3-308 steps on default settings: 15 and 30 spread, 30 in one cell, 30 mixed',
@@ -127,7 +166,7 @@ const posInt = (what: string, v: number | undefined, dflt: number): number => {
 export function profileSteps(name: string, o: StepOptions = {}): SoakStep[] {
   const p = getProfile(name);
   const doCap = o.capacity ?? true;
-  const doIso = o.isolation ?? true;
+  const doIso = (o.isolation ?? true) && p.isolation !== false;
   if (!doCap && !doIso) throw new Error('nothing to run: capacity and isolation are both off');
   const steps: SoakStep[] = [];
   if (doCap) steps.push(...p.capacity(posInt('--minutes', o.minutes, p.minutes)));

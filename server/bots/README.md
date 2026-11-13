@@ -68,8 +68,10 @@ unexpected quest effect) are not adjustable: server/README.md "Playtest soak".
 
 Other profiles (`npx tsx bots/soak-profiles.ts list`): `hub` (25 and 50 in one Balmora cell with
 the playtest config, 10 min each, OT3-443), `default` (the OT3-308 steps on default settings; what
-runs without `--profile`), `full` (25/50/100 x 10 min on default settings; `--full`). No profile
-yet for Raven Rock (OT3-441), document growth or packet loss (OT3-444).
+runs without `--profile`), `full` (25/50/100 x 10 min on default settings; `--full`), `ravenrock`
+(OT3-441), `growth` (OT3-444 database growth) and `loss` (OT3-444, with `--netem` / `SOAK_ENV`; the
+ladder is `bots/measure-loss.sh`). Every ticket's command, result file and threshold:
+docs/MEASUREMENTS.md. `bots/measure.ts` holds the census, drift and growth reports.
 
 Also done for you: build-lock and memory preflight, a fresh container and volume per step, the
 content list, the tables, teardown. `--dry-run` prints the plan, the kept config keys and every

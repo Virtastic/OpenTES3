@@ -36,17 +36,26 @@
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
 #           --gates simRealMin=0.95,peerFrameP99MaxMs=50,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
+#           --netem "delay 75ms loss 2%"  (OT3-444) shape every step's server link with tc netem, from a throwaway
+#                     container that shares the server's network namespace (NETEM_IMAGE, default nicolaka/netshoot,
+#                     needs a pull the first time). Egress only: set half the RTT. If tc cannot run the step carries
+#                     on UNSHAPED and says so; use SOAK_ENV instead (below).
 #           --dry-run (print the commands; touches neither docker nor the lock)
 # Env:      MWDATA_DIR (required, mounted READ-ONLY, never copied)  PHASE_TABLES (optional host dir, mounted
 #           read-only and used as --iso-tables; default: the tables baked into the image, docker cp'd out)
 #           SOAK_MEM (container memory cap, default 3g)  SOAK_CONTENT (override the content list read from
 #           the log)  ISO_CELLKEYS (isolation cells)  OSG_STATS=1 (per-frame peer timings, [simPeer] osgStatsFile)
 #           READY_TIMEOUT (seconds to wait for the peer, default 600)  MIN_FREE_GB (default 10)
+#           SOAK_ENV  extra server environment, KEY=VALUE words, e.g. "OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3"
+#                     (src/net/netdelay.ts: an in-process delay and a stall that models TCP loss; no root needed)
+# Every step also leaves db.before.json / db.after.json (bots/db-probe.mjs: file sizes, cell doc sizes,
+# character counts); `npx tsx bots/measure.ts growth <out>` reads them (OT3-444).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER="$(dirname "$HERE")"
 
+NETEM=''
 IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0
 MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737
 while [ $# -gt 0 ]; do
@@ -59,13 +68,14 @@ while [ $# -gt 0 ]; do
     --config) BASE_CONFIG="$2"; shift 2 ;;
     --gates) GATES_SPEC="$2"; shift 2 ;;
     --stage1) STAGE1=1; shift ;; # OT3-500
+    --netem) NETEM="$2"; shift 2 ;; # OT3-444
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
     --iso-bots) ISO_BOTS="$2"; shift 2 ;;
     --iso-minutes) ISO_MINUTES="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '4,44p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '4,52p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +96,13 @@ fi
 # --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
 if [ "$STAGE1" = 1 ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
+if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
+NETEM_IMAGE="${NETEM_IMAGE:-nicolaka/netshoot}"
+ENVARGS=()
+for kv in ${SOAK_ENV:-}; do
+  [[ "$kv" =~ ^[A-Z0-9_]+=[A-Za-z0-9_.:/-]*$ ]] || { echo "SOAK_ENV word $kv is not KEY=VALUE" >&2; exit 2; }
+  ENVARGS+=(-e "$kv")
+done
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
 
 say() { echo "[playtest-soak] $*"; }
@@ -202,6 +219,7 @@ if [ "$DRY" = 0 ]; then
 fi
 
 RUN_ID="$(date +%s)-$$"
+NETEM_OK=1
 CUR_C='' CUR_V='' TMPD=''
 teardown() {
   [ "$DRY" = 1 ] && return 0
@@ -236,6 +254,7 @@ i=0
 for s in "${STEPS[@]}"; do
   i=$((i + 1))
   IFS='|' read -r NAME KIND BOTS ARGS SPROF <<<"$s"
+  NETEM_OK=1
   SPROF="${SPROF:-}" # OT3-500: the Stage-1 config of this step (empty = the profile's own)
   DIR="$OUT/$(printf '%02d' "$i")_$NAME"
   C="omw-soak-$RUN_ID"
@@ -271,7 +290,7 @@ for s in "${STEPS[@]}"; do
   if [ -n "${PHASE_TABLES:-}" ]; then PT=(-v "$PHASE_TABLES:/phase-tables:ro" -e OMW_PHASE_TABLES=/phase-tables); fi
   CUR_V="$V"; run docker volume create "$V" >/dev/null
   CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" \
-    -e OMW_DEFAULT_MODE=single -p "127.0.0.1:$PORT:8080" \
+    -e OMW_DEFAULT_MODE=single "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
     -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
@@ -294,6 +313,19 @@ for s in "${STEPS[@]}"; do
   fi
 
   [ "$DRY" = 1 ] || scrape "$TOKEN" "$DIR/metrics.before.txt"
+  # OT3-444: the database probe, before and after (node:sqlite read-only, inside the container).
+  probe() { # $1 output file
+    if [ "$DRY" = 1 ]; then echo "+ docker exec $C node /tmp/db-probe.mjs /data > $1"; return 0; fi
+    docker cp "$HERE/db-probe.mjs" "$C:/tmp/db-probe.mjs" >/dev/null 2>&1 \
+      && docker exec "$C" node /tmp/db-probe.mjs /data > "$1" 2>/dev/null || { say "db probe failed -> $1"; : > "$1"; }
+  }
+  probe "$DIR/db.before.json"
+  if [ -n "$NETEM" ]; then
+    if [ "$DRY" = 1 ]; then echo "+ docker run --rm --cap-add NET_ADMIN --net container:$C $NETEM_IMAGE tc qdisc add dev eth0 root netem $NETEM"
+    elif docker run --rm --cap-add NET_ADMIN --net "container:$C" "$NETEM_IMAGE" tc qdisc add dev eth0 root netem $NETEM >"$DIR/netem.txt" 2>&1; then
+      say "link shaped: netem $NETEM"
+    else say "WARNING: tc netem could not be applied (see $DIR/netem.txt): this step runs UNSHAPED. Use SOAK_ENV=\"OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3\" instead"; NETEM_OK=0; fi
+  fi
   STARTED="$(date -u +%FT%T.%3NZ)"
   # shellcheck disable=SC2086 # ARGS is a word list by construction (no spaces inside a value)
   SOAK=(npx tsx bots/soak.ts --attach "$PORT" --metrics-token "$TOKEN" --container "$C" --content "$CONTENT"
@@ -306,6 +338,7 @@ for s in "${STEPS[@]}"; do
   ENDED="$(date -u +%FT%T.%3NZ)"
   if [ "$DRY" = 0 ]; then
     scrape "$TOKEN" "$DIR/metrics.after.txt"
+    probe "$DIR/db.after.json"
     docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' "$C" > "$DIR/docker-stats.txt" 2>&1 || true
     # One file per peer with regions (simpeer.ts suffixes the region key): copy every one.
     if [ "${OSG_STATS:-0}" = 1 ]; then
@@ -314,8 +347,8 @@ for s in "${STEPS[@]}"; do
       done
     fi
     docker logs "$C" > "$DIR/server.log" 2>&1 || true
-    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s"}\n' \
-      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" > "$DIR/meta.json"
+    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s","netem":"%s","netemApplied":%s,"env":"%s"}\n' \
+      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" "${NETEM:+$NETEM}" "$NETEM_OK" "${SOAK_ENV:-}" > "$DIR/meta.json"
   else
     echo "+ scrape /metrics -> metrics.after.txt; docker logs -> server.log; write meta.json"
   fi
@@ -323,9 +356,22 @@ for s in "${STEPS[@]}"; do
   else teardown; fi
 done
 
-if [ "$DRY" = 1 ]; then printf '+ (cd %q && npx tsx bots/soak-verdict.ts %q)\n' "$SERVER" "$OUT"; exit 0; fi
+if [ "$DRY" = 1 ]; then
+  printf '+ (cd %q && npx tsx bots/soak-verdict.ts %q)\n' "$SERVER" "$OUT"
+  printf '+ (cd %q && npx tsx bots/measure.ts census %q)   # informational: census.json\n' "$SERVER" "$OUT"
+  [ "$PROFILE" = growth ] && printf '+ (cd %q && npx tsx bots/measure.ts growth %q)   # gates: growth.json\n' "$SERVER" "$OUT"
+  exit 0
+fi
 set +e
 (cd "$SERVER" && npx tsx bots/soak-verdict.ts "$OUT") | tee "$OUT/verdict.txt"
 RC="${PIPESTATUS[0]}"
+# OT3-440: the effect census of the run (informational: its unexpected-effect and capped-player
+# figures are already gated by the verdict where they matter). OT3-444: the growth profile is
+# judged by the database growth too.
+(cd "$SERVER" && npx tsx bots/measure.ts census "$OUT") | tee "$OUT/census.txt" || true
+if [ "$PROFILE" = growth ]; then
+  (cd "$SERVER" && npx tsx bots/measure.ts growth "$OUT") | tee "$OUT/growth.txt"
+  [ "${PIPESTATUS[0]}" = 0 ] || RC=1
+fi
 set -e
 exit "$RC"

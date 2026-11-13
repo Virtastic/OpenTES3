@@ -19,7 +19,7 @@
 // MISSING DATA IS A FAIL, never a pass: a NaN frame p99, an absent row, an unreadable scrape or a
 // null isolation counter means the gate could not be judged, and an unjudged gate does not hold.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -84,6 +84,18 @@ export function describeGates(g: Gates): string {
  *  are reported, not failed. (Not a threshold: --gates does not set it.) */
 export const REGION_WARMUP_MS = 90_000;
 
+/** Per-step budgets beyond the profile's gates, by step name (OT3-209, OT3-441). Absent = none. */
+export interface StepBudget {
+  /** Peer RSS per region peer, MB (the step row's total over the regions). OT3-209: step-17 budget ~0.5 GB. */
+  peerRssMaxMb?: number;
+  /** Players the phase budget capped to the base phase during the step: at most this. OT3-441. */
+  cappedPlayersMax?: number;
+}
+export const STEP_BUDGETS: Record<string, StepBudget> = {
+  s1_phased100: { peerRssMaxMb: 512 },
+  ravenrock: { cappedPlayersMax: 0 },
+};
+
 export interface StepMeta {
   step: string;
   kind: 'capacity' | 'isolation' | 'border';
@@ -93,6 +105,9 @@ export interface StepMeta {
   exitCode: number;
   startedAt: string; // ISO, soak.ts start
   endedAt: string; // ISO, soak.ts exit
+  /** OT3-444: the tc netem spec the step asked for and whether it was applied (absent = none asked). */
+  netem?: string;
+  netemApplied?: number;
 }
 
 export interface StepInput {
@@ -112,6 +127,10 @@ export interface StepVerdict {
   checks: Check[];
   /** crossWrites: isolation violations (a value of one character seen on another); NaN = not an isolation step or no report. */
   summary: { simReal: number; frameP99: number; loopP99: number; bpPct: number; peerRssMb: number; alive: number; crossWrites: number };
+  /** OT3-443: what one held cell / one actor costs the peer(s) in this step. NaN = not measured. */
+  cost: { heldCells: number; actors: number; rssMbPerCell: number; cpuPctPerCell: number; cpuPctPerActor: number };
+  /** OT3-441: the phase budget's figures for the step; NaN = not read. */
+  phase: { cappedPlayers: number; cappedKeys: number; maxPerCell: number; maxDemandPerCell: number };
 }
 
 /** Prometheus text -> series key ("name{labels}") -> value. Null when the text holds no omwmp_ series. */
@@ -169,6 +188,8 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
 
   add('soak.ts exit 0 (its own drop/leak/latency gate)', meta.exitCode === 0, `exit ${meta.exitCode}`);
 
+  if (meta.netem) add(`link shaped (netem ${meta.netem}) as asked`, meta.netemApplied === 1, meta.netemApplied === 1 ? 'applied' : 'NOT applied: the step ran on a clean link');
+
   const row = s.rows.filter((r) => typeof r['n'] === 'number').pop();
   const alive = row ? num(row['alive']) : NaN;
   add('step row present, all bots alive', !!row && num(row['n']) === meta.bots && alive === meta.bots,
@@ -184,6 +205,7 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
   const m0 = parseProm(s.before);
   const m1 = parseProm(s.after);
   let bpPct = NaN;
+  const phase = { cappedPlayers: NaN, cappedKeys: NaN, maxPerCell: NaN, maxDemandPerCell: NaN };
   if (!m0 || !m1) {
     add('metrics scraped before and after', false, `${m0 ? 'before ok' : 'before MISSING'}, ${m1 ? 'after ok' : 'after MISSING'}`);
   } else {
@@ -197,6 +219,13 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
     bpPct = bpMove === 0 ? 0 : frames > 0 ? (bpMove / frames) * 100 : Infinity;
     add(`backpressure move drops < ${GATES.bpDropMaxPct} %`, bpPct < GATES.bpDropMaxPct,
       `${fmt(bpPct, 2)} % (${bpMove} of ${frames} frames; actor drops ${bpActor})`);
+    phase.cappedPlayers = d('omwmp_phase_capped_players_total');
+    phase.cappedKeys = d('omwmp_phase_capped_total');
+    phase.maxPerCell = has(m1, 'omwmp_phase_max_per_cell') ? Math.max(0, ...[...m1].filter(([k]) => k.startsWith('omwmp_phase_max_per_cell')).map(([, v]) => v)) : NaN;
+    phase.maxDemandPerCell = has(m1, 'omwmp_phase_max_demand_per_cell')
+      ? Math.max(0, ...[...m1].filter(([k]) => k.startsWith('omwmp_phase_max_demand_per_cell')).map(([, v]) => v)) : NaN;
+    checks.push({ gate: 'phase budget (info): capped players / capped keys / admitted per cell / demanded per cell', ok: true,
+      value: `${fmt(phase.cappedPlayers, 0)} / ${fmt(phase.cappedKeys, 0)} / ${fmt(phase.maxPerCell, 0)} / ${fmt(phase.maxDemandPerCell, 0)}` });
     const unexpected = d('omwmp_quest_effect_checks_total', /result="unexpected_/);
     add('zero unexpected quest effects (metric)', unexpected === 0, String(unexpected));
     const required = ['omwmp_simpeer_crashed_total', 'omwmp_simpeer_spawned_total', 'omwmp_world_simulated'];
@@ -227,6 +256,16 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
       const rejected = d('omwmp_avatar_batch_rejected_total', /reason="not_region_peer"/);
       checks.push({ gate: 'non-canonical avatar poses dropped (info)', ok: true, value: String(rejected) });
     }
+  }
+
+  const budget = Object.hasOwn(STEP_BUDGETS, meta.step) ? STEP_BUDGETS[meta.step]! : undefined;
+  if (budget?.peerRssMaxMb !== undefined) {
+    const rss = row ? num(row['peerRssMb']) / regions : NaN;
+    add(`peer RSS per region peer <= ${budget.peerRssMaxMb} MB (OT3-209 budget)`, rss <= budget.peerRssMaxMb, `${fmt(rss, 0)} MB`);
+  }
+  if (budget?.cappedPlayersMax !== undefined) {
+    add(`players capped to the base phase <= ${budget.cappedPlayersMax} (OT3-441)`, phase.cappedPlayers <= budget.cappedPlayersMax,
+      fmt(phase.cappedPlayers, 0));
   }
 
   const log = parseLog(s.log);
@@ -276,9 +315,19 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
     }
   }
 
+  const held = row ? num(row['peerHeldCells']) : NaN;
+  const actors = row ? num(row['peerActors']) : NaN;
+  const rss = row ? num(row['peerRssMb']) : NaN;
+  const cpu = row ? num(row['peerCpuPct']) : NaN;
+  const per = (x: number, n: number) => (n > 0 ? x / n : NaN);
+  const cost = { heldCells: held, actors, rssMbPerCell: per(rss, held), cpuPctPerCell: per(cpu, held), cpuPctPerActor: per(cpu, actors) };
+  if (meta.kind !== 'isolation') {
+    checks.push({ gate: 'peer cost (info): held cells / actors / MB per cell / cpu% per cell / cpu% per actor', ok: true,
+      value: `${fmt(held, 0)} / ${fmt(actors, 0)} / ${fmt(cost.rssMbPerCell)} / ${fmt(cost.cpuPctPerCell, 2)} / ${fmt(cost.cpuPctPerActor, 3)}` });
+  }
   return {
     step: meta.step, kind: meta.kind, bots: meta.bots, pass: checks.every((c) => c.ok), checks,
-    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: row ? num(row['peerRssMb']) : NaN, alive, crossWrites },
+    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: rss, alive, crossWrites }, cost, phase,
   };
 }
 
@@ -365,5 +414,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { run = readRunInfo(out); } catch (err) { console.log(`VERDICT: FAIL (${(err as Error).message})`); process.exit(1); }
   const verdicts = evaluateDir(out, run.gates);
   console.log(report(verdicts, run));
+  // Machine-readable twin of the report (the coordinator's runs read this, not the text).
+  try { writeFileSync(join(out, 'verdict.json'), JSON.stringify({ profile: run.profile, config: run.config, gates: run.gates, pass: verdicts.length > 0 && verdicts.every((v) => v.pass), steps: verdicts }, null, 2) + '\n'); } catch { /* read-only dir */ }
   process.exit(verdicts.length > 0 && verdicts.every((v) => v.pass) ? 0 : 1);
 }
