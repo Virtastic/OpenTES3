@@ -1,0 +1,181 @@
+# v2 design decisions (maintainer-delegated)
+
+Decided 2026-11-13. The maintainer delegated these "Decide:" tickets. Rule used: keep what already
+ships if it is safe; otherwise pick the conservative option that keeps honest players unblocked and
+isolates one player's actions from others (per-character or private over shared; observe before
+enforce until measured; smallest scope for 2.0). A decision that needs code that does not exist yet
+says so under "Implies"; no such code is written here. Other delegated decisions (revive on, probation
+0 h, killEffectCheck and cureCheck = observe, and so on) are recorded on OT3-313.
+
+## OT3-410 Unique items, quest items and artifacts for N players
+
+**Decision.** Per character on every source, bound artifacts, no gifting of quest items.
+- Quest items: the list is derived from data (journal and script references) into the content table,
+  replacing the 8 hand-listed `questItems`. Each character gets its own copy from every source
+  (ground, container, corpse, variant corpse, pickpocket). A quest item cannot be traded, dropped or put
+  into another player's container; a party member does not receive it, they fetch their own.
+- Quest-reward artifacts (Azura's Star and the like) bind to the character at once: no trade, no drop,
+  but storable in the owner's own chests and stronghold.
+- Placed uniques: bind anything scanner-unique or above a value threshold; keep the existing 2 h
+  tradeable window for the ~30 `notableItems` until the derived list ships. Skill books are per
+  character and untradeable.
+
+**Why.** It matches the auditors' recommendation, costs honest players nothing (their own bag is never
+restricted), and stops alt farming of fixed loot. The 2 h window already ships and is safe.
+
+**Implies.** Existing: `server/src/core/binding.ts`, `content-table.ts` (questItems, notableItems).
+Needs new code: data-derived quest-item list, value-threshold binding, skill-book binding. Follow-up
+under OT3-337, OT3-338, OT3-365 (the blocked tickets); no new ticket.
+
+## OT3-412 Disposition and charm
+
+**Decision.** Disposition stays personal for dialogue and prices (OT3-155). Charm and disposition
+spells affect only the caster's view. Non-dialogue script ModDisposition is captured per character.
+Accept and document the AI gap for 2.0: guards and AI read the record value, so a bribed guard is
+friendly in dialogue but is not friendly in the peer's AI. Peer-side per-avatar aggression is later work.
+
+**Why.** Per-avatar AI reads touch the peer C++ and are not measured as a problem. Smallest scope.
+
+**Implies.** No new code for the gap; document it in player docs (PLAYTEST.md known limits). Later
+ticket candidate: peer reads personal disposition per avatar (under OT3-331/353/360).
+
+## OT3-413 Escorts, followers and hirelings wanted by two characters
+
+**Decision.** The first owner keeps the shared NPC. A second character whose quest needs it gets a
+private variant for the quest's duration (shown by the ghost rules). Hirelings and pack animals fork per
+character. Parking (an NPC held in conversation) applies only to non-following, non-escorting NPCs, held
+at most about 2 minutes without dialogue traffic. Talking to an NPC that is fighting another player is
+refused. Show a "talking" cue on the nameplate, no subtitles.
+
+**Why.** Nobody is blocked by another player, and nobody else's NPC is taken.
+
+**Implies.** Needs new code (variant-for-quest, hireling fork, park cap, talk refusal, cue). Tracked by
+the blocked tickets OT3-351, OT3-352, OT3-118, OT3-119.
+
+## OT3-416 Sleep-spawned and script-summoned attackers
+
+**Decision.** Private: a fork owned by the summoner and their party, invisible to others, loot only
+theirs, deduped per summoner. Applies to Dark Brotherhood assassins, Sleepers, Hircine's hunt and
+region rest ambushes.
+
+**Why.** Isolates one player's sleep from everyone else's; the only shared cost is a fork per sleeper.
+
+**Implies.** Needs new code on the fork/phase system (today they are shared actors). Tracked by
+OT3-344, OT3-345.
+
+## OT3-418 Mind spells on shared NPCs, and mob training
+
+**Decision.** Short term: today's refusal of commandhumanoid and frenzyhumanoid on actors
+(`EFFECTS_NEVER_ON_ACTORS`, `server/src/core/combat.ts`) stays. Additionally refuse frenzy and command
+(creature variants too) on a shared actor outside the caster's fork, and refuse calm and demoralize while
+the actor is fighting another player. Rally stays allowed. Long term: per-player AI stance. No tagging;
+add a /report path for training mobs onto others.
+
+**Implies.** Needs code: extend the set and add a "fighting another player" check in combat.ts and
+`combat.lua` MP_CombatSpellHit (the record check is authoritative). Tracked by OT3-169. The /report
+reason is a small follow-up there.
+
+## OT3-419 Levelled spawn level and loot rule
+
+**Decision.** Party anchor's level for parties (call `setPartyLevel` from global.lua; the hook exists in
+`openmw/apps/openmw/mwmp` with no caller), nearest avatar solo, named bosses unscaled as vanilla. Loot
+from levelled kills: personal copies per party member for levelled spawns.
+
+**Why.** Prevents a high-level player from one-shotting the roll for a newcomer, and prevents loot
+races. Nearest avatar is the status quo for solo, so nothing changes for it.
+
+**Implies.** Needs code (global.lua caller, per-member loot copies). Tracked by OT3-97, OT3-146.
+
+## OT3-420 What respawns and on whose clock
+
+**Decision.** The holder seeds container contents on demand, never a human's roll. Hand unlocks are per
+character; shared lock state stays the content default. Per-character views of organic and
+Respawn-flagged containers expire 30 game days (world clock) after first take. The corpse row clears at
+death expiry (fresh roll on respawn). Player drops expire after 72 game hours unless in a stash or
+stronghold, with a warning. Respawn and restock run on the shared world clock; rest never moves it
+(consistent with OT3-417).
+
+**Implies.** Needs code (expiry timers, warning). Tracked by OT3-329, OT3-364, OT3-380, OT3-381.
+
+## OT3-421 Server authority and enforcement
+
+**Decision (extends the 2026-11-12 partial comment: skill budget 15 points per skill refilling at 0.5/s;
+factionCheck and cureCheck observe).**
+- Faction rank: server-owned like bounty, `factionCheck` stays `observe`.
+- Skills: drop the whole-map refusal; clamp per key with the 15-point budget (shrinking with the skill
+  level as a later refinement); counts as a signal.
+- Items: `itemSourceCheck` stays `observe`. Enforce only on transfer to others (trade, drop, put),
+  never on the player's own bag.
+- Movement: observe client-vs-peer divergence (`positionClaimCheck` today defaults to enforce for
+  claimed positions; leave as is, do not add snapping) during the playtest.
+- Switch each check from observe to enforce only after one playtest's counters show zero false refusals.
+  Not before 2026-11-17 (the day after the playtest session). Default decision when counters are not
+  reviewed: stay in observe.
+
+**Implies.** Config already exists (`server/src/config.ts` limits.* enums). Needs code: skill clamp
+change, transfer-only item enforcement, movement snap (beta). Tracked by OT3-330, OT3-382, OT3-384,
+OT3-389, OT3-401, OT3-314.
+
+## OT3-422 Great House stronghold per character
+
+**Decision.** Per character. Visitors see the host's world through the existing guest view
+(`strongholds.guestView`, default on, OT3-198). Deleting a character releases the stronghold.
+
+**Implies.** Needs code: per-character built stages (built stages are world-wide today), release on
+character delete. Tracked by OT3-350.
+
+## OT3-423 One world process, or layered instances; capped-phase hits
+
+**Decision.** One world process for the beta and 2.0. Layered instances (N copies of the world, own
+process and peers each, gateway placement by party and friends, shared social/trade store) are the
+approved route once concurrent players pass about 150; nothing is built now. For capped-phase handling:
+yes, drop hits from a capped viewer's peer against refs that viewer sees as dead, at the combat router.
+
+**Why.** Layering is a large build with no measured need; the router drop is small and safe because the
+capped viewer's own world already has the ref dead.
+
+**Implies.** Router drop is new code (small), tracked by OT3-400. Layering revisits with OT3-77 and
+OT3-197 when measured capacity (`measuredCapacityPerRegion`) says so.
+
+## OT3-424 MMO social scope
+
+**Decision.** No player guilds for the beta. A "fellowship" (persistent friend group with chat and
+roster) plus faction chat channels per in-game guild membership. Mail with attachments (asynchronous
+trade over escrow), and no auction house. Achievements deferred (Arena win count as a leaderboard if
+wanted). Party travel as a modal prompt with a 30 s countdown, default follow. Whisper and friend list
+allowed during chargen.
+
+**Implies.** All new code except whisper/friends (exist). Phase 4; tracked by OT3-370, OT3-79. Nothing
+here is in 2.0 scope unless those tickets are scheduled.
+
+## OT3-425 Ownership gate, minimum age, chat-log notice, erasure window
+
+**Decision.**
+- Ownership: the existing gate stays (`locker.ts` verifies Morrowind.esm, Tribunal.esm and Bloodmoon.esm).
+  Base-game-only is acceptable only if the world content permits; where it does not, state the
+  requirement on the chooser card before sign-in. Expansions load only when owned.
+- Minimum age: 13+, as OT3-336 chose in PRIVACY.md; 16+ applies where local law requires it for the
+  operator's jurisdiction. Not asked for by a gate in 2.0 (a stated term, not a birth-date check).
+- Chat-log notice: one line shown at first sign-in (OT3-336): chat is logged for moderation and kept
+  per `server/PRIVACY.md`.
+- Erasure window: 48 h on local backups, plus a stated off-box retention window; tombstones of erased
+  accounts replayed on any restore so an erased account stays erased. The existing
+  `--delete-account` path (`server/PRIVACY.md`, Erasure) is the mechanism.
+- Export: JSON of character docs (`players/<name>.json`).
+
+**Implies.** Needs code and copy: chooser card text, tombstone replay on restore, export endpoint.
+Tracked by OT3-369, OT3-336, OT3-395, OT3-396. Note: this repo's `server/PRIVACY.md` does not yet
+state the 13+ age; OT3-336 must land that sentence.
+
+## OT3-426 Stolen goods across players; fast-travel destination validation
+
+**Decision.**
+- The stolen flag survives relog and trade (it lives on the item, not the session).
+- The owner's merchant refuses stolen goods; fences accept them. Matches vanilla.
+- Fast-travel and interior entries are validated against a door/travel link table, in observe mode
+  first (log and count mismatches), enforce after one playtest's counters show no false refusals.
+
+**Why.** Observe before enforce, keeps honest players unblocked.
+
+**Implies.** Needs new code: stolen flag persistence in trade, link table build, observe counter.
+Tracked by OT3-378, OT3-388.
