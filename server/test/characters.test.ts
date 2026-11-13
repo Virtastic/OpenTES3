@@ -147,6 +147,10 @@ test('character-name rules (OT3-32)', () => {
   bad('Vivec', /someone in the game/);
   bad('dagoth ur', /someone in the game/);
   bad('Adventurer', /someone in the game/);
+  bad('Mehrunes Dagon', /someone in the game/);
+  bad("Sul-Matuul", /someone in the game/);
+  bad('Dagoth Gares', /someone in the game/);
+  ok('Dagothan'); ok('Neloths Bane');
   bad('Admin Bob', /staff or the server/);
   bad('Gm', /staff or the server/);
 });

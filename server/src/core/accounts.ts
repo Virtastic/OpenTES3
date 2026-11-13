@@ -140,7 +140,20 @@ const RESERVED_CHARACTER_NAMES = new Set([
   'vivec', 'almalexia', 'sotha sil', 'dagoth ur', 'azura', 'nerevar', 'nerevarine', 'indoril nerevar',
   'caius cosades', 'fargoth', 'jiub', 'yagrum bagarn', 'divayth fyr', 'uriel septim', 'hasphat antabolis',
   'sixth house', 'tribunal', 'lord vivec', 'lord nerevar', 'the nerevarine',
+  // OT3-450: the rest of the gods and the quest-critical or famous NPCs a stranger would trust.
+  'mehrunes dagon', 'molag bal', 'malacath', 'boethiah', 'mephala', 'sheogorath', 'hircine',
+  'clavicus vile', 'namira', 'nocturnal', 'meridia', 'peryite', 'jyggalag', 'hermaeus mora',
+  'tiber septim', 'martin septim', 'helseth', 'king helseth', 'barenziah', 'queen barenziah',
+  'hlaalu helseth', 'dagon fel', 'ghostgate', 'sul matuul', 'sul-matuul', 'aryon', 'neloth',
+  'master neloth', 'athyn sarethi', 'tholer saryoni', 'brara morvayn', 'hassour zainsubani',
+  'orvas dren', 'dram bero', 'ranis athrys', 'nibani maesa', 'crassius curio', 'larrius varro',
+  'sjoring hard-heart', 'mehra milo', 'danso indules', 'edwinna elbert', 'ajira', 'sharn gra-muzgob',
+  'trebonius artorius', 'volrina quarra', 'ralyn othravel', 'eno hlaalu', 'miner arobar',
+  'hasphat antabolis', 'ra\'virr', 'ra-virr', 'kahlina', 'sinnammu mirpal', 'endryn llethan',
+  'baladas demnevanni', 'gilvas barelo', 'tarhiel', 'tr\'dar', 'wulf', 'gaenor', 'wise woman',
 ]);
+// Every Dagoth is a Sixth House lord; the whole family is off limits.
+const RESERVED_NAME_PREFIXES = ['dagoth ', 'dagoth-'];
 
 /** Why a character name is refused, as a sentence the player can act on; null when it is fine. */
 /** How two character names are compared (uniqueness, staff lookups): trimmed, Unicode NFC (so a
@@ -159,7 +172,7 @@ export function characterNameProblem(name: string): string | null {
     return 'Character names use letters only, with single spaces, apostrophes or hyphens between words.';
   }
   const lower = n.toLowerCase();
-  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower)) return 'That name belongs to someone in the game.';
+  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))) return 'That name belongs to someone in the game.';
   if (lower.split(/[ '-]/).some((w) => USERNAME_BLOCKLIST.has(w))) return 'Character names cannot read as staff or the server.';
   return null;
 }
