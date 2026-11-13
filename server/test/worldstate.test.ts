@@ -1184,6 +1184,23 @@ test('a holder that never answers: the first opener seeds after the wait (fallba
   assert.deepEqual(st.items, [{ id: 'ash_yam', n: 9 }]);
 });
 
+// OT3-322 (review 2026-11-13): a put parked behind a pending seed is replayed with its
+// request-time checks (held count, trade lock, debit): replayed bare it skipped the unowned-put
+// refusal, which is the chest/trade dupe and a mint into a merchant's shared stock.
+test('a put parked behind a seed is checked like any put when it replays', async (t) => {
+  const { peer, bob } = await heldCellWithBob(t);
+  bob.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 100 }, { id: 'silver_sword', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [], gold: 300 });
+  await peer.waitEvent('ContainerSeedAsk');
+  bob.sendEvent('ContainerOpRequest', { ref: CONT_REF, cellKey: '0,0', opId: 41, op: 'put', itemId: 'daedric_longsword', n: 1 });
+  await new Promise((r) => setTimeout(r, 100));
+  peer.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [], gold: 300 });
+  const res = (await bob.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === 41)).value as { ok: boolean; reason?: string };
+  assert.equal(res.ok, false, 'a parked put of an item never held landed in a shared row');
+  assert.equal(res.reason, 'unowned');
+});
+
 // OT3-322 (review 2026-11-13): the holder stays silent for a ref it cannot find, so a fallback
 // for a MADE-UP ref made the opener's declared contents canonical: items from nothing.
 test('a holder that never answers about a ref nobody knows: no fallback seed', async (t) => {

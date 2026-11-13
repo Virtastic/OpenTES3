@@ -1557,12 +1557,7 @@ export class WorldState {
           if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
           break;
         }
-        this.enqueue(async () => {
-          let landed = false;
-          try { landed = (await this.containerOp(player, body, false, pre)) === true; } finally {
-            if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n);
-          }
-        }, this.laneOf(body));
+        this.enqueue(() => this.containerOpWith(player, body, pre), this.laneOf(body));
         break;
       }
       case 'ResyncRequest': {
@@ -3603,7 +3598,7 @@ export class WorldState {
     this.seedAsks.delete(k);
     clearTimeout(ask.timer);
     for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
-    for (const o of ask.ops) if (this.online(o.player)) await this.containerOp(o.player, o.body);
+    for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
   }
 
   private async seedTimedOut(k: string, cellKey: string): Promise<void> {
@@ -3624,7 +3619,7 @@ export class WorldState {
       await this.containerOpen(waiters[0]!.player, waiters[0]!.body, 'fallback');
       for (const w of waiters.slice(1)) await this.containerOpen(w.player, w.body, 'answered');
     }
-    for (const o of ask.ops) if (this.online(o.player)) await this.containerOp(o.player, o.body);
+    for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
   }
 
   /** OT3-322: a ref the world knows exists, so a human's roll for it may seed it (seedTimedOut). */
@@ -3911,6 +3906,28 @@ export class WorldState {
   }
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
+  /** A human op with its request-time half (prePut) already run: a refused or parked put gives
+   *  back what came off the server's pack. */
+  private async containerOpWith(player: Player, body: LTable, pre: ReturnType<WorldState['prePut']>): Promise<void> {
+    let landed = false;
+    try { landed = (await this.containerOp(player, body, false, pre)) === true; } finally {
+      if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n);
+    }
+  }
+
+  /** OT3-322 (review 2026-11-13): an op parked behind a seed is REPLAYED with its request-time
+   *  half run again (trade lock, held count, debit). Replayed bare, a put skipped the unowned-put
+   *  check and the debit: put X, trade X away while the seed was pending, and X was in both. */
+  private async replayParkedOp(player: Player, body: LTable): Promise<void> {
+    const pre = this.prePut(player, body);
+    if (pre?.refuse) {
+      const opId = finite(body.get('opId'));
+      if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
+      return;
+    }
+    await this.containerOpWith(player, body, pre);
+  }
+
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
