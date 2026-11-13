@@ -1766,6 +1766,12 @@ export class Quests {
     this.recentlyHeld.set(recentKey(refKey, playerId), { at: Date.now(), ttl: Quests.FORCED_DIALOGUE_MS });
   }
   /** Is (or was, a moment ago) this player talking to this NPC? */
+  /** OT3-357: does a player other than `playerId` hold a conversation with the ref right now? */
+  heldByOther(refKey: string, playerId: number): boolean {
+    for (const id of this.dialogueLocks.get(refKey)?.keys() ?? []) if (id !== playerId) return true;
+    return false;
+  }
+
   isDialogueHolder(refKey: string, playerId: number): boolean {
     if (this.dialogueLocks.get(refKey)?.has(playerId)) return true;
     const k = recentKey(refKey, playerId);

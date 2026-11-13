@@ -1178,7 +1178,24 @@ export class WorldState {
     // OT3-358: only a phase-listed / story NPC forks on a scripted StartCombat.
     forkForCombat: (p, ref, cellKey) => (this.storyRelevant?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key, undefined) === true
       ? this.onCombatOrderFork?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key) : undefined) ?? 'not_forkable',
+    // OT3-357: travel / wander on a phase-listed NPC (scriptorders.ts).
+    phaseRelevant: (p, cellKey, refKey) => this.phaseCapture?.relevant(this.refHome(p, cellKey, refKey) ?? cellKey, refKey) === true,
+    relocateForOrder: (p, ref, cellKey, dest, script) => {
+      if (!this.phaseCapture || p.system) return false;
+      // The at-rest `moved` fact a quest's PositionCell writes (capture.ts nextFact 'move'), filed
+      // under the ref's home cell. fromId 0: no session is skipped, the reporter's own screen
+      // never applied the withheld order and needs the relocation too.
+      const v = this.phaseCapture.capture({
+        kind: 'move', origin: 'effect', cellKey: this.refHome(p, cellKey, ref.key) ?? cellKey, refKey: ref.key,
+        fromId: 0, system: false, causerCharId: p.charId, ...(script !== undefined ? { script } : {}),
+        args: { x: dest.x, y: dest.y, z: dest.z, rotZ: 0, destCellKey: dest.cellKey },
+      });
+      return v === 'captured';
+    },
+    talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
   });
+  /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */
+  talkedToByOther?: (refKey: string, playerId: number) => boolean;
   /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */
   onCombatOrderFork?: (p: Player, home: string, refKey: string) => 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
   /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,

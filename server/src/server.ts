@@ -1163,6 +1163,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
   });
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   world.talkedBeforeDrop = (refKey, player) => quests.takeDroppedTalk(refKey, player.charId); // OT3-278 outbox
   world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292

@@ -34,6 +34,19 @@
 //     character gets their own. Any other order from a viewer whose world has a copy of the NPC
 //     (an escort, a relocated NPC) reaches that copy (`vphase`), and a non-follow AI order on an
 //     escorted NPC ends the escort (the NPC stays) instead of reaching anything.
+//   - OT3-357: AiTravel / AiWander on a PHASE-RELEVANT NPC that reaches the shared original (no
+//     copy of it in the reporter's world). Smallest safe rule that keeps quests working:
+//       * an AiTravel whose destination is in ANOTHER exterior cell relocates the NPC for the
+//         character instead (an at-rest `moved` fact at the destination, the same fact a quest's
+//         PositionCell writes: relocate.ts stands a copy there for them, everyone else keeps the
+//         original at its post). It arrives rather than walks; the quest's NPC is where the
+//         script sent it. A refused or unwritten fact falls back to the shared order, as before.
+//       * any other travel / wander (inside the cell: the NPC stays in reach of everyone) still
+//         moves the shared original, but never out of another player's conversation: while a
+//         different character talks to it the order waits (re-checked every ORDER_DEFER_STEP_MS)
+//         and goes out when that conversation ends, or after ORDER_DEFER_MAX_MS (the ~2 min park
+//         cap of DECISIONS-V2 OT3-413). The latest waiting order per NPC wins.
+//     A full per-character walking copy (a new variant kind) is the larger follow-up.
 
 import { str, type JsLike } from '../proto/lser';
 import { objRefToJs, type ObjRef } from '../proto/ref';
@@ -88,7 +101,8 @@ function namesPlayerBody(target: string): boolean {
 export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
-  | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused';
+  | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
+  | 'relocated' | 'deferred';
 
 export interface OrderInput {
   kind: string;
@@ -118,16 +132,32 @@ export interface ScriptOrderDeps {
    *  fight is private from the first order. 'not_forkable' = not a story actor / not forkable:
    *  the shared actor, as before. Anything but forked / already / not_forkable drops the order. */
   forkForCombat?(p: Player, ref: ObjRef, cellKey: string): 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
+  /** OT3-357: is the ref phase-relevant (phase-refs.json lists it in its home cell)? */
+  phaseRelevant?(p: Player, cellKey: string, refKey: string): boolean;
+  /** OT3-357: relocate the ref for `p` (an at-rest `moved` fact to `dest`). True = written. */
+  relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string): boolean;
+  /** OT3-357: is a character other than `p` in conversation with the ref? */
+  talkedToByOther?(p: Player, refKey: string): boolean;
 }
+
+/** The exterior cell a world position falls in. */
+function exteriorCellOf(x: number, y: number): string {
+  return `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
+}
+const EXTERIOR = /^-?\d+,-?\d+$/;
 
 export class ScriptOrders {
   static ORDER_REPEAT_MS = 10_000;
   static MAX_PER_REF_KIND_PER_MIN = 6;
   static MAX_PER_CHAR_PER_MIN = 60;
+  static ORDER_DEFER_STEP_MS = 2_000;
+  static ORDER_DEFER_MAX_MS = 120_000;
   private static readonly MAX_REMEMBERED = 4096;
 
   private readonly recent = new Map<string, number>(); // dedupe key -> at
   private readonly rates = new Map<string, number[]>(); // rate key -> times
+  /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
+  private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number }>();
 
   constructor(private readonly deps: ScriptOrderDeps) {}
 
@@ -255,6 +285,24 @@ export class ScriptOrders {
     // OT3-271: "stay here" / "walk there" for an NPC they escort: the escort is over, it stays.
     if (kind === 'ai' && !(toPlayer && (args.package === 'follow' || args.package === 'escort'))
       && this.deps.escortOrderEnd?.(player, ref.key) === true) return this.count(kind, 'escort_ended');
+    // OT3-357: travel / wander on the shared original of a phase-relevant NPC.
+    const pkg = kind === 'ai' ? args.package : undefined;
+    if ((pkg === 'travel' || pkg === 'wander') && vphase === undefined && !toPlayer
+      && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true) {
+      if (pkg === 'travel' && EXTERIOR.test(cellKey) && typeof args.x === 'number' && typeof args.y === 'number') {
+        const dest = exteriorCellOf(args.x, args.y);
+        if (dest !== cellKey && this.deps.relocateForOrder?.(player, ref, cellKey,
+          { cellKey: dest, x: args.x, y: args.y, z: typeof args.z === 'number' ? args.z : 0 }, o.script) === true) {
+          log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, relocated: dest });
+          return this.count(kind, 'relocated');
+        }
+      }
+      if (this.deps.talkedToByOther?.(player, ref.key) === true) {
+        this.defer(player.id, { kind, cellKey, ref, args, script: o.script });
+        log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script ?? null, deferred: 'in_conversation' });
+        return this.count(kind, 'deferred');
+      }
+    }
     // OT3-358: StartCombat on a story NPC forks it for the character before the order lands, so a
     // bystander in the same cell is never attacked by the shared original.
     if (kind === 'combat' && args.on !== false && toPlayer && vphase === undefined && this.deps.forkForCombat) {
@@ -262,6 +310,12 @@ export class ScriptOrders {
       if (forked === 'forked' || forked === 'already') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
       else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });
     }
+    this.forward(holder, player, { kind, cellKey, ref, args, script: o.script }, vphase);
+    return this.count(kind, 'forwarded');
+  }
+
+  private forward(holder: Player, player: Player, o: OrderInput, vphase: string | undefined): void {
+    const { kind, cellKey, ref, args } = o;
     const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
     holder.peer.sendEvent('ScriptOrder', {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
@@ -270,7 +324,42 @@ export class ScriptOrders {
     log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
       from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,
     });
-    return this.count(kind, 'forwarded');
+  }
+
+  /** OT3-357: hold a travel / wander order until no other character talks to the NPC. */
+  private defer(playerId: number, o: OrderInput): void {
+    const prev = this.deferred.get(o.ref.key);
+    if (prev) clearTimeout(prev.timer);
+    const since = prev?.since ?? this.now();
+    const step = (): void => {
+      const player = this.deps.player(playerId);
+      if (!player) { this.deferred.delete(o.ref.key); return; } // they left: their order goes with them
+      const waited = this.now() - since;
+      if (this.deps.talkedToByOther?.(player, o.ref.key) === true && waited < ScriptOrders.ORDER_DEFER_MAX_MS) {
+        const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
+        t.unref?.();
+        this.deferred.set(o.ref.key, { timer: t, since });
+        return;
+      }
+      this.deferred.delete(o.ref.key);
+      const holderId = this.deps.holderOf(o.cellKey);
+      const holder = holderId === undefined ? undefined : this.deps.player(holderId);
+      if (!holder || holder.id === player.id || !cellsVisible(player.cellKey, o.cellKey)) {
+        this.count(o.kind, 'no_holder');
+        return;
+      }
+      this.forward(holder, player, o, undefined);
+      this.count(o.kind, 'forwarded');
+    };
+    const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
+    t.unref?.();
+    this.deferred.set(o.ref.key, { timer: t, since });
+  }
+
+  /** Clears waiting orders (shutdown, tests). */
+  close(): void {
+    for (const d of this.deferred.values()) clearTimeout(d.timer);
+    this.deferred.clear();
   }
 }
 

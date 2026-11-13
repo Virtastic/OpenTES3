@@ -27,7 +27,7 @@ function fakePlayer(id: number, name: string, cellKey = '0,0', system = false): 
 const REF: ObjRef = { kind: 'ref', index: 4242, contentFile: 0, key: 'c:4242:0' };
 const REF2: ObjRef = { kind: 'ref', index: 4243, contentFile: 0, key: 'c:4243:0' };
 
-function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, string>; fork?: ScriptOrderDeps['forkForCombat']; vphase?: () => string | undefined } = {}) {
+function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, string>; fork?: ScriptOrderDeps['forkForCombat']; vphase?: () => string | undefined; extra?: Partial<ScriptOrderDeps> } = {}) {
   const peer = fakePlayer(1, 'simpeer', '0,0', true);
   const players = new Map<number, Player & { sent: Sent[] }>([[1, peer]]);
   let clock = 1_000_000;
@@ -45,6 +45,7 @@ function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, 
     now: () => clock,
     ...(opts.fork ? { forkForCombat: opts.fork } : {}),
     ...(opts.vphase ? { variantRoute: opts.vphase } : {}),
+    ...(opts.extra ?? {}),
   };
   const orders = new ScriptOrders(deps);
   const add = (id: number, name: string, cellKey = '0,0') => { const p = fakePlayer(id, name, cellKey); players.set(id, p); return p; };
@@ -250,4 +251,50 @@ test('wired: a client ScriptEffect with order=true reaches the holder as ScriptO
   assert.equal((refused.value as { why: string }).why, 'follower_owned');
   const doc = await server.world['cells'].get('0,0');
   assert.equal(doc.follows?.['c:4242:0']?.charId !== undefined, true, 'the scripted escort is stored like a recruit');
+});
+
+test('ScriptOrders: OT3-357 travel to another cell relocates a phase-listed NPC for the character; the shared one stays', async () => {
+  const moved: { charId: string; dest: string }[] = [];
+  const r = rig({ extra: {
+    phaseRelevant: (_p, _c, refKey) => refKey === REF.key,
+    relocateForOrder: (p, _ref, _cell, dest) => { moved.push({ charId: p.charId, dest: dest.cellKey }); return true; },
+  } });
+  const a = r.add(7, 'Avis');
+  // 0,0 -> 1,0: another cell. Relocated, nothing reaches the shared original.
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 9000, y: 100, z: 0 })), 'relocated');
+  assert.deepEqual(moved, [{ charId: 'char-Avis', dest: '1,0' }]);
+  assert.equal(r.toPeer().length, 0);
+  // Inside the cell: the shared order, as before (the NPC stays in everyone's reach).
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 500, y: 600, z: 0 })), 'forwarded');
+  // Not phase-listed: as before, whatever the destination.
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 9000, y: 100, z: 0 }, REF2)), 'forwarded');
+  // A fact that could not be written falls back to the shared order.
+  const f = rig({ extra: { phaseRelevant: () => true, relocateForOrder: () => false } });
+  assert.equal(await f.orders.handle(f.add(8, 'Bo'), o('ai', { package: 'travel', x: 9000, y: 100, z: 0 })), 'forwarded');
+});
+
+test('ScriptOrders: OT3-357 travel / wander waits while another character talks to the NPC', async () => {
+  const step = ScriptOrders.ORDER_DEFER_STEP_MS;
+  ScriptOrders.ORDER_DEFER_STEP_MS = 5;
+  try {
+    let talking = true;
+    const r = rig({ extra: { phaseRelevant: () => true, talkedToByOther: () => talking } });
+    const a = r.add(7, 'Avis');
+    assert.equal(await r.orders.handle(a, o('ai', { package: 'wander', range: 0, duration: 0 })), 'deferred');
+    await new Promise((res) => setTimeout(res, 30));
+    assert.equal(r.toPeer().length, 0, 'held while the other conversation lasts');
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.equal(r.toPeer().length, 1, 'goes out when it ends');
+    assert.equal((r.toPeer()[0]!.body.args as Record<string, JsLike>).package, 'wander');
+
+    // The park cap: a conversation that never ends releases the order after ORDER_DEFER_MAX_MS.
+    talking = true;
+    const b = r.add(8, 'Bo');
+    assert.equal(await r.orders.handle(b, o('ai', { package: 'wander', range: 300, duration: 5 }, REF2)), 'deferred');
+    r.tick(ScriptOrders.ORDER_DEFER_MAX_MS + 1);
+    await new Promise((res) => setTimeout(res, 30));
+    assert.equal(r.toPeer().length, 2);
+    r.orders.close();
+  } finally { ScriptOrders.ORDER_DEFER_STEP_MS = step; }
 });
