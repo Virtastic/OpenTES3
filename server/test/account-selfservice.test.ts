@@ -11,7 +11,7 @@ import { AccountStore } from '../src/core/accounts';
 import { PlayerStore } from '../src/persist/playerstore';
 import { LockerSessionStore } from '../src/auth/identities';
 import { deleteAccount, ERASURE_LOG, readErasureLog, replayErasures, hashAccountKey } from '../src/persist/erase';
-import { accountRoutes } from '../src/gateway/frontdoor';
+import { accountRoutes, resetAccountRouteLimit } from '../src/gateway/frontdoor';
 import { tmpDataDir } from './helpers';
 
 async function fixture() {
@@ -48,6 +48,7 @@ test('a restore from before an erasure is re-erased by the log (OT3-396)', async
 });
 
 test('export and delete routes (OT3-395)', async () => {
+  resetAccountRouteLimit();
   const f = await fixture();
   const sessions = new LockerSessionStore(60_000, f.dir);
   const token = sessions.mint('victim');
@@ -81,4 +82,27 @@ test('export and delete routes (OT3-395)', async () => {
     assert.equal((await del('DELETE')).ok, true);
     assert.equal(erased, 'victim');
   } finally { srv.close(); }
+});
+
+test('OT3-322: the export and delete routes have a per-account budget', async () => {
+  resetAccountRouteLimit();
+  const f = await fixture();
+  const sessions = new LockerSessionStore(60_000, f.dir);
+  const token = sessions.mint('victim');
+  const route = accountRoutes({
+    accounts: f.accounts, lockerSessions: sessions, players: f.players,
+    locker: { filesOf: async () => [], erase: async () => undefined },
+    isPlayed: () => false, erase: async () => undefined,
+  });
+  const srv = createServer((req, res) => {
+    void Promise.resolve(route(req, res, new URL(req.url!, 'http://x'))).then((h: boolean) => { if (!h) { res.writeHead(404); res.end(); } });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const codes: number[] = [];
+    for (let i = 0; i < 10; i++) codes.push((await fetch(`${base}/auth/account/export`, { headers: { authorization: `Bearer ${token}` } })).status);
+    assert.deepEqual(codes.slice(0, 6), [200, 200, 200, 200, 200, 200]);
+    assert.ok(codes.slice(6).every((c) => c === 429), `codes ${codes.join(',')}`);
+  } finally { srv.close(); resetAccountRouteLimit(); }
 });

@@ -28,6 +28,7 @@ import { OidcService } from '../auth/oidc';
 import { IdentityStore, LoginTicketStore, SessionIndex, LockerSessionStore, type AdminSessionStore } from '../auth/identities';
 import type { AdminDeps } from '../net/admin/routes';
 import { IpRateLimiter } from '../net/ratelimit';
+import { metrics } from '../metrics';
 import { createAuthRoutes } from '../auth/routes';
 import { Locker, loadVanillaManifest } from '../data/locker';
 import { ensureVanillaManifest } from '../data/vanilla-manifest';
@@ -248,6 +249,12 @@ export interface AccountRouteDeps {
   erase: (accountKey: string) => Promise<void>;
 }
 
+// OT3-322 (review 2026-11-13): an export reads every character document and the locker list,
+// and a delete runs the whole eraser; neither had a budget, so one signed-in loop could keep
+// the front door busy. A few per minute per account and per address is all a person needs.
+let accountCalls = new IpRateLimiter(6, 6);
+export function resetAccountRouteLimit(): void { accountCalls = new IpRateLimiter(6, 6); }
+
 export function accountRoutes(d: AccountRouteDeps): HttpRoute {
   return async (req, res, url) => {
     if (url.pathname !== '/auth/account/export' && url.pathname !== '/auth/account/delete') return false;
@@ -258,6 +265,10 @@ export function accountRoutes(d: AccountRouteDeps): HttpRoute {
     const auth = req.headers.authorization ?? '';
     const accountKey = d.lockerSessions.resolve(auth.startsWith('Bearer ') ? auth.slice(7) : '');
     if (!accountKey) { sendJson(res, 401, { error: 'sign_in_first' }); return true; }
+    if (!accountCalls.allow(`a:${accountKey}`) || !accountCalls.allow(`i:${clientIp(req)}`)) {
+      metrics.rateLimited.inc({ budget: 'account_route' });
+      sendJson(res, 429, { ok: false, error: 'Too many requests; wait a minute and try again.' }); return true;
+    }
     const account = await d.accounts.get(accountKey);
     if (!account) { sendJson(res, 404, { error: 'no_account' }); return true; }
 
