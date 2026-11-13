@@ -44,6 +44,8 @@ namespace MWGui
 
         void write(ESM::ESMWriter& writer);
         void readRecord(ESM::ESMReader& reader, uint32_t type);
+        ESM::QuickKeys getKeys(); // MP (OT3-469): write()'s record, without a writer
+        void setKeys(const ESM::QuickKeys& keys); // MP (OT3-469): readRecord()'s restore
         void clear() override;
 
         std::string_view getWindowIdForLua() const override { return "QuickKeys"; }

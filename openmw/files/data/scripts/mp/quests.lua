@@ -535,9 +535,9 @@ function quests.applyTopicEntries(list)
     for _, e in ipairs(list) do
         if type(e) == 'table' and type(e.t) == 'string' and type(e.i) == 'string' then
             seenTopicEntries[e.t .. '\0' .. e.i] = true
-            -- Engine binding (mwmp/luabindings.cpp addTopicEntry), NOT WRITTEN YET: the mp api is
-            -- a non-strict read-only table, so the name reads nil and pcall(nil) is false; the
-            -- record keeps the entry. (The guarded form is the one the sandbox checker accepts.)
+            -- Engine binding mwmp/luabindings.cpp addTopicEntry (OT3-505). On an older engine the
+            -- name reads nil and pcall(nil) is false; the record keeps the entry. (The guarded
+            -- form is the one the sandbox checker accepts.)
             if pcall(mp.addTopicEntry, e.t, e.i, e.a or '') then n = n + 1 end
         end
     end

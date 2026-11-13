@@ -1916,6 +1916,33 @@ namespace MWGui
         mLocalMapRender->revealCell(cellKey);
     }
 
+    // MP (OT3-469): what write()/readRecord() keep in a save game, for a session that has none.
+    ESM::QuickKeys WindowManager::getQuickKeys()
+    {
+        return mQuickKeysMenu->getKeys();
+    }
+
+    void WindowManager::setQuickKeys(const ESM::QuickKeys& keys)
+    {
+        mQuickKeysMenu->setKeys(keys);
+    }
+
+    std::vector<ESM::CustomMarker> WindowManager::getCustomMarkers() const
+    {
+        std::vector<ESM::CustomMarker> out;
+        for (const auto& [_, marker] : mCustomMarkers)
+            out.push_back(marker);
+        return out;
+    }
+
+    // Replaces every note (the collection's clear() redraws the maps; the last add does again).
+    void WindowManager::setCustomMarkers(const std::vector<ESM::CustomMarker>& markers)
+    {
+        mCustomMarkers.clear();
+        for (size_t i = 0; i < markers.size(); ++i)
+            mCustomMarkers.addMarker(markers[i], i + 1 == markers.size());
+    }
+
     const Translation::Storage& WindowManager::getTranslationDataStorage() const
     {
         return mTranslationDataStorage;

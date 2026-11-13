@@ -276,6 +276,10 @@ namespace MWGui
 
         void addVisitedLocation(const std::string& name, int x, int y) override;
         void revealMapCell(const std::string& cellKey) override;
+        ESM::QuickKeys getQuickKeys() override;
+        void setQuickKeys(const ESM::QuickKeys& keys) override;
+        std::vector<ESM::CustomMarker> getCustomMarkers() const override;
+        void setCustomMarkers(const std::vector<ESM::CustomMarker>& markers) override;
 
         /// Hides dialog and schedules dialog to be deleted.
         void removeDialog(std::unique_ptr<Layout>&& dialog) override;

@@ -118,6 +118,10 @@ namespace MWGui
         void notifyInputActionBound() override {}
         void addVisitedLocation(const std::string&, int, int) override {}
         void revealMapCell(const std::string&) override {}
+        ESM::QuickKeys getQuickKeys() override { return {}; }
+        void setQuickKeys(const ESM::QuickKeys&) override {}
+        std::vector<ESM::CustomMarker> getCustomMarkers() const override { return {}; }
+        void setCustomMarkers(const std::vector<ESM::CustomMarker>&) override {}
         void removeDialog(std::unique_ptr<MWGui::Layout>&&) override {}
         void exitCurrentGuiMode() override {}
         void messageBox(std::string_view message, enum MWGui::ShowInDialogueMode) override

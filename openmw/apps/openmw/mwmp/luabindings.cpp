@@ -1701,6 +1701,89 @@ namespace MWMP
                 [key] { MWBase::Environment::get().getWindowManager()->revealMapCell(key); }, "MPRevealMapCell");
         };
 
+        // OT3-469: the QUICK KEYS and the custom MAP NOTES, which only a save game carried (MP
+        // uses none), so every login started with neither. getQuickKeys: an array of the nine
+        // assignable keys {type=0 item|1 spell|2 magic item|3 unassigned, id=record id}
+        // (ESM::QuickKeys, key 10 is always hand-to-hand and never stored). setQuickKeys runs
+        // the save game's own restore (QuickKeysMenu::setKeys): an item not in the inventory
+        // is shown from its record, as after a save load. Queued; call it once the inventory
+        // has landed. getMapNotes / setMapNotes: {cell=cell id (serialized), x=, y=, note=};
+        // set replaces every note.
+        api["getQuickKeys"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            const ESM::QuickKeys keys = MWBase::Environment::get().getWindowManager()->getQuickKeys();
+            int i = 1;
+            for (const ESM::QuickKeys::QuickKey& key : keys.mKeys)
+            {
+                sol::table e(state, sol::create);
+                e["type"] = static_cast<int>(key.mType);
+                if (!key.mId.empty())
+                    e["id"] = key.mId.serializeText();
+                out[i++] = e;
+            }
+            return out;
+        };
+        api["setQuickKeys"] = [luaManager = context.mLuaManager](const sol::table& list) {
+            ESM::QuickKeys keys;
+            for (size_t i = 1; i <= list.size() && i <= 9; ++i)
+            {
+                ESM::QuickKeys::QuickKey key;
+                key.mType = ESM::QuickKeys::Type::Unassigned;
+                sol::optional<sol::table> e = list[i];
+                if (e)
+                {
+                    const int type = (*e).get_or("type", 3);
+                    const std::string id = (*e).get_or<std::string>("id", "");
+                    if (type >= 0 && type <= 2 && !id.empty())
+                    {
+                        key.mType = static_cast<ESM::QuickKeys::Type>(type);
+                        key.mId = ESM::RefId::deserializeText(id);
+                    }
+                }
+                keys.mKeys.push_back(key);
+            }
+            luaManager->addAction(
+                [keys = std::move(keys)] { MWBase::Environment::get().getWindowManager()->setQuickKeys(keys); },
+                "MPSetQuickKeys");
+        };
+        api["getMapNotes"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const ESM::CustomMarker& marker : MWBase::Environment::get().getWindowManager()->getCustomMarkers())
+            {
+                sol::table e(state, sol::create);
+                e["cell"] = marker.mCell.serializeText();
+                e["x"] = marker.mWorldX;
+                e["y"] = marker.mWorldY;
+                e["note"] = marker.mNote;
+                out[i++] = e;
+            }
+            return out;
+        };
+        api["setMapNotes"] = [luaManager = context.mLuaManager](const sol::table& list) {
+            std::vector<ESM::CustomMarker> markers;
+            for (size_t i = 1; i <= list.size(); ++i)
+            {
+                sol::optional<sol::table> e = list[i];
+                if (!e)
+                    continue;
+                const std::string cell = (*e).get_or<std::string>("cell", "");
+                if (cell.empty())
+                    continue;
+                ESM::CustomMarker marker;
+                marker.mCell = ESM::RefId::deserializeText(cell);
+                marker.mWorldX = (*e).get_or("x", 0.f);
+                marker.mWorldY = (*e).get_or("y", 0.f);
+                marker.mNote = (*e).get_or<std::string>("note", "");
+                markers.push_back(std::move(marker));
+            }
+            luaManager->addAction(
+                [markers = std::move(markers)] {
+                    MWBase::Environment::get().getWindowManager()->setCustomMarkers(markers);
+                },
+                "MPSetMapNotes");
+        };
+
         // Every menu window for a character past chargen. Two ways to lose one for good:
         // chargen's disallowAll (statemanagerimp.cpp:176) is only undone by the census
         // scripts' Enable*Menu, and toggleVisible (a menu-mode click on a HUD icon, a

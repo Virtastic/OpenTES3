@@ -13,6 +13,8 @@
 
 #include "../mwgui/mode.hpp"
 
+#include <components/esm3/custommarkerstate.hpp>
+#include <components/esm3/quickkeys.hpp>
 #include <components/sdlutil/events.hpp>
 
 namespace ESM
@@ -244,6 +246,11 @@ namespace MWBase
 
         virtual void addVisitedLocation(const std::string& name, int x, int y) = 0;
         virtual void revealMapCell(const std::string& cellKey) = 0; // MP: see LocalMap::revealCell
+        // MP (OT3-469): the quick keys and the custom map notes, which only a save game carried.
+        virtual ESM::QuickKeys getQuickKeys() = 0;
+        virtual void setQuickKeys(const ESM::QuickKeys& keys) = 0;
+        virtual std::vector<ESM::CustomMarker> getCustomMarkers() const = 0;
+        virtual void setCustomMarkers(const std::vector<ESM::CustomMarker>& markers) = 0;
 
         /// Hides dialog and schedules dialog to be deleted.
         virtual void removeDialog(std::unique_ptr<MWGui::Layout>&& dialog) = 0;

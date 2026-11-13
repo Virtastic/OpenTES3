@@ -576,6 +576,14 @@ namespace MWGui
     {
         writer.startRecord(ESM::REC_KEYS);
 
+        getKeys().save(writer);
+
+        writer.endRecord(ESM::REC_KEYS);
+    }
+
+    // MP (OT3-469): the assignments as the save game stores them, for mp.getQuickKeys.
+    ESM::QuickKeys QuickKeysMenu::getKeys()
+    {
         ESM::QuickKeys keys;
 
         // NB: The quick key with index 9 always has Hand-to-Hand type and must not be saved
@@ -608,9 +616,7 @@ namespace MWGui
             keys.mKeys.push_back(key);
         }
 
-        keys.save(writer);
-
-        writer.endRecord(ESM::REC_KEYS);
+        return keys;
     }
 
     void QuickKeysMenu::readRecord(ESM::ESMReader& reader, uint32_t type)
@@ -620,7 +626,12 @@ namespace MWGui
 
         ESM::QuickKeys keys;
         keys.load(reader);
+        setKeys(keys);
+    }
 
+    // MP (OT3-469): the save game's restore, from mp.setQuickKeys (after the inventory landed).
+    void QuickKeysMenu::setKeys(const ESM::QuickKeys& keys)
+    {
         MWWorld::Ptr player = MWMechanics::getPlayer();
         MWWorld::InventoryStore& store = player.getClass().getInventoryStore(player);
 
@@ -632,7 +643,7 @@ namespace MWGui
         };
 
         int i = 0;
-        for (ESM::QuickKeys::QuickKey& quickKey : keys.mKeys)
+        for (const ESM::QuickKeys::QuickKey& quickKey : keys.mKeys)
         {
             // NB: The quick key with index 9 always has Hand-to-Hand type and must not be loaded
             if (i >= 9)
