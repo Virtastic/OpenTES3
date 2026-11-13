@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
 import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
-import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
+import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
 import { PhaseBudget } from '../src/phase/budget';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -160,6 +160,7 @@ test('pure: disengage (variant retired) drops the fork; stale `forked` facts are
   assert.equal(h.forks.sweep(), 1);
   assert.equal(h.facts.get('B')![CELL]![X], undefined, 'back to the base: X stands at full health');
   assert.equal(h.keyOf('B'), undefined);
+  assert.deepEqual(h.told.filter(([id]) => id === 1).map(([, t]) => t), [FORK_ENDED_TEXT], 'OT3-363: the member is told the fight was dropped');
   // A restart: a fact without a live fork.
   h.facts.set('A', { [CELL]: { [X]: { t: 'forked', id: 'lost' } } });
   assert.equal(h.forks.sweep(), 1);

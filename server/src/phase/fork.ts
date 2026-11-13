@@ -78,6 +78,9 @@ import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
 import type { VariantDeath, VariantStats } from './variants';
 
+/** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
+ *  retired) and the NPC goes back to the world whole. */
+export const FORK_ENDED_TEXT = 'The fight is over: you broke off, and your opponent recovers.';
 export const FORK_REFUSED_TEXT = 'Too many stories are unfolding here; try again shortly.';
 const CONTENT_REF = /^c:\d+:\d+$/;
 /** How long a refused (capped) fork keeps the attacker from being told again. */
@@ -315,7 +318,13 @@ export class PhaseForks {
         // Other fights still run under the same id (the key does not move): back to the world now.
         if ([...f.actors.values()].some((x) => x.state === 'live')) this.release(f, a);
       }
-      if (changed && ![...f.actors.values()].some((x) => x.state === 'live')) this.finish(f, 'disengaged');
+      if (changed && ![...f.actors.values()].some((x) => x.state === 'live')) {
+        this.finish(f, 'disengaged');
+        // OT3-363: nothing said the fight was dropped. Told, unless every fighter died in it.
+        if ([...f.actors.values()].some((x) => x.state === 'gone')) {
+          for (const m of this.deps.online()) if (f.members.includes(m.charId) && m.system !== true && m.bot !== true) this.deps.tell?.(m.id, FORK_ENDED_TEXT);
+        }
+      }
     }
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
