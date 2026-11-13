@@ -19,6 +19,11 @@
 # `OMW_WASM64=1 wasm-build/build-deps.sh`), deps/src/{bullet3/src,boost_1_85_0/boost}.
 # Build:  docker build -t openmw-builder64:1 -f Dockerfile.builder64 .
 # TODO if the toolchain changes: repin the emscripten/emsdk tag to match (emcc --version).
+# OT3-245 (WG3): the opt-in WebGPU bake (OMW_WEBGPU=1) uses emscripten's emdawnwebgpu port
+# (--use-port=emdawnwebgpu), fetched into this image's port cache on first use. emdawnwebgpu
+# lists MEMORY64 among the settings it supports, so 6.0.1 is the pin to try first; if the first
+# OMW_WEBGPU=1 bake shows otherwise, repin here and record the version in docs/WEBGPU.md. Nothing
+# in this image changes for the default WebGL2 bake.
 FROM emscripten/emsdk:6.0.1
 # rsync is NOT needed by link-openmw.sh (it uses cp -a, deliberately -- see the note at the top
 # of that script), but ninja/brotli/git/pkg-config are all load-bearing for configure+link.

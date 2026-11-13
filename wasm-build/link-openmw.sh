@@ -204,6 +204,23 @@ ninja apps/openmw/CMakeFiles/openmw.dir/main.cpp.o
 # X11 no-op stubs (osgViewer's X11 backend symbols; see wasm-build/x11_stubs.c).
 "$EMSDK_BIN/emcc" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 -c "$ROOT/wasm-build/x11_stubs.c" -o "$BUILD/x11_stubs.o"
 
+# OT3-245 (WG3): OMW_WEBGPU=1 bakes a DUAL-renderer engine: everything below plus emdawnwebgpu
+# (Dawn's webgpu.h for the browser, --use-port=emdawnwebgpu; the deprecated -sUSE_WEBGPU is not
+# used) and the WG4 device bring-up in wasm-build/webgpu/omw_webgpu.cpp. It still draws with
+# WebGL2 by default; play/index.html starts WebGPU only when the page chose it (?renderer=webgpu,
+# OT3-255). Unset or 0 (every normal bake): WEBGPU_LINK is empty and the link line, and so the
+# engine, are byte-for-byte what they were. specialHTMLTargets is exported so the page can point
+# SDL's '#canvas' at the hidden GL canvas while WebGPU owns #canvas; the list repeats the default
+# EXPORTED_RUNTIME_METHODS below (a later -s wins), keep the two in step.
+WEBGPU_LINK=()
+if [ "${OMW_WEBGPU:-0}" = 1 ]; then
+  echo "==> OMW_WEBGPU=1: linking emdawnwebgpu + wasm-build/webgpu/omw_webgpu.cpp (dual renderer, WebGL2 default)"
+  "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 \
+    -c "$ROOT/wasm-build/webgpu/omw_webgpu.cpp" -o "$BUILD/omw_webgpu.o"
+  WEBGPU_LINK=(--use-port=emdawnwebgpu "$BUILD/omw_webgpu.o"
+    "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory','specialHTMLTargets']")
+fi
+
 "$EMSDK_BIN/em++" \
   -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
   `# -msimd128 must match configure-openmw.sh: every hand-built dep already carries it, and` \
@@ -277,6 +294,7 @@ ninja apps/openmw/CMakeFiles/openmw.dir/main.cpp.o
   `# ceiling is no longer a constant that can be assumed -- so it has to be observable.` \
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
   -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'] \
+  ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
   --preload-file "$ROOT/fsroot@/"
 
 echo "Linked: $(ls -la openmw.js openmw.wasm openmw.data | awk '{print $9, $5}')"
