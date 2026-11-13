@@ -573,7 +573,7 @@ function quests.applyReactions(list)
         if type(e) == 'table' and type(e.a) == 'string' and type(e.b) == 'string' and type(e.v) == 'number'
             and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) then
             reactionSent[e.a .. '|' .. e.b] = e.v
-            if pcall(mp.runConsole, string.format('SetFactionReaction "%s" "%s" %d', e.a, e.b, math.floor(e.v))) then n = n + 1 end
+            if pcall(mp.runConsole, string.format('SetFactionReaction "%s" "%s" %s', e.a, e.b, guard.int(math.floor(e.v)))) then n = n + 1 end
         end
     end
     return n

@@ -1079,7 +1079,7 @@ local function settleBarter(w)
             pcall(function() types.Actor.setBarterGold(w.obj, math.max(0, math.floor(w.gold + send))) end)
         end
         print(string.format('[mp] barter settled: purse %+d, %+d gold back to the player for refused items', send, toPlayer))
-        if deps.noticeFn and toPlayer > 0 then deps.noticeFn(string.format('%d gold returned.', toPlayer)) end
+        if deps.noticeFn and toPlayer > 0 then deps.noticeFn(guard.int(toPlayer) .. ' gold returned.') end
     end
     if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send) end
 end

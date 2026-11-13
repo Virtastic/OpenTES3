@@ -6152,7 +6152,7 @@ do
   check('item windows close while dead/downed/paralysed; a page overlay hold is spared',
     pls:find('if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end', 1, true) ~= nil
     and pls:find("if mode == 'Interface' and pageHold then return end", 1, true) ~= nil
-    and pls:find('    deadGuardTick() -- OT3-278', 1, true) ~= nil and (pls:match('local ITEM_MODES = (%b{})') or ''):find('Barter = true', 1, true) ~= nil)
+    and pls:find("guard.step('movementTick.deadGuardTick', deadGuardTick) -- OT3-278", 1, true) ~= nil and (pls:match('local ITEM_MODES = (%b{})') or ''):find('Barter = true', 1, true) ~= nil)
   check('marks reach the player script; the peer ignores them', gl:find("toPlayer('MP_PlayerBusyMarks'", 1, true) ~= nil and pls:find('MP_PlayerBusyMarks = function', 1, true) ~= nil)
 end
 -- OT3-72 / OT3-138: script AddItem/RemoveItem on NPCs and containers reaches the server ledger.
@@ -10965,7 +10965,7 @@ end
 -- a peer-only line); a wire or bar value goes through guard.int. A NEW %d fails here until it is
 -- reviewed and the count below raised.
 do
-  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['global.lua'] = 4,
+  local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4,
     ['json.lua'] = 1, ['net.lua'] = 6, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
     ['world.lua'] = 1 }
   local over = {}
@@ -11395,7 +11395,10 @@ end
 -- string by construction (an object id, an active-spell id, a reason word, an account key); a
 -- wire id is keyed with '%.0f'. A NEW one fails here until it is reviewed and the count raised.
 do
-  local REVIEWED = { ['scriptfx.lua'] = 2, ['identity.lua'] = 2, ['objects.lua'] = 3, ['social.lua'] = 1, ['global.lua'] = 1 }
+  -- avatars.lua 3 (integration): the PvpPairs policy, peer-only (LuaJIT: tostring(7.0) == '7');
+  -- the victim keys are JSON object keys (strings) and avatar.lua compares them as tostring'd ids.
+  local REVIEWED = { ['scriptfx.lua'] = 2, ['identity.lua'] = 2, ['objects.lua'] = 3, ['social.lua'] = 1, ['global.lua'] = 1,
+    ['avatars.lua'] = 3 }
   local over = {}
   local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
   for f in p:lines() do
