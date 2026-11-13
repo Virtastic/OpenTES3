@@ -5,7 +5,7 @@
 // content refs it took -- stayed forever. A world now prunes them when it loads the cell doc.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CellStore, pruneErasedChars, emptyCellDoc } from '../src/persist/cellstore';
+import { CellStore, pruneErasedChars, pruneRedundantViews, emptyCellDoc } from '../src/persist/cellstore';
 import { PlayerStore } from '../src/persist/playerstore';
 import { tmpDataDir } from './helpers';
 
@@ -44,4 +44,31 @@ test('pruneErasedChars leaves a doc with no erased character untouched', () => {
   d.follows = { a: { charId: 'x' } };
   assert.equal(pruneErasedChars(d, () => false), false);
   assert.deepEqual(d.follows, { a: { charId: 'x' } });
+});
+
+test('OT3-399: a container copy identical to the shared row is dropped when the cell loads', async () => {
+  const d = emptyCellDoc();
+  d.containers['chest'] = { items: [{ id: 'gold_001', n: 5 }, { id: 'misc_soulgem_petty', n: 1, soul: 'rat' } as never], stateSeq: 1,
+    views: {
+      same: { items: [{ id: 'misc_soulgem_petty', n: 1, soul: 'rat' } as never, { id: 'gold_001', n: 5 }, { id: 'x', n: 0 }], stateSeq: 4 },
+      took: { items: [{ id: 'misc_soulgem_petty', n: 1, soul: 'rat' } as never], stateSeq: 5 },
+      soul: { items: [{ id: 'gold_001', n: 5 }, { id: 'misc_soulgem_petty', n: 1, soul: 'mudcrab' } as never], stateSeq: 6 },
+    } };
+  d.containers['empty'] = { items: [], stateSeq: 1, views: { a: { items: [], stateSeq: 2 } } };
+  assert.equal(pruneRedundantViews(d), 2);
+  assert.deepEqual(Object.keys(d.containers['chest']!.views ?? {}).sort(), ['soul', 'took']);
+  assert.equal(d.containers['empty']!.views, undefined);
+  assert.equal(pruneRedundantViews(d), 0, 'idempotent');
+
+  const dir = tmpDataDir();
+  const cells1 = new CellStore(dir, true);
+  const doc = await cells1.get('Seyda Neen');
+  doc.containers['barrel'] = { items: [{ id: 'ingred_ash_yam_01', n: 2 }], stateSeq: 1,
+    views: { c1: { items: [{ id: 'ingred_ash_yam_01', n: 2 }], stateSeq: 3 } } };
+  cells1.markDirty('Seyda Neen');
+  await cells1.flushAll();
+  await cells1.close();
+  const cells2 = new CellStore(dir, true);
+  assert.equal((await cells2.get('Seyda Neen')).containers['barrel']!.views, undefined);
+  await cells2.close();
 });

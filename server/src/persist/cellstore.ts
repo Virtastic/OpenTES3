@@ -559,6 +559,11 @@ export class CellStore {
       log('info', 'world.cell_pruned_erased_chars', { cellKey });
       this.markDirty(cellKey);
     }
+    const same = row ? pruneRedundantViews(doc) : 0;
+    if (same > 0) {
+      log('info', 'world.cell_pruned_same_views', { cellKey, views: same });
+      this.markDirty(cellKey);
+    }
     return doc;
   }
 
@@ -712,6 +717,24 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  return n;
+}
+
+/** OT3-399: a character's container copy (OT3-82 views) that holds exactly what the shared row
+ *  holds shows that character nothing the shared row would not, so it is dropped when the cell
+ *  loads: copies made by a look-and-put-back, or by a take the character later returned, no
+ *  longer pile up per character for the life of the world. Compared as a multiset of whole
+ *  entries (id, count and any item state). Returns how many views went. */
+export function pruneRedundantViews(doc: CellDoc): number {
+  const key = (items: ContainerItems) => !Array.isArray(items) ? undefined : items.filter((i) => i.n > 0).map((i) => JSON.stringify(i, Object.keys(i).sort())).sort().join('\n');
+  let n = 0;
+  for (const c of Object.values(doc.containers)) {
+    if (!c.views) continue;
+    const shared = key(c.items);
+    if (shared === undefined) continue;
+    for (const [id, v] of Object.entries(c.views)) if (key(v.items) === shared) { delete c.views[id]; n++; }
+    if (Object.keys(c.views).length === 0) delete c.views;
   }
   return n;
 }
