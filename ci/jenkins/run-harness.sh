@@ -53,7 +53,8 @@ echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # hand-quoted TOML in HARNESS_DOCKER_ARGS:
 #   HARNESS_SCRIPT_CLASSES=1 SCENARIOS="s184 s206" ... bash ci/jenkins/run-harness.sh
 PASS_ENV=""
-for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG; do
+# HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
+for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs

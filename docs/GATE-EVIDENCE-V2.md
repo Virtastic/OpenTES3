@@ -36,6 +36,50 @@ Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) 
 | 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
 | 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
 
+## The playtest gate (OT3-407, decided 2026-11-13)
+
+What proves a build is ready for the playtest (blocks OT3-159 go/no-go). All of it on ONE head,
+the release candidate, with images built from it (engine `TEST_HOOKS=1` + tier2 peer).
+
+**Machine.** The laptop (32 cores) or the builder, otherwise idle: no docker build, no `npm test`,
+no other harness, load under 8 before the start. Software rendering is accepted (no GPU on
+either box). `HARNESS_LANES=1`.
+
+**How often.** The scenario list below passes **twice in a row** with `HARNESS_RETRY=0` (no retry:
+a first failure counts). A failure is triaged (load, stale scenario, real bug); after a fix the
+whole list runs twice again, not only the failed ones. Any client Lua or C++ change after the
+gate run means a new bake and a new gate run.
+
+**Scenarios (37).**
+
+1. Journeys already in the suite (the 25 of the audit, DQ4):
+   `s01 s03 s45 s53 s55 s100 s109 s118 s120 s121 s131 s134 s150 s155 s161 s178 s181 s183 s197 s198 s202 s203 s208 s209 s913`
+2. Day one and the per-character world (OT3-428, OT3-278, the day-one lane):
+   `s200 s206 s207 s242 s340 s400 s401 s405 s406 s407`
+3. Standalone, each through `ci/jenkins/run-fresh-install.sh` (own gateway, empty data dir):
+   `s170` (the operator's first evening) and `FRESH_SCENARIO=s241` (a new player from Discord
+   sign-in, ESM upload and real chargen to standing beside a friend, OT3-427).
+
+Command (the suite part):
+
+    HARNESS_RETRY=0 SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+      SCENARIOS="s01 s03 s45 s53 s55 s100 s109 s118 s120 s121 s131 s134 s150 s155 s161 s178 s181 s183 s197 s198 s202 s203 s208 s209 s913 s200 s206 s207 s242 s340 s400 s401 s405 s406 s407" \
+      LOG=wasm-build/harness-out/gate-1.log bash ci/jenkins/run-harness.sh
+    HARNESS_RETRY=0 SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-fresh-install.sh
+    HARNESS_RETRY=0 FRESH_SCENARIO=s241 SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-fresh-install.sh
+
+When the ot3-scen-b lane is merged, add its restart and relog journeys to item 2:
+`s425 s426 s427 s428 s432`.
+
+**Besides the scenarios** (the 2026-11-12 decision, kept): the dry-run upgrade on a copy of the
+production data (`server/scripts/restore-drill.sh` plus the migration rehearsal), one capacity soak
+(OT3-308) and one isolation soak (OT3-306), and a manual two-account day-one dry run on two home
+connections, timed per step (OT3-427 phase 0). The full sweep (OT3-158) is evidence for the module
+gates above, not a precondition of the playtest.
+
+**Not the gate.** A green unit suite, a scenario that passed only on its retry (FLAKY), a run on a
+loaded machine, or a run on an older bake.
+
 ## How to close a gate
 
 1. Build the images from the commit under test and run the full sweep (commands in CLAUDE.md,
