@@ -70,6 +70,35 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | 10 | Snapshot / backup now | `GET /admin/api/export` (owner): tar of the data dir, checkpointed | | Keep it with the session notes. | **R** |
 | 10 | Per-character state | `/inventory`, `/facts`, `/quest … globals` per character in the bug list. A full doc: the export above (`players.db`). | | | **R** |
 
+## Checks: observe or enforce for the 2026-11-16 playtest (OT3-389)
+
+Decided under OT3-313: an honest tester refused, snapped back or kicked costs more than a cheat
+getting through, so every check that judges an OUTCOME the client reports (items, gold, stages,
+cures, factions, casts, moves) runs in **observe**: it counts and logs, and the action goes
+through. The guards that refuse only an action that cannot be honest (a sale of an item the
+server's copy of the pack does not hold, a purse change with no merchant conversation) stay
+on as they ship. `deploy/config.playtest.example.toml` sets or lists every row; change one
+only after the session data below says so.
+
+| Check (config key) | Playtest | Observe means | Count to read | Enforce when |
+|---|---|---|---|---|
+| Quest stages vs build tables (`[sharing] questEffectCheck`) | observe | stage stored, counted | `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` | zero unexpected from honest testers over a session |
+| Kill effects from bystanders (`[sharing] killEffectCheck`) | observe (OT3-313) | stage kept, counted | `omwmp_kill_effect_bystander_total` | party/co-fighter rules confirmed by testers |
+| Item sources (`[limits] itemSourceCheck`) | observe (no enforce mode) | counted per source | `omwmp_item_increase_total{result="unexplained"}`, `/admin/api/itemsources` | next: refuse on transfer paths only (trade, drop, put) |
+| Cures with no cause (`[limits] cureCheck`) | observe (OT3-313) | cure applied, counted | `omwmp_cure_refused_total`, `omwmp_refused_total` | no unexplained cures from honest testers |
+| Faction rank/reputation/expulsion (`[limits] factionCheck`) | observe | stored, counted; title capped at the last verified rank | `omwmp_faction_checks_total` | zero false flags on promotions in the session |
+| Spell casting: unpaid and rate (`[limits] castCheck`) | observe (no enforce mode) | counted, one log line per player per 10 s | `omwmp_cast_check_total{kind}` | needs a server magicka bar first (OT3-385 follow-up) |
+| Same-cell jump over 1024 u (`[limits] sameCellJump`) | observe (default enforce) | counted, never snapped back | `omwmp_refused_total{check="same_cell_jump"}` | no honest jumps counted (trapdoors, Icarian Flight) |
+| Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | no honest reaches past 3000 u |
+| Fine paid outside an arrest (`[rules] fineGuardCheck`) | observe | counted, logged | log `quest.crime_drop_nonguard` | guards resolve reliably |
+| NPC position claims (`[limits] positionClaimCheck`) | enforce (default) | (enforce: a claim with no cause is dropped) | `omwmp_wire_checks_total{check="position"}` | already on; set observe if NPCs snap back for testers |
+| Merchant purse changes (`[economy] merchantGoldCheck`) | enforce (default) | (enforce: needs the merchant conversation) | `omwmp_merchant_gold_refused_total` | already on |
+| Unheld/unknown puts into shared stock (`[economy] refuseUnownedPuts`) | on (default) | (refused; a private chest only counts) | `omwmp_unowned_puts_total{row}` | already on |
+| Trades by contained accounts (`[economy] containTrade`) | on (default) | (contained accounts cannot hand items over) | log `contain.trade_refused` | already on |
+
+Hit damage stays capped by `[limits] maxHitDamage`; skill and attribute claims are shape-checked
+only. Both are recorded as follow-ups under OT3-389.
+
 ## Metrics to save at the end (`GET /metrics`, bearer `[metrics] token`; or `GET /admin/api/metrics`)
 
 | Metric | Trouble when |
