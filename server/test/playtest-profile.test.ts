@@ -16,6 +16,7 @@ import { loadConfig, type Config } from '../src/config';
 import { placeholders, unknownKeys } from '../src/configcheck';
 import { checkText } from '../tools/check-config';
 import { PHASE_TABLE_FILES } from '../src/core/content-table';
+import { TABLES_SCHEMA_GENERATOR } from '../src/core/tables';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { PluginApi } from '../src/plugins/api';
 
@@ -66,6 +67,10 @@ function load(toml: string): Config {
 
 const tables = mkdtempSync(join(tmpdir(), 'omw-playtest-tables-'));
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
+// OT3-327: the checker also wants the content table and the tables stamp next to the phase tables.
+writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
+writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES_SCHEMA_GENERATOR, tool: 't', builtAt: 'x', encoding: 'win1252',
+  content: [{ name: 'Morrowind.esm', size: 1, sha256: '' }, { name: 'Tribunal.esm', size: 1, sha256: '' }, { name: 'Bloodmoon.esm', size: 1, sha256: '' }] }));
 test.after(() => rmSync(tables, { recursive: true, force: true }));
 const check = (toml: string) => withEnv(() => checkText(toml, { profile: 'playtest', phaseTablesDir: tables, env: {} }));
 
