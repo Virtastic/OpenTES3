@@ -19,4 +19,8 @@ test('tour and launcher copy describe one shared world', opts, () => {
   const launcher = readFileSync(join(root, 'play', 'launcher.html'), 'utf8');
   for (const m of launcher.matchAll(/<p class="cs-sub">([^<]*)<\/p>/g)) assert.equal(FORBIDDEN.test(m[1]!), false, m[1]);
   assert.match(tours, /same world/);
+  // OT3-452: the first-session tasks the tour must teach.
+  assert.match(tours, /Invite and follow/);
+  assert.match(tours, /If you fall/);
+  assert.match(tours, /alone/);
 });

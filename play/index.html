@@ -6030,6 +6030,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       b: 'Press <span class="key">O</span> for the Social panel: add friends, join a friend, and control who can see you.' },
     { t: 'Play together', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="24" cy="24" r="16"/><path d="M24 8v6M24 34v6M8 24h6M34 24h6"/><path d="M24 24l7-7"/></svg>',
       b: 'Everyone plays in the same world; form a <b>Party</b> with friends to travel together. Exit from the menu returns you to your characters.' },
+    { t: 'Invite and follow', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="18" cy="16" r="6"/><path d="M6 38c0-6.5 5-11 12-11s12 4.5 12 11"/><path d="M36 14v12M30 20h12"/></svg>',
+      b: 'Click a player in the world, or open <span class="key">O</span>, to invite them to your <b>Party</b>. When the party leader travels through a door or by boat, party members who follow arrive with them.' },
+    { t: 'If you fall', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M24 6c-8 0-13 5-13 12 0 4 2 7 4 9v7h18v-7c2-2 4-5 4-9 0-7-5-12-13-12z"/><path d="M19 22h2M27 22h2M21 34v4M27 34v4"/></svg>',
+      b: 'Death is not the end. You wake at the nearest temple or shrine with your gear on your own corpse. <b>Rest</b> (<span class="key">T</span>) passes time for you alone: the shared sky and other players are not moved.' },
   ];
   var tourEl = document.getElementById('omw-tour'), tourIdx = 0, tourDeck = TOURS.unlocked, tourKey = 'omw-mp-tour';
   var tourShown = { intro: false, unlocked: false };
