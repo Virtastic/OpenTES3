@@ -653,9 +653,9 @@ const STAT_IMPLAUSIBLE_STEP = 15;
 // OT3-322 (review 2026-11-13): A PER-KEY BUCKET MAP IS BOUNDED WITHOUT EVER RESETTING. The
 // inventory map used to be wiped past 2,048 keys ("a reset only ever grants more"): declaring
 // 2,049 held ids at +1 then gold last refilled the gold bucket on every snapshot (~40k gold a
-// second). Past `max` keys, entries
+// second), and the stat map took any key and never shrank (memory). Past `max` keys, entries
 // that have refilled (a full bucket is the same as none) are dropped, at most once a second;
-// still full, a NEW key gets nothing (its gain is held like any over-budget one).
+// still full, a NEW key gets nothing (its raise is held like any over-budget one).
 type BucketMap = Record<string, { tokens: number; at: number }>;
 const bucketSizes = new WeakMap<BucketMap, number>();
 const bucketPrunedAt = new WeakMap<BucketMap, number>();
@@ -683,6 +683,7 @@ export function bucketRoom(b: BucketMap, key: string, max: number, nowMs: number
   }
   return bucketSize(b) < max;
 }
+const MAX_STAT_BUCKETS = 256; // 2 maps x (8 attributes + 27 skills) is ~70
 const MAX_INV_BUCKETS = 2048;
 
 function bucketTokens(player: Player, key: string, nowMs: number): number {
@@ -695,9 +696,12 @@ function bucketTokens(player: Player, key: string, nowMs: number): number {
 // Grants up to `want` whole points from the key's bucket; returns what was granted.
 function spendBucket(player: Player, key: string, want: number, nowMs: number): number {
   if (want <= 0) return 0;
+  const b = (player.statBucket ??= {});
+  if (!bucketRoom(b, key, MAX_STAT_BUCKETS, nowMs, (_k, e) =>
+    e.tokens + ((nowMs - e.at) / 1000) * STAT_BUCKET_REFILL_PER_S >= STAT_BUCKET_CAP)) return 0;
   const have = bucketTokens(player, key, nowMs);
   const grant = Math.min(want, Math.floor(have));
-  player.statBucket![key] = { tokens: have - grant, at: nowMs };
+  bucketPut(b, key, { tokens: have - grant, at: nowMs });
   return grant;
 }
 
