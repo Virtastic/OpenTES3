@@ -4000,6 +4000,9 @@ do
   local rt = g:match('local function restoreTick%(%)(.-)\nend\n') or ''
   check('applyAvatarDoc reconciles through reconcile.reconcileInventory and reruns while anything is in flight',
     ad:find('reconcile.reconcileInventory(', 1, true) ~= nil and ad:find('avatarDocDirty[id] = true', 1, true) ~= nil)
+  check('OT3-480: a resume into a live engine skips the inventory grant and re-declares',
+    rt:find('if record.liveEngine and only == nil then', 1, true) ~= nil and rt:find("kind = 'PlayerInventory'", 1, true) ~= nil
+      and g:find("wasJoined and net.authPath == 'resume'", 1, true) ~= nil)
   check('MP_AvatarState only marks the avatar; avatarDocTick applies once per frame',
     g:find('avatarDocDirty[data.id] = true', 1, true) ~= nil and g:find('avatarDocTick()', 1, true) ~= nil)
   check('pushEquipmentToPuppet counts what is in flight (reconcile.held), so a spawn grants an equipped item once',

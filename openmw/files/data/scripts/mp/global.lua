@@ -1106,10 +1106,20 @@ local function restoreTick()
     for id, listed in pairs(only or {}) do
         if not listed then items[#items + 1] = { id = worldmp.toLocal(id), n = 0 } end
     end
-    local r = reconcile.reconcileInventory({
-        inventory = inventory, items = items, key = 'self', shed = only ~= nil, onlyListed = only ~= nil,
-        createObject = function(rid, n) return world.createObject(rid, n) end,
-    })
+    local r = { added = 0, removed = 0 }
+    if record.liveEngine and only == nil then
+        -- OT3-480: grant only on a cold boot; on a live-engine resume declare the inventory afresh.
+        -- (A server that names the ids it changed -- invSrv, the warm path above -- is reconciled
+        -- for exactly those ids instead.)
+        print('[mp] restore: live engine resumed, inventory grant skipped')
+        toPlayer('MP_ForgetDeclared', { kind = 'PlayerInventory' })
+        toPlayer('MP_ForgetDeclared', { kind = 'PlayerEquipment' })
+    else
+        r = reconcile.reconcileInventory({
+            inventory = inventory, items = items, key = 'self', shed = only ~= nil, onlyListed = only ~= nil,
+            createObject = function(rid, n) return world.createObject(rid, n) end,
+        })
+    end
     granted = r.added
     mp.set('restoreMode', only and ('warm:' .. guard.int(#items)) or 'cold')
     if only then print(string.format('[mp] warm resume: %s server-changed id(s) set, %s added, %s removed', guard.int(#items), guard.int(r.added), guard.int(r.removed))) end
@@ -1123,7 +1133,7 @@ local function restoreTick()
     -- FRESH object; the doc keeps the state). Applied in the grant's own frame it wrote onto
     -- stacks that were not there yet -- the adds land at the end of the frame -- and did the
     -- same thing silently. selfStatesTick applies it once the frame is over.
-    if record.itemStates and next(record.itemStates) ~= nil then
+    if not (record.liveEngine and only == nil) and record.itemStates and next(record.itemStates) ~= nil then -- OT3-480
         local states = record.itemStates
         if only then -- warm: only the stacks the server changed; the rest wear what they wear here
             states = {}
@@ -1464,11 +1474,16 @@ local function start()
                 notice('Connected to ' .. tostring(net.serverName or 'the server')
                     .. ' as ' .. tostring(mp.getName() or '?'))
             end
+            -- OT3-480: a RESUME into an engine that was already in play keeps the live
+            -- inventory; the stored doc is older than it (a potion drunk or an item dropped just
+            -- before the drop), so the restore must not grant the doc's "shortfall" back.
+            local liveEngine = wasJoined and net.authPath == 'resume'
             wasJoined = true
             -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
             if not net.playerRecord then net.restoredChar = net.characterId end
             if net.playerRecord then
                 pendingRestore = net.playerRecord -- applied by restoreTick once the player exists
+                if liveEngine then pendingRestore.liveEngine = true end
                 net.playerRecord = nil
                 -- OT3-278 (state F9): a returning character's MWScript waits for its restore.
                 if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end
