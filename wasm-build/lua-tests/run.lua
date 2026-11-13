@@ -11604,10 +11604,10 @@ end
 -- string by construction (an object id, an active-spell id, a reason word, an account key); a
 -- wire id is keyed with '%.0f'. A NEW one fails here until it is reviewed and the count raised.
 do
-  -- avatars.lua 3 (integration): the PvpPairs policy, peer-only (LuaJIT: tostring(7.0) == '7');
-  -- the victim keys are JSON object keys (strings) and avatar.lua compares them as tostring'd ids.
+  -- avatars.lua 5 (integration): the PvpPairs policy and the OT3-500 border set (AvatarCanonical
+  -- off list), peer-only (LuaJIT: tostring(7.0) == '7'), keyed and read back the same way.
   local REVIEWED = { ['scriptfx.lua'] = 2, ['identity.lua'] = 2, ['objects.lua'] = 3, ['social.lua'] = 1, ['global.lua'] = 1,
-    ['avatars.lua'] = 3 }
+    ['avatars.lua'] = 5 }
   local over = {}
   local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')
   for f in p:lines() do

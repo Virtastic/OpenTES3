@@ -806,7 +806,7 @@ test('OT3-280 config: relayCrowdThreshold / actorCullRadius defaults and validat
   const c = loadConfig(dir);
   assert.equal(c.limits.relayCrowdThreshold, 12);
   assert.equal(c.limits.actorCullRadius, 14336);
-  assert.equal(c.limits.maxVisiblePlayers, 0, 'the display cap stays off by default');
+  assert.equal(c.limits.maxVisiblePlayers, 50, 'the display cap defaults to 50 (OT3-278 social: nearest first, party kept)');
   assert.equal(loadConfig(dir, { limits: { relayCrowdThreshold: 0, actorCullRadius: 0 } } as never).limits.relayCrowdThreshold, 0);
   assert.equal(interestFromLimits(loadConfig(dir, { limits: { actorCullRadius: 0 } } as never).limits).actorCullR2, Infinity);
   assert.throws(() => loadConfig(dir, { limits: { relayCrowdThreshold: -1 } } as never), /relayCrowdThreshold/);
