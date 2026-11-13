@@ -224,3 +224,37 @@ test("party credit 'any' (or no stage table) keeps the old copy-forward", async 
     await w.close();
   }
 });
+
+// OT3-90 step 12 gate: a party of four (one ahead, one behind, one who never started the quest,
+// one outside the faction, so never on its quests) runs ten quests; every journal and every
+// helper payout matches the expected table.
+test('step 12 gate: party of 4 over 10 quests, journals and helper rewards match the table', async () => {
+  const stages = [10, 20, 30, 40];
+  const quests = Array.from({ length: 10 }, (_, i) => `Q${i}`);
+  const st: Record<string, number[]> = {};
+  for (const q of quests) st[q.toLowerCase()] = stages;
+  const w = harness({ party: ['lead', 'ahead', 'behind', 'fresh', 'outsider'], rule: 'adjacent', stages: st });
+  const lead = w.add('lead');
+  for (const a of ['ahead', 'behind', 'fresh', 'outsider']) (w.add(a) as { lastInputAt?: number }).lastInputAt = Date.now();
+  const factionQuests = new Set(quests.slice(5)); // the outsider is not in this faction: never on these
+  for (const q of quests) {
+    w.setJournal('lead', q, 20);
+    w.setJournal('ahead', q, 40);
+    w.setJournal('behind', q, 10); // two stages short of the leader's step: skipped stage 20
+    if (!factionQuests.has(q)) w.setJournal('outsider', q, 20); // main quests: on them, one stage behind
+  }
+  for (const q of quests) w.quests.handleEvent(lead, 'JournalEntry', entry(q, 30));
+  for (const q of quests) {
+    assert.equal(w.journalOf('lead')[q], 30, `${q} lead`);
+    assert.equal(w.journalOf('ahead')[q], 40, `${q} ahead keeps theirs`);
+    assert.equal(w.journalOf('behind')[q], 10, `${q} behind is not moved over a skipped stage`);
+    assert.equal(w.journalOf('fresh')[q], undefined, `${q} never started: no entry`);
+    assert.equal(w.journalOf('outsider')[q], factionQuests.has(q) ? undefined : 30, `${q} outsider`);
+  }
+  assert.equal(w.helped.filter((a) => a === 'behind').length, 10, 'one helper payout per quest for the member who must catch up');
+  // a member who is ahead, never started or is outside the faction is paid as a helper instead (OT3-91)
+  assert.equal(w.helped.filter((a) => a === 'ahead').length, 10);
+  assert.equal(w.helped.filter((a) => a === 'fresh').length, 10);
+  assert.equal(w.helped.filter((a) => a === 'outsider').length, 5);
+  await w.close();
+});
