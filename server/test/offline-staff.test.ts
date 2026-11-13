@@ -65,6 +65,8 @@ test('offline /unstick, /restoreitem and /quest land on disk for the next login'
   assert.deepEqual(after?.itemStates?.misc_soulgem_grand, [{ n: 1, soul: 'golden_saint', condition: 5 }]);
   assert.deepEqual(after?.journal, { a1_1_findspymaster: 30 });
   assert.deepEqual(after?.journalLog, []);
+  // OT3-454: a forced journal is a new revision, so the rejoin's sync may move the stage down.
+  assert.equal(typeof after?.journalEpoch, 'string');
 
   assert.deepEqual(cooldowns, ['bob#1', 'bob#1']);
   assert.equal(ledger.length, 3);

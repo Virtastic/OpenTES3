@@ -95,6 +95,9 @@ test('journal, factions and crime are per character', async (t) => {
       'the Topics-tab entries come back once each');
     assert.deepEqual((sync.value as { factionReactions?: unknown }).factionReactions, [{ a: 'fighters guild', b: 'thieves guild', v: -3 }],
       'the script-changed faction reaction comes back');
+    // OT3-454: the sync names its journal (character + revision), so a rejoin of the same one
+    // keeps stages its engine reached while the last link was dying.
+    assert.match(String((sync.value as { epoch?: unknown }).epoch), /^.+:$/, 'character and the first revision');
     // Bob, who reported nothing, gets an empty map (not Alice's).
     b.sendEvent('ResyncRequest', { cellKey: '0,0' }); // any round-trip to keep b alive
     back.close();

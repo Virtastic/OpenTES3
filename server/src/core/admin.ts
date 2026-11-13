@@ -19,7 +19,7 @@
 import type { AuditOutcome, AuditRow, LoginLog } from './admin-audit';
 import type { Schedule } from './schedule';
 import type { LedgerEntry } from './trade';
-import type { PlayerDoc } from '../persist/playerstore';
+import { newJournalEpoch, type PlayerDoc } from '../persist/playerstore';
 import type { Player, Roster } from './players';
 import type { AccountStore, DashboardRole } from './accounts';
 import type { BanStore } from '../persist/banstore';
@@ -452,6 +452,9 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           : await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
         if (typeof got === 'string') return got;
         ctx.chars!.edit(got.charKey, (doc) => {
+          // OT3-454: a new journal revision, so the rejoin's sync moves the stage even below
+          // what the client's engine had (a rejoin of the same revision would keep the higher).
+          doc.journalEpoch = newJournalEpoch();
           if (sub === 'set') {
             (doc.journal ??= {})[questId] = index;
             return;

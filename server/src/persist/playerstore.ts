@@ -260,6 +260,11 @@ export interface PlayerDoc {
   // (d = dayspassed, m = month, dm = day of month), so a relog rebuilds a dated journal
   // instead of one entry per quest all dated today. Capped; the map above stays the truth.
   journalLog?: { q: string; i: number; d: number; m: number; dm: number }[];
+  // OT3-454: the journal's revision. Changed only when the journal is replaced from outside the
+  // game (a moderator's /quest set or clear, a point-in-time restore). A client rejoining the
+  // SAME revision keeps the stages its engine reached and sends back what the server lacks; a
+  // new revision is authoritative and may move stages down. Absent = the first revision.
+  journalEpoch?: string;
   // Backlog 260: exterior cells this character (or the campaign, when the map is shared)
   // has discovered, replayed on the welcome so the world map survives a relog.
   explored?: string[];
@@ -1136,4 +1141,9 @@ export class PlayerStore {
 
   /** The underlying database (persist/atomic.ts replays intents into it at boot). */
   get database(): DatabaseSync { return this.db; }
+}
+
+/** OT3-454: a fresh journal revision (PlayerDoc.journalEpoch). */
+export function newJournalEpoch(now = Date.now()): string {
+  return `${now.toString(36)}.${Math.floor(Math.random() * 0x7fffffff).toString(36)}`;
 }

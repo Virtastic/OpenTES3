@@ -857,9 +857,12 @@ export class Quests {
       const [a, b] = k.split('|');
       return { a, b, v };
     });
+    // OT3-454: which journal this is (the character and its revision). A client rejoining the
+    // same one keeps the stages written while its last link was dying (quests.lua MP_JournalSync).
+    const epoch = `${player.charId}:${this.ctx.players.getCached(player.charId)?.journalEpoch ?? ''}`;
     // OT3-278 outbox: the one-shot seq this state already includes. A client still holding an
     // un-acknowledged stage above it keeps its own for that quest instead of regressing to this.
-    player.peer.sendEvent('JournalSync', { quests, journalLog, topics, ...(topicLog.length > 0 ? { topicLog } : {}),
+    player.peer.sendEvent('JournalSync', { quests, journalLog, topics, epoch, ...(topicLog.length > 0 ? { topicLog } : {}),
       ...(factionReactions.length > 0 ? { factionReactions } : {}),
       ...(player.oseqApplied !== undefined ? { oseq: player.oseqApplied } : {}) });
   }

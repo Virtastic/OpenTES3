@@ -28,7 +28,7 @@ import { notifyFromLog, type MailConfig } from './net/admin/notify';
 import { SetupToken } from './net/admin/setup-token';
 import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
-import { MAX_CLAIMS, PlayerStore } from './persist/playerstore';
+import { MAX_CLAIMS, PlayerStore, newJournalEpoch } from './persist/playerstore';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { RecordStore } from './persist/recordstore';
@@ -455,6 +455,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     schedule, // OT3-190
     restore: (charKey, at) => { // OT3-184
       const ts = playerStore.restoreTo(charKey, at);
+      // OT3-454: the restored journal is a new revision: the rejoin takes it as it is.
+      if (ts !== undefined) playerStore.update(charKey, (doc) => { doc.journalEpoch = newJournalEpoch(); }, 'now');
       if (ts !== undefined) afterRestore?.(charKey); // OT3-277: facts came back with the doc
       return ts;
     },

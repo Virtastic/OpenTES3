@@ -1255,6 +1255,70 @@ quests.tick(1)
 check('one tick still respects the send budget', #globalUpdates(env.calls) <= 24,
   'sent ' .. #globalUpdates(env.calls) .. ' in a single tick')
 
+-- ============================================================ quests.lua: a rejoin keeps the journal (OT3-454)
+-- A JournalEntry sent on a half-open socket is lost; the rejoin's JournalSync used to apply the
+-- server's older stage as authoritative and walk the engine back. Same epoch: the engine's stage
+-- stands and is sent again. A new epoch (a moderator's edit, a restore): the sync rules.
+print('quests.lua -- the rejoin sync never rolls back a stage the server never heard (OT3-454)')
+do
+  local function rig()
+    fresh()
+    package.loaded['scripts.mp.quests'] = nil
+    local e = stubs.install({})
+    local engine = {} -- questId -> stage
+    local qt = setmetatable({}, { __index = function(_, id)
+      return setmetatable({ addJournalEntry = function(self, i) engine[id] = i end },
+        { __index = function(_, k) if k == 'stage' then return engine[id] end end,
+          __newindex = function(_, k, v) if k == 'stage' then engine[id] = v end end })
+    end })
+    e.types.Player.quests = function() return qt end
+    e.types.Player.addTopic = function() end
+    local q = require('scripts.mp.quests')
+    local player = {}
+    q.init({ playerFn = function() return player end })
+    return q, e, engine
+  end
+  local function sent(e, from, name)
+    local out = {}
+    for i = from + 1, #e.calls.events do
+      local c = e.calls.events[i]
+      if c.name == name then out[#out + 1] = c.body end
+    end
+    return out
+  end
+  -- same epoch
+  local q, e, engine = rig()
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })
+  q.onQuestUpdate('a', 20) -- sent... into a dead socket
+  q.onQuestUpdate('b', 5)
+  engine.a, engine.b = 20, 5
+  q.reset()
+  local from = #e.calls.events
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })
+  local resent = {}
+  for _, b in ipairs(sent(e, from, 'JournalEntry')) do resent[b.questId] = b.index end
+  check('same journal: the engine keeps the stage the server never heard', engine.a == 20, 'engine a=' .. tostring(engine.a))
+  check('...and it is sent again, with the quest the server lacks entirely', resent.a == 20 and resent.b == 5,
+    'a=' .. tostring(resent.a) .. ' b=' .. tostring(resent.b))
+  -- a new epoch is authoritative
+  q, e, engine = rig()
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:' })
+  q.onQuestUpdate('a', 20); engine.a = 20
+  q.reset()
+  from = #e.calls.events
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {}, epoch = 'c1:fixed' })
+  check('a new journal revision (moderator, restore) moves the stage down', engine.a == 10, 'engine a=' .. tostring(engine.a))
+  check('...and sends nothing back', #sent(e, from, 'JournalEntry') == 0)
+  -- an older server (no epoch): as before
+  q, e, engine = rig()
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {} })
+  q.onQuestUpdate('a', 20); engine.a = 20
+  q.reset()
+  q.handlers.MP_JournalSync({ quests = { a = 10 }, journalLog = {}, topics = {} })
+  check('no epoch from the server: the sync rules, as before', engine.a == 10)
+  package.loaded['scripts.mp.quests'] = nil
+end
+
 -- ============================================================ quests.lua: dialogue lock edges
 -- Source checks (the engine's UI and death paths cannot run here). A ForceGreeting opens the
 -- window with no activation, so no lock was taken and every result of the conversation was

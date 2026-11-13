@@ -96,6 +96,18 @@ local journalSent = 0 -- JournalEntry broadcasts WE originated (echo-guard evide
 local journalSynced = false -- MP_JournalSync consumed?
 local pendingJournal = {} -- questId -> index observed locally before the sync landed
 local pendingApply = {} -- inbound {q,i,stamp} that arrived before the player object existed, in order
+-- A REJOIN IS NOT A NEW JOURNAL (OT3-454). A connection that died silently stays "Joined" for
+-- up to the keepalive timeout, and a JournalEntry sent in that window is lost: no ack, no
+-- resend. The rejoin's JournalSync then carried the server's older stage as authoritative and
+-- walked the engine back, and the engine never reports that stage again. What this engine had
+-- when the session ended is kept across reset() (`carry`); a sync of the SAME journal (the
+-- server's epoch: character + journal revision, changed by a moderator's edit or a restore)
+-- never moves a stage below it, and the stages and topics the server lacks are sent again.
+-- An engine never outlives its world or character (both reload the page), so `carry` is only
+-- ever this character's.
+local carry = nil -- { journal = questId -> stage, topics = set, epoch = string } from the last session
+local syncEpoch = nil -- the epoch of the JournalSync this session applied
+local baselineTopics = nil -- the engine's topics at its first snapshot: never reported, never resent
 
 local globals = {} -- name -> last seen value
 local globalSeq = {} -- name -> last sequence WE stamped
@@ -590,7 +602,14 @@ local function diffTopics()
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
     -- every topic they have ever learned; announcing all of them would hand the whole set to
     -- everyone on every join.
-    if knownTopics == nil then knownTopics = now; return end
+    if knownTopics == nil then
+        knownTopics = now
+        if baselineTopics == nil then -- OT3-454: once per engine, not per session
+            baselineTopics = {}
+            for id in pairs(now) do baselineTopics[id] = true end
+        end
+        return
+    end
     local fresh = nil
     for id in pairs(now) do
         if not knownTopics[id] then
@@ -923,6 +942,17 @@ handlers.MP_JournalSync = function(data)
     -- player's campaign is gone, OT3-298: v2 starts on a fresh data dir, no v1 character
     -- can arrive holding a stashed journal.)
     local player = playerObj()
+    -- OT3-454: the same journal as the session that ended (see `carry`)? Then its stages are
+    -- a floor, and what the server lacks goes back to it.
+    local epoch = type(data.epoch) == 'string' and data.epoch or nil
+    local rejoin = carry ~= nil and epoch ~= nil and carry.epoch == epoch
+    local floor = {}
+    if rejoin then
+        for q, i in pairs(carry.journal or {}) do floor[q] = i end
+        for q, i in pairs(pendingJournal) do floor[q] = math.max(floor[q] or i, i) end
+        pendingJournal = {}
+    end
+    local resend = {}
     -- The dated log first, IN ORDER (ipairs: the server sends it oldest first), so the
     -- journal reads as it was earned; the map below then lands whatever the log lacks and
     -- settles every current stage.
@@ -945,16 +975,65 @@ handlers.MP_JournalSync = function(data)
         -- The map is the campaign's CURRENT stage, restarts included: authoritative over the
         -- log above, which may hold later stages of a quest that was since restarted.
         if held and type(questId) == 'string' then
+            -- OT3-278 outbox: still un-acked here, the replay carries it (not re-sent below).
             journal[questId] = asInt(held.index) or journal[questId]
             print('[mp] journal sync: kept ' .. questId .. ' ' .. tostring(held.index) .. ' over the server\'s ' .. tostring(idx) .. ' (not acknowledged yet)')
-        elseif type(questId) == 'string' and idx then guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, true) end
+        elseif type(questId) == 'string' and idx then
+            if floor[questId] ~= nil and floor[questId] > idx then
+                -- The server is behind this engine: a stage written while the link was dead.
+                -- Raise-only here (the engine keeps its stage), and the stage is said again.
+                guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, false)
+                resend[questId] = floor[questId]
+            else
+                guard.entry('JournalSync.quests', applyJournalEntry, questId, idx, nil, true)
+            end
+        end
+    end
+    if rejoin then
+        for q, i in pairs(floor) do
+            if (data.quests or {})[q] == nil and not mine[q] then resend[q] = i end
+        end
     end
     -- The campaign's learned topics (backlog 51), through the same path a live TopicsLearned
     -- takes -- so they land in the baseline and are never re-announced as a discovery.
+    -- On a rejoin the baseline is what this engine knew (OT3-454), so a topic learned in the dead
+    -- window is neither swallowed into a fresh baseline nor lost: the server's list is applied
+    -- over it, and what the server lacks is said again.
+    local lostTopics = nil
+    if rejoin and type(carry.topics) == 'table' then
+        knownTopics = carry.topics
+        local server = {}
+        for _, id in ipairs(type(data.topics) == 'table' and data.topics or {}) do
+            if type(id) == 'string' then server[string.lower(id)] = true end
+        end
+        for id in pairs(carry.topics) do
+            if not server[id] and not (baselineTopics and baselineTopics[id]) then
+                lostTopics = lostTopics or {}
+                lostTopics[#lostTopics + 1] = id
+            end
+        end
+    end
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
     if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
     journalSynced = true
+    syncEpoch = epoch
+    carry = nil
+    local nResent = 0
+    for questId, index in pairs(resend) do
+        journal[questId] = index
+        journalSent = journalSent + 1
+        nResent = nResent + 1
+        outbox.send('JournalEntry', { questId = questId, index = index }) -- integration: a one-shot like any stage
+    end
+    if lostTopics then
+        table.sort(lostTopics)
+        outbox.send('TopicsLearned', { topics = lostTopics })
+    end
+    if rejoin then
+        print(string.format('[mp] journal sync on rejoin: %s stage(s) kept and sent again, %s topic(s) sent again',
+            guard.int(nResent), guard.int(lostTopics and #lostTopics or 0)))
+    end
     -- Anything we observed locally before the sync landed is now diffed AGAINST it.
     for questId, index in pairs(pendingJournal) do
         if journal[questId] ~= index then
@@ -1688,6 +1767,12 @@ function quests.tick(now)
 end
 
 function quests.reset()
+    -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
+    -- session (reset runs on every non-Joined state; the later ones carry nothing new).
+    if journalSynced then
+        carry = { journal = journal, topics = knownTopics, epoch = syncEpoch }
+    end
+    syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
     journal = {}
     applied = {}
