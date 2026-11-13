@@ -3917,8 +3917,24 @@ window.omw = (function(){
          // front.
          window.__mwRootFiles = new Map(); window.__mwHasVideoBik = false;
          fetch('mwdata-manifest.json')
-         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')'); return r.json(); },
+         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')'); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || ''; return r.json(); },
                function(){ return noGameData('no manifest'); })
+         .then(function(list){
+           // OT3-44: the operator may host the BULK bytes on a data origin (an S3-compatible bucket or a CDN
+           // in front of one; [content] dataOrigin, sent as X-Mwdata-Origin). Probe it with a one-byte Range
+           // read of the first file and use it only if it answers 206 within 4 s; anything else (blocked,
+           // slow, 404, no CORS) falls back to this origin, so a broken bucket never breaks a boot.
+           var o = window.__mwDataOrigin;
+           if (!o || !list || !list.length || !/^https:\/\/[^\/]+$/.test(o) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o) || o === location.origin) { window.__mwDataOrigin = ''; return list; }
+           var f0 = list.filter(function(e){ return e.s > 0; })[0];
+           var ac = new AbortController(), tm = setTimeout(function(){ ac.abort(); }, 4000);
+           return fetch(o + '/mwdata/' + f0.p.split('/').map(encodeURIComponent).join('/') + '?v=' + f0.s.toString(36) + '.' + (f0.m || 0).toString(36),
+                        { headers: { Range: 'bytes=0-0' }, signal: ac.signal })
+             .then(function(r){ if (r.status !== 206) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+             .then(function(b){ if (b.byteLength !== 1) throw new Error('short'); append('[mw] data origin ' + o, 'sys'); return list; })
+             .catch(function(e){ append('[mw] data origin ' + o + ' unusable (' + e + '), using this origin', 'err'); window.__mwDataOrigin = ''; return list; })
+             .then(function(l){ clearTimeout(tm); return l; });
+         })
          .then(function(list){
            if (!list.length) noGameData('mwdata/ is empty');
            try { StreamFS.init(); } catch(e){ append('[mw] streamfs unavailable: '+e,'err'); }
@@ -3933,7 +3949,10 @@ window.omw = (function(){
              // OT3-48: a per-file key (size + mtime, the same pair as the server's ETag) instead of
              // one hand-bumped global ?v=. Retail files are served immutable, so a changed file
              // must change its URL: this re-downloads exactly that file and keeps the rest cached.
-             try { StreamFS.mount('/mwdata/' + f.p, 'mwdata/' + encodeURI(f.p) + '?v=' + f.s.toString(36) + '.' + (f.m || 0).toString(36), f.s); }
+             // OT3-44: with a healthy data origin the READ URL is there, but the persistent-cache key is still
+             // the same-origin one (5th argument), so moving the library between the two never re-downloads it.
+             var __rel = 'mwdata/' + encodeURI(f.p) + '?v=' + f.s.toString(36) + '.' + (f.m || 0).toString(36);
+             try { StreamFS.mount('/mwdata/' + f.p, window.__mwDataOrigin ? window.__mwDataOrigin + '/' + __rel : __rel, f.s, undefined, window.__mwDataOrigin ? __rel : undefined); }
              catch(e){ append('[mw] mount failed '+f.p+': '+e, 'err'); }
            });
            append('[mw] mounted '+list.length+' files from mwdata/ ('

@@ -1772,6 +1772,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
       allowStockSwap: () => config.content.allowStockSwap,
       meshCleanup: () => config.engine.meshCleanup,
+      dataOrigin: () => config.content.dataOrigin,
       mayServe: esmOwnerGate(locker, lockerSessions),
     }),
     lockerRoutes({

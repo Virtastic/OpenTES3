@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { randomBytes } from 'node:crypto';
 import { log } from './log';
+import { parseDataOrigin } from './net/data-origin';
 import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
 
 export interface Config {
@@ -150,7 +151,10 @@ export interface Config {
   };
   content: { enforce: 'strict' | 'sizes' | 'names' | 'off'; allowStockSwap: boolean;
     /** OT3-278 (tables): the engine's encoding= (win1252 | win1250 | win1251): the peer cfg's and the tables'. */
-    encoding: 'win1252' | 'win1250' | 'win1251' };
+    encoding: 'win1252' | 'win1250' | 'win1251';
+    /** OT3-44: the origin the page reads the hosted /mwdata BYTES from (an S3-compatible bucket or
+     *  a CDN in front of one). '' = same-origin. See net/data-origin.ts. */
+    dataOrigin: string };
   sharing: {
     // OT3-51/OT3-113: journal, quest globals, factions and crime are per character; the old
     // journal/questVars/factions/crime switches are ignored (warned once at load).
@@ -907,6 +911,7 @@ function validate(t: Tree): Config {
       enforce: ((v) => (v === 'hashes' ? 'strict' : v))(reqEnum(t, 'content', 'enforce', ENUM_OPTIONS['content.enforce'])),
       allowStockSwap: reqBool(t, 'content', 'allowStockSwap'),
       encoding: optEnum(t, 'content', 'encoding', ['win1252', 'win1250', 'win1251'] as const, 'win1252'),
+      dataOrigin: ((v: string) => { try { return parseDataOrigin(v); } catch (e) { return fail('[content].dataOrigin', (e as Error).message); } })(optStr(t, 'content', 'dataOrigin', '')),
     },
     sharing: {
       map: reqBool(t, 'sharing', 'map'),

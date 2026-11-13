@@ -29,6 +29,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpRoute } from './http';
 import { log } from '../log';
+import { DATA_ORIGIN_HEADER } from './data-origin';
 import { MODS_SUBDIR, resolveMods, type ModDoc } from '../core/mods';
 
 /** One entry of mwdata-manifest.json: `p`ath relative to the folder, `s`ize, and `m`time
@@ -75,6 +76,9 @@ interface MwDataDeps {
   /** OT3-210 `[engine] meshCleanup`, sent to the page as `engine.meshCleanup`. Absent = not sent
    *  (the page keeps the engine default, which is the server default too). */
   meshCleanup?(): boolean;
+  /** OT3-44 `[content] dataOrigin`: sent on the manifest as X-Mwdata-Origin so the page reads the
+   *  bulk bytes from there. Read per request. Absent or '' = not sent (same-origin). */
+  dataOrigin?(): string;
   /** May THIS request have the files (a signed-in account that proved it owns the game)?
    *  Absent = never, so the routes fail closed. */
   mayServe?(req: IncomingMessage): boolean | Promise<boolean>;
@@ -121,7 +125,9 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       }
       // OT3-48: an unchanged library is a 304, and the client's per-file ?v= keys (index.html)
       // then hit its own cache: a returning player refetches nothing.
-      const mh = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
+      const mh: Record<string, string> = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
+      const origin = deps.dataOrigin?.() ?? '';
+      if (origin !== '') mh[DATA_ORIGIN_HEADER] = origin;
       if (req.headers['if-none-match'] === cache.etag) { res.writeHead(304, mh); res.end(); return true; }
       res.writeHead(200, mh);
       res.end(req.method === 'HEAD' ? undefined : cache.body);

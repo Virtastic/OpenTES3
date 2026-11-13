@@ -819,9 +819,11 @@
     // Mount `url` (absolute-ized against the page) at FS path `path` with known byte size.
     // `mtime` (ms, from the manifest's `m`) joins the persistent cache key when given: a
     // re-installed mod file of identical size otherwise served the old chunks forever.
-    mount(path, url, size, mtime) {
+    // `canon` (OT3-44): the same-origin URL of the file when `url` is on a data origin; the persistent cache
+    // key is built from it, so it does not change when the bytes move between the origin and a bucket.
+    mount(path, url, size, mtime, canon) {
       const abs = new URL(url, location.href).href;
-      const u = new URL(abs);
+      const u = canon ? new URL(canon, location.href) : new URL(abs);
       // Persist chunks only for plain same-origin files (server-hosted mwdata). A URL with a
       // query is presigned and expiring — its bytes are cached by the locker's own layer, and
       // keying on a signature would never hit twice.

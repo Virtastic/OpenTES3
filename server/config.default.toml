@@ -67,6 +67,11 @@ allowStockSwap = false
 # peer's cfg and the table build use it; the tables' stamp records it, and a mismatch is logged.
 # The browser engine must be configured the same way for a non-Western edition.
 # encoding = "win1252"
+# OT3-44: where the page reads the hosted /mwdata BYTES from. Empty (default) = this origin. Set an
+# origin ("https://data.example.com", no path) to send the bulk archive reads to an S3-compatible
+# bucket or a CDN in front of one; the manifest and mods stay here, and the page falls back to this
+# origin if the data origin does not answer. Upload with tools/mwdata-upload.mjs; docs/MWDATA-DATA-ORIGIN.md.
+# dataOrigin = ""
 
 [engine]
 # engineHash check: "warn" logs mismatches, "refuse" disconnects with BAD_ENGINE, "off" skips.

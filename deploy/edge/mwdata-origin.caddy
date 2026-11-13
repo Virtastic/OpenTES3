@@ -1,0 +1,41 @@
+# OT3-44: OPTIONAL site block for a DATA ORIGIN host (e.g. data.opentes3.com) that fronts the
+# S3-compatible bucket holding the hosted /mwdata bytes. Use it when the bucket cannot itself send
+# Cache-Control, Vary: Origin and Cross-Origin-Resource-Policy; skip it if the bucket's own CORS
+# (server/tools/mwdata-upload.mjs --print-cors) is enough. No Cloudflare: this is plain Caddy, and
+# a pull-through CDN placed in front of THIS host must pass these headers on and cache by full URL
+# (the ?v= is part of the key).
+#
+#   MWDATA_BUCKET_HOST  the bucket's host, e.g. <bucket>.s3.gra.io.cloud.ovh.net (virtual-host style)
+#   MWDATA_KEY_PREFIX   the upload tool's --prefix (default mwdata); the URL path is /<prefix>/<path>
+#   PLAY_ORIGIN         the page's origin, exactly, e.g. https://play.opentes3.com
+#
+# [content] dataOrigin in server config.toml is then "https://<this host>".
+{$MWDATA_DATA_HOST:data.example.invalid} {
+	@mwdata path /{$MWDATA_KEY_PREFIX:mwdata}/*
+	handle @mwdata {
+		@preflight method OPTIONS
+		handle @preflight {
+			header Access-Control-Allow-Origin {$PLAY_ORIGIN}
+			header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			header Access-Control-Allow-Headers "Range, If-Range, If-None-Match"
+			header Access-Control-Max-Age 86400
+			header Vary Origin
+			respond 204
+		}
+		header {
+			Access-Control-Allow-Origin {$PLAY_ORIGIN}
+			Access-Control-Expose-Headers "Content-Range, Content-Length, Accept-Ranges, ETag"
+			Cross-Origin-Resource-Policy cross-origin
+			Cache-Control "public, max-age=31536000, immutable"
+			Vary Origin
+			-Set-Cookie
+		}
+		# Range requests pass straight through; the bucket answers 206 from the whole object.
+		reverse_proxy https://{$MWDATA_BUCKET_HOST} {
+			header_up Host {$MWDATA_BUCKET_HOST}
+			header_up -Cookie
+			header_up -Authorization
+		}
+	}
+	respond 404
+}
