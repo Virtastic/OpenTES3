@@ -791,6 +791,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       if (r.exceptionDetails) throw new Error(`eval(${expr}): ` + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       return r.result.value;
     };
+    // OT3-442: a raw CDP call on this client's page (Emulation.setCPUThrottlingRate, ...).
+    handle.cdp = (method, params = {}) => bsend(method, params, sessionId);
     // Like eval, for an expression that yields a promise: waits for it and returns the value.
     handle.evalAsync = async (expr) => {
       const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId);
