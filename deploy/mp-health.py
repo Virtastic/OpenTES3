@@ -137,6 +137,10 @@ hitch_pf = [0, 0]  # those windows' slow streamed reads: [named by the cell pref
 rtt50, rtt95, self_snaps, play_s = [], [], 0, 0.0
 npc_worst = Counter()  # visible windows' worst-off NPC (>= 300 u): record (puppet | run locally)
 seen_session = set(); lua_errors = 0; err_sessions = defaultdict(set); data_setup = {}
+# OT3-258: the WebGPU opt-in. Only boots that asked for a renderer report one (index.html sends no
+# renderer= field for a default WebGL2 boot), so all of this stays empty until someone opts in.
+renderer_w = Counter(); renderer_adapter = Counter(); renderer_choice = Counter(); gpu_lost = 0
+frame_by_renderer = defaultdict(lambda: ([], []))
 num = lambda s: re.sub(r'\d[\d.:x]*', 'N', s)
 f = lambda t, k: (re.search(k + r'=(\S+)', t) or [None, None])[1]
 
@@ -184,11 +188,18 @@ for e in lines():
                 fp, fm = f(t, 'fps'), f(t, 'frameMs')
                 if fp and fm not in (None, '-', '0') and float(fp) > 0:  # frameMs/tier ship from 1.7.15
                     ft = frame_by_tier[f(t, 'tier') or '-']; ft[0].append(float(fp)); ft[1].append(float(fm))
+                    rn = f(t, 'renderer')
+                    if rn:
+                        fr = frame_by_renderer[rn]; fr[0].append(float(fp)); fr[1].append(float(fm))
                 if wf and int(wf[1]) >= 500:
                     hitch += 1
                     if ss and int(ss[1]) >= 300: hitch_sfs += 1
                     pf = re.search(r'sfsSlowPf=(\d+)/(\d+)', t)
                     if pf: hitch_pf[0] += int(pf[1]); hitch_pf[1] += int(pf[2])
+            rn = f(t, 'renderer')  # every window, hidden or not: how many boots run on what
+            if rn:
+                renderer_w[f"{rn} (asked by {f(t, 'rAsk') or '?'}" + (f", fell back: {f(t, 'rFallback')}" if f(t, 'rFallback') else '') + ')'] += 1
+                if f(t, 'adapter'): renderer_adapter[f"{rn} on {f(t, 'adapter')}"] += 1
             mf = re.search(r'npcFacing bad=(\d+) n=(\d+)', t)
             if mf: facing_bad += int(mf[1]); facing_n += int(mf[2])
             if s not in seen_session and ' settling=1' not in t and ' chargen=1' not in t:
@@ -200,6 +211,10 @@ for e in lines():
             np = f(t, 'npcNoPose')
             if np and np.isdigit() and int(np) and ' settling=1' not in t:  # a settling world's peer may still be starting
                 for rec in (f(t, 'noPoseRec') or '?').split(','): no_pose[rec] += 1
+        elif t.startswith('[renderer] '):
+            renderer_choice[t[len('[renderer] '):].split(' adapter=')[0][:120]] += 1  # one per opted-in boot (OT3-255)
+        elif t.startswith('[gpu] '):
+            if 'device lost' in t: gpu_lost += 1  # WebGPU device losses (the page reloads; the second in a tab falls back)
         elif t.startswith('[boot] '):
             # The settle hold let the player in on its +10 s cap, the cell still unheld (index.html).
             if f(t, 'holdCapped'): hold_capped += 1
@@ -239,6 +254,12 @@ print(f"hitches: {hitch} visible windows with a frame of 500 ms or more, {hitch_
 print('frame time by tier (visible play windows; frameMs high = CPU-bound, low with low fps = GPU-bound):\n' + ('\n'.join(
     f"  {k:5s} fps p50 {q(v[0], .5)} p10 {q(v[0], .1)} | frameMs p50 {q(v[1], .5)} p90 {q(v[1], .9)} ({len(v[0])} windows)"
     for k, v in sorted(frame_by_tier.items())) or '  (no frameMs yet)'))
+if renderer_w or renderer_choice or gpu_lost:
+    print(f"renderer opt-in (WebGPU rollout, OT3-258): boots by choice:\n{top(renderer_choice, 8)}")
+    print(f"...telemetry windows by renderer:\n{top(renderer_w, 8)}\n...by adapter:\n{top(renderer_adapter, 8)}\n...WebGPU device losses: {gpu_lost}")
+    print('...frame time by renderer (visible play windows):\n' + ('\n'.join(
+        f"  {k:6s} fps p50 {q(v[0], .5)} p10 {q(v[0], .1)} | frameMs p50 {q(v[1], .5)} p90 {q(v[1], .9)} ({len(v[0])} windows)"
+        for k, v in sorted(frame_by_renderer.items())) or '  (none yet)'))
 print(f"facing: walking NPCs drawn turned round (>120 deg off the server) {facing_bad}/{facing_n} samples" + (f" ({100 * facing_bad / facing_n:.1f}%)" if facing_n else ''))
 print(f'Lua errors (peer + clients): {lua_errors}')
 print(f"sim outages (OT3-278): disabled {ev['simpeer.disabled']}, recovered {ev['simpeer.recovered']}, failed recovery attempts {ev['simpeer.recovery_failed']}, "

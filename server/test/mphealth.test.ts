@@ -30,3 +30,32 @@ test('mp-health.py: handoff and phase-shift counts appear; no world reap/switch 
   assert.match(out, /phase shifts[^\n]*\n\s+1\s+base -> blight/);
   assert.ok(!/worlds reaped/.test(out) && !/world switches/.test(out) && !/worlds started/.test(out));
 });
+
+// OT3-258: the WebGPU opt-in section appears only when some boot asked for a renderer.
+test('mp-health.py: renderer opt-in section only when a boot opted in', existsSync(script) ? {} : { skip: 'deploy/ is not part of the server image' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mphealth-r-'));
+  const ts = new Date().toISOString();
+  const line = (o: object) => JSON.stringify({ ts, level: 'info', ...o });
+  const tel = (extra: string) => line({ event: 'client.log', session: 's1', text: `[telemetry] fps=58.0 worstFrameMs=30 pumps=58 frameMs=9 tier=mid${extra} cell=Balmora` });
+  const plain = join(dir, 'plain.log');
+  writeFileSync(plain, [tel(''), tel('')].join('\n') + '\n');
+  const out1 = execFileSync('python3', [script, '--log', plain, '--hours', '1'], { encoding: 'utf8' });
+  assert.ok(!/renderer opt-in/.test(out1), 'a WebGL2-only log prints no renderer section');
+  const opted = join(dir, 'opted.log');
+  writeFileSync(opted, [
+    line({ event: 'client.log', session: 's1', text: '[renderer] webgpu (asked by url) adapter=nvidia/ampere optional=timestamp-query' }),
+    line({ event: 'client.log', session: 's2', text: '[renderer] webgl2 (fallback from webgpu, asked by setting: missing-feature:texture-compression-bc) adapter=qualcomm/' }),
+    line({ event: 'client.log', session: 's1', text: '[gpu] device lost (WebGPU context lost) reason=1 n=1 driver reset' }),
+    tel(' renderer=webgpu rAsk=url adapter=nvidia/ampere gpuLost=0'),
+    tel(' renderer=webgl2 rAsk=setting rFallback=missing-feature:texture-compression-bc gpuLost=0'),
+  ].join('\n') + '\n');
+  const out2 = execFileSync('python3', [script, '--log', opted, '--hours', '1'], { encoding: 'utf8' });
+  assert.match(out2, /renderer opt-in[^\n]*\n\s+1\s+webgpu \(asked by url\)/);
+  assert.match(out2, /1\s+webgl2 \(fallback from webgpu, asked by setting: missing-feature:texture-compression-bc\)/);
+  assert.match(out2, /1\s+webgpu \(asked by url\)\n/);
+  assert.match(out2, /1\s+webgl2 \(asked by setting, fell back: missing-feature:texture-compression-bc\)/);
+  assert.match(out2, /1\s+webgpu on nvidia\/ampere/);
+  assert.match(out2, /WebGPU device losses: 1/);
+  assert.match(out2, /webgpu\s+fps p50 58\.0/);
+  assert.ok(!/browser errors[\s\S]*device lost/.test(out2), 'a device loss is counted here, not as a browser error');
+});
