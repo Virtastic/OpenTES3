@@ -5364,6 +5364,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // OT3-67: + NOVICE for new characters and mentors; the server says who (mentor/novice mirror).
   var CHANS = ['world','whisper'];
   function chans(){
+    // OT3-370: before the character exists only whispers (to friends) are open; World stays locked.
+    if (!chatReady) return ['whisper'];
     var m = mpState(), cs = CHANS.slice();
     if ((pj(m.party) || {}).id) cs.splice(1, 0, 'party');
     if (m.novice === 'true') cs.push('novice');
@@ -5385,7 +5387,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var chatPrior = [];
   try { chatPrior = JSON.parse(sessionStorage.getItem('omwmp:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
   var lastChatAt = Date.now();
-  function chatLines(){ return chatPrior.concat(pj(mpState().chatLog) || []); }
+  function chatLines(){
+    var all = chatPrior.concat(pj(mpState().chatLog) || []);
+    // OT3-370: in character creation the feed shows whispers only.
+    return chatReady ? all : all.filter(function(l){ return l && l.channel === 'whisper'; });
+  }
   function persistChat(){
     try { sessionStorage.setItem('omwmp:chatlog', JSON.stringify(chatLines().slice(-CHAT_KEEP))); } catch(e){}
   }
@@ -5411,6 +5417,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // OT3-124: a new message appends its own line(s) instead of rebuilding the whole feed.
   function appendFeed(n){
+    if (!chatReady){ renderFeed(); return; }
     var log = chatLines(), keep = chatOpen ? log.length : IDLE_LINES;
     feed.insertAdjacentHTML('beforeend', log.slice(-Math.min(n, log.length)).map(lineHtml).join(''));
     while (feed.childElementCount > keep) feed.removeChild(feed.firstElementChild);
@@ -5448,12 +5455,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   wto.addEventListener('input', function(){ chWhisper = wto.value.trim(); });
   // Called by the key shield too (it runs a field's onkeydown). Enter moves on to the line.
   wto.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter'){ e.preventDefault(); tx.focus(); } };
-  function openChat(){ if (chatOpen) return; chatOpen = true; chatEl.classList.add('active'); renderChans(); renderFeed(); uiHold(true);
+  function openChat(){ if (chatOpen) return; chatOpen = true;
+    if (!chatReady){ chatEl.style.display = ''; chChan = 'whisper'; } // OT3-370: whisper-only during creation
+    chatEl.classList.add('active'); renderChans(); renderFeed(); uiHold(true);
     // Focus now AND after the pointer-lock exit settles (it is async; the engine may pull
     // focus back to the canvas in between — the guard interval then keeps it here).
     setTimeout(function(){ tx.focus(); }, 0);
     setTimeout(function(){ if (chatOpen) tx.focus(); }, 250); }
-  function closeChat(){ if (!chatOpen) return; chatOpen = false; chatEl.classList.remove('active'); renderFeed(); tx.blur(); uiHold(false); }
+  function closeChat(){ if (!chatOpen) return; chatOpen = false; chatEl.classList.remove('active');
+    if (!chatReady) chatEl.style.display = 'none'; renderFeed(); tx.blur(); uiHold(false); }
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
@@ -5508,7 +5518,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // preference cannot fight over the same style property and leave it in a mixed state.
   function applyChatVisibility(){
     try {
-      var show = chatReady && !chatHidden();
+      var show = (chatReady || chatOpen) && !chatHidden();
       chatEl.style.display = show ? '' : 'none';
       if (!show && chatOpen) closeChat();
     } catch(e){}
@@ -5615,6 +5625,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       .then(function(d){ if (d && d.ticket) window.__omwSpareTicket = { ticket: d.ticket, at: Date.now() }; })
       .catch(function(){});
   }
+  // OT3-370: the friend list (and whispers to friends) open during character creation from this
+  // button, never a hotkey: O and Enter belong to the engine's creation screens (name typing).
+  var cgBtn = document.createElement('button');
+  cgBtn.type = 'button'; cgBtn.textContent = 'Friends'; cgBtn.setAttribute('aria-label', 'Friends and whispers');
+  cgBtn.style.cssText = 'display:none;position:fixed;top:12px;right:12px;z-index:60;padding:6px 12px;border:1px solid #3a2e1e;background:#17130e;color:#d9c9a8;font:600 13px system-ui,sans-serif;border-radius:6px;cursor:pointer';
+  cgBtn.onclick = function(){ if (socialOpen) closeSocial(); else openSocial(); };
+  document.body.appendChild(cgBtn);
   function closeSocial(){ if (!socialOpen) return; socialOpen = false; sEl.classList.remove('show'); uiHold(false); releaseDialogFocus(); }
   document.getElementById('omw-social-close').addEventListener('click', closeSocial);
   sEl.addEventListener('mousedown', function(e){ if (e.target === sEl) closeSocial(); });
@@ -6970,6 +6987,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // Before creation: say WHY the online parts are missing, rather than leaving a player to
     // wonder. Gated on being in-world so it lands on the game, not on a black boot screen.
     if (!ready && (m.state || '') === 'Joined' && !tourSeen('intro')) openTour('intro');
+    cgBtn.style.display = (!ready && (m.state || '') === 'Joined') ? '' : 'none'; // OT3-370
     try {
       var hl = omwHudLayout({ uiMode: m.uiMode, ourOverlay: socialOpen || chatOpen, guiScale: m.guiScale, pageScale: window.__guiScale });
       document.body.classList.toggle('omw-engine-window', hl.engineWindow);
