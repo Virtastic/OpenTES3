@@ -1,0 +1,121 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s446: MAIN-QUEST KILL GATE, PART 2: THE HEART OF LORKHAN, DESTROYED BY A AND THEN BY B, EACH
+// WITH THEIR OWN WORLD (OT3-438; audit quests-main-and-factions.md #15, trace T5). The Heart is
+// not a kill: LorkhanHeart (on heart_akulakhan, Akulakhan's Chamber) is hit with Sunder once and
+// with Keening five times, then sets the GLOBAL HeartDestroyed; the door-detector script starts
+// EndGame, which writes the journal C3_DestroyDagoth 20 and changes the weather of the Red
+// Mountain Region. Two worries: the globals persist after the first winner (the peer's seed may
+// keep HeartDestroyed = 1, so the next player finds a dead Heart and no way to the quest stage),
+// and a shared world effect (the sky) following the first player's choice.
+//
+// A goes first, alone in the chamber, with real swings of equipped Sunder and Keening. B is
+// launched only after A is done, as a player who arrives later would be.
+//   1. A: Sunder (a few swings) then Keening (swings until HeartDestroyed = 1 on A's screen);
+//      A's journal reaches C3_DestroyDagoth 20 (EndGame), and the server's record says so.
+//   2. B joins: B's globals do NOT hold HeartDestroyed = 1, B's journal has no C3 entry, and the
+//      Heart stands on B's screen (not dead, not disabled): A's destruction is A's.
+//   3. B does the same: B reaches C3_DestroyDagoth 20 on its own swings; A stays at 20.
+//   4. The record of each character reads 20, and the weather decision is logged for the run
+//      (not asserted: what the sky should do for the second player is the open weather decision).
+// The two weapons are handed out with give: (finding them is not the path under test).
+//
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
+//   - "Akulakhan's Chamber" is a valid ?start= cell; the player arrives within reach of the
+//     bucket-shaped door detectors (1,200 u) for EndGame to start; otherwise step 1 times out
+//     waiting for stage 20 and says HeartDestroyed was reached.
+//   - the equip: hook accepts sunder / keening in slot 16 and a swing with each registers as
+//     HitOnMe Sunder / Keening on the Heart (a creature with SetHealth 5000).
+//   - Dagoth Ur (dagoth_ur_2, teleported in when the player is within 500 u of the Heart) does
+//     not kill a +180 health level-1 character in the ~10 s the five blows take; a death is
+//     reported as such.
+// SERVER CONFIG: the harness default (script classes off: every client runs every script), the
+// scanner's real tables, [rules] respawnCellKey = "", the server's own sim peer.
+// RETAIL DATA (Morrowind.esm: the Heart, Sunder and Keening are all its records) + the managed sim
+// peer + an engine baked with TEST_HOOKS=1. Unrun.
+import assert from 'node:assert/strict';
+import { BOOT, RETAIL, realTables } from './_phase.mjs';
+import { focus, probeOf as probeRec, swingUntil } from './_realfight.mjs';
+import { STEP, LONG, docByGlobal, globalOf, hasExpr, pick, stageOf, toughen } from './_journey.mjs';
+import { closeWindows } from './_dayone.mjs';
+
+export const managedPeer = true;
+export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
+export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 40 * 60_000;
+const CELL = "Akulakhan's Chamber";
+const HEART = 'heart_akulakhan';
+const QUEST = 'c3_destroydagoth';
+const FLAG = 'HeartDestroyed';
+const MARK = 'FreedSlavesCounter';
+
+async function destroyHeart(ctx, c, who, side) {
+  await c.cmd('give:sunder');
+  await c.cmd('give:keening');
+  await ctx.sleep(2_000);
+  await focus(c);
+  const heartOn = () => probeRec(c, HEART);
+  const destroyed = async () => (await c.eval(hasExpr('globalVars', FLAG, 1))) === true;
+  // one Sunder hit first (the script waits for it), then Keening until the flag is set
+  for (const [weapon, skill, opts] of [['sunder', 'bluntweapon', { maxSwings: 4 }], ['keening', 'shortblade', {}]]) {
+    await c.cmd(`equip:${weapon}:16`);
+    await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(weapon)}) >= 0`, 15_000, `${who}: ${weapon} in hand`);
+    await c.cmd(`setskill:${skill}:100`);
+    await c.cmd('stance:weapon');
+    await c.waitFor('window.omw.state.stance === "weapon"', 10_000, `${who}: ${weapon} drawn`);
+    const r = await swingUntil(ctx, c, heartOn, destroyed, { reach: 250, budgetMs: 150_000, side, ...opts });
+    ctx.log(`  ${who} swung ${weapon}: ${JSON.stringify(r)}`);
+    assert.ok(!r.died, `${who} died in Akulakhan's Chamber while at the Heart (Dagoth Ur?)`);
+    if (r.done) break;
+  }
+  await c.waitFor(hasExpr('globalVars', FLAG, 1), LONG, `${who}: HeartDestroyed never became 1 on ${who}'s screen after Sunder and Keening`);
+  await c.waitFor(hasExpr('journalEngine', QUEST, 20), 120_000, `${who}: C3_DestroyDagoth never reached 20 (EndGame did not start: the door detectors are 1,200 u away?)`);
+  ctx.log(`ok: ${who} destroyed the Heart and is at ${QUEST} 20`);
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  const boot = { ...BOOT, startCell: CELL };
+  // --- 1. A, alone.
+  const a = await ctx.launchClient('hl-a', '', boot);
+  await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'A: journal synced');
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, 'A sees the Heart');
+  await a.cmd(`gvar:${MARK}:61`);
+  await a.waitFor(hasExpr('globalVars', MARK, 61), STEP, 'A: marker global set');
+  await closeWindows(ctx, a).catch(() => {});
+  await toughen(ctx, a, 3);
+  await destroyHeart(ctx, a, 'A', 0);
+  await ctx.sleep(8_000);
+  const docA = await docByGlobal(ctx, MARK, 61);
+  assert.ok(docA, "A's record could not be found by its marker");
+  assert.equal(pick(docA.journal ?? {}, QUEST), 20, `A's stored journal reads ${QUEST} ${pick(docA.journal ?? {}, QUEST)}, not 20`);
+
+  // --- 2. B arrives later: A's destruction is A's.
+  const b = await ctx.launchClient('hl-b', '', boot);
+  await b.waitFor('window.omw.state.journalSynced === "true"', STEP, 'B: journal synced');
+  await b.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, 'B sees the Heart');
+  await b.cmd(`gvar:${MARK}:62`);
+  await b.waitFor(hasExpr('globalVars', MARK, 62), STEP, 'B: marker global set');
+  const flagB = await globalOf(b, FLAG);
+  assert.ok(!flagB, `B's ${FLAG} is ${flagB} on arrival: A's destruction of the Heart is in B's world (the seed kept it)`);
+  assert.equal(await stageOf(b, QUEST), undefined, "B's journal already holds the C3 quest");
+  const row = await probeRec(b, HEART);
+  assert.ok(row && row.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(row)})`);
+  await closeWindows(ctx, b).catch(() => {});
+  await toughen(ctx, b, 3);
+
+  // --- 3. B does the same.
+  await destroyHeart(ctx, b, 'B', Math.PI);
+  assert.equal(await stageOf(a, QUEST), 20, "B's destruction moved A's journal");
+  await ctx.sleep(8_000);
+  const [dA, dB] = [await docByGlobal(ctx, MARK, 61), await docByGlobal(ctx, MARK, 62)];
+  assert.equal(pick(dA?.journal ?? {}, QUEST), 20, "A's stored journal changed");
+  assert.equal(pick(dB?.journal ?? {}, QUEST), 20, `B's stored journal reads ${pick(dB?.journal ?? {}, QUEST)}, not 20`);
+
+  // --- 4. the shared sky: logged for the decision.
+  for (const c of [a, b]) ctx.log(`${c.name}: weather mirror "${await c.eval('String(window.omw.state.weather||window.omw.state.weatherNow||"(none mirrored)")')}"`);
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  ctx.log('PASS: A and then B destroyed the Heart of Lorkhan with their own swings; both reached C3_DestroyDagoth 20, each in their own world');
+}
