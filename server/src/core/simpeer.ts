@@ -36,6 +36,8 @@ export interface SimPeerSettings {
   osgStatsFile?: string;
   /** OT3-288: OPENMW_MP_SCRIPT_RANGE_GATE for the peer; absent = on. */
   scriptRangeGate?: boolean;
+  /** OT3-478: OPENMW_MP_THREAT for the peer; absent = on. */
+  threatRule?: boolean;
   /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
    *  0/absent = the full 3x3 around each anchor. */
   ringMargin?: number;
@@ -400,6 +402,8 @@ export class SimPeerSupervisor {
       // OT3-288: '0' = every loaded cell's local scripts run (no processing-range gate);
       // anything else = the gate (actorutil skipSimScripts). Always set, so the peer never guesses.
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
+      // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
+      OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
       // OT3-500: the ring the peer loads around each live anchor (Scene::setSimAnchors); '0' = the
       // full 3x3. Always set, so the peer never guesses. Wider than the server's own margin by
       // RING_MARGIN_PEER_SLACK: the server must never hold a cell the peer has not loaded.

@@ -612,3 +612,12 @@ test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are o
     assert.ok(seen.some((t) => t.includes('party level')));
   }
 });
+
+// OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.
+test('sim peer: [simPeer].threatRule reaches the spawner as OPENMW_MP_THREAT', () => {
+  for (const [over, want] of [[{}, '1'], [{ threatRule: true }, '1'], [{ threatRule: false }, '0']] as const) {
+    const { sup, spawned } = harness(over);
+    sup.ensure('world');
+    assert.equal(spawned[0]!.env.OPENMW_MP_THREAT, want, JSON.stringify(over));
+  }
+});

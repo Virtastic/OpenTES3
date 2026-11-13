@@ -379,6 +379,9 @@ namespace MWClass
         if (!attacker.isEmpty() && attacker.getClass().isActor())
         {
             MWMechanics::CreatureStats& statsAttacker = attacker.getClass().getCreatureStats(attacker);
+            // OT3-478: the last player body to swing at it (the peer's threat-lite target rule).
+            if (MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+                MWMP::noteAvatarHit(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
             // First handle the attacked actor
             if (!stats.getHitAttemptActor().isSet()
                 && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))

@@ -304,6 +304,27 @@ namespace MWMechanics
                     if (it == mPackages.begin())
                         distTo = std::max(0.f, distTo - 2500.f);
 
+                    // OT3-478 (sim peer, threat-lite): between players' bodies the nearest no
+                    // longer simply wins. The avatar that hit this actor in the last
+                    // sThreatMemorySec counts sThreatAttackerBonus units closer, and the body it
+                    // already fights sThreatStickyBonus closer, so a tank who keeps hitting holds
+                    // it off a healer standing nearer, and it does not flip between two players
+                    // at almost the same distance. Non-avatar targets keep the vanilla rule.
+                    if (MWMP::threatRuleOn() && MWMP::isAvatar(target.getCellRef().getRefNum()))
+                    {
+                        constexpr float sThreatMemorySec = 6.f;
+                        constexpr float sThreatAttackerBonus = 768.f;
+                        constexpr float sThreatStickyBonus = 256.f;
+                        float d = (targetPos.asVec3() - vActorPos).length();
+                        if (it == mPackages.begin())
+                            d -= sThreatStickyBonus;
+                        const ESM::RefNum last
+                            = MWMP::lastAvatarAttacker(actor.getCellRef().getRefNum(), sThreatMemorySec);
+                        if (last.isSet() && last == target.getCellRef().getRefNum())
+                            d -= sThreatAttackerBonus;
+                        distTo = d > 0.f ? d * d : 0.f;
+                    }
+
                     // Pick the closest fightable target
                     // If none are fightable, pick the closest target
                     bool updateTarget = false;

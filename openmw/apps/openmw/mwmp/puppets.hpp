@@ -89,6 +89,18 @@ namespace MWMP
     void setAvatarBusy(ESM::RefNum ref, bool busy);
     bool isAvatarBusy(ESM::RefNum ref);
 
+    /** OT3-478, SIM PEER: THREAT-LITE. An NPC with several player bodies to fight picked the
+     *  NEAREST (aisequence.cpp), so a party could not tank: whoever stood closest drew the blows.
+     *  The peer remembers which avatar last swung at (or cast on) each actor; the combat target
+     *  choice then counts that avatar, and the target the actor already fights, as closer than
+     *  they are (aisequence.cpp). noteAvatarHit is called from the hit handlers (npc.cpp,
+     *  creature.cpp); lastAvatarAttacker returns an unset RefNum when nobody hit it within
+     *  `maxAgeSec`. threatRuleOn: the sim peer with OPENMW_MP_THREAT not "0" (the server's
+     *  [simPeer] threatRule); false everywhere else, so clients and singleplayer keep vanilla. */
+    void noteAvatarHit(ESM::RefNum victim, ESM::RefNum avatar);
+    ESM::RefNum lastAvatarAttacker(ESM::RefNum victim, float maxAgeSec);
+    bool threatRuleOn();
+
     /** OT3-294: the avatar is downed or inside a revive's protection window. Harmful magic does
      *  not touch it (spelleffects.cpp treats it as the player's god mode does), so one spell
      *  cannot take a just-revived player from 25% to 0 in a frame. Hits are vetoed in Lua

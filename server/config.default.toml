@@ -1074,6 +1074,13 @@ anchorRingIdleSec = 120
 # the actors there. This differs from vanilla, which runs every loaded cell's scripts; set false
 # to get that back (passed to the peer as OPENMW_MP_SCRIPT_RANGE_GATE, read once at start).
 scriptRangeGate = true
+# OT3-478: WHO AN NPC FIGHTS when several players are in reach. Vanilla picks the nearest body, so
+# a party cannot tank: whoever stands closest (the healer) draws every blow. On (default), the
+# peer counts the player who hit the NPC in the last 6 s as 768 u closer and the player it already
+# fights as 256 u closer, so a tank who keeps hitting holds it, and it does not flip between two
+# players at about the same distance. Only between players; NPC-vs-NPC targets are vanilla.
+# false = nearest player (passed to the peer as OPENMW_MP_THREAT, read once at start).
+threatRule = true
 # OT3-500 (peer cluster Stage 1, ring cost): a live anchor loads only the neighbour cells within
 # this many units of the player, not always the full 3x3. A player at a cell's centre keeps all
 # 8; near a corner the far 5 go (no navmesh, physics or memory for them). 0 = the full 3x3.

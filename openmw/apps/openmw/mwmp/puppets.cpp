@@ -172,6 +172,51 @@ namespace MWMP
 
     namespace
     {
+        struct AvatarHit
+        {
+            ESM::RefNum mAvatar;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        std::unordered_map<ESM::RefNum, AvatarHit, RefNumHash, RefNumEq>& avatarHits()
+        {
+            static std::unordered_map<ESM::RefNum, AvatarHit, RefNumHash, RefNumEq> m;
+            return m;
+        }
+    }
+
+    bool threatRuleOn()
+    {
+        static const bool on = [] {
+            if (std::getenv("OPENMW_MP_SYSTEM") == nullptr)
+                return false;
+            const char* v = std::getenv("OPENMW_MP_THREAT");
+            return v == nullptr || std::string_view(v) != "0";
+        }();
+        return on;
+    }
+
+    void noteAvatarHit(ESM::RefNum victim, ESM::RefNum avatar)
+    {
+        if (!threatRuleOn() || !victim.isSet() || !avatar.isSet())
+            return;
+        auto& m = avatarHits();
+        if (m.size() >= 4096 && m.find(victim) == m.end())
+            m.clear(); // bounded: a busy region forgets old grudges, never grows without end
+        m[victim] = AvatarHit{ avatar, std::chrono::steady_clock::now() };
+    }
+
+    ESM::RefNum lastAvatarAttacker(ESM::RefNum victim, float maxAgeSec)
+    {
+        const auto& m = avatarHits();
+        const auto it = m.find(victim);
+        if (it == m.end())
+            return {};
+        const std::chrono::duration<float> age = std::chrono::steady_clock::now() - it->second.mAt;
+        return age.count() <= maxAgeSec ? it->second.mAvatar : ESM::RefNum{};
+    }
+
+    namespace
+    {
         std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& unharmedAvatars()
         {
             static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;

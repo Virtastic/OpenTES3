@@ -55,6 +55,9 @@ export interface Config {
     /** OT3-288: skip local scripts (mwscript, Lua onUpdate) on objects outside every player's
      *  processing range on the peer. false = they all run, as before. */
     scriptRangeGate: boolean;
+    /** OT3-478: the peer's threat-lite combat target rule (last avatar to hit it, and its current
+     *  target, count as closer). Passed as OPENMW_MP_THREAT. false = nearest player, as vanilla. */
+    threatRule: boolean;
     /** OT3-500 ring cost: a live anchor loads only the neighbour cells within this many units of
      *  it (peers/regions.ts ringCells). 0 = the full 3x3 (default). Values under the processing
      *  range (7168) are refused: a player's own engine would run AI the peer does not. */
@@ -877,6 +880,7 @@ function validate(t: Tree): Config {
       anchorIdleSec: optNum(t, 'simPeer', 'anchorIdleSec', 300),
       anchorRingIdleSec: optNum(t, 'simPeer', 'anchorRingIdleSec', 120),
       scriptRangeGate: optBool(t, 'simPeer', 'scriptRangeGate', true),
+      threatRule: optBool(t, 'simPeer', 'threatRule', true),
       ringMargin: ((v: number) => (v === 0 || (Number.isFinite(v) && v >= PROCESSING_RANGE_UNITS && v <= 3 * EXTERIOR_CELL_UNITS)
         ? v : fail('[simPeer] ringMargin', `0 (full 3x3) or ${PROCESSING_RANGE_UNITS}..${3 * EXTERIOR_CELL_UNITS} world units`)))(optNum(t, 'simPeer', 'ringMargin', 0)),
       cpuCores: ((v: unknown) => {
