@@ -130,6 +130,15 @@ export class BusyFlags {
   loading(p: Player): void {
     const s = this.s(p.id);
     const now = this.d.now();
+    // OT3-322 (review 2026-11-13): the load is the client's claim and arriving outranks combat,
+    // so an attacker sending UiBusy{loading} after each swing was shielded from every reply. A
+    // player who ATTACKED or CAST within recentCombatMs gets no grace from a load; one who was
+    // only hit (fleeing through a door) still does.
+    if (s.lastAct !== undefined && now - s.lastAct < this.cfg.recentCombatMs) {
+      s.lastActivity = now;
+      log('info', 'busy.loading_in_combat', { player: p.name });
+      return;
+    }
     s.loadStart = now;
     s.arriveUntil = now + this.cfg.arrivalCapMs;
     s.lastActivity = now;

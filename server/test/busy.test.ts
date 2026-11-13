@@ -299,3 +299,16 @@ test('OT3-278 wiring: a downed player\'s take/loot/container ops are refused, a 
   assert.match(conn, /name !== 'ObjectSpawnRequest' && name !== 'BarterDone'/);
   assert.ok(conn.indexOf('DOWNED_ITEM_EVENTS.has(name)') < conn.indexOf('this.ctx.world.handleEvent(this.player, name, value)'), 'before the world handles it');
 });
+
+// OT3-322 (review 2026-11-13): a load claim right after one's own attack is no shield.
+test('an attacker cannot shield themselves with a loading claim after each swing', () => {
+  const r = rig();
+  r.busy.acted(r.p); // swung at someone
+  r.busy.handleEvent(r.p, 'UiBusy', ui(true, 'loading'));
+  assert.equal(r.busy.pvpShielded(7), false, 'shielded right after attacking');
+  r.busy.arrived(r.p, true);
+  assert.equal(r.busy.isArriving(7), false, 'an arrival grace without an accepted load');
+  r.advance(D.recentCombatMs);
+  r.busy.handleEvent(r.p, 'UiBusy', ui(true, 'loading'));
+  assert.equal(r.busy.isArriving(7), true, 'out of combat a load protects again');
+});
