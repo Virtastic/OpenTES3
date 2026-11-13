@@ -541,6 +541,16 @@ factionCheck = "observe"
 # once per player per 10 s). Pressing cast with too little magicka also counts as unpaid, so
 # nothing is refused. "off" = no tracking.
 castCheck = "observe"
+# OT3-384: progression is the client's word, rate-limited per key. OBSERVE ONLY: a level-up with
+# fewer than 10 skill increases behind it, a base attribute rise with no level-up/quest/dialogue
+# cause, and a levelProgress jump over 5 are counted on omwmp_progress_check_total{kind} and
+# logged (state.progress_implausible). "off" = no tracking. Enforce only after a playtest shows no
+# false refusals (OT3-421).
+progressCheck = "observe"
+# OT3-383: a retail spell id added to a book with no chargen, vendor/dialogue, quest, shrine,
+# item or level cause seen in the last 20 s is counted on omwmp_spell_add_check_total{result}
+# (result=uncaused) and logged (state.spell_add_uncaused). Never refused. "off" = no tracking.
+spellCheck = "observe"
 # A client may report that a script (or a dialogue result) teleported an NPC it sees (ActorAI
 # position: the peer then moves the real one for everyone). Honest clients report the same op as
 # a `move` ScriptEffect naming the script; "enforce" drops a claim with no such cause from the

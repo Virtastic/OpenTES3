@@ -414,6 +414,11 @@ export interface Config {
     // core/castcheck.ts: observe = count/log casts with no magicka spent and implausible cast
     // rates (never refuses); off = do nothing.
     castCheck: 'observe' | 'off';
+    // OT3-384 core/progresscheck.ts: a level-up with fewer than 10 skill increases behind it, an
+    // attribute rise with no level-up, a levelProgress jump are counted and logged (never refused).
+    progressCheck: 'observe' | 'off';
+    // OT3-383: a retail spell added to a book with no server-seen way of learning it is counted.
+    spellCheck: 'observe' | 'off';
     /** OT3-278 (wire F2): ActorAI position claims need a server-seen cause. */
     positionClaimCheck: 'enforce' | 'observe' | 'off';
     /** OT3-278 (wire F3): reach against content ref positions. */
@@ -1059,6 +1064,8 @@ function validate(t: Tree): Config {
       cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
       factionCheck: optEnum(t, 'limits', 'factionCheck', ['observe', 'enforce'] as const, 'observe'),
       castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
+      progressCheck: optEnum(t, 'limits', 'progressCheck', ['observe', 'off'] as const, 'observe'),
+      spellCheck: optEnum(t, 'limits', 'spellCheck', ['observe', 'off'] as const, 'observe'),
       positionClaimCheck: optEnum(t, 'limits', 'positionClaimCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       reachCheck: optEnum(t, 'limits', 'reachCheck', ['observe', 'enforce', 'off'] as const, 'observe'),
       sameCellJump: optEnum(t, 'limits', 'sameCellJump', ['observe', 'enforce'] as const, 'enforce'),

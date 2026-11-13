@@ -497,6 +497,12 @@ export const metrics = {
   // Combat fix: casting plausibility, observe only (core/castcheck.ts; kind: paid | unpaid | rate).
   castCheck: reg(
     new Counter('omwmp_cast_check_total', 'Declared spell casts judged against magicka spent and cast rate (observe only).', ['kind'])),
+  // OT3-384 (core/progresscheck.ts, observe only; kind: level_ok | level_no_skill | attr_ok | attr_no_level | progress_jump).
+  progressCheck: reg(
+    new Counter('omwmp_progress_check_total', 'Level-ups, attribute rises and progress counters judged against the skill increases behind them (observe only).', ['kind'])),
+  // OT3-383: retail spell ids the client added to a book (result: chargen | caused:<cause> | uncaused; observe only).
+  spellAddCheck: reg(
+    new Counter('omwmp_spell_add_check_total', 'Retail spells added to a spellbook, by whether the server saw a way of learning them (observe only).', ['result'])),
   killEffectBystander: reg(
     new Counter('omwmp_kill_effect_bystander_total', 'Kill-reached quest effects reported by a client that neither made nor shares the kill.', ['kind', 'mode'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete

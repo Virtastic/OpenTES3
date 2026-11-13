@@ -56,6 +56,7 @@ import { refusals } from './core/refusals';
 import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
 import { cureCheck, customEffects } from './core/curecheck';
+import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
@@ -965,6 +966,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   (cureTick as { unref?: () => void }).unref?.();
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
+  progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
+  progressCheck.spellMode = config.limits.spellCheck; // OT3-383, observe only
   const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   // OT3-379: money supply, wealth spread and merchant purses, one slice of saved rows per tick.

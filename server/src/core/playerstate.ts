@@ -19,6 +19,7 @@ import { countInventory } from './economy';
 import { itemSources } from './itemsource';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
+import { progressCheck } from './progresscheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
 import { parseStolen } from './stolen';
@@ -698,6 +699,15 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       }
     }
     player.statDeclared[field] = { ...map, ...pending };
+    // OT3-384 (observe): what the server accepted feeds the progression plausibility check.
+    progressCheck.seed(player, ctx.store.getCached(player.charId)?.stats?.levelProgress?.progress);
+    let rose = 0;
+    for (const [k, v] of Object.entries(map)) {
+      if (k.endsWith('_damage') || v <= (had![k] ?? 0)) continue;
+      if (field === 'skills') rose += Math.floor(v) - Math.floor(had![k] ?? 0);
+      else progressCheck.noteAttrRise(player, k, cureCheck.causes(player));
+    }
+    if (field === 'skills') progressCheck.noteSkillRise(player, rose);
     const pend = (player.statPending ??= {});
     if (Object.keys(pending).length > 0) {
       pend[field] = pending;
@@ -769,7 +779,11 @@ export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
       const from = next[k] ?? 0;
       if (v <= from) continue;
       const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
-      if (grant > 0) { next[k] = from + grant; changed = true; }
+      if (grant > 0) {
+        next[k] = from + grant; changed = true;
+        if (field === 'skills') progressCheck.noteSkillRise(player, Math.floor(from + grant) - Math.floor(from));
+        else progressCheck.noteAttrRise(player, k, cureCheck.causes(player));
+      }
       if (from + grant < v) left = true;
     }
     if (changed) ctx.store.update(player.charId, (doc) => { doc.stats = { ...doc.stats, [field]: next }; }, 'debounced');
@@ -890,7 +904,11 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     }
     // #369: stamped only for an ACCEPTED step -- a refused jump used to start the window too,
     // so the honest +1 that followed it was refused as a rate trip.
-    if (level - had < LEVEL_JUMP_LIMIT) { player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level'); }
+    if (level - had < LEVEL_JUMP_LIMIT) {
+      player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
+      progressCheck.seed(player, hadStats?.levelProgress?.progress);
+      progressCheck.noteLevelUp(player, had, level, nowMs);
+    }
   }
   if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT) {
     // REFUSED, not merely counted. A level moves by one at a time in Morrowind: there is no
@@ -908,6 +926,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   // level itself, and an old client that sends none leaves the stored copy untouched.
   const levelProgress = parseLevelProgress(body);
   const skillProgress = parseSkillProgress(body); // OT3-278 (state F2)
+  if (levelProgress && hadStats?.levelProgress && had === level) progressCheck.noteProgress(player, levelProgress.progress - hadStats.levelProgress.progress);
   // Level-up is a specced flush point. A declaration that only moved the progress counter is
   // not: it happens on every skill gain, and the sweep (or the disconnect) persists it.
   const progressOnly = had === level && (reputation === undefined || reputation === hadStats?.reputation);
@@ -1002,6 +1021,15 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (!rec && ctx.isKnownSpell && !ctx.isKnownSpell(id)) {
       noteGain(ctx, player, 'spellbook_unknown_spell', { id });
       return no('unknown_record');
+    }
+  }
+  // OT3-383 (observe): a retail spell the book did not hold, with no server-seen way of learning it.
+  {
+    const held = new Set(ctx.store.getCached(player.charId)?.spells ?? []);
+    const fresh = add.filter((id) => !held.has(id) && !id.startsWith('$') && !id.startsWith('Generated:') && !ctx.recordOf?.(id));
+    if (fresh.length > 0) {
+      progressCheck.noteSpellAdd(player, fresh, cureCheck.causes(player),
+        player.inChargen === true || ctx.store.getCached(player.charId)?.stats?.level === undefined);
     }
   }
   // OT3-300: A SPELL THE OWNER LOST IS CURED ON THE BODY TOO, explicitly. The avatar sheds only
