@@ -25,14 +25,22 @@
 // and OMW_MAX_MEMORY should be re-sized against the measured number.
 //
 // Usage: node wasm-build/perf-ab.mjs <label> [url] [sampleSeconds]
+//
+// OT3-257 (WG15), WebGPU vs WebGL2: SMOKE_GL=webgpu-gpu|webgpu-swiftshader runs the same scene on
+// WebGPU (?renderer=webgpu, wasm-build/gpu-modes.mjs); PERF_MACHINE and PERF_SCENE tag the line.
+// Each output line then carries the renderer the page really used, time to first frame, and
+// p99 of the 1 s frame-time samples. Collect the lines in a file and
+// `node wasm-build/perf-table.mjs <file>` prints the per-machine, per-scene table and the verdict.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { webgpuMode, withRenderer, RENDERER_EXPR } from './gpu-modes.mjs';
 
 const LABEL = process.argv[2] || 'build';
-const URL = process.argv[3] || 'http://localhost:8910/index.html?nomw&skipintro=1&hud=1';
+const GPU_MODE = webgpuMode(process.env.SMOKE_GL);
+const URL = withRenderer(process.argv[3] || 'http://localhost:8910/index.html?nomw&skipintro=1&hud=1', GPU_MODE);
 const SAMPLE_SECONDS = Number(process.argv[4] || 30);
 const CDP_PORT = 9463;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +61,7 @@ function cdp(ws, id, method, params = {}, sessionId) {
 
 const profile = mkdtempSync(join(tmpdir(), 'omw-perf-'));
 const chrome = spawn(CHROME, [
-  '--headless=new', '--use-gl=angle', '--enable-unsafe-swiftshader',
+  '--headless=new', ...(GPU_MODE ? GPU_MODE.chromeArgs : ['--use-gl=angle', '--enable-unsafe-swiftshader']),
   '--disable-gpu-sandbox', '--no-first-run', '--no-default-browser-check',
   '--user-data-dir=' + profile, '--remote-debugging-port=' + CDP_PORT,
   '--window-size=1280,720', 'about:blank',
@@ -78,6 +86,7 @@ const evalIn = async (expression) => {
   return r.exceptionDetails ? null : r.result?.value;
 };
 
+const nav0 = Date.now();
 await cdp(ws, mid++, 'Page.navigate', { url: URL }, sessionId);
 
 // Wait until the engine is actually turning frames, not merely loaded.
@@ -87,6 +96,11 @@ for (let i = 0; i < 300; i++) {
   if (await evalIn('!!(window.__fps && window.__fps > 0)')) { running = true; break; }
 }
 if (!running) { console.error(`${LABEL}: engine never started producing frames`); process.exit(1); }
+// Navigation to the first engine frame: download, compile, data mount and (on WebGPU) the
+// pipeline compiles of the first scene. Coarse (500 ms polling) but the same for both renderers.
+const firstFrameS = Number(((Date.now() - nav0) / 1000).toFixed(1));
+let renderer = null;
+try { renderer = JSON.parse((await evalIn(RENDERER_EXPR)) || 'null'); } catch {}
 
 // Discard the first stretch: shader compilation and the first cell load dominate it and are
 // not what we are measuring.
@@ -116,6 +130,14 @@ console.log(JSON.stringify({
   frameMsMedian: med(frameMs),
   frameMsMin: frameMs.length ? Math.min(...frameMs) : 0,
   frameMsMax: frameMs.length ? Math.max(...frameMs) : 0,
+  frameMsP99: frameMs.length ? [...frameMs].sort((x, y) => x - y)[Math.min(frameMs.length - 1, Math.floor(0.99 * frameMs.length))] : 0,
+  firstFrameS,
+  machine: process.env.PERF_MACHINE || null,
+  scene: process.env.PERF_SCENE || null,
+  // What the page actually ran on (a WebGPU request that fell back says so here).
+  renderer: renderer ? renderer.chosen : 'webgl2',
+  rendererReason: renderer ? renderer.reason : null,
+  adapter: renderer ? renderer.adapter || null : null,
   fpsMedian: med(fps),
   peakHeapGiB: Number((peakHeap / 1024 ** 3).toFixed(2)),
   // The question the wasm64 conversion exists to answer. If a real content load stays under
