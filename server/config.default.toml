@@ -288,6 +288,15 @@ peerStoryIsolation = true
 # the peer runs the quest scripts that read those globals, and NPCs it simulates would act on a
 # fresh game's values. It also drops a peer journal entry that names no character.
 peerWorldSeedOnly = false
+# OT3-350: with scriptClasses off the peer runs every script, so the Great House stronghold stage
+# scripts (Strong1/2/3, *_Construct, *_Complete, StrongholdServices: local scripts on the fort's
+# walls that enable/disable themselves from the Stronghold global) toggled the peer's walls from
+# whichever character's value it last heard, and fought the per-character stage facts. These ids
+# (a trailing * matches a prefix) go to the PEER alone as client-class in an otherwise all-"both"
+# table, so it never runs them; every client still runs every script, and a script the tables
+# class as world-class is never moved. Needs the tables (script-classes.json); [] = off. Ignored
+# when scriptClasses is on (the full table already says where each script runs).
+peerClientScripts = ["strong*"]
 # OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
 # the Mournhold weather machine). "character" (default): the running character's own, kept on
 # their doc, applied on their engine and their party followers' over the shared weather; the

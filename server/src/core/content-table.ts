@@ -162,6 +162,21 @@ const DEFAULT_NOTABLE_ITEMS = [
  *  analysis.onActivate); present only when there is at least one. */
 export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[] }
 
+/** OT3-350: with [sharing] scriptClasses off, the table the SIM PEER gets: every script the game
+ *  data classes runs everywhere ('both', what an empty table means), except the ids matching
+ *  `patterns` (exact, or a prefix with a trailing *), which are 'client': the peer skips them.
+ *  World-class ids are never moved (the world's scripts stay the peer's). Undefined when there is
+ *  no table or nothing matches -- the peer then gets no table at all, exactly as before. */
+export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patterns: readonly string[]): ScriptClassLists | undefined {
+  if (!table || patterns.length === 0) return undefined;
+  const pats = patterns.map((p) => p.toLowerCase());
+  const hit = (id: string) => pats.some((p) => (p.endsWith('*') ? id.startsWith(p.slice(0, -1)) : id === p));
+  const client: string[] = [];
+  const both: string[] = [...table.world];
+  for (const id of [...table.client, ...table.both]) (hit(id.toLowerCase()) ? client : both).push(id);
+  return client.length > 0 ? { world: [], client, both } : undefined;
+}
+
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
 export class ContentTable {

@@ -10,6 +10,9 @@ import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import type { PluginApi } from '../src/plugins/api';
 import type { Config } from '../src/config';
+import { peerOnlyScriptClasses } from '../src/core/content-table';
+import { Quests } from '../src/core/quests';
+import type { Player } from '../src/core/players';
 
 function fakeApi(journals: Record<number, Record<string, number>>, party: Record<number, number[]>, guestView = true) {
   return {
@@ -78,4 +81,34 @@ test('end to end: the guest sees the owner\'s chest and can neither take nor put
   assert.equal((await op(b, 4, 'put', 'ash_yam')).ok, true);
   a.close(); b.close();
   await a.closed; await b.closed;
+});
+
+// OT3-350: with [sharing] scriptClasses off the peer ran the stronghold stage scripts against
+// whichever character's Stronghold value it last heard. It now gets a table of its own in which
+// only those are client-class (it skips them); everything else stays 'both', world ids are kept.
+test('OT3-350: the peer alone is told not to run the stronghold stage scripts', () => {
+  const table = { world: ['strongholdwives', 'lookout'], client: ['strong1', 'strong2_construct', 'main_quest'], both: ['strongzero', 'ambient'] };
+  const out = peerOnlyScriptClasses(table, ['strong*'])!;
+  assert.deepEqual(out.client.sort(), ['strong1', 'strong2_construct', 'strongzero']);
+  assert.deepEqual(out.world, []);
+  assert.deepEqual(out.both.sort(), ['ambient', 'lookout', 'main_quest', 'strongholdwives'], 'a world-class strong* id is never moved');
+  assert.equal(peerOnlyScriptClasses(table, []), undefined);
+  assert.equal(peerOnlyScriptClasses(undefined, ['strong*']), undefined);
+  assert.equal(peerOnlyScriptClasses(table, ['nomatch']), undefined, 'nothing matches: no table at all, as before');
+  assert.deepEqual(peerOnlyScriptClasses(table, ['STRONG1'])!.client, ['strong1'], 'exact ids, any case');
+
+  // Sent to a system peer only, and only when the full table is off.
+  const sent: { who: string; body: Record<string, unknown> }[] = [];
+  const mk = (who: string, system: boolean) => ({ system, peer: { sendEvent: (_n: string, b: Record<string, unknown>) => sent.push({ who, body: b }) } }) as unknown as Player;
+  const q = new Quests({ scriptClasses: () => undefined, peerScriptClasses: () => out } as unknown as ConstructorParameters<typeof Quests>[0]);
+  q.sendScriptClasses(mk('human', false));
+  assert.equal(sent.length, 0, 'clients keep running every script');
+  q.sendScriptClasses(mk('peer', true));
+  assert.deepEqual(sent.map((s) => s.who), ['peer']);
+  assert.deepEqual((sent[0]!.body.client as string[]).sort(), ['strong1', 'strong2_construct', 'strongzero']);
+  // With the full table on, that table goes to everyone instead.
+  sent.length = 0;
+  const full = { world: ['w'], client: ['c'], both: [] };
+  new Quests({ scriptClasses: () => full, peerScriptClasses: () => out } as unknown as ConstructorParameters<typeof Quests>[0]).sendScriptClasses(mk('peer', true));
+  assert.deepEqual(sent[0]!.body.world, ['w']);
 });

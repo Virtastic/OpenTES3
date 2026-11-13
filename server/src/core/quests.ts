@@ -185,6 +185,8 @@ export interface QuestCtx {
   harness?: boolean;
   // OT3-282: the script-class table to ship at join; undefined = none (switch off or no table).
   scriptClasses?(): ScriptClassLists | undefined;
+  /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
+  peerScriptClasses?(): ScriptClassLists | undefined;
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
@@ -603,7 +605,7 @@ export class Quests {
   // (the table is game data and is never baked into the browser build). Chunked: the client
   // collects parts 1..parts and applies the whole table once, on the last.
   sendScriptClasses(player: Player): void {
-    const table = this.ctx.scriptClasses?.();
+    const table = this.ctx.scriptClasses?.() ?? (player.system === true ? this.ctx.peerScriptClasses?.() : undefined);
     if (!table) return;
     // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
     const all: [keyof ScriptClassLists, string][] = [];

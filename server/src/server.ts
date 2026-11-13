@@ -12,7 +12,7 @@ import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
 import { logProfileCheck } from './configcheck';
 import { AccountStore } from './core/accounts';
-import { ContentTable } from './core/content-table';
+import { ContentTable, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
@@ -1125,6 +1125,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
   });
+  // OT3-350: built once per loaded table (the table object changes only on a reload).
+  let peerClassesOf: { table: ScriptClassLists | undefined; out: ScriptClassLists | undefined } | undefined;
+  const peerScriptClasses = (): ScriptClassLists | undefined => {
+    if (config.sharing.scriptClasses) return undefined;
+    const table = contentTable.scriptClasses;
+    if (!peerClassesOf || peerClassesOf.table !== table) peerClassesOf = { table, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts) };
+    return peerClassesOf.out;
+  };
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
@@ -1152,6 +1160,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyMembers: (acct) => social.partyMembers(acct), // OT3-90; social is built below, called later
     busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
+    peerScriptClasses: () => peerScriptClasses(), // OT3-350
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
     factionCheck: config.limits.factionCheck,

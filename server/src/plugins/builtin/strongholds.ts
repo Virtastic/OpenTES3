@@ -7,7 +7,14 @@
 // server shows them the OWNER's copy of the cell (worldstate viewAs: their taken items, their
 // chests) and refuses every take and put there with 'guest'. The owner, anyone who has the
 // quest themselves, and strangers outside the owner's party are unaffected.
-// The built stages are enable/disable state, which is world-wide already (backlog 218).
+// OT3-350 (DECISIONS-V2 OT3-422: per character): the built stages are the enable/disable of the
+// fort's walls by their local scripts (Strong1/2/3, *_Construct, *_Complete), which read the
+// character's own Stronghold global. The phase tables list those refs (tools/scan-quests.mjs
+// reaches them through the Stronghold quest global: ~405 refs in -5,-5 / -5,9 / 10,1 and the
+// manor interiors), so a client's toggle is that character's fact (phase/capture.ts), not the
+// shared doc's; the peer's own copy of the scripts is not run ([sharing] peerClientScripts) and
+// the peer holds each character's walls as phase-tagged refs. A deleted character's facts go with
+// it, which releases the stronghold.
 // ponytail: interiors only, matched by cell name; the exterior stronghold cells have no
 // containers of the owner's to protect.
 
