@@ -3839,7 +3839,12 @@ export class WorldState {
       reply(false, 'guest', cont.stateSeq);
       return;
     }
-    if (op === 'put' && this.contained(player)) {
+    // OT3-460: containment (quarantine, probation) stops a suspect account reaching SOMEONE ELSE. A put
+    // into this character's own per-character copy of a chest or corpse reaches nobody (containerView:
+    // only a purse, the peer and a character-less account share the row), so a new account may store its
+    // things; only a SHARED row (merchant, system) stays contained.
+    const ownCopy = !player.system && !!player.charId && cont.gold === undefined;
+    if (op === 'put' && !ownCopy && this.contained(player)) {
       metrics.containedActions.inc({ action: 'put' });
       log('warn', 'contain.put_refused', { player: player.name, account: player.accountKey, itemId });
       reply(false, 'contained', cont.stateSeq); // a container is how an item reaches someone else

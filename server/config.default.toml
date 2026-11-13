@@ -497,7 +497,7 @@ maxMsgBytes = 262144              # ws maxPayload; larger frames drop the socket
 helloTimeoutMs = 45000
 loginPerMinPerIp = 5              # auth attempts (Register+Login) per IP per minute
 # H2: a new account's first hours. It cannot hand items to anyone (no drops, no container
-# puts in the shared world) and chats at most one line per 5 s. 0 = no probation.
+# puts into a shared row such as a merchant; its own per-character chest copy is allowed, OT3-460) and chats at most one line per 5 s. 0 = no probation.
 probationHours = 24
 # Where did that item come from? (OT3-278, src/core/itemsource.ts.) Every count increase a
 # client's inventory declaration shows is matched against what the server saw shortly before or

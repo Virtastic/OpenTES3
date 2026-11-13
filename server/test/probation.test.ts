@@ -63,3 +63,26 @@ test('H2: probationHours = 0 turns probation off', async (t) => {
   assert.ok(await drop(c, 2), 'with probation off a fresh account drops normally');
   c.close();
 });
+
+// OT3-460: probation guards the SHARED world. A put into the character's own per-character copy
+// of a chest reaches nobody, so a new tester may store their things; a merchant's purse row is one
+// shared shop and stays contained.
+const REF = { __refnum: { index: 4343, contentFile: 0 } };
+const MERCHANT = { __refnum: { index: 4344, contentFile: 0 } };
+const put = async (c: TestClient, ref: typeof REF, opId: number) => {
+  c.sendEvent('ContainerOpRequest', { ref, cellKey: '0,0', opId, op: 'put', itemId: 'iron_dagger', n: 1 });
+  return (await c.waitEvent('ContainerOpResult', (v) => (v as { opId?: number }).opId === opId)).value as { ok: boolean; reason?: string };
+};
+
+test('OT3-460: a probation account can put into its own chest view but not into a merchant', async (t) => {
+  const c = await boot(t, 24);
+  c.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [] });
+  await c.waitEvent('ContainerState');
+  assert.equal((await put(c, REF, 1)).ok, true, 'a new account could not store an item in a chest');
+  c.sendEvent('ContainerOpen', { ref: MERCHANT, cellKey: '0,0', contents: [], gold: 500 });
+  await c.waitEvent('ContainerState', (v) => (v as { gold?: number }).gold === 500).catch(() => undefined);
+  const r = await put(c, MERCHANT, 2);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'contained');
+  c.close();
+});
