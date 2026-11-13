@@ -14,6 +14,10 @@
 #   OPENMW_MP_UPSTREAM  play/server.py proxies the launcher's same-origin /auth, /worlds and
 #                       /w/ paths to this address -- the job Caddy does in front of a real
 #                       deployment. s170's gateway listens on 18700 (the scenario declares it).
+#
+# FRESH_SCENARIO picks the standalone scenario (default s170). s241 (OT3-427, a new player from
+# Discord sign-in to standing beside a friend) uses the same port and the same empty data dir:
+#   FRESH_SCENARIO=s241 bash ci/jenkins/run-fresh-install.sh
 set -euo pipefail
 
 SRC="${SRC:-/src}"
@@ -27,5 +31,8 @@ echo "==> fresh data dir: $FRESH_REL (empty)"
 
 export HARNESS_DOCKER_ARGS="-e OMW_FRESH_DATA=/repo/$FRESH_REL -e OPENMW_MP_UPSTREAM=127.0.0.1:$GW_PORT"
 export HARNESS_STANDALONE=1 # this script IS the standalone scenario
-export SCENARIOS=s170 LOG="wasm-build/harness-out/fresh-${BUILD_NUMBER:-local}.log"
+FRESH_SCENARIO="${FRESH_SCENARIO:-s170}"
+# s170 keeps the log name the Jenkinsfile archives (fresh-<build>.log); another scenario gets its own.
+SUFFIX=""; [ "$FRESH_SCENARIO" = s170 ] || SUFFIX="-$FRESH_SCENARIO"
+export SCENARIOS="$FRESH_SCENARIO" LOG="wasm-build/harness-out/fresh${SUFFIX}-${BUILD_NUMBER:-local}.log"
 exec "$(dirname "$0")/run-harness.sh"
