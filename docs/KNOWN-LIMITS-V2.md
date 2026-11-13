@@ -37,8 +37,8 @@ delay plus the round trip, a swing at a moving NPC lands where the NPC is on the
 where the attacker saw it. A player on 150 ms RTT misses more than in single player.
 
 Decision: accept TCP for the beta and 2.0; do not rewrite the transport. Measure first: `net/netdelay.ts`
-(env-driven delay/loss shaper for the harness) reproduces loss and latency; `omwmp_ws_*` RTT gauges and
-`socketRttMs` give the live number per socket. Re-evaluate WebTransport datagrams for poses only
+(env-driven delay/loss shaper for the harness) reproduces loss and latency; the heartbeat ping already measures RTT per socket
+(`socketRttMs`, `net/ws.ts`) and `omwmp_pong_timeout_drops_total` counts sockets lost to silence. Re-evaluate WebTransport datagrams for poses only
 when concurrent players pass about 500 or the playtest shows stalls on ordinary links. Latency
 compensation for melee (rewinding NPC position by the attacker's RTT) is a peer C++ change and is
 not scheduled. For testers: PLAYTEST.md lists it under known limits.
