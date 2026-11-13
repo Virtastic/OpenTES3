@@ -41,6 +41,10 @@ local infoEpoch = {} -- cellKey -> epoch learned as a NON-holder (M5 actor targe
 local puppetActors = {} -- refKey -> { obj, cellKey } (NPCs we puppet as a non-holder)
 
 local lastSnapshot = 0
+-- OT3-501 (peer cluster Stage 2): cells a cluster handover asked this peer to load (SimPrepare),
+-- reported back as CellsLoaded once their actors are active here. cellKey -> true.
+local pendingLoad = {}
+local lastLoadCheck = 0
 local lastMirror = 0
 local lastAttachSweep = 0
 local watchKillRecord = nil -- record whose shared kill tally the scenarios watch
@@ -838,6 +842,41 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         end
     end) end
     print('[mp] actor authority GRANTED for ' .. cellKey .. ' epoch ' .. tostring(data.epoch))
+end
+
+-- OT3-501 CLUSTER HANDOVER, the peer's two small parts (server.ts runClusterActions).
+-- SimPrepare {cells}: this peer is about to be granted these cells (they arrive in its anchors
+-- this pass); say when they are loaded, so the server freezes the old holder no earlier. A cell
+-- counts as loaded once one of its actors is active here; a cell with none is never reported
+-- and the server's load timeout covers it.
+actors.handlers.MP_SimPrepare = function(data)
+    if type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
+    pendingLoad = {}
+    for _, ck in ipairs(data.cells) do
+        if type(ck) == 'string' then pendingLoad[ck] = true end
+    end
+end
+
+function actors.reportLoaded()
+    local byCell = actorsByCell()
+    local done = {}
+    for ck in pairs(pendingLoad) do
+        if byCell[ck] and #byCell[ck] > 0 then done[#done + 1] = ck end
+    end
+    if #done == 0 then return end
+    for _, ck in ipairs(done) do pendingLoad[ck] = nil end
+    table.sort(done)
+    mp.sendEvent('CellsLoaded', { cells = done })
+end
+
+-- SimFreeze {cells}: these cells are about to be handed to another peer; snapshot the ones held
+-- here NOW (the periodic one may be 5 s old), so the next holder starts where they stand.
+actors.handlers.MP_SimFreeze = function(data)
+    if type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
+    for _, ck in ipairs(data.cells) do
+        local cell = type(ck) == 'string' and held[ck] or nil
+        if cell then guard.entry('actors.snapshotCell', snapshotCell, ck, cell.epoch) end
+    end
 end
 
 actors.handlers.MP_ActorAuthorityRevoke = function(data)
@@ -2024,6 +2063,10 @@ function actors.tick(now)
         for cellKey, cell in pairs(held) do
             guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch)
         end
+    end
+    if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then
+        lastLoadCheck = now
+        guard.step('actors.reportLoaded', actors.reportLoaded)
     end
 
     if now - lastMirror >= 0.5 then

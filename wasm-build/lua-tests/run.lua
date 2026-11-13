@@ -12620,6 +12620,60 @@ do
 end
 
 
+-- OT3-501 (peer cluster Stage 2): a cluster handover asks the new peer to report its cells loaded
+-- (SimPrepare -> CellsLoaded) and the old one for a fresh snapshot of what it holds (SimFreeze).
+print('OT3-501 actors.lua: SimPrepare reports loaded cells once, SimFreeze snapshots held cells now')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return false end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local function npc(id, gx, gy)
+    local o = { id = id, recordId = 'guard', contentFile = 'morrowind.esm', count = 1,
+      cell = { isExterior = true, gridX = gx, gridY = gy }, position = { x = 1, y = 2, z = 3 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    return o
+  end
+  package.loaded['openmw.world'].activeActors = { npc('a', 3, 4), npc('b', 5, 5) }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '3,4' end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '3,4', epoch = 5 })
+  local function named(n)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == n then out[#out + 1] = e.body end end
+    return out
+  end
+  env.calls.events = {}
+  actors.handlers.MP_SimFreeze({ cells = { '3,4', '9,9' } })
+  local snaps = named('ActorSnapshot')
+  check('SimFreeze: one snapshot, of the held cell only, at its epoch',
+    #snaps == 1 and snaps[1].cellKey == '3,4' and snaps[1].epoch == 5, tostring(#snaps))
+  env.calls.events = {}
+  actors.handlers.MP_SimPrepare({ cells = { '5,5', '7,7' } })
+  actors.reportLoaded()
+  local loaded = named('CellsLoaded')
+  check('SimPrepare: the cell whose actors are active is reported, the empty one is not',
+    #loaded == 1 and #loaded[1].cells == 1 and loaded[1].cells[1] == '5,5', tostring(#loaded))
+  env.calls.events = {}
+  actors.reportLoaded()
+  check('a reported cell is reported once', #named('CellsLoaded') == 0)
+  actors.handlers.MP_SimPrepare({ cells = {} })
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('the tick checks pending loads at most every 0.5 s',
+    src:find("if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then", 1, true) ~= nil)
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

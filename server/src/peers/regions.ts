@@ -34,9 +34,26 @@ export type Pos = { x: number; y: number; z: number };
 export type Anchor = Pos & { idle?: true };
 export type AnchorPlayer = Anchor & { cellKey: string };
 
+/** Who owns which cell: the static hand-cut RegionMap below, or the load-driven ClusterMap
+ *  (peers/cluster.ts, OT3-501). Everything downstream (partitionAnchors, peersNear, the anchor
+ *  pass) reads ownership through this, so both behave the same way to it. */
+export interface CellOwnership {
+  readonly ids: string[];
+  readonly size: number;
+  readonly defaultId: string;
+  regionOf(cellKey: string): string;
+  regionsNear(cellKey: string): string[];
+  regionsTouching(cellKey: string): string[];
+  learnDoor(interior: string, exteriorCell: string): boolean;
+  doorOf(interior: string): string | undefined;
+  /** OT3-501: every region that must LOAD this cell, owner first: the owner, plus a peer it is
+   *  being handed to (which loads it before it is granted). Absent = just the owner. */
+  loadersOf?(cellKey: string): string[];
+}
+
 const REGION_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
-export class RegionMap {
+export class RegionMap implements CellOwnership {
   private readonly defs: RegionDef[];
   private readonly doors = new Map<string, string>(); // interior cellKey -> exterior cellKey
   readonly defaultId: string;
@@ -149,22 +166,30 @@ export interface RegionAnchors {
  * sides; a cell is claimed only by its single owner.
  */
 export function partitionAnchors(
-  map: RegionMap,
+  map: CellOwnership,
   players: AnchorPlayer[],
   held: Iterable<string>,
 ): Map<string, RegionAnchors> {
   const out = new Map<string, RegionAnchors>();
   for (const id of map.ids) out.set(id, { anchors: [], interiors: [], claim: [] });
   for (const ck of held) {
-    const slot = out.get(map.regionOf(ck))!;
+    const owner = map.regionOf(ck);
+    const slot = out.get(owner)!;
     slot.claim.push(ck);
-    if (!parseExterior(ck)) slot.interiors.push(ck);
+    const interior = !parseExterior(ck);
+    if (interior) slot.interiors.push(ck);
+    // OT3-501: a peer a cluster is being handed to loads its interiors before it claims them.
+    if (interior && map.loadersOf) {
+      for (const r of map.loadersOf(ck)) if (r !== owner) out.get(r)?.interiors.push(ck);
+    }
   }
   for (const p of players) {
     if (!parseExterior(p.cellKey)) continue;
-    // An idle anchor holds only its own cell, so only that cell's region hears of it.
+    // An idle anchor holds only its own cell, so only that cell's region hears of it (and,
+    // OT3-501, a peer that cell is being handed to).
     if (p.idle) {
-      out.get(map.regionOf(p.cellKey))!.anchors.push({ x: p.x, y: p.y, z: p.z, idle: true });
+      const rs = map.loadersOf ? map.loadersOf(p.cellKey) : [map.regionOf(p.cellKey)];
+      for (const r of rs) out.get(r)?.anchors.push({ x: p.x, y: p.y, z: p.z, idle: true });
       continue;
     }
     for (const r of map.regionsTouching(p.cellKey)) out.get(r)!.anchors.push({ x: p.x, y: p.y, z: p.z });

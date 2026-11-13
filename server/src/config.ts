@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { log } from './log';
 import { parseDataOrigin } from './net/data-origin';
 import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
+import { parseClusterSettings, type ClusterSettings } from './peers/cluster';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -69,6 +70,10 @@ export interface Config {
     regions?: RegionDef[];
     /** With 2+ regions, keep one started-and-idle peer to promote on demand (default true). */
     warmSpare?: boolean;
+    /** OT3-501 (peer cluster Stage 2): `[simPeer.cluster]`, N interchangeable peers that own
+     *  cell clusters by load, with handover and failover (peers/cluster.ts). enabled = false
+     *  (default) = the static regions / the single 'world' peer, unchanged. */
+    cluster?: ClusterSettings;
     /** OT3-278 recovery (see "When the sim peer dies" in README): first / largest gap between
      *  attempts to bring a disabled peer back, and the slow gap for a hello refusal. */
     recoverRetryMinSec?: number;
@@ -703,6 +708,8 @@ function playerCap(t: Tree): number {
   if (!Number.isFinite(measured) || measured < 0) fail('[server].measuredCapacityPerRegion', 'a number >= 0 (0 = not measured)');
   let regions = 1;
   try { regions = Math.max(1, parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']).length); } catch { /* reported by [[simPeer.regions]] below */ }
+  // OT3-501: with [simPeer.cluster] each slot is one peer, like a region.
+  try { const c = parseClusterSettings((t['simPeer'] as Tree | undefined)?.['cluster']); if (c.enabled) regions = c.peers; } catch { /* reported below */ }
   return effectiveMaxPlayers(measured, regions, fallback);
 }
 
@@ -890,6 +897,14 @@ function validate(t: Tree): Config {
       })((t['simPeer'] as Tree | undefined)?.['cpuCores']),
       regions: (() => { try { return parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']); } catch (e) { return fail('[[simPeer.regions]]', String((e as Error).message)); } })(),
       warmSpare: optBool(t, 'simPeer', 'warmSpare', true),
+      cluster: (() => {
+        let c: ClusterSettings;
+        try { c = parseClusterSettings((t['simPeer'] as Tree | undefined)?.['cluster']); } catch (e) { return fail('[simPeer.cluster]', String((e as Error).message)); }
+        if (c.enabled && parseRegionDefs((t['simPeer'] as Tree | undefined)?.['regions']).length > 0) {
+          return fail('[simPeer.cluster]', 'enabled = true or [[simPeer.regions]], not both (clusters replace the hand-cut regions)');
+        }
+        return c;
+      })(),
       recoverRetryMinSec: optNum(t, 'simPeer', 'recoverRetryMinSec', 60),
       recoverRetryMaxSec: optNum(t, 'simPeer', 'recoverRetryMaxSec', 300),
       misconfigRetrySec: optNum(t, 'simPeer', 'misconfigRetrySec', 900),

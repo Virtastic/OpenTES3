@@ -1169,6 +1169,33 @@ alertAfterRecoveringSec = 600
 # [[simPeer.regions]]
 # id = "vvardenfell-east"
 # rects = [[1, -30, 30, 30]]
+#
+# CLUSTERS (OT3-501, peer cluster Stage 2): instead of hand-cut regions, `peers` interchangeable
+# peer slots (c0, c1, ...) own square patches of `clusterCells` x `clusterCells` exterior cells
+# (each with the interiors whose door is in it), assigned by load. A cluster with players in it is
+# handed between peers live: the new peer loads its cells (SimPrepare -> CellsLoaded, at most
+# loadTimeoutMs), the old one sends a fresh snapshot (SimFreeze, at most snapshotTimeoutMs), then
+# authority moves with a new epoch and no client ever sees the cell unheld. An empty cluster moves
+# at once. A slot whose peer is gone for failoverGraceSec has its clusters taken by the live ones
+# (from the last snapshot, <= 5 s old); `spares` warm spares are promoted into a dead slot first.
+# Every `rebalanceSec`, if the busiest peer scores over `imbalance` x the idlest (and by
+# minMoveScore; score = held cells + 2 per player, scaled up by a measured sim/real under 1), the
+# cluster that best halves the gap moves; a moved cluster stays put for moveCooldownSec. A cluster
+# unused for forgetSec is forgotten and placed afresh. Every slot's peer runs (~0.5 GB each).
+# OFF by default; not together with [[simPeer.regions]]. Proven by bots/run-playtest-soak.sh --stage2.
+# [simPeer.cluster]
+# enabled = false
+# peers = 4
+# clusterCells = 4
+# spares = 1
+# rebalanceSec = 30
+# imbalance = 1.5
+# minMoveScore = 4
+# moveCooldownSec = 120
+# loadTimeoutMs = 4000
+# snapshotTimeoutMs = 1000
+# failoverGraceSec = 5
+# forgetSec = 600
 
 # OT3-275: THE PHASE BUDGET. Each character holds per-cell facts (the smuggler is dead for them);
 # the peer simulates every ACTIVE phase of a cell side by side, refs tagged by phase key, and

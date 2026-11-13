@@ -1,0 +1,308 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-501 (peer cluster Stage 2): N interchangeable peers own cell clusters by load
+// ([simPeer.cluster], peers/cluster.ts): assignment, the prepare/freeze/grant handover, failover of
+// a dead peer's clusters and the rebalance plan. Off by default.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
+import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput } from '../src/peers/cluster';
+import { partitionAnchors } from '../src/peers/regions';
+import { loadConfig } from '../src/config';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const S = (over: Partial<ClusterSettings> = {}): ClusterSettings => ({ ...CLUSTER_DEFAULTS, enabled: true, peers: 3, ...over });
+const live = (...s: string[]): Set<string> => new Set(s);
+/** Stats for clusters keyed by cluster id: [cells, players]. */
+const stats = (m: ClusterMap, rows: [string[], number][]): Map<string, ClusterStats> => {
+  const out = new Map<string, ClusterStats>();
+  for (const [cells, players] of rows) {
+    const c = m.clusterOf(cells[0]!);
+    const st = out.get(c) ?? { cells: [], players: 0 };
+    st.cells.push(...cells);
+    st.players += players;
+    out.set(c, st);
+  }
+  return out;
+};
+const ring = (x: number, y: number): string[] => {
+  const out: string[] = [];
+  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(`${x + dx},${y + dy}`);
+  return out;
+};
+
+// ------------------------------------------------------------------- config
+
+test('[simPeer.cluster]: off by default; validated; not together with regions; capacity counts slots', () => {
+  assert.equal(parseClusterSettings(undefined).enabled, false);
+  assert.deepEqual(parseClusterSettings({}), { ...CLUSTER_DEFAULTS });
+  assert.equal(parseClusterSettings({ enabled: true, peers: 6 }).peers, 6);
+  assert.throws(() => parseClusterSettings({ peers: 1 }), /peers/);
+  assert.throws(() => parseClusterSettings({ clusterCells: 0 }), /clusterCells/);
+  assert.throws(() => parseClusterSettings({ imbalance: 0.5 }), /imbalance/);
+  assert.throws(() => parseClusterSettings({ peer: 3 }), /no setting "peer"/);
+  const dir = tmpDataDir();
+  assert.equal(loadConfig(dir).simPeer.cluster?.enabled, false, 'the playtest default is unchanged');
+  assert.equal(loadConfig(dir, { simPeer: { cluster: { enabled: true, peers: 4 } as never } }).simPeer.cluster?.peers, 4);
+  assert.throws(() => loadConfig(dir, { simPeer: { cluster: { enabled: true } as never, regions: [{ id: 'w', rects: [[0, 0, 1, 1]] }] as never } }), /not both/);
+  assert.equal(loadConfig(dir, { server: { maxPlayers: 10, measuredCapacityPerRegion: 30 }, simPeer: { cluster: { enabled: true, peers: 3 } as never } }).server.maxPlayers, 90);
+  assert.equal(isSpareKey('spare'), true);
+  assert.equal(isSpareKey(spareKey(2)), true);
+  assert.equal(isSpareKey('c0'), false);
+});
+
+// ------------------------------------------------------------------- ownership
+
+test('clusterOf: square exterior patches (floored), interiors follow a known door, else their own', () => {
+  const m = new ClusterMap(S({ clusterCells: 4 }), 0);
+  assert.equal(m.clusterOf('0,0'), 'e:0,0');
+  assert.equal(m.clusterOf('3,3'), 'e:0,0');
+  assert.equal(m.clusterOf('4,0'), 'e:1,0');
+  assert.equal(m.clusterOf('-1,-9'), 'e:-1,-3');
+  assert.equal(m.clusterOf('Seyda Neen, Census and Excise Office'), 'i:Seyda Neen, Census and Excise Office');
+  assert.equal(m.learnDoor('Arrille', '-2,-9'), true);
+  assert.equal(m.clusterOf('Arrille'), m.clusterOf('-2,-9'));
+  // An interior already owned as its own cluster keeps it (no owner change under a holder).
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  m.regionOf('Cave');
+  assert.equal(m.learnDoor('Cave', '10,10'), false);
+  assert.equal(m.clusterOf('Cave'), 'i:Cave');
+});
+
+test('assignment: nobody live = the default slot, not recorded; then neighbours stay together, the rest spread', () => {
+  const m = new ClusterMap(S({ clusterCells: 4 }), 0);
+  assert.equal(m.regionOf('1,1'), 'c0');
+  assert.equal(m.ownerOfCluster('e:0,0'), undefined, 'not recorded with no live peer');
+  m.step(0, { live: live('c1', 'c2'), clusters: new Map() });
+  const a = m.regionOf('1,1');
+  assert.ok(a === 'c1' || a === 'c2');
+  assert.equal(m.regionOf('5,1'), a, 'the neighbouring cluster joins its neighbour\'s peer');
+  const far = m.regionOf('40,40');
+  assert.notEqual(far, a, 'an unrelated cluster goes to the least-loaded peer');
+});
+
+test('regionsNear / partitionAnchors: the owner claims; a handover target loads but does not claim', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2 }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  m.learnDoor('Arrille', '1,1');
+  m.regionOf('1,1');
+  m.step(1, { live: live('c0', 'c1'), clusters: new Map() });
+  const st = stats(m, [[ring(1, 1), 1], [['Arrille'], 1]]);
+  assert.deepEqual(m.begin('e:0,0', 'c1', 1, { clusters: st }).map((a) => a.kind), ['prepare']);
+  assert.deepEqual(m.loadersOf('1,1'), ['c0', 'c1']);
+  assert.deepEqual(m.regionsNear('1,1'), ['c0', 'c1']);
+  const parts = partitionAnchors(m, [{ cellKey: '1,1', x: 9000, y: 9000, z: 0 }], [...ring(1, 1), 'Arrille']);
+  assert.equal(parts.get('c0')!.claim.length, 10, 'the ring and the interior whose door is in the cluster');
+  assert.equal(parts.get('c1')!.claim.length, 0, 'nothing is claimed before the grant');
+  assert.deepEqual(parts.get('c1')!.interiors, ['Arrille'], 'the target loads the cluster\'s interior too');
+  assert.equal(parts.get('c1')!.anchors.length, 1, 'the target loads around the player meanwhile');
+});
+
+// ------------------------------------------------------------------- handover
+
+function twoSlots(over: Partial<ClusterSettings> = {}) {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2, ...over }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  m.regionOf('1,1');
+  const st = stats(m, [[ring(1, 1), 1]]);
+  const input = (now: number, extra: Partial<StepInput> = {}): StepInput =>
+    ({ live: live('c0', 'c1'), clusters: st, heldBy: (ck) => (m.regionOf(ck) === 'c0' ? 'c0' : undefined), ...extra });
+  m.step(10, input(10));
+  return { m, st, input };
+}
+
+test('handover: prepare -> CellsLoaded -> freeze (fresh snapshots of what the old peer holds) -> grant', () => {
+  const { m, st, input } = twoSlots();
+  assert.deepEqual(m.begin('e:0,0', 'c1', 100, { clusters: st })[0], { kind: 'prepare', cluster: 'e:0,0', from: 'c0', to: 'c1', cells: [...ring(1, 1)].sort() });
+  assert.deepEqual(m.step(200, input(200)), [], 'still loading');
+  assert.equal(m.noteLoaded('c0', ring(1, 1)), false, 'only the target reports');
+  assert.equal(m.noteLoaded('c1', ring(1, 1).slice(0, 4)), false);
+  assert.equal(m.noteLoaded('c1', ring(1, 1)), true, 'every cell loaded: go on now');
+  const fr = m.step(300, input(300));
+  assert.equal(fr.length, 1);
+  assert.equal(fr[0]!.kind, 'freeze');
+  assert.equal(m.regionOf('1,1'), 'c0', 'the old peer still owns it while freezing');
+  assert.equal(m.freezeDeadline, 300 + CLUSTER_DEFAULTS.snapshotTimeoutMs);
+  let ready = false;
+  for (const ck of ring(1, 1)) ready = m.noteSnapshot('c0', ck);
+  assert.equal(ready, true);
+  const g = m.step(450, input(450));
+  assert.deepEqual(g, [{ kind: 'granted', cluster: 'e:0,0', from: 'c0', to: 'c1', gapMs: 150, tookMs: 350 }]);
+  assert.equal(m.regionOf('1,1'), 'c1');
+  assert.deepEqual(m.loadersOf('1,1'), ['c1']);
+  assert.equal(m.inFlight, undefined);
+});
+
+test('handover timeouts: no load report and no snapshot still finish, flagged', () => {
+  const { m, st, input } = twoSlots({ loadTimeoutMs: 1000, snapshotTimeoutMs: 500 });
+  m.begin('e:0,0', 'c1', 100, { clusters: st });
+  assert.deepEqual(m.step(1000, input(1000)), []);
+  assert.equal(m.step(1100, input(1100))[0]!.kind, 'freeze');
+  assert.deepEqual(m.step(1400, input(1400)), []);
+  const g = m.step(1600, input(1600))[0]!;
+  assert.equal(g.kind, 'granted');
+  assert.equal((g as { timedOut?: string }).timedOut, 'snapshot', 'the last timeout is the one reported');
+  assert.equal(m.regionOf('1,1'), 'c1');
+});
+
+test('an empty cluster moves at once (cold); one handover at a time', () => {
+  const { m } = twoSlots();
+  const was = m.regionOf('21,21');
+  const other = was === 'c0' ? 'c1' : 'c0';
+  const st = stats(m, [[ring(1, 1), 1], [['21,21'], 0]]);
+  assert.deepEqual(m.begin('e:5,5', other, 100, { clusters: st }), [{ kind: 'moved', cluster: 'e:5,5', from: was, to: other, why: 'cold' }]);
+  assert.equal(m.regionOf('21,21'), other);
+  assert.equal(m.begin('e:0,0', 'c1', 100, { clusters: st })[0]!.kind, 'prepare');
+  assert.deepEqual(m.begin('e:5,5', was, 100, { clusters: { get: () => ({ cells: ['21,21'], players: 1 }) } as never }), [], 'a second handover waits');
+});
+
+// ------------------------------------------------------------------- failover
+
+test('failover: a dead slot keeps its clusters through the grace, then they go to a live slot', () => {
+  const { m, st } = twoSlots({ failoverGraceSec: 5 });
+  assert.equal(m.regionOf('1,1'), 'c0');
+  assert.deepEqual(m.step(1000, { live: live('c1'), clusters: st }), []);
+  assert.deepEqual(m.step(5999, { live: live('c1'), clusters: st }), []);
+  assert.deepEqual(m.step(6000, { live: live('c1'), clusters: st }), [{ kind: 'moved', cluster: 'e:0,0', from: 'c0', to: 'c1', why: 'failover' }]);
+  assert.equal(m.regionOf('1,1'), 'c1');
+  // Back up: nothing moves back by itself (the rebalance evens things out).
+  assert.deepEqual(m.step(7000, { live: live('c0', 'c1'), clusters: st }), []);
+  assert.equal(m.regionOf('1,1'), 'c1');
+});
+
+test('failover mid-handover: the old peer dying completes to the target at once; the target dying aborts', () => {
+  let h = twoSlots();
+  h.m.begin('e:0,0', 'c1', 100, { clusters: h.st });
+  assert.deepEqual(h.m.step(200, { live: live('c1'), clusters: h.st }), [{ kind: 'moved', cluster: 'e:0,0', from: 'c0', to: 'c1', why: 'failover' }]);
+  assert.equal(h.m.regionOf('1,1'), 'c1');
+  h = twoSlots();
+  h.m.begin('e:0,0', 'c1', 100, { clusters: h.st });
+  assert.deepEqual(h.m.step(200, { live: live('c0'), clusters: h.st }), [{ kind: 'aborted', cluster: 'e:0,0', from: 'c0', to: 'c1', why: 'target peer down' }]);
+  assert.equal(h.m.regionOf('1,1'), 'c0');
+  assert.deepEqual(h.m.loadersOf('1,1'), ['c0']);
+});
+
+// ------------------------------------------------------------------- rebalance
+
+test('rebalance: moves the cluster that best halves the gap off the hottest peer, then cools down', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2, rebalanceSec: 10, moveCooldownSec: 100 }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  for (const ck of ['1,1', '21,21', '41,41']) m.regionOf(ck);
+  const st = stats(m, [[ring(1, 1), 3], [ring(21, 21), 1], [['41,41'], 0]]);
+  // Before rebalanceSec: nothing. All three are c0's; c1 just came up.
+  assert.deepEqual(m.step(5_000, { live: live('c0', 'c1'), clusters: st }), []);
+  const acts = m.step(10_000, { live: live('c0', 'c1'), clusters: st });
+  // scores: c0 = 15 + 11 + 1 = 27, c1 = 0; gap/2 = 13.5: e:0,0 (15) would just swap the hot peer;
+  // e:5,5 (11) is the best fit.
+  assert.deepEqual(acts, [{ kind: 'prepare', cluster: 'e:5,5', from: 'c0', to: 'c1', cells: [...ring(21, 21)].sort() }]);
+  // While it is in flight no other move starts.
+  assert.deepEqual(m.step(20_000, { live: live('c0', 'c1'), clusters: st }).filter((a) => a.kind === 'prepare'), []);
+});
+
+test('rebalance: balanced peers and a single heavy cluster stay put; a slow peer counts heavier', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2, rebalanceSec: 1 }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  m.regionOf('1,1');
+  const one = stats(m, [[ring(1, 1), 5]]);
+  assert.deepEqual(m.step(2_000, { live: live('c0', 'c1'), clusters: one }), [], 'one hub cluster cannot be split');
+  m.regionOf('21,21');
+  const two = stats(m, [[ring(1, 1), 1], [ring(21, 21), 1]]);
+  assert.equal(m.regionOf('21,21'), 'c1', 'the new cluster went to the idle peer');
+  assert.deepEqual(m.step(4_000, { live: live('c0', 'c1'), clusters: two }), [], 'balanced');
+  // Equal work, but c1 runs at a quarter of real time: it reads 4x as loaded.
+  m.regionOf('41,41');
+  const three = stats(m, [[ring(1, 1), 1], [ring(21, 21), 1], [['41,41'], 0]]);
+  m.step(6_000, { live: live('c0', 'c1'), clusters: three, simReal: (s) => (s === 'c1' ? 0.25 : 1) });
+  const st = m.status();
+  assert.ok(st.slots.find((x) => x.slot === 'c1')!.score > st.slots.find((x) => x.slot === 'c0')!.score);
+});
+
+test('a cluster unused for forgetSec is forgotten and assigned afresh next time', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2, forgetSec: 60 }), 0);
+  m.step(0, { live: live('c0', 'c1'), clusters: new Map() });
+  m.regionOf('1,1');
+  assert.ok(m.ownerOfCluster('e:0,0'));
+  m.step(59_000, { live: live('c0', 'c1'), clusters: new Map() });
+  assert.ok(m.ownerOfCluster('e:0,0'));
+  m.step(60_000, { live: live('c0', 'c1'), clusters: new Map() });
+  assert.equal(m.ownerOfCluster('e:0,0'), undefined);
+});
+
+// ------------------------------------------------------------------- on the wire
+
+function fakeChild(): ChildProcess {
+  const c = new EventEmitter() as unknown as ChildProcess;
+  Object.assign(c, { pid: 4245, stdout: null, stderr: null, kill: () => true });
+  return c;
+}
+async function until(what: string, fn: () => boolean, ms = 15_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test('on the wire: a live cluster is handed between peers without a dormant moment, and a dead peer\'s clusters fail over', async (t) => {
+  const PASS = 'peer-secret-cluster';
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 16 },
+      simPeer: { cluster: { enabled: true, peers: 2, spares: 0, clusterCells: 4, rebalanceSec: 1, moveCooldownSec: 0,
+        loadTimeoutMs: 5_000, snapshotTimeoutMs: 1_500, failoverGraceSec: 0.5 } as never } },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  // A peer logs in under the account its slot was spawned with (the supervisor maps it back).
+  await until('c0 spawned', () => spawned.includes('c0'));
+  const c0 = await TestClient.simPeer(server.port, PASS, 'simpeer-c0');
+  t.after(() => c0.close());
+  const join = async (name: string, cell: string, x: number, y: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const w = await c.joinAsNew(name);
+    c.playerId = w['playerId'] as number;
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(cell, x, y, 0);
+    return c;
+  };
+  type Grant = { cellKey: string; epoch: number };
+  const near = await join('Near', '1,1', 8192 + 4096, 8192 + 4096);
+  const far = await join('Far', '21,21', 21 * 8192 + 4096, 21 * 8192 + 4096);
+  // Only c0 is up: it gets both clusters.
+  const g0 = ((await c0.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === '21,21', 15_000)).value as Grant).epoch;
+  await c0.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === '1,1', 15_000);
+  // c1 comes up; the rebalance moves one cluster to it through prepare -> load -> freeze -> grant.
+  await until('c1 spawned', () => spawned.includes('c1'));
+  const c1 = await TestClient.simPeer(server.port, PASS, 'simpeer-c1');
+  const prep = (await c1.waitEvent('SimPrepare', undefined, 15_000)).value as { cells: string[] };
+  const moving = prep.cells.includes('21,21') ? '21,21' : '1,1';
+  const watcher = moving === '21,21' ? far : near;
+  watcher.inbox.events.length = 0;
+  c1.sendEvent('CellsLoaded', { cells: prep.cells });
+  const freeze = (await c0.waitEvent('SimFreeze', undefined, 10_000)).value as { cells: string[] };
+  assert.ok(freeze.cells.includes(moving), 'the old peer is asked for a fresh snapshot of the moving cells');
+  const epochOf = (ck: string): number | undefined => server.world.epochOf(ck);
+  // A fresh snapshot of the player's cell, distinguishable from the periodic one.
+  c0.sendEvent('ActorSnapshot', { cellKey: moving, epoch: epochOf(moving)!, actors: [{ ref: { index: 5, contentFile: 0 }, x: 1, y: 2, z: 3, rotZ: 0, hp: 42 }] });
+  const grant = (await c1.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === moving, 10_000)).value as
+    Grant & { snapshot: { actors: Record<string, { hp: number }> } };
+  assert.equal(Object.values(grant.snapshot.actors)[0]?.hp, 42, 'the new holder starts from the fresh snapshot');
+  if (moving === '21,21') assert.ok(grant.epoch > g0, 'a new epoch fences the old peer');
+  await c0.waitEvent('ActorAuthorityRevoke', (v) => (v as Grant).cellKey === moving, 5_000);
+  await new Promise((r) => setTimeout(r, 300));
+  const infos = watcher.inbox.events.filter((e) => e.name === 'ActorAuthorityInfo' && (e.value as { cellKey: string }).cellKey === moving);
+  assert.ok(infos.length > 0, 'the player is told the new holder');
+  assert.ok(infos.every((e) => (e.value as { holderId?: number }).holderId === c1.playerId),
+    'never "holder lost" in between: clients keep their puppets');
+  assert.equal(server.world.holderOf(moving), c1.playerId);
+
+  // FAILOVER: c1 drops; after the grace its clusters go back to c0, from the last snapshot.
+  c1.close();
+  await c0.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === moving && (v as Grant).epoch > grant.epoch, 15_000);
+  assert.equal(server.world.holderOf(moving), c0.playerId);
+  assert.ok(spawned.includes('c0') && spawned.includes('c1'), 'every slot is started');
+});

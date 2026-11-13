@@ -214,6 +214,8 @@ export interface ServerCtx {
   regionOfCell?(cellKey: string): string;
   /** Run an anchor/claim pass now instead of waiting for the next periodic one. */
   onPeerJoined?(): void;
+  /** OT3-501: a peer reported cells loaded (CellsLoaded {cells}) for a cluster handover. */
+  onCellsLoaded?(peer: Player, value: LValue | undefined): void;
   onPlayerJoined?(player: Player): void; // presence at once (server.ts one-character-one-world)
   /** Send this player their chat scrollback. Absent = no history configured. */
   replayChat?(player: Player): void;
@@ -1121,6 +1123,11 @@ export class Connection implements Peer {
       log('info', 'conn.downed_item_observed', { player: this.player.name, name });
     }
     if (this.ctx.world.handleEvent(this.player, name, value)) return; // M3/M4 family
+    if (name === 'CellsLoaded') {
+      // OT3-501: a peer a cluster is being handed to reports the cells it has loaded (system only).
+      if (this.isSystem) this.ctx.onCellsLoaded?.(this.player, value);
+      return;
+    }
     if (name === 'AvatarStatsBatch') {
       // Phase 4A: the peer's avatar bar reports (system-only; forgeries dropped inside).
       handleAvatarStatsBatch(this.ctx.stateCtx, this.player, value);

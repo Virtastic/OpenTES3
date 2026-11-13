@@ -7,7 +7,7 @@
 # container (tier2 image, single mode) on a throwaway docker volume; bots run on the host with
 # soak.ts --attach; results land in --out; bots/soak-verdict.ts judges them and sets the exit code.
 #
-#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation|--stage1]
+#   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation|--stage1|--stage2]
 #
 # Profiles (bots/soak-profiles.ts; `npx tsx bots/soak-profiles.ts list`):
 #   playtest   WITH THE PLAYTEST CONFIG. capacity: town10 town30 (one Balmora cell) | spread30 | mixed30, 5 min each
@@ -33,6 +33,12 @@
 #            set STAGE1_REGIONS2 / STAGE1_REGIONS4 to [[simPeer.regions]] TOML cut from the Stage-0
 #            heat map (OT3-443) when there is one. PIN_CORES="2,3,4,5,6" pins each peer to a core.
 #            The profile's config (and --config) still applies; each step adds its [simPeer] keys.
+# --stage2   OT3-501 peer cluster Stage 2 ([simPeer.cluster]: 4 peer slots + 1 spare, rebalance every
+#            15 s), OSG_STATS on, 5 minutes:
+#            s2_cluster4_spread60                  60 bots on spread20: clusters spread and migrate
+#                                                  (omwmp_cluster_handovers_total, _handover_gap_seconds)
+#            s2_cluster4_kill30                    30 bots; at KILL_AFTER s (default 150) one peer is
+#                                                  kill -9'd (kill.txt): its clusters fail over (cluster.moved)
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
 #           --gates simRealMin=0.95,peerFrameP99MaxMs=50,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
@@ -56,7 +62,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER="$(dirname "$HERE")"
 
 NETEM=''
-IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0
+IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0 STAGE2=0
 MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,13 +75,14 @@ while [ $# -gt 0 ]; do
     --gates) GATES_SPEC="$2"; shift 2 ;;
     --stage1) STAGE1=1; shift ;; # OT3-500
     --netem) NETEM="$2"; shift 2 ;; # OT3-444
+    --stage2) STAGE2=1; shift ;; # OT3-501
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
     --iso-bots) ISO_BOTS="$2"; shift 2 ;;
     --iso-minutes) ISO_MINUTES="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '4,52p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '4,58p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -94,7 +101,7 @@ if [ -n "${PHASE_TABLES:-}" ] && [ "$DRY" = 0 ] && [ ! -f "$PHASE_TABLES/phase-r
   echo "PHASE_TABLES=$PHASE_TABLES has no phase-refs.json" >&2; exit 2
 fi
 # --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
-if [ "$STAGE1" = 1 ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
+if [ "$STAGE1" = 1 ] || [ "$STAGE2" = 1 ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
 NETEM_IMAGE="${NETEM_IMAGE:-nicolaka/netshoot}"
@@ -160,6 +167,21 @@ if [ "$STAGE1" = 1 ]; then
     "s1_phased100|capacity|100|--cellkeys spread20 --layout spread --bots 100 --minutes ${MINUTES:-10}|phased"
   )
 fi
+if [ "$STAGE2" = 1 ]; then
+  OSG_STATS=1
+  M="${MINUTES:-5}"
+  STEPS=(
+    "s2_cluster4_spread60|capacity|60|--cellkeys spread20 --layout spread --bots 60 --minutes $M|cluster4"
+    "s2_cluster4_kill30|capacity|30|--cellkeys spread20 --layout spread --bots 30 --minutes $M|cluster4kill"
+  )
+fi
+# OT3-501: the [simPeer.cluster] table a Stage-2 step adds (after the [simPeer] keys, like the regions).
+STAGE2_CLUSTER="[simPeer.cluster]
+enabled = true
+peers = 4
+spares = 1
+rebalanceSec = 15
+moveCooldownSec = 60"
 META=(--profile "$PROFILE")
 [ -n "$GATES_SPEC" ] && META+=(--gates "$GATES_SPEC")
 [ -n "$BASE_CONFIG" ] && META+=(--base "$BASE_CONFIG")
@@ -174,7 +196,7 @@ step_sim_keys() { # $1 stage-1 config name -> key lines
   case "$1" in ring|regions4ring) echo 'ringMargin = 7168' ;; esac
   return 0
 }
-step_regions() { case "$1" in regions2) printf '%s\n' "$STAGE1_REGIONS2" ;; regions4ring) printf '%s\n' "$STAGE1_REGIONS4" ;; esac; return 0; }
+step_regions() { case "$1" in regions2) printf '%s\n' "$STAGE1_REGIONS2" ;; regions4ring) printf '%s\n' "$STAGE1_REGIONS4" ;; cluster4|cluster4kill) printf '%s\n' "$STAGE2_CLUSTER" ;; esac; return 0; }
 add_under() { # $1 table name, $2 key lines; stdin TOML -> stdout
   local tbl="$1" keys="$2" body; body="$(cat)"
   [ -z "$keys" ] && { printf '%s\n' "$body"; return 0; }
@@ -275,6 +297,7 @@ for s in "${STEPS[@]}"; do
   REGIONS=1
   if [ -n "$SPROF" ]; then
     REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1
+    case "$SPROF" in cluster4*) REGIONS=4 ;; esac # OT3-501: one peer per cluster slot
   fi
   if [ "$DRY" = 1 ]; then
     echo "+ write $CFG:${SPROF:+ (stage 1: $SPROF, $REGIONS region(s))}"
@@ -330,11 +353,24 @@ for s in "${STEPS[@]}"; do
   # shellcheck disable=SC2086 # ARGS is a word list by construction (no spaces inside a value)
   SOAK=(npx tsx bots/soak.ts --attach "$PORT" --metrics-token "$TOKEN" --container "$C" --content "$CONTENT"
         --prefix "${NAME}_${RUN_ID//-/_}_" --json "$DIR/rows.jsonl" $ARGS "${EXTRA[@]}")
+  # OT3-501 failover step: kill -9 the second peer process (not Node) part-way through.
+  KILLER=''
+  if [ "$SPROF" = cluster4kill ]; then
+    KILL_CMD='for d in /proc/[0-9]*; do tr "\0" " " < "$d/cmdline" 2>/dev/null | grep -q -- "--skip-menu" && echo "${d#/proc/}"; done | sort -n | sed -n 2p'
+    if [ "$DRY" = 1 ]; then echo "+ after ${KILL_AFTER:-150}s: docker exec $C kill -9 <second peer pid> -> kill.txt"
+    else
+      ( sleep "${KILL_AFTER:-150}"; P="$(docker exec "$C" sh -c "$KILL_CMD" 2>/dev/null || true)"
+        if [ -n "$P" ]; then docker exec "$C" kill -9 "$P" && echo "$(date -u +%FT%T.%3NZ) killed peer pid $P" > "$DIR/kill.txt"
+        else echo "no second peer process found" > "$DIR/kill.txt"; fi ) &
+      KILLER=$!
+    fi
+  fi
   if [ "$DRY" = 1 ]; then printf '+ (cd %q &&' "$SERVER"; printf ' %q' "${SOAK[@]}"; printf ') > %q 2>&1\n' "$DIR/soak.out"; RC=0
   else
     set +e; (cd "$SERVER" && "${SOAK[@]}") > "$DIR/soak.out" 2>&1; RC=$?; set -e
     tail -n 25 "$DIR/soak.out"
   fi
+  if [ -n "$KILLER" ]; then kill "$KILLER" 2>/dev/null || true; wait "$KILLER" 2>/dev/null || true; fi
   ENDED="$(date -u +%FT%T.%3NZ)"
   if [ "$DRY" = 0 ]; then
     scrape "$TOKEN" "$DIR/metrics.after.txt"

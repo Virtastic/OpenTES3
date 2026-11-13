@@ -110,7 +110,8 @@ import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { SimHealth } from './core/simhealth';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
-import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer } from './peers/regions';
+import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
+import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
 import { FactAdmin } from './phase/factadmin';
@@ -956,6 +957,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278: assigned once the supervisor exists (below); /status and the dashboard read it.
   let simHealthImpl: SimHealth | undefined;
   let simRegionsImpl: () => Record<string, ReturnType<SimHealth['snapshot']>> | null = () => null;
+  let clusterStatusImpl: () => ReturnType<ClusterMap['status']> | null = () => null; // OT3-501
   let regionOfImpl: (cellKey: string) => string | null = () => null;
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
@@ -1639,6 +1641,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       peers: peerHealthImpl(),
       sim: simHealthImpl?.snapshot() ?? null, // OT3-278: up / restarting / recovering, and why
       simRegions: simRegionsImpl(), // OT3-301: the same per region ([[simPeer.regions]] only)
+      cluster: clusterStatusImpl(), // OT3-501: slots, clusters per slot, the handover in flight
     }),
     reports: async (limit) => ({
       reports: (await moderation.reports.list(Math.min(Math.max(1, limit || 20), 100))).map(reportView),
@@ -2017,12 +2020,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // the scale ramp ever shows frame time going superlinear in anchored cells.
   // REGIONS (OT3-77/202). Each region has its own peer, keyed by region id; the default region
   // is 'world', so a deployment with no [[simPeer.regions]] is the one-peer world it always was.
-  const regionMap = new RegionMap(config.simPeer.regions ?? []);
+  // OT3-501 (peer cluster Stage 2): [simPeer.cluster] enabled replaces the hand-cut regions with
+  // N slots (c0 ..) that own cell clusters by load, with handover and failover (peers/cluster.ts).
+  // Off by default; config.ts refuses it together with [[simPeer.regions]].
+  const clusterCfg = config.simPeer.cluster?.enabled === true ? config.simPeer.cluster : undefined;
+  const cluster = clusterCfg ? new ClusterMap(clusterCfg) : undefined;
+  const regionMap: CellOwnership = cluster ?? new RegionMap(config.simPeer.regions ?? []);
+  if (cluster) clusterStatusImpl = () => cluster.status();
   ctx.regionOfCell = (cellKey) => regionMap.regionOf(cellKey);
   const SPARE_KEY = 'spare';
   // [simPeer].warmSpare: one extra peer, started and hello'd but holding nothing, promoted into
   // the first region that needs a peer (skips the ~11 s cold start). Only meaningful with 2+ regions.
-  const wantSpare = (): boolean => regionMap.size > 1 && config.simPeer.warmSpare !== false;
+  // OT3-501: in cluster mode, [simPeer.cluster] spares of them (spare, spare2, ...).
+  const wantSpare = (): boolean => (cluster ? clusterCfg!.spares > 0 : regionMap.size > 1 && config.simPeer.warmSpare !== false);
+  const spareKeys = (): string[] => (!wantSpare() ? [] : cluster ? Array.from({ length: clusterCfg!.spares }, (_, i) => spareKey(i)) : [SPARE_KEY]);
   // OT3-301: per-region outage judgement (only with 2+ regions; filled in where simHealth is
   // built, below). regionNeeded = regions that owned a held cell on the last pass.
   const regionHealth = new Map<string, SimHealth>();
@@ -2032,7 +2043,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const regionHasPeer = (region: string): boolean => roster.inWorld().some((p) => {
     if (p.system !== true) return false;
     const k = simPeers.keyOfAccount(p.name);
-    return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && k !== SPARE_KEY);
+    return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && !isSpareKey(k));
   });
   const lastPeerOfRegion = new Map<string, number>();
   const peerOfRegion = (region: string): Player | undefined => {
@@ -2042,7 +2053,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // The default region also accepts a peer this supervisor did not spawn (the harness
       // pre-starts its own; an operator may too): any system peer not keyed to a region.
       ?? (region === regionMap.defaultId
-        ? sys.filter((pp) => { const k = simPeers.keyOfAccount(pp.name); return !isRegionKey(k) && k !== SPARE_KEY; })
+        ? sys.filter((pp) => { const k = simPeers.keyOfAccount(pp.name); return !isRegionKey(k) && !isSpareKey(k); })
             .sort((a, b) => a.id - b.id)[0]
         : undefined);
     // A FLIP ORPHANS THE LOSER'S CELLS. When the supervisor's own peer joins beside one an
@@ -2514,6 +2525,60 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (now) peerSeen = true;
     return now || (!config.simPeer.enabled && !peerSeen);
   };
+  // OT3-501: carry out what the cluster scheduler decided (peers/cluster.ts step).
+  let clusterTimer: NodeJS.Timeout | undefined;
+  let clusterPassQueued = false;
+  const clusterPassSoon = (): void => {
+    if (clusterPassQueued) return;
+    clusterPassQueued = true;
+    setImmediate(() => { clusterPassQueued = false; simPeerPass(); });
+  };
+  const runClusterActions = (acts: ClusterAction[], now: number): void => {
+    for (const a of acts) {
+      switch (a.kind) {
+        case 'prepare':
+          // The target loads the cells from this pass's SimAnchors; this asks it to say when.
+          peerOfRegion(a.to)?.peer.sendEvent('SimPrepare', { cells: a.cells });
+          log('info', 'cluster.handover_start', { cluster: a.cluster, from: a.from, to: a.to, cells: a.cells.length });
+          break;
+        case 'freeze':
+          // A fresh snapshot now, not one up to 5 s old (actors.lua MP_SimFreeze).
+          peerOfRegion(a.from)?.peer.sendEvent('SimFreeze', { cells: a.cells });
+          log('info', 'cluster.handover_freeze', { cluster: a.cluster, from: a.from, to: a.to, cells: a.cells.length });
+          break;
+        case 'granted':
+          metrics.clusterHandovers.inc({ result: a.timedOut ? `timeout_${a.timedOut}` : 'ok' });
+          metrics.clusterHandoverGap.observe({}, a.gapMs / 1000);
+          log('info', 'cluster.handover_granted', { cluster: a.cluster, from: a.from, to: a.to, gapMs: a.gapMs, tookMs: a.tookMs, ...(a.timedOut ? { timedOut: a.timedOut } : {}) });
+          break;
+        case 'moved':
+          metrics.clusterMoves.inc({ why: a.why });
+          log(a.why === 'failover' ? 'warn' : 'info', 'cluster.moved', { cluster: a.cluster, from: a.from, to: a.to, why: a.why });
+          break;
+        case 'aborted':
+          metrics.clusterHandovers.inc({ result: 'aborted' });
+          log('warn', 'cluster.handover_aborted', { cluster: a.cluster, from: a.from, to: a.to, why: a.why });
+          break;
+      }
+    }
+    // The freeze ends by the snapshot arriving (noteSnapshot) or by this deadline, whichever is
+    // first; either runs the pass that grants.
+    const due = cluster?.freezeDeadline;
+    if (due !== undefined && clusterTimer === undefined) {
+      clusterTimer = setTimeout(() => { clusterTimer = undefined; simPeerPass(); }, Math.max(0, due - now) + 20);
+      clusterTimer.unref?.();
+    }
+  };
+  if (cluster) {
+    world.onActorSnapshot = (p, cellKey) => {
+      if (p.system === true && cluster.noteSnapshot(regionOfPeer(p), cellKey)) clusterPassSoon();
+    };
+    ctx.onCellsLoaded = (p, value) => {
+      const raw = value instanceof Map ? value.get('cells') : undefined;
+      const cells = raw instanceof Map ? [...raw.values()].filter((c): c is string => typeof c === 'string' && c.length <= 128).slice(0, 512) : [];
+      if (cluster.noteLoaded(regionOfPeer(p), cells)) clusterPassSoon();
+    };
+  }
   const simPeerPass = (): void => {
     if (!config.simPeer.enabled) return;
     // humansInWorld, NOT inWorld: the peer itself is in-world, so counting it would keep the
@@ -2700,6 +2765,28 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const here = new Set(humans.map((p) => p.id));
     for (const id of [...lastExterior.keys()]) if (!here.has(id)) lastExterior.delete(id);
     for (const id of [...lastRegionOf.keys()]) if (!here.has(id)) lastRegionOf.delete(id);
+    // OT3-501: the cluster scheduler moves ownership BEFORE the split, so this pass's SimAnchors
+    // and claims already follow a handover (the target loads the cells; a grant flips the claim).
+    if (cluster) {
+      const stats = new Map<string, ClusterStats>();
+      const statOf = (c: string): ClusterStats => {
+        let st = stats.get(c);
+        if (!st) { st = { cells: [], players: 0 }; stats.set(c, st); }
+        return st;
+      };
+      for (const ck of held) statOf(cluster.clusterOf(ck)).cells.push(ck);
+      for (const p of humans) statOf(cluster.clusterOf(p.cellKey!)).players++;
+      runClusterActions(cluster.step(now, {
+        live: new Set(cluster.ids.filter((s) => regionHasPeer(s))),
+        clusters: stats,
+        simReal: (s) => peerLoad.sample(s, now)?.simReal,
+        heldBy: (ck) => {
+          const h = world.holderOf(ck);
+          const hp = h !== undefined ? roster.get(h) : undefined;
+          return hp?.system === true ? regionOfPeer(hp) : undefined;
+        },
+      }), now);
+    }
     // The split: each region's peer gets its own SimAnchors (a player near a border anchors both
     // sides), and claims only the cells it owns.
     const parts = partitionAnchors(regionMap, anchorPlayers, held);
@@ -2712,14 +2799,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // OT3-301: a region in an outage keeps its peer wanted even once nobody stands in it (its
       // players were sent to the reconnect screen); otherwise nothing would ever restart it and
       // their re-entry would be refused for ever. Back up, it idles and is reaped as usual.
-      if (r === regionMap.defaultId || parts.get(r)!.claim.length > 0 || regionInOutage(r)) {
+      // OT3-501: in cluster mode every slot runs (the scheduler only assigns clusters to live peers).
+      if (cluster !== undefined || r === regionMap.defaultId || parts.get(r)!.claim.length > 0 || regionInOutage(r)) {
         // OT3-301: the default region too, once its own peer is gone and no other system peer
         // (an operator's or the harness's unkeyed one) serves it. It was excluded only because
         // the default region also accepts such a peer, and promoting over one would flip
         // its cells to the spare; regionHasPeer guards exactly that. At boot the spare is not
         // hello'd yet (it starts after the default one), so a first start is still cold.
-        if (!simPeers.has(r) && (r !== regionMap.defaultId || !regionHasPeer(r)) && simPeers.promote(SPARE_KEY, r)) {
-          log('info', 'simpeer.spare_promoted', { region: r });
+        if (!simPeers.has(r) && (r !== regionMap.defaultId || !regionHasPeer(r))) {
+          const spare = spareKeys().find((k) => simPeers.promote(k, r));
+          if (spare !== undefined) log('info', 'simpeer.spare_promoted', { region: r, spare });
         }
         // Where the peer's own avatar boots: a real player's position, so a cold boot lands on
         // ground that exists. Exteriors only (backlog 382).
@@ -2730,10 +2819,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           : undefined);
       } else simPeers.markIdle(r);
     }
-    if (wantSpare()) simPeers.ensure(SPARE_KEY);
-    // Retire any peer that is neither a region nor the spare (the fan-out era, or an operator's
+    for (const k of spareKeys()) simPeers.ensure(k);
+    // Retire any peer that is neither a region nor a spare (the fan-out era, or an operator's
     // stale supervisor state).
-    for (const k of simPeers.keys()) if (k !== SPARE_KEY && !regionMap.ids.includes(k)) simPeers.markIdle(k);
+    const spares = new Set(spareKeys());
+    for (const k of simPeers.keys()) if (!spares.has(k) && !regionMap.ids.includes(k)) simPeers.markIdle(k);
     simPeers.sweep();
 
     for (const r of regionMap.ids) {
@@ -2783,6 +2873,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
       // AUTHORITY FOR EVERY CLAIMED CELL, on the owning region's peer. Diffed so epochs are stable.
       for (const gone of [...rt.claimed].filter((c) => !own.has(c))) {
+        // OT3-501 HANDOVER: a cell that now belongs to ANOTHER live peer is entered by that peer
+        // first, so the leave below hands it straight over (authority.ts handTo, epoch + 1, with
+        // the snapshot just stored) instead of going dormant: a dormant moment tells every client
+        // the holder is lost, and each drops all its puppets to local AI (actors.lua #295).
+        const nextOwner = regionMap.regionOf(gone);
+        const nextPeer = nextOwner !== r ? peerOfRegion(nextOwner) : undefined;
+        if (nextPeer && nextPeer.id !== peerPlayer.id) world.authorityEnter(nextPeer, gone);
         world.authorityLeave(peerPlayer.id, gone, true);
         rt.claimed.delete(gone);
       }
@@ -2925,7 +3022,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     alertAfterMs: Math.max(0, config.simPeer.alertAfterRecoveringSec ?? 600) * 1000, // OT3-301
   });
   const feedSimHealth = (): void => simHealth.update(
-    roster.inWorld().some((p) => p.system === true && simPeers.keyOfAccount(p.name) !== SPARE_KEY),
+    roster.inWorld().some((p) => p.system === true && !isSpareKey(simPeers.keyOfAccount(p.name))),
     simPeers.disabledState);
   simHealthImpl = simHealth;
   // OT3-301: ONE REGION'S PEER DOWN. With [[simPeer.regions]] each region is judged too, the
@@ -3122,8 +3219,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         actors: load?.actors ?? null,
       };
     });
-    return wantSpare() ? [...rows, { region: SPARE_KEY, running: simPeers.has(SPARE_KEY), holderId: null,
-      heldCells: 0, frameP50: null, frameP99: null, simReal: null, actors: null, spare: true }] : rows;
+    return [...rows, ...spareKeys().map((k) => ({ region: k, running: simPeers.has(k), holderId: null,
+      heldCells: 0, frameP50: null, frameP99: null, simReal: null, actors: null, spare: true }))];
   };
   let peerRolling = false;
   peerRollImpl = () => {

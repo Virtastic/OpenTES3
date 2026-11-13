@@ -811,6 +811,8 @@ export class WorldState {
   // The cells simPeerPass has the peer holding right now (anchors and the ring around each
   // player). Set by server.ts; absent (tests, no peer) = none.
   peerHolds?: (cellKey: string) => boolean;
+  /** OT3-501: the holder's ActorSnapshot of a cell was stored (a cluster handover waits on it). */
+  onActorSnapshot?: (p: Player, cellKey: string) => void;
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[] }) => void;
@@ -2140,6 +2142,7 @@ export class WorldState {
         return;
       }
       this.authority.setSnapshot(cellKey, { actors: lToJs(actors) as JsLike });
+      this.onActorSnapshot?.(player, cellKey);
       return;
     }
     // OT3-278: A CHARACTER IN CREATION TALKS ONLY TO ITS OWN ACTORS. It never holds a cell

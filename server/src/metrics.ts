@@ -461,6 +461,17 @@ export const metrics = {
   // sent on to the peer that owns the player's cell. Zero with one region.
   combatBorderRouted: reg(
     new Counter('omwmp_combat_border_routed_total', 'Border hits on a non-canonical avatar routed to the canonical region peer.', [])),
+  // OT3-501 (peer cluster Stage 2, [simPeer.cluster] only): cluster handovers between peers.
+  // result: ok | timeout_load (the new peer never reported every cell loaded) | timeout_snapshot
+  // (the old peer's fresh snapshot did not arrive in time) | aborted (the target peer went down).
+  clusterHandovers: reg(
+    new Counter('omwmp_cluster_handovers_total', 'Live cluster handovers between sim peers, by result.', ['result'])),
+  // From the freeze (fresh snapshot asked of the old peer) to the grant on the new one.
+  clusterHandoverGap: reg(
+    new Histogram('omwmp_cluster_handover_gap_seconds', 'Freeze-to-grant time of a cluster handover.', [], [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5])),
+  // why: cold (nobody in it, moved at once) | failover (its peer was down past the grace).
+  clusterMoves: reg(
+    new Counter('omwmp_cluster_moves_total', 'Clusters moved to another sim peer without a live handover, by why.', ['why'])),
 
   // OT3-283: who caused a quest / object event (core/causer.ts). source: human | peer |
   // peer_charid | unattributed | unknown. A rising peer `unattributed` is a script path the
