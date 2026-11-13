@@ -1,4 +1,309 @@
-# WebGPU: spike (WG1, OT3-243) and decision (WG2, OT3-244)
+# WebGPU: opt-in renderer work (WG3-WG16), after the spike (WG1) and decision (WG2)
+
+## 2026-11-13: reopened as an opt-in track (OT3-245..OT3-258)
+
+The WG2 decision below (stay on WebGL2) still holds for what players get. The maintainer reopened
+the module as an **opt-in track that can never change default behaviour**: it was
+written on `ot3-webgpu-wave` and integrated onto `OpenTES3` on 2026-11-15 because every piece is
+behind the opt-in (`OMW_WEBGPU=1` bake, `?renderer=webgpu` page); the default engine and page are
+unchanged, so it costs the playtest head nothing. None of it is proven until an `OMW_WEBGPU=1` bake.
+
+The rules this work keeps:
+
+- **WebGL2 is the default and stays shipped.** A boot with no opt-in does exactly what it did:
+  no adapter probe, no new log line, no new telemetry field, the engine script is appended
+  synchronously, OSG draws on `#canvas`.
+- **The default bake is byte-for-byte unchanged.** WebGPU code is compiled and linked only with
+  `OMW_WEBGPU=1` (`wasm-build/link-openmw.sh`); with it unset the link line gains no argument
+  (`server/test/webgpu-build.test.ts` runs the exact expansion). `deploy/build-prod.sh` never
+  passes the flag.
+- **Opt-in only**: `?renderer=webgpu` (support, QA, harness), the saved setting
+  (`omwSetRenderer('webgpu')`), or a per-browser policy that ships empty.
+
+### Status per ticket
+
+| ticket | | status | where |
+|---|---|---|---|
+| OT3-245 | WG3 build | **done, unbaked** | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
+| OT3-246 | WG4 device bring-up | **done, unbaked** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
+| OT3-247 | WG5 shaders | planned | below |
+| OT3-248 | WG6 core scene | planned | below |
+| OT3-249 | WG7 sky/weather | planned | below |
+| OT3-250 | WG8 water | planned | below |
+| OT3-251 | WG9 shadows | planned | below |
+| OT3-252 | WG10 post-processing | planned | below |
+| OT3-253 | WG11 GUI and maps | planned | below |
+| OT3-254 | WG12 readback | planned | below |
+| OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
+| OT3-256 | WG14 harness modes | **done, unswept** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
+| OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
+| OT3-258 | WG16 rollout | **plumbing done**, plan below | policy/setting/telemetry in index.html, `deploy/mp-health.py` section |
+
+### WG3 decision: one dual-renderer engine, not two artifacts
+
+`OMW_WEBGPU=1` bakes ONE engine that carries both renderers and runs WebGL2 unless the page
+starts WebGPU. Why: the page can only learn whether an engine has WebGPU after instantiation
+(`Module._omw_webgpu_start` exists), and `onRuntimeInitialized` is the one hook that runs after
+that and before `main()` creates the GL context, so no stamp, marker file or second download path
+is needed; harness and deploy copy one set of files as today. Cost: the emdawnwebgpu JS glue and
+the WebGPU code ride in that engine's download. **Size delta: not measured** (first bake: compare
+`openmw.wasm`/`openmw.js` with and without the flag, raw and `.br`, and record here). The playtest
+and prod images are never baked with the flag, so players pay nothing.
+
+### WG4 bring-up: how the first WebGPU engine runs
+
+1. Page decides WebGPU (WG13) and loads the engine as usual.
+2. `onRuntimeInitialized` -> `omwRendererEngineReady(Module)`: engine has no
+   `_omw_webgpu_start` -> fall back (reason `engine-without-webgpu`). Otherwise it creates a
+   hidden `#canvas-gl-bringup`, sets `Module.canvas` (and `specialHTMLTargets['#canvas']`, which
+   the WebGPU bake exports) to it, marks `#canvas` with `data-omw-surface="webgpu"` and calls
+   `_omw_webgpu_start()`.
+3. The engine requests an adapter (high-performance, compatible with the surface) and a device
+   with the required + present optional features, logs `[gpu] adapter: vendor/arch (device;
+   description)` and `[gpu] features: have=.. missing=..`, configures the surface (preferred
+   format, opaque, `RenderAttachment|CopySrc`) and clears/presents it on every animation frame,
+   reconfiguring when the canvas size changes (resize and render-scale tiers both resize the
+   canvas, so both renderers get them the same way).
+4. OSG keeps drawing on WebGL2 on the hidden canvas: the game, menus and MP run; the player sees
+   the WebGPU clear colour. WG6 replaces the clear with the scene.
+
+Known limits of the bring-up: input that SDL binds to `#canvas` may land on the hidden GL canvas
+(display-only bring-up); the GL drawing buffer is off-screen work wasted until WG6.
+
+**The opt-in bake, locally** (Jenkins is retired; this is the CLAUDE.md engine command plus one
+build-arg, under the same build lock and memory guard, and tagged apart so it never replaces the
+default `morrowind:test`):
+
+```
+flock /tmp/omw-build.lock env DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 \
+  --build-arg TEST_HOOKS=1 --build-arg OMW_WEBGPU=1 -t morrowind:webgpu -f Dockerfile .
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 HARNESS_RENDERER=webgpu \
+  SCENARIOS="<ids>" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+`deploy/build-prod.sh` never passes `OMW_WEBGPU`, so a production engine is always the default one.
+
+**Verify at the first `OMW_WEBGPU=1` bake** (nothing here has been compiled with emdawnwebgpu):
+
+- emdawnwebgpu builds and links with MEMORY64 + pthreads + `-fwasm-exceptions` + mimalloc on
+  emsdk 6.0.1 (spike unknown 2). If not: repin in Dockerfile.builder64 and record it.
+- `webgpu.h` names used: `WGPUEmscriptenSurfaceSourceCanvasHTMLSelector`, `WGPUStringView`,
+  `*CallbackInfo` with `AllowSpontaneous`, `wgpuAdapterGetInfo`, `WGPUFeatureName_ClipDistances`,
+  `WGPUDeviceLostReason_CallbackCancelled`.
+- The `canvas[data-omw-surface="webgpu"]` selector resolves through `findCanvasEventTarget`.
+- SDL's GL context really lands on the hidden canvas (`[gl] renderer:` logs once, `#canvas` has
+  no WebGL context), and `EM_ASM` passes the device-lost message pointer correctly on wasm64.
+- `?renderer=webgpu` in Chrome on a desktop GPU: `[renderer] webgpu`, `[gpu] adapter`,
+  `[gpu] first frame presented`, main menu loop running (`window.__fps > 0`).
+- `?renderer=webgpu` on the DEFAULT engine: `[renderer] webgl2 (fallback ...: engine-without-webgpu)`
+  and an otherwise normal WebGL2 boot.
+
+### WG13: selection, fallback, device loss (done)
+
+Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage omw.renderer`) > policy
+(`OMW_RENDERER_POLICY`, `{"webgpu":[]}` = WebGL2 for every family) > WebGL2. `?renderer=auto`
+ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fallback from
+webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
+`no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
+`missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?renderer=`, which
+the SwiftShader harness mode needs), `device-lost-repeatedly` (two losses in this tab),
+`engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
+`kFeatures` of omw_webgpu.cpp; a test keeps the two equal.
+
+Device loss: the engine calls `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate
+destroy), which syncs saves, shows the same "Graphics context lost" overlay as a lost WebGL
+context and reloads; the log line contains "context lost", which smoke.mjs already matches (it
+now also matches "device lost"). The second loss in a tab reloads onto WebGL2.
+
+Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
+render scale resizes `#canvas`, which the WebGPU surface follows each frame.
+
+### WG14: harness modes (done, unswept)
+
+`SMOKE_GL=webgpu-gpu` (Vulkan on the box GPU) and `webgpu-swiftshader` (Chrome's SwiftShader
+Vulkan, CPU) in `wasm-build/gpu-modes.mjs`, used by mp-harness.mjs, smoke.mjs and perf-ab.mjs.
+Every other `SMOKE_GL` value returns null there and keeps its flags. A WebGPU mode appends
+`renderer=webgpu` to the game URL and mp-harness checks `window.__omwRenderer` twice (before the
+engine loads and once joined): a client that fell back stops the scenario with the reason and
+the adapter. `HARNESS_RENDERER=webgpu bash ci/jenkins/run-harness.sh` builds the harness image
+with `WEBGPU=1` (libvulkan1, mesa-vulkan-drivers, vulkan-tools) and picks the mode (gpu when the
+NVIDIA runtime is in use; without one, as on the laptop, it is SwiftShader). Left for the sweep: one screenshot scenario green in each mode (acceptance), and
+confirming the Chrome flags (taken from Chromium/Dawn CI, unverified here).
+
+### WG15: measurement (plumbing done, no numbers)
+
+```
+PERF_MACHINE=<box> PERF_SCENE=balmora node wasm-build/perf-ab.mjs gl2 "<url>" 60 >> perf.jsonl
+PERF_MACHINE=<box> PERF_SCENE=balmora SMOKE_GL=webgpu-gpu node wasm-build/perf-ab.mjs gpu "<url>" 60 >> perf.jsonl
+node wasm-build/perf-table.mjs perf.jsonl 0.05
+```
+
+Each line carries the renderer the page really used (a fallback is flagged, never counted as
+WebGPU), median/p99 of the 1 s engine frame-time samples and time to first frame. perf-table
+takes medians per (machine, scene, renderer) and prints the table and the verdict (cells where
+WebGPU is worse than tolerance, unpaired cells). Still to do, and only meaningful after WG6:
+the three-machine x three-scene runs (desktop dGPU, laptop iGPU, a Mac; Seyda Neen, Balmora,
+Vivec), download size delta (WG3), GPU time via `timestamp-query` (needs engine-side queries,
+WG6), GPU memory, and s11/s172 screenshot diffs with a tolerance. Until WG6 the WebGPU engine
+draws a clear colour, so only the harness/plumbing can be checked, not the comparison.
+
+### WG16: rollout plan
+
+1. **Now (this branch):** `?renderer=webgpu` and `omwSetRenderer('webgpu'|'webgl2'|null)`
+   (persists in localStorage, clears the device-loss count, reloads). Telemetry: an opted-in
+   boot adds ` renderer= rAsk= adapter= rFallback= gpuLost=` to `[telemetry]`; default boots add
+   nothing. `[renderer]` and `[gpu]` lines ship to /clientlog. `deploy/mp-health.py` prints a
+   renderer section (boots by choice, windows by renderer and adapter, device losses, frame time
+   by renderer) only when some boot opted in.
+2. **Settings UI (not done):** a "Renderer: Automatic / WebGL2 / WebGPU (experimental)" row in the
+   launcher's settings, shown only when the served engine has WebGPU (decide it from a build
+   stamp: `version-engine.sh` would stamp `__ENGINE_WEBGPU__` for an `OMW_WEBGPU=1` image), and
+   calling `omwSetRenderer`. Not built yet: no engine with WebGPU exists, and a visible switch to
+   a renderer that draws a clear colour is worse than none.
+3. **Volunteers:** only after WG6 + WG11 render a playable game and WG15 has a first table.
+   Bake an `OMW_WEBGPU=1` image for the test server only; announce `?renderer=webgpu`.
+4. **Per-browser default flip:** set `OMW_RENDERER_POLICY` (the JSON between the
+   `/*RENDERER_POLICY*/` markers; a deploy can rewrite it, no engine rebake) to
+   `{"webgpu":["chrome-desktop"]}` first, then `edge`, then others, each only where mp-health
+   shows fallback and device-loss rates and frame time no worse than WebGL2 for a week. Reverting
+   is the same edit back to `[]`.
+5. **WebGL2 stays** in every shipped build and boots on any failure; removing it is a separate
+   decision outside this module.
+
+## WG5-WG12: implementation plans (planned, not implemented)
+
+These need C++ in the renderer and shaders, which cannot be verified without bakes. Each is
+written as the order to do it in, the files, and the risks. Shared prerequisite for all of them:
+a **WebGPU backend under OSG** (route B in WG1): a recording layer that turns OSG's
+`StateSet`/`Drawable` draw traversal into WebGPU pipelines, bind groups and draws, beside the
+GL path, selected at runtime (`Module.__omwRenderer`). It lives in a new
+`openmw/components/wgpu/` (or an OSG patch), compiled only under `OMW_WEBGPU`.
+
+### WG5 (OT3-247) shaders: GLSL ES 3.00 to WGSL
+
+Inventory: 76 files under `openmw/files/shaders` (compatibility/ 39 incl. objects, terrain,
+groundcover, water, sky, shadowcasting, gui, bs/*, ripples_*.frag, luminance/*; core/ 6 incl.
+gui and four `.comp`: lighting/cluster, lighting/cull, ripples_blobber, ripples_simulate; lib/ 31
+includes) plus 4 `.omwfx` (adjustments, bloomlinear, debug, internal_distortion).
+
+Plan:
+1. **Log the permutation set** from WebGL2 runs: in `ShaderManager::getShader` (shadermanager.cpp
+   ~:820-946, after `@define` expansion and the GLES `$link` merge) print a hash + the define map
+   under a `?shaderlog=1` page flag; walk Seyda Neen, Balmora, an interior, water, rain, PP on.
+2. **Offline bake** (decided over a runtime translator: the translators are several MB of wasm):
+   a `wasm-build/bake-wgsl.sh` that feeds each logged permutation through glslang (GLSL ES 3.00
+   -> SPIR-V) and Tint (SPIR-V -> WGSL), validates, and writes `shaders/wgsl/<hash>.wgsl` into
+   fsroot (so openmw.data carries them). Tint over naga: Dawn's own frontend, same validator the
+   browser runs.
+3. **Binding layout** (WGSL has no loose uniforms): group 0 per-frame (view/proj, fog, sun,
+   time, shadow matrices), group 1 per-material (textures, samplers, material colours, alpha
+   ref), group 2 per-draw (model matrix, light indices) as a dynamic-offset UBO. A source pass
+   before glslang rewrites loose `uniform` declarations into these blocks (StateUpdater and
+   ShaderVisitor list which uniform comes from where).
+4. **omwfx**: `fx/pass.cpp:281-436` builds the GLES source; run its output through the same bake
+   when a technique is compiled for the first time (user techniques: offline only for shipped
+   ones; a user `.omwfx` on WebGPU is refused with a message until a runtime path exists).
+5. **Runtime**: ShaderManager on WebGPU looks up `<hash>.wgsl`; a miss logs the define map and
+   falls back to WebGL2 at the next boot (a sessionStorage flag `omw.wgslMiss`, read by WG13
+   beside the device-loss count).
+
+Risks: permutations missed by the walk (mitigation: the miss path + harness scenarios as the
+walk); `#extension`/`gl_FragData` and texture-array use the GLES merge already normalises;
+download size of the WGSL set (measure; brotli compresses WGSL well).
+
+### WG6 (OT3-248) core scene
+
+Order: textures -> pipelines -> objects -> terrain -> groundcover -> lights/fog -> actors.
+1. **Textures** (`resource/imagemanager.cpp:206, :269`): upload DXT as `bc1/2/3-rgba-unorm(-srgb)`
+   when `texture-compression-bc` (required by WG13 for now); BGRA swizzle on upload; mip chains
+   from the DDS (no generateMipmap on compressed data). Uncompressed: `writeTexture` + a mip
+   compute/blit pass. Later a CPU BC decode for mobile adapters (then BC can become optional).
+2. **Pipeline cache** keyed on (shader permutation hash, vertex layout, blend, depth/stencil,
+   cull, topology, colour formats). Warm-up during the loading screen; count creations per frame
+   and log `[gpu] pipelines created after warm-up: n` (acceptance: 0).
+3. **Draw recording**: replace the GL draw in `osg::State`/`Geometry::drawImplementation` for the
+   WebGPU path with recorded draws into a per-frame render pass; vertex/index buffers created once
+   per `osg::BufferObject` and updated with `writeBuffer`.
+4. **Uniform feed**: `sceneutil/stateupdater.cpp:154-181` (fog, lights) and lightmanager.cpp:63
+   write into the group-0/2 UBOs instead of `osg::Uniform`.
+5. Composite maps (`terrain/compositemaprenderer.cpp:68`) and object paging RTT on WebGPU render
+   targets; alpha-to-coverage (`renderingmanager.cpp:195`) maps to the pipeline's
+   `alphaToCoverageEnabled`.
+
+Risks: OSG's per-StateSet model means many pipelines; morph/skinned geometry
+(`morphgeometry.cpp:67`, npcanimation) updates buffers every frame (ring buffer); the scale of the
+OSG fork. This is the bulk of the 27-42 week estimate.
+
+### WG7 (OT3-249) sky and weather
+
+1. `skyutil.cpp:82`: quads/fans to an indexed triangle list (6 indices per quad) for sun, moons,
+   flashes, on both renderers (harmless on WebGL2, one code path).
+2. The six `syncSkyMaterialUniforms` sites (`skyutil.cpp:118-536`) write the material block of
+   group 1 instead of `osg_FrontMaterial` uniforms on WebGPU.
+3. Precipitation (`skyutil.cpp:1059-1072`, osgParticle): a per-frame ring vertex buffer sized for
+   the max particle count, `writeBuffer` per frame, no buffer creation after warm-up.
+4. Paused-chargen sky (`renderingmanager.cpp:359`) needs no change beyond 1-3; verify.
+Risk: low once WG6 exists.
+
+### WG8 (OT3-250) water
+
+1. Reflection/refraction RTT cameras (`water.cpp:270-287, :365-378`) on WebGPU render targets.
+2. Clip plane: with `clip-distances` (optional feature) emit `@builtin(clip_distances)` from the
+   vertex stage via a `useClipDistances` define; otherwise keep the `useGLES` uniform-discard path
+   (`objects.vert:65-102`).
+3. Ripples: `ripples.cpp:108-150` already chooses compute vs fragment; on WebGPU take the compute
+   path (`core/ripples_*.comp`, workgroup 16x16) through the WG5 bake, storage textures rgba16float;
+   log `[gpu] ripples: compute`.
+Risk: storage-texture format support (rgba16float is core for storage).
+
+### WG9 (OT3-251) shadows
+
+1. Keep all five web stabilisation changes in `mwshadowtechnique.cpp` (per-view latch :1243,
+   world-up basis :1908, fixed-size ortho :1999, texel snap :2762); only the format line (:557)
+   becomes `depth32float` (or `depth24plus`).
+2. Sampling: `texture_depth_2d_array` + `sampler_comparison` in the WG5 bake of
+   `shadows_fragment.glsl`; `shadowcasting.*` as a depth-only pipeline.
+3. Reversed-Z: decide here. Recommendation: adopt on WebGPU only (depth clear 0, compare
+   `greater`, float depth), check precision at max view distance, record in this file.
+4. Measure shadow-map memory against WebGL2 at the same `shadow map resolution`.
+
+### WG10 (OT3-252) post-processing
+
+1. Ping-pong canvas (`pingpongcanvas.cpp:319`, `pingpongcull.cpp`) on WebGPU render targets.
+2. MSAA under post on WebGPU only: multisampled colour+depth, resolve colour via
+   `resolveTarget`, resolve depth with a small shader pass (WebGPU can sample multisampled depth);
+   lift the `renderingmanager.cpp:1462` rule for WebGPU only.
+3. Normals MRT (`postprocessor.cpp:208`): a second colour attachment on WebGPU.
+4. Gamma pass (`postprocessor.cpp:512`): use an `-srgb` view format where the swapchain allows,
+   else keep the pass.
+5. omwfx through WG5 (see there); HUD toggles recompile through the pipeline cache.
+(Note: the separate WebGL2 "MSAA under post" refile, OT3-260, is cancelled.)
+
+### WG11 (OT3-253) GUI and maps
+
+1. MyGUI (`components/myguiplatform`): one dynamic vertex ring buffer per frame, scissor rects
+   per batch, `gui.vert/frag` via WG5; no buffer creation after warm-up (count it).
+2. Local map (`localmap.cpp:922`): fog texture updates with `writeTexture`; the RTT top-down
+   render through WG6.
+3. Global map (`globalmap.cpp:375`): overlay RTT on WebGPU targets.
+Order: GUI first (menus are needed to test anything else on WebGPU), maps after WG6.
+
+### WG12 (OT3-254) readback
+
+1. One async readback helper: copy the surface/RTT texture to a `MapRead` buffer (bytesPerRow
+   aligned to 256), `mapAsync`, unpad, flip to top-down RGBA, deliver one frame late through a
+   callback. The surface already has `CopySrc` (WG4).
+2. Callers: `screenshotmanager.cpp:84-106` (F12, save thumbnails: keep RGBA top-down so files
+   match WebGL2), `screencapture.cpp:136` (browser download), `localmap.cpp:1033-1053`
+   (diagnostic, can be dropped on WebGPU).
+3. Harness: `wasm-build/selftest.mjs` and `f10-gate.html` named in the ticket no longer exist;
+   nothing in the harness reads `GLctx` today. CDP `Page.captureScreenshot` (mp-harness
+   `screenshot`/`frameStats`) is compositor-level and should work on WebGPU: confirm in the
+   WG14 sweep with s11/s46/s171/s172/s174/s181 non-black.
+Risk: save thumbnails become async; the save path must wait for (or skip) the thumbnail.
+
+
+## Spike and decision (2026-11-02)
 
 Status: written 2026-11-02 on branch `ot3-webgpu`. This is a desk spike. No route was built or
 booted, so the "reaches the main menu" acceptance item is replaced by the written blockers
@@ -142,7 +447,7 @@ What would change it (the triggers for reopening):
 
 Owner sign-off is still needed. This document is the input, not the sign-off.
 
-## What this means for WG3..WG16
+## What this meant for WG3..WG16 (superseded 2026-11-13, see the status table at the top)
 
 | ticket | disposition |
 |---|---|
