@@ -978,6 +978,9 @@ export class Social {
     if (party && party.leader !== from) return 'not_leader';
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
+    // OT3-392: a stranger is invitable only when standing in this world (co-present) or listed
+    // in the party finder; a harasser who knows a handle cannot reach a player elsewhere.
+    if (!this.d.store.areFriends(from, targetAcct) && !this.d.store.isLfg(targetAcct) && !this.onlinePlayer(targetAcct)) return 'not_online';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
     this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });

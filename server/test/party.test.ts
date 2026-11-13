@@ -360,3 +360,9 @@ test('OT3-278: no account key reaches another client; the opaque id round-trips 
   assert.ok(!/"login-(alice|bob)"/.test(wire), 'an account key went on the wire: ' + wire.slice(0, 400));
   social.stop(); store.close();
 });
+
+test('OT3-392: a stranger who is not in this world, a friend or LFG-listed cannot be invited', () => {
+  const w = world();
+  const a = w.add('inva');
+  assert.equal(w.social.partyInvite(a, 'nobody-here'), 'not_online');
+});
