@@ -10,8 +10,6 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
-#include "../mwmp/puppets.hpp"
-
 #include "duration.hpp"
 #include "globals.hpp"
 #include "timestamp.hpp"

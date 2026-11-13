@@ -12364,10 +12364,6 @@ do
 end
 
 
-check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
-  #guardLines == 0, table.concat(guardLines, '\n        '))
-print('\n' .. guardSummary .. hookLine)
-
 print("global.lua -- chesttake:<net>:<id>* moves the whole stack natively (OT3-158, s431)")
 do
   local g = globalSrc()
@@ -12423,6 +12419,11 @@ do
     check('no chest says so instead of throwing', env.mirrors.chestTakeAll == 'no-chest')
   end
 end
+
+
+check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
+  #guardLines == 0, table.concat(guardLines, '\n        '))
+print('\n' .. guardSummary .. hookLine)
 
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
