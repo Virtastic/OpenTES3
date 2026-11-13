@@ -368,6 +368,11 @@ maxSaveBytesPerAccount = 536870912
 # Tribunal.esm and Bloodmoon.esm; each must hash-match EXACTLY. Accepted by default: the
 # server's own copies (vanilla-manifest.json). Add other genuine releases here, e.g.
 # esmHashes = ["Morrowind.esm:<64 hex sha256>", "Tribunal.esm:<64 hex sha256>"]
+# English GOTY 1.6.1820 (Steam, GOG, GOTY disc), for a server whose own data is another edition:
+#   "Morrowind.esm:5c3c8c2cbd20e25901b59b3ece33d36b7ef0e3d60ad8d11828bcc61a5ead1647",
+#   "Tribunal.esm:bc7345f1df41388401cbcca1e32e4497f04efda2de5f4418651a0b6b1798000d",
+#   "Bloodmoon.esm:bd27090d0e6ad4c1bf1abc83f1a2dac56fcc82cae7bfe8263c413fb301801357"
+# Other editions still to collect: docs/DATA-RELEASE.md "Collected hashes".
 esmHashes = []
 
 [economy]

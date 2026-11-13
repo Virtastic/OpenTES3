@@ -110,6 +110,24 @@ The world runs the server's own copy of the masters. Players reach it two ways:
 5. Add the release's sizes to `server/src/core/editions.ts` and `wasm-build/data-edition.json`
    so messages and the harness can name it (sizes only; never game content in the repo).
 
+### Collected hashes (OT3-156)
+
+Measured from the maintainer's `play/mwdata` (sizes match `data-edition.json`'s English GOTY 1.6.1820, the one build Steam, GOG and the GOTY disc all ship):
+
+| File | Size | SHA-256 |
+|---|---|---|
+| Morrowind.esm | 79837557 | `5c3c8c2cbd20e25901b59b3ece33d36b7ef0e3d60ad8d11828bcc61a5ead1647` |
+| Tribunal.esm | 4554200 | `bc7345f1df41388401cbcca1e32e4497f04efda2de5f4418651a0b6b1798000d` |
+| Bloodmoon.esm | 9631798 | `bd27090d0e6ad4c1bf1abc83f1a2dac56fcc82cae7bfe8263c413fb301801357` |
+
+A server running this edition already accepts these (its own copies); list them in
+`[locker] esmHashes` only on a server that runs another edition, so English GOTY owners are still
+admitted. **Still missing, needs a genuine copy of each:** the original 2002 retail disc
+(Morrowind 1.2.0722 / Tribunal 1.0 / Bloodmoon 1.0 unpatched), the Official Plugins-patched
+variants if their bytes differ from 1.6.1820, and localized editions (French, German, Spanish,
+Polish, Russian, Italian, Czech). Steam and GOG are assumed byte-identical to the GOTY disc
+(same sizes); confirm with a hash from each store copy.
+
 ### Tester-facing text (for the playtest invite)
 
 > You need Morrowind with Tribunal and Bloodmoon (the Game of the Year edition, English, from
