@@ -91,7 +91,7 @@ only after the session data below says so.
 | Same-cell jump over 1024 u (`[limits] sameCellJump`) | observe (default enforce) | counted, never snapped back | `omwmp_refused_total{check="same_cell_jump"}` | no honest jumps counted (trapdoors, Icarian Flight) |
 | Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | no honest reaches past 3000 u |
 | Fine paid outside an arrest (`[rules] fineGuardCheck`) | observe | counted, logged | log `quest.crime_drop_nonguard` | guards resolve reliably |
-| NPC position claims (`[limits] positionClaimCheck`) | enforce (default) | (enforce: a claim with no cause is dropped) | `omwmp_wire_checks_total{check="position"}` | already on; set observe if NPCs snap back for testers |
+| NPC position claims (`[limits] positionClaimCheck`) | observe (OT3-421) | a claim with no cause is counted and applied | `omwmp_wire_checks_total{check="position"}` | after a playtest whose counters show no false refusals |
 | Merchant purse changes (`[economy] merchantGoldCheck`) | enforce (default) | (enforce: needs the merchant conversation) | `omwmp_merchant_gold_refused_total` | already on |
 | Unheld/unknown puts into shared stock (`[economy] refuseUnownedPuts`) | on (default) | (refused; a private chest only counts) | `omwmp_unowned_puts_total{row}` | already on |
 | Trades by contained accounts (`[economy] containTrade`) | on (default) | (contained accounts cannot hand items over) | log `contain.trade_refused` | already on |

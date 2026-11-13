@@ -147,20 +147,19 @@ test('decided: per-character merchant purse, shared sun, no player collision, ad
   assert.equal(cfg.rules.partyCredit, 'adjacent');
 });
 
-test('decided: the kill-effect, faction, cure and reach checks observe; position claims stay enforced (OT3-389)', { skip }, () => {
+test('decided: the kill-effect, faction, cure, reach and position-claim checks observe (OT3-421)', { skip }, () => {
   const cfg = load(filled());
   assert.equal(cfg.sharing.killEffectCheck, 'observe');
   assert.equal(cfg.limits.factionCheck, 'observe');
   assert.equal(cfg.limits.cureCheck, 'observe');
   assert.equal(cfg.limits.reachCheck, 'observe');
-  assert.equal(cfg.limits.positionClaimCheck, 'enforce');
+  assert.equal(cfg.limits.positionClaimCheck, 'observe');
 });
 
 test('no check key is in enforce except the ones listed here', { skip }, () => {
   const cfg = load(filled()) as unknown as Record<string, Record<string, unknown>>;
-  // [economy] merchantGoldCheck and [limits] positionClaimCheck refuse only what cannot be honest
-  // (OT3-389 decision table, docs/PLAYTEST-OPS.md "Checks"): they stay at their enforce default.
-  const allowedEnforce = ['economy.merchantGoldCheck', 'limits.positionClaimCheck'];
+  // [economy] merchantGoldCheck: no decision moved it to observe; it stays at its default.
+  const allowedEnforce = ['economy.merchantGoldCheck'];
   const enforcing: string[] = [];
   for (const [section, body] of Object.entries(cfg)) {
     if (body === null || typeof body !== 'object' || Array.isArray(body) || body instanceof Set) continue;

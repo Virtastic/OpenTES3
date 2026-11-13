@@ -54,6 +54,10 @@ cureCheck = "observe"
 # Message-rate burst: 5 s of msgsPerSec, so a lag spike's backlog is not a kick (a kick needs a
 # 3 s sustained overrun). Same as the default; listed so nobody lowers it.
 msgsBurst = 300
+# ActorAI position claims with no cause the server saw (default "enforce"): observe for the
+# playtest, counted and let through (OT3-421: authority checks observe until a playtest shows no
+# false refusals).
+positionClaimCheck = "observe"
 
 [engine]
 # The engine the engine container serves. Empty = the first client to connect becomes the
@@ -132,7 +136,7 @@ allowRegistration = true
 # Kill effects from bystanders. "observe" = counted and applied (no tester loses a stage; data
 # for later); "enforce" = a co-fighter outside the killer's party loses the stage until relog.
 killEffectCheck = "observe"
-# [limits] cureCheck is set above, in [limits]; positionClaimCheck stays enforce (below, OT3-389).
+# [limits] cureCheck and positionClaimCheck are set above, in [limits].
 
 # =============================================================================== LEAVE
 # Defaults that are right for the playtest; listed so nobody changes them by accident.
@@ -150,7 +154,6 @@ killEffectCheck = "observe"
 # [limits] castCheck = "observe"         unpaid casts and cast rate counted; never refuses
 # [limits] reachCheck = "observe"        reaches past 800 u counted; never refuses
 # [rules]  fineGuardCheck = "observe"    fines outside an arrest counted
-# [limits] positionClaimCheck = "enforce"  an NPC move claim needs a cause the server saw
 # [economy] merchantGoldCheck = "enforce", refuseUnownedPuts = true, containTrade = true
 #                                        refuse only what cannot be honest (no merchant talk,
 #                                        an item the server's pack copy does not hold)
