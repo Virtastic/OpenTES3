@@ -260,7 +260,7 @@ for s in "${STEPS[@]}"; do
   if [ "$DRY" = 1 ]; then
     echo "+ write $CFG:${SPROF:+ (stage 1: $SPROF, $REGIONS region(s))}"
     profiles config "${CFGARGS[@]}" 2>&1 >/dev/null | sed 's/^/    /' || { say "the step config could not be made"; exit 2; }
-    if [ -n "$SPROF" ]; then { step_sim_keys "$SPROF"; step_regions "$SPROF"; [ "$SPROF" = phased ] && echo 'soakVariantsPerCell = 2'; } | sed 's/^/+   /'; fi
+    if [ -n "$SPROF" ]; then { step_sim_keys "$SPROF"; step_regions "$SPROF"; if [ "$SPROF" = phased ]; then echo '[phases] soakVariantsPerCell = 2'; fi; } | sed 's/^/+   /'; fi
   else
     profiles config "${CFGARGS[@]}" > "$CFG" 2> "$DIR/config.kept.txt" || { cat "$DIR/config.kept.txt" >&2; say "the step config could not be made"; exit 2; }
     if [ -n "$SPROF" ]; then stage1_config "$SPROF" < "$CFG" > "$CFG.s1" && mv "$CFG.s1" "$CFG"; fi
