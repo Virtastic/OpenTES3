@@ -235,6 +235,26 @@ test('a dialogue lock parks the NPC on the holder until it is released', async (
   await peer.waitEvent('ActorAI', (v) => (v as { hold?: boolean }).hold === false, 3000);
 });
 
+// OT3-446 (dialogue #11): a persuasion claim is bounded from the conversation-start modifier.
+// An instant +100 lands as one big step; the replay on re-entering the cell carries what was kept.
+test('a persuasion claim moves the modifier a bounded step from the conversation start', async (t) => {
+  const { server } = await boot(t);
+  const { a } = await twoInCell(server);
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 100, mod: 100 });
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
+  await a.waitEvent('DialogueLockResult');
+  a.sendCellChange('5,5', 0, 0, 0);
+  await a.waitEvent('PlayerCellChange');
+  a.inbox.events.length = 0;
+  a.sendCellChange('0,0', 0, 0, 0);
+  const back = (await a.waitEvent('ActorDisposition', (v) => (v as { personal?: number }).personal !== undefined)).value as { personal: number; disposition: number };
+  assert.ok(back.personal >= 50 && back.personal < 60, `an instant +100 is kept as one step (kept ${back.personal})`);
+  assert.equal(back.disposition, back.personal, 'the absolute value moves with the modifier (base 0 here)');
+  assert.ok(recentLogs(500, 'actor.disposition_bounded').length > 0, 'the clamp is logged');
+});
+
 test('dialogue lock', async (t) => {
   const { server } = await boot(t);
   const { a, b, aId } = await twoInCell(server);

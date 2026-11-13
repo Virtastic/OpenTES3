@@ -254,6 +254,11 @@ export class Quests {
   // OT3-269: `vphase` = the talker spoke to the variant of that phase (a fork), not the original:
   // the hold parks the copy they see, and the original is let go when ITS last talker leaves.
   private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string; parked?: boolean }>>();
+  // OT3-446: recentKey(ref, player) -> when that conversation began and this character's stored
+  // modifier over the shared base then (0 when none is stored): a persuasion claim is bounded
+  // from it. Kept past the release (the claim and the Goodbye race), until the next grant.
+  private readonly talkStarts = new Map<string, { since: number; m?: number }>();
+  private static readonly TALK_START_MS = 30 * 60_000;
   // OT3-278: recentKey(ref, player) -> when this player's park of that NPC began, and when
   // their last conversation with it ended (undefined while talking). A park is not renewed by
   // asking again until the player has been away from the NPC for the cap's length.
@@ -1594,6 +1599,12 @@ export class Quests {
     const now = Date.now();
     const park = busy === undefined && this.parkAllowed(ref.key, player.id, now);
     map.set(player.id, { cellKey, ref, at: now, ...(vphase !== undefined ? { vphase } : {}), parked: park });
+    if (!player.system) {
+      for (const [k, v] of this.talkStarts) if (now - v.since > Quests.TALK_START_MS) this.talkStarts.delete(k);
+      const stored = this.ctx.players?.getCached(player.charId)?.dispositions?.[ref.key];
+      const m = stored ? (stored.m ?? this.modOf(ref.key, stored.d)) : 0;
+      this.talkStarts.set(recentKey(ref.key, player.id), { since: now, ...(m !== undefined ? { m } : {}) });
+    }
     // Parked while anyone talks (within the cap); it turns to face the latest talker.
     if (park) this.holdForDialogue(ref, cellKey, true, player.id, vphase);
     else log('info', 'quests.dialogue_not_parked', { ref: ref.key, by: player.name, why: busy ?? 'park_cap' });
@@ -1784,6 +1795,12 @@ export class Quests {
   }
 
   // ------------------------------------------------- personal disposition (OT3-155)
+
+  /** OT3-446: when this player's live conversation with an NPC began, and their modifier then
+   *  (undefined when unknown: an older stored absolute value with no shared base heard). */
+  conversationStart(refKey: string, playerId: number): { since: number; m?: number } | undefined {
+    return this.talkStarts.get(recentKey(refKey, playerId));
+  }
 
   /** OT3-278: the shared base the cell's holder last broadcast for an NPC (worldstate.ts),
    *  to turn an older client's absolute value into a modifier. Wired in server.ts. */

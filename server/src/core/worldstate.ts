@@ -110,6 +110,10 @@ const MAX_POSITION_CLAIMS_PER_MIN = 5;
 // A scripted walk is a chain of short AITravel legs (Fargoth's lookout: seven in about a minute),
 // so it gets its own, wider bucket than a position or crime claim.
 const MAX_TRAVEL_CLAIMS_PER_MIN = 12;
+// OT3-446: how far a talker's disposition modifier may move from its conversation-start value:
+// one big step at once (a bribe, a result script's ModDisposition), then this much a second.
+const PERSUADE_STEP = 50;
+const PERSUADE_PER_S = 40;
 // A CELL'S STATE IS ONE FRAME, AND THE WIRE HAS A CEILING. WorldCellState and CellSnapshotReplace
 // carry every placed object and every tombstone in a cell in a single LSER value, and LSER
 // refuses anything past 65,536 nodes. A placed object is ~19 nodes, so around 3,400 dropped
@@ -790,6 +794,8 @@ export class WorldState {
   talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
+  /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
+  conversationStart?: (refKey: string, playerId: number) => { since: number; m?: number } | undefined;
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
   private readonly sharedDisp = new Map<string, number>();
   sharedDispositionOf(refKey: string): number | undefined { return this.sharedDisp.get(refKey); }
@@ -2315,7 +2321,23 @@ export class WorldState {
         log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'disposition without the conversation' });
         return;
       }
-      this.personalDisposition?.(player, ref, cellKey, disposition, mod === undefined ? undefined : Math.round(mod));
+      // OT3-446 (dialogue #11): the claim is an absolute value the client picks. A persuasion
+      // or result script moves it in steps, one click at a time, so the modifier may move from
+      // its value at the conversation's start by PERSUADE_STEP plus PERSUADE_PER_S a second
+      // of conversation: an honest run of bribes gets there, an instant 0 -> 100 does not.
+      // Clamped, not refused, so the honest part of the change still lands.
+      let d = disposition, m = mod === undefined ? undefined : Math.round(mod);
+      const start = m === undefined ? undefined : this.conversationStart?.(ref.key, player.id);
+      if (m !== undefined && start?.m !== undefined) {
+        const reach = PERSUADE_STEP + PERSUADE_PER_S * Math.max(0, Date.now() - start.since) / 1000;
+        const bounded = Math.round(Math.max(start.m - reach, Math.min(start.m + reach, m)));
+        if (bounded !== m) {
+          log('warn', 'actor.disposition_bounded', { from: player.name, cellKey, key: ref.key, claimed: m, kept: bounded, start: start.m });
+          d = Math.max(0, Math.min(100, d + bounded - m));
+          m = bounded;
+        }
+      }
+      this.personalDisposition?.(player, ref, cellKey, d, m);
       if (ai !== undefined) {
         const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...shared } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
