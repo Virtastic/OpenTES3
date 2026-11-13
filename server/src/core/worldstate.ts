@@ -1117,7 +1117,12 @@ export class WorldState {
     escort: (p, ref, cellKey, escort) => this.onEscortOrder?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant',
     variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
     escortOrderEnd: (p, refKey) => this.onEscortOrderEnd?.(p, refKey) === true,
+    // OT3-358: only a phase-listed / story NPC forks on a scripted StartCombat.
+    forkForCombat: (p, ref, cellKey) => (this.storyRelevant?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key, undefined) === true
+      ? this.onCombatOrderFork?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key) : undefined) ?? 'not_forkable',
   });
+  /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */
+  onCombatOrderFork?: (p: Player, home: string, refKey: string) => 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
   /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,
    *  standing in `cellKey` for the player), and a non-follow order on an escorted one. */
   onEscortOrder?: (p: Player, home: string, cellKey: string, refKey: string,

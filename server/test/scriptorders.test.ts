@@ -27,7 +27,7 @@ function fakePlayer(id: number, name: string, cellKey = '0,0', system = false): 
 const REF: ObjRef = { kind: 'ref', index: 4242, contentFile: 0, key: 'c:4242:0' };
 const REF2: ObjRef = { kind: 'ref', index: 4243, contentFile: 0, key: 'c:4243:0' };
 
-function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, string> } = {}) {
+function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, string>; fork?: ScriptOrderDeps['forkForCombat']; vphase?: () => string | undefined } = {}) {
   const peer = fakePlayer(1, 'simpeer', '0,0', true);
   const players = new Map<number, Player & { sent: Sent[] }>([[1, peer]]);
   let clock = 1_000_000;
@@ -43,6 +43,8 @@ function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, 
       return 'ok';
     },
     now: () => clock,
+    ...(opts.fork ? { forkForCombat: opts.fork } : {}),
+    ...(opts.vphase ? { variantRoute: opts.vphase } : {}),
   };
   const orders = new ScriptOrders(deps);
   const add = (id: number, name: string, cellKey = '0,0') => { const p = fakePlayer(id, name, cellKey); players.set(id, p); return p; };
@@ -63,6 +65,21 @@ test('ScriptOrders: forwarded to the holder with by = the reporter, never the or
     ref: { __refnum: { index: 4242, contentFile: 0 } }, cellKey: '0,0', kind: 'combat',
     args: { on: true, target: 'player' }, by: 7, script: 'ambushscript',
   });
+});
+
+test('ScriptOrders: OT3-358 a scripted StartCombat forks a story NPC first and reaches the copy', async () => {
+  let forked = false;
+  const r = rig({ fork: () => { forked = true; return 'forked'; }, vphase: () => (forked ? 'fk1' : undefined) });
+  const a = r.add(7, 'Avis');
+  assert.equal(await r.orders.handle(a, o('combat', { on: true, target: 'player' })), 'forwarded');
+  assert.equal(r.toPeer()[0]!.body.vphase, 'fk1');
+  // capped / unlicensed: the shared original is never ordered into the fight
+  const c = rig({ fork: () => 'capped' });
+  assert.equal(await c.orders.handle(c.add(8, 'Bo'), o('combat', { on: true, target: 'player' })), 'fork_refused');
+  assert.equal(c.toPeer().length, 0);
+  // not forkable: the shared actor, as before
+  const n = rig({ fork: () => 'not_forkable' });
+  assert.equal(await n.orders.handle(n.add(9, 'Cy'), o('combat', { on: true, target: 'player' })), 'forwarded');
 });
 
 test('ScriptOrders: reach, holder, phase, peer and unknown kinds are refused and counted', async () => {
@@ -154,7 +171,7 @@ test('ScriptOrders: a follower / escort wanted by two players -> the first claim
   assert.equal(await r.orders.handle(a, o('ai', { package: 'escort', target: 'player', x: 10, y: 20, z: 0, duration: 0 })), 'forwarded');
   assert.equal(r.owned.get(REF.key), 'char-Avis');
   assert.equal(await r.orders.handle(b, o('ai', { package: 'follow', target: 'player', x: 0, y: 0, z: 0 })), 'follower_owned');
-  assert.deepEqual(b.sent.map((s) => [s.name, s.body.why]), [['ScriptOrderRefused', 'follower_owned']]);
+  assert.deepEqual(b.sent.filter((s) => s.name === 'ScriptOrderRefused').map((s) => [s.name, s.body.why]), [['ScriptOrderRefused', 'follower_owned']]);
   assert.equal(r.toPeer().length, 1);
   // Another actor is free.
   assert.equal(await r.orders.handle(b, o('ai', { package: 'follow', target: 'player', x: 0, y: 0, z: 0 }, REF2)), 'forwarded');

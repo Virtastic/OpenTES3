@@ -2398,6 +2398,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onEscortOrderEnd = (p, refKey) => escorts.orderOnEscorted(p.charId, refKey);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => { forks.request(req); };
+  world.onCombatOrderFork = (p, home, refKey) => forks.request({ cellKey: home, refKey, playerId: p.id }); // OT3-358
   world.onVariantDeath = (d) => { if (!forks.onDeath(d)) escorts.onDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);

@@ -88,7 +88,7 @@ function namesPlayerBody(target: string): boolean {
 export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
-  | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended';
+  | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused';
 
 export interface OrderInput {
   kind: string;
@@ -114,6 +114,10 @@ export interface ScriptOrderDeps {
   variantRoute?(p: Player, cellKey: string, refKey: string): string | undefined;
   /** OT3-271: a non-follow AI order from `p` on an NPC they escort ends that escort. True = ended. */
   escortOrderEnd?(p: Player, refKey: string): boolean;
+  /** OT3-358: a scripted StartCombat on a story NPC forks it for `p` first (phase/fork.ts), so the
+   *  fight is private from the first order. 'not_forkable' = not a story actor / not forkable:
+   *  the shared actor, as before. Anything but forked / already / not_forkable drops the order. */
+  forkForCombat?(p: Player, ref: ObjRef, cellKey: string): 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
 }
 
 export class ScriptOrders {
@@ -178,7 +182,7 @@ export class ScriptOrders {
     if (!holder) return drop('no_holder');
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
-    const vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+    let vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
     if (vphase === undefined && this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
 
     // Targets: "player" is the reporter, always; a player's body is never nameable.
@@ -251,6 +255,13 @@ export class ScriptOrders {
     // OT3-271: "stay here" / "walk there" for an NPC they escort: the escort is over, it stays.
     if (kind === 'ai' && !(toPlayer && (args.package === 'follow' || args.package === 'escort'))
       && this.deps.escortOrderEnd?.(player, ref.key) === true) return this.count(kind, 'escort_ended');
+    // OT3-358: StartCombat on a story NPC forks it for the character before the order lands, so a
+    // bystander in the same cell is never attacked by the shared original.
+    if (kind === 'combat' && args.on !== false && toPlayer && vphase === undefined && this.deps.forkForCombat) {
+      const forked = this.deps.forkForCombat(player, ref, cellKey);
+      if (forked === 'forked' || forked === 'already') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+      else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });
+    }
     const script = o.script === undefined ? undefined : str(o.script, MAX_RECORD_ID + 16);
     holder.peer.sendEvent('ScriptOrder', {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
