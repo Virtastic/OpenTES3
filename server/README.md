@@ -770,7 +770,10 @@ self-hosting `docker-compose.yml`:
   --ship 'rclone copy {} offsite:openmw-backups/'
 ```
 
-Off-box retention is the bucket's lifecycle rule. The server exports
+Off-box retention is the bucket's lifecycle rule (OT3-396: set it to at most 30 days; that is
+the erasure window in PRIVACY.md). `--ship` also ships `erasures.jsonl` (kept out of the
+archives); after a restore run `node dist/tools/replay-erasures.mjs --data <dir>`. The ops
+runbook is `docs/OPS-RECOVERY.md`. The server exports
 `omwmp_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
 when it passes 7200.
 

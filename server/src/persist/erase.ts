@@ -21,7 +21,8 @@
 //   * stdout logs — they are the operator's to rotate (see PRIVACY.md); this tool prints
 //     what to grep for instead of pretending it can rewrite an operator's log pipeline.
 
-import { existsSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
@@ -144,10 +145,13 @@ export interface EraseReport {
 // A character document is the bulk of what this server knows about a person (inventory,
 // journal, position), so missing one is not a partial erasure, it is a failed one. The ids
 // come from the account row, which is why this must run BEFORE the account is erased.
-function erasePlayerDocs(dataDir: string, key: string): boolean {
-  const charIds = (readAccountDoc(dataDir, key)?.characters ?? [])
+function accountCharIds(dataDir: string, key: string): string[] {
+  return (readAccountDoc(dataDir, key)?.characters ?? [])
     .map((c) => c.id)
     .filter((id): id is string => typeof id === 'string');
+}
+
+function erasePlayerDocs(dataDir: string, key: string, charIds: string[] = accountCharIds(dataDir, key)): boolean {
   return withDb(join(dataDir, 'players.db'), false, (db) => {
     let erased = false;
     for (const k of charIds) {
@@ -198,8 +202,57 @@ function eraseSocialDb(dataDir: string, key: string): { rows: number; chatLines:
   });
 }
 
-export async function deleteAccount(dataDir: string, name: string): Promise<EraseReport> {
+// OT3-396: THE ERASURE LOG. Backups (48 hourly local archives, whatever the off-box bucket
+// keeps) still hold an erased account, and a restore brings it back. This append-only file
+// records WHAT was erased so a restore can be followed by tools/replay-erasures.ts. It holds
+// the SHA-256 of the account key (not the name: the log must not be a list of people who asked
+// to be forgotten) and the random character ids. backup-sqlite.mjs keeps it out of the
+// archives and ships it on its own under a fixed name, so the newest copy is always the one a
+// restore replays.
+export const ERASURE_LOG = 'erasures.jsonl';
+export const hashAccountKey = (key: string): string => createHash('sha256').update(key).digest('hex');
+export interface ErasureEntry { h: string; chars: string[]; at: number }
+
+function logErasure(dataDir: string, key: string, charIds: string[]): void {
+  try {
+    appendFileSync(join(dataDir, ERASURE_LOG),
+      JSON.stringify({ h: hashAccountKey(key), chars: charIds, at: Date.now() } satisfies ErasureEntry) + '\n',
+      { mode: 0o600 });
+  } catch { /* an unwritable log must not block the erasure itself */ }
+}
+
+export function readErasureLog(path: string): ErasureEntry[] {
+  if (!existsSync(path)) return [];
+  const out: ErasureEntry[] = [];
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    try {
+      const e = JSON.parse(line) as ErasureEntry;
+      if (typeof e.h === 'string' && Array.isArray(e.chars)) out.push(e);
+    } catch { /* blank or torn line */ }
+  }
+  return out;
+}
+
+/** After a restore: re-erase every logged account still present in `dataDir` (matched by key
+ *  hash) and every logged character id. Idempotent. Offline: stop the server first. */
+export async function replayErasures(dataDir: string, entries: ErasureEntry[]): Promise<{ accounts: number; characters: number }> {
+  const hashes = new Set(entries.map((e) => e.h));
+  const keys = withDb(join(dataDir, 'accounts.db'), [] as string[], (db) =>
+    (db.prepare('SELECT key FROM accounts').all() as { key: string }[]).map((r) => r.key));
+  let accounts = 0;
+  for (const k of keys) {
+    if (!hashes.has(hashAccountKey(k))) continue;
+    await deleteAccount(dataDir, k, false);
+    accounts++;
+  }
+  const ids = [...new Set(entries.flatMap((e) => e.chars))];
+  const characters = erasePlayerDocs(dataDir, '', ids) ? ids.length : 0;
+  return { accounts, characters };
+}
+
+export async function deleteAccount(dataDir: string, name: string, record = true): Promise<EraseReport> {
   const key = name.toLowerCase();
+  if (record) logErasure(dataDir, key, accountCharIds(dataDir, key));
   const dbErased = eraseModerationDb(dataDir, key);
   // Order matters: character docs are found VIA the account file, so erase them first.
   const player = erasePlayerDocs(dataDir, key);

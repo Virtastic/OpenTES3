@@ -23,7 +23,7 @@
 // Restore: tools/restore-sqlite.mjs.
 
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
+import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 
@@ -68,7 +68,7 @@ function walk(dir) {
     if (!e.isDirectory() && !e.isFile()) continue;
     // pre-restore-*: the data a restore moved aside (tools/restore-sqlite.mjs); .restore-*: its staging dir.
     if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out && !(dir === data && /^(pre-restore-|[.]restore-)/.test(e.name))) found.push(...walk(p)); }
-    else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json') found.push(p);
+    else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json' && e.name !== 'erasures.jsonl') found.push(p); // OT3-396: shipped on its own
   }
   return found;
 }
@@ -106,6 +106,11 @@ try {
   execFileSync('tar', ['czf', basename(archive), '-C', basename(stage), '.'], { cwd: out });
   chmodSync(archive, 0o600);
   if (ship) execSync(ship.replaceAll('{}', JSON.stringify(archive)), { stdio: 'inherit' });
+  // OT3-396: the erasure log travels apart from the archives (see persist/erase.ts), shipped
+  // under a fixed name so the newest copy overwrites the last; a restore replays it.
+  if (ship && existsSync(join(data, 'erasures.jsonl'))) {
+    execSync(ship.replaceAll('{}', JSON.stringify(join(data, 'erasures.jsonl'))), { stdio: 'inherit' });
+  }
   writeFileSync(join(data, 'backup-status.json'), JSON.stringify({ at: new Date().toISOString(), archive, dbs: dbs.length, shipped: !!ship }) + '\n');
   console.log(`backup ok: ${dbs.length} dbs -> ${archive} (${statSync(archive).size} bytes)${ship ? ', shipped' : ''}`);
 } finally {
