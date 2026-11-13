@@ -106,6 +106,24 @@ staff command for it on the incident card works (`/send`, `/respawn`, `/restorei
 5. Turn maintenance off (`{"on":false}`) only after P8 passes again and steps 1, 3 and 14 were
    repeated with one account. **N**
 
+## Dry run of the data upgrade on a copy of the test server's data (OT3-305, 2026-11-13)
+
+Run by the author on the laptop, never on the server. Copy: `ssh <HOST> 'sudo tar -C <DATA_DIR> -cz --exclude=logs --exclude=locker-blobs --exclude=gamedata .'`
+streamed to a scratch dir (the -wal/-shm files ride along, so SQLite recovers them). Nothing on the server was written.
+Tables built from retail Morrowind, Tribunal, Bloodmoon with `server/tools/build-tables.sh` (4 s). Order, as the runbook says: tools on the old data first, then the first boot of the new build.
+
+| Step | Result |
+|---|---|
+| Data found | The test server (players.db at migration 004) held 0 characters, 0 snapshots, 2 accounts, 21 shared cell docs, empty records.db. |
+| `repair-fact-keys` dry run, then `--apply --backup-dir` | 0 characters, 0 facts: rewrite 0, duplicate 0, conflict 0, ambiguous 0, unresolved 0. 0.3 s. |
+| `migrate-quest-facts` dry run, then `--apply --backup-dir` (backup, integrity check and restore drill passed) | 200 refs already at the content default, 38 changes in the shared docs, all `unattributable-keep` (script start-up disables such as `bmstartupscript`; no character to attribute to; left shared). Applied: 0 facts, 0 shared changes restored. 0.2 s. |
+| First boot of the head build on the tool-applied copy | Migrations applied: players.db 005-player-facts, world.db 003-intents, moderation.db 003-quarantine, admin_audit.db 002-admin-audit-outcome. No `players.migration_backup` line (no characters). Boot 0.4 s. `content_table.stamp` and `phase_rekeyed` lines present; no stamp warnings. |
+| Row counts before -> after | Every existing table unchanged. New empty tables: player_facts, player_rev, intent, quarantine, party_lfg. The probe login added accounts 2 -> 3 and logins 0 -> 1. |
+| Boots and admits a character | Yes: a fresh account registered (SSO switched off on the local copy only) and got `SessionWelcome`. |
+| Same boot with no tools run first | Same migrations, 0.6 s. |
+
+What this does NOT prove: the test server has no character data yet, so attribution of facts, key repair and `players.facts_split` on real documents are covered only by the synthetic rehearsal (`server/test/upgraderehearsal.test.ts`). Repeat this section when characters exist (one row per step above) before the first prod upgrade. No tool bug showed up on this data.
+
 ## Commands on this page that were not run by the author
 
 All of them: `deploy/build-prod.sh`, `server/tools/build-tables.sh`, both `check-config` lines,
