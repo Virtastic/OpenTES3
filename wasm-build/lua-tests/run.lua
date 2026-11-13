@@ -11989,10 +11989,6 @@ do
   for _, m in ipairs({ 'scripts.mp.objects', 'scripts.mp.world', 'scripts.mp.actors', 'scripts.mp.outbox' }) do package.loaded[m] = nil end
 end
 
-check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
-  #guardLines == 0, table.concat(guardLines, '\n        '))
-print('\n' .. guardSummary .. hookLine)
-
 -- ============================================================ questbot.lua (OT3-404)
 -- The quest bot's command parsing, its step machine and what it mirrors to the page, against a
 -- small model of the engine side (mp.testDialogue runs on the main thread AFTER the Lua frame
@@ -12274,6 +12270,11 @@ do
     strip(pl):find('questbot', 1, true) == nil and strip(pl):find('bot:', 1, true) == nil)
   package.loaded['scripts.mp.questbot'] = nil
 end
+
+
+check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
+  #guardLines == 0, table.concat(guardLines, '\n        '))
+print('\n' .. guardSummary .. hookLine)
 
 print(string.format('\n%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)
