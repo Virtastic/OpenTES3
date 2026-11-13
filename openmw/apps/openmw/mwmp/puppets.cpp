@@ -1227,4 +1227,29 @@ namespace MWMP
         }
         return out;
     }
+
+    namespace
+    {
+        SelfScriptMove sSelfScriptMove;
+    }
+
+    void noteSelfScriptMove(const MWWorld::Ptr& player)
+    {
+        if (!isClient() || player.isEmpty() || !player.isInCell())
+            return;
+        const ESM::Position& pos = player.getRefData().getPosition();
+        sSelfScriptMove.mSet = true;
+        sSelfScriptMove.mScript = runningScript();
+        sSelfScriptMove.mCellKey = cellKeyOf(*player.getCell());
+        sSelfScriptMove.mPos[0] = pos.pos[0];
+        sSelfScriptMove.mPos[1] = pos.pos[1];
+        sSelfScriptMove.mPos[2] = pos.pos[2];
+    }
+
+    SelfScriptMove takeSelfScriptMove()
+    {
+        SelfScriptMove out = sSelfScriptMove;
+        sSelfScriptMove = SelfScriptMove();
+        return out;
+    }
 }

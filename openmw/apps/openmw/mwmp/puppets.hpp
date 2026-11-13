@@ -464,6 +464,21 @@ namespace MWMP
     /** The wire's cell key (scripts/mp cellKeyOfObj): "x,y" for an exterior, the lower-cased
      *  name otherwise. */
     std::string cellKeyOf(const MWWorld::CellStore& cell);
+
+    /** OT3-349 (CLIENT): a script moved the LOCAL PLAYER (Position, PositionCell, SetPos, Move,
+     *  MoveWorld, SetAtStart). noteMoveEffect skips the player, so the server saw a same-cell jump
+     *  with no cause and refused it as a cheat. The latest such move, with the script that made it
+     *  and where it put the player, is kept until taken (mp.takeSelfScriptMove); player.lua names
+     *  it on the jump's PlayerCellChange. */
+    struct SelfScriptMove
+    {
+        bool mSet = false;
+        std::string mScript;
+        std::string mCellKey;
+        float mPos[3] = { 0.f, 0.f, 0.f };
+    };
+    void noteSelfScriptMove(const MWWorld::Ptr& player);
+    SelfScriptMove takeSelfScriptMove();
 }
 
 #endif

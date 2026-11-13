@@ -87,4 +87,18 @@ function shared.dummyCombatRetarget(targets, isDummy, nearest)
     return keep
 end
 
+-- OT3-349: the script that explains a same-cell jump the player is declaring, or nil. `move` is
+-- the last mp.takeSelfScriptMove (with `at` = when it was taken): it explains the jump when it is
+-- recent (SCRIPT_MOVE_S), in the same cell and put the player within SNAP of where they now are.
+-- A move that explains nothing explains nothing: the script name is what the server checks.
+shared.SCRIPT_MOVE_S = 1.0
+function shared.scriptJumpCause(move, cellKey, x, y, z, now)
+    if type(move) ~= 'table' or type(move.at) ~= 'number' or now - move.at > shared.SCRIPT_MOVE_S then return nil end
+    if move.cellKey ~= cellKey or type(move.x) ~= 'number' or type(move.y) ~= 'number' or type(move.z) ~= 'number' then return nil end
+    local dx, dy, dz = x - move.x, y - move.y, z - move.z
+    if dx * dx + dy * dy + dz * dz > 256 * 256 then return nil end
+    local script = type(move.script) == 'string' and move.script ~= '' and string.sub(move.script, 1, 64) or '?'
+    return script
+end
+
 return shared

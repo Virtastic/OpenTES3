@@ -366,6 +366,7 @@ local SNAP_COOLDOWN_S = 2.0
 -- ignored; the avatar's poses after it has followed us carry a newer sequence.
 local teleportSeq = nil
 local lastOwnPos = nil -- teleport (single-frame jump) detector; see PlayerCellChange below
+local selfScriptMove = nil -- OT3-349: the last script move of us (mp.takeSelfScriptMove), with `at`
 -- WHERE WE ANNOUNCED WE WENT, and until when a sample from anywhere else is stale. The input
 -- sequence alone cannot tell: a sample the peer produced BEFORE it applied our teleport still
 -- acknowledges inputs we sent after it, so it passed as fresh, sat 900 units from us, and
@@ -639,6 +640,13 @@ local function movementTick()
     -- 256 units in one frame (a fall at 1500 u/s is 75 at 20 fps, 150 at 10).
     local jumped = lastOwnPos ~= nil and (pos - lastOwnPos):length2() > SNAP_DIST * SNAP_DIST
     lastOwnPos = pos
+    -- OT3-349: a quest script's Position / PositionCell on us inside one cell (telvosteleport,
+    -- gnisiswarpdoor) is a jump the server saw no cause for. The engine keeps the latest script
+    -- move of the player; drained every frame, named on the jump it explains.
+    if mp.takeSelfScriptMove then
+        local okM, m = pcall(mp.takeSelfScriptMove)
+        if okM and type(m) == 'table' then m.at = now; selfScriptMove = m end
+    end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
     -- player is actually placed in the world, and the join-time cell change is sent the
     -- instant we are Joined -- so a player who then STANDS STILL leaves the server holding
@@ -657,7 +665,9 @@ local function movementTick()
             teleportTo = { x = pos.x, y = pos.y, z = pos.z, until_ = now + TELEPORT_GRACE_S }
             latestSelf = nil -- the sample already in hand describes the old place: reconciling to it undoes the teleport
         end
-        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z })
+        local scriptCause = jumped and shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now) or nil
+        if scriptCause then selfScriptMove = nil end
+        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
             local fare = math.max(0, travelWatch.gold - goldCount())
             core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare })

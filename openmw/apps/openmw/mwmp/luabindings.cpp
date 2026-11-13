@@ -740,6 +740,20 @@ namespace MWMP
         // The fall damage this engine measured but, the peer ruling the body, did not apply
         // (character.cpp). Taken once: the next call returns 0.
         api["takeFallDamage"] = []() -> float { return MWMP::takeFall(); };
+        // OT3-349: the latest script move of the local player since the last take (puppets.hpp
+        // SelfScriptMove), or nil: {script=, cellKey=, x=, y=, z=}. player.lua drains it every frame.
+        api["takeSelfScriptMove"] = [](sol::this_state state) -> sol::object {
+            const MWMP::SelfScriptMove move = MWMP::takeSelfScriptMove();
+            if (!move.mSet)
+                return sol::nil;
+            sol::table out(state, sol::create);
+            out["script"] = move.mScript;
+            out["cellKey"] = move.mCellKey;
+            out["x"] = move.mPos[0];
+            out["y"] = move.mPos[1];
+            out["z"] = move.mPos[2];
+            return out;
+        };
         // OT3-75: true once for an object a script's PlaceItem/PlaceAt* created.
         api["takeScriptPlaced"] = [](const sol::object& obj) -> bool {
             if (!obj.is<MWLua::Object>())

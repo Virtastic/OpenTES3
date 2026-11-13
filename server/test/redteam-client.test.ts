@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
+import { scriptJumpExplains } from '../src/net/connection';
 
 const PEER_PASS = 'peer-secret-1';
 const TOKEN = 'redteam-dash';
@@ -921,6 +922,39 @@ test('a same-cell trapdoor lands; a DoorUsed does not explain a jump to anywhere
   assert.equal(b.inbox.events.filter((e) => e.name === 'PlayerCellChange' && (e.value as { id?: number }).id === a.playerId).length, 0,
     'a DoorUsed explained a jump to a spot no door leads');
   assert.equal((await anomaliesOf(server.port, TOKEN, 'trapdoor')).cell_jump, 1);
+});
+
+// OT3-349: a quest script's Position on the player inside one cell (telvosteleport) is named on
+// the jump (PlayerCellChange.script, from the engine's self-move note) and explained by it; an
+// unlisted script or a seventh one within a minute is not.
+test('a script-named same-cell jump lands; one with no script named is still refused', async (t) => {
+  const { server } = await boot(t);
+  const { c: a } = await join(t, server, 'Telvanni');
+  const { c: b } = await join(t, server, 'Watcher');
+  const me = server.roster.get(a.playerId)!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  me.lastDeclared = { x: 0, y: 0, z: 0, at: Date.now() - 60_000 };
+  a.sendEvent('PlayerCellChange', { cellKey: '0,0', x: 3000, y: 0, z: 0, script: 'telvosteleport1' });
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === a.playerId && (v as { x?: number }).x === 3000);
+  me.lastDeclared = { x: 3000, y: 0, z: 0, at: Date.now() - 60_000 };
+  b.inbox.events.length = 0;
+  a.sendCellChange('0,0', 0, 3000, 0); // no script named
+  await fence(a, b);
+  assert.equal(b.inbox.events.filter((e) => e.name === 'PlayerCellChange' && (e.value as { id?: number }).id === a.playerId).length, 0,
+    'an unexplained jump went through');
+});
+
+test('scriptJumpExplains: a listed script within the rate, nothing else (OT3-349)', () => {
+  const listed = new Set(['telvosteleport1']);
+  const recent: number[] = [];
+  const now = 1_000_000;
+  assert.equal(scriptJumpExplains('TelvosTeleport1', listed, recent, now), true);
+  assert.equal(scriptJumpExplains('someotherscript', listed, recent, now), false);
+  assert.equal(scriptJumpExplains(undefined, listed, recent, now), false);
+  assert.equal(scriptJumpExplains('anything', undefined, recent, now), true, 'no table: any script name');
+  for (let i = 0; i < 4; i++) assert.equal(scriptJumpExplains('telvosteleport1', listed, recent, now + i), true);
+  assert.equal(scriptJumpExplains('telvosteleport1', listed, recent, now + 10), false, 'a seventh in a minute');
+  assert.equal(scriptJumpExplains('telvosteleport1', listed, recent, now + 61_000), true, 'the minute passed');
 });
 
 test('sameCellJump = observe counts an unexplained jump and lets it through', async (t) => {

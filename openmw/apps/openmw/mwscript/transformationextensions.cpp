@@ -88,6 +88,14 @@ namespace MWScript
                 MWMP::recordScriptNote(std::move(note));
             }
 
+            // OT3-349: a script moved the local player (noteMoveEffect skips the player). Kept for
+            // player.lua, which names the script on the same-cell jump it declares.
+            void noteSelfMove(const MWWorld::Ptr& moved)
+            {
+                if (MWMP::isClient() && moved.isInCell() && moved == MWMechanics::getPlayer())
+                    MWMP::noteSelfScriptMove(moved);
+            }
+
             // OT3-307: a WORLD script moved or turned an object on the sim peer (a bardoor gate's
             // Rotate, a lever's Move) and nobody saw it. Noted as "pose" with the whole placement
             // -- position and all three angles -- under the cell it is in (`cellKeyBefore`, from
@@ -435,6 +443,7 @@ namespace MWScript
                 if (note)
                     noteScriptMove(moved, noteCell, true);
                 noteMoveEffect(moved, effectCell);
+                noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }
         };
@@ -552,6 +561,7 @@ namespace MWScript
                 ptr.getClass().adjustPosition(ptr, isPlayer || !cellActive);
                 MWBase::Environment::get().getLuaManager()->objectTeleported(ptr);
                 noteMoveEffect(ptr, effectCell); // OT3-286: with the destination cell
+                noteSelfMove(ptr); // OT3-349
             }
         };
 
@@ -616,6 +626,7 @@ namespace MWScript
                 ptr.getClass().adjustPosition(ptr, isPlayer || !cellActive);
                 MWBase::Environment::get().getLuaManager()->objectTeleported(ptr);
                 noteMoveEffect(ptr, effectCell); // OT3-286
+                noteSelfMove(ptr); // OT3-349
             }
         };
 
@@ -871,6 +882,7 @@ namespace MWScript
                 if (note)
                     noteScriptMove(moved, noteCell, false);
                 noteMoveEffect(moved, effectCell);
+                noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }
         };
@@ -926,6 +938,7 @@ namespace MWScript
                     noteScriptMove(moved, noteCell, true);
                 // Per frame too: one pending effect per ref (recordScriptNote coalesces).
                 noteMoveEffect(moved, effectCell);
+                noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }
         };
@@ -970,6 +983,7 @@ namespace MWScript
                     noteScriptMove(moved, noteCell, true);
                 // Per frame too: one pending effect per ref (recordScriptNote coalesces).
                 noteMoveEffect(moved, effectCell);
+                noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }
         };

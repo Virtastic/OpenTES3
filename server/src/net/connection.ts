@@ -316,6 +316,23 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
   return dests.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP);
 }
 
+/** OT3-349: a same-cell jump the client says a script made (PlayerCellChange.script, from the
+ *  engine's note of a script moving the player: Position / PositionCell from a timer or trigger,
+ *  telvosteleport, gnisiswarpdoor). Explained when the script is one the content tables list as
+ *  moving refs (ContentTable.moveScripts; with no table, any script name), at most
+ *  SCRIPT_JUMPS_PER_MIN a minute per session (`recent` = this session's accepted ones, pruned
+ *  here). A dialogue result is explained by the conversation already. Counted either way. */
+export const SCRIPT_JUMPS_PER_MIN = 6;
+export function scriptJumpExplains(script: LValue | undefined, listed: ReadonlySet<string> | undefined, recent: number[], now: number): boolean {
+  if (typeof script !== 'string' || script.length === 0 || script.length > 64) return false;
+  while (recent.length > 0 && now - recent[0]! > 60_000) recent.shift();
+  const known = listed === undefined || listed.has(script.toLowerCase());
+  const ok = known && recent.length < SCRIPT_JUMPS_PER_MIN;
+  metrics.refused.inc({ check: ok ? 'same_cell_jump_script' : known ? 'same_cell_jump_script_rate' : 'same_cell_jump_script_unlisted' });
+  if (ok) recent.push(now);
+  return ok;
+}
+
 /** OT3-336: a ban says how to contest it. */
 export function banDetail(detail: string, contact?: string): string {
   const c = (contact ?? '').trim();
@@ -1617,6 +1634,7 @@ export class Connection implements Peer {
   // the sender's id added (everyone must know who entered/left their bubble).
   /** Distinct cells this session has entered — the bound on invented cell keys. */
   private readonly cellsSeen = new Set<string>();
+  private readonly scriptJumps: number[] = []; // OT3-349: accepted script-explained jumps (scriptJumpExplains)
   private cellFloodLogged = false;
 
   /** OT3-278: true = refuse this load-type cell change (over the per-10 s cap); kicks a session
@@ -1738,7 +1756,8 @@ export class Connection implements Peer {
           // Travel (silt strider, boat, guild guide) fires from a conversation that may have been
           // open far longer than 5 s: an open one explains the jump too (prod 2026-10-20, 53 ku).
           || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
-          || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now);
+          || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now)
+          || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now); // OT3-349
         if (!explained && this.ctx.config.limits.sameCellJump === 'observe') {
           refusals.refuse(player, 'same_cell_jump', 'observed', { client: false, detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
         } else if (!explained) {
