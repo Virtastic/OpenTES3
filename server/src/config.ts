@@ -481,6 +481,10 @@ export interface Config {
     /** OT3-278 (core/peerquarantine.ts): disconnect + flag a session in flight at two peer crashes in the window. */
     peerCrashQuarantine: boolean;
     peerCrashWindowMin: number;
+    /** OT3-391 (core/peerguard.ts): record ids sent to the sim peer checked against the content
+     *  table. Malformed ids are never forwarded (unless off); unknown ones are counted in observe
+     *  and left out in enforce. */
+    peerRecordIdCheck: 'off' | 'observe' | 'enforce';
     /** OT3-278: disconnect a player (rank 0) with no input or activity for this long. 0 = off. */
     afkKickMin: number;
   };
@@ -1118,6 +1122,7 @@ function validate(t: Tree): Config {
       combatLogWindowSec: optNonNeg(t, 'limits', 'combatLogWindowSec', 10),
       peerCrashQuarantine: optBool(t, 'limits', 'peerCrashQuarantine', true),
       peerCrashWindowMin: optNonNeg(t, 'limits', 'peerCrashWindowMin', 30),
+      peerRecordIdCheck: optEnum(t, 'limits', 'peerRecordIdCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       afkKickMin: optNonNeg(t, 'limits', 'afkKickMin', 0),
     },
     authority: {

@@ -43,6 +43,7 @@ import { KillEffects } from './core/killeffects';
 import { Social, socialTuning } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { PeerQuarantine } from './core/peerquarantine';
+import { PeerGuard } from './core/peerguard';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
@@ -1002,6 +1003,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     enabled: config.limits.peerCrashQuarantine, ringSize: 64, inflightMs: 10_000,
     windowMs: config.limits.peerCrashWindowMin * 60_000, strikes: 2,
   });
+  // OT3-391: record ids bound for the sim peer, checked against the content this world runs.
+  const peerGuard = new PeerGuard({
+    mode: config.limits.peerRecordIdCheck,
+    isKnownItem: (id) => knownItem(id),
+    isKnownSpell: (id) => contentTable.isKnownSpell(id)
+      || (/^mp_[a-z]+_\d+$/i.test(id) && recordStore.get(id.toLowerCase()) !== undefined),
+    knownRace: (id) => contentTable.knownRace(id),
+    knownClass: (id) => contentTable.knownClass(id),
+  });
   const stateCtx: StateCtx = {
     combatLinger,
     onDamaged: (p) => busy.damaged(p),
@@ -1378,6 +1388,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     downed, // OT3-294
     combatLinger, // OT3-278
     peerQuarantine, // OT3-278
+    peerGuard, // OT3-391
     m7,
     admin,
     bans,

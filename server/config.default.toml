@@ -705,6 +705,12 @@ combatLogWindowSec = 10
 # false = log and count only.
 peerCrashQuarantine = true
 peerCrashWindowMin = 30
+# OT3-391: record ids the server sends the sim peer (avatar equipment, pack, race/class, spells,
+# a relayed hit's weapon, quest spawns) are checked against the content table. A malformed id
+# (empty, over 64 chars, control characters) is never forwarded; an id the table does not list is
+# counted (omwmp_wire_checks_total{check="peer_record_id"}) in "observe" and left out in "enforce".
+# "off" forwards everything as before.
+peerRecordIdCheck = "observe"
 # AFK TIMEOUT. A player (staff exempt) with no input and no keyboard activity (menus, dialogue,
 # chat) for this many minutes is disconnected (KICKED, "idle"), freeing the slot. 0 = off (the
 # playtest default: a full server is not expected).

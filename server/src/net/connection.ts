@@ -5,6 +5,7 @@
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
+import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
 import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
@@ -237,6 +238,7 @@ export interface ServerCtx {
   downed?: Downed; // OT3-294
   combatLinger?: CombatLinger; // OT3-278
   peerQuarantine?: PeerQuarantine; // OT3-278
+  peerGuard?: PeerGuard; // OT3-391
   m7: WorldM7;
   // M8 ops.
   admin: Admin;
@@ -2775,6 +2777,8 @@ export class Connection implements Peer {
       const peerRegion = this.ctx.simPeers?.keyOfAccount(this.player.name);
       this.ctx.simPeers?.noteHello?.(peerRegion ?? 'world');
       this.ctx.peerQuarantine?.wrap(peerRegion ?? 'world', this.player.peer); // OT3-278
+      // OT3-391: outermost, so an id it leaves out never counts as a message in flight.
+      this.ctx.peerGuard?.wrap(this.player.peer);
       // Put it to work NOW rather than on the next 5s tick: until it has been given anchors
       // it holds nothing, and every player already here is watching a loading screen until
       // it does. That pass is also what announces readiness — server.ts owns the signal,

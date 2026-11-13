@@ -1,0 +1,25 @@
+{
+  "_comment": "OT3-391: seed corpus for test/peerfuzz.test.ts. Well-formed client messages whose handling sends something to the sim peer. Refs are {\"__refnum\":{\"index\":n,\"contentFile\":0}}; cell 0,0 is the peer's. Add a seed when a new client event reaches the peer; add the mutated body that broke something as its own seed once fixed.",
+  "seeds": [
+    { "name": "PlayerAppearance", "body": { "race": "dark elf", "head": "b_n_dark elf_m_head_01", "hair": "b_n_dark elf_m_hair_01", "isMale": true, "class": "warrior", "name": "Fuzz", "birthsign": "the warrior" } },
+    { "name": "PlayerInventory", "body": { "items": [{ "id": "iron dagger", "n": 1 }, { "id": "gold_001", "n": 40 }, { "id": "p_restore_health_s", "n": 2 }] } },
+    { "name": "PlayerEquipment", "body": { "slots": { "__kv": [[16, "iron dagger"]] } } },
+    { "name": "PlayerSpellbook", "body": { "add": ["fire bite", "mp_test_bolt"], "remove": [] } },
+    { "name": "PlayerActiveSpells", "body": { "add": [{ "key": "6", "id": "p_restore_health_s", "effects": [0] }], "remove": [] } },
+    { "name": "PlayerStatsDynamic", "body": { "hp": { "c": 40, "b": 50 }, "mp": { "c": 10, "b": 10 }, "ft": { "c": 10, "b": 10 } } },
+    { "name": "PlayerAttributes", "body": { "strength": 40, "agility": 35 } },
+    { "name": "PlayerSkills", "body": { "longblade": 30, "athletics": 20 } },
+    { "name": "PlayerLevel", "body": { "level": 5 } },
+    { "name": "PlayerCellChange", "body": { "cellKey": "0,0", "x": 10, "y": 20, "z": 30 } },
+    { "name": "CombatHit", "body": { "target": { "ref": { "__refnum": { "index": 42, "contentFile": 0 } }, "cellKey": "0,0" }, "damage": { "health": 10 }, "strength": 0.8, "sourceType": "melee", "weaponId": "iron dagger", "hitPos": { "x": 1, "y": 2, "z": 3 }, "successful": true } },
+    { "name": "CombatCast", "body": { "spellId": "mp_test_bolt", "casterId": 2, "kind": "spell" } },
+    { "name": "CombatSpellHit", "body": { "target": { "ref": { "__refnum": { "index": 42, "contentFile": 0 } }, "cellKey": "0,0" }, "spellId": "mp_test_bolt", "casterId": 2, "effects": [{ "id": "fire_damage", "magnitude": 5, "duration": 1 }] } },
+    { "name": "ObjectSpawnRequest", "body": { "tempId": 501, "recordId": "cliff racer", "cellKey": "0,0", "x": 10, "y": 20, "z": 30, "rotZ": 0, "count": 1, "actor": true } },
+    { "name": "ObjectLock", "body": { "ref": { "__refnum": { "index": 301, "contentFile": 0 } }, "cellKey": "0,0", "hand": true } },
+    { "name": "ContainerOpRequest", "body": { "ref": { "__refnum": { "index": 77, "contentFile": 0 } }, "cellKey": "0,0", "opId": 1, "op": "take", "itemId": "gold_001", "n": 5 } },
+    { "name": "ActorAI", "body": { "cellKey": "0,0", "epoch": 0, "ref": { "__refnum": { "index": 42, "contentFile": 0 } }, "follow": 2 } },
+    { "name": "ActorDisposition", "body": { "ref": { "__refnum": { "index": 42, "contentFile": 0 } }, "cellKey": "0,0", "epoch": 0, "disposition": 60, "oseq": 1 } },
+    { "name": "ScriptEffect", "body": { "ref": { "__refnum": { "index": 42, "contentFile": 0 } }, "cellKey": "0,0", "kind": "combat", "args": { "on": true, "target": "player" }, "script": "fuzzscript" } },
+    { "name": "ChatSend", "body": { "text": "hello peer", "channel": "say" } }
+  ]
+}
