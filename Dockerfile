@@ -95,7 +95,7 @@ FROM caddy:2-alpine AS runtime
 # Web root: the built engine artifacts (raw + .br — both needed; Range uses raw, full GET uses .br)
 # plus the tracked HTML/JS. The demo dataset, if any, is mounted at /srv/data.
 # Static web files straight from the build context.
-COPY play/index.html play/launcher.html play/streamfs.js play/spsaves.js play/spmods.js play/mods.html /srv/
+COPY play/index.html play/launcher.html play/streamfs.js play/waitoverlay.js play/spsaves.js play/spmods.js play/mods.html /srv/
 # The single-player mod manager's rules, from the modlib stage above (OT3-293).
 COPY --from=modlib /m/modlib.mjs /srv/
 # Built engine artifacts from the builder stage (raw + .br).

@@ -76,7 +76,7 @@
 
   function workerSource() {
     return `
-      let ctrl, data;
+      let ctrl, data, pageT0 = 0;
       const handles = new Map();   // id -> FileSystemFileHandle
       const files = new Map();     // id -> File (cached getFile() result)
       let prefetch = null;         // {ckey, done}: the one outstanding sequential prefetch (backlog 389)
@@ -144,6 +144,8 @@
           finally { clearTimeout(t); if (yi) clearInterval(yi); }
           if (yielded) { const y = new Error('yielded to a game read'); y.yielded = true; throw y; }
           seen.push((what || 'no response') + ' ' + (last && (last.name + ': ' + last.message) || '').slice(0, 60) + ' got=' + got + ' ' + (Date.now() - t0) + 'ms');
+          // OT3-482: the page's waiting overlay counts failed attempts (ctrl[4]).
+          if (typeof ctrl !== 'undefined' && ctrl) Atomics.add(ctrl, 4, 1);
           // A 4xx is an answer, not a blip: no retry (408/429 are blips).
           if (last.http >= 400 && last.http < 500 && last.http !== 408 && last.http !== 429) throw fail(last);
         }
@@ -489,7 +491,7 @@
         const m = e.data;
         if (m.prefetch) { prefetchFiles(m); return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
-        if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); return; }
+        if (m.init) { ctrl = new Int32Array(m.ctrl); data = new Uint8Array(m.data); pageT0 = m.t0; return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
         if (m.mountLocal) { handles.set(m.mountLocal.id, m.mountLocal.handle); return; }
         // A Blob (BSA from the Cache API) reads exactly like a File (slice + arrayBuffer), so it
@@ -497,6 +499,10 @@
         if (m.mountBlob) { files.set(m.mountBlob.id, m.mountBlob.blob); return; }
         // m: {url|id, start, end, gen}
         fg++; lastFg = Date.now(); // the game is waiting on this: the warm-up stands aside
+        // OT3-482: the page (a different thread: this one blocks the engine's) shows a waiting overlay from
+        // this: ctrl[2] = reads in flight, ctrl[3] = when the oldest began (ms after the page's t0, + 1).
+        if (fg === 1) Atomics.store(ctrl, 3, Date.now() - pageT0 + 1);
+        Atomics.store(ctrl, 2, fg);
         try {
           let buf;
           if (m.id !== undefined) {
@@ -561,7 +567,7 @@
           ctrl[1] = -1 - why.length;
           Atomics.store(ctrl, 0, m.gen);
           Atomics.notify(ctrl, 0);
-        } finally { fg--; lastFg = Date.now(); }
+        } finally { fg--; lastFg = Date.now(); Atomics.store(ctrl, 2, fg); if (fg === 0) Atomics.store(ctrl, 3, 0); }
       };`;
   }
 
@@ -782,6 +788,15 @@
 
     // Live streaming cost: misses each blocked the main thread for a worker round-trip.
     // High misses + high evictions = the working set exceeds LRU_MAX and is thrashing.
+    /** OT3-482: what the game is waiting on right now, read from the worker's shared counters (cheap, and
+     *  safe from any page timer: the worker, not this thread, does the waiting). `sinceMs` = age of the
+     *  oldest read in flight, `retries` = failed attempts so far, `readErrors` = reads given up on. */
+    waiting() {
+      if (!S.ctrl) return { n: 0, sinceMs: 0, retries: 0, readErrors: 0 };
+      const n = Atomics.load(S.ctrl, 2), at = Atomics.load(S.ctrl, 3);
+      return { n, sinceMs: n > 0 && at > 0 ? Math.max(0, Date.now() - S.t0 - at + 1) : 0, retries: Atomics.load(S.ctrl, 4), readErrors: ST.readErrors || 0 };
+    },
+
     stats() { return Object.assign({ cached: S.cache.size, lruMax: LRU_MAX }, ST); },
 
     init() {
@@ -790,12 +805,13 @@
       // also the JS-side memory ceiling: 384MB high / 192MB mid / 96MB low, on top of the wasm heap.
       if (!LRU_MAX) LRU_MAX = (typeof window !== 'undefined' && window.__omwLruDefault | 0) || 128;
       if (!self.crossOriginIsolated) throw new Error('streamfs needs crossOriginIsolated (COOP/COEP)');
-      const ctrlBuf = new SharedArrayBuffer(8);
+      S.t0 = Date.now();
+      const ctrlBuf = new SharedArrayBuffer(24); // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts
       const dataBuf = new SharedArrayBuffer(CHUNK);
       S.ctrl = new Int32Array(ctrlBuf);
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
-      S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf });
+      S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
       S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       try { Object.defineProperty(window, '__streamfsStats', { get: () => window.StreamFS.stats() }); } catch (e) {}
     },

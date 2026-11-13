@@ -4317,6 +4317,8 @@ window.omw = (function(){
  });
 </script>
 <script src="streamfs.js"></script>
+<!-- OT3-482: the waiting overlay (stalled game data, dropped network); reads StreamFS.waiting() on its own timer -->
+<script src="waitoverlay.js"></script>
 <!-- OT3-293: single player's own storage (spsaves.js) and mod store (spmods.js). Plain scripts,
      no engine code; online boots never call into them. -->
 <script src="spsaves.js"></script>
