@@ -214,6 +214,8 @@ export interface Config {
     containerSeedWaitMs: number;
     /** OT3-278: on no answer, the first opener's own roll seeds the row (else it stays unseeded). */
     containerSeedFallback: boolean;
+    /** OT3-381: true = a lock one player picked or keyed open stays open for everyone (the old rule); false (default) = per character. */
+    handUnlocksShared: boolean;
     /** OT3-278 economy fix: a merchant purse delta must come from that merchant's talker, by an
      *  amount a barter could make, rate-limited. enforce = refuse the rest; observe = count+log. */
     merchantGoldCheck: 'enforce' | 'observe' | 'off';
@@ -932,6 +934,7 @@ function validate(t: Tree): Config {
       refuseUnownedDrops: optBool(t, 'economy', 'refuseUnownedDrops', true),
       containerSeedWaitMs: optNonNeg(t, 'economy', 'containerSeedWaitMs', 2500),
       containerSeedFallback: optBool(t, 'economy', 'containerSeedFallback', true),
+      handUnlocksShared: optBool(t, 'economy', 'handUnlocksShared', false),
       merchantGoldCheck: optEnum(t, 'economy', 'merchantGoldCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       merchantPurse: optEnum(t, 'economy', 'merchantPurse', ['character', 'shared'] as const, 'character'),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),

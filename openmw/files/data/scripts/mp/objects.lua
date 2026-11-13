@@ -635,7 +635,7 @@ function objects.onActivate(object, actor)
     if types.Lockable.objectIsInstance(object) and scriptLockWatch[object.id]
         and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
         scriptLockWatch[object.id] = false
-        sendAddressed('ObjectLock', object, { lockLevel = nil })
+        sendAddressed('ObjectLock', object, { lockLevel = nil, hand = true }) -- OT3-381: a key opened it: the character's own
     end
 
     -- OT3-278 (false-positives F1): a LOAD door sends no DoorState, so a trapdoor whose destination
@@ -2354,7 +2354,7 @@ function objects.tick(now)
                     watch.locked = locked
                     local level = locked and types.Lockable.getLockLevel(obj) or nil
                     scriptLockWatch[id] = level or false -- the cell poll must not report it again
-                    sendAddressed('ObjectLock', obj, { lockLevel = level })
+                    sendAddressed('ObjectLock', obj, { lockLevel = level, hand = level == nil or nil }) -- OT3-381: opened inside the activation window (lockpick, key, spell): the character's own
                 end
             end
         end

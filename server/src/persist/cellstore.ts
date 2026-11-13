@@ -175,6 +175,9 @@ export interface CellDoc {
   // OT3-165: content-ref world items a CHARACTER took, refKey -> charIds. Gone for them only;
   // `deleted` stays the shared tombstone (the peer's, and anything a script removed).
   taken?: Record<string, string[]>;
+  // OT3-381: content refs a CHARACTER opened by hand (lockpick, key), refKey -> charIds. Open for
+  // them only; `locks` stays the shared state (the content default, or a script's / the peer's).
+  unlocked?: Record<string, string[]>;
 }
 
 // OT3-278: a DELETED character's per-character rows in a cell doc (its container views, the
@@ -285,7 +288,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   };
   rekey(doc.moved); rekey(doc.locks); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
-  rekey(doc.taken);
+  rekey(doc.taken); rekey(doc.unlocked);
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -709,6 +712,12 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     n += ids.length - keep.length;
     if (keep.length === 0) delete doc.taken![key];
     else if (keep.length !== ids.length) doc.taken![key] = keep;
+  }
+  for (const [key, ids] of Object.entries(doc.unlocked ?? {})) {
+    const keep = ids.filter((id) => !gone(id));
+    n += ids.length - keep.length;
+    if (keep.length === 0) delete doc.unlocked![key];
+    else if (keep.length !== ids.length) doc.unlocked![key] = keep;
   }
   for (const c of Object.values(doc.containers)) {
     if (!c.views) continue;

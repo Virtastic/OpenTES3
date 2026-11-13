@@ -401,6 +401,11 @@ containerSeedWaitMs = 2500
 # roll becomes the contents (bounded like any first open). false: the container stays unopened
 # for them ("still opening") until the holder answers a later open.
 containerSeedFallback = true
+# OT3-381 (decision OT3-420): a lock a player opens by hand (lockpick, key) stays open for THAT
+# character only, in every session; everyone else finds it locked, so Security, Open and keys keep
+# their meaning. A script's or the sim peer's lock change stays shared. true = the old rule: a
+# hand unlock opens the lock for everyone, forever.
+handUnlocksShared = false
 # A merchant purse delta (ContainerOpRequest op=gold) is accepted only from a player talking to
 # that merchant (dialogue lock or its 5 s grace), a fall only paired with the same player's
 # BarterDone gold rise for that merchant (and never past it), at most 30 per minute. "observe"

@@ -131,6 +131,7 @@ export const MAX_LITTER_PER_CELL = 500;
 // (cellstore.ts pruneCharacters).
 const MAX_TAKEN_PER_CHAR_PER_CELL = 2_000;
 const MAX_TAKEN_PER_CELL = 1_000_000;
+const MAX_UNLOCKED_PER_CHAR_PER_CELL = 2_000; // OT3-381: hand unlocks one character keeps in a cell
 const MAX_MEMBER_VARS_PER_CELL = 2000;
 // The per-map caps do not add up to a cell that fits: every map merely AT its cap is past
 // 65,536 nodes (placed alone is ~40k), and a doc that cannot be decoded makes every
@@ -351,6 +352,18 @@ function takenBy(doc: CellDoc, charId: string | undefined): string[] {
   return Object.keys(doc.taken).filter((k) => doc.taken![k]!.includes(charId));
 }
 
+/** OT3-381: the content refs this character opened by hand here (open for them, locked for others). */
+function unlockedBy(doc: CellDoc, charId: string | undefined): string[] {
+  if (!charId || !doc.unlocked) return [];
+  return Object.keys(doc.unlocked).filter((k) => doc.unlocked![k]!.includes(charId));
+}
+
+/** OT3-381: the lock of a ref as THIS character sees it: null (open) when they opened it by
+ *  hand, else the shared row. */
+export function docLockFor(doc: CellDoc, refKey: string, charId: string | undefined): number | null | undefined {
+  return charId !== undefined && doc.unlocked?.[refKey]?.includes(charId) ? null : doc.locks[refKey];
+}
+
 /** OT3-278: does this player receive the shared actor stream (batches and actor events)? Not a
  *  character still in creation: it is never told a cell has a holder, its engine runs the
  *  opening's actors itself, and a peer frame would puppet over them (authorityEnter). */
@@ -372,6 +385,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   arrivals?: readonly ArrivalRow[]): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
+  for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
   const body: Record<string, JsLike> = {
     cellKey,
     placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, ...p }) => p), // the owner stays server-side
@@ -2860,6 +2874,7 @@ export class WorldState {
       delete doc.placed[key];
       delete doc.moved[key];
       delete doc.locks[key];
+      delete doc.unlocked?.[key];
       delete doc.doors[key];
       delete doc.containers[key];
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
@@ -3002,6 +3017,7 @@ export class WorldState {
     delete doc.placed[ref.key];
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];
+    delete doc.unlocked?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     if (!doc.deleted.includes(ref.key)) this.tombstone(doc, ref.key, cellKey, player.name);
@@ -3091,6 +3107,7 @@ export class WorldState {
     delete doc.placed[ref.key];
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];
+    delete doc.unlocked?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     this.cells.markDirty(cellKey);
@@ -3226,6 +3243,9 @@ export class WorldState {
     this.relayCell(cellKey, 'ObjectMove', { ...objRefToJs(ref), cellKey, x, y, z, rotZ, byId: player.id });
   }
 
+  /** OT3-381: [world] locksShared = true keeps the old rule: a hand unlock opens the lock for everyone. */
+  locksShared = false;
+
   private async lock(player: Player, body: LTable, bypassCapture = false): Promise<void> {
     const got = await this.docAndRef(player, body, 'ObjectLock');
     if (!got) return;
@@ -3243,6 +3263,30 @@ export class WorldState {
     if (lockLevel !== null && !this.mayAlter(player, doc, ref, cellKey, 'ObjectLock')) return;
     if (cellMapFull(doc.locks, ref.key, cellKey, 'locks', player.name)) return;
     const alreadyOpen = doc.locks[ref.key] === null; // N clients report the same unlock
+    // OT3-381: A HAND UNLOCK IS THE CHARACTER'S OWN. A lockpick or key (the client marks it
+    // `hand`) opens the lock for the one who did the work: it is remembered per character
+    // (doc.unlocked, the way `taken` is), told to them on every entry (cellStateBody) and to
+    // nobody else, so Security and keys keep their meaning for the next player. The shared row
+    // and every other client are left as they were. A script's or the peer's lock change stays
+    // shared, and any change of the shared row forgets the hand unlocks on that ref.
+    const hand = lockLevel === null && !player.system && body.get('hand') === true && !alreadyOpen && !this.locksShared;
+    if (hand) {
+      const mine = ((doc.unlocked ??= {})[ref.key] ??= []);
+      if (!mine.includes(player.charId)) {
+        if (Object.values(doc.unlocked).reduce((n, ids) => n + (ids.includes(player.charId) ? 1 : 0), 0) >= MAX_UNLOCKED_PER_CHAR_PER_CELL) {
+          log('warn', 'world.unlocks_full', { cellKey, by: player.name });
+          return;
+        }
+        mine.push(player.charId);
+        this.cells.markDirty(cellKey);
+      }
+      this.onUnlock?.(player, cellKey);
+      if (this.viewerOf(player, cellKey) === player.charId
+        && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
+      this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
+      return;
+    }
+    if (doc.unlocked?.[ref.key]) delete doc.unlocked[ref.key];
     doc.locks[ref.key] = lockLevel;
     this.cells.markDirty(cellKey);
     if (lockLevel === null && !player.system && !alreadyOpen) this.onUnlock?.(player, cellKey);
@@ -3468,14 +3512,16 @@ export class WorldState {
     const content = this.contentLock?.(cellKey, ref.key);
     // Locked for the swinger (their quest lock, or a content lock only someone else's quest
     // opened): refused, stored and relayed nowhere (inventory.ts lockRefused).
-    if (open && !player.system && lockRefused(doc.locks[ref.key], mine, content)) {
+    const myLock = player.system ? doc.locks[ref.key] : docLockFor(doc, ref.key, player.charId);
+    if (open && !player.system && lockRefused(myLock, mine, content)) {
       metrics.phaseRefused.inc({ event: 'DoorState' });
       log('info', 'world.door_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
       return;
     }
     const skip = !open ? undefined : (p: Player) => p.system !== true && p.id !== player.id
-      && !doorOpenRelayed(doc.locks[ref.key], mine, this.factsFor(p, cellKey)?.[ref.key], content);
-    if (privateSwing(mine)) {
+      && !doorOpenRelayed(docLockFor(doc, ref.key, p.charId), mine, this.factsFor(p, cellKey)?.[ref.key], content);
+    // OT3-381: opened by hand for this character only: their swing is theirs too (not stored).
+    if (privateSwing(mine) || (!player.system && myLock !== doc.locks[ref.key])) {
       this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
       return;
     }
@@ -3567,7 +3613,7 @@ export class WorldState {
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
     // quest opened): no contents for them. A hand unlock clears / overrides both first.
-    if (!player.system && lockRefused(doc.locks[ref.key], this.factsFor(player, cellKey)?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
+    if (!player.system && lockRefused(docLockFor(doc, ref.key, player.charId), this.factsFor(player, cellKey)?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
       log('info', 'world.container_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
       return;
     }
@@ -3867,7 +3913,7 @@ export class WorldState {
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
     const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
-    if (!isGold && !player.system && lockRefused(doc.locks[ref.key], viewerFacts?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
+    if (!isGold && !player.system && lockRefused(docLockFor(doc, ref.key, player.charId), viewerFacts?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }
