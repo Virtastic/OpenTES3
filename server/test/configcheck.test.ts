@@ -12,10 +12,14 @@ import { pathToFileURL } from 'node:url';
 import { checkText, isMainModule } from '../tools/check-config';
 import { PHASE_TABLE_FILES } from '../src/core/content-table';
 import { logProfileCheck, summarise, type Finding, type Profile } from '../src/configcheck';
+import { TABLES_SCHEMA_GENERATOR } from '../src/core/tables';
 import { loadConfig } from '../src/config';
 
 const tables = mkdtempSync(join(tmpdir(), 'omw-cc-tables-'));
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
+writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
+writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES_SCHEMA_GENERATOR, tool: 't', builtAt: 'x', encoding: 'win1252',
+  content: [{ name: 'Morrowind.esm', size: 1, sha256: '' }, { name: 'Tribunal.esm', size: 1, sha256: '' }] }));
 
 // Placeholder values only (documentation ranges, example domains).
 const CLEAN = `
@@ -218,4 +222,18 @@ test('the tool is bundled by esbuild.mjs and recognises only its own name', () =
 test('a placeholder left from the example is an ERROR', () => {
   const r = run({ engine: { pin: '"<ENGINE_HASH>"' } });
   assert.ok(r.findings.some((f) => f.rule === 'config.placeholder' && f.key === '[engine] pin' && f.severity === 'ERROR'));
+});
+
+test('OT3-456/457: content-table.json and the tables stamp are checked next to the phase tables', () => {
+  const sevOf = (dir: string, rule: string, list?: string[]) =>
+    sev(checkText(cfgText({}), { profile: 'playtest', phaseTablesDir: dir, contentList: list, env: {} }).findings, rule);
+  assert.deepEqual(sevOf(tables, 'content.table'), ['OK']);
+  assert.deepEqual(sevOf(tables, 'phase.stamp'), ['OK']);
+  assert.deepEqual(sevOf(tables, 'phase.stamp', ['Morrowind.esm', 'Tribunal.esm']), ['OK']);
+  assert.deepEqual(sevOf(tables, 'phase.stamp', ['Morrowind.esm', 'Tribunal.esm', 'Mod.esp']), ['ERROR']);
+  assert.deepEqual(sevOf(tables, 'phase.stamp', ['Tribunal.esm', 'Morrowind.esm']), ['ERROR']);
+  const bare = mkdtempSync(join(tmpdir(), 'omw-cc-bare-'));
+  for (const f of PHASE_TABLE_FILES) writeFileSync(join(bare, f), JSON.stringify({ x: 'y'.repeat(100) }));
+  assert.deepEqual(sevOf(bare, 'content.table'), ['ERROR']);
+  assert.deepEqual(sevOf(bare, 'phase.stamp'), ['ERROR']);
 });

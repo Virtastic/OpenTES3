@@ -15,6 +15,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from './config';
 import { PHASE_TABLE_FILES } from './core/content-table';
+import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
 import { lockerPublicBase } from './data/fsstorage';
 
@@ -37,6 +38,8 @@ export interface CheckOptions {
   /** The phase tables directory the server would read (server.ts: OMW_PHASE_TABLES, else
    *  ./phase-tables). Undefined = the checker cannot see it (INFO). */
   phaseTablesDir?: string;
+  /** OT3-457: the content list the world will load (names, load order), compared with the tables' stamp. */
+  contentList?: string[];
   /** config.ignored_* lines the loader logged while loading this config (tools capture them). */
   ignored?: { event: string; fix?: string; keys?: string[] }[];
   /** The environment the config was loaded under (loadConfig reads a few OMW_* switches). */
@@ -213,6 +216,23 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
       `${o.phaseTablesDir}: ${[...missing.map((f) => `${f} missing/empty`), ...thin.map((f) => `${f} effectively empty`)].join(', ')}: the per-character world is SILENTLY off (quest effects, locks, story kills stay shared; content_table.phase_tables_missing)`,
       'build the peer with --build-context mwdata=<Data Files> (deploy/build-prod.sh) or mount the tables and set OMW_PHASE_TABLES');
     else add('phase.tables', 'phase tables', 'OK', `${PHASE_TABLE_FILES.length} tables in ${o.phaseTablesDir}`);
+    // OT3-456: content-table.json (spell/item/chargen ceilings, cure effects) comes from the same build.
+    const ct = join(o.phaseTablesDir, 'content-table.json');
+    if (!existsSync(ct) || statSync(ct).size <= 2) add('content.table', 'content-table.json', 'ERROR',
+      `${ct} missing: spell, item and chargen ceilings and the cure/repair checks are NOT enforced (content_table.missing); a content-table.json in the shared dir would stand in, and this check cannot see that`,
+      'rebuild the peer image with the game data (tools/build-tables.sh), or run tools/gen-content-table.mjs');
+    else add('content.table', 'content-table.json', 'OK', 'present');
+    // OT3-457: which content list were the tables built for?
+    const st = readStamp(o.phaseTablesDir);
+    if (st.error || !st.stamp) add('phase.stamp', 'tables-stamp.json', 'ERROR',
+      st.error ?? 'missing: nothing says which content list the tables were built for (stale or foreign tables go unnoticed)',
+      'rebuild the peer image (tools/build-tables.sh writes tables-stamp.json)');
+    else {
+      const problems = [...checkSchema(st.stamp), ...(o.contentList ? checkStamp(st.stamp, o.contentList) : [])];
+      if (problems.length) add('phase.stamp', 'tables-stamp.json', 'ERROR', problems.map(describeProblem).join('; '),
+        'rebuild the peer image for the deployment\'s content list (deploy/build-prod.sh)');
+      else add('phase.stamp', 'tables-stamp.json', 'OK', `${st.stamp.content.map((c) => c.name).join(', ')} (built ${st.stamp.builtAt})${o.contentList ? '' : '; pass --content-list to compare with the world\'s list'}`);
+    }
   }
 
   // ---- sim peer recovery (server.ts:2465) -----------------------------------------------------
