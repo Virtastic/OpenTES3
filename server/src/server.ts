@@ -59,6 +59,7 @@ import { cureCheck, customEffects } from './core/curecheck';
 import { castCheck } from './core/castcheck';
 import { serverWhisper } from './core/chat';
 import { Binding } from './core/binding';
+import { QuestLoot } from './core/questloot';
 import { AdminAudit, LoginLog } from './core/admin-audit';
 import { parseCommandLine } from './core/cmdline';
 import { QuestEffects } from './core/quest-effects';
@@ -2325,46 +2326,27 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const lic = contentTable.storyLicence([{ id: h.id, journal: playerStore.getCached(h.charId)?.journal ?? {} }]);
     return (lic.players[h.id] ?? []).includes(recordId.toLowerCase());
   };
-  // OT3-278: QUEST LOOT FROM A BODY, ONCE PER CHARACTER. A quest item (content-table questItems,
-  // derived from the data) carried by an actor (questCarriers) is every credited character's: a
-  // private fight's corpse cannot be looted (the variant is gone, the original stands for
-  // others), so its members get the item at once; a shared corpse is looted from each
-  // character's own view while it lies there, and whoever has not taken it by
-  // questCorpseLootSeconds gets it then (their `dead` fact hides the body once the shared row
-  // resets). Once: the take and the grant both file "cell|ref|item" on the character.
-  const MAX_QUEST_LOOT = 512;
-  const hasQuestLoot = (charId: string, key: string): boolean => (playerStore.getCached(charId)?.questLoot ?? []).includes(key);
-  const noteQuestLoot = (charId: string, key: string): void => {
-    if (!charId || hasQuestLoot(charId, key)) return;
-    playerStore.update(charId, (doc) => {
-      const l = (doc.questLoot ??= []);
-      l.push(key);
-      if (l.length > MAX_QUEST_LOOT) l.splice(0, l.length - MAX_QUEST_LOOT);
-    });
-  };
-  const grantQuestLoot = (charId: string, cellKey: string, refKey: string, items: string[]): void => {
-    const p = roster.inWorld().find((h) => h.system !== true && h.charId === charId);
-    for (const item of items) {
-      const key = `${cellKey}|${refKey}|${item}`;
-      if (hasQuestLoot(charId, key)) continue;
-      if (!p) { metrics.questCorpseLoot.inc({ result: 'offline' }); continue; } // re-owed never: a later kill is a new death
-      noteQuestLoot(charId, key);
+  // OT3-278 / OT3-337 / OT3-338: QUEST LOOT FROM A BODY, ONCE PER CHARACTER (core/questloot.ts).
+  // What is owed is filed on the character's doc at the death and paid when due and in the world
+  // (also at their next join: a disconnect or restart before the grace no longer loses it).
+  const questLoot = new QuestLoot<Player>({
+    enabled: () => config.sharing.questCorpseLoot,
+    graceMs: () => config.sharing.questCorpseLootSeconds * 1000,
+    items: (rid) => contentTable.questItemsCarriedBy(rid),
+    doc: (charId) => playerStore.getCached(charId),
+    update: (charId, fn) => playerStore.update(charId, fn),
+    online: (charId) => roster.inWorld().find((h) => h.system !== true && h.charId === charId),
+    give: (p, cellKey, refKey, item) => {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
       p.peer.sendEvent('AdminGive', { recordId: item, count: 1, note: 'You take what you came for from the body.' });
-      metrics.questCorpseLoot.inc({ result: 'granted' });
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
-    }
-  };
-  const questCorpseLoot = (charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void => {
-    if (!config.sharing.questCorpseLoot || !recordId) return;
-    const items = contentTable.questItemsCarriedBy(recordId);
-    if (items.length === 0) return;
-    if (how === 'fork') { for (const c of charIds) grantQuestLoot(c, cellKey, refKey, items); return; }
-    const t = setTimeout(() => { for (const c of charIds) grantQuestLoot(c, cellKey, refKey, items); }, config.sharing.questCorpseLootSeconds * 1000);
-    t.unref();
-  };
+    },
+    metric: (result) => metrics.questCorpseLoot.inc({ result }),
+    schedule: (fn, ms) => { setTimeout(fn, ms).unref(); },
+    now: () => Date.now(),
+  });
   const forks = new PhaseForks({
     player: (id) => roster.get(id),
     online: () => roster.inWorld(),
@@ -2390,7 +2372,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
-    onDead: (charIds, cellKey, refKey, recordId, how) => questCorpseLoot(charIds, cellKey, refKey, recordId, how),
+    onDead: (charIds, cellKey, refKey, recordId, how) => questLoot.onDead(charIds, cellKey, refKey, recordId, how),
   });
   // OT3-271: a quest script's follow / escort of a phase-relevant NPC forks it (phase/escort.ts).
   const escorts = new EscortForks({
@@ -2418,7 +2400,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onForkRequest = (req) => { forks.request(req); };
   world.onVariantDeath = (d) => { if (!forks.onDeath(d)) escorts.onDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
-  world.onQuestItemTaken = (p, cellKey, refKey, itemId) => noteQuestLoot(p.charId, `${cellKey}|${refKey}|${itemId}`);
+  world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   // OT3-270: no phase tables -> isPhaseRef is false everywhere -> only story actors count.
   world.storyRelevant = (cellKey, refKey, recordId) => contentTable.isPhaseRef(cellKey, refKey)
     || (recordId !== undefined && contentTable.storyActors.has(recordId));
@@ -2834,6 +2816,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (p.system || p.bot) return;
     pushStoryLicence(); // OT3-164: map the joiner before their first swing, not up to 2 s later
     markPlayed();
+    // OT3-337: quest loot owed from a body while they were away, once their world has loaded.
+    setTimeout(() => { if (p.inWorld) questLoot.settle(p.charId); }, 10_000).unref();
     try { socialStore.setPresence(p.accountKey, presenceWorld, p.name, p.cellKey, false, Date.now(), 'public', p.charId); }
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }
   };

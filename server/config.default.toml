@@ -307,6 +307,7 @@ privateScriptSpawns = true
 # each credited character's, once. The members of a private fight get it when its copy dies (that
 # corpse cannot be looted); a character credited with a SHARED death loots their own copy of the
 # body while it lies there, or gets the item after questCorpseLootSeconds if they had not.
+# OT3-337: what is owed is kept on the character; one away when it falls due gets it at their next join.
 questCorpseLoot = true
 questCorpseLootSeconds = 180
 # OT3-319: a sim-peer journal entry that names no causer and that no recent death reaches. With

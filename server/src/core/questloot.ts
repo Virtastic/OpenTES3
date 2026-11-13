@@ -1,0 +1,104 @@
+// OT3-337 / OT3-338: QUEST LOOT FROM A BODY, ONCE PER CHARACTER. A quest item (content-table
+// questItems, derived from the data) carried by an actor (questCarriers: Sunder on Dagoth Vemyn,
+// the Morag Tong writ items) is every credited character's. A private fight's corpse cannot be
+// looted (the variant is gone, the original stands for others), so its members are owed the item
+// at once; a shared corpse is looted from each character's own view while it lies there, and
+// whoever has not taken it by the grace is owed it then (their `dead` fact hides the body once
+// the shared row resets). Once: the take and the grant both file "cell|ref|item" on the
+// character (questLoot).
+//
+// What is owed is written on the character's doc (questLootOwed) at the death, while they are
+// online and credited, and paid when it falls due and they are in the world: a co-fighter who
+// disconnected before the grace ran out, or a server restart in between, used to lose the item
+// for good (the actor stays dead for them, so there is no second kill).
+
+export const MAX_QUEST_LOOT = 512; // taken/granted keys kept per character
+export const MAX_QUEST_LOOT_OWED = 64; // owed bodies kept per character (oldest go first)
+
+export interface OwedLoot { cell: string; ref: string; items: string[]; due: number }
+
+export interface QuestLootDoc { questLoot?: string[]; questLootOwed?: OwedLoot[] }
+
+export interface QuestLootDeps<P> {
+  enabled(): boolean;
+  graceMs(): number;
+  items(recordId: string): string[];
+  doc(charId: string): QuestLootDoc | undefined;
+  update(charId: string, fn: (doc: QuestLootDoc) => void): void;
+  /** The character's in-world, non-system player, or undefined. */
+  online(charId: string): P | undefined;
+  give(p: P, cellKey: string, refKey: string, item: string): void;
+  metric(result: 'granted' | 'owed' | 'offline'): void;
+  schedule(fn: () => void, ms: number): void;
+  now(): number;
+}
+
+export class QuestLoot<P> {
+  constructor(private readonly d: QuestLootDeps<P>) {}
+
+  has(charId: string, key: string): boolean {
+    return (this.d.doc(charId)?.questLoot ?? []).includes(key);
+  }
+
+  /** The character took this quest item from a container or corpse (it never depletes). */
+  noteTaken(charId: string, cellKey: string, refKey: string, itemId: string): void {
+    this.note(charId, `${cellKey}|${refKey}|${itemId.toLowerCase()}`);
+  }
+
+  private note(charId: string, key: string): void {
+    if (!charId || this.has(charId, key)) return;
+    this.d.update(charId, (doc) => {
+      const l = (doc.questLoot ??= []);
+      l.push(key);
+      if (l.length > MAX_QUEST_LOOT) l.splice(0, l.length - MAX_QUEST_LOOT);
+    });
+  }
+
+  /** These characters now hold `dead` for this actor (phase/fork.ts onDead). */
+  onDead(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void {
+    if (!this.d.enabled() || !recordId) return;
+    const items = this.d.items(recordId);
+    if (items.length === 0) return;
+    const wait = how === 'fork' ? 0 : Math.max(0, this.d.graceMs());
+    const due = this.d.now() + wait;
+    for (const c of new Set(charIds)) {
+      if (!c) continue;
+      this.d.update(c, (doc) => {
+        const owed = (doc.questLootOwed ??= []);
+        const at = owed.findIndex((o) => o.cell === cellKey && o.ref === refKey);
+        if (at >= 0) owed.splice(at, 1);
+        owed.push({ cell: cellKey, ref: refKey, items: [...items], due });
+        if (owed.length > MAX_QUEST_LOOT_OWED) owed.splice(0, owed.length - MAX_QUEST_LOOT_OWED);
+      });
+      this.d.metric('owed');
+    }
+    const pay = (): void => { for (const c of new Set(charIds)) this.settle(c); };
+    if (wait === 0) pay();
+    else this.d.schedule(pay, wait);
+  }
+
+  /** Pay what is due to this character, if they are in the world. Called when a grace runs out
+   *  and when the character joins (a restart dropped the timer, or they were away). */
+  settle(charId: string): void {
+    const owed = this.d.doc(charId)?.questLootOwed;
+    if (!owed?.length) return;
+    const now = this.d.now();
+    const due = owed.filter((o) => o.due <= now);
+    if (due.length === 0) return;
+    const p = this.d.online(charId);
+    if (!p) { this.d.metric('offline'); return; } // kept: paid at their next join
+    for (const o of due) {
+      for (const item of o.items) {
+        const key = `${o.cell}|${o.ref}|${item}`;
+        if (this.has(charId, key)) continue; // looted it themselves, or already given
+        this.note(charId, key);
+        this.d.give(p, o.cell, o.ref, item);
+        this.d.metric('granted');
+      }
+    }
+    this.d.update(charId, (doc) => {
+      doc.questLootOwed = (doc.questLootOwed ?? []).filter((o) => o.due > now);
+      if (doc.questLootOwed.length === 0) delete doc.questLootOwed;
+    });
+  }
+}

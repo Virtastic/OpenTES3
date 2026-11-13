@@ -290,6 +290,8 @@ export interface PlayerDoc {
   scriptVars?: Record<string, Record<string, number>>;
   /** OT3-278: quest items this character already has from a body: "cellKey|refKey|itemId" (capped). */
   questLoot?: string[];
+  /** OT3-337: quest items from a body this character is owed (core/questloot.ts), paid when due. */
+  questLootOwed?: { cell: string; ref: string; items: string[]; due: number }[];
   // Backlog 51: dialogue topics learned, re-added at join (a topic is journal knowledge and
   // follows the journal's doc). Capped; never unlearned.
   topics?: string[];

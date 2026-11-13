@@ -474,7 +474,8 @@ export const metrics = {
   privateSpawns: reg(
     new Counter('omwmp_private_spawns_total', 'Script-placed actors private to one character\'s world.', ['result'])),
   // OT3-278: a quest item from a quest actor's body given to a credited character (once).
-  // result: granted | offline (they had left when it fell due).
+  // result: owed (filed on the doc at the death) | granted | offline (away when it fell due:
+  // kept, paid at their next join; OT3-337).
   questCorpseLoot: reg(
     new Counter('omwmp_quest_corpse_loot_total', 'Quest items from a quest actor\'s body given to a credited character.', ['result'])),
   // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky
