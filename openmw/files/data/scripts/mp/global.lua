@@ -814,8 +814,9 @@ local function mirrorPuppets()
             end)
             table.sort(actives)
             local okD, dead = pcall(types.Actor.isDead, p.obj)
+            local okW, were = pcall(types.NPC.isWerewolf, p.obj) -- OT3-439: s459 reads the wolf form a friend sees
             m[kit.idKey(id)] = { x = pos.x, y = pos.y, z = pos.z,
-                name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, falls = p.falls or 0,
+                name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }
         end
     end

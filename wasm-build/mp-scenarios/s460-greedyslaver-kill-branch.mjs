@@ -1,0 +1,99 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s460: THE GREEDYSLAVER KILL BRANCH. Ticket OT3-439 ("TG_SS_GreedySlaver kill branch: loot
+// Brallion's ring"; quests-main #15). The Thieves Guild errand TG_SS_GreedySlaver sends the
+// player for Brallion's ring: Gentleman Jim Stacey (Vivec, Simine Fralinie: Bookseller) writes
+// journal 10, the ring (exquisite_ring_brallion) is bought (30), stolen (20), or taken off the
+// body; Ilmeni Dren takes it (50/55) and Stacey pays (100). The branch the audit names is the
+// bloody one: Brallion, the slave-trader in Sadrith Mora's Great Market (17,4), is killed, the
+// ring is looted from the body, and Stacey, told of it, "did not want to be associated with his
+// death" (journal 120, read from Morrowind.esm). It crosses three systems: a kill on a
+// non-hostile NPC, a looted item from a unique actor (the quest-item strip must leave the ring),
+// and the per-character journal.
+//
+// What it proves (one player, A):
+//   1. A has TG_SS_GreedySlaver 10 (quest: hook: the Stacey conversations that give it are
+//      Thieves Guild membership steps not played here) and starts in Sadrith Mora.
+//   2. A kills Brallion (hitn: relay hook) and the body is dead on A's screen.
+//   3. A loots exquisite_ring_brallion from the body (loot: hook = the container window's
+//      take): the pack holds exactly one, still one 12 s later, no "container op rejected".
+//   4. A is placed in Stacey's room (mwscript PositionCell, the line MHTransportScript-style
+//      results run), talks to her by the real dialogue handlers, asks "brallion's ring" and the
+//      journal reads 120; A still holds the ring (it was not handed over).
+//   5. THE SERVER'S RECORD (players.db) holds journal 120 and the ring for A.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
+//   - Brallion stands in the exterior cell 17,4 within the managed peer's reach and the ring is
+//     on the body in A's engine (the actor strip keeps quest-critical loot; with no
+//     content-table.json on a harness server nothing is stripped).
+//   - Sadrith Mora's guards do not kill A before the loot (toughen: +120 health first).
+//   - Stacey's "brallion's ring" topic answers 120 once Brallion's death count is 1 (the INFO
+//     whose result is Journal TG_SS_GreedySlaver 120); if another INFO answers the report says so.
+//   - the mwscript: hook runs PositionCell on the dead Brallion's ref (the nearest content ref
+//     of that record).
+// RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { BOOT, RETAIL, deadExpr, hitUntil } from './_phase.mjs';
+import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, toughen } from './_journey.mjs';
+import { goodbye, pickTopic, stageOf, talkTo } from './_dialogue.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 30 * 60_000;
+const START = '17,4', BRALLION = 'brallion', RING = 'exquisite_ring_brallion', STACEY = 'stacey';
+const QUEST = 'tg_ss_greedyslaver', TOPIC = "brallion's ring";
+const ROOM = 'Vivec, Simine Fralinie: Bookseller', MARK = 'FreedSlavesCounter', MARK_A = 61;
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer(START)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const a = await ctx.launchClient('gs-a', '', { ...BOOT, startCell: START });
+  await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'journal synced');
+  await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `Sadrith Mora is peer-held (cell "${await cellOf(a)}")`);
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(BRALLION)}]`, 180_000, `A sees ${BRALLION} in ${START}`);
+  await a.cmd(`gvar:${MARK}:${MARK_A}`);
+  await a.waitFor(hasExpr('globalVars', MARK, MARK_A), STEP, 'marker global set');
+  await a.cmd(`quest:${QUEST}:10`);
+  await a.waitFor(hasExpr('journalEngine', QUEST, 10), STEP, `the journal never read ${QUEST} 10`);
+  assert.equal(await countOf(a, RING), 0, 'A starts with the ring');
+  await toughen(ctx, a, 2);
+
+  // --- 2. the kill.
+  const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
+  assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook)`);
+  ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
+  await ctx.sleep(3_000);
+
+  // --- 3. the ring off the body.
+  const refused = () => a.logMatches(/\[mp\] container op rejected/);
+  const refused0 = refused().length;
+  await a.eval('window.omw.state.lootTest = ""; 1');
+  await a.cmd(`loot:${BRALLION}:${RING}`);
+  await a.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, 'the loot: hook never answered');
+  const res = String(await a.eval('window.omw.state.lootTest'));
+  assert.equal(res, 'moved:1', `A could not take ${RING} from ${BRALLION}'s body (loot: answered "${res}")`);
+  assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 8_000), 1, 'the ring is not in A\'s pack');
+  await ctx.sleep(12_000);
+  assert.equal(await countOf(a, RING), 1, 'the looted ring was taken back');
+  assert.equal(refused().length, refused0, `the take was refused: ${refused().slice(-2).join(' | ')}`);
+
+  // --- 4. Stacey.
+  await a.cmd(`mwscript:${BRALLION}:Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`);
+  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(ROOM)}`, LONG, `A never reached ${ROOM} (cell "${await cellOf(a)}")`);
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(STACEY)}]`, LONG, 'A sees Stacey');
+  await talkTo(ctx, a, STACEY);
+  await a.cmd(`learntopic:${TOPIC}`);
+  const r = await pickTopic(a, TOPIC);
+  await a.waitFor(hasExpr('journalEngine', QUEST, 120), STEP, `Stacey's answer did not write ${QUEST} 120 (INFO ${r.info}, stage ${await stageOf(a, QUEST)})`);
+  await goodbye(a).catch(() => {});
+  assert.equal(await countOf(a, RING), 1, 'the ring left A\'s pack when Stacey was told');
+
+  // --- 5. the record.
+  await ctx.sleep(6_000);
+  const d = await docByGlobal(ctx, MARK, MARK_A);
+  assert.ok(d, 'the server record of A was not found');
+  assert.equal(pick(d.journal ?? {}, QUEST), 120, `the server's journal for ${QUEST} is ${pick(d.journal ?? {}, QUEST)}`);
+  const held = (d.inventory ?? []).filter((i) => String(i.id).toLowerCase() === RING).reduce((s, i) => s + Number(i.n || 0), 0);
+  assert.equal(held, 1, `the server's record holds ${held} ${RING}`);
+  assert.equal(a.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().join('\n'));
+  ctx.log('PASS: Brallion was killed, his ring looted from the body, and Stacey\'s answer wrote journal 120, all kept by the server');
+}
