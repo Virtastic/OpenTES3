@@ -936,6 +936,11 @@ do
     ocn:find('.restockingItems', 1, true) ~= nil and ocn:find('worldmp.toNet(id)', 1, true) ~= nil
       and ocn:find('restocking = restocking', 1, true) ~= nil,
     'a merchant restocks its purse but never its stock')
+  -- OT3-380: a plant or a Respawn-flagged container reports organic, so its views refill.
+  check('ContainerOpen reports organic for a plant and for a Respawn-flagged container',
+    ocn:find('rec.isOrganic == true or rec.isRespawning == true', 1, true) ~= nil
+      and ocn:find('organic = isOrganic or nil', 1, true) ~= nil,
+    'a Respawn-flagged chest never refills')
   local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n%)(.-)\nend') or ''
   check('sendContainerOp maps the item id toNet before it is pended and sent', sco:find('itemId = worldmp.toNet(itemId)', 1, true) ~= nil)
   local scc = o:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''

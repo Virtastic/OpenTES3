@@ -731,8 +731,14 @@ local function openContainerNow(object, now, live, packAtOpen)
         for id, n in pairs(harvested) do sent[id] = (sent[id] or 0) + n end
     end
     -- OT3-380: a plant tells the server it is one, so a character's picked copy regrows after 30 game days.
+    -- A Respawn-flagged container (record flag, types.Container record isRespawning) refills on the
+    -- same per-character clock (DECISIONS-V2 OT3-420), so it is reported the same way.
     local isOrganic = false
-    pcall(function() isOrganic = types.Container.objectIsInstance(object) and types.Container.record(object).isOrganic == true end)
+    pcall(function()
+        if not types.Container.objectIsInstance(object) then return end
+        local rec = types.Container.record(object)
+        isOrganic = rec.isOrganic == true or rec.isRespawning == true
+    end)
     local armed = snapshot and sendAddressed('ContainerOpen', object,
         { contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
     if not armed then

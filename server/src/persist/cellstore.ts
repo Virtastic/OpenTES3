@@ -147,7 +147,7 @@ export interface CellDoc {
     // OT3-82: each character's own copy, made on its first take/put (charId -> view).
     // `items` above stays the shared roll a character without a view sees.
     views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number }>;
-    // OT3-380: a plant (organic container) the client reported: its views refill after 30 game days.
+    // OT3-380: a plant (organic container) or a Respawn-flagged one the client reported: its views refill after 30 game days.
     organic?: true;
     // OT3-179: a personal stash -- shared `items` stay empty, a reset never touches it.
     stash?: true;
