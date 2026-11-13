@@ -1,0 +1,56 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-245 (WG3) / OT3-246 (WG4): the opt-in WebGPU bake. With OMW_WEBGPU unset or 0 the link line
+// gains nothing (the default engine is byte-for-byte unchanged); prod never passes the flag; the
+// engine-side feature list matches the page's. The C++ itself is checked by the first bake.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const LINK = join(ROOT, 'wasm-build', 'link-openmw.sh');
+const CPP = join(ROOT, 'wasm-build', 'webgpu', 'omw_webgpu.cpp');
+const opts = existsSync(LINK) && existsSync(CPP) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
+
+test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to no argument when empty', opts, () => {
+  const s = read('wasm-build', 'link-openmw.sh');
+  assert.match(s, /WEBGPU_LINK=\(\)\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then/);
+  assert.match(s, /--use-port=emdawnwebgpu "\$BUILD\/omw_webgpu\.o"/);
+  assert.equal(s.match(/\$\{WEBGPU_LINK\[@\]\+"\$\{WEBGPU_LINK\[@\]\}"\}/g)?.length, 1, 'one use, on the link line');
+  assert.doesNotMatch(s, /-sUSE_WEBGPU=/, 'the deprecated setting is not used');
+  // The exact expansion the link line uses, under the script's own set -u.
+  const r = spawnSync('bash', ['-c', 'set -euo pipefail; WEBGPU_LINK=(); f(){ echo $#; }; f a ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} b'], { encoding: 'utf8' });
+  assert.equal(r.stdout.trim(), '2', 'an empty WEBGPU_LINK adds no argument (not even an empty one)');
+  // The WebGPU bake's EXPORTED_RUNTIME_METHODS repeats the default list plus specialHTMLTargets.
+  const def = /-sEXPORTED_RUNTIME_METHODS=\[([^\]]*)\] \\/.exec(s)![1];
+  const gpu = /"-sEXPORTED_RUNTIME_METHODS=\[([^\]]*)\]"/.exec(s)![1];
+  assert.equal(gpu, def + ",'specialHTMLTargets'", 'keep the two lists in step');
+});
+
+test('Dockerfile / build scripts: OMW_WEBGPU defaults to 0 and only an explicit --build-arg sets it', opts, () => {
+  assert.match(read('Dockerfile'), /\nARG OMW_WEBGPU=0\nRUN --mount=type=cache/);
+  // The opt-in bake is the local engine command plus --build-arg OMW_WEBGPU=1 (docs/WEBGPU.md);
+  // no build script passes it, and prod never does.
+  assert.doesNotMatch(read('deploy', 'build-prod.sh'), /OMW_WEBGPU/);
+  assert.doesNotMatch(read('ci', 'jenkins', 'build-engine.sh'), /OMW_WEBGPU/);
+});
+
+test('engine and page require and offer the same adapter features', opts, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const html = read('play', 'index.html');
+  const feat = /var OMW_GPU_FEATURES = \{\s*required: \[([^\]]*)\],\s*optional: \[([^\]]*)\]/.exec(html)!;
+  const list = (x: string) => [...x.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]);
+  const engine = [...cpp.matchAll(/\{ WGPUFeatureName_\w+, "([a-z0-9-]+)", (true|false) \}/g)].map((m) => [m[1], m[2] === 'true'] as const);
+  assert.deepEqual(engine.filter(([, req]) => req).map(([n]) => n), list(feat[1]!));
+  assert.deepEqual(engine.filter(([, req]) => !req).map(([n]) => n), list(feat[2]!));
+  // The surface selector the engine uses is the attribute the page sets.
+  assert.match(cpp, /canvas\[data-omw-surface=\\"webgpu\\"\]/);
+  assert.match(html, /main\.setAttribute\('data-omw-surface', 'webgpu'\)/);
+  assert.match(cpp, /window\.omwWebGpuDeviceLost\(\$0, msg\)/);
+  assert.match(html, /M\._omw_webgpu_start\(\)/);
+  assert.match(cpp, /EMSCRIPTEN_KEEPALIVE int omw_webgpu_start\(\)/);
+});

@@ -1,0 +1,345 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-246 (WG4): WebGPU device bring-up for the browser engine.
+//
+// BUILT ONLY WITH OMW_WEBGPU=1 (wasm-build/link-openmw.sh compiles and links this file, with
+// --use-port=emdawnwebgpu, only then). The default bake never sees it, so the WebGL2 engine is
+// unchanged byte for byte. Nothing in openmw/ includes or calls it.
+//
+// What it does: on omw_webgpu_start() (called by play/index.html from onRuntimeInitialized, and
+// only when the page chose WebGPU, OT3-255) it asks for an adapter (high-performance) and a
+// device with the required + available optional features, configures a GPUCanvasContext on the
+// canvas the page marked data-omw-surface="webgpu" (#canvas), and from then on clears and
+// presents that surface once per animation frame, reconfiguring when the canvas size changes
+// (window resize and the render-scale tiers both resize the canvas). Adapter, features and
+// format are logged as [gpu] lines. Device loss (not a deliberate destroy) is handed to the
+// page's omwWebGpuDeviceLost, which runs the lost-context recovery.
+//
+// What it does NOT do yet: draw the scene. OSG still renders with WebGL2, on a hidden canvas the
+// page swaps in as Module.canvas (a canvas holds only one context type). WG6 replaces the clear
+// with the scene; until then this proves the device, surface, resize, present and device-loss
+// path on real adapters and in the harness (WG14) without touching the GL renderer.
+//
+// Async without ASYNCIFY/JSPI: every callback uses WGPUCallbackMode_AllowSpontaneous, so
+// emdawnwebgpu fires it from the browser event loop; the state machine below only moves forward
+// in those callbacks and the per-frame loop. All WebGPU calls happen on the main browser thread
+// (the engine's main loop runs there; emdawnwebgpu objects cannot cross to a pthread).
+//
+// Written against Dawn's webgpu.h as shipped by emdawnwebgpu (WGPUStringView, CallbackInfo
+// structs, wgpuAdapterGetInfo). UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile
+// check. docs/WEBGPU.md lists what to verify.
+
+#include <webgpu/webgpu.h>
+
+#include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace
+{
+    // The page sets this attribute on #canvas. Not '#canvas' itself: Emscripten resolves that
+    // literal to Module.canvas, which the page has pointed at the hidden GL canvas.
+    const char* const kSurfaceSelector = "canvas[data-omw-surface=\"webgpu\"]";
+
+    enum class State : int
+    {
+        Idle = 0,
+        Requesting = 1,
+        Running = 2,
+        Failed = 3,
+        Lost = 4,
+    };
+
+    struct Feature
+    {
+        WGPUFeatureName name;
+        const char* label;
+        bool required;
+    };
+
+    // Keep in step with OMW_GPU_FEATURES in play/index.html (the page decides with the same list).
+    const Feature kFeatures[] = {
+        { WGPUFeatureName_TextureCompressionBC, "texture-compression-bc", true },
+        { WGPUFeatureName_Float32Filterable, "float32-filterable", false },
+        { WGPUFeatureName_Depth32FloatStencil8, "depth32float-stencil8", false },
+        { WGPUFeatureName_ClipDistances, "clip-distances", false },
+        { WGPUFeatureName_TimestampQuery, "timestamp-query", false },
+    };
+    constexpr std::size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
+
+    struct Gpu
+    {
+        State state = State::Idle;
+        WGPUInstance instance = nullptr;
+        WGPUSurface surface = nullptr;
+        WGPUAdapter adapter = nullptr;
+        WGPUDevice device = nullptr;
+        WGPUQueue queue = nullptr;
+        WGPUTextureFormat format = WGPUTextureFormat_Undefined;
+        int width = 0;
+        int height = 0;
+        std::uint64_t frames = 0;
+        bool destroying = false;
+    };
+
+    Gpu g;
+
+    WGPUStringView sv(const char* s)
+    {
+        WGPUStringView v;
+        v.data = s;
+        v.length = WGPU_STRLEN;
+        return v;
+    }
+
+    // A WGPUStringView from the API is not necessarily NUL-terminated.
+    std::string str(WGPUStringView v)
+    {
+        if (v.data == nullptr)
+            return std::string();
+        if (v.length == WGPU_STRLEN)
+            return std::string(v.data);
+        return std::string(v.data, v.length);
+    }
+
+    void fail(const char* what, const std::string& detail)
+    {
+        g.state = State::Failed;
+        std::printf("[gpu] start failed: %s%s%s\n", what, detail.empty() ? "" : ": ", detail.c_str());
+    }
+
+    void notifyPageLost(int reason, const std::string& message)
+    {
+        // EM_ASM marshals a pointer argument by its signature ('p', i64 under MEMORY64) into a
+        // JS Number, which UTF8ToString accepts. Verify at the first bake (docs/WEBGPU.md WG4).
+        EM_ASM(
+            {
+                var msg = UTF8ToString($1);
+                if (typeof window !== 'undefined' && window.omwWebGpuDeviceLost)
+                    window.omwWebGpuDeviceLost($0, msg);
+            },
+            reason, message.c_str());
+    }
+
+    bool canvasSize(int& w, int& h)
+    {
+        return emscripten_get_canvas_element_size(kSurfaceSelector, &w, &h) == EMSCRIPTEN_RESULT_SUCCESS
+            && w > 0 && h > 0;
+    }
+
+    void configure(int w, int h)
+    {
+        WGPUSurfaceConfiguration cfg = {};
+        cfg.device = g.device;
+        cfg.format = g.format;
+        // CopySrc so WG12's readback (screenshots, thumbnails, harness probes) can copy the frame.
+        cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        cfg.width = static_cast<std::uint32_t>(w);
+        cfg.height = static_cast<std::uint32_t>(h);
+        // Opaque: the WebGL2 path forces alpha:false for the same reason (play/index.html getContext hook).
+        cfg.alphaMode = WGPUCompositeAlphaMode_Opaque;
+        cfg.presentMode = WGPUPresentMode_Fifo;
+        wgpuSurfaceConfigure(g.surface, &cfg);
+        g.width = w;
+        g.height = h;
+        std::printf("[gpu] surface configured %dx%d\n", w, h);
+    }
+
+    void drawFrame()
+    {
+        int w = 0, h = 0;
+        if (!canvasSize(w, h))
+            return;
+        if (w != g.width || h != g.height)
+            configure(w, h);
+
+        WGPUSurfaceTexture st = {};
+        wgpuSurfaceGetCurrentTexture(g.surface, &st);
+        if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
+            && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
+        {
+            if (st.texture)
+                wgpuTextureRelease(st.texture);
+            return;
+        }
+
+        WGPUTextureView view = wgpuTextureCreateView(st.texture, nullptr);
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
+
+        WGPURenderPassColorAttachment color = {};
+        color.view = view;
+        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        // The loading-screen ink (play/index.html #loading): a cleared frame that reads as "on".
+        color.clearValue = WGPUColor{ 0.055, 0.043, 0.031, 1.0 };
+
+        WGPURenderPassDescriptor pass = {};
+        pass.colorAttachmentCount = 1;
+        pass.colorAttachments = &color;
+        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &pass);
+        // WG6: the scene's render bundles / draws go here.
+        wgpuRenderPassEncoderEnd(rp);
+        wgpuRenderPassEncoderRelease(rp);
+
+        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuQueueSubmit(g.queue, 1, &cmd);
+
+        wgpuCommandBufferRelease(cmd);
+        wgpuCommandEncoderRelease(enc);
+        wgpuTextureViewRelease(view);
+        wgpuTextureRelease(st.texture);
+        // No wgpuSurfacePresent on the web: the browser presents the canvas after this task.
+        if (++g.frames == 1)
+            std::printf("[gpu] first frame presented\n");
+    }
+
+    bool onAnimationFrame(double /*time*/, void* /*user*/)
+    {
+        if (g.state != State::Running)
+            return false; // stops the loop after a loss or failure
+        drawFrame();
+        return true;
+    }
+
+    void onUncapturedError(WGPUDevice const* /*device*/, WGPUErrorType type, WGPUStringView message,
+        void* /*u1*/, void* /*u2*/)
+    {
+        std::printf("[gpu] error type=%d: %s\n", static_cast<int>(type), str(message).c_str());
+    }
+
+    void onDeviceLost(WGPUDevice const* /*device*/, WGPUDeviceLostReason reason, WGPUStringView message,
+        void* /*u1*/, void* /*u2*/)
+    {
+        // A deliberate destroy, or teardown of the instance, is not a loss the player must hear about.
+        if (g.destroying || reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled)
+            return;
+        g.state = State::Lost;
+        const std::string msg = str(message);
+        std::printf("[gpu] device lost reason=%d: %s\n", static_cast<int>(reason), msg.c_str());
+        notifyPageLost(static_cast<int>(reason), msg);
+    }
+
+    void onDevice(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* /*u1*/,
+        void* /*u2*/)
+    {
+        if (status != WGPURequestDeviceStatus_Success || device == nullptr)
+            return fail("requestDevice", str(message));
+        g.device = device;
+        g.queue = wgpuDeviceGetQueue(device);
+
+        WGPUSurfaceCapabilities caps = {};
+        if (wgpuSurfaceGetCapabilities(g.surface, g.adapter, &caps) == WGPUStatus_Success && caps.formatCount > 0)
+            g.format = caps.formats[0]; // the preferred canvas format comes first
+        else
+            g.format = WGPUTextureFormat_BGRA8Unorm;
+        wgpuSurfaceCapabilitiesFreeMembers(caps);
+        std::printf("[gpu] device ready, surface format=%d\n", static_cast<int>(g.format));
+
+        int w = 0, h = 0;
+        if (!canvasSize(w, h))
+            return fail("canvas", std::string("no element matches ") + kSurfaceSelector);
+        configure(w, h);
+        g.state = State::Running;
+        emscripten_request_animation_frame_loop(onAnimationFrame, nullptr);
+    }
+
+    void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* /*u1*/,
+        void* /*u2*/)
+    {
+        if (status != WGPURequestAdapterStatus_Success || adapter == nullptr)
+            return fail("requestAdapter", str(message));
+        g.adapter = adapter;
+
+        WGPUAdapterInfo info = {};
+        if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success)
+        {
+            // Replaces the WebGL2 path's "[gl] renderer:" line.
+            std::printf("[gpu] adapter: %s/%s (%s; %s)\n", str(info.vendor).c_str(), str(info.architecture).c_str(),
+                str(info.device).c_str(), str(info.description).c_str());
+            wgpuAdapterInfoFreeMembers(info);
+        }
+
+        WGPUFeatureName want[kFeatureCount];
+        std::size_t n = 0;
+        std::string have, missing;
+        for (const Feature& f : kFeatures)
+        {
+            const bool ok = wgpuAdapterHasFeature(adapter, f.name);
+            if (ok)
+                want[n++] = f.name;
+            std::string& list = ok ? have : missing;
+            list += list.empty() ? "" : ",";
+            list += f.label;
+            if (!ok && f.required)
+                return fail("required feature missing", f.label);
+        }
+        std::printf("[gpu] features: have=%s missing=%s\n", have.empty() ? "none" : have.c_str(),
+            missing.empty() ? "none" : missing.c_str());
+
+        WGPUDeviceDescriptor desc = {};
+        desc.label = sv("openmw");
+        desc.requiredFeatureCount = n;
+        desc.requiredFeatures = want;
+        desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+        desc.deviceLostCallbackInfo.callback = onDeviceLost;
+        desc.uncapturedErrorCallbackInfo.callback = onUncapturedError;
+
+        WGPURequestDeviceCallbackInfo cb = {};
+        cb.mode = WGPUCallbackMode_AllowSpontaneous;
+        cb.callback = onDevice;
+        wgpuAdapterRequestDevice(adapter, &desc, cb);
+    }
+}
+
+extern "C"
+{
+    // 1 when the request went out (the device arrives asynchronously), 0 when it could not start.
+    EMSCRIPTEN_KEEPALIVE int omw_webgpu_start()
+    {
+        if (g.state != State::Idle)
+            return g.state == State::Failed ? 0 : 1;
+        g.state = State::Requesting;
+
+        g.instance = wgpuCreateInstance(nullptr);
+        if (g.instance == nullptr)
+            return fail("wgpuCreateInstance", std::string()), 0;
+
+        WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = {};
+        canvas.chain.sType = WGPUSType_EmscriptenSurfaceSourceCanvasHTMLSelector;
+        canvas.selector = sv(kSurfaceSelector);
+        WGPUSurfaceDescriptor sd = {};
+        sd.nextInChain = &canvas.chain;
+        sd.label = sv("omw-canvas");
+        g.surface = wgpuInstanceCreateSurface(g.instance, &sd);
+        if (g.surface == nullptr)
+            return fail("createSurface", kSurfaceSelector), 0;
+
+        WGPURequestAdapterOptions opts = {};
+        opts.powerPreference = WGPUPowerPreference_HighPerformance;
+        opts.compatibleSurface = g.surface;
+        WGPURequestAdapterCallbackInfo cb = {};
+        cb.mode = WGPUCallbackMode_AllowSpontaneous;
+        cb.callback = onAdapter;
+        wgpuInstanceRequestAdapter(g.instance, &opts, cb);
+        std::printf("[gpu] requesting adapter (high-performance)\n");
+        return 1;
+    }
+
+    // 0 idle, 1 requesting, 2 running, 3 failed, 4 lost. For the page, the harness and selftest.
+    EMSCRIPTEN_KEEPALIVE int omw_webgpu_state()
+    {
+        return static_cast<int>(g.state);
+    }
+
+    // Frames presented so far (a harness probe that the loop is alive).
+    EMSCRIPTEN_KEEPALIVE double omw_webgpu_frames()
+    {
+        return static_cast<double>(g.frames);
+    }
+}
