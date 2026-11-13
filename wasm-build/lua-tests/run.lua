@@ -4690,6 +4690,32 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-475: a confiscation note becomes one Confiscated per stolen stack, addressed to the chest.
+print('objects.lua -- OT3-475 confiscated goods are filed at the evidence chest')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, ownIdFn = function() return 1 end })
+  local chest = { id = 'ev1', contentFile = 'morrowind.esm', isValid = function() return true end }
+  objects.onScriptNote({ kind = 'confiscate', ref = chest, recordId = 'misc_dwrv_goblet00', count = 2, cellKey = 'vivec, hlaalu prison cells' })
+  objects.onScriptNote({ kind = 'confiscate', ref = chest, recordId = '', count = 1, cellKey = 'x' })
+  local sent = {}
+  for _, c in ipairs(env.calls.events) do if c.name == 'Confiscated' then sent[#sent + 1] = c.body end end
+  check('one Confiscated for the stack, at the chest in its cell; a nameless one is dropped',
+    #sent == 1 and sent[1].ref == chest and sent[1].cellKey == 'vivec, hlaalu prison cells'
+    and sent[1].itemId == 'misc_dwrv_goblet00' and sent[1].n == 2)
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
+  check('the engine notes each moved stack on a multiplayer client',
+    cpp:find('MWMP::effectNote("confiscate", targetContainer)', 1, true) ~= nil and cpp:find('note.mCount = toMove;', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-278 (containers): the holder seeds a first open on request; a refused put comes back; a
 -- barter's purse delta is settled against what the server accepted.
 print('objects.lua -- seed asks, refused puts and barter settlement (OT3-278)')

@@ -82,7 +82,7 @@ local containerRedo = {}
 local reconcile = require('scripts.mp.reconcile') -- global context only (see run.lua)
 -- OT3-278: one-shots that change saved state wait in the outbox until acknowledged.
 local outbox = require('scripts.mp.outbox')
-local ONE_SHOT = { ObjectLock = true, ObjectTrap = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true, BarterDone = true }
+local ONE_SHOT = { ObjectLock = true, ObjectTrap = true, Confiscated = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true, BarterDone = true }
 local EQUIP_RESTORE_WINDOW = 3.0 -- give up after this; a permanent retry would leak the entry
 local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- Phase 4: obj.id -> last seen `enabled`. Unlike locks, an enable/disable is not tied to
@@ -2056,6 +2056,15 @@ function objects.onScriptNote(n)
             tempId = 0, actor = true, recordId = n.recordId, cellKey = n.cellKey,
             x = n.x, y = n.y, z = n.z, rotZ = 0, count = math.max(1, math.floor(tonumber(n.count) or 1)),
         })
+    elseif n.kind == 'confiscate' then
+        -- OT3-475: an arrest (or a fine paid) moved stolen goods into the prison's evidence chest
+        -- on this engine (MechanicsManager::confiscateStolenItems). The chest is far away and
+        -- nobody opened it, so nothing reported it: the goods were gone after the session. The
+        -- server files them under this character's own view of that chest.
+        if not n.ref or type(n.recordId) ~= 'string' or n.recordId == '' or type(n.cellKey) ~= 'string'
+            or n.cellKey == '' then return end
+        sendAddressed('Confiscated', n.ref, { cellKey = n.cellKey, itemId = worldmp.toNet(n.recordId),
+            n = math.max(1, math.floor(tonumber(n.count) or 1)) })
     end
 end
 

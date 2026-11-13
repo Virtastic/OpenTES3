@@ -200,12 +200,16 @@ function absGameHours(t: { gameHour: number; day: number; month: number; year: n
   return days * 24 + t.gameHour;
 }
 
+/** OT3-475: Confiscated messages one player may file in a minute (one per stolen stack). */
+const MAX_CONFISCATED_PER_MIN = 64;
+
 const WORLD_EVENTS = new Set([
   'ObjectSpawnRequest',
   'ObjectDelete',
   'ObjectMove',
   'ObjectLock',
   'ObjectTrap', // OT3-366
+  'Confiscated', // OT3-475
   'ObjectEnabled',
   'DoorState',
   'DoorUsed',
@@ -1548,6 +1552,7 @@ export class WorldState {
       case 'ObjectMove': this.enqueue(() => this.move(player, body), this.laneOf(body)); break;
       case 'ObjectLock': this.enqueue(() => this.lock(player, body), this.laneOf(body)); break;
       case 'ObjectTrap': this.enqueue(() => this.trap(player, body), this.laneOf(body)); break; // OT3-366
+      case 'Confiscated': this.enqueue(() => this.confiscated(player, body), this.laneOf(body)); break; // OT3-475
       case 'ObjectEnabled': this.enqueue(() => this.enabled(player, body), this.laneOf(body)); break;
       case 'DoorState': this.enqueue(() => this.door(player, body), this.laneOf(body)); break;
       // OT3-278 (F1): a LOAD door was activated (a same-cell trapdoor's jump is then explained).
@@ -3339,6 +3344,49 @@ export class WorldState {
     doc.traps[ref.key] = true;
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'ObjectTrap', { ...objRefToJs(ref), cellKey, byId: player.id });
+  }
+
+  // OT3-475: CONFISCATED GOODS GO TO THE EVIDENCE CHEST. An arrest (or a paid fine) moves the
+  // character's stolen goods into the nearest prison's `stolen_goods` chest on their engine,
+  // a chest in a far cell that nobody opened, so the server never heard of it and the goods were
+  // gone with the session. Filed under the character's OWN view of that chest (OT3-82), seen by
+  // nobody else and recovered by breaking in as in vanilla. A chest with no row gets an empty
+  // seeded one (vanilla evidence chests are empty; the opener's declaration must not become
+  // everyone's roll), with an empty origin so a reset carries the view as a deposit. Like a put
+  // into a private chest the goods are not checked against the pack (counted by the inventory
+  // diff); bounded per message and per minute. No reach gate: the prison is elsewhere.
+  private confiscations = new Map<number, { from: number; n: number }>();
+  private async confiscated(player: Player, body: LTable): Promise<void> {
+    if (player.system || !player.charId) return;
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const itemId = str(body.get('itemId'), MAX_RECORD_ID);
+    const n = itemCount(body.get('n'), itemId);
+    if (!ref || ref.kind !== 'ref' || !cellKey || !itemId || n === undefined) {
+      this.invalid(player, 'Confiscated');
+      return;
+    }
+    const now = Date.now();
+    const rate = this.confiscations.get(player.id);
+    if (this.confiscations.size > 4096) this.confiscations.clear();
+    if (!rate || now - rate.from > 60_000) this.confiscations.set(player.id, { from: now, n: 1 });
+    else if (++rate.n > MAX_CONFISCATED_PER_MIN) {
+      log('warn', 'world.confiscated_rate', { player: player.name, cellKey, itemId });
+      return;
+    }
+    const doc = await this.cells.get(cellKey);
+    let cont = doc.containers[ref.key];
+    if (!cont) {
+      if (cellMapFull(doc.containers, ref.key, cellKey, 'containers', player.name)) return;
+      cont = doc.containers[ref.key] = { items: [], stateSeq: 2, origin: [] };
+    }
+    const view = containerView(cont, player.charId, false, true);
+    if (view === cont) return; // a merchant's row is never an evidence chest
+    const have = view.items.find((i) => i.id === itemId);
+    if (have) have.n += n; else view.items.push({ id: itemId, n });
+    view.stateSeq++;
+    this.cells.markDirty(cellKey);
+    log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n });
   }
 
   // Phase 4: enable/disable of a placed ref. Morrowind's quest scripts reveal and hide

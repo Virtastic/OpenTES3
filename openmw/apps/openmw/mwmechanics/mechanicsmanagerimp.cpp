@@ -1135,6 +1135,16 @@ namespace MWMechanics
 
             int toMove = it->getCellRef().getCount() - itemCount;
 
+            // OT3-475: a multiplayer client's evidence chest is the server's (a per-character view):
+            // what moved into it is noted, or it vanished with the session.
+            if (toMove > 0 && player == getPlayer() && MWMP::isClient() && targetContainer.isInCell())
+            {
+                MWMP::ScriptNote note = MWMP::effectNote("confiscate", targetContainer);
+                note.mRecordId = it->getCellRef().getRefId().serializeText();
+                note.mCount = toMove;
+                MWMP::recordScriptNote(std::move(note));
+            }
+
             containerStore.add(*it, toMove);
             store.remove(*it, toMove);
         }
