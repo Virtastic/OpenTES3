@@ -1,0 +1,69 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-497: a quarantine is stored with an expiry, outlives a restart, and staff can list and lift it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Moderation, QUARANTINE_TTL_MS } from '../src/core/moderation';
+import { AdminAudit } from '../src/core/admin-audit';
+import { Admin } from '../src/core/admin';
+import type { Player } from '../src/core/players';
+import { stateRefusalTell } from '../src/core/playerstate';
+
+const cfg = { chatLog: false, retentionDays: 14, contextLines: 3 };
+
+test('an anomaly of a quarantine kind quarantines; others do not; it survives a restart and expires', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quar-'));
+  const mod = new Moderation(dir, cfg);
+  mod.setQuarantinePolicy(['level_jump']);
+  mod.noteAnomaly('honest', 'move');
+  assert.equal(mod.isQuarantined('honest'), false, 'a movement anomaly must not quarantine');
+  mod.noteAnomaly('cheat', 'level_jump');
+  assert.equal(mod.isQuarantined('cheat'), true);
+  const row = mod.quarantine.get('cheat')!;
+  assert.ok(Math.abs(row.untilMs - (row.sinceMs + QUARANTINE_TTL_MS)) < 1000, 'a day by default');
+
+  const again = new Moderation(dir, cfg); // a restart: in-memory tallies are gone, the hold is not
+  assert.deepEqual(again.anomaliesFor('cheat'), {});
+  assert.equal(again.isQuarantined('cheat'), true, 'the quarantine must outlive a restart');
+  assert.equal(again.isQuarantined('cheat', row.untilMs + 1), false, 'and lift itself at its expiry');
+  assert.deepEqual(again.quarantine.list(), [], 'an expired row is gone');
+});
+
+test('/quarantine lists and lifts; /flags clear lifts too', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quar-adm-'));
+  const moderation = new Moderation(dir, cfg);
+  moderation.setQuarantinePolicy(['level_jump']);
+  moderation.noteAnomaly('cheat', 'level_jump');
+  moderation.noteAnomaly('other', 'level_jump');
+  const told: unknown[] = [];
+  const online = { id: 3, name: 'Cheat', accountKey: 'cheat', charId: 'c1', rank: 0, peer: { sendEvent: (_n: string, v: unknown) => told.push(v) } } as unknown as Player;
+  const accounts = {
+    keyForUsername: (n: string) => n.toLowerCase(),
+    get: async (k: string) => (k === 'cheat' || k === 'other' ? { name: k === 'cheat' ? 'Cheat' : 'Other', rank: 0 } : undefined),
+  };
+  const roster = { findByName: () => undefined, activeForAccount: (k: string) => (k === 'cheat' ? online : undefined) };
+  const admin = new Admin({ audit: new AdminAudit(dir), allow: () => true, motd: () => '', setMotd: () => {}, moderation, accounts, roster } as never);
+  const staff = { id: 9, name: 'Mod', accountKey: 'mod', rank: 1 } as Player;
+
+  const list = String(await admin.exec(staff, 'quarantine', []));
+  assert.match(list, /2 quarantined/);
+  assert.match(list, /cheat \(level_jump\)/);
+  assert.match(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /Lifted the quarantine of Cheat/);
+  assert.equal(moderation.isQuarantined('cheat'), false);
+  assert.equal(told.length, 1, 'the player online is told');
+  assert.match(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /not quarantined/);
+
+  assert.match(String(await admin.exec(staff, 'flags', ['Other'])), /QUARANTINED \(level_jump\)/);
+  assert.match(String(await admin.exec(staff, 'flags', ['Other', 'clear'])), /lifted the quarantine/);
+  assert.equal(moderation.isQuarantined('other'), false);
+  assert.match(String(await admin.exec(staff, 'quarantine', ['list'])), /No account is quarantined/);
+});
+
+test('StateRefused reasons a player can act on have a sentence; a malformed body does not', () => {
+  assert.match(stateRefusalTell('PlayerSkills', 'raise_rate')!, /your skills/);
+  assert.match(stateRefusalTell('PlayerInventory', 'too_many_items')!, /inventory/);
+  assert.equal(stateRefusalTell('PlayerSkills', 'shape'), undefined);
+});

@@ -192,7 +192,11 @@ test('a quarantined account cannot put anything into the shared world', async (t
   // Declare something impossible -> quarantined from here on: a level jump of two.
   c.sendEvent('PlayerLevel', { level: 1 });
   await new Promise((r) => setTimeout(r, 150));
+  const why = c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerLevel', 3000);
   c.sendEvent('PlayerLevel', { level: 5 });
+  // OT3-497: the refusal says why, and the player is told in plain words.
+  assert.equal(((await why).value as { why?: string }).why, 'level_jump');
+  await c.waitEvent('ChatMessage', (v) => /did not save a change to your level/.test(String((v as { text?: string }).text)), 3000);
   await new Promise((r) => setTimeout(r, 300));
 
   c.sendEvent('ObjectSpawnRequest', {

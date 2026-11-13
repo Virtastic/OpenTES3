@@ -600,19 +600,52 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (sub === 'clear') {
         const n = refusals.clearFlags(key);
         ctx.moderation.forgetAnomalies(key);
-        audit(rec, actor, 'flags_clear', { flags: n });
-        return `Cleared ${n} flag(s) and the anomaly tallies of ${t.name}.`;
+        const lifted = ctx.moderation.quarantine.lift(key); // OT3-497
+        audit(rec, actor, 'flags_clear', { flags: n, quarantine: lifted });
+        return `Cleared ${n} flag(s) and the anomaly tallies of ${t.name}${lifted ? ', and lifted the quarantine' : ''}.`;
       }
       const ago = (at: number) => `${Math.round((Date.now() - at) / 1000)}s ago`;
       const flags = refusals.flags(key);
       const recent = refusals.recent(key);
       const anomalies = ctx.moderation.anomaliesFor(key);
+      const q = ctx.moderation.quarantine.get(key);
       const lines = [
         `${t.name}: ${flags.length} flag(s); anomalies ${JSON.stringify(anomalies)}`,
+        ...(q ? [`QUARANTINED (${q.kind}) until ${new Date(q.untilMs).toISOString().slice(0, 16).replace('T', ' ')} UTC`] : []),
         ...flags.map((f) => `FLAG ${ago(f.at)} ${f.check}: ${f.why} ${f.detail ? JSON.stringify(f.detail).slice(0, 300) : ''}`),
         ...recent.slice(-10).map((f) => `  ${ago(f.at)} ${f.check}: ${f.why}${f.held ? ' (held)' : ''}`),
       ];
       return lines.join('\n');
+    },
+  },
+  // OT3-497: quarantined accounts (no drops, no container puts in the shared world), which used
+  // to live only in memory with no way to see or lift them short of a restart. Stored with an
+  // expiry; `lift` ends one now (and tells the player if online).
+  quarantine: {
+    minRank: 1,
+    usage: '/quarantine [list | lift <account>]',
+    help: 'list quarantined accounts, or lift one (moderator)',
+    async run(ctx, actor, args, rec) {
+      const sub = args[0] ?? 'list';
+      const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+      if (sub === 'list' && args.length <= 1) {
+        const rows = ctx.moderation.quarantine.list();
+        if (rows.length === 0) return 'No account is quarantined.';
+        return [`${rows.length} quarantined:`,
+          ...rows.slice(0, 50).map((r) => `  ${r.account} (${r.kind}) since ${fmt(r.sinceMs)}, lifts ${fmt(r.untilMs)} UTC`)].join('\n');
+      }
+      const name = arg(args, 1);
+      if (sub !== 'lift' || !name) return usage(rec, '/quarantine [list | lift <account>]');
+      const t = await resolveTarget(ctx, actor, name, 'account');
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const key = t.accountKey!;
+      const lifted = ctx.moderation.quarantine.lift(key);
+      ctx.moderation.forgetAnomalies(key); // a stale tally would mislead /flags
+      audit(rec, actor, 'quarantine_lift', { lifted });
+      if (!lifted) return `${t.name} is not quarantined.`;
+      t.online?.peer.sendEvent('ChatMessage', { channel: 'server', text: 'A moderator lifted the review hold on your account: you can drop items and use containers again.' });
+      return `Lifted the quarantine of ${t.name}.`;
     },
   },
   mute: {

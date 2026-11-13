@@ -55,6 +55,19 @@ const MIGRATIONS = [
       db.exec('CREATE INDEX chat_lines_account_ts ON chat_lines (account, tsMs)');
     },
   },
+  {
+    // OT3-497: a quarantine is a stored decision with an end, not "any anomaly this process saw":
+    // it outlives a restart, lifts itself at untilMs, and staff can list and lift it.
+    name: '003-quarantine',
+    up: (db: DatabaseSync) => {
+      db.exec(`CREATE TABLE quarantine (
+        account TEXT PRIMARY KEY,
+        kind    TEXT NOT NULL,   -- the anomaly that started it (level_jump), or 'staff'
+        sinceMs INTEGER NOT NULL,
+        untilMs INTEGER NOT NULL
+      )`);
+    },
+  },
 ];
 
 export type ReportStatus = 'open' | 'assigned' | 'closed';
@@ -92,6 +105,8 @@ interface ModerationConfig {
 
 const MAX_CONTEXT_SCAN_DAYS = 31; // bounds /chatlog work no matter what minutes it is given
 const DAY_MS = 86_400_000;
+// OT3-497: a quarantine lifts itself after a day unless staff lift it sooner (or it is re-earned).
+export const QUARANTINE_TTL_MS = DAY_MS;
 const RING_DEPTH = 500;
 
 function dayKey(ms: number): string {
@@ -227,8 +242,47 @@ export class ChatLog {
   }
 }
 
+export interface QuarantineRow { account: string; kind: string; sinceMs: number; untilMs: number }
+
+// OT3-497: QUARANTINE, persisted with an expiry. Read straight from the db on every check (a
+// point lookup per drop / container put) so every process sharing moderation.db agrees.
+export class QuarantineStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  /** Start (or extend) a quarantine; never shortens one already running. */
+  put(account: string, kind: string, ttlMs: number, now = Date.now()): QuarantineRow {
+    const cur = this.get(account, now);
+    const untilMs = Math.max(cur?.untilMs ?? 0, now + ttlMs);
+    const row = { account, kind: cur?.kind ?? kind, sinceMs: cur?.sinceMs ?? now, untilMs };
+    this.db.prepare('INSERT OR REPLACE INTO quarantine (account, kind, sinceMs, untilMs) VALUES (?, ?, ?, ?)')
+      .run(row.account, row.kind, row.sinceMs, row.untilMs);
+    return row;
+  }
+
+  /** The live quarantine of an account; an expired one is deleted on read. */
+  get(account: string, now = Date.now()): QuarantineRow | undefined {
+    const r = this.db.prepare('SELECT account, kind, sinceMs, untilMs FROM quarantine WHERE account = ?').get(account) as
+      QuarantineRow | undefined;
+    if (!r) return undefined;
+    if (r.untilMs <= now) { this.lift(account); return undefined; }
+    return { account: r.account, kind: r.kind, sinceMs: Number(r.sinceMs), untilMs: Number(r.untilMs) };
+  }
+
+  list(now = Date.now()): QuarantineRow[] {
+    this.db.prepare('DELETE FROM quarantine WHERE untilMs <= ?').run(now);
+    return (this.db.prepare('SELECT account, kind, sinceMs, untilMs FROM quarantine ORDER BY sinceMs DESC').all() as unknown as QuarantineRow[])
+      .map((r) => ({ account: r.account, kind: r.kind, sinceMs: Number(r.sinceMs), untilMs: Number(r.untilMs) }));
+  }
+
+  lift(account: string): boolean {
+    return Number(this.db.prepare('DELETE FROM quarantine WHERE account = ?').run(account).changes) > 0;
+  }
+}
+
 export class ReportStore {
   private readonly db: DatabaseSync;
+  /** The moderation db, shared with the quarantine table (OT3-497). */
+  get handle(): DatabaseSync { return this.db; }
 
   constructor(
     dataDir: string,
@@ -300,6 +354,7 @@ export function reportView(r: ReportRow): {
 export class Moderation {
   readonly chat: ChatLog;
   readonly reports: ReportStore;
+  readonly quarantine: QuarantineStore;
   // Phase 3.6: per-account anomaly tallies (implausible movement, capped hits, refused
   // content). In memory by design — this is a LIVE signal a moderator reads next to the
   // report queue ("this account tripped the speed envelope 400 times this session"), not
@@ -310,6 +365,22 @@ export class Moderation {
     const forAccount = this.anomalies.get(accountKey) ?? new Map<string, number>();
     forAccount.set(kind, (forAccount.get(kind) ?? 0) + 1);
     this.anomalies.set(accountKey, forAccount);
+    // OT3-497: an anomaly with no honest path quarantines the account, persisted with an expiry.
+    if (this.quarantineKinds.has(kind)) {
+      const row = this.quarantine.put(accountKey, kind, this.quarantineTtlMs);
+      log('warn', 'moderation.quarantined', { account: accountKey, kind, until: new Date(row.untilMs).toISOString() });
+    }
+  }
+
+  // OT3-497: which anomaly kinds quarantine, and for how long (server.ts sets both).
+  private quarantineKinds = new Set<string>();
+  private quarantineTtlMs = QUARANTINE_TTL_MS;
+  setQuarantinePolicy(kinds: readonly string[], ttlMs = QUARANTINE_TTL_MS): void {
+    this.quarantineKinds = new Set(kinds);
+    this.quarantineTtlMs = ttlMs;
+  }
+  isQuarantined(accountKey: string, now = Date.now()): boolean {
+    return this.quarantine.get(accountKey, now) !== undefined;
   }
 
   anomaliesFor(accountKey: string): Record<string, number> {
@@ -327,6 +398,7 @@ export class Moderation {
   constructor(dataDir: string, cfg: ModerationConfig) {
     this.chat = new ChatLog(dataDir, cfg);
     this.reports = new ReportStore(dataDir, cfg.retentionDays);
+    this.quarantine = new QuarantineStore(this.reports.handle);
     // Same rationale as the chat prune: boot is the reliable moment.
     void this.reports.prune().catch((err) => log('error', 'reports.prune_failed', { error: String(err) }));
   }

@@ -813,11 +813,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // honest play (a chest withdrawal, a big take-all) and the quarantine lasted until a restart
   // with no way to clear it. They now hold back the surplus and raise an auto-expiring staff
   // flag (core/refusals.ts, /flags). level_jump stays: no honest path found.
+  // OT3-497: the quarantine is stored (moderation.db) with an expiry (a day), so it outlives a
+  // restart and ends by itself; staff list and lift it with /quarantine (or /flags <p> clear).
   const DECLARED_STATE_ANOMALIES = ['level_jump'];
-  const isQuarantined = (accountKey: string): boolean => {
-    const seen = moderation.anomaliesFor(accountKey);
-    return DECLARED_STATE_ANOMALIES.some((k) => (seen[k] ?? 0) > 0);
-  };
+  moderation.setQuarantinePolicy(DECLARED_STATE_ANOMALIES);
+  const isQuarantined = (accountKey: string): boolean => moderation.isQuarantined(accountKey);
   world.charMemberVars = (charId, cellKey) => playerStore.getCached(charId)?.memberVars?.[cellKey]; // OT3-113
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
@@ -1590,6 +1590,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         // OT3-278: staff flags (auto-expiring evidence) and the last 20 refusals (core/refusals.ts).
         flags: refusals.flags(p.accountKey),
         refusals: refusals.recent(p.accountKey),
+        // OT3-497: a live quarantine (no drops / container puts) and when it lifts itself.
+        quarantinedUntil: moderation.quarantine.get(p.accountKey)?.untilMs ?? null,
         // The roster's mute/unmute buttons were the only way to mute, and nothing showed
         // whether someone WAS muted.
         muted: socialRef?.isMuted(SocialStore.SERVER_MUTER, p.accountKey) ?? false,

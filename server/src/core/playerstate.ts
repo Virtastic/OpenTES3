@@ -198,7 +198,7 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
     if (ctx.knownRace?.(a.race) === false || (ctx.knownClass?.(a.class) === false && !a.classSpec)) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
       log('warn', 'state.appearance_unknown_content', { from: player.name, race: a.race, class: a.class });
-      return false;
+      return no('unknown_content');
     }
   } else {
     const changed: string[] = [];
@@ -253,7 +253,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   const missing = (['race', 'head', 'class', 'name'] as const).filter((k) => !appearance[k]);
   if (missing.length > 0) {
     log('warn', 'state.appearance_incomplete', { from: player.name, missing: missing.join(',') });
-    return false;
+    return no('incomplete');
   }
   if (!player.system && !player.bot && !freezeAppearance(ctx, player, appearance)) return false;
   // OT3-32: chargen cannot be stalled from here, so a refused name is swapped for the session
@@ -878,7 +878,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (reputation !== undefined && hadStats?.reputation !== undefined && !ctx.harness
     && !raiseWithin(player, 'reputation', reputation - hadStats.reputation, REP_RAISE_PER_WINDOW)) {
     noteGain(ctx, player, 'reputation_raise', { from: hadStats.reputation, to: reputation });
-    return false;
+    return no('raise_rate');
   }
   // ...and by one per window. +1 was the legitimate step, and sixty of them a second reached
   // 255 in four seconds; a level-up takes minutes of play.
@@ -886,7 +886,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (had !== undefined && level > had) {
     if (!ctx.harness && player.levelStepAt !== undefined && nowMs - player.levelStepAt < LEVEL_STEP_MS) {
       noteGain(ctx, player, 'level_rate', { from: had, to: level });
-      return false;
+      return no('level_rate');
     }
     // #369: stamped only for an ACCEPTED step -- a refused jump used to start the window too,
     // so the honest +1 that followed it was refused as a rate trip.
@@ -898,7 +898,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     // is no false positive to trade against. Dropping the message leaves the server's own
     // level standing, and the client's next declaration is measured against that.
     noteGain(ctx, player, 'level_jump', { from: had, to: level });
-    return false;
+    return no('level_jump');
   }
   // LEVEL PROGRESS rides along (the same way reputation does): NpcStats-only in the engine, so
   // nothing carried it, and every relog reset the count of skill increases toward the next
@@ -995,13 +995,13 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     const rec = ctx.recordOf?.(id);
     if (rec && rec.byAccount !== undefined && rec.byAccount !== player.accountKey) {
       noteGain(ctx, player, 'spellbook_foreign_record', { id });
-      return false;
+      return no('foreign_record');
     }
     // OT3-9: a retail id no loaded content defines is invented (the content table has every
     // SPEL record). A custom record is the RecordStore's, checked above.
     if (!rec && ctx.isKnownSpell && !ctx.isKnownSpell(id)) {
       noteGain(ctx, player, 'spellbook_unknown_spell', { id });
-      return false;
+      return no('unknown_record');
     }
   }
   // OT3-300: A SPELL THE OWNER LOST IS CURED ON THE BODY TOO, explicitly. The avatar sheds only
@@ -1286,7 +1286,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
       from: player.name, size: items.size, cap: MAX_INVENTORY,
       note: 'inventory NOT persisted; this character loses items on relog until it shrinks',
     });
-    return false;
+    return no('too_many_items');
   }
   // Compare against what this character last declared, before overwriting it. Summed per id:
   // one record may come as several stacks (#234).
@@ -1428,7 +1428,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.
-  if (!led.has(id) && led.size >= MAX_INVENTORY) return false;
+  if (!led.has(id) && led.size >= MAX_INVENTORY) return no('too_many_items');
   led.set(id, Math.min(cap, (led.get(id) ?? 0) + n));
   return true;
 }
@@ -2245,6 +2245,34 @@ function handleItemGain(ctx: StateCtx, player: Player, body: LTable): boolean {
   return true;
 }
 
+// OT3-497: WHY a declaration was refused, for StateRefused {kind, why}. A handler that refuses
+// for a reason the player can act on (or should be told about) returns no('<code>'); every other
+// `return false` is a malformed body and reads as 'shape'. Set and read synchronously within one
+// handleStateEvent call, so there is no interleaving to guard.
+let refusedWhy: string | undefined;
+function no(why: string): false { refusedWhy = why; return false; }
+// The player-facing sentence for a refusal code (told once per session per kind; refusals.ts).
+// 'shape' is a client bug, not something the player did: logged and counted, never told.
+const STATE_KIND_WORDS: Record<string, string> = {
+  PlayerAttributes: 'attributes', PlayerSkills: 'skills', PlayerLevel: 'level', PlayerSpellbook: 'spellbook',
+  PlayerInventory: 'inventory', PlayerItemAcquired: 'inventory', PlayerAppearance: 'appearance',
+};
+const STATE_WHY_WORDS: Record<string, string> = {
+  raise_rate: 'it rose faster than the server allows; it is saved once the change settles',
+  level_rate: 'two level-ups came too close together; the next one is saved in a few seconds',
+  level_jump: 'the level jumped by more than one at once',
+  foreign_record: 'it names a custom spell made by another account',
+  unknown_record: 'it names a spell this world does not have',
+  too_many_items: 'the pack holds more distinct items than the server stores; drop or stash some',
+  incomplete: 'the character is missing its race, head, class or name',
+  unknown_content: 'it names a race or class this world does not have',
+};
+export function stateRefusalTell(kind: string, why: string): string | undefined {
+  const words = STATE_WHY_WORDS[why];
+  if (!words) return undefined;
+  return `The server did not save a change to your ${STATE_KIND_WORDS[kind] ?? 'character'}: ${words}.`;
+}
+
 const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => boolean> = {
   PlayerActiveSpells: handleActiveSpells,
   PlayerActivesSave: handleActivesSave, // OT3-278 (state F1)
@@ -2308,15 +2336,20 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   const handler = HANDLERS[name];
   if (!handler) return false;
   const body = tbl(value);
+  refusedWhy = undefined;
   const ok = body ? handler(ctx, player, body) : false;
   if (!ok) {
-    log('warn', 'state.invalid_body', { from: player.name, name });
+    const why = refusedWhy ?? 'shape';
+    refusedWhy = undefined;
+    log('warn', 'state.invalid_body', { from: player.name, name, why });
     // TELL THE CLIENT. Its diff cache marks a snapshot as sent BEFORE the answer, so a refused
     // one was never re-sent until the fingerprint happened to change again -- and for the
     // inventory the next one was judged against the same stale doc. The client forgets the
     // kind and says it again on its next tick.
-    player.peer.sendEvent('StateRefused', { kind: name });
-    refusals.refuse(player, `state_${name}`, 'invalid_body', { client: false }); // OT3-278: counted + listed
+    // OT3-497: with the reason, and the player told once per session per kind in plain words.
+    player.peer.sendEvent('StateRefused', { kind: name, why });
+    const tell = stateRefusalTell(name, why);
+    refusals.refuse(player, `state_${name}`, why, { client: false, ...(tell ? { tell } : {}) }); // OT3-278: counted + listed
   }
   // PROGRESSION HAS TO REACH THE PEER, or the peer fights with a character who never improved.
   //
