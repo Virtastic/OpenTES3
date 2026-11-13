@@ -34,14 +34,16 @@
 //             false-positives F6) a potion drunk whose effects restore it: an instant Restore
 //             potion may never show up as an active spell. An item the table cannot describe
 //             explains a mid-fight cure only when no effect table is loaded at all;
-//   budget    more than CURE_BUDGET cures of one attribute per CURE_BUDGET_WINDOW_MS that no
-//             cause explains (F6: a cure with a MATCHED cause never counts: five 10-point Restore
-//             potions for a 50-point drain all land; a timed Restore lowers damage every second);
 //   protected (H2, spells) a curse, ability, vampirism, lycanthropy or corprus a bare
 //             declaration removes (playerstate.ts spellRemovable; only a journal write lets one go).
 // In `enforce` also: a cure with no cause (`*_nocause`) or only causes that cure something else
 // (`*_mismatch`: a Restore Strength for an Agility cure, a Restore effect for a disease). In
 // `observe` those are counted as `*_observed` and applied.
+// BUDGET (OT3-496: counted, never refused under observe): more than CURE_BUDGET cures of one
+// attribute per CURE_BUDGET_WINDOW_MS that no cause explains is `attr_budget_observed` under
+// observe (the cure lands: observe must never undo honest play) and `attr_budget` under enforce.
+// F6: a cure with a MATCHED cause never counts: five 10-point Restore potions for a 50-point
+// drain all land; a timed Restore lowers damage every second.
 // ORDER: a cause can land after the cure it explains (the inventory diff is 2 s, the attribute
 // report 1 s), so an unmatched cure under enforce -- and a mid-fight one in either mode -- waits
 // up to CURE_GRACE_MS for its cause before it is refused (`check` with `later`; `sweep`).
@@ -236,7 +238,10 @@ export const cureCheck = {
       if (this.judge(need, combat, live) !== 'ok') {
         const b = s.budget.get(need.attr);
         const n = b && now - b.at <= CURE_BUDGET_WINDOW_MS ? b.n : 0;
-        if (n >= CURE_BUDGET) { this.refuse(p, 'attr_budget', { attr: need.attr, n }); return 'refuse'; }
+        // OT3-496: observe never undoes a cure -- an overrun is counted (attr_budget_observed),
+        // and the cure lands below. Under enforce an unexplained cure is refused anyway.
+        if (n >= CURE_BUDGET && this.mode === 'enforce') { this.refuse(p, 'attr_budget', { attr: need.attr, n }); return 'refuse'; }
+        if (n >= CURE_BUDGET) this.count(p, 'attr_budget_observed', { attr: need.attr, n });
       }
     }
     const verdict = this.judge(need, combat, live);

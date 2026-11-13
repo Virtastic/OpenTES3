@@ -529,7 +529,8 @@ export const metrics = {
     new Counter('omwmp_quest_effect_checks_total', 'Client quest effects checked against the build-time stage tables.', ['kind', 'result'])),
   // OT3-322 (H1/H2): a client-declared cure (attribute damage falling, a spell leaving the book)
   // with no server-seen cause. kind: attr_combat | attr_budget | attr_nocause | spell_nocause |
-  // spell_protected (refused), *_observed (cureCheck=observe: applied anyway, counted).
+  // spell_protected (refused; attr_budget under enforce only), *_observed (cureCheck=observe:
+  // applied anyway, counted; attr_budget_observed = past the no-cause budget, OT3-496).
   // OT3-322 (M1): an item's condition or charge rose with no repair/recharge cause in the same
   // report (core/playerstate.ts observeItemRestore). kind: condition | charge (observe only);
   // condition_over_max | charge_over_max: a declared value above the record maximum, clamped.

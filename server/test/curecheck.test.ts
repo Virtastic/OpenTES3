@@ -7,6 +7,7 @@ import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import { cureCheck, CURE_BUDGET, CURE_GRACE_MS, CAUSE_REPORT_CAP, type Eff } from '../src/core/curecheck';
 import type { Player } from '../src/core/players';
+import { metrics } from '../src/metrics';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -177,7 +178,7 @@ test('combat window (both modes): only a relayed effect that restores THAT attri
   }
 });
 
-test('observe: unmatched cures are applied and counted; the budget still refuses', () => {
+test('observe: unmatched cures are applied and counted; past the budget too (OT3-496)', () => {
   const u = unit('observe');
   try {
     const p = { name: 'o', accountKey: 'k' } as Player;
@@ -185,7 +186,9 @@ test('observe: unmatched cures are applied and counted; the budget still refuses
     cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_heal']));
     assert.equal(disease(p, 'rust', 3), 'accept', 'mismatch: observed');
     for (let i = 1; i < CURE_BUDGET; i++) assert.equal(attr(p, 'speed'), 'accept');
-    assert.equal(attr(p, 'speed'), 'refuse', 'budget');
+    const before = metrics.cureRefused.get({ kind: 'attr_budget_observed' }) ?? 0;
+    assert.equal(attr(p, 'speed'), 'accept', 'OT3-496: observe never undoes a cure, even past the budget');
+    assert.equal((metrics.cureRefused.get({ kind: 'attr_budget_observed' }) ?? 0) - before, 1, 'the overrun is counted');
   } finally { u.restore(); }
 });
 
@@ -269,7 +272,7 @@ test('F6: a cure with a matched cause never counts against the budget (five Rest
       if (!table) cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
       const p = { name: 'f6b' + table, accountKey: 'k' } as Player;
       for (let i = 0; i < CURE_BUDGET; i++) assert.equal(attr(p, 'strength'), 'accept', 'no cause: observed, budgeted');
-      assert.equal(attr(p, 'strength'), 'refuse', 'the budget is for cures with no cause');
+      assert.equal(attr(p, 'strength'), 'accept', 'OT3-496: past the budget, observed and applied');
       for (let i = 0; i < 5; i++) {
         cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds([table ? 'p_restore_strength' : 'anything']));
         assert.equal(attr(p, 'strength'), 'accept', `restore potion ${i + 1} was undone (table=${table})`);
@@ -431,7 +434,7 @@ test('enforce: a timed Restore Strength lowers damage every second: not budgeted
     cureCheck.noteCause(p, 'effect', [[74, 0]]);
     for (let i = 0; i < CURE_BUDGET + 4; i++) { assert.equal(attr(p, 'strength'), 'accept', `tick ${i}`); u.advance(1_000); }
     for (let i = 0; i < CURE_BUDGET; i++) assert.equal(attr(p, 'agility'), 'accept', 'observed, budgeted');
-    assert.equal(attr(p, 'agility'), 'refuse', 'budget');
+    assert.equal(attr(p, 'agility'), 'accept', 'OT3-496: observe applies past the budget (counted)');
   } finally { u.restore(); }
 });
 
