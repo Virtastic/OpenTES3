@@ -1,0 +1,39 @@
+# Recovery and uptime runbook (OT3-397)
+
+One host, no failover. What stands between a host failure and a lost world is: a backup that
+ships off the box, a restore you have actually run, and a probe that does not live on the host.
+None of this touches the VPS by itself; each step is run by the operator.
+
+## 1. Backups ship off the box (hourly)
+`server/README.md` "Backups": the cron line with `--ship 'rclone copy {} offsite:openmw-backups/'`.
+`--ship` also uploads `erasures.jsonl` (see PRIVACY.md, OT3-396). Alert on
+`omwmp_backup_age_seconds > 7200` (already in `deploy/monitoring/alerts.yml`: BackupStale).
+Set the bucket lifecycle rule to at most 30 days.
+
+## 2. Check the off-box copy and drill a restore (weekly, and before the playtest)
+From any machine that can read the bucket, not the game host:
+
+```sh
+export LIST_CMD='rclone lsf --format tp offsite:openmw-backups/'
+export FETCH_CMD='rclone copyto offsite:openmw-backups/{} {dest}'
+deploy/ops/check-offbox-backup.sh --max-age-min 180 --drill
+```
+It fails if the newest archive is stale, unreadable, or does not boot (`restore-drill.sh --from`).
+
+## 3. Restore after a host loss
+1. New host, same compose files and `config.toml`. Do not start the stack.
+2. Fetch the newest `sqlite-*.tar.gz` and `erasures.jsonl`; untar into `data/`.
+3. `node dist/tools/replay-erasures.mjs --data data --log erasures.jsonl` (re-erases anyone
+   erased after that archive).
+4. Start the stack; run `restore-drill.sh`-style checks (log in, load a character).
+Loss is bounded by the backup interval (one hour) plus the write-behind flush.
+
+## 4. External uptime
+`deploy/ops/uptime-probe.sh https://<host>` from cron on a different machine, with
+`ALERT_WEBHOOK` set. It alerts after 3 failed `/healthz` probes and again on recovery. Keep the
+in-box Prometheus alerts (they cover degradation; this covers the box being gone).
+
+## 5. Core pinning (host change, apply by hand)
+The shared cores are the limit, not RAM. In the compose override, give the sim peers their own
+cores, e.g. `cpuset: "2-5"` on the peer service and `cpuset: "0-1"` on the gateway, and leave
+the rest to co-tenants. Verify with `docker inspect --format '{{.HostConfig.CpusetCpus}}'`.
