@@ -106,8 +106,8 @@ factionCheck and cureCheck observe).**
   level as a later refinement); counts as a signal.
 - Items: `itemSourceCheck` stays `observe`. Enforce only on transfer to others (trade, drop, put),
   never on the player's own bag.
-- Movement: observe client-vs-peer divergence (`positionClaimCheck` today defaults to enforce for
-  claimed positions; leave as is, do not add snapping) during the playtest.
+- Movement: observe client-vs-peer divergence during the playtest: `positionClaimCheck` is set to
+  `observe` in the playtest config (its default stays enforce), and no snapping is added.
 - Switch each check from observe to enforce only after one playtest's counters show zero false refusals.
   Not before 2026-11-17 (the day after the playtest session). Default decision when counters are not
   reviewed: stay in observe.
