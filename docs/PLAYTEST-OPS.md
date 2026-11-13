@@ -18,7 +18,8 @@ playtest"; `deploy/config.playtest.example.toml`), and the boot log's `config.pr
 line lists only the warnings you accepted.
 
 **Marks.** **T** = covered by a test (most are in `server/test/staff-drill.test.ts`). **R** =
-checked by reading the code only.
+checked by reading the code only. Drill check 2026-11-13 (OT3-323): every **T** row's command has a
+server test that runs it; `/facts … clearquest` was the one without, now in factadmin.test.ts.
 
 ## Find people first
 
@@ -36,7 +37,7 @@ checked by reading the code only.
 | 1 | Staff go to them | `/tpto <player>` (1). Works only with your own character in the world, not from the dashboard alone. | | | **R** |
 | 2 | Look at one character's quest | `/quest <player>` (journal), `/quest <player> fargoth` (filter), `/quest <player> globals` (story globals) (0 for yourself, 1 for others). Online only. | Read only. | | **T** |
 | 2 | Look at a character's world facts | `/facts <player\|charKey>`, or dashboard Players → World facts (`GET /admin/api/facts?who=`) (1). Online or offline. | Facts per cell, ref, kind and quest stage, and whose world they are viewing (party). | | **T** (factadmin.test.ts) |
-| 2 | One fact is wrong (NPC gone or dead only for them) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>`; whole cell: `clearcell "<cellKey>"`; everything: `clearall`; one quest's facts: `clearquest <questId>` (1) | Live: the player's screen changes at once, with no disconnect. Party followers who see this character's world change with it. A follower's **own** facts change only their own world. | The reply lists removed, kept and failed. A fact that another reached quest also produces is **kept**. | **T** (factadmin.test.ts) |
+| 2 | One fact is wrong (NPC gone or dead only for them) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>`; whole cell: `clearcell "<cellKey>"`; everything: `clearall`; one quest's facts: `clearquest <questId>` (1) | Live: the player's screen changes at once, with no disconnect. Party followers who see this character's world change with it. A follower's **own** facts change only their own world. | The reply lists removed, kept and failed. A fact that another reached quest also produces is **kept**. | **T** (factadmin.test.ts, each sub-command including clearquest) |
 | 2 | Stage skipped or wrong, **player online** | `/quest set <player> <questId> <index> live` (or `… <index> effects live`) (1) | **No disconnect.** Writes the journal, then sends `JournalEntry` with `regress` so their client sets the stage (up or down) and does not send the old one back. Spawn cooldowns and later-stage facts are cleared as below. A player still loading is disconnected instead (the reply says so); an offline one is edited on disk. | The player sees the stage now. Party members are not credited. | **T** (staff-drill.test.ts) |
 | 2 | Stage skipped or wrong, encounter never spawned | `/quest set <player> <questId> <index> [effects]` / `/quest clear <player> <questId>` (1) | **Disconnects** the player and edits the journal on disk. Clears their spawn cooldowns and the quest's later-stage facts. `effects` also applies the world changes of stages up to `index`. | The player rejoins and sees the new journal. Party members see nothing until then. | **T** (offline-staff, quest-effects) |
 | 2 | Undo a whole character to before the break | `/restore <player> <minutesAgo> <reason>` (2) | Disconnects them and restores a snapshot. Facts come back with the snapshot. | The reply gives the snapshot time. | **T** (restore.test.ts) |

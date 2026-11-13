@@ -225,6 +225,38 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   assert.ok(rows.some((x) => /full reset/.test(x.reason) && /Balmora/.test(x.result)));
 });
 
+// OT3-323 drill (docs/PLAYTEST-OPS.md row 2, "one quest's facts"): the clearquest sub-command of
+// /facts, online. Only the quest's own fact goes, live and to that player only; a fact another
+// reached quest also produces is kept; a reason is required; audited.
+test('clearquest: one quest\'s facts, online and live; a fact a reached quest shares is kept; audited', async (t) => {
+  const { server, join, audit } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  await journal(A.c, 'q_b', 10);
+  await journal(A.c, 'q_a', 30);
+  server.phaseFacts.set(A.charId, CELL, NPC_A, { t: 'dead' });
+  server.phaseFacts.set(A.charId, CELL, NPC_B, { t: 'disabled' });
+  server.phaseFacts.set(B.charId, CELL, NPC_A, { t: 'dead' });
+  await settle();
+  A.c.inbox.events.length = B.c.inbox.events.length = 0;
+
+  assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'q_a']), /A reason is required/);
+  const r = await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'Q_A', '--', 'quest', 'reset']);
+  assert.match(r, /Cleared 1 fact \(quest q_a\) for Avis, live on their screen/);
+  assert.match(r, /c:10:1: dead/);
+  assert.match(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
+  const back = await A.c.waitEvent('ObjectEnabled');
+  assert.equal((back.value as { enabled: boolean }).enabled, true);
+  await settle();
+  assert.deepEqual(objEvents(B.c), [], 'another player receives nothing');
+  const ab = await cellBody(A.c);
+  assert.ok(!ab.disabled.includes(NPC_A) && ab.disabled.includes(NPC_B), 'q_a\'s kill is undone, q_b\'s shared disable stays');
+  assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' } }, 'B\'s world is untouched');
+  const row = audit().find((x) => x.cmd === 'facts' && x.outcome === 'ok' && /quest reset/.test(x.reason));
+  assert.ok(row, 'the clear is audited');
+  assert.match(row.result, /c:10:1/);
+});
+
 test('offline: clear lands on disk and is right on the next login', async (t) => {
   const { server, dataDir, join, rejoin, leave, audit } = await world(t);
   const A = await join('Avis');
