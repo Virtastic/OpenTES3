@@ -4647,6 +4647,49 @@ do
   check('ObjectPlace, ObjectMove and WorldCellState moves teleport into the named cell', n == 3, n .. ' of 3')
 end
 
+-- OT3-366: a trap that was there and is gone (a probe, a springing) is reported once; the server's
+-- word removes it here and is not reported back.
+print('objects.lua -- OT3-366 traps: a removal is reported once, a relayed one applied silently')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local traps, cleared = { chest1 = { id = 'trap_fire00' }, chest2 = { id = 'trap_shock00' } }, {}
+  local savedLockable = ty.Lockable
+  ty.Lockable = setmetatable({
+    getTrapSpell = function(o) return traps[o.id] end,
+    setTrapSpell = function(o, s) cleared[#cleared + 1] = o.id; traps[o.id] = s end,
+    objectIsInstance = function() return true end,
+  }, { __index = savedLockable })
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, ownIdFn = function() return 1 end })
+  local function obj(id) return { id = id, contentFile = 'morrowind.esm', isValid = function() return true end } end
+  local c1, c2 = obj('chest1'), obj('chest2')
+  local function trapsSent()
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'ObjectTrap' then n = n + 1 end end
+    return n
+  end
+  check('a first look only remembers the trap', objects.trapPoll(c1) == false and trapsSent() == 0)
+  traps.chest1 = nil -- disarmed by a probe
+  check('a trap gone is reported once, addressed', objects.trapPoll(c1) == true and trapsSent() == 1)
+  check('and not again', objects.trapPoll(c1) == false and trapsSent() == 1)
+  objects.trapPoll(c2)
+  objects.handlers.MP_ObjectTrap({ ref = c2, cellKey = '0,0', byId = 99 })
+  check('a relayed removal clears the trap and the poll does not report it back',
+    cleared[#cleared] == 'chest2' and traps.chest2 == nil and objects.trapPoll(c2) == false and trapsSent() == 1)
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('wired: the cell poll runs it on clients, WorldCellState.traps applies, ObjectTrap goes through the outbox',
+    o:find('if not peer then objects.trapPoll(obj) end -- OT3-366', 1, true) ~= nil
+    and o:find("guard.entry('WorldCellState.traps'", 1, true) ~= nil and o:find('ObjectTrap = true', 1, true) ~= nil)
+  ty.Lockable = savedLockable
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-278 (containers): the holder seeds a first open on request; a refused put comes back; a
 -- barter's purse delta is settled against what the server accepted.
 print('objects.lua -- seed asks, refused puts and barter settlement (OT3-278)')

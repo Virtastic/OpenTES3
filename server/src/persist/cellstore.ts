@@ -120,6 +120,7 @@ export interface CellDoc {
   deleted: string[]; // refKey tombstones
   moved: Record<string, { x: number; y: number; z: number; rotZ: number }>; // content refs
   locks: Record<string, number | null>; // null = unlocked
+  traps?: Record<string, true>; // OT3-366: refKey -> the content trap is gone (disarmed or sprung)
   doors: Record<string, boolean>; // open?
   // `origin` is the FIRST-SEEN contents (the leveled-loot roll that became canonical).
   // Kept so a reset can RESTOCK the container rather than merely forgetting it: a client
@@ -286,7 +287,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
     for (const k of Object.keys(rec)) delete rec[k];
     Object.assign(rec, out);
   };
-  rekey(doc.moved); rekey(doc.locks); rekey(doc.doors); rekey(doc.containers);
+  rekey(doc.moved); rekey(doc.locks); rekey(doc.traps); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
   rekey(doc.taken); rekey(doc.unlocked);
   const deleted: string[] = [];

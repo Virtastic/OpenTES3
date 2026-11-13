@@ -82,7 +82,7 @@ local containerRedo = {}
 local reconcile = require('scripts.mp.reconcile') -- global context only (see run.lua)
 -- OT3-278: one-shots that change saved state wait in the outbox until acknowledged.
 local outbox = require('scripts.mp.outbox')
-local ONE_SHOT = { ObjectLock = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true, BarterDone = true }
+local ONE_SHOT = { ObjectLock = true, ObjectTrap = true, ObjectEnabled = true, ScriptEffect = true, ObjectPose = true, BarterDone = true }
 local EQUIP_RESTORE_WINDOW = 3.0 -- give up after this; a permanent retry would leak the entry
 local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- Phase 4: obj.id -> last seen `enabled`. Unlike locks, an enable/disable is not tied to
@@ -95,6 +95,10 @@ local enableWatch = {}
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
 local scriptLockWatch = {}
 local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
+-- OT3-366: the same poll for TRAPS. A probe disarms one and an activation springs one (the engine
+-- clears the trap either way); each engine kept its own, so a disarmed trap was armed again after
+-- a relog and for everyone else. obj.id -> trap spell id (false = none); doubles as the echo mute.
+local trapWatch = {}
 -- Same poll, on the PEER only, for doors its NPCs open: a guard walking through a door
 -- relays nothing (only the activating player does), so the puppet hit a shut door and
 -- snapped through (#289). obj.id -> open (boolean); doubles as the echo mute.
@@ -1485,6 +1489,30 @@ function objects.noteLockSent(obj, level)
     if obj then scriptLockWatch[obj.id] = level or false end
 end
 
+-- OT3-366: one poll step for one lockable: a trap that was there and is gone is reported once.
+-- True when ObjectTrap was sent.
+function objects.trapPoll(obj)
+    local okT, spell = pcall(types.Lockable.getTrapSpell, obj)
+    if not okT then return false end
+    local id = spell and spell.id or false
+    local had = trapWatch[obj.id]
+    trapWatch[obj.id] = id
+    if had and not id then return sendAddressed('ObjectTrap', obj, {}) end
+    return false
+end
+
+-- OT3-366: the server's word that a trap is gone (disarmed or sprung by someone, any session).
+local function removeTrap(obj)
+    local okI, isLock = pcall(function() return obj and types.Lockable.objectIsInstance(obj) end)
+    if not (okI and isLock) then return false end
+    trapWatch[obj.id] = false -- the poll must not report it back
+    return (pcall(types.Lockable.setTrapSpell, obj, nil))
+end
+handlers.MP_ObjectTrap = function(data)
+    if isOwnEcho(data) then return end
+    removeTrap(resolveBody(data))
+end
+
 handlers.MP_ObjectLock = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
@@ -1900,6 +1928,12 @@ handlers.MP_WorldCellState = function(data)
             end
         end)
     end
+    for refKey in pairs(sectionOf(data.traps)) do -- OT3-366
+        guard.entry('WorldCellState.traps', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() then removeTrap(obj) end
+        end)
+    end
     for refKey, open in pairs(sectionOf(data.doors)) do
         guard.entry('WorldCellState.doors', function()
             local obj = resolveRefKey(refKey)
@@ -2256,6 +2290,7 @@ function objects.tick(now)
                                         end
                                     end
                                 end
+                                if not peer then objects.trapPoll(obj) end -- OT3-366
                                 local level = types.Lockable.isLocked(obj) and types.Lockable.getLockLevel(obj) or false
                                 local had = scriptLockWatch[obj.id]
                                 if had == nil then
@@ -2559,6 +2594,7 @@ function objects.reset()
     -- carry a stale attempt count into the next world and give up early there.
     openRetries = {}
     lockWatch = {}
+    trapWatch = {} -- OT3-366
     enableWatch = {}
     doorStateWatch = {}
     nextEnablePoll = 0

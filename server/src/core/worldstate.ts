@@ -205,6 +205,7 @@ const WORLD_EVENTS = new Set([
   'ObjectDelete',
   'ObjectMove',
   'ObjectLock',
+  'ObjectTrap', // OT3-366
   'ObjectEnabled',
   'DoorState',
   'DoorUsed',
@@ -396,6 +397,8 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
+    // OT3-366: refKey -> true for a trap disarmed or sprung (only when the cell has one).
+    ...(doc.traps && Object.keys(doc.traps).length ? { traps: { ...doc.traps } } : {}),
     doors: { ...doc.doors },
     containers: Object.fromEntries(
       Object.entries(doc.containers)
@@ -1544,6 +1547,7 @@ export class WorldState {
       case 'ObjectTakeRequest': this.enqueue(() => this.take(player, body), this.laneOf(body)); break;
       case 'ObjectMove': this.enqueue(() => this.move(player, body), this.laneOf(body)); break;
       case 'ObjectLock': this.enqueue(() => this.lock(player, body), this.laneOf(body)); break;
+      case 'ObjectTrap': this.enqueue(() => this.trap(player, body), this.laneOf(body)); break; // OT3-366
       case 'ObjectEnabled': this.enqueue(() => this.enabled(player, body), this.laneOf(body)); break;
       case 'DoorState': this.enqueue(() => this.door(player, body), this.laneOf(body)); break;
       // OT3-278 (F1): a LOAD door was activated (a same-cell trapdoor's jump is then explained).
@@ -2888,6 +2892,7 @@ export class WorldState {
       delete doc.moved[key];
       delete doc.locks[key];
       delete doc.unlocked?.[key];
+      delete doc.traps?.[key];
       delete doc.doors[key];
       delete doc.containers[key];
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
@@ -3031,6 +3036,7 @@ export class WorldState {
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];
     delete doc.unlocked?.[ref.key];
+    delete doc.traps?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     if (!doc.deleted.includes(ref.key)) this.tombstone(doc, ref.key, cellKey, player.name);
@@ -3121,6 +3127,7 @@ export class WorldState {
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];
     delete doc.unlocked?.[ref.key];
+    delete doc.traps?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     this.cells.markDirty(cellKey);
@@ -3313,6 +3320,25 @@ export class WorldState {
       ...(lockLevel === null ? {} : { lockLevel }),
       byId: player.id,
     });
+  }
+
+  // OT3-366: A TRAP DISARMED (a probe) OR SPRUNG (the activation casts it and clears it). Each
+  // client engine kept its own trap, so a disarmed trap was armed again after a relog and for
+  // everyone else. Shared and persisted like a hand unlock (OT3-272: a lockpick stays shared),
+  // replayed in WorldCellState.traps and relayed to the cell. Only a removal is carried: nothing
+  // in play re-arms a trap, and a cell reset forgets the row (the content's trap is back).
+  // No reach gate: the client's cell poll reports it up to a second later, telekinesis springs
+  // one from afar, and a removal only ever costs the world a trap.
+  private async trap(player: Player, body: LTable): Promise<void> {
+    const got = await this.docAndRef(player, body, 'ObjectTrap');
+    if (!got) return;
+    const { doc, ref, cellKey } = got;
+    doc.traps ??= {};
+    if (doc.traps[ref.key]) return; // N clients report the same removal
+    if (cellMapFull(doc.traps, ref.key, cellKey, 'traps', player.name)) return;
+    doc.traps[ref.key] = true;
+    this.cells.markDirty(cellKey);
+    this.relayCell(cellKey, 'ObjectTrap', { ...objRefToJs(ref), cellKey, byId: player.id });
   }
 
   // Phase 4: enable/disable of a placed ref. Morrowind's quest scripts reveal and hide
