@@ -745,15 +745,36 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
  *  shared row: a returning character finds the container as everyone else does, and a town's
  *  chests stop carrying one copy per character that ever opened them. NEVER a personal stash
  *  (`stash`: the copy IS the character's belongings) nor a player-placed container (`placed`),
- *  and never an unknown character (idle() answers false). Returns how many views went. */
+ *  never an unknown character (idle() answers false), and never a copy holding anything the
+ *  shared row does not (heldBeyond): that is what the character PUT there, their storage in a
+ *  town barrel, and dropping it would destroy it. A copy that only lacks what they took goes.
+ *  Returns how many views went. */
 export function pruneIdleViews(doc: CellDoc, idle: (charId: string) => boolean): number {
   let n = 0;
   for (const [key, c] of Object.entries(doc.containers)) {
     if (!c.views || c.stash || key in doc.placed) continue;
-    for (const id of Object.keys(c.views)) if (idle(id)) { delete c.views[id]; n++; }
+    for (const [id, v] of Object.entries(c.views)) {
+      if (idle(id) && !heldBeyond(v.items, c.items)) { delete c.views[id]; n++; }
+    }
     if (Object.keys(c.views).length === 0) delete c.views;
   }
   return n;
+}
+
+/** OT3-399: does `view` hold any whole entry (id plus item state) more times than `shared` does?
+ *  Anything unreadable counts as yes: the caller then keeps the copy. */
+function heldBeyond(view: ContainerItems, shared: ContainerItems): boolean {
+  if (!Array.isArray(view) || !Array.isArray(shared)) return true;
+  const entry = (i: { id: string; n: number }) => { const { n: _n, ...rest } = i; return JSON.stringify(Object.entries({ ...rest, id: String(rest.id).toLowerCase() }).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))); };
+  const have = new Map<string, number>();
+  for (const i of shared) if (i.n > 0) have.set(entry(i), (have.get(entry(i)) ?? 0) + i.n);
+  for (const i of view) {
+    if (!(i.n > 0)) continue;
+    const left = (have.get(entry(i)) ?? 0) - i.n;
+    if (left < 0) return true;
+    have.set(entry(i), left);
+  }
+  return false;
 }
 
 /** OT3-399: container rows of net refs (`n:`, a levelled spawn's loot) whose actor is neither placed
