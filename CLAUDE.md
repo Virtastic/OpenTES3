@@ -26,6 +26,22 @@ Builds are memory-bound, not core-bound. Budget by RAM, and keep about 8 GB of h
 
 **Memory guard.** Check `free -g` (the "available" column) before starting anything heavy.
 
+**Every local test run goes through `ci/capped.sh`.** That covers `npm test`, single test files,
+tools, and the Lua runner: `ci/capped.sh 4 -- npx tsx --test test/x.test.ts`, or
+`ci/capped.sh 8 -- npm test`.
+- It puts the command in a systemd scope with a hard cap. All test runs share one 16 GB budget
+  (`omw-tests.slice`), so a runaway is killed alone.
+- **Never run a bare `npm test` or `node --test`.** On 2026-11-15 one failing test built a 60 GB
+  assertion diff. The kernel OOM killed it, and systemd tore down the whole tmux scope, which
+  took the Claude session and all ten of its agents with it.
+- Tests must fail small: never `assert.deepEqual` whole data dirs or doc sets. Compare per item,
+  or use a first-difference helper (`sameBig` in `server/test/upgraderehearsal.test.ts`).
+
+**Agent worktrees must come from `OpenTES3`.** `isolation: "worktree"` branches from the repo's
+default branch (`origin/HEAD` = v1 `main`). Create them yourself with
+`git worktree add -b ot3-fan-<name> .claude/worktrees/<name> OpenTES3` and give the agent the
+path.
+
 | job | about | rule |
 |---|---|---|
 | engine bake | 1.5 GB per job | `--build-arg BUILD_JOBS=16` |
@@ -38,8 +54,8 @@ Builds are memory-bound, not core-bound. Budget by RAM, and keep about 8 GB of h
   takes the lock: `flock /tmp/omw-build.lock docker build ...`.
 - **The lock means one bake at a time,** not one process at a time. Agents keep coding and running
   tests while a bake runs, as long as the memory guard holds.
-- **Fan out work to agents.** Give each agent its own git worktree (`isolation: "worktree"`, or
-  `git worktree add`). Each agent edits code, runs single test files, and runs the Lua runner.
+- **Fan out work to agents.** Give each agent its own git worktree, created from `OpenTES3`
+  (see above). Each agent edits code, runs single test files, and runs the Lua runner.
 - **Merge back with `git cherry-pick`** onto `OpenTES3` from the coordinating session. The
   coordinator is the only one who bakes and sweeps.
 - **Sweeps.** Triage sweeps run with `HARNESS_LANES=4` to `6`. The OT3-407 *gate* run is the

@@ -241,7 +241,9 @@ agents**, never one ticket at a time.
    current phase.
 2. **Fan out.** Group the open tickets on the current path into independent clusters, split by
    subsystem or by files touched. Spawn **one agent per cluster**, each in its own worktree
-   (`isolation: "worktree"`). About 6 to 10 at once is normal.
+   created from `OpenTES3` with `git worktree add -b ot3-fan-<name> .claude/worktrees/<name> OpenTES3`.
+   Do not use `isolation: "worktree"`: it branches from v1 `main`. About 6 to 10 at once is
+   normal, and every test goes through `ci/capped.sh`.
    - **Each agent:** moves its tickets to In Progress, fixes the root cause, adds a test, runs the
      single test files it touched and the Lua runner, and commits one ticket per commit
      (`CL (OT3-nnn): …`) on its worktree branch. It reports back the commit hashes.

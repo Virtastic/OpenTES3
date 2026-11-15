@@ -169,9 +169,34 @@ test('A: backup with tools/backup-sqlite.mjs (cold), the archive opens and holds
   const x = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-untar-')), 'data');
   fs.mkdirSync(x);
   assert.equal(spawnSync('tar', ['xzf', archive, '-C', x]).status, 0);
-  assert.deepEqual(dumpDir(x), pristine, 'the backup holds the data dir, every row of every db (social.sqlite included)');
+  sameBig(dumpDir(x), pristine, 'the backup holds the data dir, every row of every db (social.sqlite included)');
   note('A.backup', { archive, bytes: fs.statSync(archive).size, line: r.stdout.trim() });
 });
+
+/** Equality for whole data dirs and doc sets. On a mismatch, `assert.deepEqual` builds a Myers
+ *  diff of both sides' inspect text in typed arrays outside the V8 heap. Over 309 player docs
+ *  that grew without bound (~850 MB/s) until the kernel OOM-killed the box on 2026-11-15. This
+ *  compares canonical JSON and, on a mismatch, reports only the first differing path. */
+function sameBig(actual: unknown, expected: unknown, msg: string): void {
+  const norm = (v: unknown): unknown => v instanceof Map ? Object.fromEntries([...v].map(([k, x]) => [k, norm(x)]))
+    : Array.isArray(v) ? v.map(norm)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as Record<string, unknown>)[k])]))
+    : v;
+  const a = norm(actual), e = norm(expected);
+  if (JSON.stringify(a) === JSON.stringify(e)) return;
+  const first = (x: unknown, y: unknown, path: string): string => {
+    if (x && y && typeof x === 'object' && typeof y === 'object') {
+      const keys = [...new Set([...Object.keys(x as object), ...Object.keys(y as object)])];
+      for (const k of keys) {
+        const xv = (x as Record<string, unknown>)[k], yv = (y as Record<string, unknown>)[k];
+        if (JSON.stringify(xv) !== JSON.stringify(yv)) return first(xv, yv, `${path}/${k}`);
+      }
+    }
+    const cut = (v: unknown): string => { const t = JSON.stringify(v) ?? String(v); return t.length > 300 ? `${t.slice(0, 300)}…` : t; };
+    return `${path || '/'}: actual ${cut(x)} expected ${cut(y)}`;
+  };
+  assert.fail(`${msg}: first difference at ${first(a, e, '')}`);
+}
 
 let before: Map<string, PlayerDoc>;
 test('B(i): first boot of the current build on the old data, same content list', { timeout: 600_000 }, async () => {
@@ -190,11 +215,11 @@ test('B(i): first boot of the current build on the old data, same content list',
   assert.equal(after.size, before.size);
   for (const [k, d] of before) {
     assert.deepEqual(after.get(k)!.keyspace, L0, `${k} stamped`);
-    assert.deepEqual(withoutKeyspace(after.get(k)!), d, `${k}: nothing but the stamp changed`);
+    sameBig(withoutKeyspace(after.get(k)!), d, `${k}: nothing but the stamp changed`);
   }
   const snaps = players(fx.root, 'snapshots');
   for (const [k, d] of snapsBefore) assert.deepEqual(withoutKeyspace(snaps.get(k)!), d, `snapshot ${k}`);
-  assert.deepEqual(cells(fx.root), cellsBefore, 'cell docs untouched (same list)');
+  sameBig(cells(fx.root), cellsBefore, 'cell docs untouched (same list)');
   // index 0 (builtin.omwscripts) and past-the-end keys are provably scanner/stale; Tribunal index 1 is not counted.
   const bulkScanner = bulkKeys((i) => i % 10 === 0).length;
   assert.ok(warn, 'players.facts_in_scanner_keyspace fired');
@@ -284,7 +309,7 @@ test('C: repair-fact-keys dry run reports exactly the planted keys; --apply rewr
   const text = tool('repair-fact-keys', args);
   assert.match(text.stdout, /dry run: nothing written/);
   const mid = players(fx.root);
-  assert.deepEqual([...mid.values()].map(withoutKeyspace), [...before.values()], 'the dry run wrote nothing');
+  sameBig([...mid.values()].map(withoutKeyspace), [...before.values()], 'the dry run wrote nothing');
 
   const bdir = fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-repairbk-'));
   const t0 = performance.now();
@@ -298,7 +323,7 @@ test('C: repair-fact-keys dry run reports exactly the planted keys; --apply rewr
   assert.deepEqual(after.get(C('eli'))!.facts![XC], before.get(C('eli'))!.facts![XC], 'the unresolved key kept');
   for (const [k, d] of before) {
     if (k === C('bram') || k === C('eli') || /^bulk-/.test(k)) continue;
-    assert.deepEqual(withoutKeyspace(after.get(k)!), d, `${k} untouched`);
+    sameBig(withoutKeyspace(after.get(k)!), d, `${k} untouched`);
   }
   const again = tool('repair-fact-keys', [...args, '--json']);
   assert.equal((JSON.parse(again.stdout) as { findings: { outcome: string }[] }).findings.filter((f) => f.outcome === 'rewrite' || f.outcome === 'duplicate').length, 0, 'a re-run finds nothing to rewrite');
@@ -325,7 +350,7 @@ test('D: migrate-quest-facts dry run, then --apply: quest changes become the rig
   assert.equal(rep.changes.some((c) => /^c:9\d\d:/.test(c.refKey) || c.cellKey === XC), false, 'refs no table lists are never reported');
   // After the repair, bram's and the bulk characters' kill facts are already there: noop, not a duplicate.
   assert.equal(row(SN, 'c:100:1', 'dead')!.attributed.find((a) => a.charId === C('bram'))?.result, 'noop');
-  assert.deepEqual(players(fx.root), pre, 'dry run wrote nothing');
+  sameBig(players(fx.root), pre, 'dry run wrote nothing');
 
   const bdir = fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-migratebk-'));
   const t0 = performance.now();
@@ -402,7 +427,7 @@ test('F: rollback: restore the step-A backup; and the old build on the upgraded 
   fs.mkdirSync(fx.root);
   assert.equal(spawnSync('tar', ['xzf', archive, '-C', fx.root]).status, 0);
   const restored = dumpDir(fx.root);
-  assert.deepEqual(restored, pristine, 'logically identical to the data dir before the upgrade');
+  sameBig(restored, pristine, 'logically identical to the data dir before the upgrade');
   const back = runOld(OLD_COMMIT, 'read', { ...spec }) as { ok: boolean; errors: string[] };
   assert.equal(back.ok, true, back.errors.join('\n'));
 });
@@ -427,7 +452,7 @@ test('alternative order: repair + migrate before the first boot ends in the same
   // (positions: E's logins stamped a fresh `at` on the main path)
   const facty = (d: PlayerDoc) => { const { positions: _p, ...r } = withoutKeyspace(d); return r; };
   for (const [k, d] of finalPlayers) assert.deepEqual(facty(altP.get(k)!), facty(d), `${k}`);
-  assert.deepEqual(cells(dir), finalCells);
+  sameBig(cells(dir), finalCells, 'cell docs');
 });
 
 for (const commit of [OLDEST_COMMIT, SETUP_WEEK_COMMIT]) test(`a build before facts (${commit}) upgrades, both tools run, and it reads its data back`, { timeout: 600_000 }, async () => {
@@ -449,7 +474,7 @@ for (const commit of [OLDEST_COMMIT, SETUP_WEEK_COMMIT]) test(`a build before fa
     const was = Object.values(d.positions ?? {})[0], now = Object.values(post.get(k)!.positions ?? {})[0];
     assert.deepEqual(now && { ...now, at: undefined }, was && { ...was, at: undefined }, `${k}: position kept`);
   }
-  assert.deepEqual(cells(old.root), preCells);
+  sameBig(cells(old.root), preCells, 'cell docs');
   const after = dumpDir(old.root);
   const newTables: string[] = [];
   for (const [f, v] of Object.entries(after)) {
