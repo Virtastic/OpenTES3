@@ -43,3 +43,63 @@ test('one engine frame per refresh, however often the tab hides and shows', opts
     refresh(); timer(); refresh(); // the frozen tick fires; the timer chain hands back to rAF
   }
 });
+
+// OT3-504 (client #6): Chrome's intensive throttling wakes a hidden page's chained timers once a
+// minute after five minutes, so the hidden tab is paced by a dedicated worker instead; without
+// one (or when it dies) the page timer carries on.
+function runPump(WorkerCtor: unknown) {
+  let raf: Array<() => void> = [], timers: Array<() => void> = [];
+  const msgs: unknown[] = [], vis: Array<() => void> = [];
+  const pump = { n: 0 };
+  const document = { hidden: false, addEventListener: (_t: string, f: () => void) => vis.push(f) };
+  const mc = { port1: {} as { onmessage?: (e: { data: unknown }) => void }, port2: { postMessage: (d: unknown) => msgs.push(d) } };
+  new Function('document', 'mc', 'Module', 'window', 'requestAnimationFrame', 'setTimeout', 'performance', 'append', 'Worker',
+    `var __frames = 0, __accum = 0, __t0 = 0;\n${src}`)(
+    document, mc, { _omw_pump_frame: () => pump.n++ }, {},
+    (f: () => void) => raf.push(f), (f: () => void) => timers.push(f), { now: () => 0 }, () => {}, WorkerCtor);
+  const drain = () => { while (msgs.length) mc.port1.onmessage!({ data: msgs.shift() }); };
+  const timer = () => { const q = timers; timers = []; q.forEach((f) => f()); drain(); };
+  const refresh = () => { const q = raf; raf = []; q.forEach((f) => f()); drain(); };
+  const hide = () => { document.hidden = true; vis.forEach((f) => f()); drain(); };
+  return { pump, drain, timer, refresh, hide, timers: () => timers.length };
+}
+
+test('a hidden tab is paced by a worker, not a page timer', opts, () => {
+  const workers: Array<{ posted: unknown[]; onmessage?: (e: { data: unknown }) => void }> = [];
+  class FakeWorker { posted: unknown[] = []; onmessage?: (e: { data: unknown }) => void; onerror?: () => void;
+    constructor() { workers.push(this); } postMessage(d: unknown) { this.posted.push(d); } terminate() {} }
+  const p = runPump(FakeWorker);
+  p.drain();
+  p.hide();
+  assert.equal(workers.length, 1, 'one worker, created on the first hidden tick');
+  for (let i = 0; i < 5; i++) {
+    const w = workers[0]!;
+    assert.equal(w.posted.length, 1, 'exactly one tick in flight');
+    assert.equal(p.timers(), 0, 'no page timer while the worker paces');
+    const d = w.posted.shift();
+    const before = p.pump.n;
+    w.onmessage!({ data: d }); p.drain();
+    assert.equal(p.pump.n, before + 1, 'the echoed tick runs one engine frame');
+  }
+  assert.equal(workers.length, 1, 'the worker is reused');
+});
+
+test('a dead worker hands the hidden tab back to the page timer', opts, () => {
+  const workers: Array<{ posted: unknown[]; onerror?: () => void }> = [];
+  class FakeWorker { posted: unknown[] = []; onmessage?: unknown; onerror?: () => void;
+    constructor() { workers.push(this); } postMessage(d: unknown) { this.posted.push(d); } terminate() {} }
+  const p = runPump(FakeWorker);
+  p.drain();
+  p.hide();
+  workers[0]!.onerror!(); // the tick it held is lost
+  const before = p.pump.n;
+  for (let i = 0; i < 3; i++) p.timer();
+  assert.ok(p.pump.n >= before + 3, 'the page timer keeps the hidden tab running');
+  assert.equal(workers.length, 1, 'no second worker is tried');
+  // No worker at all (Node has none): the page timer, as before.
+  const q = runPump(undefined);
+  q.drain(); q.hide();
+  const b = q.pump.n;
+  for (let i = 0; i < 3; i++) q.timer();
+  assert.ok(q.pump.n >= b + 3);
+});

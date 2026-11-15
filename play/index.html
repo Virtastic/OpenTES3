@@ -4204,8 +4204,38 @@ window.omw = (function(){
          // assumed it was.
          //
          // The latency claim was never measured; the input regression is. Keep the hop.
-         if (document.hidden) setTimeout(function(){ mc.port2.postMessage(g); }, 33);
+         if (document.hidden) hiddenTick(g);
          else requestAnimationFrame(function(){ mc.port2.postMessage(g); });
+       }
+       // OT3-504 (client #6): A HIDDEN TAB'S PACER RUNS IN A WORKER. Chrome's intensive throttling
+       // aligns a page's chained timers to ONE WAKE A MINUTE once the tab has been hidden for five
+       // minutes and silent for 30 s, so the setTimeout(33) chain became an engine frame a minute:
+       // the world, the socket's outbox and the heartbeat all stalled behind it. A dedicated
+       // worker's timers are not throttled that way; the worker only echoes the tick 33 ms later
+       // and the frame still runs here, through the MessageChannel. No worker (blocked, or the
+       // blob refused): the page timer as before. A worker that dies re-posts the live tick.
+       var hiddenTicker = null;
+       function hiddenTick(g){
+         if (hiddenTicker === null){
+           hiddenTicker = false;
+           try {
+             if (typeof Worker === 'function' && typeof Blob === 'function' && typeof URL !== 'undefined' && URL.createObjectURL){
+               var w = new Worker(URL.createObjectURL(new Blob(
+                 ['onmessage=function(e){var d=e.data;setTimeout(function(){postMessage(d);},33);};'],
+                 { type: 'text/javascript' })));
+               w.onmessage = function(e){ mc.port2.postMessage(e.data); };
+               w.onerror = function(){
+                 if (hiddenTicker !== w) return;
+                 hiddenTicker = false;
+                 try { w.terminate(); } catch(_){}
+                 if (scheduled) setTimeout(function(){ mc.port2.postMessage(gen); }, 33);
+               };
+               hiddenTicker = w;
+             }
+           } catch(_){ hiddenTicker = false; }
+         }
+         if (hiddenTicker) hiddenTicker.postMessage(g);
+         else setTimeout(function(){ mc.port2.postMessage(g); }, 33);
        }
        function pumpFrame(e){
          if (e.data !== gen) return; // a superseded chain's tick (see `gen`)
