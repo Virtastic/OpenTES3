@@ -33,11 +33,28 @@ v1 (the single-player and self-hosted openmw-web at morrowind.virtastic.app) liv
 
 ## Running the world (v2)
 
-v2 is one hosted public world, deployed by us; there is no self-host installer (CL12). The
-stack is [`docker-compose.yml`](docker-compose.yml) plus [`deploy/Caddyfile`](deploy/Caddyfile):
-set `OPENMW_WEB_TAG` in `.env` to the release tag, then `docker compose pull && docker compose
-up -d`. To roll back, set the previous tag and run the same two commands. Hand-run and
-proxy details are in [`docs/ADVANCED.md`](docs/ADVANCED.md). Stuck? Ask in
+v2 is one hosted public world, play.opentes3.com, deployed by us; there is no self-host
+installer, setup wizard or published server image (CL12). Production is two containers on one
+host, each its own compose project in its own directory: `opentes3` (the engine image: the front
+page, the game and its Caddy, [`deploy/Caddyfile`](deploy/Caddyfile)) and `opentes3-mp` (the
+gateway, the one world and the sim peer, from `server/Dockerfile.simpeer`), behind an edge Caddy
+and a CDN.
+
+1. **Build** both images locally: `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run`
+   first). It builds the engine without test hooks and the peer with the phase tables, and
+   refuses images that fail `deploy/lib/verify-images.sh`.
+2. **Ship** with [`deploy/deploy-compose.sh`](deploy/deploy-compose.sh) (`--dry-run` first): it
+   tags the running images `:prev`, backs up the data directory, loads the new images over ssh,
+   starts both projects and runs the gates, rolling the images back on a failure. Rollback is
+   images only; restoring data is manual ([`docs/OPS-RECOVERY.md`](docs/OPS-RECOVERY.md)).
+3. **Edge**: CDN, origin certificate, trusted proxies and OAuth redirect URIs are in
+   [`deploy/edge/README.md`](deploy/edge/README.md); the config template is
+   [`deploy/config.playtest.example.toml`](deploy/config.playtest.example.toml).
+
+The full procedure, and the rule that every deploy needs the maintainer's go-ahead, is in
+[`AGENTS.md`](AGENTS.md) ("Where things run"). The root
+[`docker-compose.yml`](docker-compose.yml) is only a local example of the same two-container
+layout, for running locally built images on `localhost`. Stuck? Ask in
 [Discord](https://discord.gg/PzFfDkbSue).
 
 ### One deployment, both games (OT3-293)

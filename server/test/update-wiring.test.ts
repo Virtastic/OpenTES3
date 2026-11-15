@@ -18,21 +18,36 @@ const read = (p: string): string => (rootPresent ? readFileSync(join(root, p), '
 const compose = read('docker-compose.yml');
 const app = read('server/web/app.js');
 
-test('compose: the server sees the client dir, and every bind source honours REPO_DIR', (t) => {
+// OT3-507: the root compose file is a LOCAL EXAMPLE of the v2 two-container layout (engine +
+// gateway/peer), not a deploy recipe; production is deploy/build-prod.sh + deploy-compose.sh.
+test('compose: every bind source honours REPO_DIR, and game data is mounted read-only', (t) => {
   if (!rootPresent) { t.skip('repo root not in this build context'); return; }
-  assert.ok(compose.includes('${REPO_DIR:-.}/play:/client'), 'the engine update needs /client');
   const sources = [...compose.matchAll(/^\s+- (\.[^:\n]*):/gm)].map((m) => m[1]);
   assert.deepEqual(sources, [], `relative bind sources left: ${sources.join(', ')}`);
   assert.ok(compose.includes('${REPO_DIR:-.}/data:/data'));
-  assert.ok(compose.includes('${REPO_DIR:-.}/play:/srv/client:ro'));
+  assert.ok(compose.includes(':/data/gamedata:ro'), 'retail data is read-only, as in production');
 });
 
-test('compose: the server image is pulled from GHCR, pinned by OPENMW_WEB_TAG', (t) => {
+test('compose: the two v2 containers from locally built images, no published image or wizard', (t) => {
   if (!rootPresent) { t.skip('repo root not in this build context'); return; }
-  assert.ok(compose.includes('image: ghcr.io/virtastic/openmw-web-server:${OPENMW_WEB_TAG:-latest}'));
+  assert.match(compose, /^ {2}opentes3:$/m, 'the engine container');
+  assert.match(compose, /^ {2}opentes3-mp:$/m, 'the gateway + sim peer container');
+  assert.ok(compose.includes('MP_UPSTREAM=opentes3-mp:8080'), 'the engine proxies to the gateway by name');
+  assert.ok(compose.includes('image: ${ENGINE_TAG:-'), 'engine image by local tag');
+  assert.ok(compose.includes('image: ${PEER_TAG:-'), 'peer image by local tag');
+  assert.ok(compose.includes('LOCAL EXAMPLE ONLY'), 'labelled as an example, not the deploy');
+  assert.ok(compose.includes('deploy/deploy-compose.sh'), 'points at the real deploy');
+  // v1 leftovers: the GHCR release image (no release.yml on this branch), the wizard's .mode
+  // entrypoint, and the dashboard-written Caddyfile.
+  assert.ok(!compose.includes('ghcr.io'), 'no published image');
+  assert.ok(!/\.mode\b/.test(compose), 'no wizard mode marker');
+  assert.ok(!compose.includes('data/caddy'), 'no dashboard-written Caddy config');
   // No build block, and nothing holds the docker socket (the updater that did is gone).
   assert.equal([...compose.matchAll(/^\s+build:/gm)].length, 0, 'no build: block');
   assert.ok(!compose.includes('docker.sock'), 'no container holds the docker socket');
+  // Production publishes no host port; the example binds loopback only.
+  const ports = [...compose.matchAll(/^\s+- "([^"]*:\d+)"$/gm)].map((m) => m[1] ?? '');
+  for (const p of ports) assert.ok(p.startsWith('127.0.0.1:'), `port ${p} is published beyond loopback`);
 });
 
 test('the dashboard drives the client update through the real routes', (t) => {

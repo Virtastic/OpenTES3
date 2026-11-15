@@ -6,8 +6,9 @@
 #
 #   ./wasm-build/lua-tests/run.sh
 #
-# WHY THIS EXISTS, and what it is NOT. The 42 browser scenarios are the real client gate and
-# they need a built wasm engine (deps/ is a maintainer artifact), so client-side changes could
+# WHY THIS EXISTS, and what it is NOT. The browser harness scenarios (wasm-build/mp-scenarios/
+# s*.mjs, about 220 of them) are the real client gate and they need a built wasm engine (an
+# engine bake; deps/ is a gitignored build input), so client-side changes could
 # sit in the tree with nothing having executed them at all. For Lua that is the worst case: a
 # mistake does not crash the game, it makes one handler throw and silently disables a whole
 # subsystem while the server suite stays green — the failure mode server/docs/STATUS.md warns

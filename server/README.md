@@ -663,16 +663,12 @@ this degrades further is a playtest question.
 
 ## VPS headroom
 
-Measured 2026-07-19 on the shared OVH box (before openmw-mp existed):
-
-- **RAM 23 GB total, ~21.5 GB available** (all co-tenants together used < 2 GB: the
-  nl-* stack, edge-caddy, morrowind, ja2, freecad, www — heaviest single container was
-  postgres at ~162 MB).
-- 8 cores, all containers ~idle; 133 GB free disk (32% used).
-
-The compose `mem_limit: 384m` + in-process 256 MB heap cap are therefore extremely
-conservative on this box; `[server] maxPlayers` is the relief valve if that ever changes.
-Re-measure with `free -m` + `docker stats --no-stream` before raising limits.
+Production shares one VPS with unrelated services (AGENTS.md "Where things run"), so headroom
+is whatever the co-tenants leave, and it changes. Do not trust a number written here: measure
+on the host with `free -m`, `nproc`, `df -h` and `docker stats --no-stream` before raising a
+container memory limit, `[server] maxPlayers` or the peer's phase caps. `[server] maxPlayers`
+is the relief valve when the box gets tight. Never stop or prune a container that is not
+`opentes3*` to make room.
 
 ## When the sim peer dies
 

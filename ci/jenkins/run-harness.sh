@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Run the multiplayer browser harness on the build server against the images THIS build made.
-# Dev/test only: it never touches prod (prod is GitHub Actions -> OVH, on push to main).
+# Run the multiplayer browser harness locally (the developer laptop, in Docker) against the
+# engine and peer images just baked there (CLAUDE.md "Build and sweep commands"). Test only: it
+# never touches production, which is deployed by hand with deploy/deploy-compose.sh.
+#
+#   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+#     SCENARIOS="s98 s99" LOG=<file> [HARNESS_LANES=n] bash ci/jenkins/run-harness.sh
 #
 # What it does, in order:
 #   1. copies the engine artifacts out of the engine image into play/ -- client Lua is baked
@@ -8,10 +12,13 @@
 #   2. rebuilds the harness image (sim peer + Chrome) on top of the peer image just built.
 #      --no-cache on purpose: BuildKit has reused a stale base after a retag;
 #   3. runs the scenarios ($SCENARIOS, empty = the whole suite) with the peer binary managed
-#      by the server, exactly as the laptop and the OVH release box run them.
+#      by the server.
 #
-# Like restage-inputs.sh this runs INSIDE the Jenkins container, and -v paths are resolved by
-# the HOST daemon, so the harness container mounts $HOST_SRC (the host's view of /src).
+# SRC is the checkout as this script sees it; HOST_SRC is the same checkout as the Docker daemon
+# sees it (the -v source of the harness container). Run from a plain shell on the laptop both
+# are the checkout itself, so set both to $PWD (the defaults below are leftovers from the
+# retired Jenkins container, where the two differed). The directory lives under ci/jenkins/
+# only for history.
 set -euo pipefail
 
 SRC="${SRC:-/src}"
@@ -22,7 +29,7 @@ OUT="wasm-build/harness-out"
 LOG="${LOG:-$OUT/jenkins-${BUILD_NUMBER:-local}.log}"
 
 cd "$SRC"
-[ -d play/mwdata ] || { echo "FATAL: play/mwdata (game data for the peer) is missing on the builder"; exit 1; }
+[ -d play/mwdata ] || { echo "FATAL: play/mwdata (game data for the peer) is missing"; exit 1; }
 
 echo "==> engine artifacts from $ENGINE -> play/"
 hash=$(docker run --rm --entrypoint sh "$ENGINE" -c 'ls /srv/e | head -1')
@@ -40,12 +47,12 @@ docker build --no-cache -t openmw-harness-peer:local -f wasm-build/Dockerfile.ha
 
 mkdir -p "$OUT"
 echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
-# --user: files the run writes into /repo must stay owned by jenkins or the next checkout fails.
+# --user: files the run writes into /repo must stay owned by you, or the next checkout/build fails.
 # That uid cannot write the root-owned resources tree, so mp-harness.mjs's syncPeerScripts
 # cannot copy the repo's mp scripts into the peer: mount them over the image path instead
 # (the peer then runs the checkout's Lua, and syncPeerScripts verifies by hash that it does —
 # a mismatch fails the run, backlog 184).
-# The harness itself exits 1 on any FAIL, which fails the stage.
+# The harness itself exits 1 on any FAIL, and so does this script.
 # HARNESS_DOCKER_ARGS: extra `docker run` flags for a wrapper that needs more environment in
 # the container (run-fresh-install.sh points the play server at its own gateway).
 # OT3-307: HARNESS_SCRIPT_CLASSES=1 (the "script classes ON" pass), HARNESS_PHASE_TABLES and
@@ -59,14 +66,14 @@ for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNES
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
-# THE BOX'S GPU, when it has one (the builder LXC carries a Tesla M40 since 2026-09-24). Without
+# THE BOX'S GPU, when it has one (the retired build server had a Tesla M40). Without
 # it every client rendered on SwiftShader at a frame every ~2 s, and scenarios failed on the
 # box's pace rather than the game's (#152: s59, s175's weather, s10). The container gets the
 # device through the nvidia runtime, but not NVIDIA's EGL vendor file -- ci/jenkins/nvidia
 # supplies it, or glvnd picks Mesa's llvmpipe. HARNESS_GPU=0 forces software GL.
-# DEFAULT OFF SINCE 2026-10-23 -- TODO: BUY A NEW GPU. The M40's cooling failed (87 C idle); the
-# Jenkinsfile skips every harness stage (GPU_AVAILABLE), and a run started by hand renders in
-# software unless HARNESS_GPU=1 is set explicitly. Put the default back to 1 with the new card.
+# DEFAULT OFF: the laptop's Docker has no NVIDIA runtime, so browsers render in software. Leave
+# the machine idle during a sweep, or timing assertions fail for load rather than for the code.
+# HARNESS_GPU=1 turns it on where a box has the runtime.
 GPU_ARGS=""
 if [ "${HARNESS_GPU:-0}" != "0" ] && docker info 2>/dev/null | grep -q 'Runtimes:.*nvidia'; then
   GPU_ARGS="--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all -v $HOST_SRC/ci/jenkins/nvidia:/nvjson:ro -e __EGL_VENDOR_LIBRARY_FILENAMES=/nvjson/10_nvidia.json -e SMOKE_GL=angle-gpu"
@@ -74,9 +81,9 @@ if [ "${HARNESS_GPU:-0}" != "0" ] && docker info 2>/dev/null | grep -q 'Runtimes
 fi
 # PARALLEL LANES (HARNESS_LANES, default 1). Each lane is its own container -- its own network
 # namespace, play server, game servers and ports -- running every Nth scenario of the list.
-# DEFAULT 1 ON THE BUILDER: the M40 only draws; the engine, the sim peer and the browsers
-# simulate on the CPU, and two lanes drove a 16-core box to a load of 57 (#157) -- the slow-box
-# timing failures all over again (s131 missed a death). A box with the cores takes 2+.
+# DEFAULT 1: the engine, the sim peer and the browsers all simulate on the CPU, and two lanes
+# drove a 16-core box to a load of 57 (#157) -- the slow-box timing failures all over again (s131
+# missed a death). On the 32-core laptop triage sweeps take 4-6; the OT3-407 gate run stays at 1.
 HARNESS_LANES="${HARNESS_LANES:-1}"
 # The list, expanded here so it can be dealt out: the named prefixes, or the whole suite minus
 # the standalone scenarios (s170 runs through run-fresh-install.sh), as mp-harness.mjs does.

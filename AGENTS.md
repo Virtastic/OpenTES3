@@ -272,13 +272,11 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
 
 ## Doc debt (known stale, fix when touched)
 
-- `README.md` "Running the world (v2)" and the root `docker-compose.yml` describe pulling
-  `ghcr.io/virtastic/openmw-web-server` (from a `release.yml` that does not exist on this branch)
-  and a setup wizard with `.mode`. The real v2 deploy is `build-prod.sh` + `deploy-compose.sh`.
-- `server/README.md` "VPS headroom" (2026-07 numbers), and the "v2 test server" in `PLAYTEST.md`
-  §14.
-- `ci/jenkins/run-harness.sh` header comments (the build server, Jenkins container, `HOST_SRC=/home/jenkins/…`).
-- `wasm-build/lua-tests/run.sh` header ("42 browser scenarios").
+- `ci/jenkins/run-harness.sh` still defaults `SRC=/src` and `HOST_SRC` to the retired Jenkins
+  path (code, not comments): always pass `SRC=$PWD HOST_SRC=$PWD`.
+- `server/docker-entrypoint.sh` comments and the admin dashboard's help texts
+  (`server/src/net/admin/help.ts`, `routes.ts`, `caddy-config.ts`) still describe the v1
+  self-host compose (a `caddy` service, the wizard's `.mode`, `/client`).
 - `docs/GATE-EVIDENCE-V2.md` is dated at `7539ea3d`, 650+ commits behind. No module gate is
   signed off.
 

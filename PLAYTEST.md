@@ -863,9 +863,10 @@ Install two mods that overlap (the Morrowind Optimization Patch and Weapon Sheat
       pause, wait/rest and save/load behave as vanilla. Online: those stay gated, and no
       single-player save is listed.
 
-## 14. Mixed-progress party on the v2 test server (per-character world, OT3-263..297)
+## 14. Mixed-progress party on play.opentes3.com (per-character world, OT3-263..297)
 
-Server-side prerequisites: `docs/QA-PLAYTEST-V2.md` section 0. Before anyone joins, the world
+The session runs on the production world, play.opentes3.com (there is no separate v2 test
+server; a pre-release check runs on the laptop harness instead). Server-side prerequisites: `docs/QA-PLAYTEST-V2.md` section 0. Before anyone joins, the world
 log must show `content_table.phase_refs` and `content_table.phase_ref_effects` with non-zero
 counts and **no** `content_table.phase_tables_missing`: without the tables nothing below is
 per-character and the session tests nothing new. Use accounts made a day ahead, or set
@@ -910,7 +911,8 @@ different stage of a quest A also takes. D = an alt of A's player with a differe
       Morrowind (single player), runs the demo or their own files, and goes back to Online: the
       online character is untouched and no single-player save appears there.
 
-**Watch while it runs** (operator; `python3 deploy/mp-health.py` on the box summarises the logs):
+**Watch while it runs** (operator; `python3 deploy/mp-health.py` against the `opentes3-mp` container's logs on the
+production host summarises them):
 log events `phase.fork` / `phase.fork_end` (private fights), `phase.party_shift` (anchor
 follow), `phase.capped`, `phase.cell_over_alert`, `phase.refused`, `phase.effect_unexpected`,
 `phase.capture_unattributed`, `quest.peer_journal_unattributed`, `quest.ondeath_grant`,

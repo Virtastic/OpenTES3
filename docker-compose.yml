@@ -1,138 +1,86 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 # SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 #
-# THE v2 STACK (OpenTES3): the one hosted world, which we deploy ourselves. v2 is hosted-only
-# (CL12): no setup scripts, no self-update agent. Run `docker compose up -d` in the checkout.
+# LOCAL EXAMPLE ONLY. This is NOT how production is deployed, and nothing reads this file in a
+# deploy. It shows the v2 (OpenTES3) two-container layout on one machine, with the images you
+# baked locally (CLAUDE.md "Build and sweep commands"), so you can click through the real thing
+# at http://localhost:8080 before a harness run.
 #
-# WHAT RUNS HERE
-#   openmw-web  the server itself, and the admin dashboard at /admin
-#   caddy       HTTPS in front of it
+# PRODUCTION (play.opentes3.com) runs the same two containers as TWO compose projects in two
+# directories on the host, behind an edge Caddy and a CDN:
+#   build  MWDATA_DIR=<Data Files> deploy/build-prod.sh       (--dry-run first)
+#   ship   deploy/deploy-compose.sh --host <alias> ...         (--dry-run first; maintainer's go-ahead)
+#   edge   deploy/edge/README.md (origin cert, trusted proxies, OAuth redirect URIs)
+# The layout is in AGENTS.md "Where things run". There is no published image, no setup wizard
+# and no self-host installer in v2.
 #
-# Players install nothing: they open your server's address in a browser. The player app they
-# get is ./play, which the wizard (or the dashboard's Updates page) downloads from the release.
+#   opentes3     the engine image (Dockerfile): the front page, the game page, the engine files,
+#                served by its Caddy on :8080 (deploy/Caddyfile), which proxies only the gateway's
+#                paths to MP_UPSTREAM. Single player keeps working while the gateway is down.
+#   opentes3-mp  the server image (server/Dockerfile.simpeer, target tier2): the gateway, the
+#                one world (vvardenfell) and the sim peer. Never published directly.
+#
+# Before `docker compose up -d`:
+#   - bake both images (TEST builds: morrowind:test has test hooks; use the build-prod.sh tags
+#     to look at a release build), or set ENGINE_TAG / PEER_TAG in .env;
+#   - ./data/config.toml with at least [server].password set (start from
+#     deploy/config.playtest.example.toml). The peer image runs as uid 1001: the files must be
+#     readable by it;
+#   - ./play/mwdata: YOUR OWN retail Data Files (Morrowind/Tribunal/Bloodmoon). The peer does not
+#     start without Morrowind.esm. Never put retail files in fsroot/gamedata/.
+# Sign-in needs Google or Discord OAuth credentials in config.toml with a localhost redirect URI.
+#
+# ${REPO_DIR:-.} ON EVERY BIND SOURCE: set REPO_DIR in .env when compose runs anywhere but the
+# checkout itself; the "." fallback is the checkout.
 
 services:
-  openmw-web:
-    # PULLED, NEVER BUILT. Every release (.github/workflows/release.yml) publishes this image:
-    # the server, the admin dashboard AND a headless OpenMW compiled from source, which is
-    # what lets multiplayer players in. That compile takes ~25 minutes and a lot of memory,
-    # so nobody who self-hosts does it - the release did it once.
-    #
-    # OPENMW_WEB_TAG pins the release in .env next to this file, matching the checked-out
-    # tag (so the compose file and the Caddy config match the image).
-    # tag in .env, then `docker compose pull && docker compose up -d`.
-    #
-    # DEVELOPERS: to run your own build instead, put a docker-compose.override.yml next to
-    # this file (compose merges it automatically; it is gitignored):
-    #
-    #   services:
-    #     openmw-web:
-    #       image: openmw-web:local
-    #       build:                       # ~1 minute: server + dashboard, no OpenMW, so it
-    #         context: ./server          # serves the dashboard and refuses players. For
-    #         dockerfile: Dockerfile     # the full thing: context ".", dockerfile
-    #                                    # server/Dockerfile.simpeer, target tier2.
-    #
-    # then `docker compose up -d --build`.
-    image: ghcr.io/virtastic/openmw-web-server:${OPENMW_WEB_TAG:-latest}
-    container_name: openmw-web
-    # The image's own default starts the multiplayer server. This entrypoint picks the mode
-    # from <data>/.mode instead, which the setup wizard writes when you choose single player
-    # or multiplayer; the restart it asks for brings the container back on the other
-    # program. Both programs serve the dashboard, so switching never signs you out of the
-    # thing you switched with.
-    entrypoint: ["/usr/local/bin/docker-entrypoint.sh"]
-    command: []
-    # THIS IS WHAT MAKES THE DASHBOARD'S RESTART BUTTON WORK. The server exits cleanly on
-    # SIGTERM and Docker starts it again; without this policy the button would stop the
-    # server and leave the operator with no way to bring it back from a browser.
+  opentes3:
+    image: ${ENGINE_TAG:-morrowind:test}
+    container_name: opentes3
     restart: unless-stopped
-    # A real init as PID 1 reaps orphaned processes. The multiplayer server runs a headless
-    # OpenMW per occupied cell; one that outlives a killed world would otherwise sit as a
-    # zombie holding ~360 MB until the container restarts.
+    environment:
+      # The gateway container by name, on the shared network below.
+      - MP_UPSTREAM=opentes3-mp:8080
+    # Localhost only: browsers start the game on https:// or http://localhost. Production
+    # publishes no host port at all (the edge Caddy reaches the container over the network).
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      opentes3-mp:
+        condition: service_healthy
+    networks: [opentes3]
+
+  opentes3-mp:
+    image: ${PEER_TAG:-openmw-mp:tier2}
+    container_name: opentes3-mp
+    restart: unless-stopped
+    # A real init as PID 1 reaps the processes the server starts (the sim peer).
     init: true
-    # The gateway waits for every world to drain (players and cells flushed) before it exits,
-    # and a world gets 20 s before it is killed outright. Docker's default 10 s would SIGKILL
-    # the whole container mid-flush on every `compose down` and every update. 45 s covers the
-    # world drain (20 s) plus the gateway's own close (front door, accounts, directory) with
-    # room to spare; 30 s did not once those were added up (OT3-128).
+    # The gateway drains the world (players and cells flushed, 20 s budget) before it exits;
+    # Docker's default 10 s would SIGKILL it mid-flush (OT3-128).
     stop_grace_period: 45s
-    # ${REPO_DIR:-.} ON EVERY BIND SOURCE: set REPO_DIR in .env when compose runs anywhere
-    # but the checkout itself; the "." fallback is the checkout.
     volumes:
-      # Everything that must survive: accounts, characters, world state, the settings the
-      # dashboard writes, and logs.
+      # Accounts, characters, world state, config.toml and logs. PRIVATE in production.
       - ${REPO_DIR:-.}/data:/data
-      # YOUR OWN MORROWIND FILES. Copy Morrowind.esm/.bsa (and Tribunal/Bloodmoon if you
-      # own them) into ./gamedata next to this file, or upload them through the dashboard.
-      #
-      # Writable, which is a deliberate change from read-only: uploading is the only route
-      # onto this box for someone who does not have a shell on it, and that is most of the
-      # people this setup is for. Nothing writes here except an upload you asked for; the
-      # mod list changes load order without touching the files. Add ":ro" back if you would
-      # rather copy files in yourself — the dashboard detects it and says so instead of
-      # failing with a permissions error.
-      - ${REPO_DIR:-.}/gamedata:/data/gamedata
-      # The player app, writable, so the wizard and the Updates page can install a release
-      # into it. The server serves it to players itself (net/client-routes.ts).
-      - ${REPO_DIR:-.}/play:/client
+      # The full retail Data Files tree the peer simulates from and the gateway streams as
+      # /mwdata to verified accounts. Read-only, as in production.
+      - ${REPO_DIR:-.}/play/mwdata:/data/gamedata:ro
     environment:
       - NODE_ENV=production
     expose:
       - "8080"
-    # Ports are published by Caddy, not here, so the server is only reachable through it.
-    # To run without Caddy (your own proxy in front, or this machine only), comment out the
-    # caddy service below and uncomment this. Browsers start the game only on https:// or
-    # http://localhost, so players on other machines need HTTPS in front either way.
-    # ports:
-    #   - "8080:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
-      start_period: 15s
+      start_period: 60s
       retries: 3
-    # Keep the last few log files rather than growing without bound. The server also writes
-    # its own rotated log to data/logs/server.log, which survives the container being
-    # recreated — that is the copy to read after a crash.
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
+    networks: [opentes3]
 
-  caddy:
-    image: caddy:2-alpine
-    container_name: openmw-web-caddy
-    restart: unless-stopped
-    # OT3-125: start the proxy only once the server answers /healthz, so `docker compose up
-    # --wait` returns on a serving stack, not a booting one.
-    depends_on:
-      openmw-web:
-        condition: service_healthy
-    ports:
-      - "80:80"
-      - "443:443"
-    # --watch reloads when the config file changes, which is what lets the dashboard set up
-    # HTTPS by itself: the wizard writes the file, Caddy picks it up within a second or two,
-    # and a certificate is issued. No .env to hand-edit, no compose command to run.
-    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--watch"]
-    volumes:
-      # GENERATED BY THE SERVER into its own data directory, which is the one place both
-      # containers share. Read-only here: Caddy consumes this file, the dashboard owns it.
-      - ${REPO_DIR:-.}/data/caddy:/etc/caddy:ro
-      # Unused since 1.6.5: the server serves the player app and this proxy forwards every
-      # request to it. Kept one release so a Caddyfile written by an older server still works
-      # until the new one rewrites it on its first boot.
-      - ${REPO_DIR:-.}/play:/srv/client:ro
-      # Certificates and account keys. Losing this means re-issuing certificates on every
-      # restart, which Let's Encrypt rate-limits — so it is a named volume, not a temp dir.
-      - caddy-data:/data
-      - caddy-config:/config
-    # No SERVER_DOMAIN/TLS_MODE variables any more: the domain is an answer in the setup
-    # wizard, stored with every other answer, and rendered into the config above. Asking a
-    # non-technical operator to edit a dotfile next to this one was where setup used to stop.
-
-volumes:
-  caddy-data:
-  caddy-config:
+networks:
+  opentes3:
