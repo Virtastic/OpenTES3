@@ -23,7 +23,7 @@ import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
-import type { PlayerDoc } from '../src/persist/playerstore';
+import { readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
 
 // The fixture is written by OLD builds taken from git history (`git archive <commit>`). The image
@@ -73,7 +73,15 @@ function players(root: string, table = 'players'): Map<string, PlayerDoc> {
   const db = new DatabaseSync(join(root, 'players.db'), { readOnly: true });
   try {
     const rows = db.prepare(`SELECT key, doc FROM ${table}`).all() as { key: string; doc: string }[];
-    return new Map(rows.map((r) => [r.key, JSON.parse(r.doc) as PlayerDoc]));
+    // OT3-278 (a6678e21): the current build keeps a character's facts in player_facts rows, not in
+    // the doc JSON. Read the doc as the game sees it (PlayerStore.loadFacts): the rows folded back
+    // in, an inline copy (old build, a tool's write) taken as is, an empty `facts: {}` as none.
+    const full = (r: { key: string; doc: string }): PlayerDoc => {
+      const d = table === 'players' ? readFullDoc(db, r.key, r.doc) : JSON.parse(r.doc) as PlayerDoc;
+      if (d.facts && Object.keys(d.facts).length === 0) delete d.facts;
+      return d;
+    };
+    return new Map(rows.map((r) => [r.key, full(r)]));
   } finally { db.close(); }
 }
 function cells(root: string): Map<string, CellDoc> {
@@ -103,16 +111,20 @@ async function boot(root: string, list: string[]) {
     configOverride: { server: { password: PEER_PASS }, simPeer: { enabled: false }, limits: { loginPerMinPerIp: 100000, maxConnsPerIp: 1000 } },
   });
   const t1 = performance.now();
-  const peer = await TestClient.connect(server.port);
-  peer.system = true;
-  peer.hello(manifestOf(list));
-  await peer.waitJson('SessionHelloOk', 120_000);
-  const t2 = performance.now();
-  // The old build registered the peer's account: it logs in from now on.
-  peer.sendJson({ t: 'SessionLoginRequest', account: 'simpeer-world', password: PEER_PASS, serverPassword: PEER_PASS });
-  await peer.waitJson('SessionWelcome');
-  peer.sendJson({ t: 'SessionReady' });
-  const close = async () => { peer.close(); await server.close(); };
+  let peer: TestClient | undefined;
+  let t2: number;
+  try { // a boot that fails half way must not leave the server open (the file would never end)
+    peer = await TestClient.connect(server.port);
+    peer.system = true;
+    peer.hello(manifestOf(list));
+    await peer.waitJson('SessionHelloOk', 120_000);
+    t2 = performance.now();
+    // The old build registered the peer's account: it logs in from now on.
+    peer.sendJson({ t: 'SessionLoginRequest', account: 'simpeer-world', password: PEER_PASS, serverPassword: PEER_PASS });
+    await peer.waitJson('SessionWelcome');
+    peer.sendJson({ t: 'SessionReady' });
+  } catch (err) { peer?.close(); await server.close(); throw err; }
+  const close = async () => { peer!.close(); await server.close(); };
   return { server, peer, close, ms: { start: Math.round(t1 - t0), hello: Math.round(t2 - t1) } };
 }
 
@@ -389,9 +401,11 @@ test('E: boot again; two characters see their own Seyda Neen', { timeout: 300_00
   const since = new Date().toISOString();
   const b = await boot(fx.root, L0);
   note('E.boot', { ...b.ms });
-  const left = recentLogs(2000, 'players.facts_in_scanner_keyspace').filter((e) => e.ts >= since);
-  assert.deepEqual(left.map((e) => [e['chars'], e['facts']]), [[1, 1]], 'after the repair only the conflict (gus) keeps the warning');
+  // Every assertion inside the try: one that threw before it left the booted server (its HTTP
+  // listener, stores and timers) open, and the file then ended 'Promise resolution is still pending'.
   try {
+    const left = recentLogs(2000, 'players.facts_in_scanner_keyspace').filter((e) => e.ts >= since);
+    assert.deepEqual(left.map((e) => [e['chars'], e['facts']]), [[1, 1]], 'after the repair only the conflict (gus) keeps the warning');
     const ava = await viewCell(b.server.port, 'ava', C('ava'), SN);
     const cleo = await viewCell(b.server.port, 'cleo', undefined, SN);
     for (const k of ['c:100:1', 'c:101:1', 'c:104:1']) {
