@@ -9,6 +9,7 @@ import {
   MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type CellFacts, type Fact, type PhaseMember,
 } from '../src/phase/facts';
 import { PlayerStore } from '../src/persist/playerstore';
+import { ContentTable } from '../src/core/content-table';
 import { startServer } from '../src/server';
 import { cellsVisible } from '../src/core/movement';
 import { TestClient, tmpDataDir } from './helpers';
@@ -67,6 +68,21 @@ test('fact writes flush soon (like other progress), validate, and enforce caps',
   assert.equal(clearFact(t, 'c2', 'X', 'c:1:0'), true);
   assert.equal(clearFact(t, 'c2', 'X', 'c:1:0'), false);
   assert.deepEqual(t.docs.get('c2'), {});
+});
+
+test('OT3-445: a cell with many phase refs gets a larger fact cap, never a smaller one', () => {
+  const s = memStore();
+  const cap = MAX_FACTS_PER_CELL + 180; // Raven Rock's -24,19: 180 refs some quest can change
+  for (let i = 1; i <= cap; i++) assert.equal(setFact(s, 'c1', '-24,19', `c:${i}:0`, { t: 'disabled' }, cap), true);
+  assert.equal(setFact(s, 'c1', '-24,19', 'c:overflow:0', { t: 'disabled' }, cap), false, 'the raised cap still holds');
+  assert.equal(Object.keys(s.docs.get('c1')!.facts!['-24,19']!).length, cap);
+  const t = memStore();
+  for (let i = 1; i <= MAX_FACTS_PER_CELL; i++) assert.equal(setFact(t, 'c2', 'X', `c:${i}:0`, { t: 'disabled' }, 3), true, 'a lower cap is the base cap');
+  assert.equal(setFact(t, 'c2', 'X', 'c:overflow:0', { t: 'disabled' }, 3), false);
+  const table = ContentTable.defaults();
+  table.setPhaseRefs({ '-24,19': { 'c:1:0': { id: 'a' }, 'c:2:0': { id: 'b' } } });
+  assert.equal(table.phaseRefCountIn('-24,19'), 2);
+  assert.equal(table.phaseRefCountIn('nowhere'), 0);
 });
 
 test('facts survive a relog and a restart (PlayerStore reload)', async () => {

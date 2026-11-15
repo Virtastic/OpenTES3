@@ -441,6 +441,11 @@ export class ContentTable {
     return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
 
+  /** OT3-445: how many refs of this cell some quest can change (0 without a table). */
+  phaseRefCountIn(cellKey: string): number {
+    return this.phaseRefs.get(cellKey.toLowerCase())?.size ?? 0;
+  }
+
   get phaseRefCount(): number {
     let n = 0;
     for (const s of this.phaseRefs.values()) n += s.size;

@@ -2236,6 +2236,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-266: the same write also reaches the character's own screen (and a stronghold guest's
   // who sees their world) as live object events: world.pushFactDelta, nobody else.
   world.viewerFacts = (charId, cellKey) => factsOf(charId)?.[cellKey];
+  // OT3-445: a cell's fact cap grows by its phase-ref count (facts.ts MAX_FACTS_PER_CELL).
+  const factCapOf = (cellKey: string): number => MAX_FACTS_PER_CELL + contentTable.phaseRefCountIn(cellKey);
   const changeFact = (charId: string, cellKey: string, refKey: string, write: () => boolean, skipPlayerId?: number, quiet = false): boolean => {
     const was = playerStore.getCached(charId)?.facts?.[cellKey]?.[refKey];
     const tagBefore = phases.keyOf(charId, cellKey);
@@ -2288,7 +2290,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   const phaseFacts: PhaseFacts = {
     set: (charId: string, cellKey: string, refKey: string, fact: Fact) =>
-      changeFact(charId, cellKey, refKey, () => setFact(playerStore, charId, cellKey, refKey, fact)),
+      changeFact(charId, cellKey, refKey, () => setFact(playerStore, charId, cellKey, refKey, fact, factCapOf(cellKey))),
     clear: (charId: string, cellKey: string, refKey: string) =>
       changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey)),
   };
@@ -2373,7 +2375,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // (partyPhase.sharers). The result is the causer's write; a sharer's no-op is not a failure.
     writeFacts: (charIds, cellKey, refKey, fact, skipPlayerId) => {
       const ok = charIds.map((c) => changeFact(c, cellKey, refKey,
-        fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false;
+        fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), skipPlayerId))[0] ?? false;
       // The reporter already shows the effect. Seeing a world it was not written to (following
       // an anchor it does not apply to), it goes back to that world's state of the ref.
       const reporter = skipPlayerId !== undefined ? roster.get(skipPlayerId) : undefined;
@@ -2441,7 +2443,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
@@ -2475,7 +2477,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     allFacts: (charId) => playerStore.getCached(charId)?.facts,
     writeFacts: (charIds, cellKey, refKey, fact, quiet) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact) : () => clearFact(playerStore, c, cellKey, refKey), undefined, quiet)).every(Boolean),
+      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey), undefined, quiet)).every(Boolean),
     keyOf: (charId, cellKey) => phases.keyOf(charId, cellKey),
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),

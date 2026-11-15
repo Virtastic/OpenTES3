@@ -63,7 +63,10 @@ export type Fact =
 export type CellFacts = Record<string, Fact>;
 
 /** Per-field caps (PlayerDoc has no doc-level cap). A write past one is refused, not trimmed:
- *  dropping an earned fact silently would un-happen a quest step. */
+ *  dropping an earned fact silently would un-happen a quest step.
+ *  OT3-445: MAX_FACTS_PER_CELL is the BASE per-cell cap; the server adds the cell's phase-ref count
+ *  (the refs a quest can change, a bounded number from the tables) through setFact's `perCellCap`,
+ *  so a quest-heavy cell (Raven Rock's -24,19: 180 phase refs) never refuses a quest's own fact. */
 export const MAX_FACTS_PER_CELL = 256;
 export const MAX_FACT_CELLS = 512;
 export const MAX_INV_DELTA_ITEMS = 64;
@@ -166,12 +169,14 @@ export interface FactStore {
 /** Records (or replaces) one fact. False when it is malformed or a cap would be crossed.
  *  Flushed 'soon' (OT3-278; was the 10 s 'debounced'): a fact is quest progress and must not
  *  wait, while a burst of facts from one stage still collapses into one write. */
-export function setFact(store: FactStore, charId: string, cellKey: string, refKey: string, fact: Fact): boolean {
+export function setFact(store: FactStore, charId: string, cellKey: string, refKey: string, fact: Fact,
+  perCellCap = MAX_FACTS_PER_CELL): boolean {
   if (!validFact(fact) || cellKey.length > MAX_KEY_LEN || refKey.length > MAX_KEY_LEN) return false;
+  const cap = Math.max(MAX_FACTS_PER_CELL, perCellCap);
   const cur = store.getCached(charId)?.facts;
   const cell = cur?.[cellKey];
   if (!cell && Object.keys(cur ?? {}).length >= MAX_FACT_CELLS) return false;
-  if (!(cell && refKey in cell) && Object.keys(cell ?? {}).length >= MAX_FACTS_PER_CELL) return false;
+  if (!(cell && refKey in cell) && Object.keys(cell ?? {}).length >= cap) return false;
   let ok = true;
   store.touchFacts?.(charId, cellKey); // before the write: the mark is what tells it which row
   store.update(charId, (doc) => {
@@ -179,7 +184,7 @@ export function setFact(store: FactStore, charId: string, cellKey: string, refKe
     const all = (doc.facts ??= {});
     if (!all[cellKey] && Object.keys(all).length >= MAX_FACT_CELLS) { ok = false; return; }
     const c = (all[cellKey] ??= {});
-    if (!(refKey in c) && Object.keys(c).length >= MAX_FACTS_PER_CELL) { ok = false; return; }
+    if (!(refKey in c) && Object.keys(c).length >= cap) { ok = false; return; }
     c[refKey] = fact;
   }, 'soon');
   return ok;
