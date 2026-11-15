@@ -139,6 +139,7 @@ const NEWLINE = String.fromCharCode(10);
 
 export class SimPeerSupervisor {
   private peers = new Map<string, Peer>();
+  private readonly remoteKeys = new Set<string>(); // OT3-502
   // key -> where that peer must stand. Survives a crash-restart so a respawned peer returns
   // to the cluster it was covering rather than to a default cell.
   private anchors = new Map<string, { cellKey: string; x: number; y: number; z: number }>();
@@ -221,13 +222,28 @@ export class SimPeerSupervisor {
     return this.byAccount.get(name);
   }
 
+  /**
+   * OT3-502: a REMOTE peer (another host, its own token) serves `key` under `account`. It is never
+   * spawned, stopped or promoted over here; this only lets keyOfAccount answer for it, so every
+   * caller that maps a connected system player to its region / cluster slot treats it like ours.
+   */
+  bindRemote(account: string, key: string): void {
+    this.byAccount.set(account, key);
+    this.remoteKeys.add(key);
+  }
+
+  /** OT3-502: is this key served by a remote peer (never ensured or promoted into here)? */
+  isRemote(key: string): boolean {
+    return this.remoteKeys.has(key);
+  }
+
   /** Live peer keys, so the caller can idle the clusters nobody occupies any more. */
   keys(): string[] {
     return [...this.peers.keys()];
   }
 
   ensure(key: string, anchor?: { cellKey: string; x: number; y: number; z: number }): void {
-    if (!this.deps.settings.enabled) return;
+    if (!this.deps.settings.enabled || this.remoteKeys.has(key)) return;
     if (anchor) this.anchors.set(key, anchor);
     if (this.disabled !== undefined) {
       // RECOVERY PROBE (OT3-278): one peer, the full start + hello handshake, no sooner than
@@ -327,7 +343,7 @@ export class SimPeerSupervisor {
    */
   promote(spareKey: string, toKey: string): boolean {
     const peer = this.peers.get(spareKey);
-    if (!peer || peer.helloAt === undefined || peer.stopping || this.peers.has(toKey)) return false;
+    if (!peer || peer.helloAt === undefined || peer.stopping || this.peers.has(toKey) || this.remoteKeys.has(toKey)) return false;
     this.peers.delete(spareKey);
     peer.key = toKey;
     peer.idleSince = undefined;

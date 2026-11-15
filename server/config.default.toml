@@ -1197,6 +1197,34 @@ alertAfterRecoveringSec = 600
 # failoverGraceSec = 5
 # forgetSec = 600
 
+# REMOTE PEERS (OT3-502, peer cluster Stage 3): a sim peer on ANOTHER HOST. Off by default.
+# Each entry binds one peer key (a cluster slot c0.., a region id, or "world") to an account and
+# the sha256 of that peer's own token (`printf %s "$TOKEN" | sha256sum`; the token itself lives
+# only on the peer host, as OPENMW_MP_PASS, with OPENMW_MP_NAME = the account). What the server
+# then guarantees:
+#  * that account signs in with its token and nothing else (not the shared [server] password, not
+#    a ticket, not as a player), and a token runs its one key only: delete the entry to revoke it;
+#  * the remote host's address must be listed in [server] peerAddresses, or its "system" claim is
+#    ignored like any stranger's; with remote peers configured, a peer from another host that is
+#    not one of them is refused even with the shared password;
+#  * a remote peer never defines the world's content list: it is let in only when its list matches
+#    the one this world already runs (same files, order and sizes), else BAD_CONTENT; with no list
+#    yet it is asked to retry;
+#  * this process never spawns, restarts or promotes a spare into a key bound to a remote peer,
+#    and a refused remote peer never stops the local ones. A dropped link is a dead peer: its cells
+#    are released, and with [simPeer.cluster] its clusters fail over after failoverGraceSec.
+# To rotate a token, add a new entry under a new account name and remove the old one.
+# `wsUrl` is what the peers THIS process spawns dial (default ws://127.0.0.1:<port>/ws); a remote
+# peer is started by its own host with OPENMW_MP_URL pointing at this world (use wss:// or a
+# private network: the token crosses that link).
+# With remote peers configured, a system connection from a non-loopback address must be one of
+# them, so keep wsUrl on loopback for the locally spawned peers (they use the shared password).
+# wsUrl = ""
+# [[simPeer.remotePeers]]
+# key = "c1"
+# account = "peer-east-1"
+# tokenSha256 = "<64 hex>"
+
 # OT3-275: THE PHASE BUDGET. Each character holds per-cell facts (the smuggler is dead for them);
 # the peer simulates every ACTIVE phase of a cell side by side, refs tagged by phase key, and
 # interns those keys into a 64-bit mask PER PEER PROCESS (= per region). Past 64 keys, two

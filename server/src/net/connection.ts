@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { Config } from '../config';
 import { isLoopback } from './http';
+import { remotePinDecision, type RemotePeers } from '../peers/remotepeer';
 import { validEmail, DEFAULT_CHARACTER_NAME, type AccountStore, type Account, type CharacterSummary } from '../core/accounts';
 import type { ContentGate, EngineGate } from '../core/manifest';
 import type { Player, Peer, Roster } from '../core/players';
@@ -157,6 +158,7 @@ import {
   type CharacterCreate,
   type WelcomeCharacter,
   type DisconnectCode,
+  type ManifestEntry,
 } from '../proto/session';
 import { log } from '../log';
 import { OSEQ_KEY, admitOseq, validOseq } from './outbox';
@@ -196,6 +198,8 @@ export interface ServerCtx {
   // Phase H: present only when a sim peer is configured. Used to stop retrying a peer that
   // was refused for a reason retrying cannot fix.
   simPeers?: { disablePermanently(reason: string): void; noteHello?(key: string): void; keyOfAccount(name: string): string | undefined; readonly disabledReason?: string };
+  /** OT3-502: peers on other hosts with their own tokens (peers/remotepeer.ts). Absent/empty = none. */
+  remotePeers?: RemotePeers;
   /** Is the world actually being SIMULATED — the peer holding cells, not merely connected?
    *  Clients hold their loading screen on this. */
   simReady?(cellKey?: string): boolean;
@@ -605,7 +609,9 @@ export class Connection implements Peer {
   // same way every time — so the supervisor is told to stop trying rather than respawning a
   // ~360 MB process forever while players sit with frozen NPCs and nothing explains why.
   private refuseSetup(code: 'BAD_ENGINE' | 'BAD_CONTENT' | 'BAD_PROTO', detail: string): void {
-    if (this.isSystem) {
+    // OT3-502: a REMOTE peer (another host) refused here is that host's misconfiguration, not a
+    // reason to stop the peers this process runs.
+    if (this.isSystem && !this.remoteCandidate()) {
       this.ctx.simPeers?.disablePermanently(`${code}: ${detail}`);
     }
     this.disconnect(code, detail);
@@ -2038,6 +2044,18 @@ export class Connection implements Peer {
     // world configured [simPeer] mode = "on" refuses to boot at all if that validation fails.
     // OT3-30: system is self-declared and the password is only checked later, at login; the
     // real peer always dials loopback (server.ts wsUrl), so only a loopback hello may pin.
+    if (this.remoteCandidate()) {
+      // OT3-502: a peer on another host NEVER defines the world's content list. It is admitted
+      // only against a list the world already holds, and may mark it live-pinned only after its
+      // token is checked (checkAuthGate).
+      const pin = remotePinDecision(this.ctx.content, msg.manifest);
+      if (pin.action === 'wait') { this.disconnect('SHUTDOWN', pin.detail); return; }
+      if (pin.action === 'refuse') { this.disconnect('BAD_CONTENT', pin.detail); return; }
+      // Pin the world's OWN list (what it matched), never the remote's entries: setAuthoritative
+      // keeps an entry's sha256 over the server's, so the remote's copy could rewrite the hashes
+      // (or zero the sizes) every client is checked against.
+      if (pin.action === 'pin') this.remotePinPending = (this.ctx.content.sessionList ?? []).map((e) => ({ ...e }));
+    }
     if (this.isSystem && isLoopback(this.ip) && this.ctx.gameDataOk && !this.ctx.content.peerPinned) {
       this.ctx.content.setAuthoritative(msg.manifest);
       this.ctx.world.adoptContentList(msg.manifest); // backlog 298: remap cell docs on a list change
@@ -2131,7 +2149,16 @@ export class Connection implements Peer {
     this.sendText(helloOk(this.ctx.config.server.name, this.ctx.config.content.enforce));
   }
 
-  private checkAuthGate(op: AuthOp, serverPassword: string | undefined): boolean {
+  /** OT3-502: the peer key this connection proved it serves with a remote peer's own token. */
+  private remoteKey: string | undefined;
+  /** OT3-502: a remote peer's hello matched the world's list before anything live-pinned it. */
+  private remotePinPending: ManifestEntry[] | undefined;
+  /** OT3-502: a believed system claim from another host while remote peers are configured. */
+  private remoteCandidate(): boolean {
+    return this.isSystem && !isLoopback(this.ip) && (this.ctx.remotePeers?.size ?? 0) > 0;
+  }
+
+  private checkAuthGate(op: AuthOp, serverPassword: string | undefined, account?: string): boolean {
     // A TICKET IS NOT A GUESS. The per-IP login budget (5 a minute by default) is there to slow
     // password brute force, and a login ticket is a short-lived server-minted token nobody can
     // guess -- but it spent the same five. After a server restart every player's resume is
@@ -2157,6 +2184,35 @@ export class Connection implements Peer {
     // configured — which is the shipped default — so any registered client could send
     // {system:true} and be believed. An unset password is not permission; it means no peer
     // can authenticate here at all.
+    // OT3-502 (peers/remotepeer.ts): A REMOTE PEER'S ACCOUNT AUTHENTICATES WITH ITS OWN TOKEN AND
+    // NOTHING ELSE. The rule is keyed on the ACCOUNT, not the address: a name listed in
+    // [[simPeer.remotePeers]] is refused for a player, for a ticket and for the shared password,
+    // from anywhere. And while remote peers are configured, a system connection from another host
+    // must be one of them: the shared password stays a loopback-only secret.
+    const remotes = this.ctx.remotePeers;
+    if (remotes && remotes.size > 0) {
+      if (remotes.of(account)) {
+        const key = this.isSystem && op !== 'ticket' ? remotes.verify(account, serverPassword) : undefined;
+        if (key === undefined) {
+          log('warn', 'conn.remote_peer_refused', { ip: this.ip, op, account, system: this.isSystem });
+          this.authFail(op, 'AUTH_FAILED', 'this account is a remote sim peer: it signs in with its own token only');
+          return false;
+        }
+        this.remoteKey = key;
+        if (this.remotePinPending) {
+          // Its list matched the authoritative one at hello; now that the token is proven it may
+          // mark that list live-pinned (what a local peer's hello does).
+          if (!this.ctx.content.peerPinned) this.ctx.content.setAuthoritative(this.remotePinPending);
+          this.remotePinPending = undefined;
+        }
+        return true;
+      }
+      if (this.isSystem && !isLoopback(this.ip)) {
+        log('warn', 'conn.remote_peer_refused', { ip: this.ip, op, account, why: 'not a configured remote peer' });
+        this.authFail(op, 'AUTH_FAILED', 'this world takes peers from other hosts by their own token only');
+        return false;
+      }
+    }
     if (this.isSystem && (want === '' || serverPassword !== want)) {
       this.authFail(op, 'AUTH_FAILED',
         want === '' ? 'this server has no [server].password, so no peer can authenticate'
@@ -2278,7 +2334,7 @@ export class Connection implements Peer {
   }
 
   private async handleRegister(msg: SessionRegister): Promise<void> {
-    if (!this.checkAuthGate('register', msg.serverPassword)) return;
+    if (!this.checkAuthGate('register', msg.serverPassword, msg.account)) return;
     if (this.refusePasswordAuth('register')) return;
     const cfg = this.ctx.config.login;
     if (this.ctx.config.auth.requireSso && !this.systemAuthAllowed()) {
@@ -2448,7 +2504,7 @@ export class Connection implements Peer {
   // that, a stranger could set system=true in hello to bypass SSO; requiring the (secret,
   // already-matched) password means only the operator's own peer clears this.
   private systemAuthAllowed(): boolean {
-    return this.isSystem && this.ctx.config.server.password !== '';
+    return this.isSystem && (this.remoteKey !== undefined || this.ctx.config.server.password !== '');
   }
 
   // CL13: players sign in by SSO only (a ticket); account+password is infrastructure. It is
@@ -2464,7 +2520,7 @@ export class Connection implements Peer {
   }
 
   private async handleLogin(msg: SessionLoginRequest): Promise<void> {
-    if (!this.checkAuthGate('login', msg.serverPassword)) return;
+    if (!this.checkAuthGate('login', msg.serverPassword, msg.account)) return;
     if (this.refusePasswordAuth('login')) return;
     // Phase B: an operator can turn the password path off entirely (SSO-only server).
     // Registration is gated separately by [login].allowRegistration.

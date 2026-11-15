@@ -111,6 +111,7 @@ import { SimHealth } from './core/simhealth';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
+import { RemotePeers } from './peers/remotepeer';
 import { ClusterMap, isSpareKey, spareKey, type ClusterAction, type ClusterStats } from './peers/cluster';
 import { parseExterior, isChargenCell, cellsVisible } from './core/movement';
 import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type Fact } from './phase/facts';
@@ -1990,7 +1991,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   const simPeers = new SimPeerSupervisor({
     settings: config.simPeer,
-    wsUrl: () => `ws://127.0.0.1:${port}/ws`,
+    // OT3-502: [simPeer] wsUrl (a wss:// or private-network URL); empty = loopback, as before.
+    wsUrl: () => config.simPeer.wsUrl || `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,
     ...(opts.simPeerSpawner ? { spawner: opts.simPeerSpawner } : {}),
     onCrash: (key) => {
@@ -2001,6 +2003,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   ctx.simPeers = simPeers;
+  // OT3-502: peers on other hosts, each bound to one key with its own token (peers/remotepeer.ts).
+  const remotePeers = new RemotePeers(config.simPeer.remotePeers ?? []);
+  for (const d of remotePeers.list()) simPeers.bindRemote(d.account, d.key);
+  ctx.remotePeers = remotePeers;
+  if (remotePeers.size > 0) log('info', 'simpeer.remote_peers', { peers: remotePeers.list().map((d) => `${d.account}->${d.key}`).join(',') });
   ctx.gameDataOk = gameData.ok;
   // OT3-30: a world whose peer has ever reported its list starts pinned to it, so the gap
   // before this boot's peer says hello is not an adopt-first window for a modified client.

@@ -11,7 +11,8 @@ import { randomBytes } from 'node:crypto';
 import { log } from './log';
 import { parseDataOrigin } from './net/data-origin';
 import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
-import { parseClusterSettings, type ClusterSettings } from './peers/cluster';
+import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
+import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -74,6 +75,12 @@ export interface Config {
      *  cell clusters by load, with handover and failover (peers/cluster.ts). enabled = false
      *  (default) = the static regions / the single 'world' peer, unchanged. */
     cluster?: ClusterSettings;
+    /** OT3-502 (peer cluster Stage 3): the URL the supervisor's peers dial (ws:// or wss://, e.g.
+     *  over a private network). Empty (default) = ws://127.0.0.1:<port>/ws, as before. */
+    wsUrl?: string;
+    /** OT3-502: `[[simPeer.remotePeers]]`, peers on other hosts, each bound to one peer key with
+     *  its own token (sha256 here). Empty (default) = no remote peer can authenticate. */
+    remotePeers?: RemotePeerDef[];
     /** OT3-278 recovery (see "When the sim peer dies" in README): first / largest gap between
      *  attempts to bring a disabled peer back, and the slow gap for a hello refusal. */
     recoverRetryMinSec?: number;
@@ -904,6 +911,18 @@ function validate(t: Tree): Config {
           return fail('[simPeer.cluster]', 'enabled = true or [[simPeer.regions]], not both (clusters replace the hand-cut regions)');
         }
         return c;
+      })(),
+      wsUrl: ((v: string) => (v === '' || /^wss?:\/\/[^\s]+$/.test(v) ? v : fail('[simPeer] wsUrl', 'empty, or a ws:// or wss:// URL')))(optStr(t, 'simPeer', 'wsUrl', '')),
+      remotePeers: (() => {
+        const sp = t['simPeer'] as Tree | undefined;
+        let keys = ['world'];
+        try {
+          const c = parseClusterSettings(sp?.['cluster']);
+          const r = parseRegionDefs(sp?.['regions']);
+          if (c.enabled) keys = Array.from({ length: c.peers }, (_, i) => slotKey(i));
+          else if (r.length > 0) keys = r.map((d) => d.id);
+        } catch { /* reported above */ }
+        try { return parseRemotePeers(sp?.['remotePeers'], keys); } catch (e) { return fail('[[simPeer.remotePeers]]', String((e as Error).message)); }
       })(),
       recoverRetryMinSec: optNum(t, 'simPeer', 'recoverRetryMinSec', 60),
       recoverRetryMaxSec: optNum(t, 'simPeer', 'recoverRetryMaxSec', 300),
