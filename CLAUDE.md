@@ -1,13 +1,25 @@
 # openmw-web — working notes for Claude
 
+**We work on v2 only.** v2 is **OpenTES3**: branch `OpenTES3`, Plane project `OT3`, hosted at
+play.opentes3.com. v1 is `main`/`dev`/`ovhcloud` (virtastic.app); it is frozen and will be
+migrated onto v2 later. Commit only to `OpenTES3`, never to a v1 branch. Plane is the task source
+of truth, and the loop goal is `docs/GOAL-V2.md`. The shared agent notes below (v1 vs v2, the v2
+architecture, Plane workflow, the production VPS, deploy, testing, the loop) are imported from
+AGENTS.md:
+
+@AGENTS.md
+
 ## Where builds run
 
 **Everything builds locally on the laptop, in Docker.** Jenkins is retired and nothing is built
 remotely. The laptop has 32 cores / 31 GB; builds are memory-bound, so run ONE docker build at a time
 (`flock /tmp/omw-build.lock docker build ...`; parallel agents share that lock).
 
-**This branch is OpenTES3 (v2).** Its deploy path is not settled yet, so nothing on OpenTES3
-deploys anywhere. `ci/jenkins/*` is kept only as the recipe the local commands below come from.
+**This branch is OpenTES3 (v2).** Production is play.opentes3.com, on the shared VPS `ssh ovh-vps`
+(layout and procedure: AGENTS.md "Where things run"). Deploy, restart or change anything there
+only with the maintainer's explicit go-ahead for that deploy; the default work loop builds and
+tests locally and never deploys. `ci/jenkins/*` is kept only as the recipe the local commands
+below come from.
 
 ### Building on a shared machine
 
@@ -66,8 +78,9 @@ sweep running on a head you already know is broken (stop it and fix instead).
 
 ## Process
 
-All v2 work commits to `OpenTES3` (one commit per ticket, `CLn (OT3-nnn): …`). It never goes
-to `main` (v1), `dev` or `ovhcloud`, and OpenTES3 is pushed only when the maintainer asks.
+All v2 work commits to `OpenTES3` (one commit per ticket, `CL (OT3-nnn): …`), and each commit is
+recorded on its Plane ticket (AGENTS.md "Plane"). It never goes to `main` (v1), `dev` or
+`ovhcloud`, and OpenTES3 is pushed only when the maintainer asks.
 Client-Lua or C++ edits need an engine rebake
 (browser Lua is baked into openmw.data); peer C++ edits need a tier2 rebuild; both before trusting
 a harness verdict.

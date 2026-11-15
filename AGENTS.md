@@ -1,522 +1,288 @@
-# AGENTS.md
+# AGENTS.md — OpenTES3 (v2)
 
-Working notes for AI agents (and humans) on this repo. The most important thing here is
-**where work runs**: this project has a dedicated local build server and test server. Use them.
-The developer laptop is underpowered for this codebase and locks up under engine builds.
+Working notes for AI agents and humans on this repo. Read the whole file before starting work.
+Claude Code also loads `CLAUDE.md`, which imports this file and adds the build and machine rules.
+
+**This repo is public.** Never put addresses, keys, tokens, OAuth secrets or `config.toml` contents
+in a tracked file. Hosts are named by ssh alias only.
+
+---
+
+## v1 and v2
+
+| | **v1** | **v2: OpenTES3** |
+|---|---|---|
+| Branches | `main`, `dev` (integration), `ovhcloud` (prod), `release/*` | **`OpenTES3`** (+ short-lived `ot3-*` topic branches) |
+| What it is | OpenMW in the browser, plus Solo/Party multiplayer worlds | **One shared Morrowind world in the browser** (an MMO), plus a browser-only single-player game |
+| Hosted at | morrowind.virtastic.app | **play.opentes3.com** (opentes3.com and www redirect there) |
+| Tickets | (none) | Plane project **OpenTES3**, identifier `OT3` |
+| Status | maintenance only, frozen for agents | **all current work** |
+
+- **Work on v2 only.** v1 will be migrated onto v2 at some point; until then nobody touches it.
+- **Commit only to `OpenTES3`**, or to an `ot3-*` topic branch that merges into it. Never commit,
+  merge or push to `main`, `dev`, `ovhcloud` or `release/*`.
+- **Push `OpenTES3` only when the maintainer asks.** The local branch is far ahead of
+  `origin/OpenTES3`, and that is intentional.
+- The v1 runbook (Jenkins, proxmox, test-vm, `deploy-test.sh`) is archived at
+  `docs/archive/AGENTS-v1.md`. Do not follow it for v2.
+
+v2 forked from v1 at `c532b0e3` (2026-10-27). Since then it has 845+ commits, covering
+OT3-3 to OT3-505, and roughly +118k/−46k lines. Most of the changes are in `server/` (tests and
+`src/core`, `src/phase`), `wasm-build/mp-scenarios/`, the engine C++ (`openmw/apps/openmw`), and
+the client Lua (`openmw/files/data/scripts/mp`).
+
+---
+
+## What v2 is (the decisions that matter)
+
+The source docs are `docs/DECISIONS-V2.md` (why), `docs/KNOWN-LIMITS-V2.md` (accepted limits),
+`docs/GATE-EVIDENCE-V2.md` (module gates) and `server/README.md`.
+
+- **One world.** The gateway (`server/src/gateway/*`, `dist/gateway.mjs`) starts one public world,
+  `vvardenfell`, at boot and restarts it if it crashes. v1 had private, party and solo worlds, world
+  modes, world switching and a world browser; all of these are **removed**.
+  - On a healthy v2 stack, `/worlds` lists `vvardenfell`. (In v1 an empty list was healthy.)
+- **The sim peer is the authority.** The sim peer is a headless native OpenMW and is mandatory: the
+  server refuses to boot without it.
+  - It owns NPCs, AI, combat against NPCs, loot, containers, locks and world scripts. There is one
+    peer for the whole world; it is given anchors (exterior positions plus interior cell names).
+  - A cell simulated by a client is a bug, never a fallback.
+  - The client still declares its own position (checked against a speed envelope) and its sheet
+    and inventory (bounded checks).
+- **A per-character world ("phases", module 18, the core of 2.0).** Each quest effect becomes a
+  fact owned by the character who caused it.
+  - Journal, globals, topics, factions, disposition, bounty, loot and the rest clock are all per
+    character.
+  - Characters with the same facts share a phase. The peer runs every active phase side by side.
+  - The phase tables are generated from the retail ESMs at image build (`server/tools/scan-quests.mjs`).
+- **Accounts.** Google or Discord sign-in only.
+  - A player proves ownership by uploading the retail Morrowind, Tribunal and Bloodmoon `.esm`
+    files; after that the server streams the game data from `/mwdata`.
+  - The minimum age is 13.
+- **Persistence.** SQLite under `server/src/persist/*`, with batched write-behind. Backups ship off
+  box every hour and have a restore drill (`docs/OPS-RECOVERY.md`).
+- **Trust.** Most outcome checks run in **observe** mode for the first playtest. A few stay
+  **enforce** (merchantGold, refuseUnownedPuts, containTrade).
+  - A check moves to enforce only after a playtest shows zero false refusals (DECISIONS OT3-421;
+    the table is in `docs/PLAYTEST-OPS.md`).
+- **Single player still ships.** `/` is a chooser: Morrowind single player (the `?nomw` demo,
+  local Data Files, or the hosted copy) or Morrowind Online at `/play`.
+- **Hosted only.** v1's self-host installer and updater, setup wizard, serve/verify delivery
+  models, Solo/Party worlds, Jenkins and "tiers" are all gone.
+  - The Dockerfile target is still named `tier2`, but it just builds the server. Do not use tier
+    vocabulary.
+
+### Architecture that is still true from v1 (do not break)
+
+- **One origin.** The page and the gateway share one origin. The engine container's Caddy
+  (`deploy/Caddyfile`) proxies exactly `/w/*` (the gameplay WebSocket), `/auth/*`, `/locker/*`,
+  `/worlds` and `/worlds/*`, and `/ws` (502 by design) to `MP_UPSTREAM`.
+  - `/admin`, `/metrics`, `/healthz` and `/status` are **never** proxied publicly.
+  - `index.html` refuses to hand its ticket to a gateway on another hostname, so there is no
+    `mp.` subdomain. The launcher derives everything from `location`, so never bake a hostname in.
+- **Serving contract.** HTTPS, `COOP: same-origin`, `COEP: require-corp`, `CORP: cross-origin`,
+  `application/wasm`, precompressed `.br` siblings, and Range on `openmw.data` and the asset pack
+  (206). The engine image's Caddy sets all of these.
+- **wasm64 (MEMORY64) is the only target.** It uses `deps/wasm64`, `build-wasm64/`,
+  `openmw-builder64:1` and emscripten 6.0.1, and needs Chrome/Edge 133+ or Firefox 134+.
+- **Client Lua is baked into `openmw.data`.** That covers `openmw/files/data/scripts/mp/*.lua`. A
+  client-Lua or C++ edit needs an engine rebake before any harness verdict means anything.
+  - Peer C++ edits need a peer (tier2) rebuild.
+  - Cheap check: `grep -c <new-symbol> play/openmw.data` (0 means the harness cannot see your change).
+- **Game data: two consumers, never mix them.** The browser gets `/mwdata` (ESM/BSA plus the `.br`
+  siblings). The peer gets `/data/gamedata`, a full Data Files tree.
+  - Never put retail files in `fsroot/gamedata/` (that is the free `?nomw` demo).
+- **Curl traps.** HTTP/2 cannot carry a WebSocket upgrade, so use `--http1.1`. Under
+  `pipefail`, `curl | grep -q` fails on a match, so capture the output to a variable first.
+
+---
+
+## Plane: the source of truth for tasks
+
+Plane workspace project **OpenTES3** (`OT3`, project id `6444049f-9a0f-49f4-abdb-80329fdd190f`).
+Agents use the `mcp__plane__*` tools. Plane holds task status; git holds code; docs hold durable
+decisions. Do not keep a parallel TODO list anywhere else.
+
+**States**, in order:
+
+| State | Meaning |
+|---|---|
+| Backlog | Not scoped yet. |
+| Ready | Scoped with acceptance criteria; can be picked up. |
+| In Progress | An agent or human holds it. Say who in a comment. |
+| In Review | Committed; awaiting review. |
+| Awaiting Bake/Sweep | The code is done and committed on `OpenTES3`, waiting for the next engine bake + peer build + harness sweep. **Not done:** it is unproven until a sweep passes. |
+| Merged | Proven on `OpenTES3` (by its scenario or a sweep), not yet live. |
+| Shipped | Live on play.opentes3.com. |
+| Cancelled | Dropped or a duplicate; say why in a comment. |
+
+**Modules** are the roadmap. `00`–`25` are the numbered feature modules; each description carries
+a status and a **Gate**, which is the evidence that closes it. Two more modules hold the current
+plan:
+- **"Playtest 2026-11-16 readiness"** holds the ordered path to the first human playtest.
+- **"Full-game audit 2026-11-12: Morrowind as an MMO"** holds the root causes and the Phase 0–4
+  roadmap, from the playtest to the MMO features.
+
+**Rules:**
+- **One commit per ticket.** The subject is `CL (OT3-nnn): <what changed and why>`. A commit that
+  covers several tickets lists them all: `CL (OT3-a, OT3-b): …`.
+- **When you start a ticket,** move it to In Progress. **When you commit,** add a comment with the
+  commit hash and move the ticket to Awaiting Bake/Sweep. The ticket can only reach Merged with
+  evidence: a passing scenario or a sweep log line.
+- **When you find a new problem,** create a ticket for it rather than burying it in a commit
+  message. Put it in the right module and give it a priority.
+- **When a sweep verdict lands,** update every ticket it proves or disproves, and update the status
+  paragraph and gate evidence of each module it touches (`docs/GATE-EVIDENCE-V2.md` too).
+- **Decisions** that are the maintainer's go in DECISIONS-V2 or the ticket. Do not make them
+  silently. The open decisions are tracked in OT3-313 and OT3-405 to OT3-409.
 
 ---
 
 ## Where things run
 
-| Host | Reached as | Role |
-|---|---|---|
-| Hypervisor | `ssh proxmox` | Proxmox. Hosts the VMs below. |
-| Build server | `ssh $BUILDER` | Jenkins + Docker. All builds and relinks happen here. |
-| Test app server | `$TEST_HOST` | Hosts the app for testing. Deploy target. |
-| AI VM | `ssh ai-vm` | Local model inference. |
-
-**Addresses are NOT in this file — this repo is public.** The real values live in
-`ci/jenkins/config.env` (gitignored; copy `config.env.example` and fill it in), and the
-scripts read them from there or from the environment. Host aliases like `proxmox` /
-`ai-vm` are whatever you put in your own `~/.ssh/config`.
-
-Sizing that matters for builds: each VM wants ~10 vCPU and enough RAM to hold a WASM link
-step (8GB floor, 24GB ceiling with ballooning works), on an NVMe-backed pool.
-
----
-
-## Rules of engagement
-
-**DO NOT build the engine on the laptop.** A clean WASM engine compile is ~13 minutes and is
-deliberately uncached (see `Dockerfile`: "A clean compile every build is slower but deterministic").
-It will make the machine unusable. Run it on the build server.
-
-**DO NOT test by running the app locally.** Deploy to the test app server and test there.
-
-**OpenTES3 (v2) deploys nowhere yet.** v2 work commits to `OpenTES3` only; it never goes to
-`main`, `dev` or `ovhcloud`, which belong to v1. The `dev` flow below is the v1 flow, kept for
-v1 maintenance. The local build server exists precisely so testing never touches production. Note `mp.virtastic.app` is **not** a
-thing: the design that wanted it is dead, and the vhost that kept the name alive has been
-deleted (see "One origin" below).
-
-**`dev` IS THE INTEGRATION BRANCH, AND IT IS PUBLIC.** `Virtastic/openmw-web` is a **public**
-repo, so everything merged to `dev` is published permanently the moment it lands. Read what you
-are pushing. `ci/jenkins/config.env` is gitignored and must stay that way — it holds this
-network's hosts and key paths.
-
-`dev` is branch-protected: **one approving review**, stale reviews dismissed, no force-push and
-no deletion. Admins are not forced through it (`enforce_admins` is off), so the maintainer keeps
-a direct push for emergencies — use it as one.
-
-**Contributors open a PR against `dev`** (v1) or `OpenTES3` (v2). The maintainer approves and
-merges. Production promotion is the maintainer's, never part of a contributor's flow.
-
----
-
-## The loop
-
-**Merge to `dev`, then TRIGGER THE JENKINS JOB. That is the deploy path -- use it first.**
-
-```
-job: openmw-web-dev      https://build.dev.virtastic.app/job/openmw-web-dev/
-scm: */dev  (github.com/Virtastic/openmw-web.git)
-```
-
-Trigger it with the Jenkins MCP tools (`triggerBuild` on `openmw-web-dev`; `getBuild` /
-`getBuildLog` to follow it). The pipeline lives in the repo at `ci/jenkins/Jenkinsfile` and runs
-`restage-inputs.sh` -> `build-engine.sh` -> `deploy-test.sh engine` -> the server stage.
-
-CORRECTION, 2026-08-30: this section previously said Jenkins could not be triggered at all --
-"needs a credential this setup does not hand out", `/git/notifyCommit` 401, remote build URL 403.
-That is no longer true. The Jenkins MCP server triggers it authenticated (verified: build #81),
-so the manual SSH route below is now the FALLBACK, not the normal way.
-
-**Why the job and not the script.** The job carries `disableConcurrentBuilds`. The SSH script
-ssh's straight past it, and NOTHING else locks the builder -- there is no flock or lockfile
-anywhere in `ci/`. Two overlapping runs share one `~/morrowind-src` and one set of image tags, so
-a manual run during a Jenkins build can swap the source tree mid-compile and produce a silently
-wrong image. Use the job; it serialises for you.
-
-**Fallback, when you need a ref Jenkins will not build (an unmerged branch):**
-
-```bash
-CONFIRM=1 ci/jenkins/release-to-test.sh engine                    # dev
-CONFIRM=1 REF=my-branch ci/jenkins/release-to-test.sh engine      # a branch, detached checkout
-```
-
-`CONFIRM=1` is required because there is no build-without-deploy -- this ALWAYS replaces the
-shared test site. Announce it first; you are holding a ~15 minute lock nothing enforces.
-
-DO NOT wrap it in `timeout`. A deploy runs well past 50 minutes with brotli -q 11 over a ~176MB
-`openmw.data`, and a timeout kills the SSH session mid-compression leaving the previous image in
-place -- which looks exactly like a deploy that is still running. (Learned the expensive way.)
-
-Either path fetches the ref, restages the build inputs git cannot carry, builds, and deploys --
-stopping at the first failure. The deploy runs the contract gate and fails on any miss.
-
-**CLIENT LUA IS BAKED INTO THE ENGINE.** `openmw/files/data/scripts/mp/*.lua` (copied to the untracked `fsroot/resources/vfs/scripts/mp/` at link) is packed into
-`openmw.data`, so the browser scenario suite runs whatever was in the engine at BUILD time, not
-what is on disk. Editing a client script and re-running `mp-harness.mjs` tests the OLD code and
-passes, which is worse than not running it. Rebuild the engine (~13 min) before believing a
-scenario result about a client-side change. Cheap check:
-
-```bash
-grep -c <your-new-symbol> play/openmw.data    # 0 means the harness cannot see your change
-```
-
-**RUN IT SO IT OUTLIVES ITS CALLER.** It drives the build server over a single ssh session, so if
-the local process dies the ssh dies with it and the remote run stops WHEREVER IT HAD GOT TO. That
-is not a visible failure: a run killed between the two deploys shipped the server and not the
-engine, every line it had printed said success, and the site kept serving the previous client
-while the server ran new code. Nothing in the logs says so -- the tell is the engine hash in
-`/index.html` not moving, and the container's age not resetting. Foreground it, or use a job
-runner that keeps it alive; `nohup cmd &` from a shell that then exits is exactly the trap.
-
-Confirm a deploy by what CHANGED, never by the exit code:
-
-```bash
-curl -sk https://<origin>/index.html | grep -o '__ENGINE_VER = "[^"]*"'   # must differ
-ssh <test-host> 'docker ps --format "{{.Names}} {{.RunningFor}}"'         # must have reset
-```
-
-| Job | Time | What it does |
-|---|---|---|
-| server | ~1 min, longer if `openmw/` changed | gateway + sim peer -> deploy -> contract gate |
-| engine | ~13 min | WASM engine + statics -> deploy -> contract gate |
-
-Nothing compiles on the laptop. A clean engine build is ~13 minutes and will lock that machine
-up; `release-to-test.sh` only ever drives the build server over ssh.
-
-**Jenkins holds the same two jobs**, defined by `ci/jenkins/Jenkinsfile.engine` and
-`.server` in this repo, and runs the identical scripts. Use *Build Now* from its UI if you
-prefer a button and a build history. It is deliberately not scheduled.
-
-**The build inputs are not in git.** `deps/`, `fsroot/gamedata/` and `fsroot/icudt68l.dat` are
-~750 MB of retail data and prebuilt dependencies, deliberately unpublished, so a checkout alone
-is NOT a buildable tree -- `build-engine.sh` hard-fails on all three.
-`ci/jenkins/restage-inputs.sh` puts them back from `~/build-artifacts` when missing; normally a
-no-op, since `git checkout -f` leaves untracked files alone.
-
-**There is no sync script** (`sync-to-builder.sh` was retired, then removed in OT3-241). It rsynced the laptop's tree including
-`ci/jenkins/config.env` -- which is how the deploy stage silently broke: that file carries
-laptop-shaped `TEST_HOST`/`SSH_KEY` values that cannot resolve inside the Jenkins container, so
-deploys failed there while working by hand, and nobody saw a red build because the job simply
-stopped being used. Commit your work and push it instead.
-
-After a deploy the test server serves:
-
-| Container | Port on `test-vm` | What |
-|---|---|---|
-| `morrowind-test` | `8080` | The web root: engine WASM + statics + `/mwdata` + `/srv/data` |
-| `openmw-mp-test` | *none* | The server: `dist/gateway.mjs` + sim peer |
-
-**The gateway publishes NO host port.** Both containers join the `omw-test` docker network
-and `morrowind-test`'s Caddy reverse-proxies the gateway on the SAME origin (see "One origin"
-below). A second published port is a second address to get wrong, and the client has no way
-to use one. `--network omw-test` is therefore mandatory: the default bridge has no DNS, so
-Caddy could not resolve `openmw-mp-test` at all.
-
-### The contract gate — run this after ANY deploy
-
-```bash
-ci/jenkins/smoke-test.sh https://your-origin
-```
-
-`deploy-test.sh` runs it automatically and FAILS the deploy on any miss. Point it at a
-from-scratch deployment too — it is curl-only and needs nothing from this repo.
-
-Every check in it is a bug that actually shipped, passed `/healthz`, and cost hours:
-
-| Check | The failure it catches |
+| What | Where |
 |---|---|
-| `/index.html` serves the game | The launcher gate rewriting it back to the chooser. MP boot params live in the FRAGMENT, which never reaches the server, so a "no query string" guard rewrites the boot URL and the two bounce forever. **Presents as a character screen stuck on "Creating…" while the server log shows the world starting perfectly.** |
-| `/w/<id>` upgrades to 101 | The gameplay socket not proxied — sign-in works, then the game reaches no world. |
-| `/locker/*` returns 401 | Not proxied (404) — sign-in works, then the data upload dies. |
-| `/worlds` omits `host`/`port` | The directory advertising an address; the old default was `127.0.0.1`, which is a remote player's OWN machine. |
-| sign-in returns to this origin | A stale `[auth].returnUrl` redirecting every player to wherever it last pointed. |
-| return keeps `https` | The edge not forwarding `X-Forwarded-Proto`, silently downgrading every sign-in. |
-| COOP/COEP present | The engine refusing to start (no SharedArrayBuffer). |
-| `/admin` `/metrics` not exposed | Operator surfaces reachable from the internet. |
-| asset pack 206 | Range requests broken, so StreamFS never mounts the pack — and it fails soft, so nothing says so. |
+| All builds and test runs | The developer laptop, in Docker. See `CLAUDE.md` for the memory and lock rules. |
+| Production | `ssh ovh-vps` (alias in your `~/.ssh/config`). This is a **shared** OVH VPS, also hosting v1 and unrelated services. |
+| CI | `.github/workflows/ci.yml` runs `npm ci && npm test` (server) on OpenTES3 pushes and PRs. Nothing deploys from CI. |
 
-Two traps when writing checks like these by hand:
-- **HTTP/2 cannot carry a WebSocket upgrade.** Without `--http1.1` you get a misleading 404/502.
-- **`curl … | grep -q` under `set -o pipefail` reports failure ON A MATCH** — grep closes the
-  pipe, curl dies of SIGPIPE. Capture to a variable first. This inverted three checks in the
-  first version of the smoke test.
+Jenkins, proxmox, `test-vm` and `jenkins-vm` are **retired**. `ci/jenkins/*.sh` is kept only because
+the local commands (`run-harness.sh`, `host-gate.sh`, `sp-gate.sh`) live there.
 
-### One origin: the gateway lives behind the game's own Caddy
+### Production layout on the VPS (play.opentes3.com)
 
-The game page and the multiplayer server are **one origin**. `deploy/Caddyfile` reverse-proxies
-a fixed set of paths to the gateway (`{$MP_UPSTREAM:openmw-mp:8080}`; the test deploy passes
-`MP_UPSTREAM=openmw-mp-test:8080` because the container is named per environment).
-
-This is not a preference. `index.html` refuses to hand its session ticket to a gateway whose
-hostname differs from the page's, so a separate `mp.<domain>` origin can never receive it —
-`deploy/openmw-mp.caddy` used to keep an `mp.virtastic.app` vhost alive for a deploy
-healthcheck; it has been deleted. It proxied the gateway with NO path filter, so it exposed
-`/healthz` and `/status`, which the same-origin config deliberately withholds - and since Caddy
-routes on the Host header, having no DNS record protected nothing.
-The launcher derives the server from `location`, so production, the dev preview and a
-self-host all work with **no per-environment constant**. A baked-in hostname is wrong in every
-deployment but the one it was built for; that bug shipped once and cost a full debugging pass.
-
-**Proxy exactly these, and know why:**
-
-| Path | Why it must be proxied |
-|---|---|
-| `/w/*` | **The gameplay WebSocket.** The directory returns `wsPath=/w/<worldId>` and the client dials it on the page's origin — this is what lets each world run on an unpublished internal port. |
-| `/auth/*` | SSO. `/auth/providers` is what renders the "Continue with Google" button. |
-| `/locker/*` | The S3-backed game-data upload (`/locker/needed`). |
-| `/worlds`, `/worlds/*` | World directory. |
-| `/ws` | NOT a gateway route — it answers **502 by design**. It is only the base the launcher derives its HTTP origin from (`httpBaseOf`) plus a local-dev direct-dial fallback. Proxied so dev matches prod. |
-
-`/admin`, `/metrics`, `/healthz` and `/status` are deliberately NOT proxied.
-
-Miss `/w/*` and the failure lands one step *after* the part that looks fixed: sign-in succeeds,
-then the game connects to nothing. Verify with an explicit upgrade, not a browser click:
-
-```bash
-curl -i -N --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-  https://morrowind.dev.virtastic.app/w/vvardenfell        # 101 ONLY if that world is running
+```
+CDN (proxied DNS) → edge Caddy (/opt/edge, vhost sites/opentes3.caddy, CDN origin cert, :443)
+   → container opentes3     (engine + statics, Caddy :8080)   compose: /opt/opentes3/
+   → container opentes3-mp  (gateway + world + sim peer)       compose: /opt/opentes3-mp/
+                             data: /opt/opentes3-mp/data   (players.db, config.toml, … PRIVATE)
+                             gamedata: retail Data Files, mounted read-only
 ```
 
-HTTP/2 cannot carry a WebSocket upgrade — without `--http1.1` you get a misleading 404/502.
+- Both containers are on the shared docker network named in the compose files. Neither publishes
+  a host port.
+- The deploy keeps `:prod` and `:prev` image tags.
+- Find out what is live by its engine hash:
+  `curl -s https://play.opentes3.com/index.html | grep -o '__ENGINE_VER = "[^"]*"'`.
+- **The box is shared.** Never stop, prune or restart anything that is not `opentes3*`. Never run
+  `docker system prune` or `docker image prune -a`. Mind the disk and RAM.
+- **Never build on the VPS.** Images are built on the laptop and shipped.
 
-**A 502 here is usually CORRECT, not a fault.** There is no public world any more (the
-Solo/Party model deleted the mode): the gateway starts NO world until a player creates their
-own, so a name like `vvardenfell` does not exist on a fresh deployment and dialling it 502s.
-`/worlds` returning `{"worlds":[]}` on a healthy stack is the expected state, not a symptom.
-deploy-test.sh encodes the same rule ("no world runs at boot (all worlds are player-created)"),
-and reading it as broken has already failed a deploy of a perfectly good server.
+### Deploying v2: only with the maintainer's explicit go-ahead
 
-So check the CAUSE before calling it an outage:
+A deploy changes a live site with real accounts on it. Get a "yes, deploy" from the maintainer
+for **each** deploy.
 
-```bash
-curl -s https://morrowind.dev.virtastic.app/worlds          # [] = no world is running
-```
+1. **Build:** `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run` first).
+   - It builds the engine with `TEST_HOOKS=0` and the peer with phase tables.
+   - `deploy/lib/verify-images.sh` must pass: no `omw_debug_*`, no test hooks, and non-empty phase
+     tables plus `tables-stamp.json`.
+2. **Ship:**
+   ```
+   deploy/deploy-compose.sh --host ovh-vps --engine-dir /opt/opentes3 --peer-dir /opt/opentes3-mp \
+     --engine-tag … --peer-tag … --public-host play.opentes3.com --apex-host opentes3.com \
+     --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production
+   ```
+   - Always run it with `--dry-run` first and read the output.
+   - The script tags `:prev`, stops the containers, **backs up the data dir**, ships with
+     `docker save | ssh docker load`, starts the new containers, then runs the gates
+     (`ci/jenkins/host-gate.sh`, `deploy/mp-health.py --probe`). It rolls back the images on
+     failure.
+   - **Rollback is images only.** Restoring data is manual (`docs/OPS-RECOVERY.md`).
+3. **Confirm by what changed, not by exit codes:** the engine hash must differ and the container
+   ages must reset. Run it so it outlives your shell (foreground it); a killed ssh can leave the
+   site half deployed.
+4. Update Plane: tickets go to Shipped, and the deploy hash goes in the launch module.
 
-There is no public world: no world runs until a player creates their own, so an empty list at
-boot is healthy, not broken.
+The edge setup (origin cert, `trusted_proxies`, `CF-Connecting-IP`, `[limits] trustedProxies`,
+OAuth redirect URIs `https://play.opentes3.com/auth/{google,discord}/callback`) is described in
+`deploy/edge/README.md`. The config template is `deploy/config.playtest.example.toml`.
 
-### Simulation authority: one peer, every occupied cell
+Stale docs that still describe other layouts are listed under "Doc debt" below. If they
+contradict this section, this section wins.
 
-**Authority belongs to the sim peer. Never to a player.** A cell simulated by a client is a
-bug, not a fallback — a modified client would author NPC state for everyone in it.
+---
 
-One peer covers the whole world, not one peer per region. A peer is a full OpenMW instance
-(one ESM store, one physics world, one navmesh, one AI tick), and the server hands it a list
-of ANCHORS: regions to keep loaded and ticking. Everything happens inside a single coherent
-simulation, so there is nothing to reconcile between regions. A process per region was tried
-and abandoned — it is also unsolvable in principle, because N simulations of one world have
-to agree with each other.
+## Testing
 
-Anchors come in two kinds, and the difference is not cosmetic:
-
-| | How it is held | Peer must stand there? |
+| Check | Command | Cost |
 |---|---|---|
-| **Exterior** | WORLD POSITION (`osg::Vec3f`, a player's live pose); the 3x3 grid is derived from it | no |
-| **Interior** | cell NAME | no (since the interior-anchoring change) |
+| Lua unit runner (client mp Lua, engine stubbed) | `bash wasm-build/lua-tests/run.sh` | seconds |
+| Server suite (tsc + node:test, ~355 files) | `cd server && npm test`, or a single file with `npx tsx --test test/<f>.test.ts` | minutes; **one full run at a time on the laptop** |
+| One or a few harness scenarios on already-built images | `SCENARIOS="s98 s99" … ci/jenkins/run-harness.sh` (full command in CLAUDE.md) | minutes |
+| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | ~4 h; the machine must be idle |
+| First-run scenarios | `ci/jenkins/run-fresh-install.sh` (s170, `FRESH_SCENARIO=s241`) | minutes |
 
-Positions, not cell centres: a centre anchor covered its own cell but reached only ~3072
-units into a neighbour against the 7168 actor-processing range, so a player near a cell edge
-sat beside loaded-but-frozen actors. Anchoring on the player's actual position makes
-coverage identical to single-player. The engine's range gates all use ONE reduction
-(`mwmechanics/actorutil` `nearestSimDistanceSqr`) — the animation gate missing from the
-2026-08-25 fix is what pushed the server into the one-process-per-cell fan-out, since
-reverted.
+- Each scenario is one file, and its id is the filename up to the first dash. Duplicate ids are
+  fatal.
+- `JOURNEY.md`, `QUESTBOT.md` and `RETIRED.md` in `wasm-build/mp-scenarios/` document the
+  scenarios.
+- The harness retries a failure once; a pass on the retry is reported as **FLAKY**, and a FLAKY
+  pass is not evidence for a gate.
+- After every FAIL the harness prints the tail of the server log. Read it before asking for
+  another run.
 
-Interiors used to be impossible to anchor: `Scene::setSimAnchors` took only grid coordinates,
-and an interior has none. A peer could therefore simulate exactly one room — the one its own
-avatar stood in — so **every indoor player was in a cell nothing simulated**. Morrowind's
-opening is entirely indoors, which is why chargen stalled at the census office with the guard
-frozen mid-line: no simulator, no AI tick, no quest progression.
-
-What makes interiors work, all three needed together:
-
-- `Scene` keeps `mSimAnchorInteriors` loaded AND exempts them from the unload sweep in
-  `changeCellGrid`. Without the exemption, any exterior grid change dropped every held room —
-  so one player walking a cell boundary outdoors froze another player's NPCs indoors.
-- `MWMechanics::Actors` skips the processing-range cull for actors in a held interior.
-  Distance across a door is meaningless (the room may be a mile away in world units), so the
-  range check culled precisely the NPCs the server asked for. They are not distance-faded
-  either, for the same reason.
-- `setSimAnchors(anchors, interiors)` takes the second list; `SimAnchors` carries it;
-  `global.lua` forwards it; `server.ts` sends every occupied cell.
-
-`simpeer.anchors` logs `exteriors: N, interiors: M` — that is the fastest check that a room is
-actually held.
-
-### There are no tiers
-
-"Tier 1" / "tier 2" is dead vocabulary from an older design and is being stripped out. There is
-one deployment. Do not describe the server in tiers, and do not treat NPCs-simulated-by-clients
-as a supported fallback — if the sim peer is not running, the deploy is broken.
-
-The deployment is:
-- image built with `docker build -f server/Dockerfile.simpeer --target tier2 .` from the
-  **repo root** (it needs `openmw/` in the context — it compiles the fork natively). The
-  `tier2` target name is a leftover in the Dockerfile; the thing it builds is just the server.
-- **NOT** `server/Dockerfile` — that alpine/musl image has no peer binary and cannot run the
-  glibc one. Legacy.
-- runs `dist/gateway.mjs` — world supervisor + directory + SSO/locker front door, on **ONE**
-  public port. Per-world server processes get internal ports from `--base-port 9000`; they are
-  never exposed.
-- requires real game data at `/data/gamedata`. Without `Morrowind.esm` the peer does not start
-  and the server silently falls back to client-simulated NPCs — the deploy script asserts on
-  the `simpeer` log line and fails rather than shipping that.
-
-The engine container and the gateway container are separate images, but the gateway is *the*
-server. The multiplayer CLIENT is baked into the engine
-(`fsroot/resources/vfs/scripts/mp/*.lua`), so "one server does SP and MP" is about the gateway,
-not about running two backends.
-
-### Deploying the server: four ways it silently goes wrong
-
-All four of these were live at once on 2026-07-31 and produced a site that looked healthy.
-
-1. **NEVER deploy with a hand-rolled `docker build` / `docker run`.** Every guard lives in
-   `ci/jenkins/build-server.sh` and `deploy-test.sh`; a manual command bypasses all of them.
-   This is how `openmw-mp:test` — an **alpine/musl image with NO `openmw` binary** — ended up
-   deployed and running for hours. If you see the tag `openmw-mp:test`, it is the legacy
-   image and it is wrong; the real one is `openmw-mp:tier2`. Check with:
-   `docker run --rm --entrypoint sh <tag> -c 'command -v openmw'`
-2. **`[server].password` must be set in `config.toml`.** Empty is a hard refusal now (the
-   peer's only credential). The symptom is nasty: the gateway answers `/healthz` with **200**
-   while the per-world process crash-loops underneath it — grep the logs for `world.crashed`.
-3. **UID mismatch on the mounted secrets.** `openmw-mp:tier2` runs as `app` = **uid 1001**;
-   `config.toml` and `s3.env` are mode `600` owned by **uid 1000**, so the container dies at
-   `loadConfig()` with `EACCES`. The legacy alpine image ran as `node`, which *is* uid 1000,
-   so it only ever worked by coincidence. `deploy-test.sh` now derives the flag with
-   `--user $(stat -c '%u:%g' /opt/openmw-mp-test/data)` — do not hardcode it.
-4. **The deploy gate must match the logs the server actually emits.** It asserts on
-   `simpeer.ready_to_spawn` (emitted only once the peer binary resolved AND the game data
-   parsed). It previously asserted `"enabled":true`, a log shape that no longer exists, so it
-   failed *every* deploy including correct ones. If you change the server's logging, change
-   the gate.
-
-Prove the gate still bites, rather than trusting it:
-`TAG=openmw-mp:test ci/jenkins/deploy-test.sh server` must exit **1** even though `/healthz`
-returns 200.
-
-### Local dev needs a gateway too
-
-`play/server.py` proxies the same path set to `OPENMW_MP_UPSTREAM` (default `127.0.0.1:8080`),
-so local dev is single-origin exactly like production. There is deliberately no "if localhost
-use port 8080" branch in the launcher any more: a special case makes local behave differently
-from prod, which is how a broken production path can pass local testing.
-
-That means **local multiplayer needs something listening on the upstream**. Either run a
-gateway locally, or tunnel to the test server's (it publishes no host port, so go via its
-container IP on the docker network):
-
-```bash
-GWIP=$(ssh test-vm "docker inspect openmw-mp-test --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'")
-ssh -N -L 18080:$GWIP:8080 test-vm &
-OPENMW_MP_UPSTREAM=127.0.0.1:18080 OPENMW_LAUNCHER=1 python3 play/server.py
-```
-
-With no upstream you get a clean **502** on the gateway paths (never a hang), and the launcher
-reports the server as unreachable — which is the correct signal, not a bug.
-
-### The performance asset pack
-
-`openmw-web-assets.bsa` (~119 MB, MOP + Project Atlas) is NOT in the image and NOT in git.
-`mountAssetPack()` probes `moddata/` then `data/`, and **fails soft** — a missing pack just
-logs and continues, so its absence is invisible unless you look. Stage it at
-`/opt/morrowind-test/data/` on `test-vm` (mounted `/srv/data:ro`). Verify it is range-served,
-since StreamFS needs `Content-Range`:
-
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' -r 0-0 https://morrowind.dev.virtastic.app/data/openmw-web-assets.bsa   # expect 206
-```
-
-### Which job to run
-
-- Touched `server/**` only → `OpenMW-Web-MP-Server` (~1 min for the node bundle; the image
-  reuses cached native layers unless `openmw/` changed).
-- Touched `openmw/**`, `fsroot/**`, `configure-openmw.sh`, `wasm-build/**` → `OpenMW-Web-Engine-WASM`
-  (~13 min). Note `openmw/**` also invalidates the server's native peer build.
-- Touched `play/*.html` only → still the engine job (statics are baked into the image).
+**The playtest gate** (OT3-407, it blocks the go/no-go in OT3-159):
+- The listed journey scenarios on one RC head must pass **twice in a row**, with
+  `HARNESS_RETRY=0 HARNESS_LANES=1`, plus s170 and s241.
+- Also required: a restore drill with a migration rehearsal on a copy of real data (OT3-305), a
+  capacity soak (OT3-308), an isolation soak (OT3-306), and a manual two-account day-one dry run.
+- These do **not** count: unit suites, FLAKY passes, runs on a loaded machine, and stale bakes.
 
 ---
 
-## Build prerequisites (already staged on the build server)
+## The work loop (for autonomous / `/loop` sessions)
 
-The engine build needs three **gitignored** inputs that are not in the repo. They live at
-`~/build-artifacts` on `jenkins-vm` and are copied into `~/morrowind-src` before a build:
+Each iteration:
 
-- `deps/` — prebuilt cross-compiled dependency stack (OSG, Bullet double-precision, MyGUI,
-  FFmpeg, Boost 1.85, ICU). ~600MB of the 2.3GB local tree is what the builder image needs.
-  `deps/wasm` is the wasm32 stack; `deps/wasm64` is the wasm64 one (see below). They are
-  separate trees and neither is derivable from the other.
-- `fsroot/gamedata/` — game data. Build fails loud if empty.
-- `fsroot/icudt68l.dat`
+1. **Sync state.** Run `git status` and `git log -5` on `OpenTES3`. Check that no other agent's
+   build or sweep is running (`flock -n /tmp/omw-build.lock true`, `docker ps`). Read the Plane
+   state of the current plan: the readiness module first, then the audit module's current phase.
+2. **Pick the next ticket.** Take the highest-priority open item on the current path, in this
+   order: urgent before high, and blockers of the next gate before anything else. Ignore modules
+   25 (WebGPU) and the polish lists unless nothing else is open.
+   - Move the ticket to In Progress and say so in a comment.
+3. **Fix it properly.** Find the root cause, add or adjust a test (a unit test, Lua test or
+   scenario), and run the cheap checks. Commit one ticket per commit on `OpenTES3`, then update
+   Plane.
+4. **Batch the expensive checks.** Bake + sweep only when nothing known is open for the target
+   gate (see "Fix everything first, then test ONCE" in CLAUDE.md). Run only the gate's scenarios
+   first; run the full suite last.
+5. **Triage the sweep.** Every FAIL becomes a ticket, or a comment on its existing ticket. Fix all
+   of them, then run one more sweep.
+6. **Stop and ask the maintainer** about any of the following. Never do them unasked:
+   - deploying or restarting anything on the VPS;
+   - pushing;
+   - a product decision (OT3-313, OT3-405 to OT3-409);
+   - a destructive data operation;
+   - anything that touches v1.
 
-The toolchain image `openmw-builder64:1` is prebuilt on the build server from
-`Dockerfile.builder64` (the wasm32 `Dockerfile.builder` / `openmw-builder:1` is retired). It pins **emscripten 6.0.1** — a mismatch breaks the prebuilt deps.
-
-### wasm64 (MEMORY64)
-
-**wasm64 is the ONLY target.** It lifts the heap past the 4 GiB the old wasm32 build maxed
-out (`link-openmw.sh` links `-sMAXIMUM_MEMORY=4294967296`), which is what a Tamriel Rebuilt
-load order needs, and the client gates on MEMORY64 to match. There is no switch: the first
-v1.2.0 release cut silently built wasm32 under a wasm64 client, and the choice existing was
-the whole bug (the `OMW_WASM64` guards went in OT3-240).
-
-The fixed set everything now uses (the models could never share anything compiled):
-
-| | wasm64 (only) |
-|---|---|
-| deps prefix | `deps/wasm64` |
-| build tree | `build-wasm64/` |
-| sysroot | `lib/wasm64-emscripten` |
-| builder image | `openmw-builder64:1` (`Dockerfile.builder64`) |
-| flag | `-m64` |
-
-Things that will bite, in the order they bit:
-
-- **The emsdk sysroot cache lives inside the builder image.** wasm64 system libs built in a
-  container are gone when it exits, which is why `openmw-builder64:1` has to exist rather than
-  the build just passing `-m64`. For a local dev loop, mount a docker volume over
-  `/emsdk/upstream/emscripten/cache` and seed it once from the image.
-- **Mixing models is caught only at the final link**, as
-  `wasm32 object file can't be linked in wasm64 mode`. `build-deps.sh` stamps each source tree
-  with the model it was last built for and cleans when it changes — a *missing* stamp counts as
-  unknown and also cleans, because every pre-existing checkout is full of wasm32 objects.
-- **`libGL-mt-getprocaddr.a`, not `libGL-getprocaddr.a`** — emcc encodes the variant in the
-  name and `-pthread` makes it `-mt`. The wasm32 path only worked because the prebaked image
-  ships every variant. The scripts now probe for both.
-- **ffmpeg needs `-m64` in `--extra-ldflags` as well as `--extra-cflags`**, or its configure
-  probe compiles wasm64 and links wasm32 and reports only "C compiler test failed".
-  `WARNING: unknown architecture wasm64` is expected and harmless.
-- Browsers need Chrome/Edge 133+ or Firefox 134+; `play/index.html` and `play/launcher.html`
-  feature-detect memory64 and show the unsupported overlay otherwise.
-
-`Dockerfile.builder64.dockerignore` exists because the main `.dockerignore` excludes `deps/`
-(correct for `Dockerfile`, fatal for `Dockerfile.builder64`, which must bake deps in). BuildKit
-picks the per-Dockerfile ignore file automatically.
-
-All docker builds need `--network=host` — CMake FetchContent (recastnavigation) and `npm ci`
-need egress and the default bridge has none.
+The standing goal for these loops is in `docs/GOAL-V2.md`.
 
 ---
 
-## Serving contract (do not break)
+## Doc debt (known stale, fix when touched)
 
-The engine uses `-pthread` / `SharedArrayBuffer`, so any host serving it must provide:
+- `README.md` "Running the world (v2)" and the root `docker-compose.yml` describe pulling
+  `ghcr.io/virtastic/openmw-web-server` (from a `release.yml` that does not exist on this branch)
+  and a setup wizard with `.mode`. The real v2 deploy is `build-prod.sh` + `deploy-compose.sh`.
+- `server/README.md` "VPS headroom" (2026-07 numbers), and the "v2 test server" in `PLAYTEST.md`
+  §14.
+- `ci/jenkins/run-harness.sh` header comments (the build server, Jenkins container, `HOST_SRC=/home/jenkins/…`).
+- `wasm-build/lua-tests/run.sh` header ("42 browser scenarios").
+- `docs/GATE-EVIDENCE-V2.md` is dated at `7539ea3d`, 650+ commits behind. No module gate is
+  signed off.
 
-- **HTTPS** — `SharedArrayBuffer` requires a secure context. `localhost` is exempt; a bare
-  hostname over plain HTTP is **not**, and the engine will fail to start.
-- `Cross-Origin-Opener-Policy: same-origin`
-- `Cross-Origin-Embedder-Policy: require-corp`
-- `Cross-Origin-Resource-Policy: cross-origin`
-- `application/wasm` MIME, precompressed `.br` siblings, Range requests on `openmw.data`
+## Gotchas
 
-The engine image is self-contained (caddy + `deploy/Caddyfile`) and already sets these.
-
----
-
-## Game data on the test server
-
-Two separate stagings, for two different consumers. Neither is in git.
-
-| Path on `test-vm` | Source on the dev Mac | Mounted as | For |
-|---|---|---|---|
-| `/opt/morrowind-test/mwdata` | `CS-Web/play/mwdata` | `/srv/mwdata:ro` on `morrowind-test` | The browser. `index.html` fetches `/mwdata/{Morrowind,Tribunal,Bloodmoon}.esm`. Use THIS source — it carries the `.br` siblings and `.tar` bundles the serving contract needs. |
-| `/opt/openmw-mp-test/data/gamedata` | `~/Downloads/Morrowind-DataFiles` | `/data/gamedata` on `openmw-mp-test` | The sim peer. Use THIS source — the peer is a real OpenMW install and wants the FULL Data Files tree (BSAs, Fonts, Music, Sound, Splash, Video), not just the ESM/BSA subset in `play/mwdata`. |
-
-Do not cross the sources. `play/mwdata` lacks Fonts/Sound/Video and will not satisfy the peer;
-`Morrowind-DataFiles` lacks the `.br` siblings and will make the browser refetch uncompressed.
-Never mix the Example Suite demo data into `/data/gamedata` — it is a different game.
-
-`play/mwdata` is excluded by `.dockerignore` and is never baked into an image — it is always
-mounted. A deploy that forgets the mount gives you a working launcher that can only run `?nomw`.
-
-## Server config and secrets on the test server
-
-`/opt/openmw-mp-test/data/config.toml` (mode 600, NOT in git) — seeded from
-`server/devdata/config.toml` plus a `[locker]` block:
-
-```toml
-[locker]
-endpoint = "https://s3.us-east-va.io.cloud.ovh.us"   # note .ovh.US, not .ovh.net
-region   = "us-east-va"
-bucket   = "openmw-web"
-```
-
-S3 credentials are NEVER in config — `s3FromEnv` reads `S3_ACCESS_KEY_ID` /
-`S3_SECRET_ACCESS_KEY` from the environment. Staged at
-`/opt/openmw-mp-test/data/s3.env` (mode 600) and passed with `--env-file` by
-`ci/jenkins/deploy-test.sh`. Confirm with `s3.configured` in the startup logs; if that line
-is absent the locker is off, because `s3FromEnv` returns undefined unless ALL FOUR of
-endpoint/bucket/key/secret are set.
-
-Google SSO lives in the same config. `redirectUri` must match a URI registered in the Google
-console EXACTLY, so it differs per environment — on the test server it is
-`https://morrowind.dev.virtastic.app/auth/google/callback`.
-
-Note `.dev-local/config.toml` has NO `[locker]` section — local dev runs with the locker
-disabled and the launcher falling back to bring-your-own-disk. Do not go looking there for
-S3 settings; they only exist in the OVH console and on the test server.
-
-## Gotchas worth knowing
-
-- `build-wasm/`, `build-native/`, `build-*` are **output directories**, not scripts. The real
-  scripts are in `wasm-build/` (`link-openmw.sh`, `make_br.sh`, `version-engine.sh`).
-- `link-openmw.sh` must rebuild `openmw-lib` via ninja, or new engine bindings ship MISSING and
-  silently kill the MP transport.
-- Node **22** for the server (`node:22-alpine`), npm (not pnpm/yarn), `npm ci`.
-- The server test suite is the deploy gate: `tsc --noEmit && node --test`. If it fails,
-  nothing is deployed.
-- **The wizard's single player / multiplayer answer starts the server it names.** Finishing
-  the wizard writes `<data>/.mode` (`single` or `gateway`) and the restart it asks for
-  brings the container back on the other program; both serve `/admin`. A bring-up script
-  posts `deploymentMode: "multiplayer", completed: true` to `/admin/api/setup` and then
-  `/admin/api/restart`. There is no delivery question: `/admin/api/setup` forces
-  `deliveryModel: "serve"` (the server supplies the game files; per-player cloud copies are
-  the launcher's own feature), and a config already saying `verify` is still honoured.
-- Tests that answer the wizard with a gated option set the variable themselves
-  (`server/test/admin-redesign.test.ts` does); `server/test/experimental.test.ts` owns the
-  off-by-default behaviour.
+- `build-*` directories are build output. The scripts are in `wasm-build/` (`link-openmw.sh`,
+  `make_br.sh`, `version-engine.sh`).
+  - `link-openmw.sh` must rebuild `openmw-lib`, or new bindings silently go missing.
+- The server uses Node 22 and npm (`npm ci`).
+- `[server].password` must be set; if it is empty the gateway refuses to start. The
+  `openmw-mp:tier2` / prod peer image runs as uid **1001**, so mounted secrets must be readable by
+  that uid.
+- The peer needs real retail data at `/data/gamedata`. Without `Morrowind.esm` it does not
+  start; the deploy gates check for `simpeer.ready_to_spawn`.
+- A test that reads files outside `server/` must `skip` when they are absent, or the peer image
+  build fails.
