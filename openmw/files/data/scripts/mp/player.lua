@@ -23,6 +23,7 @@ local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
+local partyUi = nil -- OT3-296: the party frame in the engine GUI (built below; off until hud:party:on)
 -- ==== OT3-273 PARTY WORLD: BEGIN -- whose story we are in (scripts/mp/partyworld.lua) ====
 -- One table for the page, folded from PhaseShift and PartyState.phase; mirrored as partyWorld
 -- (the page's party-frame line, toast and Stories panel) and phaseShift (the scenario harness).
@@ -34,6 +35,7 @@ local function pwMyStage(id)
 end
 local function pwMirror(shift)
     mp.set('partyWorld', json.encode(pwState))
+    if partyUi then partyUi.setWorld(pwState) end -- OT3-296
     if shift then mp.set('phaseShift', json.encode(partyworld.shiftView(pwState))) end
 end
 local function pwOnShift(data)
@@ -46,6 +48,7 @@ local function pwOnPartyState(data)
     if type(data) == 'table' and (data.id or 0) == 0 then
         platesParty = {}
         if plates then plates.setParty(platesParty) end
+        if partyUi then partyUi.setMembers({}) end -- OT3-296
     end
     pwMirror(false)
 end
@@ -160,6 +163,24 @@ local pressUntil = 0
 local pendingTestEquip = nil -- harness 'equip:<id>:<slot>': equip once the grant lands
 
 local function cellKey() return shared.cellKeyOf(self.cell) end
+-- OT3-296: the engine-GUI party frame. The state is fed always (cheap: a few table writes per
+-- event); the widgets are built only on the first draw after the page turned it on, and never
+-- on the sim peer.
+do
+    local partyui = require('scripts.mp.partyui')
+    local penv = nil
+    local function engine()
+        if not penv and not mp.isSystem() then penv = partyui.engineEnv(cellKey) end
+        return penv
+    end
+    partyUi = partyui.new({
+        now = function() return core.getRealTime() end,
+        cellKey = function() return cellKey() end,
+        render = function(lay) local e = engine(); if e then e.render(lay) end end,
+        hide = function() if penv then penv.hide() end end,
+        destroy = function() if penv then penv.destroy() end end,
+    })
+end
 -- OT3-79: a Travel window (strider, boat, guide, gondola) is open or just closed. The next
 -- cell change or jump is the trip; it is reported so the party can be offered to follow.
 local travelWatch = nil -- { cell, gold, until_ }
@@ -840,6 +861,7 @@ local downedState = require('scripts.mp.downed').new({
         for _, o in ipairs(snap.others or {}) do st[o.id] = o.held and 'Downed - being revived' or 'Downed' end
         downedUi.status = st
         downedUi.others = snap.others or {}
+        if partyUi then partyUi.setDowned(downedUi.others) end -- OT3-296
         -- The marker over each downed body: drawn by the engine UI as part of that player's
         -- nameplate (nameplates.lua markerText), anchored to the world there.
         if not plates and next(downedUi.others) and not mp.isSystem() then
@@ -973,7 +995,8 @@ end)()
 local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
     downed = true, revive = true, -- OT3-294
-    touch = true } -- OT3-296: on-screen controls; only what the keys do (touch.lua)
+    touch = true, -- OT3-296: on-screen controls; only what the keys do (touch.lua)
+    hud = true } -- OT3-296: party frame (and later pieces) in the engine GUI (partyui.lua)
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
 -- OT3-404: the quest bot. 'bot:...' commands talk to an NPC, pick topics and choices and use the
@@ -1214,6 +1237,13 @@ local function dispatch(cmd)
         if platesCmd then
             platesOn = platesCmd ~= 'off'
             if plates then plates.setEnabled(platesOn) end
+        end
+        -- OT3-296: in-play HUD pieces drawn by the engine GUI instead of the page, one switch
+        -- each while both exist ('hud:party:on|off'; the page persists the choice).
+        local hudWhat, hudOn = cmd:match('^hud:(%a+):(%a+)$')
+        if hudWhat == 'party' and partyUi then
+            partyUi.setEnabled(hudOn == 'on')
+            mp.set('hudParty', hudOn == 'on' and 'on' or 'off')
         end
         local learnTopic = cmd:match('^topic:(.+)$')
         if learnTopic then
@@ -1827,6 +1857,7 @@ local script = {
             end
             return function(dt) -- runs while paused too — the harness must not stall in menus
                 if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
+                if partyUi and partyUi.enabled then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0
                 step('pollCommands', pollCommands)
@@ -1889,6 +1920,7 @@ local script = {
             end
             platesParty = m
             if plates then plates.setParty(m) end
+            if partyUi then partyUi.setMembers(type(data) == 'table' and data.members or {}) end -- OT3-296
         end,
         MP_PhaseRefused = pwOnRefused,
         -- Phase 3: our authoritative pose from the peer (own entry of PlayerStateBatch).
@@ -2070,6 +2102,7 @@ local script = {
             forceUseUntil, walkCmd, jumpQueued = 0, nil, false
             mp.set('trade', '{"seq":0,"phase":"end"}')
             mp.set('partyFrame', '[]')
+            if partyUi then partyUi.setMembers({}) end -- OT3-296
             mp.set('sessionReset', tostring(core.getRealTime()))
             downedUi.marks = {}
             if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, {})) end

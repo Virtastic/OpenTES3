@@ -6317,6 +6317,102 @@ do
     gl:find('core.factions.records[t.faction].ranks[t.rank].name', 1, true) ~= nil and gl:find("toPlayer('MP_Nameplates'", 1, true) ~= nil)
   check('nameplates.lua is installed by CMake', cm:find('scripts/mp/nameplates.lua', 1, true) ~= nil)
 end
+-- ============================== OT3-296: the party frame in the engine GUI (scripts/mp/partyui.lua)
+print('partyui.lua -- rows, story tags, downed countdown, layout, setting, redraw on change')
+do
+  package.loaded['scripts.mp.partyui'] = nil
+  local pu = require('scripts.mp.partyui')
+  check('fraction: {cur, base} -> 0..1, clamped; bad pairs give nil',
+    pu.fraction({ 50, 100 }) == 0.5 and pu.fraction({ 150, 100 }) == 1 and pu.fraction({ -5, 100 }) == 0
+      and pu.fraction({ 1, 0 }) == nil and pu.fraction(nil) == nil and pu.fraction({ 'x', 1 }) == nil)
+  check('near: same cell, or exteriors one cell apart (the page and the server agree)',
+    pu.near('Balmora', 'Balmora') and pu.near('3,4', '4,5') and not pu.near('3,4', '5,4')
+      and not pu.near('Balmora', '3,4') and not pu.near(nil, '3,4') and not pu.near('', ''))
+  check('headline: no party -> nothing; anchor -> "In your story"; viewing -> whose',
+    pu.headline(nil) == nil and pu.headline({ inParty = false }) == nil
+      and pu.headline({ inParty = true, youAnchor = true }) == 'In your story'
+      and pu.headline({ inParty = true, viewing = 'party', anchorName = 'Bob' }) == "In Bob's story"
+      and pu.headline({ inParty = true, viewing = 'party' }) == "In the party's story"
+      and pu.headline({ inParty = true, viewing = 'own', anchorName = 'Bob' }) == 'In your own story'
+      and pu.headline({ inParty = true, viewing = 'own' }) == nil)
+  local members = {
+    { acct = 'a1', name = 'Bob', playerId = 7, hp = { 30, 60 }, mp = { 10, 40 }, ft = { 80, 80 }, cell = '3,4', busy = true },
+    { acct = 'a2', name = 'Cat', cell = '9,9' },
+    { acct = 'a3', name = 'Dee' }, -- offline
+    'junk',
+  }
+  local w = { inParty = true, viewing = 'party', anchorId = 'a1', anchorName = 'Bob' }
+  local rows = pu.rows(members, { [7] = { bleedMs = 20000, paused = false, held = true, at = 100 } }, w, '3,4', 103)
+  check('one row per member, junk skipped, server order', #rows == 3 and rows[1].name == 'Bob' and rows[3].name == 'Dee')
+  local t1 = table.concat(rows[1].tags, ' ')
+  check('busy, downed countdown (17 s after 3 s) with reviver, and the story marker',
+    t1 == '(busy) DOWN 17 s, being revived <> story' and rows[1].down == true, t1)
+  check('a member far from the anchor is "apart"', rows[2].tags[1] == 'apart' and #rows[2].tags == 1)
+  check('an offline member says so and has no bars', rows[3].cell == 'offline' and rows[3].hp == nil and #rows[3].tags == 0)
+  check('bars come from the {cur, base} pairs', rows[1].hp == 0.5 and rows[1].mp == 0.25 and rows[1].ft == 1)
+  local paused = pu.rows(members, { [7] = { bleedMs = 20000, paused = true, at = 100 } }, nil, nil, 150)
+  check('a paused bleed does not count down; no party world -> no story tags',
+    table.concat(paused[1].tags, ' ') == '(busy) DOWN 20 s' and #paused[2].tags == 0)
+  local mine = pu.rows(members, {}, { inParty = true, youAnchor = true, anchorId = 'me' }, '9,8', 0)
+  check('we lead the story: distance is measured from our own cell', #mine[1].tags == 2 and mine[1].tags[2] == 'apart' and #mine[2].tags == 0)
+  local long = pu.rows({ { name = string.rep('x', 40) } }, {}, nil, nil, 0)
+  check('a long name is cut to NAME_MAX', #long[1].name == pu.NAME_MAX)
+  check('layout: no rows -> nothing', pu.layout({}, 'x') == nil and pu.layout(nil) == nil)
+  local lay = pu.layout(rows, "In Bob's story")
+  local kinds, bars = {}, 0
+  for _, q in ipairs(lay.prims) do kinds[#kinds + 1] = q.kind; if q.kind == 'bar' then bars = bars + 1 end end
+  check('layout: headline, then name + cell per row, three bars for the online member only',
+    lay.prims[1].style == 'head' and lay.prims[2].style == 'down' and bars == 3 and #lay.prims == 1 + 2 + 3 + 2 + 2, table.concat(kinds, ','))
+  local inside, lastY = true, -1
+  for _, q in ipairs(lay.prims) do
+    if q.y < lastY or q.x < 0 or q.y < 0 or q.y > lay.h or (q.w and q.x + q.w > lay.w) then inside = false end
+    lastY = q.y
+  end
+  check('layout: everything inside the frame, top to bottom', inside and lay.w == pu.W)
+  check('sig: changes with a bar, not with nothing', pu.sig(lay) == pu.sig(pu.layout(rows, "In Bob's story"))
+    and pu.sig(lay) ~= pu.sig(pu.layout(pu.rows({ members[1] }, {}, nil, nil, 0), nil)) and pu.sig(nil) == '')
+  -- The controller: off by default, draws only on change, hides on leave and when switched off.
+  local t, renders, hides = 0, 0, 0
+  local ui = pu.new({ now = function() return t end, cellKey = function() return '3,4' end,
+    render = function() renders = renders + 1 end, hide = function() hides = hides + 1 end })
+  ui.setMembers(members)
+  check('off by default: no draw (the page frame stays the one players see)', ui.update(1) == nil and renders == 0)
+  ui.setEnabled(true)
+  check('on: the first update draws', ui.update(0) ~= nil and renders == 1)
+  check('rate limited, and no redraw when nothing changed', ui.update(0.1) == nil and ui.update(0.5) ~= nil and renders == 1)
+  ui.setDowned({ { id = 7, bleedMs = 10000, paused = false }, { name = 'noid' } })
+  ui.update(0)
+  check('a member going down redraws', renders == 2)
+  t = t + 1.2
+  ui.update(0.5)
+  check('the countdown ticks the frame (10 s -> 9 s)', renders == 3)
+  ui.setMembers({})
+  ui.update(0)
+  check('left the party: hidden', hides == 1 and renders == 3)
+  ui.setMembers(members)
+  ui.update(0)
+  ui.setEnabled(false)
+  check('switched off: hidden, no more work', hides == 2 and ui.update(5) == nil and renders == 4)
+  ui.setEnabled(false)
+  check('switching off twice hides once', hides == 2)
+  -- Wiring: the same state the page reads feeds it; a page command switches it; CMake ships it.
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local html = io.open('./play/index.html'):read('*a')
+  check('hud is a page command (survives release)', (pls:match('local PAGE_COMMANDS = (%b{})') or ''):find('hud = true', 1, true) ~= nil)
+  check('player.lua feeds members, downed and party world, and steps the frame',
+    pls:find('partyUi.setMembers(type(data) == \'table\' and data.members or {})', 1, true) ~= nil
+      and pls:find('partyUi.setDowned(downedUi.others)', 1, true) ~= nil
+      and pls:find('partyUi.setWorld(pwState)', 1, true) ~= nil
+      and pls:find("step('partyUi'", 1, true) ~= nil
+      and pls:find("cmd:match('^hud:(%a+):(%a+)$')", 1, true) ~= nil)
+  check('no engine UI on the sim peer', pls:find('if not penv and not mp.isSystem() then', 1, true) ~= nil)
+  check('partyui.lua is installed by CMake', cm:find('scripts/mp/partyui.lua', 1, true) ~= nil)
+  check('the page sends its saved choice and keeps its frame for screen readers',
+    html:find("cmd('hud:party:' + (on ? 'on' : 'off'))", 1, true) ~= nil
+      and html:find('body.omw-hud-party #omw-party.on{', 1, true) ~= nil)
+  package.loaded['scripts.mp.partyui'] = nil
+end
 -- OT3-278 (presence F1-F4): stealth, per-frame position, occlusion and party cues on plates.
 print('nameplates.lua -- stealth, per-frame position, occlusion, party (OT3-278)')
 do
@@ -10270,7 +10366,7 @@ do
   end
   -- the release allow-list and the dispatcher route touch:, and the tick sits before the send
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
-  check('player.lua: touch is a page command', pl:find('touch = true }', 1, true) ~= nil)
+  check('player.lua: touch is a page command', (pl:match('local PAGE_COMMANDS = (%b{})') or ''):find('touch = true', 1, true) ~= nil)
   check('player.lua: touch:<arg> goes to touch.lua', pl:find("cmd:match('^touch:(.*)$')", 1, true) ~= nil)
   local iT, iM = pl:find("step('touchTick', touchTick) -- OT3-296", 1, true), pl:find("step('movementTick', movementTick)", 1, true)
   check('player.lua: the touch tick runs before movementTick sends the input', iT and iM and iT < iM)
