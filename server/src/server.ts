@@ -353,7 +353,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const binding = new Binding(contentTable.questItems, contentTable.notableItems, Date.now, {
     get: (charId) => playerStore.getCached(charId)?.lootWindows,
     set: (charId, w) => playerStore.update(charId, (doc) => { doc.lootWindows = w; }),
-  });
+  }, contentTable.rewardArtifacts);
   world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])
     .map((a) => roster.activeForAccount(a))
     .filter((m): m is Player => m !== undefined && m.inWorld && m.cellKey === p.cellKey)

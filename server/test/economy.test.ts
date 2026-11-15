@@ -29,6 +29,9 @@ test('content table: defaults classify, a file overrides, a missing file is perm
   assert.ok(defaults.isQuestItem('Dwemer Puzzle Box'), 'case-insensitive vanilla default');
   assert.ok(defaults.isUniqueActor('vivec_god'));
   assert.ok(defaults.isNotableItem('Sunder'));
+  // OT3-445: the defaults name records, not display names (Goldbrand's record is katana_goldbrand_unique).
+  assert.ok(defaults.isNotableItem('katana_goldbrand_unique') && defaults.isNotableItem('mace of molag bal_unique'));
+  assert.ok(defaults.rewardArtifacts.has('katana_goldbrand_unique') && defaults.rewardArtifacts.has('bm_ring_hircine'));
   assert.ok(!defaults.isQuestItem('iron_dagger'));
 
   const dir = tmpDataDir();

@@ -22,7 +22,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
-// `questContainers` (who holds them).
+// `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
 // OT3-278 (tables): --content-list <file> / --data-dir <dir> / --encoding <e> become the files.
 import { expandContentArgs } from './content-args.mjs'; expandContentArgs(process.argv);
@@ -228,8 +228,9 @@ const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort(
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax,
-  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames });
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
+  rewardArtifacts: quest.rewardArtifacts });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
-console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers`);
+console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
   `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima, ${npcNames.length} unique NPC names`);

@@ -19,6 +19,14 @@
 // table already lists. Also written, for the per-character loot paths:
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
 //   questContainers - container record id -> the quest items it holds (container seeding).
+//
+// OT3-445 (decision OT3-410): `rewardArtifacts`, the quest-reward artifacts that bind to the
+// character at once (binding.ts: no trade, no drop, storable only in the character's own chests).
+// An item is one when a journal-writing INFO result or script hands it to the player
+// (`Player->AddItem`), it is an ENCHANTED weapon, armor or clothing record, no levelled list
+// names it, and at most MAX_PLACED copies are placed (Goldbrand, Mace of Molag Bal, Ebony Mail,
+// Hircine's Ring, the Hortator regalia, ...). Keys, notes and potions handed out by a quest are
+// not artifacts and stay out; a levelled-list item is common loot even when a quest gives it.
 
 export const MAX_PLACED = 3;
 export const DEFAULT_QUEST_ITEMS = [
@@ -29,6 +37,8 @@ export const DEFAULT_QUEST_ITEMS = [
 const zs = (buf) => (buf ? buf.toString('latin1').replace(/\0.*$/s, '') : '');
 const subOf = (rec, name) => rec.subs.find(([k]) => k === name)?.[1];
 const ITEM_CALL = /(?:getitemcount|removeitem)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
+const REWARD_CALL = /\bplayer\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
+const ARTIFACT_TYPES = new Set(['WEAP', 'ARMO', 'CLOT']);
 
 export function newState() {
   return {
@@ -37,14 +47,21 @@ export function newState() {
     inventories: new Map(), // NPC_/CREA/CONT id -> Map(item -> count)
     actorTypes: new Set(), // which inventory owners are actors
     dialType: undefined,
+    rewarded: new Set(), // OT3-445: Player->AddItem targets in journal-writing text
+    enchanted: new Set(), // OT3-445: WEAP/ARMO/CLOT ids with an enchantment (a later file replaces)
+    levelled: new Set(), // OT3-445: every item a levelled item list names
   };
 }
 
-function itemsCalledIn(text, into) {
+function itemsCalledIn(text, into, rewarded) {
   if (!/\bjournal\b/i.test(text)) return;
   for (const m of text.matchAll(ITEM_CALL)) {
     const id = (m[1] ?? m[2] ?? '').trim().toLowerCase();
     if (id) into.add(id);
+  }
+  if (rewarded) for (const m of text.matchAll(REWARD_CALL)) {
+    const id = (m[1] ?? m[2] ?? '').trim().toLowerCase();
+    if (id) rewarded.add(id);
   }
 }
 
@@ -58,7 +75,7 @@ export function collect(state, rec) {
   }
   if (t === 'INFO') {
     const result = zs(subOf(rec, 'BNAM'));
-    itemsCalledIn(result, state.checked);
+    itemsCalledIn(result, state.checked, state.rewarded);
     // Any Item filter: a line that depends on carrying it (Dren's note, a Hortator Choice that
     // leads to the stage later). The uniqueness bound keeps common items out.
     for (const [k, v] of rec.subs) {
@@ -69,7 +86,16 @@ export function collect(state, rec) {
     return;
   }
   state.dialType = undefined;
-  if (t === 'SCPT') { itemsCalledIn(zs(subOf(rec, 'SCTX')), state.checked); return; }
+  if (t === 'SCPT') { itemsCalledIn(zs(subOf(rec, 'SCTX')), state.checked, state.rewarded); return; }
+  if (ARTIFACT_TYPES.has(t)) {
+    const id = zs(subOf(rec, 'NAME')).toLowerCase();
+    if (id && zs(subOf(rec, 'ENAM'))) state.enchanted.add(id); else if (id) state.enchanted.delete(id);
+    return;
+  }
+  if (t === 'LEVI') {
+    for (const [k, v] of rec.subs) if (k === 'INAM') { const id = zs(v).toLowerCase(); if (id) state.levelled.add(id); }
+    return;
+  }
   if (t === 'CELL') {
     let inRef = false;
     for (const [k, v] of rec.subs) {
@@ -115,5 +141,7 @@ export function finish(state, keep = []) {
     if (held.length === 0) continue;
     (state.actorTypes.has(owner) ? questCarriers : questContainers)[owner] = held;
   }
-  return { questItems, questCarriers, questContainers, derived: derived.length };
+  const rewardArtifacts = [...state.rewarded].filter((id) => state.enchanted.has(id) && !state.levelled.has(id)
+    && (copies.get(id) ?? 0) <= MAX_PLACED).sort();
+  return { questItems, questCarriers, questContainers, rewardArtifacts, derived: derived.length };
 }

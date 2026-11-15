@@ -55,7 +55,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions',
-  'questCarriers', 'questContainers', 'npcNames']);
+  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -68,6 +68,8 @@ interface ContentTableDoc {
   // OT3-450 (tools/gen-content-table.mjs): every NPC display name exactly one NPC record carries
   // (lowercased): the people of the world, whose names a character may not take.
   npcNames?: string[];
+  // OT3-445 (quest-items.mjs): quest-reward artifacts, bound at once (binding.ts).
+  rewardArtifacts?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
@@ -147,17 +149,31 @@ const DEFAULT_STORY_ACTORS: Record<string, string[]> = Object.fromEntries([
   'crassius curio', 'king hlaalu helseth', 'gilvas barelo',
 ].map((id) => [id, []]));
 
+// OT3-445: the RECORD ids (checked against Morrowind/Tribunal/Bloodmoon.esm). Thirteen of the old
+// entries were display-name guesses that name no record (goldbrand, umbra_sword,
+// mace_molagbal_unique, ebony_mail_unique ...), so those artifacts were never bound at all.
 const DEFAULT_NOTABLE_ITEMS = [
   // Artifacts + the daedric quest rewards: one-of-a-kind by design.
-  'sunder', 'keening', 'wraithguard', 'ring_azura_unique', 'daedric_crescent_unique',
-  'bittercup_unique', 'masque_clavicus_unique', 'ring_khajiit_unique',
-  'boots_apostle_unique', 'ebony_mail_unique', 'lords_mail_unique',
-  'spear_bitter_unique', 'staff_hasedoki_unique', 'umbra_sword', 'goldbrand',
-  'mace_molagbal_unique', 'skull_crusher_unique', 'volendrung_unique',
-  'warhammer_crusher_unique', 'fork_horripilation_unique', 'ring_mentor_unique',
-  'ring_denstagmer_unique', 'ring_phynaster_unique', 'amulet_usheeja_unique',
-  'boots_blind_speed_unique', 'cuirass_savior_unique', 'helm_bearclaw_unique',
-  'shield_auriel_unique', 'bow_auriel_unique', 'staff_magnus_unique',
+  'sunder', 'keening', 'wraithguard', 'ring of azura', 'daedric_crescent_unique',
+  'artifact_bittercup_01', 'daedric_helm_clavicusvile', 'ring_khajiit_unique',
+  'boots_apostle_unique', 'ebon_plate_cuirass_unique', 'lords_cuirass_unique',
+  'spear_mercy_unique', 'staff_hasedoki_unique', 'longsword_umbra_unique', 'katana_goldbrand_unique',
+  'mace of molag bal_unique', 'warhammer_crusher_unique', 'dwarven_hammer_volendrung',
+  "mehrunes'_razor_unique", 'fork_horripilation_unique', 'ring_mentor_unique',
+  'ring_denstagmer_unique', 'ring_phynaster_unique', 'amulet_usheeja',
+  'boots of blinding speed[unique]', 'cuirass_savior_unique', 'helm_bearclaw_unique',
+  'ebony_shield_auriel', 'ebony_bow_auriel', 'staff_magnus_unique',
+  'claymore_chrysamere_unique', 'towershield_eleidon_unique', 'ring_vampiric_unique',
+  'dagger_fang_unique', 'bloodworm_helm_unique', 'claymore_iceblade_unique',
+  'spell_breaker_unique', 'dragonbone_cuirass_unique',
+];
+// OT3-445 (decision OT3-410): quest-reward artifacts bind to the character at once (no loot
+// window: binding.ts). The generator derives the full list from the data (quest-items.mjs
+// rewardArtifacts); these Daedric shrine and main-quest rewards are always in it.
+const DEFAULT_REWARD_ARTIFACTS = [
+  'katana_goldbrand_unique', 'mace of molag bal_unique', 'helm_bearclaw_unique', "mehrunes'_razor_unique",
+  'ebon_plate_cuirass_unique', 'spear_mercy_unique', 'ring_khajiit_unique', 'bm_ring_hircine',
+  'hortatorbelt', 'hortatorring', 'hortatorrobe', 'nerevarblade_01_flame', 'moon_and_star',
 ];
 
 /** OT3-282: the script-class table as the engine takes it (mp.setScriptClasses).
@@ -188,6 +204,7 @@ export class ContentTable {
   readonly notableItems: ReadonlySet<string>;
   /** OT3-450: unique NPC names (lowercased); empty without a generated table. */
   readonly npcNames: ReadonlySet<string>;
+  readonly rewardArtifacts: ReadonlySet<string>;
   readonly items: ReadonlySet<string> | undefined;
   readonly storyActors: ReadonlyMap<string, string[]>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
@@ -221,6 +238,8 @@ export class ContentTable {
     this.uniqueActors = lower(doc.uniqueActors ?? DEFAULT_UNIQUE_ACTORS);
     this.notableItems = lower(doc.notableItems ?? DEFAULT_NOTABLE_ITEMS);
     this.npcNames = lower(Array.isArray(doc.npcNames) ? doc.npcNames.filter((x): x is string => typeof x === 'string') : []);
+    // Joined with the defaults: the derivation needs an enchantment record, and Hircine's Ring has none.
+    this.rewardArtifacts = lower([...DEFAULT_REWARD_ARTIFACTS, ...(doc.rewardArtifacts ?? [])]);
     this.items = doc.items ? lower(doc.items) : undefined;
     this.stashes = lower(doc.stashes ?? []);
     this.storyActors = new Map(Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
@@ -697,6 +716,7 @@ export class ContentTable {
       questItems: table.questItems.size,
       uniqueActors: table.uniqueActors.size,
       notableItems: table.notableItems.size,
+      rewardArtifacts: table.rewardArtifacts.size,
       items: table.items?.size ?? 'unchecked',
       spells: doc.spells ? Object.keys(doc.spells).length : 'unchecked',
       races: doc.races ? Object.keys(doc.races).length : 'unchecked',

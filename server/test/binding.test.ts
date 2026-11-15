@@ -24,6 +24,17 @@ test('quest items never trade; notable loot trades within the party for 2 h, the
   assert.equal(b.mayTrade('c2', 'c1', 'umbra_sword'), false);
 });
 
+test('OT3-445: a quest-reward artifact binds at once, looted or given', () => {
+  const b = new Binding(new Set(), new Set(['katana_goldbrand_unique', 'sunder']), () => 0, undefined,
+    new Set(['katana_goldbrand_unique', 'bm_ring_hircine']));
+  assert.equal(b.isBound('BM_Ring_Hircine'), true, 'bound even when it is not in the notable list');
+  b.noteLoot('c1', 'katana_goldbrand_unique', ['c2']);
+  b.noteLoot('c1', 'sunder', ['c2']);
+  assert.equal(b.mayTrade('c1', 'c2', 'katana_goldbrand_unique'), false, 'no loot window for a reward artifact');
+  assert.equal(b.mayTrade('c1', 'c2', 'bm_ring_hircine'), false);
+  assert.equal(b.mayTrade('c1', 'c2', 'sunder'), true, 'a placed notable keeps its 2 h party window');
+});
+
 test('a trade offer with a bound item is refused before anything locks', () => {
   const players = [1, 2].map((i) => ({ id: i, name: `P${i}`, charId: `c${i}`, accountKey: `a${i}`, cellKey: '0,0', inWorld: true } as Player));
   const sent: { event: string; body: Record<string, unknown> }[] = [];

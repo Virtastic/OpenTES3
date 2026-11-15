@@ -37,3 +37,30 @@ test('quest items: checked by a filter or a journal script, and unique in the wo
   assert.deepEqual(out.questCarriers, { 'dagoth vemyn': ['sunder'], 'gnaw tooth': ['sanguineringgreenw'] });
   assert.deepEqual(out.questContainers, {}, 'a barrel of common potions holds no quest item');
 });
+
+test('OT3-445: reward artifacts are enchanted, unique, non-levelled items a journal step hands the player', () => {
+  const st = newState();
+  const enchanted = (type: string, id: string) => rec(type, [['NAME', z(id)], ['ENAM', z('some_ench')]]);
+  for (const r of [
+    rec('DIAL', [['NAME', z('da_boethiah')], ['DATA', Buffer.from([4])]]),
+    rec('INFO', [['BNAM', z('Journal DA_Boethiah 70\nPlayer->AddItem "katana_goldbrand_unique" 1\nplayer->additem key_shrine 1')]]),
+    rec('INFO', [['BNAM', z('Player->AddItem "ring_no_journal" 1')]]),
+    rec('SCPT', [['SCTX', z('Journal HH_X 50\nPlayer -> AddItem, common_ring_ench, 1\nAddItem "speaker_amulet" 1\nPlayer->AddItem plain_shirt 1\nPlayer->AddItem placed_ring 1')]]),
+    enchanted('WEAP', 'katana_goldbrand_unique'),
+    enchanted('CLOT', 'ring_no_journal'),
+    enchanted('CLOT', 'common_ring_ench'),
+    enchanted('CLOT', 'speaker_amulet'),
+    enchanted('CLOT', 'placed_ring'),
+    rec('CLOT', [['NAME', z('plain_shirt')]]),
+    rec('MISC', [['NAME', z('key_shrine')]]),
+    rec('LEVI', [['NAME', z('l_rings')], ['INAM', z('common_ring_ench')]]),
+    cell('placed_ring', 'placed_ring', 'placed_ring', 'placed_ring'),
+  ]) collect(st, r);
+  const out = finish(st);
+  assert.ok(out.rewardArtifacts.includes('katana_goldbrand_unique'), 'a journal step hands it to the player');
+  for (const [id, why] of [['key_shrine', 'not an enchanted weapon/armor/clothing'], ['ring_no_journal', 'no journal step'],
+    ['common_ring_ench', 'a levelled list names it'], ['speaker_amulet', 'given to the speaker, not the player'],
+    ['plain_shirt', 'not enchanted'], ['placed_ring', 'four placed copies']] as const) {
+    assert.ok(!out.rewardArtifacts.includes(id), why);
+  }
+});
