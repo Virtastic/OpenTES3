@@ -2608,6 +2608,12 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     for (const [k, v] of Object.entries(stats.attributes)) if (!k.endsWith('_damage')) bases[k] = v;
     stats = { ...stats, attributes: bases };
   }
+  // OT3-448: and skill damage (`<skill>_damage` in the skills map, identity.lua), the same way.
+  if (stats?.skills && !opts.bars) {
+    const bases: Record<string, number> = {};
+    for (const [k, v] of Object.entries(stats.skills)) if (!k.endsWith('_damage')) bases[k] = v;
+    stats = { ...stats, skills: bases };
+  }
   return {
     id,
     ...(stats ? { stats } : {}),

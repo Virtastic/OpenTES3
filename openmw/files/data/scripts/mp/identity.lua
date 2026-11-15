@@ -319,6 +319,13 @@ local function snapProgression()
     for _, id in ipairs(skillIds()) do
         local st = NPC.stats.skills[id](self)
         skills[id] = st.base
+        -- OT3-448 (progression #10): SKILL DAMAGE rides like attribute damage, as "<id>_damage"
+        -- in the same map, so a Damage Skill outlives a relog and seeds the avatar. Only while
+        -- non-zero (27 skills doubled would crowd the server's 64-entry map with zeros): a key
+        -- that goes missing IS the cure, as the server stores the map whole, the restore starts
+        -- from a fresh body (no damage), and the avatar takes skill damage from its first doc only.
+        local okd, dmg = pcall(function() return st.damage end)
+        if okd and type(dmg) == 'number' and dmg > 0 then skills[id .. '_damage'] = dmg end
         local okp, p = pcall(function() return st.progress end)
         if okp and type(p) == 'number' and p > 0 then skillProgress[id] = math.floor(math.min(p, 0.999) * 1000) / 1000 end
     end
@@ -1275,8 +1282,10 @@ local function applyPhase2(record)
             elseif stat then stat(self).base = v end
         end
         for id, v in pairs(stats.skills or {}) do
-            local stat = NPC.stats.skills[id]
-            if stat then stat(self).base = v end
+            local base = id:match('^(.-)_damage$') -- OT3-448: snapProgression's skill damage
+            local stat = NPC.stats.skills[base or id]
+            if stat and base then pcall(function() stat(self).damage = v end)
+            elseif stat then stat(self).base = v end
         end
         -- OT3-278 (state F2): progress toward each skill's next point, after its base.
         for id, v in pairs(type(stats.skillProgress) == 'table' and stats.skillProgress or {}) do

@@ -119,6 +119,8 @@ local shedProbeAt = {}
 --                                                         arrive as the relayed effect, or (no effect: a
 --                                                         shrine, a service, a script) as AvatarRestore `ad`
 --                                                         {to, by} (OT3-300, M.applyRestore); a rebuild carries it
+--   skill damage (<skill>_damage, OT3-448)         peer    the same, except a cure with no relayed effect is
+--                                                         not pushed (no AvatarRestore for skills)
 --   spells                                        both    first doc: grant all, shed the template kit; then
 --                                                         add only what is new to the doc, shed only what a
 --                                                         doc granted (a disease caught here stands); a spell
@@ -356,6 +358,20 @@ function M.carryBodyState(obj)
             if st then out.attributes[a .. '_damage'] = st(obj).damage or 0 end
         end
     end)
+    -- OT3-448: skill damage too (avatar.lua applies `<skill>_damage` keys), 0 included so the
+    -- doc's older figure is not what the new body keeps. Its own pcall: a creature body has no
+    -- skills, and a failure here must not cost the bars and attributes above.
+    if ok then
+        pcall(function()
+            if not types.NPC.objectIsInstance(obj) then return end
+            local sk = {}
+            for _, rec in ipairs(core.stats.Skill.records) do
+                local st = types.NPC.stats.skills[rec.id]
+                if st then sk[rec.id .. '_damage'] = st(obj).damage or 0 end
+            end
+            out.skills = sk
+        end)
+    end
     return ok and out or nil
 end
 

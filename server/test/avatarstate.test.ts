@@ -223,6 +223,51 @@ test('avatarStateBody: a join seed carries attribute damage, a mid-session refre
   assert.equal(doc.stats.attributes.strength_damage, 5, 'the stored doc is not mutated');
 });
 
+// OT3-448: skill damage rides the skills map the same way, and is stripped the same way.
+test('avatarStateBody: a join seed carries skill damage, a mid-session refresh only the bases', async () => {
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  const doc = { stats: { skills: { longblade: 40, longblade_damage: 7, alchemy: 20 } } };
+  type B = { stats: { skills: Record<string, number> } };
+  const seed = avatarStateBody(1, doc as never) as unknown as B;
+  assert.equal(seed.stats.skills.longblade_damage, 7);
+  const mid = avatarStateBody(1, doc as never, undefined, { bars: false }) as unknown as B;
+  assert.equal(mid.stats.skills.longblade_damage, undefined);
+  assert.equal(mid.stats.skills.longblade, 40);
+  assert.equal(mid.stats.skills.alchemy, 20);
+  assert.equal(doc.stats.skills.longblade_damage, 7, 'the stored doc is not mutated');
+});
+
+test('a PlayerSkills skill damage is stored whole (a drain, never budgeted) and stays off a mid-session refresh', async (t) => {
+  const { server, a: first } = await bootWithCharacter(t);
+  let a = first;
+  t.after(() => a.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number }).id === a.playerId, 8000);
+  type S = { stats?: { skills?: Record<string, number> } };
+  // A doc with an appearance is a made character: the Welcome below carries it back.
+  a.sendEvent('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_02', isMale: true, class: 'nightblade', name: 'Hera' });
+  a.sendEvent('PlayerSkills', { longblade: 30, alchemy: 20 }); // the baseline
+  await peer.waitEvent('AvatarState', (v) => (v as S).stats?.skills?.longblade === 30, 8000);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerSkills', { longblade: 31, longblade_damage: 25, alchemy: 20 }); // +1 and a big drain
+  const got = await peer.waitEvent('AvatarState', (v) => (v as S).stats?.skills?.longblade === 31, 8000);
+  const skills = (got.value as S).stats!.skills!;
+  assert.equal(skills.longblade_damage, undefined, `mid-session refresh carried skill damage: ${JSON.stringify(skills)}`);
+  // The record holds the drain whole (+25 in one declaration would have been clamped by a raise
+  // bucket): the next login restores it.
+  a.close();
+  await a.closed;
+  a = await TestClient.connect(server.port);
+  a.hello();
+  await a.waitJson('SessionHelloOk');
+  a.login('Hera', 'hunter22'); // joinAsNew's fixed password
+  const w = await a.waitJson('SessionWelcome');
+  const rec = (w['playerRecord'] as S).stats!.skills!;
+  assert.equal(rec.longblade_damage, 25, JSON.stringify(rec));
+  assert.equal(rec.longblade, 31);
+});
+
 test('a PlayerAttributes change mid-session reaches the peer without the stale damage', async (t) => {
   const { server, a } = await bootWithCharacter(t);
   t.after(() => a.close());

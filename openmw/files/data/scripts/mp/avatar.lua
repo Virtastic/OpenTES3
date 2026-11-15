@@ -710,8 +710,13 @@ return guard.script({
                 end
                 if types.NPC.objectIsInstance(self) then
                     for name, v in pairs(stats.skills or {}) do
-                        local s = types.NPC.stats.skills[name]
-                        if s then s(self).base = v end
+                        -- OT3-448: skill damage (`<skill>_damage`, identity.lua snapProgression)
+                        -- is this body's like attribute damage: seeded by the first doc only.
+                        local base = name:match('^(.-)_damage$')
+                        local s = types.NPC.stats.skills[base or name]
+                        if s and base then
+                            if seedDamage then s(self).damage = v end
+                        elseif s then s(self).base = v end
                     end
                 end
                 -- OT3-278 DIAGNOSTIC (s118/s128): the peer rolled an avatar's hits at Long Blade 5
@@ -719,7 +724,7 @@ return guard.script({
                 -- carried, once per change: no line at all = no doc reached this body.
                 if stats.skills or stats.attributes then
                     local n = 0
-                    for _ in pairs(stats.skills or {}) do n = n + 1 end
+                    for k in pairs(stats.skills or {}) do if not k:find('_damage$') then n = n + 1 end end
                     local said = string.format('skills=%d longblade=%s level=%s', n,
                         tostring((stats.skills or {}).longblade), tostring(stats.level))
                     if said ~= docSkillsSaid then

@@ -10024,6 +10024,44 @@ do
   end
 end
 
+print('avatar.lua -- skill damage: the first doc seeds it, later docs and a carry follow the attribute rule (OT3-448)')
+do
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local a = select(2, av:find('mpAvatarStats = function(stats)', 1, true))
+  local b = a and av:find('\n        end,\n', a, true)
+  if a and b then
+    local sk = {}
+    local function skill(k) sk[k] = sk[k] or { base = 5, damage = 0, modifier = 0 }; return function() return sk[k] end end
+    local attrs = {}
+    local function attr(k) attrs[k] = attrs[k] or { base = 40, damage = 0, modifier = 0 }; return function() return attrs[k] end end
+    local env = setmetatable({
+      self = {}, print = function() end,
+      types = { NPC = { objectIsInstance = function() return true end,
+          stats = { skills = { longblade = skill('longblade'), alchemy = skill('alchemy') } } },
+        Actor = { stats = {
+          level = function() return {} end,
+          attributes = { strength = attr('strength') },
+          dynamic = {},
+        } } },
+    }, { __index = SANDBOX_G })
+    local chunk = loadstring('return function(stats)' .. av:sub(a + 1, b) .. ' end')
+    setfenv(chunk, env)
+    local apply = chunk()
+    apply({ doc = true, attributes = { strength = 50, strength_damage = 0 }, skills = { longblade = 40, longblade_damage = 7, alchemy = 20 } })
+    check('the first doc seeds skill base and damage', sk.longblade.base == 40 and sk.longblade.damage == 7 and sk.alchemy.base == 20,
+      tostring(sk.longblade.damage))
+    sk.alchemy.damage = 4 -- a Damage Skill landed on this body; the owner has not mirrored it yet
+    apply({ doc = true, attributes = { strength = 50 }, skills = { longblade = 41, alchemy = 20 } })
+    check('a later doc moves bases, not the peer\'s skill damage', sk.longblade.base == 41 and sk.longblade.damage == 7 and sk.alchemy.damage == 4)
+    apply({ skills = { longblade_damage = 0, alchemy_damage = 4 } }) -- a rebuilt body's carry (not a doc)
+    check('a carry (not a doc) sets skill damage', sk.longblade.damage == 0 and sk.alchemy.damage == 4)
+  end
+  local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  check('identity.lua sends non-zero skill damage and restores it',
+    id:find("skills[id .. '_damage'] = dmg", 1, true) ~= nil
+    and id:find("if stat and base then pcall(function() stat(self).damage = v end)", 1, true) ~= nil)
+end
+
 print('avatars.lua -- the avatar bounty is the server\'s newest word, not a doc applied a frame late (OT3-278)')
 do
   stubs.install({ system = true })
