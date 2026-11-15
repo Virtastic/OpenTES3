@@ -6325,8 +6325,8 @@ do
   check('fraction: {cur, base} -> 0..1, clamped; bad pairs give nil',
     pu.fraction({ 50, 100 }) == 0.5 and pu.fraction({ 150, 100 }) == 1 and pu.fraction({ -5, 100 }) == 0
       and pu.fraction({ 1, 0 }) == nil and pu.fraction(nil) == nil and pu.fraction({ 'x', 1 }) == nil)
-  check('near: same cell, or exteriors one cell apart (the page and the server agree)',
-    pu.near('Balmora', 'Balmora') and pu.near('3,4', '4,5') and not pu.near('3,4', '5,4')
+  check('near: same cell, or exteriors one cell apart (the page and the server agree), negative grids too',
+    pu.near('Balmora', 'Balmora') and pu.near('3,4', '4,5') and not pu.near('3,4', '5,4') and pu.near('-1,-2', '0,-3')
       and not pu.near('Balmora', '3,4') and not pu.near(nil, '3,4') and not pu.near('', ''))
   check('headline: no party -> nothing; anchor -> "In your story"; viewing -> whose',
     pu.headline(nil) == nil and pu.headline({ inParty = false }) == nil
@@ -6405,12 +6405,92 @@ do
       and pls:find('partyUi.setDowned(downedUi.others)', 1, true) ~= nil
       and pls:find('partyUi.setWorld(pwState)', 1, true) ~= nil
       and pls:find("step('partyUi'", 1, true) ~= nil
-      and pls:find("cmd:match('^hud:(%a+):(%a+)$')", 1, true) ~= nil)
+      and pls:find("cmd:match('^hud:(%a+):(%a+)$')", 1, true) ~= nil
+      and pls:find('partyUi.setEnabled(hudWhat, hudOn == \'on\')', 1, true) ~= nil)
   check('no engine UI on the sim peer', pls:find('if not penv and not mp.isSystem() then', 1, true) ~= nil)
   check('partyui.lua is installed by CMake', cm:find('scripts/mp/partyui.lua', 1, true) ~= nil)
   check('the page sends its saved choice and keeps its frame for screen readers',
-    html:find("cmd('hud:party:' + (on ? 'on' : 'off'))", 1, true) ~= nil
-      and html:find('body.omw-hud-party #omw-party.on{', 1, true) ~= nil)
+    html:find("cmd('hud:' + what + ':' + (on ? 'on' : 'off'))", 1, true) ~= nil
+      and html:find("applyHud('party', true); applyHud('compass', true);", 1, true) ~= nil
+      and html:find('body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{', 1, true) ~= nil)
+  package.loaded['scripts.mp.partyui'] = nil
+end
+print('partyui.lua -- the compass strip: bearing, edge pins, downed pings, redraw on move (OT3-296)')
+do
+  package.loaded['scripts.mp.partyui'] = nil
+  local pu = require('scripts.mp.partyui')
+  local function near(a, b) return math.abs(a - b) < 1e-6 end
+  local me = { x = 0, y = 0, yaw = 0 }
+  local r, d = pu.bearing(me, { x = 0, y = 700 }, 0)
+  check('bearing: dead ahead is 0, 700 units is 10 m', near(r, 0) and d == 10)
+  r = pu.bearing(me, { x = 700, y = 0 }, 0)
+  check('bearing: +X is to the right (+pi/2)', near(r, math.pi / 2))
+  r = pu.bearing(me, { x = 700, y = 0 }, math.pi / 2)
+  check('bearing: turning to face it brings it ahead', near(r, 0))
+  r = pu.bearing(me, { x = 0, y = -700 }, 0.1)
+  check('bearing: wraps into -pi..pi', r >= -math.pi and r <= math.pi)
+  local f, e = pu.slot(0)
+  check('slot: ahead is the centre, no arrow', near(f, 0.5) and e == '')
+  f, e = pu.slot(math.pi / 2)
+  check('slot: 90 degrees right is the right end', near(f, 0.96) and e == '')
+  f, e = pu.slot(-3)
+  check('slot: behind-left pins left with an arrow', near(f, 0.04) and e == '<')
+  f, e = pu.slot(3)
+  check('slot: behind-right pins right with an arrow', near(f, 0.96) and e == '>')
+  local members = {
+    { name = 'Bobbington', playerId = 7, cell = '3,4', x = 0, y = 700 },
+    { name = 'Cat', playerId = 8, cell = 'Balmora', x = 0, y = 700 },
+    { name = 'Dee', playerId = 9, cell = '3,4', x = 700, y = 0 },
+    { name = 'Eve' }, -- offline
+  }
+  local m = pu.marks(members, {}, me, '3,4', 0)
+  check('marks: members in our cell only, name cut to six letters',
+    #m == 2 and m[1].text == 'Bobbin 10m' and m[2].text == 'Dee 10m' and not m[1].down, tostring(#m))
+  check('marks: nothing without our position', #pu.marks(members, {}, {}, '3,4', 0) == 0 and #pu.marks(nil, {}, me, '3,4', 0) == 0)
+  local dn = { [8] = { x = 1400, y = 0, cellKey = '5,5', helpAt = 98 }, [9] = { x = 0, y = 0, cellKey = 'Vivec' } }
+  m = pu.marks(members, dn, me, '3,4', 100)
+  local byText = {}
+  for _, k in ipairs(m) do byText[k.text] = k end
+  check('a downed member is marked from where they fell, across exteriors, with the help flag',
+    byText['+ Cat 20m'] and byText['+ Cat 20m'].down and byText['+ Cat 20m'].help, table.concat((function() local t = {} for k in pairs(byText) do t[#t + 1] = k end return t end)(), ';'))
+  check('a downed member in an interior we are not in: no mark, and no standing mark either',
+    #m == 2 and byText['Bobbin 10m'] ~= nil)
+  m = pu.marks(members, { [8] = { x = 0, y = 70, cellKey = '5,5', helpAt = 90 } }, me, '3,4', 100)
+  check('the help flag lasts HELP_S', m[2].help == false)
+  -- The controller: off by default, redraws only when a mark moves or changes, hides when alone.
+  local t, pose, draws, hides = 0, { x = 0, y = 0, yaw = 0 }, 0, 0
+  local c = pu.newCompass({ now = function() return t end, cellKey = function() return '3,4' end, pose = function() return pose end,
+    renderCompass = function() draws = draws + 1 end, hideCompass = function() hides = hides + 1 end })
+  c.setMembers(members)
+  check('compass off by default', c.update(1) == nil and draws == 0)
+  c.setEnabled(true)
+  check('on: draws', c.update(0) ~= nil and draws == 1)
+  c.update(0.2)
+  check('no move, no redraw', draws == 1)
+  pose.yaw = 0.3
+  c.update(0.2)
+  check('turning moves the marks: redraw', draws == 2)
+  pose = nil
+  c.update(0.2)
+  check('no pose: the strip stays (empty), drawn once more', draws == 3)
+  c.setMembers({})
+  c.update(0)
+  check('alone: hidden', hides == 1)
+  c.setMembers(members); c.update(0); c.setEnabled(false)
+  check('switched off: hidden, no work', hides == 2 and c.update(1) == nil)
+  -- The pair player.lua holds: one feed, a switch apiece.
+  local renders, cdraws = 0, 0
+  local hud = pu.newHud({ now = function() return 0 end, cellKey = function() return '3,4' end, pose = function() return me end,
+    render = function() renders = renders + 1 end, hide = function() end,
+    renderCompass = function() cdraws = cdraws + 1 end, hideCompass = function() end })
+  hud.setMembers(members)
+  check('hud: both off by default', hud.active() == false)
+  check('hud: an unknown piece is refused', hud.setEnabled('revive', true) == false and hud.active() == false)
+  check('hud: compass alone', hud.setEnabled('compass', true) and hud.active())
+  hud.update(1)
+  check('hud: only the switched piece draws', cdraws == 1 and renders == 0)
+  hud.setEnabled('party', true); hud.update(1)
+  check('hud: then the frame too', renders == 1)
   package.loaded['scripts.mp.partyui'] = nil
 end
 -- OT3-278 (presence F1-F4): stealth, per-frame position, occlusion and party cues on plates.

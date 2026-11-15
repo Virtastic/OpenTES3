@@ -40,8 +40,8 @@ function M.near(a, b)
     if a == nil or b == nil or a == '' or b == '' then return false end
     a, b = tostring(a), tostring(b)
     if a == b then return true end
-    local ax, ay = a:match('^(-?%d+),(-?%d+)$')
-    local bx, by = b:match('^(-?%d+),(-?%d+)$')
+    local ax, ay = a:match('^(%-?%d+),(%-?%d+)$')
+    local bx, by = b:match('^(%-?%d+),(%-?%d+)$')
     if not (ax and bx) then return false end
     return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
 end
@@ -186,9 +186,136 @@ function M.new(env)
     return self
 end
 
+-- ==== THE COMPASS STRIP (the page's #omw-compass, OT3-120 + the OT3-294 downed pings) ====
+M.C_RATE = 0.1 -- follows the view; a redraw only when a mark moved a whole UI unit
+M.C_W, M.C_H, M.C_TOP = 260, 22, 8
+M.HELP_S = 6
+M.UNITS_PER_M = 70 -- 70 game units ~ 1 m (the page's partyBearing)
+
+-- Bearing of a point from us, relative to where we face, in radians (-pi..pi, 0 = dead ahead,
+-- positive = to the right), and the distance in metres. OpenMW: yaw 0 faces +Y, clockwise.
+function M.bearing(me, other, yaw)
+    local dx, dy = other.x - me.x, other.y - me.y
+    -- atan2(dx, dy) written out: no math.atan2 in Lua 5.4 (browser), and math.atan(y, x) is
+    -- one-argument in LuaJIT (peer) -- the same as player.lua's face yaw.
+    local ang = (dy > 0 and math.atan(dx / dy)) or (dy < 0 and math.atan(dx / dy) + (dx >= 0 and math.pi or -math.pi))
+        or (dx > 0 and math.pi / 2) or (dx < 0 and -math.pi / 2) or 0
+    local rel = ang - (yaw or 0)
+    while rel > math.pi do rel = rel - 2 * math.pi end
+    while rel < -math.pi do rel = rel + 2 * math.pi end
+    return rel, math.floor(math.sqrt(dx * dx + dy * dy) / M.UNITS_PER_M + 0.5)
+end
+
+-- +-90 degrees map onto the strip; beyond that a mark pins to the edge with an arrow, so
+-- "behind you" still reads as left or right. -> fraction across the strip (0..1), edge glyph.
+function M.slot(rel)
+    local half = math.pi / 2
+    local c = math.max(-half, math.min(half, rel))
+    local edge = ''
+    if math.abs(rel) > half then edge = rel < 0 and '<' or '>' end
+    return 0.5 + (c / half) * 0.46, edge
+end
+
+local function isExt(k) return type(k) == 'string' and k:match('^%-?%d+,%-?%d+$') ~= nil end -- '%-': a bare '-' is a quantifier
+
+-- members: PartyUpdate rows; downed: id -> {x, y, cellKey, helpAt, ...}; me = {x, y, yaw}.
+-- A standing member is marked only in our cell (the frame names other cells); a downed one from
+-- where they FELL, also across exteriors (one coordinate space). -> { {frac, text, down, help} }
+function M.marks(members, downed, me, myCell, now)
+    local out = {}
+    if type(members) ~= 'table' or type(me) ~= 'table' or type(me.x) ~= 'number' or type(me.y) ~= 'number' then return out end
+    downed = downed or {}
+    for _, r in ipairs(members) do
+        if type(r) == 'table' then
+            local short = tostring(r.name or '?'):sub(1, 6)
+            local o = type(r.playerId) == 'number' and downed[r.playerId] or nil
+            if o then
+                local same = o.cellKey ~= nil and (o.cellKey == myCell or (isExt(o.cellKey) and isExt(myCell)))
+                if same and type(o.x) == 'number' and type(o.y) == 'number' then
+                    local rel, dist = M.bearing(me, o, me.yaw)
+                    local frac, edge = M.slot(rel)
+                    out[#out + 1] = { frac = frac, text = edge .. '+ ' .. short .. ' ' .. dist .. 'm', down = true,
+                        help = o.helpAt ~= nil and (now or 0) - o.helpAt < M.HELP_S }
+                end
+            elseif type(r.x) == 'number' and type(r.y) == 'number' and (myCell == nil or myCell == '' or r.cell == myCell) then
+                local rel, dist = M.bearing(me, r, me.yaw)
+                local frac, edge = M.slot(rel)
+                out[#out + 1] = { frac = frac, text = edge .. short .. ' ' .. dist .. 'm', down = false, help = false }
+            end
+        end
+    end
+    return out
+end
+
+function M.compassSig(rows, marks)
+    if #rows == 0 then return '' end
+    local parts = { 'on' }
+    for _, k in ipairs(marks) do
+        parts[#parts + 1] = math.floor(k.frac * M.C_W + 0.5) .. ':' .. k.text .. (k.help and '!' or '')
+    end
+    return table.concat(parts, '|')
+end
+
+-- env = { renderCompass(marks), hideCompass(), now(), cellKey(), pose() -> {x, y, yaw} | nil }
+-- Shown while we are in a party with someone (the page: rows.length > 0), even with no marks.
+function M.newCompass(env)
+    local self = { enabled = false, members = {}, downed = {}, acc = M.C_RATE, drawnSig = nil }
+    local function now() return env.now and env.now() or 0 end
+    function self.setEnabled(on)
+        self.enabled = on == true
+        self.acc = M.C_RATE
+        if not self.enabled and self.drawnSig ~= nil then env.hideCompass(); self.drawnSig = nil end
+    end
+    function self.setMembers(list) self.members = type(list) == 'table' and list or {}; self.acc = M.C_RATE end
+    function self.setDowned(others)
+        local t, m = now(), {}
+        for _, o in ipairs(type(others) == 'table' and others or {}) do
+            if type(o) == 'table' and type(o.id) == 'number' then
+                m[o.id] = { x = o.x, y = o.y, cellKey = o.cellKey,
+                    helpAt = tonumber(o.helpAgoMs) and (t - o.helpAgoMs / 1000) or nil }
+            end
+        end
+        self.downed = m
+        self.acc = M.C_RATE
+    end
+    -- -> the marks drawn (or nil when nothing was done)
+    function self.update(dt)
+        if not self.enabled then return nil end
+        self.acc = self.acc + (dt or 0)
+        if self.acc < M.C_RATE then return nil end
+        self.acc = 0
+        local myCell = env.cellKey and env.cellKey() or nil
+        local me = env.pose and env.pose() or nil
+        local marks = M.marks(self.members, self.downed, me, myCell, now())
+        local s = M.compassSig(self.members, marks)
+        if s == self.drawnSig then return marks end
+        if s ~= '' then env.renderCompass(marks) else env.hideCompass() end
+        self.drawnSig = s ~= '' and s or nil
+        return marks
+    end
+    return self
+end
+
+-- Both pieces behind one object for player.lua: the same state feeds each, a switch apiece.
+function M.newHud(env)
+    local hud = { frame = M.new(env), compass = M.newCompass(env) }
+    function hud.setMembers(list) hud.frame.setMembers(list); hud.compass.setMembers(list) end
+    function hud.setDowned(others) hud.frame.setDowned(others); hud.compass.setDowned(others) end
+    function hud.setWorld(w) hud.frame.setWorld(w) end
+    -- what = 'party' | 'compass'; -> true when it named a piece
+    function hud.setEnabled(what, on)
+        if what == 'party' then hud.frame.setEnabled(on) return true end
+        if what == 'compass' then hud.compass.setEnabled(on) return true end
+        return false
+    end
+    function hud.active() return hud.frame.enabled or hud.compass.enabled end
+    function hud.update(dt) hud.frame.update(dt); hud.compass.update(dt) end
+    return hud
+end
+
 -- The real engine environment, built lazily so the module loads (and is testable) without it.
--- cellKey is the player script's (shared.cellKeyOf(self.cell)), passed in.
-function M.engineEnv(cellKey)
+-- cellKey is the player script's (shared.cellKeyOf(self.cell)), pose its {x, y, yaw}; passed in.
+function M.engineEnv(cellKey, pose)
     local okMp, mpapi = pcall(require, 'openmw.mp')
     if okMp and mpapi and mpapi.isSystem and mpapi.isSystem() then error('partyui: no UI on the sim peer') end
     local ui = require('openmw.ui')
@@ -224,9 +351,37 @@ function M.engineEnv(cellKey)
             props = { position = util.vector2(M.X, M.Y), size = util.vector2(lay.w, lay.h), visible = true },
             content = ui.content(content) }
     end
+    -- The compass strip: a panel, a centre tick, one text per mark (anchored on its centre).
+    local cel = nil
+    local function buildCompass(marks)
+        local content = { image(0, 0, M.C_W, M.C_H, C.panel, 0.6), image(math.floor(M.C_W / 2), 0, 1, M.C_H, C.head, 1) }
+        for _, k in ipairs(marks) do
+            if k.help then
+                content[#content + 1] = { type = ui.TYPE.Image, props = { resource = white, color = util.color.rgb(0, 0, 0), alpha = 0.5,
+                    position = util.vector2(math.floor(k.frac * M.C_W), 2), size = util.vector2(#k.text * 7 + 6, M.C_H - 4),
+                    anchor = util.vector2(0.5, 0) } }
+            end
+            content[#content + 1] = { type = ui.TYPE.Text, props = { text = k.text,
+                position = util.vector2(math.floor(k.frac * M.C_W), math.floor(M.C_H / 2)), anchor = util.vector2(0.5, 0.5),
+                textSize = 13, textColor = k.help and C.head or (k.down and C.down or C.name),
+                textShadow = true, textShadowColor = util.color.rgb(0, 0, 0) } }
+        end
+        return { layer = 'HUD', type = ui.TYPE.Widget,
+            props = { relativePosition = util.vector2(0.5, 0), anchor = util.vector2(0.5, 0), position = util.vector2(0, M.C_TOP),
+                size = util.vector2(M.C_W, M.C_H), visible = true },
+            content = ui.content(content) }
+    end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
         cellKey = cellKey,
+        pose = pose,
+        renderCompass = function(marks)
+            local layout = buildCompass(marks)
+            if cel then cel.layout = layout; cel:update() else cel = ui.create(layout) end
+        end,
+        hideCompass = function()
+            if cel then cel.layout.props.visible = false; cel:update() end
+        end,
         render = function(lay)
             local layout = build(lay)
             if el then el.layout = layout; el:update() else el = ui.create(layout) end
@@ -234,7 +389,10 @@ function M.engineEnv(cellKey)
         hide = function()
             if el then el.layout.props.visible = false; el:update() end
         end,
-        destroy = function() if el then el:destroy(); el = nil end end,
+        destroy = function()
+            if el then el:destroy(); el = nil end
+            if cel then cel:destroy(); cel = nil end
+        end,
     }
 end
 

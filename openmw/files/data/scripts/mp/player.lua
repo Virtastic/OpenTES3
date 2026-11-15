@@ -23,7 +23,7 @@ local nameplates = require('scripts.mp.nameplates')
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
-local partyUi = nil -- OT3-296: the party frame in the engine GUI (built below; off until hud:party:on)
+local partyUi = nil -- OT3-296: party frame + compass in the engine GUI (built below; off until hud:<what>:on)
 -- ==== OT3-273 PARTY WORLD: BEGIN -- whose story we are in (scripts/mp/partyworld.lua) ====
 -- One table for the page, folded from PhaseShift and PartyState.phase; mirrored as partyWorld
 -- (the page's party-frame line, toast and Stories panel) and phaseShift (the scenario harness).
@@ -163,21 +163,28 @@ local pressUntil = 0
 local pendingTestEquip = nil -- harness 'equip:<id>:<slot>': equip once the grant lands
 
 local function cellKey() return shared.cellKeyOf(self.cell) end
--- OT3-296: the engine-GUI party frame. The state is fed always (cheap: a few table writes per
+-- OT3-296: the engine-GUI party frame and compass. The state is fed always (cheap: a few table writes per
 -- event); the widgets are built only on the first draw after the page turned it on, and never
 -- on the sim peer.
 do
     local partyui = require('scripts.mp.partyui')
     local penv = nil
+    local function pose()
+        local p = self.position
+        return { x = p.x, y = p.y, yaw = self.rotation:getYaw() }
+    end
     local function engine()
-        if not penv and not mp.isSystem() then penv = partyui.engineEnv(cellKey) end
+        if not penv and not mp.isSystem() then penv = partyui.engineEnv(cellKey, pose) end
         return penv
     end
-    partyUi = partyui.new({
+    partyUi = partyui.newHud({
         now = function() return core.getRealTime() end,
         cellKey = function() return cellKey() end,
+        pose = pose,
         render = function(lay) local e = engine(); if e then e.render(lay) end end,
         hide = function() if penv then penv.hide() end end,
+        renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end end,
+        hideCompass = function() if penv then penv.hideCompass() end end,
         destroy = function() if penv then penv.destroy() end end,
     })
 end
@@ -996,7 +1003,7 @@ local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
     downed = true, revive = true, -- OT3-294
     touch = true, -- OT3-296: on-screen controls; only what the keys do (touch.lua)
-    hud = true } -- OT3-296: party frame (and later pieces) in the engine GUI (partyui.lua)
+    hud = true } -- OT3-296: party frame and compass in the engine GUI (partyui.lua)
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
 -- OT3-404: the quest bot. 'bot:...' commands talk to an NPC, pick topics and choices and use the
@@ -1239,11 +1246,10 @@ local function dispatch(cmd)
             if plates then plates.setEnabled(platesOn) end
         end
         -- OT3-296: in-play HUD pieces drawn by the engine GUI instead of the page, one switch
-        -- each while both exist ('hud:party:on|off'; the page persists the choice).
+        -- each while both exist ('hud:party|compass:on|off'; the page persists the choice).
         local hudWhat, hudOn = cmd:match('^hud:(%a+):(%a+)$')
-        if hudWhat == 'party' and partyUi then
-            partyUi.setEnabled(hudOn == 'on')
-            mp.set('hudParty', hudOn == 'on' and 'on' or 'off')
+        if hudWhat and partyUi and partyUi.setEnabled(hudWhat, hudOn == 'on') then
+            mp.set('hud_' .. hudWhat, hudOn == 'on' and 'on' or 'off') -- the scenarios read it back
         end
         local learnTopic = cmd:match('^topic:(.+)$')
         if learnTopic then
@@ -1857,7 +1863,7 @@ local script = {
             end
             return function(dt) -- runs while paused too — the harness must not stall in menus
                 if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
-                if partyUi and partyUi.enabled then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
+                if partyUi and partyUi.active() then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0
                 step('pollCommands', pollCommands)

@@ -4612,9 +4612,9 @@ window.omw = (function(){
 /* OT3-278 layout contract: overlays step aside while a full engine window is open, and the chat
    feed sits above the HUD's minimap + effect icons (--omw-hud-reserve-b, from omwHudLayout). */
 body.omw-engine-window #omw-party.on, body.omw-engine-window #omw-compass.on{ display:none; }
-/* OT3-296: the game draws the party frame (scripts/mp/partyui.lua); this one stays as a visually
-   hidden region so screen readers still read the party state. */
-body.omw-hud-party #omw-party.on{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
+/* OT3-296: the game draws the party frame / compass (scripts/mp/partyui.lua); these stay as
+   visually hidden regions so screen readers still read the party state. */
+body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
   overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }
 #omw-party .pm{ margin:4px 0; } #omw-party .pn{ font-weight:600; } #omw-party .pc{ opacity:.7; font-size:11px; }
@@ -5565,19 +5565,21 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try { localStorage.setItem('omw.plates', on ? '1' : '0'); } catch(e){}
     cmd('plates:' + (on ? 'on' : 'off'));
   }
-  // OT3-296: the party frame drawn by the game's own GUI instead of this page. Off by default
-  // during the switch; remembered per browser like the nameplates.
-  function hudPartyOn(){
-    try { return localStorage.getItem('omw.hudParty') === '1'; } catch(e){ return false; }
+  // OT3-296: the party frame and the compass drawn by the game's own GUI instead of this page
+  // (scripts/mp/partyui.lua). Off by default during the switch; remembered per browser like the
+  // nameplates. what = 'party' | 'compass'.
+  var HUD_KEYS = { party: 'omw.hudParty', compass: 'omw.hudCompass' };
+  function hudOn(what){
+    try { return localStorage.getItem(HUD_KEYS[what]) === '1'; } catch(e){ return false; }
   }
-  function applyHudParty(send){
-    var on = hudPartyOn();
-    document.body.classList.toggle('omw-hud-party', on);
-    if (send) cmd('hud:party:' + (on ? 'on' : 'off'));
+  function applyHud(what, send){
+    var on = hudOn(what);
+    document.body.classList.toggle('omw-hud-' + what, on);
+    if (send) cmd('hud:' + what + ':' + (on ? 'on' : 'off'));
   }
-  function setHudParty(on){
-    try { localStorage.setItem('omw.hudParty', on ? '1' : '0'); } catch(e){}
-    applyHudParty(true);
+  function setHud(what, on){
+    try { localStorage.setItem(HUD_KEYS[what], on ? '1' : '0'); } catch(e){}
+    applyHud(what, true);
   }
   function setChatHidden(v){
     try { localStorage.setItem('omw.chatHidden', v ? '1' : '0'); } catch(e){}
@@ -6017,20 +6019,23 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       plRow.appendChild(el('div','setlbl','Nameplates'));
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
-      // OT3-296: party frame drawn by the game (scales with the game's UI, stays while the mouse is captured).
-      var hpRow = el('div','setrow');
-      var hpBtn = el('button','btn', hudPartyOn() ? 'Drawn by the game' : 'Drawn by the page');
-      hpBtn.setAttribute('data-t','hud-party-toggle');
-      hpBtn.setAttribute('aria-pressed', hudPartyOn() ? 'true' : 'false');
-      hpBtn.onclick = function(){
-        setHudParty(!hudPartyOn());
-        hpBtn.textContent = hudPartyOn() ? 'Drawn by the game' : 'Drawn by the page';
-        hpBtn.setAttribute('aria-pressed', hudPartyOn() ? 'true' : 'false');
-        setStatus(hudPartyOn() ? 'The game draws the party frame (preview).' : 'The page draws the party frame.');
-      };
-      hpRow.appendChild(el('div','setlbl','Party frame'));
-      hpRow.appendChild(hpBtn);
-      sec.appendChild(hpRow);
+      // OT3-296: party frame and compass drawn by the game (scale with the game's UI, stay while
+      // the mouse is captured). A preview while both exist.
+      [['party', 'Party frame', 'the party frame'], ['compass', 'Party compass', 'the party compass']].forEach(function(h){
+        var hRow = el('div','setrow');
+        var hBtn = el('button','btn', hudOn(h[0]) ? 'Drawn by the game' : 'Drawn by the page');
+        hBtn.setAttribute('data-t','hud-' + h[0] + '-toggle');
+        hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
+        hBtn.onclick = function(){
+          setHud(h[0], !hudOn(h[0]));
+          hBtn.textContent = hudOn(h[0]) ? 'Drawn by the game' : 'Drawn by the page';
+          hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
+          setStatus(hudOn(h[0]) ? 'The game draws ' + h[2] + ' (preview).' : 'The page draws ' + h[2] + '.');
+        };
+        hRow.appendChild(el('div','setlbl',h[1]));
+        hRow.appendChild(hBtn);
+        sec.appendChild(hRow);
+      });
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
 
@@ -7041,7 +7046,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The lines carried across a world switch are on screen before anyone speaks.
       if (ready && chatPrior.length) renderFeed();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
-      if (ready) applyHudParty(true); // OT3-296: and the party frame's
+      if (ready) { applyHud('party', true); applyHud('compass', true); } // OT3-296: and the party frame's / compass's
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
     }
