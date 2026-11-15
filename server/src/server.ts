@@ -891,6 +891,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setInventoryDebit(debitInventory);
   world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
+  world.pickpocket.mode = config.limits.pickpocketCheck; // OT3-386
   world.creditBack = (player, recordId, count) => {
     playerStore.update(player.charId, (doc) => {
       const inv = (doc.inventory ??= []);
@@ -2498,6 +2499,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onVariantDeath = (d) => { if (!forks.onDeath(d)) escorts.onDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
+  world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386
   // OT3-270: no phase tables -> isPhaseRef is false everywhere -> only story actors count.
   world.storyRelevant = (cellKey, refKey, recordId) => contentTable.isPhaseRef(cellKey, refKey)
     || (recordId !== undefined && contentTable.storyActors.has(recordId));

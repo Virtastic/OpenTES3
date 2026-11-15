@@ -931,7 +931,7 @@ do
   local c2i = o:match('local function countsToItems%(counts%)(.-)\nend') or ''
   check('ContainerOpen contents / put-take ids go out through worldmp.toNet', c2i:find('worldmp.toNet(id)', 1, true) ~= nil)
   -- OT3-126: a merchant's first open reports which entries restock, in wire form.
-  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen%)(.-)\nend') or ''
+  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick%)(.-)\nend') or ''
   check('ContainerOpen carries the record\'s restockingItems (toNet) for a live merchant',
     ocn:find('.restockingItems', 1, true) ~= nil and ocn:find('worldmp.toNet(id)', 1, true) ~= nil
       and ocn:find('restocking = restocking', 1, true) ~= nil,
@@ -8293,7 +8293,7 @@ do
     lb:find('e["order"] = true;', 1, true) ~= nil and lb:find('e["value"] = n.mValue;', 1, true) ~= nil
     and lb:find('n.mKind == "ai") // ai: a wander', 1, true) ~= nil and lb:find('api["castSpell"]', 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  check('global.lua merges the scriptorders handlers', gl:find("require('scripts.mp.scriptorders'), require('scripts.mp.ghosts') })", 1, true) ~= nil)
+  check('global.lua merges the scriptorders handlers', gl:find("require('scripts.mp.scriptorders'), require('scripts.mp.ghosts'), require('scripts.mp.pickpocket') })", 1, true) ~= nil)
   check('scriptorders.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptorders.lua', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller sums a relative order while it waits', av:find("local relative = (n.kind == 'aisetting' or n.kind == 'stat')", 1, true) ~= nil)
@@ -8415,6 +8415,66 @@ do
   package.loaded['scripts.mp.actors'] = nil
   package.loaded['scripts.mp.combat'] = nil
   package.loaded['scripts.mp.scriptorders'] = nil
+
+  -- OT3-386: the holder rolls a pickpocket with the engine's formula (pickpocket.cpp) on the
+  -- authoritative actor and the thief's avatar, and answers PickpocketVerdict.
+  env = stubs.install({ system = true })
+  do
+    local thief = { id = 'av7' }
+    local victim = { id = 'npc1' }
+    local per = {
+      av7 = { agility = 50, luck = 40, sneak = 60, fat = { base = 100, modifier = 0, current = 100 } },
+      npc1 = { agility = 30, luck = 30, sneak = 10, fat = { base = 100, modifier = 0, current = 100 } },
+    }
+    local function attr(name) return function(a) return { modified = per[a.id][name] } end end
+    env.types.Actor.stats.attributes = { agility = attr('agility'), luck = attr('luck') }
+    env.types.NPC.stats.skills = { sneak = attr('sneak') }
+    env.types.Actor.stats.dynamic.fatigue = function(a) return per[a.id].fat end
+    env.types.Actor.inventory = function() return { find = function(_, id)
+      if id == 'ring_x' then return { type = { record = function() return { value = 100 } end } } end
+    end } end
+    local gm = { fFatigueBase = 1.25, fFatigueMult = 0.5, iPickMinChance = 5, iPickMaxChance = 75, fPickPocketMod = 0.3 }
+    env.core.getGMST = function(n) return gm[n] end
+    package.loaded['scripts.mp.actors'] = {
+      actorOf = function(d) return d.ref == 'R' and victim or nil end,
+      playerObjOf = function(id) return id == 7 and thief or nil end,
+    }
+    package.loaded['scripts.mp.pickpocket'] = nil
+    local pp = require('scripts.mp.pickpocket')
+    -- x = (0 + 10 + 4 + 60) * 1.25 = 92.5; y(0) = (6 + 3 + 10) * 1.25 = 23.75; t = 161.25 -> 75.
+    local det, chance = pp.roll(thief, victim, 0, function() return 75 end)
+    check('pickpocket roll: a cheap take by a good thief caps at iPickMaxChance (roll 75 passes)', det == false and chance == 76)
+    det = pp.roll(thief, victim, 0, function() return 76 end)
+    check('...and a roll over the cap is detected', det == true)
+    -- valueTerm 10 * 0.3 * 100 = 300: y = 323 * 1.25 = 403.75; t < 60/5 -> limit 12.
+    det, chance = pp.roll(thief, victim, 300, function() return 12 end)
+    check('a costly item drops to the iPickMinChance floor (sneak / 5)', det == false and chance == 13)
+    per.av7.fat.current = 0 -- exhausted thief: fatigue term 0.75
+    det, chance = pp.roll(thief, victim, 0, function() return 0 end)
+    check('fatigue lowers the thief\'s term (55.5*2 - 23.75 = 87.25 -> still capped at 75)', chance == 76)
+    per.av7.fat.current = 100
+    local n0 = #env.calls.events
+    pp.handlers.MP_PickpocketRoll({ ref = 'R', cellKey = '0,0', by = 7, itemId = 'ring_x', n = 1, rollId = 5 })
+    local ev = env.calls.events[#env.calls.events]
+    check('the holder answers PickpocketVerdict with its roll and the chance',
+      #env.calls.events == n0 + 1 and ev.name == 'PickpocketVerdict' and ev.body.rollId == 5
+      and type(ev.body.detected) == 'boolean' and ev.body.chance == 13)
+    pp.handlers.MP_PickpocketRoll({ ref = 'R', cellKey = '0,0', by = 8, itemId = 'ring_x', n = 1, rollId = 6 })
+    ev = env.calls.events[#env.calls.events]
+    check('no avatar for the thief: unrolled, said why', ev.body.rollId == 6 and ev.body.unrolled == true and ev.body.why == 'no-avatar')
+    env = stubs.install({ system = false })
+    package.loaded['scripts.mp.pickpocket'] = nil
+    pp = require('scripts.mp.pickpocket')
+    pp.handlers.MP_PickpocketRoll({ ref = 'R', cellKey = '0,0', by = 7, itemId = 'ring_x', n = 1, rollId = 7 })
+    check('a client never rolls for the server', #env.calls.events == 0)
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.pickpocket'] = nil
+  end
+  local objSrc = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('objects.lua marks a pickpocket window\'s takes (pick = true)',
+    objSrc:find("pick = mode == 'Container' or nil", 1, true) ~= nil
+    and objSrc:find("if bw and bw.pick and op == 'take' then body.pick = true end", 1, true) ~= nil)
+  check('pickpocket.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/pickpocket.lua', 1, true) ~= nil)
 
   -- companion.lua applies the self-gated parts.
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')

@@ -40,6 +40,11 @@ export class QuestLoot<P> {
     return (this.d.doc(charId)?.questLoot ?? []).includes(key);
   }
 
+  /** OT3-386: has the character already taken this quest item from this ref? */
+  hasTaken(charId: string, cellKey: string, refKey: string, itemId: string): boolean {
+    return !!charId && this.has(charId, `${cellKey}|${refKey}|${itemId.toLowerCase()}`);
+  }
+
   /** The character took this quest item from a container or corpse (it never depletes). */
   noteTaken(charId: string, cellKey: string, refKey: string, itemId: string): void {
     this.note(charId, `${cellKey}|${refKey}|${itemId.toLowerCase()}`);

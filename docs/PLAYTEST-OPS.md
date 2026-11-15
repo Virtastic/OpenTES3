@@ -93,6 +93,7 @@ only after the session data below says so.
 | Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | no honest reaches past 3000 u |
 | Fine paid outside an arrest (`[rules] fineGuardCheck`) | observe | counted, logged | log `quest.crime_drop_nonguard` | guards resolve reliably |
 | NPC position claims (`[limits] positionClaimCheck`) | observe (OT3-421) | a claim with no cause is counted and applied | `omwmp_wire_checks_total{check="position"}` | after a playtest whose counters show no false refusals |
+| Pickpocket detection rolled by the peer (`[limits] pickpocketCheck`, OT3-386) | observe | take goes through, verdict counted; log `world.pickpocket_tally` per character (takes vs expected successes) | `omwmp_pickpocket_checks_total{result}` | a session's tallies show honest thieves near their expected count; a repeat quest-item pickpocket (`quest_repeat_refused`) is refused in every mode |
 | Merchant purse changes (`[economy] merchantGoldCheck`) | enforce (default) | (enforce: needs the merchant conversation) | `omwmp_merchant_gold_refused_total` | already on |
 | Unheld/unknown puts into shared stock (`[economy] refuseUnownedPuts`) | on (default) | (refused; a private chest only counts) | `omwmp_unowned_puts_total{row}` | already on |
 | Trades by contained accounts (`[economy] containTrade`) | on (default) | (contained accounts cannot hand items over) | log `contain.trade_refused` | already on |

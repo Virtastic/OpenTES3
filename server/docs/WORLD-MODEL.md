@@ -383,7 +383,9 @@ reported, but no code comment states it.
   escort (escort.ts).
 - A per-viewer `moved` to another cell is expressed as hidden at home plus `foreign` at the
   destination. A same-cell `moved` projects to nothing on the peer (facts.ts).
-- Pickpocketing a live NPC is not arbitrated: it reads the viewer's local copy (inventory.ts).
+- Pickpocketing a live NPC shows the viewer's local copy (inventory.ts); each take is a
+  ContainerOpRequest marked `pick`, rolled by the cell's holder (OT3-386, core/pickpocket.ts:
+  observe by default), and a quest item is lifted once per character (the questLoot ledger).
 - Variants are runtime state: a server restart loses every fork and escort, and the fact sweep
   resets them as above.
 - A relocated NPC's return home needing a relog: **unverified**.

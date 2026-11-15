@@ -11,8 +11,9 @@
 // per-character `views`) overrides that copy absolutely (objects.lua setContainerContents ->
 // reconcile) whenever it is sent: in WorldCellState / CellSnapshotReplace `containers`, in the
 // ContainerState answering a ContainerOpen (chest, corpse, barter), and per item in
-// ContainerUpdate. Pickpocketing a LIVE NPC is not arbitrated at all: it reads the viewer's local
-// copy, which the cell state's row (if any) last set.
+// ContainerUpdate. Pickpocketing a LIVE NPC reads the viewer's local copy, which the cell state's
+// row (if any) last set; its takes are ContainerOpRequests marked `pick`, whose detection the
+// cell's holder rolls (OT3-386, core/pickpocket.ts).
 //
 // So THE VIEWER'S CONTENTS of ref R = (their own view, else the shared row) + the invDelta that
 // the viewer's EFFECTIVE world (worldstate viewerOf: stronghold host > party anchor > own) holds

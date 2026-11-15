@@ -608,6 +608,14 @@ export const metrics = {
     new Counter('omwmp_merchant_gold_refused_total',
       'Merchant purse ops failing the barter check ([economy] merchantGoldCheck; refused only in enforce).', ['why', 'mode']),
   ),
+  // OT3-386 (core/pickpocket.ts): the peer's detection roll on a pickpocket take, and the
+  // per-character quest-item ledger on a take from a shared row. result: clear, detected_observed,
+  // detected_refused, unrolled (no holder / timeout / peer could not resolve), quest_repeat_refused
+  // (a pickpocket take of a quest item this character already took), quest_repeat_observed.
+  pickpocketChecks: reg(
+    new Counter('omwmp_pickpocket_checks_total',
+      'Pickpocket takes judged by the peer roll and the quest-item ledger, by result.', ['result']),
+  ),
   unownedPuts: reg(
     new Counter('omwmp_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),

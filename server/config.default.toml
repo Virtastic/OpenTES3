@@ -551,6 +551,12 @@ itemSourceCheck = "observe"
 # vampirism/lycanthropy/corprus without a journal write (a curse: or a Remove Curse effect).
 # PLAYTEST: keep "observe" (see the OT3-322 cure-cause notes: not every honest path is matched).
 cureCheck = "observe"
+# OT3-386: a pickpocket take from a live NPC is rolled by the cell's holder (the sim peer owns the
+# NPC and the thief's avatar; the thief's own engine only rolls against a puppet). "observe" =
+# the verdict is counted (omwmp_pickpocket_checks_total) and logged, the take goes through;
+# "enforce" = a take the peer's roll detects is refused; "off" = the peer is not asked. A
+# repeat pickpocket of a quest item the character already took is refused in every mode.
+pickpocketCheck = "observe"
 # OT3-278: faction rank is client-declared. A FactionUpdate is implausible when it names a
 # faction no content defines, a rank past that faction's ranks, a rise of more than one rank at
 # once, or a join / promotion / reinstatement with no dialogue or journal write by that player in

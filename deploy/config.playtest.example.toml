@@ -51,6 +51,9 @@ sameCellJump = "observe"
 # Cure with no cause the server saw: "observe" = counted and applied. (Cures with a cause, and
 # the per-attribute budget for causeless ones, behave the same in both modes.)
 cureCheck = "observe"
+# OT3-386: pickpocket takes rolled by the peer: "observe" = counted and logged, the take goes
+# through. (A repeat pickpocket of a quest item the character already took is refused either way.)
+pickpocketCheck = "observe"
 # Message-rate burst: 5 s of msgsPerSec, so a lag spike's backlog is not a kick (a kick needs a
 # 3 s sustained overrun). Same as the default; listed so nobody lowers it.
 msgsBurst = 300

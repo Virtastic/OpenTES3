@@ -33,6 +33,7 @@ import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
+import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
@@ -831,6 +832,8 @@ export class WorldState {
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
+  /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
+  questItemTakenBefore?: (p: Player, cellKey: string, refKey: string, itemId: string) => boolean;
   /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
   storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
@@ -1175,6 +1178,13 @@ export class WorldState {
     roster: { get: (id) => this.roster.get(id) },
     relay: (cellKey, exceptId, name, body, refKey) => this.relayActor(cellKey, exceptId, name, body, refKey),
     present: (p, cellKey, refKey) => this.refPresentFor(p, cellKey, refKey),
+  });
+
+  /** OT3-386: the holder's detection roll on a pickpocket take (core/pickpocket.ts). */
+  readonly pickpocket = new PickpocketRolls({
+    holderOf: (cellKey) => this.authority.holderOf(cellKey),
+    player: (id) => this.roster.get(id),
+    variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
   });
 
   readonly scriptOrders = new ScriptOrders({
@@ -1544,6 +1554,11 @@ export class WorldState {
   // Sync router called from the connection; returns true when `name` is ours.
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {
     if (name === 'ActorForkRequest') { this.forkRequest(player, value); return true; } // OT3-269
+    if (name === 'PickpocketVerdict') { // OT3-386: the holder's answer to a PickpocketRoll
+      if (value instanceof Map) this.pickpocket.onVerdict(player, value);
+      else this.invalid(player, name);
+      return true;
+    }
     if (ACTOR_EVENTS.has(name)) {
       const body = value instanceof Map ? value : undefined;
       if (!body) this.invalid(player, name);
@@ -1599,6 +1614,34 @@ export class WorldState {
           const opId = finite(body.get('opId'));
           if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
           break;
+        }
+        // OT3-386: a pickpocket take (the client's watch was a Container window on a live actor)
+        // is rolled by the holder, which owns the NPC; under enforce the take waits for it.
+        if (!player.system && body.get('op') === 'take' && body.get('pick') === true && this.pickpocket.mode !== 'off') {
+          const ref = parseObjRef(body);
+          const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+          const itemId = str(body.get('itemId'), MAX_RECORD_ID);
+          const n = itemCount(body.get('n'), itemId);
+          if (ref && cellKey && itemId && n !== undefined) {
+            const enforce = this.pickpocket.mode === 'enforce';
+            const rolled = this.pickpocket.roll(player, ref, cellKey, itemId, n).then((v) => {
+              this.pickpocket.noteOutcome(v, enforce && v === 'detected');
+              return v;
+            });
+            if (enforce) {
+              void rolled.then((v) => {
+                if (v === 'detected') {
+                  log('info', 'world.pickpocket_refused', { thief: player.name, cellKey, key: ref.key, itemId, n });
+                  this.undoAcquired(player, itemId, n);
+                  const opId = finite(body.get('opId'));
+                  if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: 'detected', stateSeq: 0 });
+                  return;
+                }
+                this.enqueue(() => this.containerOpWith(player, body, pre), this.laneOf(body));
+              });
+              break;
+            }
+          }
         }
         this.enqueue(() => this.containerOpWith(player, body, pre), this.laneOf(body));
         break;
@@ -4080,6 +4123,17 @@ export class WorldState {
     await this.containerOpWith(player, body, pre);
   }
 
+  /** A refused take: the client's 0.25 s acquisition diff already credited pendingAcquired and
+   *  the undo it does on the refusal never debits it (#235), so take it back here. */
+  private undoAcquired(player: Player, itemId: string, n: number): void {
+    const led = player.pendingAcquired;
+    const had = led?.get(itemId) ?? 0;
+    if (led && had > 0) {
+      if (had > n) led.set(itemId, had - n);
+      else led.delete(itemId);
+    }
+  }
+
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean }): Promise<boolean | void> {
@@ -4220,14 +4274,27 @@ export class WorldState {
         // pendingAcquired; the undo it does on this refusal never debits it (#235), so a
         // disconnect before the next snapshot folded the credit into the doc -- a dup with
         // the race winner.
-        const led = player.pendingAcquired;
-        const had = led?.get(itemId) ?? 0;
-        if (led && had > 0) {
-          if (had > n) led.set(itemId, had - n);
-          else led.delete(itemId);
-        }
+        this.undoAcquired(player, itemId, n);
         reply(false, 'gone', view.stateSeq); // losing racer / stale client view
         return;
+      }
+      // OT3-386: A SHARED ROW KEEPS ITS QUEST ITEM, SO THE LEDGER BOUNDS IT. Every character
+      // gets its own copy (DECISIONS-V2 OT3-410), once: a live NPC's row (pickpocket) or a
+      // merchant's never loses it, and without this the same character lifted the same quest
+      // item off the same NPC again and again (re-entering the cell restores it on their screen).
+      // A pickpocket repeat is a free copy and is refused; any other repeat from a shared row (a
+      // merchant: buy, sell back, buy again is honest) is only counted. A quest gift the
+      // character's own world added (fromDelta) is theirs to take.
+      if (shared && plan.fromDelta === 0 && this.questItems.has(itemId.toLowerCase()) && !player.system && player.charId
+          && this.questItemTakenBefore?.(player, cellKey, ref.key, itemId.toLowerCase())) {
+        const pick = body.get('pick') === true;
+        metrics.pickpocketChecks.inc({ result: pick ? 'quest_repeat_refused' : 'quest_repeat_observed' });
+        log('warn', 'world.quest_item_repeat', { by: player.name, charId: player.charId, cellKey, key: ref.key, itemId, pick, refused: pick });
+        if (pick) {
+          this.undoAcquired(player, itemId, n);
+          reply(false, 'taken', view.stateSeq);
+          return;
+        }
       }
       if (!player.system) player.questTriggerAt = Date.now(); // OnPCAdd (quests.ts guestWriteUnbacked)
       itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278: every ok take below

@@ -689,7 +689,7 @@ end
 -- declared before openContainerNow, which reads it (a later `local` left it an undefined global there)
 local harvestTaken = {} -- obj.id -> {recordId -> n}: OT3-278, a harvest the deferred open reports as takes
 
-local function openContainerNow(object, now, live, packAtOpen)
+local function openContainerNow(object, now, live, packAtOpen, pick)
     if not (object and object:isValid()) then return end
     local snapshot = snapshotContainer(object, live)
     -- A merchant's purse rides the open alongside its stock: same object, same refKey, and it
@@ -749,7 +749,7 @@ local function openContainerNow(object, now, live, packAtOpen)
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -767,6 +767,7 @@ local function openContainerNow(object, now, live, packAtOpen)
             -- the harvest is reported below, not by the diff.
             pack = (not harvested and packAtOpen) or packSnapshot(),
             live = live, -- a merchant stays alive while we watch it; a corpse does not
+            pick = pick or nil, -- OT3-386: a pickpocket's Container window, not a Barter
             gold = gold, -- baseline to diff the purse against when the window closes
             -- Poll on the NEXT tick, not a quarter second from now. A harvest can resolve and the
             -- object can go away inside that gap, and the take is then unreportable.
@@ -822,7 +823,10 @@ function objects.onBarterOpen(merchant, mode)
     if not (merchant and merchant:isValid()) then return end
     local now = core.getRealTime()
     local pack = packSnapshot()
-    containerOpenPending[merchant.id] = { obj = merchant, at = now + CONTAINER_OPEN_DELAY, live = true, pack = pack }
+    -- OT3-386: a Container window on a live actor is a PICKPOCKET: its takes are marked so the
+    -- server has the peer (which owns the NPC) roll the detection.
+    containerOpenPending[merchant.id] = { obj = merchant, at = now + CONTAINER_OPEN_DELAY, live = true, pack = pack,
+        pick = mode == 'Container' or nil }
     if barterSession and barterSession.obj == merchant then
         barterSession.barter = barterSession.barter or mode == 'Barter'
     else
@@ -1731,6 +1735,8 @@ handlers.MP_ContainerOpResult = function(data)
             unowned = 'That was refused: the world does not think you are carrying it.',
             trade_locked = 'That is on the table in your trade: take it off the offer first.',
             refused = 'The merchant does not agree to that.',
+            detected = 'You were noticed: it stays where it was.', -- OT3-386: the peer's pickpocket roll
+            taken = 'You already lifted that one from them.', -- OT3-386: a quest item, once per character
         }
         deps.noticeFn(why[tostring(data.reason or '')]
             or (op.op == 'take' and 'You could not take that.' or 'That would not go in.'))
@@ -2323,7 +2329,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end
@@ -2511,6 +2517,7 @@ function objects.sendContainerOp(obj, op, itemId, n)
         bw.ops[#bw.ops + 1] = opCounter
     end
     local body = { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKeyOfObj(obj) }
+    if bw and bw.pick and op == 'take' then body.pick = true end -- OT3-386: the peer rolls it
     for k, v in pairs(addr) do body[k] = v end
     outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter

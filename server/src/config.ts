@@ -438,6 +438,10 @@ export interface Config {
     // OT3-322: core/curecheck.ts. observe = a client cure with no server-seen cause is counted,
     // logged and applied; enforce = refused. The combat-window and budget rules apply in both.
     cureCheck: 'observe' | 'enforce';
+    // OT3-386: core/pickpocket.ts. A pickpocket take is rolled by the cell's holder (the peer owns
+    // the NPC). observe = the verdict is counted and logged, the take goes through; enforce = a take
+    // the peer's roll detects is refused ('detected'); off = the peer is not asked.
+    pickpocketCheck: 'off' | 'observe' | 'enforce';
     // OT3-278: core/quests.ts faction(). observe = an implausible FactionUpdate (unknown faction,
     // rank past the faction's ranks, a rise of more than one step, a join/raise/reinstatement with
     // no dialogue or journal write in the last 20 s) is counted, logged and stored, but never shown
@@ -1133,6 +1137,7 @@ function validate(t: Tree): Config {
       probationHours: optNum(t, 'limits', 'probationHours', 24),
       itemSourceCheck: optEnum(t, 'limits', 'itemSourceCheck', ['observe', 'off'] as const, 'observe'),
       cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
+      pickpocketCheck: optEnum(t, 'limits', 'pickpocketCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       factionCheck: optEnum(t, 'limits', 'factionCheck', ['observe', 'enforce'] as const, 'observe'),
       castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
       progressCheck: optEnum(t, 'limits', 'progressCheck', ['observe', 'off'] as const, 'observe'),
