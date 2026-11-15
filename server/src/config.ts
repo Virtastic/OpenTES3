@@ -13,6 +13,7 @@ import { parseDataOrigin } from './net/data-origin';
 import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
 import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
 import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
+import { parseLayerSettings, type LayerSettings } from './gateway/layers';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -30,7 +31,9 @@ export interface Config {
   // and every world it spawns, so both sides read the same value without extra plumbing.
   // Empty means no trust path exists at all -- creating a world from in-game is refused,
   // which is the safe direction to fail.
-  gateway: { url: string; serverToken: string };
+  // OT3-503: `[gateway.layers]`, several world processes sharing the store (gateway/layers.ts).
+  // Off by default (DECISIONS-V2 OT3-423): one world process.
+  gateway: { url: string; serverToken: string; layers?: LayerSettings };
   /** "section.key" paths the operator explicitly stated (see statedPaths). Empty for a config
    *  built purely from the shipped defaults. Populated by loadConfig, not by validate(). */
   stated?: Set<string>;
@@ -885,7 +888,10 @@ function validate(t: Tree): Config {
       password: reqStr(t, 'server', 'password'),
       peerAddresses: optStrArray(t, 'server', 'peerAddresses', []), // OT3-278 (wire F8)
     },
-    gateway: { url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', '') },
+    gateway: {
+      url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', ''),
+      layers: (() => { try { return parseLayerSettings((t['gateway'] as Tree | undefined)?.['layers']); } catch (e) { return fail('[gateway.layers]', String((e as Error).message)); } })(),
+    },
     simPeer: {
       // Resolved in startServer once the game data has been inspected; the raw config cannot
       // know whether a peer is actually runnable.

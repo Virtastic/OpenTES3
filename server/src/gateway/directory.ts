@@ -39,6 +39,9 @@ interface DirectoryDeps {
   port: number;
   /** Hold on a dial to a world still starting (default BOOT_HOLD_MS); tests shorten it. */
   bootHoldMs?: number;
+  /** OT3-503 `[gateway.layers]`: which layer of the world an account plays in. Absent (the
+   *  default) = the one world, WORLD_ID, for everyone, exactly as before. */
+  layers?: { place(account: string): string; isLayer(id: string): boolean };
   // THE DASHBOARD, on the multiplayer server. gateway/admin.ts builds it; this router only
   // has to hand it the paths a game's router would claim (/admin, /, /play, the reachability
   // probe). deploy/Caddyfile keeps /admin off the internet exactly as it does for a game.
@@ -390,11 +393,12 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
           json(res, 429, { error: 'slow_down' });
           return;
         }
-        const world = deps.worlds.ensure(WORLD_ID);
+        const target = deps.layers ? deps.layers.place(account) : WORLD_ID;
+        const world = deps.worlds.ensure(target);
         if (!world) {
           // Still draining from a stop: back the moment the old process exits, and the
           // launcher retries once (backlog 278).
-          if (deps.worlds.isStopping(WORLD_ID)) { json(res, 503, { error: 'restarting' }); return; }
+          if (deps.worlds.isStopping(target)) { json(res, 503, { error: 'restarting' }); return; }
           json(res, 503, { error: 'no capacity for another world right now' }); return;
         }
         json(res, 200, pub(world));
@@ -442,10 +446,10 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
     // RESTART THE WORLD ON DIAL, after a crash or an operator stop. Only the one world: any
     // other id is not a world. Rate-limited, since this path has no Bearer to lean on (a
     // browser cannot set one on a WebSocket upgrade) and ensure() spawns an OS process.
-    if (!world && m && m[1] === WORLD_ID) {
+    if (!world && m && (m[1] === WORLD_ID || deps.layers?.isLayer(m[1]!) === true)) {
       if (!revives.allow(clientIp(req))) log('warn', 'world.revive_rate_limited', { id: m[1] });
       else {
-        world = deps.worlds.ensure(WORLD_ID) ?? undefined;
+        world = deps.worlds.ensure(m[1]!) ?? undefined;
         if (world) log('info', 'world.revived_on_dial', { id: m[1] });
       }
     }

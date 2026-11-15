@@ -1,0 +1,188 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-503 (peer cluster Stage 4, OFF by default): LAYERS. N copies of the one world, each its
+// own world process (and its own sim peer), sharing the store in the shared dir. The gateway
+// decides which layer an account plays in; docs/PEER-CLUSTER-STAGE4.md is the design.
+//
+// DECISIONS-V2 OT3-423: one world process until about 150 concurrent players. So `[gateway.layers]`
+// defaults to enabled = false, and with it off nothing here runs: POST /worlds answers the one
+// world (WORLD_ID) exactly as before. Layer 0 IS that world, by id, so turning layers on never
+// moves anyone who is already playing.
+//
+// This slice is placement only: which layer, and a lease that keeps an account in one layer
+// (persist/leasestore.ts, scope 'account'). What a layer shares and does not (cell docs, trade,
+// chat) is the design note's remaining slices.
+
+import { WORLD_ID } from './worlds';
+import type { LeaseStore } from '../persist/leasestore';
+import { log } from '../log';
+
+export interface LayerSettings {
+  enabled: boolean;
+  /** Most layers ever running, layer 0 included. */
+  maxLayers: number;
+  /** A layer at this many players takes no NEW placements unless a party member or a friend
+   *  is there (OT3-423's ~150). */
+  softCap: number;
+  /** Nobody is placed into a layer at this many, not even with their party -- except an account
+   *  already held there (it is replacing its own session). */
+  hardCap: number;
+  /** How long a placement holds an account to its layer after the last placement/renewal. */
+  leaseSec: number;
+}
+
+export const LAYER_DEFAULTS: LayerSettings = { enabled: false, maxLayers: 2, softCap: 150, hardCap: 200, leaseSec: 900 };
+
+export function parseLayerSettings(raw: unknown): LayerSettings {
+  if (raw === undefined || raw === null) return { ...LAYER_DEFAULTS };
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('[gateway.layers] must be a table');
+  const o = raw as Record<string, unknown>;
+  const known = new Set(Object.keys(LAYER_DEFAULTS));
+  for (const k of Object.keys(o)) if (!known.has(k)) throw new Error(`[gateway.layers] has no setting "${k}"`);
+  const out: LayerSettings = { ...LAYER_DEFAULTS };
+  if (o.enabled !== undefined) {
+    if (typeof o.enabled !== 'boolean') throw new Error('[gateway.layers] enabled must be true or false');
+    out.enabled = o.enabled;
+  }
+  const int = (k: 'maxLayers' | 'softCap' | 'hardCap' | 'leaseSec', lo: number, hi: number): void => {
+    const v = o[k];
+    if (v === undefined) return;
+    if (!Number.isInteger(v) || (v as number) < lo || (v as number) > hi) throw new Error(`[gateway.layers] ${k} must be an integer ${lo}..${hi}`);
+    out[k] = v as number;
+  };
+  int('maxLayers', 1, 16);
+  int('softCap', 1, 10_000);
+  int('hardCap', 1, 10_000);
+  int('leaseSec', 10, 86_400);
+  if (out.hardCap < out.softCap) throw new Error('[gateway.layers] hardCap must be >= softCap');
+  return out;
+}
+
+/** Layer n's world id. Layer 0 is the one world itself. */
+export const layerId = (n: number): string => (n === 0 ? WORLD_ID : `${WORLD_ID}-l${n}`);
+
+/** The layer index of a world id, or undefined when it is not a layer of the one world. */
+export function layerIndex(id: string): number | undefined {
+  if (id === WORLD_ID) return 0;
+  const m = new RegExp(`^${WORLD_ID}-l([1-9][0-9]?)$`).exec(id);
+  return m ? Number(m[1]) : undefined;
+}
+
+export type PlaceReason = 'held' | 'party' | 'friends' | 'pack' | 'open' | 'overflow';
+
+export interface PlaceInput {
+  /** The layer this account is held in (live lease or live presence), if any. */
+  held?: string;
+  /** Layers where the account's online party members are. */
+  party: readonly string[];
+  /** Layers where the account's online friends are. */
+  friends: readonly string[];
+  /** Players per running layer. A layer absent here is not running. */
+  loads: Readonly<Record<string, number>>;
+  settings: LayerSettings;
+}
+
+/** Most frequent layer in `ids` that passes `ok`, ties to the lower layer index. */
+function mostCommon(ids: readonly string[], ok: (id: string) => boolean): string | undefined {
+  const n = new Map<string, number>();
+  for (const id of ids) if (layerIndex(id) !== undefined && ok(id)) n.set(id, (n.get(id) ?? 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || layerIndex(a[0])! - layerIndex(b[0])!)[0]?.[0];
+}
+
+/** Where an account plays. Pure: the router feeds it the lease, presence and loads.
+ *  Order: already held -> party -> friends -> fill the lowest layer under the soft cap ->
+ *  open a new layer -> the least loaded one. Packing low layers first means a quiet evening
+ *  runs on layer 0 alone and higher layers drain and stop on their own. */
+export function placeLayer(input: PlaceInput): { layer: string; reason: PlaceReason } {
+  const s = input.settings;
+  const load = (id: string): number => input.loads[id] ?? 0;
+  const inRange = (id: string): boolean => { const i = layerIndex(id); return i !== undefined && i < s.maxLayers; };
+  // One layer per character: a held account goes back where it is, full or not.
+  if (input.held !== undefined && inRange(input.held)) return { layer: input.held, reason: 'held' };
+  const party = mostCommon(input.party, (id) => inRange(id) && load(id) < s.hardCap);
+  if (party) return { layer: party, reason: 'party' };
+  const friends = mostCommon(input.friends, (id) => inRange(id) && load(id) < s.softCap);
+  if (friends) return { layer: friends, reason: 'friends' };
+  for (let i = 0; i < s.maxLayers; i++) {
+    const id = layerId(i);
+    if ((i === 0 || id in input.loads) && load(id) < s.softCap) return { layer: id, reason: 'pack' };
+  }
+  for (let i = 1; i < s.maxLayers; i++) if (!(layerId(i) in input.loads)) return { layer: layerId(i), reason: 'open' };
+  let best = WORLD_ID;
+  for (let i = 1; i < s.maxLayers; i++) if (load(layerId(i)) < load(best)) best = layerId(i);
+  return { layer: best, reason: 'overflow' };
+}
+
+export interface LayerRouterDeps {
+  settings: LayerSettings;
+  leases: LeaseStore;
+  /** Players per running world, by id (the supervisor's list()). */
+  loads: () => Record<string, number>;
+  /** The world the account's live presence row names, if any (shared social.db). */
+  presentIn?: (account: string) => string | undefined;
+  partyLayers?: (account: string) => string[];
+  friendLayers?: (account: string) => string[];
+}
+
+/** The gateway side: place an account and hold it there with an 'account' lease. */
+export class LayerRouter {
+  constructor(private readonly d: LayerRouterDeps) {}
+
+  isLayer(id: string): boolean {
+    const i = layerIndex(id);
+    return i !== undefined && i < this.d.settings.maxLayers;
+  }
+
+  place(account: string): string {
+    const s = this.d.settings;
+    const leased = this.d.leases.holder('account', account)?.owner;
+    const present = this.d.presentIn?.(account);
+    const held = [leased, present].find((id) => id !== undefined && this.isLayer(id));
+    const loads = this.d.loads();
+    const { layer, reason } = placeLayer({
+      ...(held !== undefined ? { held } : {}),
+      party: this.d.partyLayers?.(account) ?? [],
+      friends: this.d.friendLayers?.(account) ?? [],
+      loads, settings: s,
+    });
+    const got = this.d.leases.acquire('account', account, layer, s.leaseSec * 1000);
+    if (!got.ok) {
+      // Another placer (a second gateway, a world renewing) holds it elsewhere: the lease wins.
+      log('info', 'layers.place_lost_race', { account, wanted: layer, held: got.held.owner });
+      if (this.isLayer(got.held.owner)) return got.held.owner;
+      // Held by a layer this config no longer runs (maxLayers lowered): it expires on its own.
+      return layer;
+    }
+    log('info', 'layers.placed', { account, layer, reason, load: loads[layer] ?? 0 });
+    return layer;
+  }
+}
+
+/** What the router reads from the shared social store (core/socialstore.ts), narrowed so a
+ *  test can hand in a fake. */
+export interface LayerSocialSource {
+  presenceOf(account: string): { world: string; updatedAt: number; offline: boolean } | undefined;
+  partyOf(account: string): { members: string[] } | undefined;
+  /** The OTHER account of each friendship (SocialStore.friendsOf). */
+  friendsOf(account: string): { account: string }[];
+}
+
+/** Presence fresher than this names a layer (core/social.ts PRESENCE_TTL_MS). */
+const PRESENCE_TTL_MS = 30_000;
+
+/** The production wiring: presence, party and friends from the shared social store, loads
+ *  from the supervisor's roster counts. */
+export function layerRouterFrom(settings: LayerSettings, leases: LeaseStore, social: LayerSocialSource,
+  loads: () => Record<string, number>, now: () => number = Date.now): LayerRouter {
+  const where = (acct: string): string | undefined => {
+    const p = social.presenceOf(acct);
+    return p && !p.offline && now() - p.updatedAt < PRESENCE_TTL_MS ? p.world : undefined;
+  };
+  const layersOf = (accts: string[]): string[] => accts.map(where).filter((w): w is string => w !== undefined);
+  return new LayerRouter({
+    settings, leases, loads,
+    presentIn: where,
+    partyLayers: (acct) => layersOf((social.partyOf(acct)?.members ?? []).filter((m) => m !== acct)),
+    friendLayers: (acct) => layersOf(social.friendsOf(acct).map((f) => f.account)),
+  });
+}

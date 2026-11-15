@@ -14,6 +14,9 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
 import { startDirectory } from './directory';
+import { layerRouterFrom } from './layers';
+import { LeaseStore } from '../persist/leasestore';
+import { SocialStore } from '../core/socialstore';
 import { buildFrontDoor } from './frontdoor';
 import { gatewayAdminRoutes, platformMaintenance, relayHandleChange } from './admin';
 import { AdminSessionStore } from '../auth/identities';
@@ -204,8 +207,18 @@ writeCaddyfile(sharedDir, {
   port: config.setup.httpPort,
 });
 
+// OT3-503: layers (several world processes on the one shared store). OFF unless
+// [gateway.layers] enabled = true; absent, every account plays in the one world as before.
+const layerSettings = config.gateway.layers;
+const layers = layerSettings?.enabled
+  ? layerRouterFrom(layerSettings, new LeaseStore(sharedDir), new SocialStore(sharedDir),
+      () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])))
+  : undefined;
+if (layers) log('info', 'gateway.layers_on', { ...layerSettings });
+
 const directory = await startDirectory({
   worlds, host: '0.0.0.0', port,
+  ...(layers ? { layers } : {}),
   admin: adminRoute,
   adminAllowFrom: config.admin.allowFrom,
   maintenance: () => maintenance.get(),
