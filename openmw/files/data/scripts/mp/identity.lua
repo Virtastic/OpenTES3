@@ -297,8 +297,35 @@ trackLocalChange = function()
     end
 end
 
+-- OT3-448: A DRAIN IS NOT DAMAGE TO SAVE. The engine applies a running Drain Attribute / Drain
+-- Skill (and Absorb, the same on the target) as stat damage and gives it back when the effect
+-- ends (spelleffects.cpp), so `st.damage` holds the drain too. Saved as damage, the next login applied it twice -- once from the record,
+-- once from the effect itself, which the restore resumes (restoreActives), or the equipment or
+-- ability that carries it -- and the effect's end gave back only its own share: every relog
+-- under a drain left that much as permanent damage. The record keeps what the drains do not
+-- explain (a Damage Attribute / Damage Skill, which no expiry gives back).
+local function activeDrains()
+    local attrs, skills = {}, {}
+    pcall(function()
+        for _, sp in pairs(Actor.activeSpells(self)) do
+            for _, e in ipairs(sp.effects or {}) do
+                local m = e.magnitudeThisFrame
+                if type(m) == 'number' and m > 0 then
+                    if (e.id == 'drainattribute' or e.id == 'absorbattribute') and type(e.affectedAttribute) == 'string' then
+                        attrs[e.affectedAttribute] = (attrs[e.affectedAttribute] or 0) + m
+                    elseif (e.id == 'drainskill' or e.id == 'absorbskill') and type(e.affectedSkill) == 'string' then
+                        skills[e.affectedSkill] = (skills[e.affectedSkill] or 0) + m
+                    end
+                end
+            end
+        end
+    end)
+    return attrs, skills
+end
+
 local function snapProgression()
     local attributes, skills = {}, {}
+    local drainedAttr, drainedSkill = activeDrains()
     for _, id in ipairs(ATTRIBUTES) do
         local st = Actor.stats.attributes[id](self)
         attributes[id] = st.base
@@ -309,7 +336,7 @@ local function snapProgression()
         -- key -- which the avatar (avatar.lua applies only keys it is given) read as "no news",
         -- so a Damage Speed or Strength the owner had cured stayed on the avatar: it ran slower
         -- or carried less than the owner, and every step was corrected back.
-        attributes[id .. '_damage'] = st.damage or 0
+        attributes[id .. '_damage'] = math.max(0, (st.damage or 0) - (drainedAttr[id] or 0))
     end
     -- OT3-278 (state F2): each skill's PROGRESS toward its next point (0..1), NpcStats-only like
     -- the level counters below, so a relog reset it to 0 -- at skill 80+ a point is dozens of uses,
@@ -325,6 +352,7 @@ local function snapProgression()
         -- that goes missing IS the cure, as the server stores the map whole, the restore starts
         -- from a fresh body (no damage), and the avatar takes skill damage from its first doc only.
         local okd, dmg = pcall(function() return st.damage end)
+        if okd and type(dmg) == 'number' then dmg = dmg - (drainedSkill[id] or 0) end
         if okd and type(dmg) == 'number' and dmg > 0 then skills[id .. '_damage'] = dmg end
         local okp, p = pcall(function() return st.progress end)
         if okp and type(p) == 'number' and p > 0 then skillProgress[id] = math.floor(math.min(p, 0.999) * 1000) / 1000 end
@@ -1094,6 +1122,7 @@ local function snapSelection()
     return sel
 end
 identity._snapSelection = snapSelection -- test handle
+identity._snapProgression = function() return snapProgression() end -- test handle (OT3-448)
 function identity.selectionTick() -- the progression tick calls it (defined after it)
     if pendingSelection then return end
     local sel = snapSelection()

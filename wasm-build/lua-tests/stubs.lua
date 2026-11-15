@@ -189,6 +189,7 @@ function M.install(opts)
     level = levelStat,
     wk = wkState,
     dyn = dyn, -- the dynamic stats, mutable: a heal is `dyn.health.current = 100`
+    attrs = attrs, skills = skills, -- the attribute / skill stats, mutable (OT3-448)
     spellbook = spellbook,
     world = world,
     globals = globalVars,

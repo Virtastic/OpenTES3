@@ -772,7 +772,7 @@ do
     and g:find('lastInputSeq = appliedSeq[id] or 0,', 1, true) ~= nil
     and g:find('mpAvatarApplied = function(data)', 1, true) ~= nil)
   check('identity.lua always sends attribute damage, 0 included, so a cure reaches the avatar',
-    io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a'):find("attributes[id .. '_damage'] = st.damage or 0", 1, true) ~= nil)
+    io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a'):find("attributes[id .. '_damage'] = math.max(0, (st.damage or 0) - (drainedAttr[id] or 0))", 1, true) ~= nil)
   check("the sim peer's own dummy player is not a collision body for the avatars",
     pl:find('mp.setSelfCollisionBody(false)', 1, true) ~= nil)
   check('avatar.lua latches the jump and use edges until onUpdate consumes them (198)',
@@ -10060,6 +10060,37 @@ do
   check('identity.lua sends non-zero skill damage and restores it',
     id:find("skills[id .. '_damage'] = dmg", 1, true) ~= nil
     and id:find("if stat and base then pcall(function() stat(self).damage = v end)", 1, true) ~= nil)
+end
+
+print('identity.lua -- a running Drain/Absorb is not saved as damage; Damage is (OT3-448)')
+do
+  fresh()
+  local e = stubs.install({})
+  local idm = require('scripts.mp.identity')
+  e.attrs.strength = { base = 50, damage = 15, modifier = 0 } -- 10 from a running drain, 5 a Damage Strength
+  e.attrs.speed = { base = 40, damage = 8, modifier = 0 }     -- all of it a running absorb
+  e.skills.longblade = { base = 40, damage = 9, modifier = 0 } -- 6 drained, 3 damaged
+  e.skills.destruction = { base = 30, damage = 4, modifier = 0 } -- all drained
+  e.setActive({
+    { id = 'drain_spell', temporary = true, effects = {
+      { id = 'drainattribute', affectedAttribute = 'strength', magnitudeThisFrame = 10 },
+      { id = 'drainskill', affectedSkill = 'longblade', magnitudeThisFrame = 6 },
+      { id = 'drainskill', affectedSkill = 'destruction', magnitudeThisFrame = 4 },
+    } },
+    { id = 'absorb_spell', temporary = true, effects = {
+      { id = 'absorbattribute', affectedAttribute = 'speed', magnitudeThisFrame = 8 },
+    } },
+  })
+  local okP, prog = pcall(idm._snapProgression)
+  check('snapProgression runs under the stubs', okP, tostring(prog))
+  if okP then
+    local attrs, skills = prog.attributes, prog.skills
+    check('the drained share of attribute damage is not saved', attrs.strength_damage == 5, tostring(attrs.strength_damage))
+    check('...an absorb neither, and 0 is still sent', attrs.speed_damage == 0, tostring(attrs.speed_damage))
+    check('skill damage keeps only the damaged share', skills.longblade_damage == 3, tostring(skills.longblade_damage))
+    check('...a fully drained skill sends no damage key', skills.destruction_damage == nil, tostring(skills.destruction_damage))
+    check('...and the bases are untouched', attrs.strength == 50 and skills.longblade == 40)
+  end
 end
 
 print('avatars.lua -- the avatar bounty is the server\'s newest word, not a doc applied a frame late (OT3-278)')
