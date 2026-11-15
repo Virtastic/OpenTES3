@@ -448,3 +448,31 @@ test('report.blindSpots counts uncaptured statements, quest kinds and unattribut
   assert.equal(typeof bs.unattributedGlobalsGated, 'number');
   assert.match(t.stdout, /Blind spots: /);
 });
+
+// OT3-504 (solvability #8): the journal id's prefix decides main/faction (the setter's speaker
+// faction is only a fallback), and a first stage only a script sets names that script as giver.
+test('quest kinds follow the journal id; a script-set first stage has script givers', () => {
+  const recs = [...base(),
+    dial('b5_redoranbook', 4), info({ id: 'rb', index: 10, text: 'A book.' }),
+    dial('ht_fireandfaith', 4), info({ id: 'hf', index: 10, text: 'Faith.' }),
+    dial('b4_warloverkill', 4), info({ id: 'wk', index: 1, text: 'He died.' }),
+    dial('ic10_alms', 4), info({ id: 'ia', index: 1, text: 'Alms.' }),
+    dial('talk', 0),
+    info({ id: 'g1', actor: 'neminda', faction: 'redoran', result: 'Journal "b5_redoranbook" 10' }),
+    info({ id: 'g2', actor: 'priest', faction: 'temple', result: 'Journal "ht_fireandfaith" 10' }),
+    info({ id: 'g3', actor: 'truptor', result: 'Journal "ic10_alms" 1' }),
+    scpt('warlovers', 'Begin WarLovers\nif ( GetDeadCount "warlover" > 0 )\nJournal "b4_warloverkill" 1\nendif\nEnd'),
+  ];
+  const t = run([recs]);
+  const q = t.quests;
+  assert.equal(q.b5_redoranbook.kind, 'main', 'a main-quest id wins over the speaker faction');
+  assert.equal(q.ht_fireandfaith.kind, 'faction');
+  assert.equal(q.ht_fireandfaith.faction, 'telvanni', 'the id prefix wins over the speaker faction');
+  assert.equal(q.ic10_alms.faction, 'imperial cult');
+  assert.equal(q.q_rescue.faction, 'fighters guild', 'no known prefix: the setter faction');
+  assert.equal(q.b4_warloverkill.kind, 'main', 'a quest no dialogue starts is still a main quest');
+  assert.deepEqual(q.b4_warloverkill.eligibility.givers, ['script:warlovers']);
+  assert.equal(q.b4_warloverkill.eligibility.setBy, 'script');
+  assert.equal(t.report.blindSpots.quests.scriptSet, 1);
+  assert.equal(t.report.blindSpots.quests.noSetter, 0);
+});

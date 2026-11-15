@@ -46,6 +46,20 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { defaultContentList, takeContentArgs } from './content-args.mjs';
 
+// OT3-504: the retail journal-id prefixes. Main quest: Morrowind's acts (a1, a2, b1..b8 with
+// their b2a-style branches, c0..c3). Faction: the guilds, the Great Houses, the Legion, the
+// Temple, the Imperial Cult (ic, ic0..ic30), the Blades and the East Empire Company (co).
+const MAIN_QUEST = /^(a1|a2|b\d[a-z]?|c\d)_/;
+const QUEST_FACTIONS = {
+  fg: 'fighters guild', mg: 'mages guild', tg: 'thieves guild', mt: 'morag tong',
+  hh: 'hlaalu', hr: 'redoran', ht: 'telvanni', il: 'imperial legion', tt: 'temple',
+  ic: 'imperial cult', blades: 'blades', co: 'east empire company',
+};
+export function factionOfQuest(qid) {
+  const m = /^([a-z]+?)\d*_/.exec(String(qid));
+  return m ? QUEST_FACTIONS[m[1]] : undefined;
+}
+
 // Commands whose effect changes the world a player sees. Lowercase.
 const EFFECTS = new Set([
   'enable', 'disable', 'placeatpc', 'placeatme', 'placeitem', 'placeitemcell', 'additem', 'removeitem',
@@ -749,6 +763,7 @@ export function scan(files, opts = {}) {
     for (const { dial, info } of setters) {
       add(el.givers, info.actor ?? `topic:${dial}`);
       add(el.factions, info.faction);
+      if (info.pcFaction) add((el.pcFactions ??= []), info.pcFaction); // the PLAYER must be in it
       if (info.faction && info.rank >= 0) el.minRank = el.minRank === null ? info.rank : Math.min(el.minRank, info.rank);
       add(el.cells, info.cell);
       for (const c of info.conds) {
@@ -758,7 +773,30 @@ export function scan(files, opts = {}) {
       }
     }
     q.eligibility = el;
-    q.kind = el.factions.length ? 'faction' : /^(a1|a2|b\d|c3)_/.test(qid) ? 'main' : 'side';
+  }
+  // OT3-504 (solvability #8): UNSEEN SETTERS. A first stage no dialogue result sets is usually set
+  // by a script (a death, a trigger, an item's OnActivate); those quests had no eligibility at all
+  // (82 of 758 on the retail files). The scripts that set it are named as its givers.
+  for (const s of sources) {
+    if (!s.from.startsWith('script:')) continue;
+    for (const st of s.parsed.stagesSet) {
+      const q = quests[st.quest];
+      if (!q || st.index !== q.stages[0] || firstSetters.has(st.quest)) continue;
+      q.eligibility.givers ??= [];
+      if (!q.eligibility.givers.includes(s.from)) q.eligibility.givers.push(s.from);
+      q.eligibility.setBy = 'script';
+    }
+  }
+  // Kind, for every quest (a quest with no dialogue setter was always 'side', so half the main
+  // quest's kill stages were side quests). The journal id's prefix is the authority; the setter's
+  // SPEAKER faction is only a fallback: a Hortator book handed over by a Redoran councillor is the
+  // main quest, and a Telvanni quest given by a Temple priest is Telvanni's (34 of 758 tagged,
+  // every Fighters/Mages/Thieves Guild and House quest untagged, before).
+  for (const [qid, q] of Object.entries(quests)) {
+    const el = q.eligibility ?? {};
+    const faction = factionOfQuest(qid) ?? el.pcFactions?.[0] ?? (MAIN_QUEST.test(qid) ? undefined : el.factions?.[0]);
+    q.kind = MAIN_QUEST.test(qid) ? 'main' : faction ? 'faction' : 'side';
+    if (q.kind === 'faction') q.faction = faction;
   }
 
   // Phase keys per cell: a stage touches a cell when one of its effects names a ref placed there,
@@ -873,7 +911,8 @@ function blindSpots(db, sources, report, quests) {
   const re = report.refEffects ?? {};
   return {
     statementsWithoutTables: statements,
-    quests: { total: qs.length, factionTagged: qs.filter((q) => q.kind === 'faction').length, main: qs.filter((q) => q.kind === 'main').length },
+    quests: { total: qs.length, factionTagged: qs.filter((q) => q.kind === 'faction').length, main: qs.filter((q) => q.kind === 'main').length,
+      scriptSet: qs.filter((q) => q.eligibility?.setBy === 'script').length, noSetter: qs.filter((q) => !q.eligibility?.givers?.length).length },
     unresolvedTargets: re.unresolved?.total ?? 0,
     unresolvedByReason: re.unresolved?.byReason ?? {},
     unattributedEffects: re.unattributed ?? 0,
@@ -1102,7 +1141,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   console.log(`Unresolved targets: ${re.unresolved.total} (${Object.entries(re.unresolved.byReason).map(([k, v]) => `${k} ${v}`).join(', ')}); unattributed effects: ${re.unattributed}`);
   for (const [d, v] of Object.entries(re.definitions)) console.log(`  definition ${d}: ${v.effects} effects, ${v.refs} refs, ${v.cells} cells, refs/cell max ${v.refsPerCellMax} p95 ${v.refsPerCellP95}`);
   const bs = r.blindSpots;
-  if (bs) console.log(`Blind spots: ${Object.entries(bs.statementsWithoutTables).map(([k, v]) => `${k} ${v}`).join(', ')}; ${bs.quests.factionTagged}/${bs.quests.total} quests tagged faction; unresolved ${bs.unresolvedTargets}; unattributed ${bs.unattributedEffects} (${bs.unattributedGlobalsGated} globals-gated)`);
+  if (bs) console.log(`Blind spots: ${Object.entries(bs.statementsWithoutTables).map(([k, v]) => `${k} ${v}`).join(', ')}; ${bs.quests.factionTagged}/${bs.quests.total} quests tagged faction, ${bs.quests.main} main, ${bs.quests.scriptSet} started by a script, ${bs.quests.noSetter} with no setter seen; unresolved ${bs.unresolvedTargets}; unattributed ${bs.unattributedEffects} (${bs.unattributedGlobalsGated} globals-gated)`);
   for (const u of r.unresolved) console.log(`  unresolved: ${u.target} (from ${u.from} line ${u.line})`);
   for (const c of r.cycles) console.log(`  cycle: ${c.join(' -> ')}`);
 }
