@@ -6584,6 +6584,55 @@ do
   check('player.lua feeds the party frame to the plates', pls:find('if plates then plates.setParty(m) end', 1, true) ~= nil)
   package.loaded['scripts.mp.nameplates'] = nil
 end
+-- OT3-450: chat bubbles over the speaker's plate.
+print('nameplates.lua -- chat bubbles (OT3-450)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('bubble: quoted, whitespace collapsed', np.bubbleText('  hello   there ') == '"hello there"')
+  check('bubble: an emote reads as an action', np.bubbleText('waves', true) == '*waves*')
+  check('bubble: blank is nothing', np.bubbleText('   ') == nil)
+  local long = np.bubbleText(string.rep('word ', 40))
+  local maxLine = 0
+  for l in long:gmatch('[^\n]+') do maxLine = math.max(maxLine, #l) end
+  check('bubble: long text is cut at a word with ... and wrapped', #long <= np.BUBBLE_MAX + 2 + 4 and long:find('...', 1, true) ~= nil and maxLine <= np.BUBBLE_WRAP + 1, long)
+  local tok = np.bubbleText(string.rep('x', 70))
+  check('bubble: one long token is split into wrap-wide lines', tok == '"' .. string.rep('x', 32) .. '\n' .. string.rep('x', 32) .. '\n' .. 'xxxxxx"', tok)
+  local acc = string.rep('\195\169', 20) -- 20 x e-acute (2 bytes each)
+  check('cut never splits a UTF-8 character', np.cut(acc, 5) == string.rep('\195\169', 2) and np.cut('abc', 5) == 'abc')
+  check('bubbleFor: no whisper, no server notice, needs a speaker id',
+    np.bubbleFor({ channel = 'whisper', fromId = 1, text = 'x' }) == nil and np.bubbleFor({ channel = 'server', fromId = 1, text = 'x' }) == nil
+    and np.bubbleFor({ channel = 'world', text = 'x' }) == nil and np.bubbleFor({ channel = 'world', fromId = 1, text = 'x' }) == '"x"'
+    and np.bubbleFor({ channel = 'party', fromId = 1, text = 'x' }) == '"x"')
+
+  local t = 0
+  local els = {}
+  local pl = np.new({ now = function() return t end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+    posOf = function(o) return o.pos end, project = function(x, y) return x, y end,
+    create = function()
+      local e = {}
+      e.show = function(txt) e.txt, e.vis = txt, true end
+      e.hide = function() e.vis = false end
+      e.destroy = function() end
+      els[#els + 1] = e
+      return e
+    end })
+  pl.setPlates({ { id = 7, name = 'Ann', title = 'Knight', obj = { pos = { x = 100, y = 0, z = 0 } } } })
+  pl.update(0.2)
+  check('plain plate first', els[1] and els[1].txt == 'Ann\nKnight')
+  pl.say({ channel = 'world', fromId = 7, text = 'hi all' })
+  t = t + 0.016; pl.update(0.016)
+  check('a line shows over the plate at once', els[1].txt == '"hi all"\nAnn\nKnight', els[1].txt)
+  pl.say({ channel = 'world', fromId = 99, text = 'not here' })
+  t = t + 0.2; pl.update(0.2)
+  check('a speaker with no plate in view changes nothing', els[1].txt == '"hi all"\nAnn\nKnight')
+  t = t + np.BUBBLE_S; pl.update(0.2)
+  check('the bubble is gone after BUBBLE_S', els[1].txt == 'Ann\nKnight', els[1].txt)
+  check('expired bubbles are dropped', next(pl.bubbles) == nil)
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua hands every received chat line to the plates', pls:find('if plates and type(data) == \'table\' then pcall(plates.say, data) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 print('global.lua -- a viewer holds a body until its look is known (OT3-278)')
 do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

@@ -75,6 +75,58 @@ function M.mergeStatus(downed, marks)
     return out
 end
 
+-- OT3-450: CHAT BUBBLES. A line another player said (any channel this viewer received except
+-- whispers and server notices) shows over their plate for BUBBLE_S: quoted, at most BUBBLE_MAX
+-- characters, wrapped at BUBBLE_WRAP. Part of the plate, so stealth, occlusion, distance and the
+-- plates toggle govern it too; no plate in view (out of range, own body) = no bubble.
+M.BUBBLE_S = 8
+M.BUBBLE_MAX = 90
+M.BUBBLE_WRAP = 32
+
+-- The first n bytes of s, never ending inside a UTF-8 character (a cut one draws as garbage).
+local function cut(s, n)
+    if #s <= n then return s end
+    local i = n
+    while i > 0 do
+        local b = s:byte(i + 1)
+        if not b or b < 128 or b >= 192 then break end -- s[i+1] starts a character: cut before it
+        i = i - 1
+    end
+    return s:sub(1, i)
+end
+M.cut = cut
+
+function M.bubbleText(text, emote)
+    local t = tostring(text or ''):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+    if t == '' then return nil end
+    if #t > M.BUBBLE_MAX then t = cut(t, M.BUBBLE_MAX - 3):gsub(' [^ ]*$', '') .. '...' end
+    local lines, cur = {}, ''
+    for word in t:gmatch('%S+') do
+        while #word > M.BUBBLE_WRAP do -- one long token: cut it
+            if cur ~= '' then lines[#lines + 1] = cur; cur = '' end
+            local head = cut(word, M.BUBBLE_WRAP)
+            if head == '' then head = word:sub(1, M.BUBBLE_WRAP) end -- not UTF-8 at all: bytes
+            lines[#lines + 1] = head
+            word = word:sub(#head + 1)
+        end
+        if cur == '' then cur = word
+        elseif #cur + 1 + #word <= M.BUBBLE_WRAP then cur = cur .. ' ' .. word
+        else lines[#lines + 1] = cur; cur = word end
+    end
+    if cur ~= '' then lines[#lines + 1] = cur end
+    local body = table.concat(lines, '\n')
+    if emote then return '*' .. body .. '*' end
+    return '"' .. body .. '"'
+end
+
+-- Which chat lines get a bubble: data = the ChatMessage body (channel, fromId, text, emote).
+function M.bubbleFor(data)
+    if type(data) ~= 'table' or type(data.fromId) ~= 'number' then return nil end
+    local ch = tostring(data.channel or 'say')
+    if ch == 'whisper' or ch == 'server' then return nil end
+    return M.bubbleText(data.text, data.emote == true)
+end
+
 -- plates: array of {id, name, title, pos = {x,y,z}}; cam = {x,y,z}. Nearest MAX_PLATES within MAX_DIST.
 function M.select(plates, cam, maxN, maxDist)
     maxN, maxDist = maxN or M.MAX_PLATES, maxDist or M.MAX_DIST
@@ -158,8 +210,16 @@ end
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
     local self = { enabled = true, list = {}, pool = {}, acc = 0, status = {}, markers = {}, party = {},
-        sel = {}, drawn = {}, occNext = 1 }
+        sel = {}, drawn = {}, occNext = 1, bubbles = {} }
     local function now() return env.now and env.now() or 0 end
+
+    -- OT3-450: a chat line from player `data.fromId` (player.lua, every ChatMessage received).
+    function self.say(data)
+        local txt = M.bubbleFor(data)
+        if not txt then return end
+        self.bubbles[data.fromId] = { text = txt, at = now() }
+        self.acc = M.RATE -- show it on the next update
+    end
 
     -- OT3-294: id -> status line (downed players), set by player.lua.
     function self.setStatus(map) self.status = map or {} end
@@ -217,6 +277,9 @@ function M.new(env)
                 live[#live + 1] = { id = id, name = mk.name, marker = mk, pos = { x = mk.x, y = mk.y, z = (mk.z or 0) + M.BODY_Z } }
             end
         end
+        for id, b in pairs(self.bubbles) do
+            if t - b.at >= M.BUBBLE_S or t < b.at then self.bubbles[id] = nil end
+        end
         local sel = M.select(live, cam)
         local prev = {}
         for _, s in ipairs(self.sel) do prev[s.id] = s end
@@ -230,6 +293,8 @@ function M.new(env)
                 s.text, s.style, s.want = tostring(p.name or p.marker.name or 'Someone') .. '\n' .. txt, style, 1
             else
                 s.text = M.partyLabel(p.name, p.title, p.status, member)
+                local b = self.bubbles[p.id]
+                if b and t - b.at >= 0 and t - b.at < M.BUBBLE_S then s.text = b.text .. '\n' .. s.text end
                 s.style = member and M.STYLE.party or M.STYLE.plate
                 local dx, dy, dz = p.pos.x - cam.x, p.pos.y - cam.y, p.pos.z - cam.z
                 local st = env.stealthOf and p.obj and env.stealthOf(p.obj) or nil

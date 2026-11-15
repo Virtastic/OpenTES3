@@ -2022,7 +2022,11 @@ local script = {
                 if st and type(v) == 'number' and v >= 0 then pcall(function() st(self).damage = v end) end
             end
         end,
-        MP_UiChatMessage = pushMessage,
+        MP_UiChatMessage = function(data)
+            pushMessage(data)
+            -- OT3-450: a bubble over the speaker's plate (nameplates.lua bubbleFor decides which).
+            if plates and type(data) == 'table' then pcall(plates.say, data) end
+        end,
         -- M2 rejoin restore: global.lua forwards SessionWelcome.playerRecord here (after
         -- granting the inventory and teleporting us to record.position).
         -- OT3-278 (state F9): MWScript held until the restore set is applied (restoregate.lua).
