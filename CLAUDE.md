@@ -12,8 +12,7 @@ AGENTS.md:
 ## Where builds run
 
 **Everything builds locally on the laptop, in Docker.** Jenkins is retired and nothing is built
-remotely. The laptop has 32 cores / 31 GB; builds are memory-bound, so run ONE docker build at a time
-(`flock /tmp/omw-build.lock docker build ...`; parallel agents share that lock).
+remotely. The laptop has **32 cores and 60 GB of RAM. Use them: go as fast as the memory allows.**
 
 **This branch is OpenTES3 (v2).** Production is play.opentes3.com, on the shared VPS `ssh ovh-vps`
 (layout and procedure: AGENTS.md "Where things run"). Deploy, restart or change anything there
@@ -21,18 +20,35 @@ only with the maintainer's explicit go-ahead for that deploy; the default work l
 tests locally and never deploys. `ci/jenkins/*` is kept only as the recipe the local commands
 below come from.
 
-### Building on a shared machine
+### Throughput rules (32 cores / 60 GB)
 
-Builds are memory-bound, and swap is shared with every other agent on the laptop.
-- Check available memory (`free -g`) before a docker build. Do not start one with less than
-  about 10 GB available.
-- Run one build at a time, under the lock above, with low parallelism (`BUILD_JOBS=2` for the
-  peer image).
-- Do not run a build while agents are running full `npm test` suites. Run single test files
-  instead.
+Builds are memory-bound, not core-bound. Budget by RAM, and keep about 8 GB of headroom.
 
-On 2026-11-12 the machine ran out of memory and crashed: an engine bake was running alongside
-several full `npm test` runs.
+**Memory guard.** Check `free -g` (the "available" column) before starting anything heavy.
+
+| job | about | rule |
+|---|---|---|
+| engine bake | 1.5 GB per job | `--build-arg BUILD_JOBS=16` |
+| peer (tier2) bake | 1 GB per job | `--build-arg BUILD_JOBS=12` |
+| full `npm test` | 3-4 GB | any number while more than 15 GB is available |
+| harness lane | about 3 GB (browser + peer) | |
+
+- **Bake the engine and the peer in parallel.** They are independent images. A ready-made script
+  holds the lock for both: `flock /tmp/omw-build.lock bash <bake script>`. A single build also
+  takes the lock: `flock /tmp/omw-build.lock docker build ...`.
+- **The lock means one bake at a time,** not one process at a time. Agents keep coding and running
+  tests while a bake runs, as long as the memory guard holds.
+- **Fan out work to agents.** Give each agent its own git worktree (`isolation: "worktree"`, or
+  `git worktree add`). Each agent edits code, runs single test files, and runs the Lua runner.
+- **Merge back with `git cherry-pick`** onto `OpenTES3` from the coordinating session. The
+  coordinator is the only one who bakes and sweeps.
+- **Sweeps.** Triage sweeps run with `HARNESS_LANES=4` to `6`. The OT3-407 *gate* run is the
+  exception: it stays at `HARNESS_LANES=1 HARNESS_RETRY=0` on an otherwise idle machine, because
+  software rendering makes timing assertions load-sensitive.
+
+On 2026-11-12 the machine, which then had 31 GB, crashed: an engine bake ran beside several full
+`npm test` runs with no memory check. The guard above exists to prevent that, not to serialize
+the work.
 
 ### Gitignored build inputs (not in git; see docs/DEMO-DATA-PROVENANCE.md)
 

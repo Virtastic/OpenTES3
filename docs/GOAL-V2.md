@@ -11,12 +11,14 @@ play.opentes3.com, working through Plane in roadmap order:
     OT3-305 passes on a copy of the live data; deploy/build-prod.sh produces verified images.
 (2) Then audit Phase 1: the main quest and the first contract of each faction are completable for
     two players (OT3-438 and the faction scenarios pass).
-Each iteration: sync git and Plane, take the highest-priority open ticket on the current path,
-fix its root cause with a test, run the cheap checks, commit one ticket per commit as
-"CL (OT3-nnn): ..." on OpenTES3 only, and update Plane (state + comment with the hash). Bake and
-sweep only when nothing known is open for the gate; every FAIL becomes a ticket. Follow AGENTS.md
-and CLAUDE.md: one docker build at a time under /tmp/omw-build.lock with >=10 GB free, never touch
-v1 branches. Stop and ask before any push, any deploy or restart on the VPS, any product decision
+Go as fast as the 32-core / 60 GB laptop allows. Each iteration: sync git and Plane, cluster the
+open tickets and sweep FAILs on the current path, and fan out one agent per cluster in its own
+worktree. Each agent fixes the root cause, adds a test, runs single test files, and commits one
+ticket per commit as "CL (OT3-nnn): ..." on its branch. Meanwhile keep the bake and triage-sweep
+pipeline busy (engine and peer baked in parallel under /tmp/omw-build.lock, HARNESS_LANES 4-6).
+Cherry-pick the results onto OpenTES3 only, and update Plane (state, plus a comment with the
+hash). Every FAIL becomes a ticket. Follow AGENTS.md and CLAUDE.md (memory guard: keep 8 GB
+free), and never touch v1 branches. Stop and ask before any push, any deploy or restart on the VPS, any product decision
 (OT3-313, OT3-405..409), or anything destructive. Done for (1) when the gate evidence is pasted
 into Plane and docs/GATE-EVIDENCE-V2.md and the maintainer has the go/no-go for deploy.
 ```
@@ -40,10 +42,17 @@ into Plane and docs/GATE-EVIDENCE-V2.md and the maintainer has the go/no-go for 
   - Of the 314 awaiting, 27 are urgent and 101 high.
 - `OpenTES3` was 597 commits ahead of `origin/OpenTES3` (not pushed). The last commit was on
   2026-11-13.
-- Seven fix branches from the 2026-11-12 batch still had commits that were not on `OpenTES3`:
-  `ot3-fix-containers`, `-outbox`, `-falsepos`, `-clientux`, `-wire`, `-tables` and `ot3-luafix2`.
-  `git cherry` shows 1 to 15 unapplied patches each. Settle these first; they may hold the
-  inventory-freeze (OT3-453) and journal-rollback (OT3-454) fixes.
+- The fix and batch branches (`ot3-fix-*`, `ot3-luafix2`, `ot3-b9`..`b14`, `ot3-c1`..`c4`,
+  `ot3-r1-crime`, `ot3-505`) are all integrated. They landed as rewritten `CL (OT3-278): …`
+  commits, or through the `ot3-head2` integration branch, which `OpenTES3` was fast-forwarded to
+  on 2026-11-15. The only work deliberately left out is `ot3-c2-cluster` (peer cluster Stage 3,
+  off by default, Phase 3) and `ot3-webgpu-wave` (optional module 25).
+  - `git cherry` reports false "+" entries for these branches, because conflict-resolved
+    cherry-picks change patch-ids. Compare by subject or by content instead.
+- The local Docker store was empty, so the first bake had to rebuild `openmw-builder64:1` too.
+- With the restart and relog lane merged, the OT3-407 gate list is 40 suite scenarios (the 35 in
+  GATE-EVIDENCE plus `s425 s426 s427 s428 s432`), plus `s170` and `s241` through
+  `run-fresh-install.sh`.
 - play.opentes3.com was serving a build deployed on 2026-11-09 (engine `4a90254509bc`), older
   than every fix since.
 - No full sweep had passed on the current head, and no module gate was signed off.

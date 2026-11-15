@@ -68,8 +68,8 @@ Command (the suite part):
     HARNESS_RETRY=0 SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-fresh-install.sh
     HARNESS_RETRY=0 FRESH_SCENARIO=s241 SRC=$PWD HOST_SRC=$PWD bash ci/jenkins/run-fresh-install.sh
 
-When the ot3-scen-b lane is merged, add its restart and relog journeys to item 2:
-`s425 s426 s427 s428 s432`.
+The ot3-scen-b lane is merged (all five files are present on `OpenTES3` as of 2026-11-15), so its
+restart and relog journeys `s425 s426 s427 s428 s432` are part of item 2. Add them to `SCENARIOS`.
 
 **Besides the scenarios** (the 2026-11-12 decision, kept): the dry-run upgrade on a copy of the
 production data (`server/scripts/restore-drill.sh` plus the migration rehearsal), one capacity soak

@@ -208,9 +208,9 @@ contradict this section, this section wins.
 | Check | Command | Cost |
 |---|---|---|
 | Lua unit runner (client mp Lua, engine stubbed) | `bash wasm-build/lua-tests/run.sh` | seconds |
-| Server suite (tsc + node:test, ~355 files) | `cd server && npm test`, or a single file with `npx tsx --test test/<f>.test.ts` | minutes; **one full run at a time on the laptop** |
+| Server suite (tsc + node:test, ~355 files) | `cd server && npm test`, or a single file with `npx tsx --test test/<f>.test.ts` | minutes; parallel runs are fine (memory guard in CLAUDE.md) |
 | One or a few harness scenarios on already-built images | `SCENARIOS="s98 s99" … ci/jenkins/run-harness.sh` (full command in CLAUDE.md) | minutes |
-| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | ~4 h; the machine must be idle |
+| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | `HARNESS_LANES=4`-`6` for triage; the gate run uses 1 lane on an idle machine |
 | First-run scenarios | `ci/jenkins/run-fresh-install.sh` (s170, `FRESH_SCENARIO=s241`) | minutes |
 
 - Each scenario is one file, and its id is the filename up to the first dash. Duplicate ids are
@@ -231,31 +231,38 @@ contradict this section, this section wins.
 
 ---
 
-## The work loop (for autonomous / `/loop` sessions)
+## The work loop (for autonomous / `/loop` sessions): parallel by default
 
-Each iteration:
+The machine is 32 cores and 60 GB. A loop iteration is a **coordinator plus a fan-out of
+agents**, never one ticket at a time.
 
-1. **Sync state.** Run `git status` and `git log -5` on `OpenTES3`. Check that no other agent's
-   build or sweep is running (`flock -n /tmp/omw-build.lock true`, `docker ps`). Read the Plane
-   state of the current plan: the readiness module first, then the audit module's current phase.
-2. **Pick the next ticket.** Take the highest-priority open item on the current path, in this
-   order: urgent before high, and blockers of the next gate before anything else. Ignore modules
-   25 (WebGPU) and the polish lists unless nothing else is open.
-   - Move the ticket to In Progress and say so in a comment.
-3. **Fix it properly.** Find the root cause, add or adjust a test (a unit test, Lua test or
-   scenario), and run the cheap checks. Commit one ticket per commit on `OpenTES3`, then update
-   Plane.
-4. **Batch the expensive checks.** Bake + sweep only when nothing known is open for the target
-   gate (see "Fix everything first, then test ONCE" in CLAUDE.md). Run only the gate's scenarios
-   first; run the full suite last.
-5. **Triage the sweep.** Every FAIL becomes a ticket, or a comment on its existing ticket. Fix all
-   of them, then run one more sweep.
+1. **Sync.** Run `git status` and `git log -5` on `OpenTES3`. Check `docker ps` and `free -g`. Read
+   the Plane state of the current plan: the readiness module first, then the audit module's
+   current phase.
+2. **Fan out.** Group the open tickets on the current path into independent clusters, split by
+   subsystem or by files touched. Spawn **one agent per cluster**, each in its own worktree
+   (`isolation: "worktree"`). About 6 to 10 at once is normal.
+   - **Each agent:** moves its tickets to In Progress, fixes the root cause, adds a test, runs the
+     single test files it touched and the Lua runner, and commits one ticket per commit
+     (`CL (OT3-nnn): …`) on its worktree branch. It reports back the commit hashes.
+   - **Agents never** bake, sweep, push, deploy, or touch v1.
+3. **Coordinate meanwhile.** While the agents work, the coordinator keeps the expensive pipeline
+   busy: bake the current head (engine and peer in parallel), then run triage sweeps with
+   `HARNESS_LANES=4`-`6`.
+   - Every FAIL becomes a ticket, or a comment on its ticket, and goes to the next fan-out.
+4. **Integrate.** Cherry-pick the agents' commits onto `OpenTES3`. Run the full `npm test` and the
+   Lua runner once on the merged head. Move the tickets to Awaiting Bake/Sweep with the hashes.
+5. **Rebake and resweep the merged head.** Repeat until the gate's scenarios pass, then run the
+   formal OT3-407 gate: twice, 1 lane, no retry, on an idle machine.
 6. **Stop and ask the maintainer** about any of the following. Never do them unasked:
    - deploying or restarting anything on the VPS;
    - pushing;
    - a product decision (OT3-313, OT3-405 to OT3-409);
    - a destructive data operation;
    - anything that touches v1.
+
+"Fix everything first, then test ONCE" (CLAUDE.md) still applies to the **formal gate**. Triage
+sweeps are cheap enough to run as often as the pipeline allows.
 
 The standing goal for these loops is in `docs/GOAL-V2.md`.
 
