@@ -154,6 +154,21 @@ const RESERVED_CHARACTER_NAMES = new Set([
 ]);
 // Every Dagoth is a Sixth House lord; the whole family is off limits.
 const RESERVED_NAME_PREFIXES = ['dagoth ', 'dagoth-'];
+// OT3-450: the people of the world, from the content table (npcNames: a name exactly one NPC
+// record carries). Only names of two or more parts are reserved ("Caius Cosades", "Ra'Virr",
+// "Also-He-Washes"): a single-word NPC name
+// ("Nina", "Aldi", "Anora") is often an ordinary first name, and refusing it would block players
+// far more than it protects anyone; the famous single names are in the hand list above.
+let npcReservedNames: ReadonlySet<string> = new Set();
+export function setReservedNpcNames(names: Iterable<string>): number {
+  const s = new Set<string>();
+  for (const n of names) {
+    const k = characterNameKey(n);
+    if (/[ '-]/.test(k)) s.add(k);
+  }
+  npcReservedNames = s;
+  return s.size;
+}
 
 /** Why a character name is refused, as a sentence the player can act on; null when it is fine. */
 /** How two character names are compared (uniqueness, staff lookups): trimmed, Unicode NFC (so a
@@ -172,7 +187,8 @@ export function characterNameProblem(name: string): string | null {
     return 'Character names use letters only, with single spaces, apostrophes or hyphens between words.';
   }
   const lower = n.toLowerCase();
-  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))) return 'That name belongs to someone in the game.';
+  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))
+    || npcReservedNames.has(characterNameKey(n))) return 'That name belongs to someone in the game.';
   if (lower.split(/[ '-]/).some((w) => USERNAME_BLOCKLIST.has(w))) return 'Character names cannot read as staff or the server.';
   return null;
 }

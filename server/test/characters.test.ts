@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PlayerStore, type PlayerDoc } from '../src/persist/playerstore';
 import { startServer } from '../src/server';
-import { characterNameProblem } from '../src/core/accounts';
+import { characterNameProblem, setReservedNpcNames } from '../src/core/accounts';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
 const APPEARANCE = { race: 'dark elf', head: 'h1', hair: 'a1', isMale: true, class: 'thief', name: 'Drelas' };
@@ -154,6 +154,29 @@ test('character-name rules (OT3-32)', () => {
   bad('Admin Bob', /staff or the server/);
   bad('Gm', /staff or the server/);
 });
+
+test('OT3-450: the content table reserves the full names of the world\'s people', (t) => {
+  t.after(() => { setReservedNpcNames([]); });
+  ok0('Drelas Arano'); ok0('Nina');
+  // Single-word names stay free (often ordinary first names); multi-part ones are reserved.
+  assert.equal(setReservedNpcNames(['drelas arano', "Ra'Zhid", 'Also-He-Washes', 'nina', '  Ajira  ']), 3);
+  assert.match(characterNameProblem('Drelas Arano') ?? 'accepted', /someone in the game/);
+  assert.match(characterNameProblem('  DRELAS ARANO ') ?? 'accepted', /someone in the game/);
+  assert.match(characterNameProblem("ra'zhid") ?? 'accepted', /someone in the game/);
+  assert.match(characterNameProblem('Also-He-Washes') ?? 'accepted', /someone in the game/);
+  ok0('Nina'); ok0('Drelas');
+  setReservedNpcNames([]);
+  ok0('Drelas Arano');
+});
+test('OT3-450: the content table carries npcNames (generated), lowercased', async () => {
+  const { ContentTable } = await import('../src/core/content-table');
+  const dir = tmpDataDir();
+  writeFileSync(join(dir, 'content-table.json'), JSON.stringify({ npcNames: ['Caius Cosades', 7, 'nina'] }));
+  const t = await ContentTable.load(dir);
+  assert.ok(t.npcNames.has('caius cosades') && t.npcNames.has('nina') && t.npcNames.size === 2);
+  assert.equal((await ContentTable.load(tmpDataDir())).npcNames.size, 0, 'no table: nothing reserved');
+});
+function ok0(n: string): void { assert.equal(characterNameProblem(n), null, n); }
 
 // `at` is a flush timestamp (see playerstore); these tests are about WHERE, so drop it.
 const where = (p?: { cellKey: string; x: number; y: number; z: number }): unknown =>

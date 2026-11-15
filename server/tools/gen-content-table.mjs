@@ -46,6 +46,10 @@ const enchCharge = {}; // enchantment id -> charge (non-autocalc records only; a
 // OT3-322 (M1): an item's true condition maximum (weapon/armor health, tool uses), and the
 // enchantment charge of an enchanted item (resolved after the scan).
 const itemMax = {};
+// OT3-450: NPC record id -> its display name (FNAM), so a player cannot wear a person of the
+// world's name ("Fargoth"). Only names ONE record carries are written (npcNames): a name many
+// records share is a job ("Guard", "Ordinator"), not a person.
+const npcName = {};
 // OT3-322: object record id -> its script; script id -> the spells it casts at the player and
 // the ones it removes from the player; dialogue speaker ('*' = any speaker) -> the same for its
 // INFO results. Resolved to effects after the scan.
@@ -135,6 +139,10 @@ function scan(path) {
     const id = zstr(sub(rec, 'NAME')).toLowerCase();
     if (!id) continue;
     n++;
+    if (type === 'NPC_') {
+      const fn = zstr(sub(rec, 'FNAM')).trim();
+      if (fn) npcName[id] = fn; else delete npcName[id];
+    }
     if (SCRIPTED.has(type)) {
       const scri = zstr(sub(rec, 'SCRI')).toLowerCase();
       if (scri) objScript[id] = scri; else delete objScript[id];
@@ -214,11 +222,14 @@ for (const [speaker, m] of Object.entries(dialogueMagic)) {
   const e = magicEffects(m);
   if (e.length > 0) dialogueEffects[speaker] = e;
 }
+const nameCount = new Map();
+for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.set(k, (nameCount.get(k) ?? 0) + 1); }
+const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax,
-  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers });
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima, ${npcNames.length} unique NPC names`);

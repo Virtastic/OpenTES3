@@ -55,7 +55,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions',
-  'questCarriers', 'questContainers']);
+  'questCarriers', 'questContainers', 'npcNames']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -65,6 +65,9 @@ interface ContentTableDoc {
   questContainers?: Record<string, string[]>;
   uniqueActors?: string[];
   notableItems?: string[];
+  // OT3-450 (tools/gen-content-table.mjs): every NPC display name exactly one NPC record carries
+  // (lowercased): the people of the world, whose names a character may not take.
+  npcNames?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
@@ -183,6 +186,8 @@ export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
   readonly notableItems: ReadonlySet<string>;
+  /** OT3-450: unique NPC names (lowercased); empty without a generated table. */
+  readonly npcNames: ReadonlySet<string>;
   readonly items: ReadonlySet<string> | undefined;
   readonly storyActors: ReadonlyMap<string, string[]>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
@@ -215,6 +220,7 @@ export class ContentTable {
     this.questItems = lower(doc.questItems ?? DEFAULT_QUEST_ITEMS);
     this.uniqueActors = lower(doc.uniqueActors ?? DEFAULT_UNIQUE_ACTORS);
     this.notableItems = lower(doc.notableItems ?? DEFAULT_NOTABLE_ITEMS);
+    this.npcNames = lower(Array.isArray(doc.npcNames) ? doc.npcNames.filter((x): x is string => typeof x === 'string') : []);
     this.items = doc.items ? lower(doc.items) : undefined;
     this.stashes = lower(doc.stashes ?? []);
     this.storyActors = new Map(Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
