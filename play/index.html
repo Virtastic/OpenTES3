@@ -4999,7 +4999,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <div class="r2"><span class="clab" id="omw-clab">[World]</span>
       <input class="wto" id="omw-wto" list="omw-wto-list" aria-label="Whisper to" placeholder="Name" autocomplete="off" style="display:none"><datalist id="omw-wto-list"></datalist>
       <input class="tx" id="omw-tx" maxlength="1024" aria-label="Chat message" placeholder="Type a message…"></div>
-    <div class="hint">Enter send &middot; Tab channel &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
+    <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
   </div></div>
 <div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title"><div class="panel">
   <div class="hd">
@@ -5697,8 +5697,33 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     setTimeout(function(){ if (chatOpen) tx.focus(); }, 250); }
   function closeChat(){ if (!chatOpen) return; chatOpen = false; chatEl.classList.remove('active');
     if (!chatReady) chatEl.style.display = 'none'; renderFeed(); tx.blur(); uiHold(false); }
+  /*REPLY*/
+  // OT3-450: "/r <text>" (or "/reply") answers the last player who whispered you. The server has
+  // no slash commands, so without this a typed "/r ..." went out to World chat: a private
+  // answer read by everyone. The sender is the newest incoming whisper (no `to`: those with
+  // one are our own echoes). Returns {to, text}, {to:''} when nobody whispered yet, or null
+  // when the line is not a reply.
+  function omwReply(line, lines){
+    var m = /^\/(?:r|reply)(?:\s+([\s\S]*))?$/i.exec(line); if (!m) return null;
+    var to = '';
+    for (var i = (lines||[]).length - 1; i >= 0; i--){
+      var l = lines[i];
+      if (l && l.channel === 'whisper' && !l.to && l.from){ to = String(l.from); break; }
+    }
+    return { to: to, text: (m[1]||'').trim() };
+  }
+  /*END REPLY*/
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
+    var rp = omwReply(t, chatLines());
+    if (rp){
+      // The reply target becomes the whisper channel's, so the next line goes to them too.
+      chChan = 'whisper'; if (rp.to) chWhisper = rp.to; renderChans();
+      tx.value = rp.text;
+      if (!rp.to){ wto.placeholder = 'Nobody to reply to: type a name'; wto.focus(); return; }
+      if (!rp.text) return; // "/r" alone just opens the reply
+      t = rp.text;
+    }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
     cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t); tx.value = '';
   }
