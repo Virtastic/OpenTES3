@@ -7779,6 +7779,8 @@ do
   local ss = me:match('class OpStartScript(.-)\n        };') or ''
   check('the peer notes a StartScript of a client-class script (causer stamped by recordScriptNote)',
     ss:find('MWMP::isSimPeer()', 1, true) ~= nil and ss:find('note.mKind = "clientstartscript";', 1, true) ~= nil)
+  check('x->StartScript on the peer notes its content-ref target (never the dummy player)',
+    ss:find('MWMP::effectNote("clientstartscript", target)', 1, true) ~= nil and ss:find('getRefNum().hasContentFile()', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller routes clientstartscript and defaultactivate', av:find("n.kind == 'clientstartscript' then\n            quests.notePeerStartScript(n)", 1, true) ~= nil
     and av:find("n.kind == 'defaultactivate' then\n            quests.noteDefaultActivate(n)", 1, true) ~= nil)
@@ -7803,6 +7805,13 @@ do
   q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'dbattackscript' })
   e = evs(env, 'PeerScriptStart')
   check('with no causer it still goes out, unattributed (the server counts and drops it)', #e == 2 and e[2].by == nil)
+  local xref = { id = 'x7', recordId = 'dbattacker' }
+  q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'dbattackscript', by = 3, ref = xref, cellKey = '0,0' })
+  e = evs(env, 'PeerScriptStart')
+  check('x->StartScript: the target and its cell travel with it', #e == 3 and e[3].ref == xref and e[3].cellKey == '0,0' and e[3].by == 3)
+  q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'dbattackscript', by = 3, ref = xref, cellKey = '' })
+  e = evs(env, 'PeerScriptStart')
+  check('a target with no cell is not sent (untargeted)', #e == 4 and e[4].ref == nil)
   env, q = boot(false)
   q.notePeerStartScript({ kind = 'clientstartscript', recordId = 'x', by = 3 })
   check('a client never forwards one', #evs(env, 'PeerScriptStart') == 0)
@@ -7810,6 +7819,14 @@ do
   env.mp.startGlobalScript = function(id) started[#started + 1] = id end
   q.handlers.MP_ClientScriptStart({ script = 'councilortopicshlaalu' })
   check('the causer\'s client starts it', #started == 1 and started[1] == 'councilortopicshlaalu')
+  local targets = {}
+  env.mp.startGlobalScript = function(id, by, target) started[#started + 1] = id; targets[#started] = target or false end
+  local here = { isValid = function() return true end }
+  local gone = { isValid = function() return false end }
+  q.handlers.MP_ClientScriptStart({ script = 'dbattackscript', ref = here, cellKey = '0,0' })
+  q.handlers.MP_ClientScriptStart({ script = 'dbattackscript', ref = gone, cellKey = '0,0' })
+  check('x->StartScript runs on this client\'s x; an x not here starts it untargeted',
+    #started == 3 and targets[2] == here and targets[3] == false)
   env, q = boot(true)
   started = {}
   env.mp.startGlobalScript = function(id) started[#started + 1] = id end

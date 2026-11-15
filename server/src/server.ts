@@ -1177,7 +1177,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   world.talkedBeforeDrop = (refKey, player) => quests.takeDroppedTalk(refKey, player.charId); // OT3-278 outbox
-  world.onDeathCredit = (ck, ref, credited) => quests.sendOnDeath(ck, ref, credited); // OT3-292
+  // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
+  world.onDeathCredit = (ck, ref, witnesses, kill) => {
+    const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+    const { owners, bystanders } = killEffects.deathOwners(kill, seen);
+    quests.sendOnDeath(ck, ref, owners.map((p) => p.id), bystanders.map((p) => p.name));
+  };
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278

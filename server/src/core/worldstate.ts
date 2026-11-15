@@ -822,8 +822,11 @@ export class WorldState {
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
   onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[] }) => void;
-  /** OT3-292: the same death and credited humans, with the actor's address, for OnDeath delivery. */
-  onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[]) => void;
+  /** OT3-292: the same death and its witnesses, with the actor's address and who fought it, for
+   *  OnDeath delivery (server.ts narrows the witnesses to the killer and the party sharing it).
+   *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). */
+  onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[],
+    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => void;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
@@ -1433,9 +1436,11 @@ export class WorldState {
     }
     const vfoe = this.combatOf.get(ref.key); // OT3-319
     const vhitters = hittersOf(player, body);
-    if (recordId) this.onKill?.({ recordId: recordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses,
-      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) });
-    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses); // OT3-269: OnDeath for the phase's credited only
+    const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
+    // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
+    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
+    if (recordId) this.onKill?.({ ...vkill, witnesses });
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
       ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
     log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
@@ -2568,9 +2573,11 @@ export class WorldState {
           ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) continue;
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
-      this.onKill?.({ recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}), witnesses,
-        refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) });
-      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses);
+      const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
+        refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) };
+      // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
+      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
+      this.onKill?.({ ...kill, witnesses });
       if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses, killedRecordId); // OT3-270: phase-relevant / story only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }

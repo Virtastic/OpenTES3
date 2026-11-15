@@ -53,6 +53,7 @@
 #include "../mwscript/globalscripts.hpp"
 #include "../mwgui/mode.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/worldmodel.hpp"
 
 #include "../mwlua/context.hpp"
 #include "../mwlua/luamanagerimp.hpp"
@@ -1312,19 +1313,28 @@ namespace MWMP
                 out[i++] = id;
             return out;
         };
-        api["startGlobalScript"] = [luaManager = context.mLuaManager](std::string_view id, sol::optional<int> by) {
+        api["startGlobalScript"] = [luaManager = context.mLuaManager](
+                                       std::string_view id, sol::optional<int> by, sol::optional<sol::object> target) {
             // stringRefId, not deserializeText: the latter only resolves ids already interned
             // (see getDeadCount above) and a script this session never ran is exactly that.
             ESM::RefId script = ESM::RefId::stringRefId(id);
             // OT3-283: the player who started it (ScriptStart `by`) is its causer while it runs.
             const int causer = by.value_or(0);
+            // OT3-292: `x->StartScript` from the peer names x (ClientScriptStart ref): the script
+            // runs on this client's x. Resolved when the action runs; gone by then = untargeted.
+            ESM::RefNum targetRef;
+            if (target && target->is<MWLua::Object>())
+                targetRef = target->as<MWLua::Object>().id();
             // Queued like setDeadCount: script bookkeeping belongs to the main update, not a
             // Lua call in the middle of it. An unknown record logs and does nothing (addScript).
             luaManager->addAction(
-                [script, causer] {
+                [script, causer, targetRef] {
                     if (causer > 0)
                         setGlobalScriptCauser(script.getRefIdString(), causer);
-                    MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script);
+                    MWWorld::Ptr ptr;
+                    if (targetRef.isSet())
+                        ptr = MWBase::Environment::get().getWorldModel()->getPtr(targetRef);
+                    MWBase::Environment::get().getScriptManager()->getGlobalScripts().addScript(script, ptr);
                 },
                 "MPStartGlobalScript");
         };

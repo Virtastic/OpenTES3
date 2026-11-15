@@ -1535,7 +1535,13 @@ end
 function quests.notePeerStartScript(n)
     if not mp.isSystem() then return end
     if type(n.recordId) ~= 'string' or n.recordId == '' then return end
-    mp.sendEvent('PeerScriptStart', { script = n.recordId, by = causerArg(n.by) })
+    -- `x->StartScript`: the target (a content ref) travels so the client runs it on its x.
+    local ev = { script = n.recordId, by = causerArg(n.by) }
+    if n.ref ~= nil and type(n.cellKey) == 'string' and n.cellKey ~= '' then
+        ev.ref = n.ref
+        ev.cellKey = n.cellKey
+    end
+    mp.sendEvent('PeerScriptStart', ev)
 end
 
 -- OT3-95 (ScriptNote 'startscript'): this client started a WORLD-class global script, which
@@ -1605,7 +1611,15 @@ end
 -- OT3-292: a client-class global script a world script on the peer started for this character.
 handlers.MP_ClientScriptStart = function(data)
     if mp.isSystem() or type(data.script) ~= 'string' or data.script == '' then return end
-    local ok, err = pcall(mp.startGlobalScript, data.script)
+    -- OT3-292: `x->StartScript` on the peer names x; it runs on this client's copy of x. An x
+    -- this client does not have starts it untargeted (as the peer's own fallback would).
+    local target = nil
+    if data.ref ~= nil then
+        local okV, valid = pcall(function() return data.ref:isValid() end)
+        if okV and valid then target = data.ref
+        else print('[mp] client script start "' .. data.script .. '": target not here (' .. tostring(data.cellKey) .. ')') end
+    end
+    local ok, err = pcall(mp.startGlobalScript, data.script, nil, target)
     if not ok then print('[mp] client script start "' .. data.script .. '" failed: ' .. tostring(err)) end
 end
 

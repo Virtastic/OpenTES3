@@ -215,7 +215,14 @@ namespace MWScript
                 else if (MWMP::isSimPeer()
                     && MWMP::scriptClassOf(name.getRefIdString()) == MWMP::ScriptClass::Client)
                 {
-                    MWMP::ScriptNote note;
+                    // `x->StartScript foo` runs foo on x: the target travels with it (a content
+                    // ref the client has too; a peer-generated ref or the peer's own dummy player
+                    // does not exist there and starts it untargeted, as before).
+                    const bool targeted = !target.isEmpty() && target.isInCell()
+                        && !(target == MWBase::Environment::get().getWorld()->getPlayerPtr())
+                        && target.getCellRef().getRefNum().hasContentFile();
+                    MWMP::ScriptNote note
+                        = targeted ? MWMP::effectNote("clientstartscript", target) : MWMP::ScriptNote{};
                     note.mKind = "clientstartscript";
                     note.mRecordId = name.getRefIdString();
                     MWMP::recordScriptNote(std::move(note));

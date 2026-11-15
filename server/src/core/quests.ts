@@ -450,9 +450,11 @@ export class Quests {
   // OT3-292: ONDEATH REACHES THE CREDITED CHARACTERS ONLY. An NPC dies on the peer, which (with
   // the class table on) does not run its client-class script; every client that sees the puppet
   // die plays the death, but a client-class script there reads OnDeath only with this grant
-  // (mwscript OpOnDeath, mp.grantOnDeath). `credited` is the kill-credit rule's set (worldstate
-  // actorDeath: the killer and every human who saw it), and actorDeath runs once per death.
-  sendOnDeath(cellKey: string, ref: Record<string, JsLike>, credited: number[]): void {
+  // (mwscript OpOnDeath, mp.grantOnDeath). `credited` is the witnesses the death belongs to
+  // (killeffects deathOwners: the fighters -- killer, assists, a summon's owner -- and the party
+  // sharing the kill; every witness when no human fought it); `bystanders` saw it and get
+  // nothing (named in the log). actorDeath runs once per death.
+  sendOnDeath(cellKey: string, ref: Record<string, JsLike>, credited: number[], bystanders: string[] = []): void {
     if (!this.ctx.scriptClasses?.()) return;
     const to: string[] = [];
     for (const id of new Set(credited)) {
@@ -462,7 +464,7 @@ export class Quests {
       to.push(p.name);
     }
     // One line per death (s214 reads it): who was granted OnDeath, or that nobody was.
-    log('info', 'quest.ondeath_grant', { cellKey, credited: credited.length, to });
+    log('info', 'quest.ondeath_grant', { cellKey, credited: credited.length, to, ...(bystanders.length ? { bystanders } : {}) });
   }
 
   // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest
@@ -478,8 +480,13 @@ export class Quests {
       log('warn', 'quest.peer_script_start_unattributed', { script, source: c.source });
       return;
     }
-    log('info', 'quest.peer_script_start', { script, to: target.name });
-    target.peer.sendEvent('ClientScriptStart', { script: script.toLowerCase() });
+    // `x->StartScript`: x travels (a content ref and its cell) when the causer can see that cell;
+    // otherwise the script starts untargeted, as it would have before.
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const on = ref && cellKey && cellsVisible(target.cellKey, cellKey) ? ref : undefined;
+    log('info', 'quest.peer_script_start', { script, to: target.name, ...(on ? { on: on.key } : {}) });
+    target.peer.sendEvent('ClientScriptStart', { script: script.toLowerCase(), ...(on ? { ...objRefToJs(on), cellKey: cellKey! } : {}) });
   }
 
   // OT3-95: a client's StartScript of a WORLD-class global script. Only a peer runs those, so it

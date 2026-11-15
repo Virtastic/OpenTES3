@@ -46,7 +46,7 @@ async function scene(t: { after(fn: () => unknown): void }, on: boolean) {
   const join = async (name: string, cellKey: string) => {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
-    await c.joinAsNew(name);
+    c.playerId = (await c.joinAsNew(name)).playerId;
     await c.waitEvent('JournalSync');
     c.sendCellChange(cellKey, 0, 0, 0);
     await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === cellKey);
@@ -75,6 +75,46 @@ test('OnDeath goes once to the credited humans only; a duplicate death and a for
   assert.equal(count(near, 'ActorOnDeath'), 0, 'exactly once: the duplicate is deduped with the death');
   assert.equal(count(far, 'ActorOnDeath'), 0, 'a human who did not see it is not credited');
   assert.equal(count(peer, 'ActorOnDeath'), 0, 'never to the peer');
+});
+
+test('OnDeath is the fighter\'s: a bystander in the same cell is not granted; no human fighter = every witness', async (t) => {
+  const { server, peer, epoch, near } = await scene(t, true);
+  const side = await TestClient.connect(server.port);
+  t.after(() => side.close());
+  side.playerId = (await side.joinAsNew('Side')).playerId;
+  await side.waitEvent('JournalSync');
+  side.sendCellChange('0,0', 0, 0, 0);
+  await side.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+  // The peer saw Near's blow (its avatar, summon or follower: ActorDeath `hitters`).
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: REF, killerPlayerId: peer.playerId, deathNo: 1,
+    killedRecordId: 'smuggler', hitters: [near.playerId] });
+  assert.deepEqual((await near.waitEvent('ActorOnDeath')).value, { ref: REF, cellKey: '0,0' });
+  // A guard's kill (no human fought it): everyone who saw it, as vanilla counts it for its one player.
+  const REF2 = { __refnum: { index: 43, contentFile: 0 } };
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: REF2, killerPlayerId: peer.playerId, deathNo: 1, killedRecordId: 'rat' });
+  await side.waitEvent('ActorOnDeath', (v) => JSON.stringify((v as { ref?: unknown }).ref) === JSON.stringify(REF2));
+  await near.waitEvent('ActorOnDeath', (v) => JSON.stringify((v as { ref?: unknown }).ref) === JSON.stringify(REF2));
+  const forRef = (c: TestClient, r: unknown) =>
+    c.inbox.events.filter((e) => e.name === 'ActorOnDeath' && JSON.stringify((e.value as { ref?: unknown }).ref) === JSON.stringify(r)).length;
+  assert.equal(forRef(side, REF), 0, 'the bystander never gets the fighter\'s OnDeath');
+  assert.equal(forRef(near, REF), 0, 'the fighter gets it exactly once (waitEvent took the one)');
+});
+
+test('deathOwners: fighters, a summon\'s owner and the party sharing the kill own it; bystanders never (any mode)', async () => {
+  const { KillEffects } = await import('../src/core/killeffects');
+  const killer = fake(1, '0,0'), mate = fake(2, '0,0'), summoner = fake(3, '0,0'), stranger = fake(4, '0,0');
+  for (const mode of ['off', 'observe', 'enforce'] as const) {
+    const k = new KillEffects({
+      mode: () => mode, isKillStage: () => false, isKillGlobal: () => false,
+      sharesKill: (killerId, m) => killerId === 1 && m.id === 2, // the OT3-90 party rule
+    });
+    const all = [killer, mate, summoner, stranger];
+    const by = (r: { owners: Player[]; bystanders: Player[] }) => ({ owners: r.owners.map((p) => p.id), bystanders: r.bystanders.map((p) => p.id) });
+    assert.deepEqual(by(k.deathOwners({ recordId: 'x', cellKey: '0,0', foe: 1 }, all)), { owners: [1, 2], bystanders: [3, 4] }, mode);
+    // The peer names the player whose summon landed the blow (hitters).
+    assert.deepEqual(by(k.deathOwners({ recordId: 'x', cellKey: '0,0', hitters: [3] }, all)), { owners: [3], bystanders: [1, 2, 4] }, mode);
+    assert.deepEqual(by(k.deathOwners({ recordId: 'x', cellKey: '0,0' }, all)), { owners: [1, 2, 3, 4], bystanders: [] }, mode);
+  }
 });
 
 test('switch off: no ActorOnDeath at all', async (t) => {
@@ -121,6 +161,15 @@ test('a peer-started client script goes to the causer only; unattributed and for
   assert.deepEqual(sentOf(b, 'ClientScriptStart'), []);
   assert.deepEqual(sentOf(peerP, 'ClientScriptStart'), []);
   assert.equal(unattributed(), before + 1, 'the unattributed start is counted');
+
+  // `x->StartScript`: x travels to the causer (who can see its cell); from afar it starts untargeted.
+  const X = { __refnum: { index: 7, contentFile: 0 } };
+  q.handleEvent(peerP, 'PeerScriptStart', ev({ script: 'DBAttackScript', by: 1, ref: X, cellKey: '0,0' }));
+  q.handleEvent(peerP, 'PeerScriptStart', ev({ script: 'DBAttackScript', by: 1, ref: X, cellKey: '40,40' }));
+  assert.deepEqual(sentOf(a, 'ClientScriptStart').slice(1), [
+    { script: 'dbattackscript', ref: X, cellKey: '0,0' },
+    { script: 'dbattackscript' },
+  ]);
 });
 
 test('sendOnDeath: only with the table shipped, each credited human once, never a peer or bot', () => {

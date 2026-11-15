@@ -162,6 +162,19 @@ export class KillEffects {
     return this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
   }
 
+  /** OT3-292: whose engine may run this death's client-class OnDeath (script classes ON, the
+   *  ActorOnDeath grant). The witnesses that own it -- a fighter (the killer, its combat target,
+   *  an assist, the player whose summon or follower landed the blow: the peer's `hitters`), a
+   *  party member sharing a fighter's kill, or every witness when no human fought it (a guard, a
+   *  fall) -- get it; any other witness is a bystander and never does. Unlike the reports above
+   *  this is the server's own delivery, so it holds in every killEffectCheck mode. */
+  deathOwners(kill: KillInfo, witnesses: Player[], now = Date.now()): { owners: Player[]; bystanders: Player[] } {
+    const fighters = this.fightersOf(kill, now);
+    const owners: Player[] = [], bystanders: Player[] = [];
+    for (const p of witnesses) (this.owns(fighters, p) ? owners : bystanders).push(p);
+    return { owners, bystanders };
+  }
+
   /** The killer of a recent death linked to this stage (the peer's unattributed journal). */
   killerOfStage(quest: string, index: number, now = Date.now()): { found: boolean; fighters?: number[]; cellKey?: string } {
     this.prune(now);
