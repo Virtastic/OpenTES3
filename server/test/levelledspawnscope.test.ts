@@ -22,6 +22,22 @@ test('nearestAvatarLevel is per cell, lowest level, with no world-wide party ove
   assert.doesNotMatch(body, /partyLevel/);
 });
 
+// OT3-598 (s199): the avatar whose arrival made the peer load the cell is in the cell's NPC refs
+// (moved there out of the scene) but not yet in mActors when the cell's levelled lists roll
+// (insertCell adds CreatureLevList before NPC). The cell's own refs are read first.
+test('nearestAvatarLevel reads the cell refs for avatars before mActors', { skip }, () => {
+  const src = readFileSync(ACT, 'utf8');
+  const body = src.slice(src.indexOf('int Actors::nearestAvatarLevel'), src.indexOf('void Actors::rest('));
+  const scan = body.indexOf('forEachType<ESM::NPC>');
+  assert.ok(scan > 0, 'the spawn cell\'s NPC refs are scanned');
+  assert.ok(scan < body.indexOf('for (const Actor& actor : mActors)'), 'the cell scan runs before the mActors fallback');
+  const block = body.slice(scan, body.indexOf('for (const Actor& actor : mActors)'));
+  assert.match(block, /MWMP::isAvatar\(body\.getCellRef\(\)\.getRefNum\(\)\)/);
+  assert.match(block, /lvl < cellLevel/, 'lowest level present (OT3-97)');
+  assert.match(block, /return cellLevel;/);
+  assert.match(src, /#include <components\/esm3\/loadnpc\.hpp>/);
+});
+
 test('levelled creature spawns pass their own cell to the level lookup', { skip }, () => {
   const src = readFileSync(LEV, 'utf8');
   assert.match(src, /nearestAvatarLevel\(\s*ptr\.getRefData\(\)\.getPosition\(\)\.asVec3\(\), ptr\.getCell\(\)\)/);

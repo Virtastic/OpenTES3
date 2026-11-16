@@ -24,6 +24,10 @@
 // that no world-wide level leaks in. Covering the both-present roll needs a peer-side test hook
 // that respawns a levelled list on demand (not present; would be a Lua/C++ change + rebake).
 // The lowest-level rule itself is unit-pinned by server/test/levelledspawnscope.test.ts.
+// OT3-598: the peer follow-teleports an arriving avatar into -2,-7 BEFORE its anchor loads that
+// cell, so the body sits in the cell's refs but out of the scene while the lists roll. Until the
+// level lookup read the cell's own refs it found no avatar at all and rolled silently at the
+// peer's dummy level: this scenario then logged no roll and failed "nothing measured".
 // RETAIL DATA + a simulating sim peer required.
 import assert from 'node:assert/strict';
 

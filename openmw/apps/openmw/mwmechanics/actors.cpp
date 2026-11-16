@@ -25,6 +25,7 @@
 #include <components/settings/values.hpp>
 
 #include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadstat.hpp>
@@ -2127,6 +2128,30 @@ namespace MWMechanics
         // OT3-146: the world-wide party level is gone (one world, nothing sets it any more); the
         // level is read per cell. Avatars in the spawn's own cell win (lowest level, OT3-97); only when none is there
         // does the nearest avatar anywhere stand in.
+        //
+        // OT3-598: READ THE CELL'S OWN REFS FIRST, not only mActors. A levelled list rolls while its
+        // cell is being inserted (Scene::insertCell -> insertObjectRendering), and the avatar whose
+        // arrival made the peer load that cell is not in mActors yet: a follow-teleport (door, fast
+        // travel, snap) into a cell the peer does not hold moves the body into the CellStore but
+        // out of the scene (World::moveObject, active -> inactive), and insertCell adds the cell's
+        // CreatureLevList refs before its NPCs (CellStoreTuple order; moved-here refs come last).
+        // So the arriving player was never seen: the roll fell to the nearest avatar ELSEWHERE, or
+        // with nobody else in the world to 0 and the vanilla getPlayer() fallback, the peer's idle
+        // level-1 dummy (s199: no roll line at all). The body is already in the cell's NPC list.
+        if (cell != nullptr)
+        {
+            int cellLevel = 0;
+            const_cast<MWWorld::CellStore*>(cell)->forEachType<ESM::NPC>([&](const MWWorld::Ptr& body) {
+                if (body.getCellRef().getCount() <= 0 || !MWMP::isAvatar(body.getCellRef().getRefNum()))
+                    return true;
+                const int lvl = body.getClass().getCreatureStats(body).getLevel();
+                if (lvl > 0 && (cellLevel == 0 || lvl < cellLevel))
+                    cellLevel = lvl; // OT3-97: the lowest level present
+                return true;
+            });
+            if (cellLevel > 0)
+                return cellLevel;
+        }
         int level = 0;
         float bestDist2 = std::numeric_limits<float>::max();
         bool inCell = false;
