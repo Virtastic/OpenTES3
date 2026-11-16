@@ -3472,6 +3472,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     minSimReal: config.simPeer.admitMinSimReal ?? 0,
   });
   let lastAdmitLog = 0;
+  // OT3-501: the valve admits an entry into an unheld cell because SOME slot has room, so the
+  // new patch must go to such a slot (it went by neighbour affinity, onto the busy one next door).
+  if (cluster && simAdmission.enabled) cluster.busy = (slot) => simAdmission.busyRegions().includes(slot);
   if (simAdmission.enabled) {
     ctx.simAdmit = (cellKey, rank) => {
       const now = Date.now();
@@ -3480,9 +3483,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const rec = peerLoad.recent(region, now, SIM_ADMIT_DEFAULTS.windowMs);
         return { region, heldCells: rtOf(region).claimed.size, ...(rec ? { recent: { frames: rec.frames, simReal: rec.simReal } } : {}) };
       });
-      // A cluster's new patch goes to the least-loaded slot (judge them all); a static region map
-      // knows the cell's region without side effects.
-      const region = cellKey !== undefined && !cluster ? regionMap.regionOf(cellKey) : undefined;
+      // A static region map knows the cell's region without side effects, and so does a cluster
+      // map for a patch it has already assigned: that slot is the one the entry loads (OT3-501).
+      // A patch nobody owns yet goes to a slot with room (ClusterMap.busy below): judge them all.
+      const region = cellKey === undefined ? undefined
+        : cluster ? cluster.ownerOfCluster(cluster.clusterOf(cellKey)) : regionMap.regionOf(cellKey);
       const v = simAdmission.admit({
         cellKey, rank, loads,
         held: cellKey !== undefined && world.holderOf(cellKey) !== undefined,

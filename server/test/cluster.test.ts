@@ -158,6 +158,35 @@ test('an empty cluster moves at once (cold); one handover at a time', () => {
   assert.deepEqual(m.begin('e:5,5', was, 100, { clusters: { get: () => ({ cells: ['21,21'], players: 1 }) } as never }), [], 'a second handover waits');
 });
 
+test('a slot at its admission budget gets no new cluster, failover or rebalance while another live slot has room', () => {
+  // The valve (core/simadmit.ts) admits an entry into an unheld cell when SOME slot is not busy.
+  // The new cluster used to go by neighbour affinity all the same: onto the busy slot next door.
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 3, rebalanceSec: 10, failoverGraceSec: 0 }), 0);
+  m.step(0, { live: live('c0', 'c1', 'c2'), clusters: new Map() });
+  assert.deepEqual(['1,1', '21,21', '41,41'].map((ck) => m.regionOf(ck)), ['c0', 'c1', 'c2']);
+  const even = stats(m, [[ring(1, 1), 1], [ring(21, 21), 1], [ring(41, 41), 1]]);
+  m.step(1, { live: live('c0', 'c1', 'c2'), clusters: even });
+  assert.equal(m.regionOf('5,1'), 'c0', 'no valve: the neighbouring cluster joins its neighbour');
+  m.busy = (s) => s === 'c0';
+  assert.notEqual(m.regionOf('1,5'), 'c0', 'c0 is at its budget: the next neighbour goes where there is room');
+  // Every slot busy: the usual pick (the valve itself refuses the entry then).
+  m.busy = () => true;
+  assert.equal(m.regionOf('-3,1'), 'c0');
+  // A failover passes a busy slot over too.
+  m.busy = (s) => s === 'c1';
+  const moved = m.step(100, { live: live('c1', 'c2'), clusters: even }).filter((a) => a.kind === 'moved');
+  assert.ok(moved.length > 0, 'c0 died: its clusters fail over');
+  assert.ok(moved.every((a) => (a as { to: string }).to === 'c2'), 'never onto the busy c1');
+  const m2 = new ClusterMap(S({ clusterCells: 4, peers: 3, rebalanceSec: 10 }), 0);
+  m2.step(0, { live: live('c0'), clusters: new Map() });
+  for (const ck of ['1,1', '21,21', '41,41']) m2.regionOf(ck);
+  m2.busy = (s) => s === 'c1';
+  const st2 = stats(m2, [[ring(1, 1), 3], [ring(21, 21), 1], [['41,41'], 0]]);
+  const acts = m2.step(10_000, { live: live('c0', 'c1', 'c2'), clusters: st2 });
+  assert.equal(acts.length, 1);
+  assert.equal((acts[0] as { to: string }).to, 'c2', 'the rebalance target is the idle slot with room, not the idle busy one');
+});
+
 // ------------------------------------------------------------------- failover
 
 test('failover: a dead slot keeps its clusters through the grace, then they go to a live slot', () => {
