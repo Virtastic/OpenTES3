@@ -55,6 +55,21 @@ function hittersOf(from: Player, body: LTable): number[] | undefined {
   }
   return out.length > 0 ? out : undefined;
 }
+/** OT3-530: AiPackageTypeId Escort / Follow (aipackagetypeid.hpp), as ActorDisposition `ap.t`. */
+const FOLLOW_PACKAGES = new Set([2, 3]);
+/** OT3-530: what a holder's event about a FOLLOWED actor looks like to anyone but its owner:
+ *  `body` itself when nothing differs; a copy whose follow / escort package reads none (-1); or
+ *  null for ActorAI `done` (the follow's arrival, which is the owner's alone). */
+export function bystanderView(name: string, body: Record<string, JsLike>): Record<string, JsLike> | null {
+  if (name === 'ActorAI' && body['done'] === true) return null;
+  const ap = body['ap'];
+  if (name === 'ActorDisposition' && ap !== null && typeof ap === 'object' && !Array.isArray(ap)
+    && FOLLOW_PACKAGES.has((ap as Record<string, JsLike>)['t'] as number)) {
+    return { ...body, ap: { ...(ap as Record<string, JsLike>), t: -1 } };
+  }
+  return body;
+}
+
 const MAX_COUNT = 10000;
 const MAX_CELL_KEY = 128;
 /** OT3-267: the reason every phase-gated request is refused with (an actor or object that is not
@@ -1319,15 +1334,19 @@ export class WorldState {
   /** An actor event about `refKey`: relayed like relayCellExcept, but not to a viewer whose
    *  phase (for `tagCell`, the actor's own cell) lacks the actor. Discrete and low-rate, so the
    *  per-recipient check is fine; an unphased cell takes the plain path. */
-  private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey): void {
+  /** `alt` (OT3-530): the viewers `to` selects get `alt.body` instead (null: nothing). */
+  private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey,
+    alt?: { body: JsLike | null; to: (p: Player) => boolean }): void {
     const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
     if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
     // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
     const phased = this.phaseStream.phased(tagCell);
-    fanOut(body, (b) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+    const send = (b: JsLike, a: JsLike | null) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId || !actorStreamed(p) || (phased && !this.refPresentFor(p, tagCell, refKey))) return;
-      p.peer.sendEvent(name, b);
-    }));
+      const use = alt && alt.to(p) ? a : b;
+      if (use !== null) p.peer.sendEvent(name, use);
+    });
+    fanOut(body, (b) => (alt && alt.body !== null ? fanOut(alt.body, (a) => send(b, a)) : send(b, null)));
   }
 
   // ------------------------------------------------- OT3-268: phase-only variants (phase/variants.ts)
@@ -2531,6 +2550,23 @@ export class WorldState {
       // shout, so their client skips this one. A player id only.
       const about = body.get('about');
       if (typeof about === 'number' && Number.isInteger(about) && about > 0) out['about'] = about; else delete out['about'];
+    }
+    // OT3-530: A SHARED FOLLOWER'S ESCORT IS ITS OWNER'S. The first character to recruit a
+    // phase-relevant NPC in dialogue walks the SHARED original (followClaim; only a second one
+    // forks), and the NPC's follow script (madurafollow, huleeyafollow, ~30 retail escorts) is
+    // client-class: every client with it loaded runs a copy, gated on the mirrored package
+    // (GetCurrentAiPackage == 3, GetAIPackageDone) plus the reader's OWN cell. A bystander
+    // standing at the destination took the journal stage, reputation, faction rep and
+    // disposition, and its AiWander order ended the owner's escort. To anyone but the owner the
+    // NPC is not following (or escorting) them: that package reads none, and its "done" never
+    // arrives. A variant's events (vphase) already reach only its phase.
+    const f = this.followedBy.get(ref.key);
+    if (f && variantPhaseOf(out) === undefined) {
+      const alt = bystanderView(name, out);
+      if (alt !== out) {
+        this.relayActor(cellKey, player.id, name, out, ref.key, cellKey, { body: alt, to: (p) => p.charId !== f.charId });
+        return;
+      }
     }
     this.relayActor(cellKey, player.id, name, out, ref.key);
   }

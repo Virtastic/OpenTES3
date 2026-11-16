@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { contentRefKey, netRefKey, parseRefKey } from '../src/proto/ref';
 import { CellStore, MAX_KEYS_PER_CELL, emptyCellDoc } from '../src/persist/cellstore';
-import { cellStateBody, CELL_STATE_NODE_BUDGET } from '../src/core/worldstate';
+import { cellStateBody, CELL_STATE_NODE_BUDGET, bystanderView } from '../src/core/worldstate';
 import { jsToL, lserEncode, lserDecode, lserNodeCount, LSER_MAX_NODES } from '../src/proto/lser';
 import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -761,6 +761,52 @@ test('ActorDisposition ap: bounded from the holder, stripped from a talker (OT3-
   bob.inbox.events.length = 0;
   alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30 }, ap: { t: 1 } });
   assert.equal(((await bob.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, undefined, "a talker's ap never reaches another screen");
+});
+
+// OT3-530: a shared follower's follow package and its arrival ("done") are its owner's. A
+// bystander's copy of the NPC's client-class escort script (madurafollow: GetCurrentAiPackage
+// == 3 and the reader's own GetPCCell) took the journal stage, reputation and faction rep.
+test('a followed actor: its follow package and done reach only the owner; others read none (OT3-530)', async (t) => {
+  const { peer, epoch, human } = await heldCell(t);
+  const { c: owner, playerId: ownerId } = await human('Ownr');
+  const { c: by } = await human('Byst');
+  owner.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await owner.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+  owner.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: ownerId });
+  await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === ownerId);
+
+  owner.inbox.events.length = 0; by.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ap: { t: 3 } });
+  assert.deepEqual(((await owner.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3 }, 'the owner reads follow');
+  const seen = (await by.waitEvent('ActorDisposition')).value as { ap?: unknown; disposition?: unknown };
+  assert.deepEqual(seen.ap, { t: -1 }, 'a bystander reads none');
+  assert.equal(seen.disposition, 50, 'the rest of the beat is unchanged');
+
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, ap: { t: 5, tp: ownerId } });
+  assert.deepEqual(((await by.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 51)).value as { ap?: unknown }).ap,
+    { t: 5, tp: ownerId }, 'combat is not masked');
+
+  peer.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch, done: true });
+  await owner.waitEvent('ActorAI', (v) => (v as { done?: boolean }).done === true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 52 });
+  await by.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 52); // fence: relays are ordered
+  assert.equal(by.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { done?: boolean }).done === true).length, 0,
+    "the escort's arrival never reaches a bystander");
+
+  // Dismissed: nobody owns it, everyone reads the holder's package again.
+  owner.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === undefined && (v as { done?: boolean }).done === undefined);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 53, ap: { t: 3 } });
+  assert.deepEqual(((await by.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 53)).value as { ap?: unknown }).ap, { t: 3 });
+});
+
+test('bystanderView masks only follow / escort packages and done (OT3-530)', () => {
+  assert.equal(bystanderView('ActorAI', { done: true }), null);
+  const plain = { disposition: 1, ap: { t: 0 } };
+  assert.equal(bystanderView('ActorDisposition', plain), plain, 'wander: the same body');
+  assert.deepEqual(bystanderView('ActorDisposition', { ap: { t: 2, tr: 'x' } }), { ap: { t: -1, tr: 'x' } });
+  const combat = { combat: 3 };
+  assert.equal(bystanderView('ActorAI', combat), combat);
 });
 
 // #229: Fight/Flee/Alarm ride ActorDisposition as `ai`. From the talking client (the
