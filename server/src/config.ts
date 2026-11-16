@@ -11,6 +11,9 @@ import { randomBytes } from 'node:crypto';
 import { log } from './log';
 import { parseDataOrigin } from './net/data-origin';
 import { parseRegionDefs, EXTERIOR_CELL_UNITS, PROCESSING_RANGE_UNITS, type RegionDef } from './peers/regions';
+
+/** OT3-698: the smallest [simPeer] farAiDistance (the engine clamps to the same floor, mwmechanics/farai.hpp). */
+export const FAR_AI_MIN_DISTANCE = 1024;
 import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
 import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
@@ -72,6 +75,16 @@ export interface Config {
      *  it (peers/regions.ts ringCells). 0 = the full 3x3 (default). Values under the processing
      *  range (7168) are refused: a player's own engine would run AI the peer does not. */
     ringMargin?: number;
+    /** OT3-698 far-actor AI: on the peer, an actor farther than farAiDistance (horizontal world
+     *  units) from every player body -- or in an interior no player is in -- and doing only
+     *  ambient AI (standing, wandering; never combat, pursuit, a scripted walk or a follower) runs
+     *  its AI every farAiEvery-th frame, with the skipped time banked. Movement and physics stay
+     *  every frame. Passed as OPENMW_MP_FAR_AI / _DISTANCE / _EVERY. false (default) = vanilla. */
+    farAi?: boolean;
+    /** OT3-698: 1024..7168 (the actors processing range: nothing beyond it runs AI at all). Default 3500. */
+    farAiDistance?: number;
+    /** OT3-698: 2..4. Default 2. */
+    farAiEvery?: number;
     /** OT3-500: pin each peer process to one of these CPU cores (taskset -c), the first one no
      *  running peer uses; none free or empty = unpinned. Give the Node process the others. */
     cpuCores?: number[];
@@ -992,6 +1005,11 @@ function validate(t: Tree): Config {
         ? v : fail('[simPeer] farActorTick', '0 (off) or a whole number of frames from 2 to 20')))(optNum(t, 'simPeer', 'farActorTick', 4)),
       ringMargin: ((v: number) => (v === 0 || (Number.isFinite(v) && v >= PROCESSING_RANGE_UNITS && v <= 3 * EXTERIOR_CELL_UNITS)
         ? v : fail('[simPeer] ringMargin', `0 (full 3x3) or ${PROCESSING_RANGE_UNITS}..${3 * EXTERIOR_CELL_UNITS} world units`)))(optNum(t, 'simPeer', 'ringMargin', 0)),
+      farAi: optBool(t, 'simPeer', 'farAi', false),
+      farAiDistance: ((v: number) => (Number.isFinite(v) && v >= FAR_AI_MIN_DISTANCE && v <= PROCESSING_RANGE_UNITS ? v
+        : fail('[simPeer] farAiDistance', `${FAR_AI_MIN_DISTANCE}..${PROCESSING_RANGE_UNITS} world units`)))(optNum(t, 'simPeer', 'farAiDistance', 3500)),
+      farAiEvery: ((v: number) => (Number.isInteger(v) && v >= 2 && v <= 4 ? v
+        : fail('[simPeer] farAiEvery', 'a whole number of frames, 2..4')))(optNum(t, 'simPeer', 'farAiEvery', 2)),
       cpuCores: ((v: unknown) => {
         if (v === undefined) return [];
         if (!Array.isArray(v) || !v.every((n) => Number.isInteger(n) && n >= 0 && n < 1024)) return fail('[simPeer] cpuCores', 'an array of core numbers, e.g. [2, 3, 4]');

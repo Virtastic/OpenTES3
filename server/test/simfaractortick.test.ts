@@ -114,13 +114,17 @@ test('Actors::update: an asleep actor skips frames, keeps the skipped time, and 
   assert.match(gate, /actorDuration \+= actor\.takeSimSleepDt\(\);/, 'the tick (and a wake) pays the banked time');
   // Every time-based step of the loop body takes the accumulated time, not the frame's.
   const rest = update.slice(update.indexOf('actorDuration += actor.takeSimSleepDt();'), update.indexOf('predictAndAvoidCollisions(duration);'));
-  assert.match(rest, /updateEngageCombatTimer\(actorDuration\)/);
+  assert.match(rest, /updateEngageCombatTimer\(aiDuration\)/); // OT3-698: = actorDuration unless farAi skips
   assert.match(rest, /adjustMagicEffects\(actor\.getPtr\(\), actorDuration\)/);
   assert.match(rest, /updateActor\(actorPtr, actorDuration\)/, 'magic effects and fatigue advance by the same total');
-  assert.match(rest, /execute\(actor\.getPtr\(\), ctrl, actorDuration\)/);
+  // OT3-698: the in-range AI run takes aiDuration, which IS actorDuration unless [simPeer] farAi
+  // decimates this actor (then it is actorDuration plus the frames it skipped).
+  assert.match(rest, /float aiDuration = actorDuration;/);
+  assert.match(rest, /getFarAi\(\)\.step\(isFar, actorDuration,/);
+  assert.match(rest, /execute\(actor\.getPtr\(\), ctrl, aiDuration\)/);
   assert.match(rest, /execute\(actor\.getPtr\(\), ctrl, actorDuration, \/\*outOfRange\*\/ true\)/);
   assert.match(rest, /updateDrowning\(actor\.getPtr\(\), actorDuration,/);
-  assert.match(rest, /updateCrimePursuit\(actor\.getPtr\(\), actorDuration, cachedAllies\)/);
+  assert.match(rest, /updateCrimePursuit\(actor\.getPtr\(\), aiDuration, cachedAllies\)/);
   assert.doesNotMatch(rest, /\((?:actorPtr|actor\.getPtr\(\)(?:, ctrl)?), duration[,)]/, 'no per-actor step left on the raw frame time');
   // Head tracking turns a bone nobody renders on the peer; clients keep it (farTick == 0).
   assert.match(rest, /if \(mTimerUpdateHeadTrack == 0 && farTick == 0\)\s+updateHeadTracking\(/);

@@ -30,6 +30,23 @@ namespace MWMechanics
     bool smoothTurn(const MWWorld::Ptr& actor, float targetAngleRadians, int axis,
         float epsilonRadians = osg::DegreesToRadians(0.5));
 
+    /// OT3-698 (sim peer far-actor AI, mwmechanics/farai.hpp): while one of these is alive,
+    /// smoothTurn's turn limit (angular velocity x frame duration) is multiplied by `scale`. A far
+    /// actor's AI runs once for `scale` frames' worth of time, so it may turn that much further in
+    /// the one frame its rotation is applied; the skipped frames apply no rotation at all. Scopes
+    /// do not nest across actors: Actors::update holds one around a single AiSequence::execute.
+    class ScopedSteeringTimeScale
+    {
+    public:
+        explicit ScopedSteeringTimeScale(float scale);
+        ~ScopedSteeringTimeScale();
+        ScopedSteeringTimeScale(const ScopedSteeringTimeScale&) = delete;
+        ScopedSteeringTimeScale& operator=(const ScopedSteeringTimeScale&) = delete;
+
+    private:
+        float mPrevious;
+    };
+
 }
 
 #endif

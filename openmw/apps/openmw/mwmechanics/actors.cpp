@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <optional>
@@ -253,6 +254,28 @@ namespace
 namespace MWMechanics
 {
     static constexpr float sUpdateHelloInterval = 0.25f; // How often (in seconds) can the greeting state update
+
+    // OT3-698: how often the sim peer prints its `[mp] far AI` line (wall seconds).
+    static constexpr double sFarAiReportSec = 10.0;
+
+    namespace
+    {
+        // OT3-698: the far-actor AI switch, read once. Off unless this is the sim peer AND the
+        // server set OPENMW_MP_FAR_AI=1 ([simPeer] farAi); a browser client never decimates.
+        const FarAiSettings& farAiSettings()
+        {
+            static const FarAiSettings sSettings = [] {
+                const FarAiSettings parsed = parseFarAiSettings(MWMP::isSimPeer(), std::getenv("OPENMW_MP_FAR_AI"),
+                    std::getenv("OPENMW_MP_FAR_AI_DISTANCE"), std::getenv("OPENMW_MP_FAR_AI_EVERY"));
+                if (parsed.mEnabled)
+                    Log(Debug::Info) << "[mp] far AI on: actors farther than " << std::lround(parsed.mDistance)
+                                     << " u from every player body run their AI every " << parsed.mEvery
+                                     << " frames";
+                return parsed;
+            }();
+            return sSettings;
+        }
+    }
 
     namespace
     {
@@ -1781,6 +1804,113 @@ namespace MWMechanics
         }
     }
 
+    bool Actors::farAiEnabled() const
+    {
+        return farAiSettings().mEnabled;
+    }
+
+    void Actors::collectFarAiBodies()
+    {
+        // The players' bodies on this peer, from the actors themselves: they move every frame,
+        // where the server's anchor list is resent every few seconds. Avatars are a handful.
+        mFarAiScratch.clear();
+        mFarAiBodyRooms.clear();
+        for (const Actor& actor : mActors)
+        {
+            if (actor.isInvalid())
+                continue;
+            const MWWorld::Ptr& ptr = actor.getPtr();
+            if (!ptr.isInCell() || !MWMP::isAvatar(ptr.getCellRef().getRefNum()))
+                continue;
+            const MWWorld::CellStore* cell = ptr.getCell();
+            if (cell->isExterior())
+                mFarAiScratch.push_back(ptr.getRefData().getPosition().asVec3());
+            else if (std::find(mFarAiBodyRooms.begin(), mFarAiBodyRooms.end(), cell) == mFarAiBodyRooms.end())
+                mFarAiBodyRooms.push_back(cell);
+        }
+        mFarAiBodies.assign(mFarAiScratch);
+    }
+
+    bool Actors::isFarAiCandidate(const MWWorld::Ptr& ptr, bool luaDisablesAi) const
+    {
+        // Only ambient AI is ever decimated: an actor standing about or wandering. Everything a
+        // player or a quest is waiting on stays full rate:
+        //  - a player's body (avatar) and any puppet: never AI-driven here;
+        //  - combat or pursuit with anyone: attack timing, blocking, fleeing and the target choice
+        //    are frame-sensitive, and an NPC-vs-NPC fight ends in deaths players see;
+        //  - any other active package (Travel, Escort, Follow, Activate, AvoidDoor, Face, Breathe,
+        //    InternalTravel, Cast): scripted walks and quest escorts, whose arrival scripts wait
+        //    on them, and transient packages that exist to get out of a player's way;
+        //  - a follower or escort of a player anywhere in its sequence (getPlayerLeader);
+        //  - knocked down or dead (no AI anyway), or AI disabled by Lua.
+        if (luaDisablesAi || !ptr.isInCell())
+            return false;
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        if (MWMP::isAvatar(ref) || MWMP::isPuppet(ref) || MWMP::isPlayerPuppet(ref))
+            return false;
+        if (!isConscious(ptr))
+            return false;
+        const AiSequence& seq = ptr.getClass().getCreatureStats(ptr).getAiSequence();
+        if (seq.isInCombat() || seq.isInPursuit())
+            return false;
+        const AiPackageTypeId type = seq.getTypeId();
+        if (type != AiPackageTypeId::None && type != AiPackageTypeId::Wander)
+            return false;
+        return getPlayerLeader(ptr).isEmpty();
+    }
+
+    bool Actors::isFarFromPlayers(const MWWorld::Ptr& ptr, float distance) const
+    {
+        // Interiors: far unless a player's body is in the same room (distance across a door means
+        // nothing; a held room with nobody in it is far).
+        const MWWorld::CellStore* cell = ptr.getCell();
+        if (!cell->isExterior())
+            return std::find(mFarAiBodyRooms.begin(), mFarAiBodyRooms.end(), cell) == mFarAiBodyRooms.end();
+        // Exteriors: horizontal distance to the nearest player body, and to the nearest live
+        // anchor too (a player whose body has not spawned yet, or a body a few frames behind its
+        // owner's last report). The peer's own player is a parked dummy and does not count.
+        const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
+        const float limit2 = distance * distance;
+        const bool wide = distance > MWWorld::SimAnchorGrid::sCellSize;
+        const float body2 = wide ? mFarAiBodies.nearestAllSqr(pos) : mFarAiBodies.nearestNearbySqr(pos);
+        if (body2 <= limit2)
+            return false;
+        const MWWorld::SimAnchorGrid& anchors = MWBase::Environment::get().getWorld()->getSimAnchorGrid();
+        const float anchor2 = wide ? anchors.nearestAllSqr(pos) : anchors.nearestNearbySqr(pos);
+        return anchor2 > limit2;
+    }
+
+    void Actors::reportFarAi(int farThisFrame, int skippedThisFrame)
+    {
+        mFarAiFarLastFrame = farThisFrame;
+        mFarAiSkippedLastFrame = skippedThisFrame;
+        const double now
+            = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (mFarAiWindowStart < 0)
+            mFarAiWindowStart = now;
+        ++mFarAiWindowFrames;
+        mFarAiWindowFar += farThisFrame;
+        mFarAiWindowSkipped += skippedThisFrame;
+        mFarAiWindowActors += static_cast<long long>(mActors.size());
+        const double elapsed = now - mFarAiWindowStart;
+        if (elapsed < sFarAiReportSec)
+            return;
+        // THE SOAK READS THIS LINE (simpeer.ts forwards "[mp]" lines to the world log at info):
+        // skipped/s is the AI work saved; far and actors are per-frame averages over the window.
+        const double frames = static_cast<double>(mFarAiWindowFrames);
+        const FarAiSettings& settings = farAiSettings();
+        Log(Debug::Info) << "[mp] far AI: " << std::llround(static_cast<double>(mFarAiWindowSkipped) / elapsed)
+                         << " actor AI runs skipped/s, far " << std::llround(static_cast<double>(mFarAiWindowFar) / frames)
+                         << " of " << std::llround(static_cast<double>(mFarAiWindowActors) / frames)
+                         << " actors per frame, " << mFarAiWindowFrames << " frames in " << std::llround(elapsed)
+                         << " s (every " << settings.mEvery << " beyond " << std::lround(settings.mDistance) << " u)";
+        mFarAiWindowStart = now;
+        mFarAiWindowFrames = 0;
+        mFarAiWindowFar = 0;
+        mFarAiWindowSkipped = 0;
+        mFarAiWindowActors = 0;
+    }
+
     void Actors::update(float duration, bool paused)
     {
         if (!paused)
@@ -1829,6 +1959,16 @@ namespace MWMechanics
                 if (!playerHitAttemptActor.isInCell())
                     player.getClass().getCreatureStats(player).setHitAttemptActor({});
             }
+            // OT3-698: far-actor AI decimation (sim peer only, off unless [simPeer] farAi).
+            const FarAiSettings& farAi = farAiSettings();
+            int farThisFrame = 0;
+            int skippedThisFrame = 0;
+            if (farAi.mEnabled)
+            {
+                ++mFarAiFrame;
+                collectFarAiBodies();
+            }
+
             // AI and magic effects update
             for (Actor& actor : mActors)
             {
@@ -1897,7 +2037,29 @@ namespace MWMechanics
                         player.getClass().getCreatureStats(player).setHitAttemptActor({});
                 }
 
-                const Misc::TimerStatus engageCombatTimerStatus = actor.updateEngageCombatTimer(actorDuration);
+                // OT3-698: an actor far from every player body (and only doing ambient AI) runs its
+                // AI every farAi.mEvery-th frame with the skipped frames' time banked (farai.hpp):
+                // aiDuration is that run's dt (OT3-656's actorDuration plus the frames it skipped),
+                // negative on a skipped frame. Everything else below (magic effects, awareness,
+                // drowning, lights, movement, physics) still takes actorDuration every frame.
+                float aiDuration = actorDuration;
+                if (farAi.mEnabled && !isPlayer)
+                {
+                    const bool isFar = aiActive && inProcessingRange
+                        && isFarAiCandidate(actor.getPtr(), luaControls != nullptr && luaControls->mDisableAI)
+                        && isFarFromPlayers(actor.getPtr(), farAi.mDistance);
+                    aiDuration = actor.getFarAi().step(isFar, actorDuration, mFarAiFrame, farAi.mEvery);
+                    if (isFar)
+                        ++farThisFrame;
+                    if (aiDuration < 0.f)
+                        ++skippedThisFrame;
+                }
+                const bool aiSkipped = aiDuration < 0.f;
+
+                // A skipped frame does not advance the aggression check's timer; the next AI run
+                // advances it by the whole banked time, so it fires at the same rate in real time.
+                const Misc::TimerStatus engageCombatTimerStatus
+                    = aiSkipped ? Misc::TimerStatus::Waiting : actor.updateEngageCombatTimer(aiDuration);
 
                 // For dead actors we need to update looping spell particles
                 if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())
@@ -1927,7 +2089,18 @@ namespace MWMechanics
                         return; // for now abort update of the old cell when cell changes by teleportation magic effect
                                 // a better solution might be to apply cell changes at the end of the frame
                     }
-                    if (aiActive && inProcessingRange)
+                    if (aiActive && inProcessingRange && aiSkipped)
+                    {
+                        // OT3-698: no AI this frame. Keep walking where the last AI run pointed:
+                        // CharacterController::update zeroed the movement after the last frame, and
+                        // a zero here would stop (and, with smooth movement, stutter) every far
+                        // walker. No rotation is replayed: the next run turns for the banked time
+                        // (ScopedSteeringTimeScale below).
+                        Movement& movement = actor.getPtr().getClass().getMovementSettings(actor.getPtr());
+                        movement.mPosition[0] = actor.getFarAi().side();
+                        movement.mPosition[1] = actor.getFarAi().forward();
+                    }
+                    else if (aiActive && inProcessingRange)
                     {
                         // ...and never AS an aggressor: its AI is off, so a combat package
                         // stacked on it would never execute but would still read as "in
@@ -1974,17 +2147,29 @@ namespace MWMechanics
                             updateHeadTracking(actor.getPtr(), mActors, isPlayer, ctrl);
 
                         if (actor.getPtr().getClass().isNpc() && !isPlayer)
-                            updateCrimePursuit(actor.getPtr(), actorDuration, cachedAllies);
+                            updateCrimePursuit(actor.getPtr(), aiDuration, cachedAllies);
 
                         if (!isPlayer)
                         {
                             CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
                             if (isConscious(actor.getPtr()) && !(luaControls && luaControls->mDisableAI))
                             {
-                                stats.getAiSequence().execute(actor.getPtr(), ctrl, actorDuration);
+                                {
+                                    // OT3-698: a run that covers banked frames may turn that much
+                                    // further (1 = vanilla, every frame and everywhere off the peer).
+                                    const ScopedSteeringTimeScale turnScale(
+                                        actorDuration > 0.f ? aiDuration / actorDuration : 1.f);
+                                    stats.getAiSequence().execute(actor.getPtr(), ctrl, aiDuration);
+                                }
                                 updateGreetingState(actor.getPtr(), actor, mTimerUpdateHello > 0);
                                 playIdleDialogue(actor.getPtr());
                                 updateMovementSpeed(actor.getPtr());
+                                if (farAi.mEnabled)
+                                {
+                                    const Movement& movement
+                                        = actor.getPtr().getClass().getMovementSettings(actor.getPtr());
+                                    actor.getFarAi().rememberMovement(movement.mPosition[0], movement.mPosition[1]);
+                                }
                             }
                             else if (isConscious(actor.getPtr())
                                 && MWMP::isPuppet(actor.getPtr().getCellRef().getRefNum()))
@@ -2019,6 +2204,9 @@ namespace MWMechanics
                         updateLuaControls(actor.getPtr(), isPlayer, *luaControls);
                 }
             }
+
+            if (farAi.mEnabled)
+                reportFarAi(farThisFrame, skippedThisFrame);
 
             if (Settings::game().mNPCsAvoidCollisions)
                 predictAndAvoidCollisions(duration);

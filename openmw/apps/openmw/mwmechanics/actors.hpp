@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "../mwworld/simanchorgrid.hpp"
+
 #include "actor.hpp"
 
 namespace ESM
@@ -180,6 +182,12 @@ namespace MWMechanics
         float getAngleToPlayer(const MWWorld::Ptr& ptr) const;
         GreetingState getGreetingState(const MWWorld::Ptr& ptr) const;
 
+        /// OT3-698 (sim peer far-actor AI, farai.hpp): on, and last frame's far actors / skipped
+        /// AI runs, for MechanicsManager::reportStats (the OSG stats file).
+        bool farAiEnabled() const;
+        int farAiFarLastFrame() const { return mFarAiFarLastFrame; }
+        int farAiSkippedLastFrame() const { return mFarAiSkippedLastFrame; }
+
     private:
         std::map<ESM::RefId, int> mDeathCount;
         std::list<Actor> mActors;
@@ -193,6 +201,25 @@ namespace MWMechanics
         unsigned mSimTickFrame = 0;
         float mSneakTimer = 0; // Times update of sneak icon
         float mSneakSkillTimer = 0; // Times sneak skill progress from "avoid notice"
+
+        // OT3-698: far-actor AI decimation (sim peer only, farai.hpp).
+        unsigned mFarAiFrame = 0;
+        MWWorld::SimAnchorGrid mFarAiBodies; // exterior player bodies (avatars), rebuilt per frame
+        std::vector<const MWWorld::CellStore*> mFarAiBodyRooms; // interiors with a player body in them
+        std::vector<osg::Vec3f> mFarAiScratch;
+        int mFarAiFarLastFrame = 0;
+        int mFarAiSkippedLastFrame = 0;
+        // The `[mp] far AI` line's window (every sFarAiReportSec of wall time).
+        double mFarAiWindowStart = -1; // steady-clock seconds; < 0 = not started
+        long long mFarAiWindowFrames = 0;
+        long long mFarAiWindowFar = 0;
+        long long mFarAiWindowSkipped = 0;
+        long long mFarAiWindowActors = 0;
+
+        void collectFarAiBodies();
+        bool isFarAiCandidate(const MWWorld::Ptr& ptr, bool luaDisablesAi) const;
+        bool isFarFromPlayers(const MWWorld::Ptr& ptr, float distance) const;
+        void reportFarAi(int farThisFrame, int skippedThisFrame);
 
         void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const;
 

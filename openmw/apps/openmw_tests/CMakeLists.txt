@@ -14,6 +14,8 @@ file(GLOB UNITTEST_SRC_FILES
     mwworld/testsimanchorqueue.cpp
     mwworld/testsimanchorgrid.cpp
 
+    mwmechanics/testfarai.cpp
+
     mwmp/testphases.cpp
 
     mwdialogue/testkeywordsearch.cpp

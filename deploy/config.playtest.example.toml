@@ -113,6 +113,11 @@ maxPlayers = 30
 # reconnects always get in. One peer, no cluster (below).
 admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
+# OT3-698 far-actor AI (off until a soak measures it): actors farther than farAiDistance from every
+# player body, doing only ambient AI (standing, wandering), run their AI every farAiEvery-th frame.
+# farAi = true
+# farAiDistance = 3500
+# farAiEvery = 2
 #
 # ---- 100 PLAYERS: THE PEER CLUSTER (OT3-501 / OT3-697). OFF in this file. ----------------------
 # Why: maxPlayers counts heads, the sim peer pays for AREAS. One peer runs at real time up to

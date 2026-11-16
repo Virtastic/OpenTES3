@@ -43,6 +43,10 @@ export interface SimPeerSettings {
   /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
    *  0/absent = the full 3x3 around each anchor. */
   ringMargin?: number;
+  /** OT3-698: far-actor AI decimation on the peer (OPENMW_MP_FAR_AI / _DISTANCE / _EVERY); absent = off. */
+  farAi?: boolean;
+  farAiDistance?: number;
+  farAiEvery?: number;
   /** OT3-500: cores to pin peers to, one per peer (taskset -c). Empty/absent = unpinned. */
   cpuCores?: number[];
   /** OT3-278 recovery: first / largest wait between attempts to bring a DISABLED peer back
@@ -430,6 +434,11 @@ export class SimPeerSupervisor {
       // full 3x3. Always set, so the peer never guesses. Wider than the server's own margin by
       // RING_MARGIN_PEER_SLACK: the server must never hold a cell the peer has not loaded.
       OPENMW_MP_RING_MARGIN: String((s.ringMargin ?? 0) > 0 ? (s.ringMargin ?? 0) + RING_MARGIN_PEER_SLACK : 0),
+      // OT3-698: far-actor AI decimation (mwmechanics/farai.hpp): '1' = on, '0' = vanilla. Always
+      // set, so the peer never guesses; off unless [simPeer] farAi = true.
+      OPENMW_MP_FAR_AI: s.farAi === true ? '1' : '0',
+      OPENMW_MP_FAR_AI_DISTANCE: String(s.farAiDistance ?? 3500),
+      OPENMW_MP_FAR_AI_EVERY: String(s.farAiEvery ?? 2),
     };
     const cpu = pickCore(s.cpuCores, [...this.peers.values()].map((p) => p.cpu));
     let child: ChildProcess;

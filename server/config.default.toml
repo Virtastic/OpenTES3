@@ -1191,6 +1191,15 @@ threatRule = true
 # same counts per frame to [simPeer] osgStatsFile ("Mechanics Actors Asleep", "Mechanics Objects
 # Skipped"): compare a soak at 0 and at 4 before trusting a number.
 farActorTick = 4
+# OT3-698: the same idea INSIDE the processing range. An actor that only stands or wanders, more
+# than farAiDistance (horizontal units, 1024..7168) from every player body, or in an interior no
+# player is in, runs its AI (package, pathfinding, the aggression check) every farAiEvery-th frame
+# (2..4) with the skipped time banked; movement and physics stay every frame. Never combat,
+# pursuit, a scripted walk, an escort or a follower. The peer logs "[mp] far AI: ..." every 10 s
+# and adds "Mechanics FarAI Far/Skipped" to osgStatsFile. Off until a soak (on vs off) shows it pays.
+farAi = false
+farAiDistance = 3500
+farAiEvery = 2
 # OT3-500 (peer cluster Stage 1, ring cost): a live anchor loads only the neighbour cells within
 # this many units of the player, not always the full 3x3. A player at a cell's centre keeps all
 # 8; near a corner the far 5 go (no navmesh, physics or memory for them). 0 = the full 3x3.

@@ -2273,6 +2273,13 @@ namespace MWMechanics
             frameNumber, "Mechanics Actors AsleepTicked", static_cast<double>(tiers.mAsleepTicked));
         stats.setAttribute(
             frameNumber, "Mechanics Objects Skipped", static_cast<double>(tiers.mObjectsSkipped));
+        // OT3-698: only on a sim peer with [simPeer] farAi on, so other stats files are unchanged.
+        if (mActors.farAiEnabled())
+        {
+            stats.setAttribute(frameNumber, "Mechanics FarAI Far", static_cast<double>(mActors.farAiFarLastFrame()));
+            stats.setAttribute(
+                frameNumber, "Mechanics FarAI Skipped", static_cast<double>(mActors.farAiSkippedLastFrame()));
+        }
     }
 
     int MechanicsManager::getGreetingTimer(const MWWorld::Ptr& ptr) const

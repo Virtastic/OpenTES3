@@ -5,6 +5,7 @@
 
 #include "character.hpp"
 #include "creaturestats.hpp"
+#include "farai.hpp"
 #include "greetingstate.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -59,6 +60,9 @@ namespace MWMechanics
             return mEngageCombat.update(duration, MWBase::Environment::get().getWorld()->getPrng());
         }
 
+        /// OT3-698: the far-actor AI clock (sim peer only; untouched everywhere else).
+        FarAiClock& getFarAi() { return mFarAi; }
+
         void setPositionAdjusted(bool adjusted) { mPositionAdjusted = adjusted; }
         bool getPositionAdjusted() const { return mPositionAdjusted; }
 
@@ -89,6 +93,7 @@ namespace MWMechanics
         GreetingState mGreetingState{ GreetingState::None };
         Misc::DeviatingPeriodicTimer mEngageCombat{ 1.0f, 0.25f,
             Misc::Rng::deviate(0, 0.25f, MWBase::Environment::get().getWorld()->getPrng()) };
+        FarAiClock mFarAi;
         bool mIsTurningToPlayer{ false };
         bool mInvalid{ false };
         bool mPositionAdjusted;
