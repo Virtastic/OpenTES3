@@ -5528,20 +5528,48 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // lock ends in play (no overlay of ours, no engine window, still focused, no Esc key seen in the
   // last moment, not a release we asked for) the page presses Escape for the game: one key, one
   // effect, the menu opens and the cursor is already free.
-  var wasLocked = false, escSeenAt = 0;
+  //
+  // OT3-594: ONLY A RELEASE NO SCRIPT ASKED FOR. The engine gives the mouse back itself through
+  // SDL (SDL_SetRelativeMouseMode(false) -> emscripten_exit_pointerlock -> document.exitPointerLock)
+  // whenever its own mode changes: an engine window, a loading screen, the canvas losing mouse
+  // focus. The uiMode guard below was meant to cover that, but uiMode is a Lua mirror written on
+  // the player script's tick: a loading screen never reaches it (no tick while it is up, 'none'
+  // again after), and at a few fps the 250 ms re-check runs before the tick that would say so.
+  // Each such release pressed Escape and, the engine back in play by then, opened the MAIN MENU
+  // (s172 on 34ad269c, twice: the next click at the canvas centre landed on Options; the menu
+  // paused A's game, so no swing reached the avatar and A saw no bite). The browser's own Esc
+  // release goes through no script, so every exitPointerLock call is stamped and a lock that ends
+  // within a second of one is not forwarded.
+  /*ESCFWD*/
+  function omwEscForward(s){
+    return !!(s.wasLocked && !s.locked && s.uiRefs === 0 && s.focused && !s.fatal && s.canSend
+      && s.now - s.escSeenAt > 400 && s.now - s.uiReleasedAt > 1500 && s.now - s.scriptExitAt > 1000
+      && s.uiMode === 'none');
+  }
+  /*END ESCFWD*/
+  var wasLocked = false, escSeenAt = 0, scriptExitAt = 0;
+  try {
+    var _exitPointerLock = document.exitPointerLock;
+    if (typeof _exitPointerLock === 'function') {
+      document.exitPointerLock = function(){ scriptExitAt = Date.now(); return _exitPointerLock.apply(document, arguments); };
+    }
+  } catch(e){}
+  function escForwardNow(locked){
+    return omwEscForward({ wasLocked: true, locked: locked, uiRefs: uiRefs, focused: document.hasFocus(),
+      fatal: !!document.getElementById('omw-fatal'), canSend: typeof window.__omwSendKey === 'function',
+      now: Date.now(), escSeenAt: escSeenAt, uiReleasedAt: window.__omwUiReleasedAt || 0, scriptExitAt: scriptExitAt,
+      uiMode: String(((window.omw && window.omw.state) || {}).uiMode || 'none') });
+  }
   window.addEventListener('keydown', function(e){ if (e.key === 'Escape' && e.isTrusted) escSeenAt = Date.now(); }, true);
   document.addEventListener('pointerlockchange', function(){
     if (uiRefs > 0 && document.pointerLockElement){
       try { document.exitPointerLock(); } catch(e){}
     }
     var locked = !!document.pointerLockElement;
-    if (wasLocked && !locked && uiRefs === 0 && document.hasFocus() && Date.now() - escSeenAt > 400
-        && Date.now() - (window.__omwUiReleasedAt || 0) > 1500
-        && String(((window.omw && window.omw.state) || {}).uiMode || 'none') === 'none'
-        && typeof window.__omwSendKey === 'function' && !document.getElementById('omw-fatal')) {
+    if (wasLocked && escForwardNow(locked)) {
       setTimeout(function(){
-        if (document.pointerLockElement || uiRefs > 0 || Date.now() - escSeenAt <= 400) return;
-        if (String(((window.omw && window.omw.state) || {}).uiMode || 'none') !== 'none') return; // the engine opened a window meanwhile
+        // Re-asked: the engine may have opened a window (or released through SDL) meanwhile.
+        if (!escForwardNow(!!document.pointerLockElement)) return;
         window.__omwSendKey('keydown', 'Escape'); window.__omwSendKey('keyup', 'Escape');
       }, 250);
     }

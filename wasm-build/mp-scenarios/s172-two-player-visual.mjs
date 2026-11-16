@@ -473,6 +473,9 @@ export default async function run(ctx) {
   const pressCount = () => Math.max(...[ctx.peerLogTail?.(20000) ?? '', ctx.serverLogTail?.(20000) ?? '']
     .map((t) => String(t).split(NL2).filter((l) => /avatar use press:/.test(l)).length));
   const pressBase = pressCount();
+  // OT3-594: a menu over A's game (the page's Esc forwarder opened the main menu; the next centre
+  // click then hit Options) pauses A, so no swing reaches the avatar. Say what A's screen holds.
+  ctx.log(`d2: before the swings A's uiMode ${await a.eval('String(window.omw.state.uiMode)')}, pointer lock ${await a.eval("document.pointerLockElement ? 'held' : 'free'")}`);
   const swings = [];
   for (let i = 0; i < 8; i++) {
     const st = JSON.parse(await a.eval(`JSON.stringify({ p: (JSON.parse(window.omw.state.actorProbe||"{}"))[${JSON.stringify(victim)}] || null, me: JSON.parse(window.omw.state.pose||"{}") })`));
