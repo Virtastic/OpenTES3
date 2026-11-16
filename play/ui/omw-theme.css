@@ -220,6 +220,27 @@ body.mw {
 .mw .mw-field > label { color: var(--mw-text-over); font-size: 16px; }
 .mw .mw-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .mw .mw-check input { accent-color: var(--mw-text); }
+/* Every checkbox and radio inside .mw is drawn in the frame colours: a sunken square (round for a
+ * radio) with a tan tick, so no browser-white box sits in a Morrowind window. */
+.mw input[type="checkbox"], .mw input[type="radio"] {
+  appearance: none; -webkit-appearance: none; margin: 0 2px 0 0; flex: none;
+  width: 16px; height: 16px; vertical-align: -3px; cursor: pointer;
+  background: var(--mw-fill-sunken);
+  border: 1px solid var(--mw-frame-lo);
+  border-right-color: rgba(163, 138, 92, 0.55); border-bottom-color: rgba(163, 138, 92, 0.55);
+  display: inline-grid; place-content: center;
+}
+.mw input[type="radio"] { border-radius: 50%; }
+.mw input[type="checkbox"]::before {
+  content: ""; width: 9px; height: 5px; margin-top: -3px;
+  border-left: 2px solid var(--mw-text-over); border-bottom: 2px solid var(--mw-text-over);
+  transform: rotate(-45deg) scale(0); transition: transform 80ms linear;
+}
+.mw input[type="radio"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--mw-text-over); transform: scale(0); transition: transform 80ms linear; }
+.mw input[type="checkbox"]:checked::before { transform: rotate(-45deg) scale(1); }
+.mw input[type="radio"]:checked::before { transform: scale(1); }
+.mw input[type="checkbox"]:hover, .mw input[type="radio"]:hover { border-color: var(--mw-frame-hi); }
+.mw input[type="checkbox"]:disabled, .mw input[type="radio"]:disabled { opacity: 0.5; cursor: default; }
 
 /* ------------------------------------------------------------------ lists */
 /* Rows like the save list, the spell list, the inventory names. */
