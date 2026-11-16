@@ -408,3 +408,38 @@ test('soak facts follow the re-keyed table (OT3-265: wire keys, not the scanner\
   table = { 'seyda neen, x': { 'c:5:1': { ops: ['disable'] } } };
   assert.deepEqual(Object.keys(src('c1', undefined)!['Seyda Neen, X']!), ['c:5:1'], 'after: the wire key');
 });
+
+// OT3-525: a cell change recounts the mover's own demand (reconcileFor); with nothing else moved
+// that is exactly the full recount: the same cells change and every key and overlay reads alike.
+test('reconcileFor: after every move the budget decisions equal a full reconcile', () => {
+  let seed = 3;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const cells = ['0,0', '1,0', '2,0', '4,0', 'Balmora, Guild of Mages'];
+  const s = memFacts();
+  const members: PhaseMember[] = [];
+  for (let i = 0; i < 24; i++) {
+    const charId = `c${i}`;
+    // a handful of fact patterns, so keys are shared and the per-cell cap bites
+    for (const cell of cells) if (rnd(3) === 0) s.set(charId, cell, `c:${rnd(3)}:0`, { t: rnd(2) ? 'dead' : 'disabled' });
+    members.push({ id: i + 1, charId, cellKey: cells[rnd(cells.length)] });
+  }
+  let now = 0;
+  const mk = () => new PhaseIndex({ facts: s.get, members: () => members, visible: cellsVisible },
+    new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2, releaseGraceMs: 1000 }, { regionOf: () => 'r', now: () => now }));
+  const inc = mk(), full = mk();
+  inc.reconcile(); full.reconcile();
+  let changedTotal = 0;
+  for (let step = 0; step < 300; step++) {
+    now += 400;
+    const m = members[rnd(members.length)]!;
+    m.cellKey = cells[rnd(cells.length)];
+    const a = [...inc.reconcileFor(m)].sort().join('|'), b = [...full.reconcile()].sort().join('|');
+    assert.equal(a, b, `step ${step}: changed cells`);
+    if (a) changedTotal++;
+    for (const cell of cells) {
+      assert.equal(JSON.stringify(inc.overlays(cell) ?? null), JSON.stringify(full.overlays(cell) ?? null), `step ${step}: overlays ${cell}`);
+      for (const x of members) assert.equal(inc.keyOf(x.charId, cell), full.keyOf(x.charId, cell), `step ${step}: ${x.charId} in ${cell}`);
+    }
+  }
+  assert.ok(changedTotal > 20, `the walk admitted and released (${changedTotal} steps changed a cell)`);
+});

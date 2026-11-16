@@ -302,48 +302,97 @@ export class PhaseIndex {
    *  admitted set changed (empty without a budget). Cost: online characters x the cells they
    *  hold facts in; run on events and the 2 s peer pass, never per frame. */
   reconcile(): Set<string> {
-    const demand = new Map<string, Map<string, Demand>>();
+    this.demand = new Map();
+    this.contrib = new Map();
     this.known = new Map();
     const online = new Set<string>();
     let maxFacts = 0;
     for (const m of this.deps.members()) {
       if (m.system === true) continue;
       online.add(m.charId);
-      const all = this.deps.facts(m.charId);
-      // OT3-273: in the cells they see through someone else (a party anchor), they demand that
-      // character's key: counted below under the anchor's facts, never their own.
-      const eff = m.cellKey !== undefined ? this.deps.worldOf?.(m, m.cellKey) : undefined;
-      const borrowed = eff !== undefined && eff !== m.charId ? this.deps.facts(eff) : undefined;
-      let n = 0;
-      const demands: [string, string][] = [];
-      const own = new Set(Object.keys(all ?? {}));
-      for (const cellKey of Object.keys(all ?? {})) n += Object.keys(all![cellKey] ?? {}).length;
-      for (const c of this.deps.arrivalCells?.(m.charId) ?? []) own.add(c); // OT3-271
-      for (const cellKey of own) {
-        if (this.deps.worldOf && (this.deps.worldOf(m, cellKey) ?? m.charId) !== m.charId) continue;
-        demands.push([m.charId, cellKey]);
-      }
-      const theirs = new Set(Object.keys(borrowed ?? {}));
-      if (eff !== undefined && eff !== m.charId) for (const c of this.deps.arrivalCells?.(eff) ?? []) theirs.add(c);
-      for (const cellKey of theirs) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
-      for (const [charId, cellKey] of demands) {
-        const e = this.entry(charId, cellKey);
-        if (e.key === undefined) continue;
-        let dc = demand.get(cellKey);
-        if (!dc) demand.set(cellKey, (dc = new Map()));
-        let d = dc.get(e.key);
-        if (!d) dc.set(e.key, (d = { near: 0, online: 0 }));
-        d.online++;
-        if (this.deps.visible(m.cellKey, cellKey)) d.near++;
-        let kc = this.known.get(cellKey);
-        if (!kc) this.known.set(cellKey, (kc = new Map()));
-        kc.set(e.key, e.overlay);
-      }
-      maxFacts = Math.max(maxFacts, n);
+      const c = this.contributionOf(m);
+      this.add(m.id, c);
+      maxFacts = Math.max(maxFacts, c.facts);
     }
     this.maxFactsPerCharacter = maxFacts;
     for (const charId of [...this.cache.keys()]) if (!online.has(charId)) this.forget(charId);
-    return this.budget ? this.budget.reconcile(demand) : new Set();
+    return this.budget ? this.budget.reconcile(this.demand) : new Set();
+  }
+
+  /** OT3-525: `m` changed cell and nothing else moved: only its own demand is recounted (the
+   *  near count and the world it sees in each cell read its position; nobody else's demand
+   *  reads it), then the budget runs over the kept totals. Equal to reconcile() as long as no
+   *  other member's facts or world changed since the last one -- a fact write, a party shift, a
+   *  restore and the 2 s peer pass all run the full reconcile. Offline characters' entries and
+   *  maxFactsPerCharacter wait for that full one. */
+  reconcileFor(m: PhaseMember): Set<string> {
+    this.sub(m.id);
+    if (m.system !== true) this.add(m.id, this.contributionOf(m));
+    return this.budget ? this.budget.reconcile(this.demand) : new Set();
+  }
+
+  /** The demand totals, and what each member put in them (reconcileFor takes its share back out). */
+  private demand = new Map<string, Map<string, Demand>>();
+  private contrib = new Map<number, { cellKey: string; key: string; near: boolean }[]>();
+
+  /** What one member demands: every (cell, peer key) it holds, near when it can see the cell. */
+  private contributionOf(m: PhaseMember): { facts: number; rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] } {
+    const all = this.deps.facts(m.charId);
+    // OT3-273: in the cells they see through someone else (a party anchor), they demand that
+    // character's key: counted below under the anchor's facts, never their own.
+    const eff = m.cellKey !== undefined ? this.deps.worldOf?.(m, m.cellKey) : undefined;
+    const borrowed = eff !== undefined && eff !== m.charId ? this.deps.facts(eff) : undefined;
+    let n = 0;
+    const demands: [string, string][] = [];
+    const own = new Set(Object.keys(all ?? {}));
+    for (const cellKey of Object.keys(all ?? {})) n += Object.keys(all![cellKey] ?? {}).length;
+    for (const c of this.deps.arrivalCells?.(m.charId) ?? []) own.add(c); // OT3-271
+    for (const cellKey of own) {
+      if (this.deps.worldOf && (this.deps.worldOf(m, cellKey) ?? m.charId) !== m.charId) continue;
+      demands.push([m.charId, cellKey]);
+    }
+    const theirs = new Set(Object.keys(borrowed ?? {}));
+    if (eff !== undefined && eff !== m.charId) for (const c of this.deps.arrivalCells?.(eff) ?? []) theirs.add(c);
+    for (const cellKey of theirs) if (this.deps.worldOf!(m, cellKey) === eff) demands.push([eff!, cellKey]);
+    const rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] = [];
+    for (const [charId, cellKey] of demands) {
+      const e = this.entry(charId, cellKey);
+      if (e.key === undefined) continue;
+      rows.push({ cellKey, key: e.key, overlay: e.overlay, near: this.deps.visible(m.cellKey, cellKey) });
+    }
+    return { facts: n, rows };
+  }
+
+  private add(id: number, c: { rows: { cellKey: string; key: string; overlay: PhaseOverlay; near: boolean }[] }): void {
+    if (c.rows.length === 0) return;
+    for (const r of c.rows) {
+      let dc = this.demand.get(r.cellKey);
+      if (!dc) this.demand.set(r.cellKey, (dc = new Map()));
+      let d = dc.get(r.key);
+      if (!d) dc.set(r.key, (d = { near: 0, online: 0 }));
+      d.online++;
+      if (r.near) d.near++;
+      let kc = this.known.get(r.cellKey);
+      if (!kc) this.known.set(r.cellKey, (kc = new Map()));
+      kc.set(r.key, r.overlay);
+    }
+    const prev = this.contrib.get(id);
+    this.contrib.set(id, prev ? [...prev, ...c.rows] : c.rows);
+  }
+
+  private sub(id: number): void {
+    for (const r of this.contrib.get(id) ?? []) {
+      const dc = this.demand.get(r.cellKey);
+      const d = dc?.get(r.key);
+      if (!dc || !d) continue;
+      d.online--;
+      if (r.near) d.near--;
+      if (d.online <= 0) {
+        dc.delete(r.key);
+        if (dc.size === 0) this.demand.delete(r.cellKey);
+      }
+    }
+    this.contrib.delete(id);
   }
 
   /** Runs a fact write for one character and cell, re-deriving only that entry. Returns the

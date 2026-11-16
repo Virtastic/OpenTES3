@@ -2457,7 +2457,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   /** OT3-275: recount demand, apply the budget, push what changed. On fact changes, cell changes
    *  (ctx.onPeerJoined) and the 2 s peer tick; also forgets offline characters' entries. */
-  const syncPhases = (): void => {
+  const syncPhases = (mover?: Player): void => {
+    // OT3-525: a cell change recounts the mover's own demand only (facts.ts reconcileFor); a
+    // party shift it caused already ran the full one (refreshParty).
+    if (mover !== undefined) { for (const ck of phases.reconcileFor(mover)) retagCell(ck); return; }
     for (const ck of phases.reconcile()) retagCell(ck);
     movedIndex.retain(new Set(roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId))); // OT3-271
   };
@@ -3263,7 +3266,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
