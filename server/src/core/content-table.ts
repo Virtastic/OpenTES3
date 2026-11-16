@@ -477,6 +477,8 @@ export class ContentTable {
     const lower: Record<string, Record<string, unknown>> = {};
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) lower[cell.toLowerCase()] = refs;
     this.refPositions = lower;
+    this.refCells = new Map();
+    for (const [cell, refs] of Object.entries(lower)) for (const refKey of Object.keys(refs)) this.refCells.set(refKey, cell);
     // OT3-585: a scan that records the Organic/Respawn flag marks those refs [x, y, z, 1]; a table
     // with no mark at all predates it (vanilla has thousands of plants) and says nothing.
     this.organicKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 1));
@@ -495,6 +497,10 @@ export class ContentTable {
     return { x: p[0] as number, y: p[1] as number, z: p[2] as number };
   }
   get refPositionCells(): number { return Object.keys(this.refPositions).length; }
+  /** OT3-566: the cell (lower-cased key) the content files place a ref in, wherever a claim says
+   *  it is; undefined = not an interactable ref the table knows (an actor, a static, a net object). */
+  private refCells = new Map<string, string>();
+  refCell(refKey: string): string | undefined { return this.refCells.get(refKey); }
 
   /** OT3-616: global-defaults.json -- lowercased GLOB id -> its value in the content: what an
    *  engine holds for a global its character never wrote. Undefined = no table (an older set). */

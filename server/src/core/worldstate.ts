@@ -666,6 +666,75 @@ export class WorldState {
     return false;
   }
 
+  /** OT3-566: where the content files place a ref, whatever cell a claim names
+   *  (ContentTable.refCell: the lower-cased cell key). Unset/undefined = unknown. */
+  contentRefCell?: (refKey: string) => string | undefined;
+  /**
+   * OT3-566: DOES WHAT THE WORLD KNOWS CONTRADICT A HUMAN'S CLAIM ABOUT WHERE A REF IS? Quest
+   * events (ScriptActivate, MemberVarUpdate, DialogueLock) reach-checked only the cell the client
+   * named; the ref was never tied to it, and the peer resolves a RefNum wherever it is loaded.
+   *   'touch' (an activation, a conversation): the ref must be in the named cell, in reach.
+   *   'see'   (a script local the client's engine runs): the ref must be in a cell the player sees.
+   * Sources: the holder's actor stream (an actor streamed only in cells the claim cannot mean),
+   * the content position of an interactable ref (ref-positions.json), and a placed net object's
+   * pose. 'elsewhere' is refused always; 'far' (in the named cell, past REACH_FAR) follows
+   * [limits] reachCheck like every other reach miss (observed and let through by default). A ref
+   * nothing here knows is never refused: a missing fact is not a contradiction.
+   */
+  refClaim(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined {
+    if (player.system) return undefined;
+    const lc = cellKey.toLowerCase();
+    const near = (other: string): boolean => (mode === 'see'
+      ? cellsVisible(player.cellKey?.toLowerCase(), other) : cellsVisible(lc, other));
+    // 1. An actor the holder streams (a moved actor is where the stream says, not where the files do).
+    const now = Date.now();
+    let streamed = false;
+    for (const [k, refs] of this.actorRefs) {
+      const at = refs.get(ref.key);
+      if (at === undefined || now - at > ACTOR_REF_TTL_MS) continue;
+      // The same cell, or outdoors a neighbouring one (an actor that just crossed a border).
+      if (near(k.toLowerCase())) return undefined;
+      streamed = true;
+    }
+    if (streamed) return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', 'actor streamed in another cell');
+    const pose = player.pose;
+    const dist = (at: { x: number; y: number; z: number }): number | undefined => (pose
+      ? Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2) : undefined);
+    // 2. An object the server placed or moved in the named cell: its pose is the server's own.
+    const doc = this.cells.getCached(cellKey);
+    const placed = doc?.placed[ref.key] ?? doc?.moved[ref.key];
+    let at: { x: number; y: number; z: number } | undefined = placed;
+    if (!at && ref.kind === 'ref') {
+      // 3. Where the game files put it.
+      const home = this.contentRefCell?.(ref.key);
+      if (home === undefined) return undefined;
+      if (!near(home)) return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', `content ref of ${home}`);
+      at = this.contentRefPos?.(home, ref.key);
+    }
+    if (mode !== 'touch' || !at) return undefined;
+    // Distances compare only inside one cell, or outdoors (one coordinate space).
+    if (!(player.cellKey === cellKey || (parseExterior(cellKey) !== null && parseExterior(player.cellKey ?? '') !== null))) return undefined;
+    const d = dist(at);
+    if (d === undefined || d <= REACH_NEAR) return undefined;
+    // Past a whole exterior cell's width (8192 units) is not a reach miss, it is another place.
+    if (d > 8192) return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', `${Math.round(d)} units away`);
+    if (d <= REACH_FAR || this.reachCheck === 'off') {
+      if (this.reachCheck !== 'off') metrics.wireChecks.inc({ check: 'reach', result: 'observed' });
+      return undefined;
+    }
+    const refuse = this.reachCheck === 'enforce';
+    metrics.wireChecks.inc({ check: 'reach', result: refuse ? 'refused' : 'observed' });
+    log(refuse ? 'warn' : 'info', 'object.content_out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(d), refused: refuse });
+    if (refuse) this.moderationNote?.(player.accountKey, 'object_reach');
+    return refuse ? 'far' : undefined;
+  }
+  private refClaimMiss(player: Player, name: string, cellKey: string, ref: ObjRef, verdict: 'elsewhere', why: string): 'elsewhere' {
+    metrics.wireChecks.inc({ check: 'ref_cell', result: 'refused' });
+    log('warn', 'quest.ref_not_in_cell', { from: player.name, name, cellKey, key: ref.key, why });
+    this.moderationNote?.(player.accountKey, 'ref_cell');
+    return verdict;
+  }
+
   // Phase 4: lowercased record ids of quest-critical items that must never deplete from a
   // container (see containerOp). Loaded from the content table; empty = vanilla behaviour.
   private questItems: ReadonlySet<string> = new Set();

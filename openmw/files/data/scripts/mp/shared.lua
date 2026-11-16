@@ -21,6 +21,42 @@ function shared.cellKeyOf(cell)
     return string.lower(cell.name)
 end
 
+-- OT3-566: IS THIS OBJECT IN THE CELL A FORWARDED CLAIM NAMES? The wire resolves a RefNum to
+-- the object wherever this engine has it loaded, and the server reach-checks only the cell the
+-- client named, so a client naming its own cell and a far object's ref reached that object
+-- (a world script's OnActivate, an NPC's locals, a dialogue park). True for the same cell, or
+-- outdoors a neighbouring one (an object on a border, an actor that just crossed); true too when
+-- either side is unknown: a missing fact is not a contradiction.
+function shared.inClaimedCell(obj, cellKey)
+    if type(cellKey) ~= 'string' or cellKey == '' then return true end
+    local ok, key = pcall(function() return obj.cell and shared.cellKeyOf(obj.cell) or nil end)
+    if not ok or type(key) ~= 'string' then return true end
+    cellKey = string.lower(cellKey)
+    if key == cellKey then return true end
+    local ax, ay = key:match('^(-?%d+),(-?%d+)$')
+    local bx, by = cellKey:match('^(-?%d+),(-?%d+)$')
+    if ax and bx then
+        return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
+    end
+    return false
+end
+
+-- OT3-566: is this player's body within `reach` units of the object? Told only when both stand
+-- in the same cell or both outdoors; nil otherwise (no body here, no position, or a body that
+-- has not arrived in the object's cell yet: the cell itself is the claim inClaimedCell checks).
+function shared.bodyWithin(body, obj, reach)
+    local ok, near = pcall(function()
+        if not body or not body:isValid() or not body.position or not obj.position then return nil end
+        local bc, oc = body.cell, obj.cell
+        if not bc or not oc then return nil end
+        if not (bc.isExterior and oc.isExterior) and shared.cellKeyOf(bc) ~= shared.cellKeyOf(oc) then return nil end
+        local d = body.position - obj.position
+        return d.x * d.x + d.y * d.y + d.z * d.z <= reach * reach
+    end)
+    if not ok then return nil end
+    return near
+end
+
 -- flags arrive as LSER doubles; pure-arithmetic bit test
 function shared.bit(flags, n)
     return math.floor((flags or 0) / 2 ^ n) % 2 == 1

@@ -1450,6 +1450,12 @@ handlers.MP_MemberVarUpdate = function(data)
     if data.net ~= nil and deps.objOfNet then obj = deps.objOfNet(data.net) end
     local okValid, valid = pcall(function() return obj:isValid() end)
     if not (okValid and valid) then return end
+    -- OT3-566: on the peer a live write is a human's, forwarded with the cell they named; the
+    -- object must be there (a replay of stored state names the cell it was filed under).
+    if mp.isSystem() and not data.replay and not shared.inClaimedCell(obj, data.cellKey) then
+        print('[mp] memberVar: object is not in the named cell (' .. tostring(data.cellKey) .. ')')
+        return
+    end
     local script = world.mwscript.getLocalScript(obj)
     if not script then
         print('[mp] memberVar: no local script on ' .. tostring(obj.recordId))
@@ -1782,6 +1788,10 @@ function quests.reportScriptRuns(now)
     if n > 0 then mp.sendEvent('PeerScriptRuns', { runs = batch }) end
 end
 
+-- OT3-566: how far from the object the activating player's body may stand. Vanilla activation is
+-- a hand's reach; Telekinesis tops out near 2200 units (the server's REACH_FAR is 3000).
+-- (a module field, not a local: the chunk's local count is near the 5.4 compiler's limit)
+quests.SCRIPT_ACTIVATE_REACH = 3000
 -- The holder's half of a forwarded world-script activation (server: quests.ts scriptActivate).
 handlers.MP_ScriptActivate = function(data)
     if not mp.isSystem() or not mp.activateForScript then return end
@@ -1795,6 +1805,13 @@ handlers.MP_ScriptActivate = function(data)
             mp.sendEvent('ScriptDefaultActivate', { ref = data.ref, net = data.net, cellKey = data.cellKey,
                 by = causerArg(data.by) })
         end
+        return
+    end
+    -- OT3-566: the object must be in the cell the activating player named, and their body within
+    -- reach of it. Nothing is handed back: the claim was false, there is no default action to run.
+    local body = data.by ~= nil and deps.avatarObjFn and deps.avatarObjFn(data.by) or nil
+    if not shared.inClaimedCell(obj, data.cellKey) or shared.bodyWithin(body, obj, quests.SCRIPT_ACTIVATE_REACH) == false then
+        print('[mp] script activate: object is not in reach of player ' .. tostring(data.by) .. ' (' .. tostring(data.cellKey) .. ')')
         return
     end
     -- OT3-283: `by` (the activating player) is the causer of the script run that consumes

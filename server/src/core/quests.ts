@@ -30,6 +30,7 @@ import { countedCauserOf } from './causer';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { metrics, census } from '../metrics';
+import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
@@ -197,6 +198,9 @@ export interface QuestCtx {
   ghostRelease?(playerId: number, refKey: string): void;
   // #366: anomaly sink (moderation), same contract as movement/playerstate.
   noteAnomaly?(accountKey: string, kind: string): void;
+  /** OT3-566: does what the world knows contradict this human's claim that `ref` is in `cellKey`
+   *  (worldstate.ts refClaim, which logs and counts a refusal)? undefined = no contradiction. */
+  refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
@@ -360,6 +364,30 @@ export class Quests {
     log('warn', 'quest.dropped', { from: player.name, name, why });
   }
 
+  // OT3-566: HOW OFTEN one human may send the three events that reach the peer's own world. They
+  // rode the session's general budget (60 messages a second): 60 world-script activations, parks
+  // or NPC locals a second from one modified client. An honest client activates and talks at a
+  // hand's pace, and reports a watched script's locals a few times a second (quests.lua
+  // MEMBER_POLL 0.25 s inside a conversation, 1 s otherwise), so each gets its own bucket, per
+  // connection: [per second, burst].
+  private static readonly EVENT_RATES: Record<string, readonly [number, number]> = {
+    ScriptActivate: [4, 12], DialogueLock: [2, 10], MemberVarUpdate: [20, 200],
+  };
+  private readonly eventBuckets = new WeakMap<Player, Map<string, TokenBucket>>();
+  private withinRate(player: Player, name: string): boolean {
+    const rate = Quests.EVENT_RATES[name];
+    if (!rate || player.system) return true;
+    let mine = this.eventBuckets.get(player);
+    if (!mine) this.eventBuckets.set(player, (mine = new Map()));
+    let b = mine.get(name);
+    if (!b) mine.set(name, (b = new TokenBucket(rate[0], rate[1])));
+    if (b.take(1)) return true;
+    metrics.protocolErrors.inc({ kind: 'quest_event_rate' });
+    this.ctx.noteAnomaly?.(player.accountKey, 'quest_event_rate');
+    this.drop(player, name, 'rate');
+    return false;
+  }
+
   // A bounty DROP stands only within this long of the player's own dialogue (crime()).
   private static readonly GUEST_WRITE_GRACE_MS = 10_000;
   holdsDialogue(playerId: number): boolean {
@@ -473,6 +501,12 @@ export class Quests {
     if (!ref || !cellKey) { this.drop(player, 'ScriptActivate', 'invalid shape'); return; }
     if (player.system === true) return; // the peer runs these scripts itself
     if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ScriptActivate', 'activation from afar'); return; }
+    // OT3-566: a character in creation is never told a cell has a holder (it runs the opening's
+    // scripts itself); the ref must be where the claim says; and a hand's pace.
+    if (player.inChargen === true) { this.drop(player, 'ScriptActivate', 'in chargen'); return; }
+    if (!this.withinRate(player, 'ScriptActivate')) return;
+    const miss = this.ctx.refClaim?.(player, 'ScriptActivate', cellKey, ref, 'touch');
+    if (miss !== undefined) { this.drop(player, 'ScriptActivate', miss === 'far' ? 'object out of reach' : 'object is not in the named cell'); return; }
     player.questTriggerAt = Date.now();
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
@@ -1556,6 +1590,17 @@ export class Quests {
       log('debug', 'quest.member_in_chargen', { name, ref: ref.key, from: player.name });
       return;
     }
+    // OT3-566: a human's write is filed on their character and forwarded to the peer, which sets
+    // the local on ITS copy of the object, found by RefNum wherever it is loaded. The cell was
+    // the only tie: the ref must be in a cell this player's engine runs scripts in, and the rate
+    // is a watched script's, not the socket's (the name is at most 64 characters: lser str).
+    if (player.system !== true) {
+      if (!this.withinRate(player, 'MemberVarUpdate')) return;
+      if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see') !== undefined) {
+        this.drop(player, 'MemberVarUpdate', 'object is not in a cell in reach');
+        return;
+      }
+    }
     const memberKey = `${cellKey}|${ref.key}|${name}`;
     const nowMs = Date.now();
     const isolate = this.ctx.memberVarIsolation?.() === true;
@@ -2008,6 +2053,19 @@ export class Quests {
       this.drop(player, 'DialogueLock', 'lock from afar');
       player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false });
       return;
+    }
+    // OT3-566: a grant parks the NPC for everyone and admits this talker's facts about it; the
+    // ref was never tied to the named cell. Refused like a lock from afar when the holder streams
+    // that actor only somewhere the claim cannot mean, or (a net object, a content ref) the world
+    // knows it elsewhere; and two requests a second (a new request ends the last conversation and
+    // moves the park). Nothing is released or stamped by a refused request.
+    if (!player.system) {
+      const miss = !this.withinRate(player, 'DialogueLock') ? 'rate' : this.ctx.refClaim?.(player, 'DialogueLock', cellKey, ref, 'touch');
+      if (miss !== undefined) {
+        if (miss !== 'rate') this.drop(player, 'DialogueLock', miss === 'far' ? 'speaker out of reach' : 'speaker is not in the named cell');
+        player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false });
+        return;
+      }
     }
     const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
     // OT3-278 (dialogue F6): an NPC fighting ANOTHER player is not talked to (vanilla refuses

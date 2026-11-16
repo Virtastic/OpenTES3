@@ -100,6 +100,100 @@ test('OT3-566: a spell hit naming the attacker\'s own cell and a far NPC\'s ref 
   assert.deepEqual(refs, [43], 'only the NPC actually in the claimed cell is hit');
 });
 
+// OT3-566, the remaining paths. ScriptActivate, MemberVarUpdate and DialogueLock reach-checked only
+// the cell the client named: the ref was never tied to it, and the peer resolves a RefNum wherever
+// it has it loaded. One rig: Carol stands in 0,0; the peer holds 0,0 and 9,9 and streams NPC 42
+// in 9,9 and NPC 43 in 0,0; the game files place object c:77:0 in 0,0 and c:88:0 in 9,9.
+async function farRig(t: test.TestContext) {
+  const { server, join } = await rig(t);
+  const carol = await join('Carol', '0,0');
+  await join('Bob', '9,9'); // keeps 9,9 held
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const e1 = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  peer.sendCellChange('9,9', 0, 0, 0);
+  const e2 = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '9,9')).value as { epoch: number }).epoch;
+  const pose = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 };
+  peer.sendActorMoveBatch(e2, [{ ref: { index: 42, contentFile: 0 }, pose }]);
+  peer.sendActorMoveBatch(e1, [{ ref: { index: 43, contentFile: 0 }, pose }]);
+  const homes: Record<string, { cell: string; at: { x: number; y: number; z: number } }> = {
+    'c:77:0': { cell: '0,0', at: { x: 100, y: 100, z: 0 } }, 'c:88:0': { cell: '9,9', at: { x: 9.5 * 8192, y: 9.5 * 8192, z: 0 } },
+    'c:99:0': { cell: '0,0', at: { x: 5000, y: 5000, z: 0 } },
+  };
+  server.world.contentRefCell = (key) => homes[key]?.cell;
+  server.world.contentRefPos = (cell, key) => (homes[key]?.cell === cell ? homes[key]!.at : undefined);
+  carol.c.sendMove({ x: 50, y: 50, z: 0 });
+  await settle();
+  const refOf = (index: number) => ({ __refnum: { index, contentFile: 0 } });
+  const idx = (v: unknown) => (v as { ref: { __refnum: { index: number } } }).ref.__refnum.index;
+  const peerGot = (name: string) => peer.inbox.events.filter((e) => e.name === name).map((e) => e.value);
+  return { server, carol, peer, refOf, idx, peerGot };
+}
+
+test('OT3-566: a ScriptActivate naming the sender\'s own cell and a far object\'s ref never reaches the peer', async (t) => {
+  const { server, carol, peer, refOf, idx, peerGot } = await farRig(t);
+  carol.c.sendEvent('ScriptActivate', { ref: refOf(88), cellKey: '0,0' }); // an object the files place in 9,9
+  carol.c.sendEvent('ScriptActivate', { ref: refOf(42), cellKey: '0,0' }); // an NPC the holder streams in 9,9
+  carol.c.sendEvent('ScriptActivate', { ref: refOf(77), cellKey: '0,0' }); // beside her
+  await settle(400);
+  assert.deepEqual(peerGot('ScriptActivate').map(idx), [77], 'only the object in the named cell is activated on the peer');
+  // In the cell but 7000 units off: a reach miss, refused under enforce and observed (let through) by default.
+  carol.c.sendEvent('ScriptActivate', { ref: refOf(99), cellKey: '0,0' });
+  await settle();
+  assert.deepEqual(peerGot('ScriptActivate').map(idx), [77, 99], 'observe lets a reach miss through');
+  server.world.reachCheck = 'enforce';
+  carol.c.sendEvent('ScriptActivate', { ref: refOf(99), cellKey: '0,0' });
+  await settle();
+  assert.deepEqual(peerGot('ScriptActivate').map(idx), [77, 99], 'enforce refuses it');
+  // How often: a flood is held to the burst (12), not the session's 60 messages a second.
+  for (let i = 0; i < 40; i++) carol.c.sendEvent('ScriptActivate', { ref: refOf(77), cellKey: '0,0' });
+  await settle(400);
+  const n = peerGot('ScriptActivate').length - 2;
+  assert.ok(n >= 4 && n <= 12 + 2, `40 activations in one burst reached the peer ${n} times`);
+});
+
+test('OT3-566: a MemberVarUpdate for an object outside the cells the sender sees is neither filed nor forwarded', async (t) => {
+  const { carol, refOf, idx, peerGot } = await farRig(t);
+  const write = (index: number, value: number) => carol.c.sendEvent('MemberVarUpdate', { ref: refOf(index), cellKey: '0,0', name: 'state', value });
+  write(88, 1); // the far object
+  write(42, 1); // the far NPC
+  write(43, 1); // the NPC beside her
+  write(77, 1); // the object beside her
+  await settle(400);
+  assert.deepEqual(peerGot('MemberVarUpdate').map(idx), [43, 77], 'the peer sets locals only on what is in her cells');
+  // What was filed on her character comes back with the cell's state when she re-enters it.
+  carol.c.sendCellChange('5,5', 0, 0, 0);
+  await carol.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '5,5');
+  carol.c.inbox.events.length = 0; // the states of the first entry
+  carol.c.sendCellChange('0,0', 0, 0, 0);
+  const back = (await carol.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { memberVars?: Record<string, unknown> };
+  assert.deepEqual(Object.keys(back.memberVars ?? {}).sort(), ['c:43:0', 'c:77:0'], 'and only those are filed on her character');
+  // How often: a flood is held to the burst (200) however fast the socket is.
+  for (let i = 0; i < 300; i++) write(77, 100 + i);
+  await settle(600);
+  const n = peerGot('MemberVarUpdate').length - 2;
+  assert.ok(n <= 200 + 20, `300 writes in one burst were forwarded ${n} times`);
+});
+
+test('OT3-566: a DialogueLock naming the sender\'s own cell and a far NPC\'s ref is refused: no grant, no park', async (t) => {
+  const { carol, peer, refOf, idx, peerGot } = await farRig(t);
+  const ask = async (index: number): Promise<boolean> => {
+    carol.c.sendEvent('DialogueLock', { ref: refOf(index), cellKey: '0,0', want: true });
+    return ((await carol.c.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted;
+  };
+  assert.equal(await ask(42), false, 'the NPC the holder streams in 9,9 is not in 0,0');
+  await settle();
+  assert.deepEqual(peerGot('ActorAI').filter((v) => (v as { hold?: boolean }).hold === true).map(idx), [], 'and it is not parked');
+  assert.equal(await ask(43), true, 'the NPC beside her is talked to');
+  await settle();
+  assert.deepEqual(peerGot('ActorAI').filter((v) => (v as { hold?: boolean }).hold === true).map(idx), [43]);
+  // How often: asking again and again moves the park each time; held to the burst (10).
+  let granted = 0;
+  for (let i = 0; i < 30; i++) if (await ask(43)) granted++;
+  assert.ok(granted >= 4 && granted <= 10 + 1, `30 requests in a burst were granted ${granted} times`);
+});
+
 test('OT3-567: a client cannot hide another player\'s drop (a net ref) for everyone', async (t) => {
   const { join } = await rig(t);
   const a = await join('Ann');

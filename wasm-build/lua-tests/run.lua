@@ -2991,6 +2991,24 @@ do
   actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = false })
   check('a dialogue hold reaches the NPC as MP_DialogueHold on, then off', table.concat(sent, ',') == 'MP_DialogueHold=true,MP_DialogueHold=false', table.concat(sent, ','))
   check('...and is not claimed back as travel or combat', claims() == 3, 'claims=' .. claims())
+  -- OT3-566: a park names the NPC's cell and the talker; the peer resolved the ref anywhere.
+  do
+    local V = function(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __sub = function(a, b) return { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } end }) end
+    local talker = { id = 'talker', isValid = function() return true end, cell = rat.cell, position = V(20000, 0, 0) }
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return 42 end,
+      playerIdOf = function(o) return o == me and 7 or nil end, playerObjOf = function(id) return id == 9 and talker or nil end })
+    rat.position = V(0, 0, 0)
+    sent = {}
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = 'balmora, guild of mages', hold = true, by = 9 })
+    check('OT3-566: a park naming a cell the NPC is not in parks nothing', #sent == 0, table.concat(sent, ','))
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('...nor one whose talker stands 20000 units away', #sent == 0, table.concat(sent, ','))
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = false })
+    check('...letting go always passes', table.concat(sent, ',') == 'MP_DialogueHold=false', table.concat(sent, ','))
+    talker.position = V(0, 0, 60) -- straight above: within reach, and no facing turn to stub
+    actors.handlers.MP_ActorAI({ ref = rat, cellKey = '-2,-7', hold = true, by = 9 })
+    check('...a talker beside the NPC parks it', sent[#sent] == 'MP_DialogueHold=true', table.concat(sent, ','))
+  end
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end
@@ -8833,6 +8851,47 @@ do
   check('the peer without the object hands it back to the player', fwd == 0 and #d == 1 and d[1].by == 7)
   q.handlers.MP_ScriptActivate({ ref = valid, cellKey = '3,4', by = 7 })
   check('the peer with the object feeds its OnActivate', fwd == 1 and #evs(env, 'ScriptDefaultActivate') == 1)
+
+  -- OT3-566: the forwarded claim names a cell; the peer resolved the ref wherever it had it loaded.
+  do
+    local V = function(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __sub = function(a, b) return { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } end }) end
+    local vivec = { isExterior = false, name = 'Vivec, Arena Pit' }
+    local seyda = { isExterior = true, gridX = -2, gridY = -9 }
+    local crank = { isValid = function() return true end, contentFile = 'morrowind.esm', recordId = 'crank', cell = vivec, position = V(0, 0, 0) }
+    local body = { isValid = function() return true end, cell = seyda, position = V(-12000, -70000, 0) }
+    env, q = boot(true)
+    q.init({ playerFn = function() return nil end, avatarObjFn = function(id) return id == 7 and body or nil end })
+    local ran = 0
+    env.mp.activateForScript = function() ran = ran + 1 end
+    q.handlers.MP_ScriptActivate({ ref = crank, cellKey = '-2,-9', by = 7 })
+    check('OT3-566: an activation naming a cell the object is not in runs nothing on the peer', ran == 0)
+    check('...and hands no default action back', #evs(env, 'ScriptDefaultActivate') == 0)
+    q.handlers.MP_ScriptActivate({ ref = crank, cellKey = 'vivec, arena pit', by = 7 })
+    check('...the object in the named cell is activated (a body not there yet is no verdict)', ran == 1)
+    body.cell, body.position = vivec, V(9000, 0, 0)
+    q.handlers.MP_ScriptActivate({ ref = crank, cellKey = 'Vivec, Arena Pit', by = 7 })
+    check('...not from across the cell: the body is 9000 units away', ran == 1)
+    body.position = V(150, 0, 0)
+    q.handlers.MP_ScriptActivate({ ref = crank, cellKey = 'Vivec, Arena Pit', by = 7 })
+    check('...and from a hand\'s reach it is', ran == 2)
+    -- A human's local write forwarded to the peer: the same cell rule; a replay is the server's own.
+    local vars = { state = 0 }
+    env.world.mwscript.getLocalScript = function(o) return o == crank and { recordId = 'crankscript', variables = vars } or nil end
+    q.handlers.MP_MemberVarUpdate({ ref = crank, name = 'state', value = 5, cellKey = '-2,-9' })
+    check('OT3-566: a local write naming a cell the object is not in is not applied on the peer', vars.state == 0)
+    q.handlers.MP_MemberVarUpdate({ ref = crank, name = 'state', value = 5, cellKey = 'vivec, arena pit' })
+    check('...the object in the named cell takes it', vars.state == 5)
+    q.handlers.MP_MemberVarUpdate({ ref = crank, name = 'state', value = 6 })
+    check('...a write with no cell named (older server, stored state) is applied as before', vars.state == 6)
+    local sh = require('scripts.mp.shared')
+    local east = { cell = { isExterior = true, gridX = -1, gridY = -9 } }
+    check('inClaimedCell: outdoors a neighbouring cell is the same claim, two cells away is not',
+      sh.inClaimedCell(east, '-2,-9') and sh.inClaimedCell(east, '-1,-9') and not sh.inClaimedCell(east, '-3,-9')
+      and not sh.inClaimedCell(east, 'vivec, arena pit') and sh.inClaimedCell({}, '-2,-9') and sh.inClaimedCell(east, nil))
+    check('bodyWithin: told only for a body in the object\'s cell (or both outdoors)',
+      sh.bodyWithin(nil, crank, 100) == nil and sh.bodyWithin({ isValid = function() return true end, cell = seyda, position = V(0, 0, 0) }, crank, 100) == nil
+      and sh.bodyWithin(body, crank, 100) == false and sh.bodyWithin(body, crank, 200) == true)
+  end
 
   -- Client: the result event runs the standard activation locally and sends nothing (no loop).
   env, q = boot(false)

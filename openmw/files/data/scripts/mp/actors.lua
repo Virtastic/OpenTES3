@@ -1739,6 +1739,10 @@ function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
 end
 
+-- OT3-566: how far a talker's body may be from the NPC they park. A greeting starts within a few
+-- hundred units and a scripted ForceGreeting inside one room; a cell is 8192 across.
+-- (a module field, not a local: the chunk's local count is near the 5.4 compiler's limit)
+actors.DIALOGUE_HOLD_REACH = 4096
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
     if not obj then return end
@@ -1757,6 +1761,15 @@ actors.handlers.MP_ActorAI = function(data)
     if data.hold ~= nil then
         -- #77: someone is talking to this NPC. The server sends it to the holder only; a
         -- puppet's AI is off anyway. companion.lua parks it and lets it go.
+        -- OT3-566: a park is asked for by a talker who named the NPC's cell. Only an NPC that is
+        -- in that cell, with the talker's body in the same cell and within DIALOGUE_HOLD_REACH,
+        -- is parked: a forged lock on a far NPC froze it for everyone. Letting go always passes.
+        local talker = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
+        if data.hold == true and (not shared.inClaimedCell(obj, data.cellKey)
+            or shared.bodyWithin(talker, obj, actors.DIALOGUE_HOLD_REACH) == false) then
+            print('[mp] dialogue hold refused: ' .. tostring(obj.recordId) .. ' is not in reach of player ' .. tostring(data.by))
+            return
+        end
         if not puppetActors[refKeyOf(obj)] then
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
