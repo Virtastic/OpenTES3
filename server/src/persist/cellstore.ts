@@ -757,7 +757,16 @@ export class CellStore {
   // markDirty is a persistence bug already (evictClean drops a clean cell's unwritten change).
   private readonly gens = new Map<string, number>();
   generation(cellKey: string): number { return this.gens.get(cellKey) ?? 0; }
-  touch(cellKey: string): void { this.gens.set(cellKey, (this.gens.get(cellKey) ?? 0) + 1); }
+  // OT3-573: only a CACHED cell has a generation worth keeping: a cache of an uncached cell's
+  // render cannot exist (the next get() is a new doc object, which the cache also compares). Every
+  // op enqueued on a client-named cell touched it before validation, so invented keys grew this
+  // map for the life of the process.
+  touch(cellKey: string): void {
+    if (!this.cache.has(cellKey)) { this.gens.delete(cellKey); return; }
+    this.gens.set(cellKey, (this.gens.get(cellKey) ?? 0) + 1);
+  }
+  /** OT3-573: entries in the generation map (tests). */
+  get generationCount(): number { return this.gens.size; }
 
   /** OT3-102: drop a cell from the cache once it is on disk. Only a CLEAN cell goes (a dirty
    *  one still has unwritten deltas), and only the world queue may call this -- every mutation

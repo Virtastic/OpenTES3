@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MSG_EVENT } from '../src/proto/envelope';
 import { startServer, type RunningServer } from '../src/server';
-import { emptyCellDoc, type CellDoc } from '../src/persist/cellstore';
+import { CellStore, emptyCellDoc, type CellDoc } from '../src/persist/cellstore';
 import { viewerFree } from '../src/core/worldstate';
 import type { CellFacts } from '../src/phase/facts';
 import type { ArrivalRow } from '../src/phase/relocate';
@@ -152,4 +152,13 @@ test('a doc changed behind the cache (no lane op, no markDirty) is caught by the
   const ref = await entry(server, c, playerId);
   for (let k = 0; k < 9; k++) assert.ok(got[k]!.equals(ref[k]!), `cell #${k}`);
   assert.equal(world.cellBaseStats.stale - stale0, 1, 'the one changed cell was rebuilt');
+});
+
+test('OT3-573: touching cells nobody loaded leaves no generation behind', async () => {
+  const cells = new CellStore(tmpDataDir());
+  for (let i = 0; i < 1000; i++) cells.touch(`invented cell ${i}`);
+  assert.equal(cells.generationCount, 0);
+  await cells.get('0,0');
+  cells.touch('0,0');
+  assert.equal(cells.generation('0,0'), 1, 'a cached cell still counts');
 });
