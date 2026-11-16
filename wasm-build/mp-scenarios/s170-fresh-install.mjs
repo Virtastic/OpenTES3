@@ -677,6 +677,21 @@ export default async function run(ctx) {
   ctx.log('ok: looted the kill');
 
   // DIE AND RESPAWN. Stock rules: where you fell, health restored (no respawn point set).
+  // WHO IS TOLD (OT3-176, ccd77309): '<name> has fallen.' goes to the victim, the victim's party and
+  // the victim's cell -- never server-wide, and a friend is not a party. The seabed is two cells from
+  // the host, so the host is told only as a party member (OT3-524: s131 waited 300 s on a line the
+  // server never sends a friends-only host). Two friends playing together form a party first, the
+  // way a player asks to hear of a friend's death; the party also holds the body downed for 30 s
+  // (respawn.ts DOWNED_MS) before the respawn.
+  await host.eval("window.omw.state.socialResult = ''; 'cleared'");
+  await host.cmd(`social:PartyInvite:${GUEST_HANDLE}`);
+  await host.waitFor(`JSON.parse(window.omw.state.socialResult||'{}').op === 'PartyInvite'`, STEP, 'the party invite is answered');
+  const partyRes = JSON.parse(await host.eval('window.omw.state.socialResult'));
+  assert.ok(partyRes.ok, `PartyInvite refused: ${partyRes.detail}`);
+  await guest.waitFor(`JSON.parse(window.omw.state.partyInvites||'[]').length > 0`, STEP, 'the friend gets the party invite');
+  await guest.cmd(`social:PartyAccept:${JSON.parse(await guest.eval("window.omw.state.partyInvites||'[]'"))[0].acct}`);
+  for (const c of [host, guest]) await c.waitFor(`(JSON.parse(window.omw.state.party||'{}').members||[]).length === 2`, STEP, `${c.name} sees a party of two`);
+  ctx.log('ok: host and friend are a party');
   await guest.waitFor('Number(window.omw.state.hp||"0") > 0', STEP, 'the friend has health');
   // LATCH the death on the host: stock rules respawn where you fell with health restored, so
   // a body held under drowns again every ~25 s (fresh25: six player.death in three minutes)
@@ -695,11 +710,14 @@ export default async function run(ctx) {
   const hostHasPuppet = await host.eval(`Number.isFinite(${puppetOf(guestId)}.x)`);
   if (hostHasPuppet) await host.waitFor('window.__guestDied === true', 120_000, 'the host sees the friend drown');
   else ctx.log('  the host holds no puppet of the friend at the seabed (two cells away): the death is out of view, by design; verified on the friend\'s own screen');
-  // OUT OF VIEW OR NOT, THE HOST IS TOLD (486): the respawn plugin says '<name> has fallen.'
-  // to the whole world. The chat log, not the last line: anything said since overwrites it.
-  await host.waitFor(`String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(GUEST_HANDLE + ' has fallen')}) >= 0`, 60_000, 'the host is told the friend died');
-  ctx.log('ok: the host was told the friend fell, in chat');
-  await guest.waitFor('Number(window.omw.state.hp||"0") > 0', 60_000, 'health restored by the respawn');
+  // OUT OF VIEW OR NOT, THE HOST IS TOLD (486): the respawn plugin says '<name> has fallen.' to the
+  // victim, the party and the cell (OT3-176); the host is in the party. The chat log, not the last
+  // line: anything said since overwrites it.
+  const fallen = `String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(GUEST_HANDLE + ' has fallen')}) >= 0`;
+  await guest.waitFor(fallen, 60_000, 'the friend is told it fell');
+  await host.waitFor(fallen, 60_000, 'the host (party) is told the friend died');
+  ctx.log('ok: the friend and the host (party) were told the friend fell, in chat');
+  await guest.waitFor('Number(window.omw.state.hp||"0") > 0', 90_000, 'health restored by the respawn (after the 30 s downed window)');
   { const [sx, sy, sz] = SPOT.split(',').map(Number); await hopTo(ctx, guest, sx, sy, sz); } // out of the water before it drowns again (stock rules respawn in place)
   assert.equal(await guest.eval('window.omw.state.state'), 'Joined', 'dying keeps the friend connected');
   await host.waitFor(`${puppetOf(guestId)}.dead !== true`, STEP, 'the host sees the friend get up');
