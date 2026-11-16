@@ -1121,6 +1121,7 @@ export class WorldState {
         // from the window where it had none. Deliver them now rather than having cost those
         // players the attack.
         this.onHolderGained?.(cellKey);
+        this.flushRevives(cellKey); // OT3-634
       },
       revoke: (playerId, cellKey, epoch) =>
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityRevoke', { cellKey, epoch }),
@@ -1943,6 +1944,16 @@ export class WorldState {
   // crossing hands the actor to another peer, whose copy was an AI-off puppet that may never
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
+  // OT3-634: content actors whose shared death the server just FORGOT (liveDeaths: a `reset`
+  // unique's 2 h, an open-world mob's 72 h, a legacy story death) but whose body the holder may
+  // still have dead. Nothing else stands them up: the engine's own respawn is for Respawn-flagged
+  // records only, and a running peer keeps every cell's state, so the nest crab A killed stayed a
+  // corpse on the peer (and on every puppet) after its death was forgotten, and B's hitn: found
+  // no live crab (s486). cellKey -> refKeys; sent to the holder as ActorRevive until it says the
+  // actor stood up (its revive edge) or died again, for at most REVIVE_DUE_MS.
+  private readonly reviveDue = new Map<string, Map<string, number>>();
+  private static readonly REVIVE_DUE_MAX = 512;
+  private static readonly REVIVE_DUE_MS = 10 * 60_000;
   private static readonly MAX_FOLLOWERS = 16; // per player
   // OT3-278 (F5): who asked for a follower another character had (refKey -> playerIds), told
   // when it is free again; the order is theirs to repeat (talk to it again).
@@ -2526,6 +2537,7 @@ export class WorldState {
       return;
     }
     if (name === 'ActorRevive') {
+      this.reviveDone(cellKey, ref.key); // OT3-634
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {
         delete doc.actorDeaths[ref.key];
@@ -2669,6 +2681,16 @@ export class WorldState {
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
     if ((deaths[ref.key]?.deathNo ?? -Infinity) >= deathNo) return; // duplicate death event
+    // OT3-634: a body the server forgot and asked the holder to stand up, reported dead with no
+    // blow on it: the holder's fresh tracker (a re-granted cell) seeing the old corpse, not a new
+    // death. Recorded, it was a fresh 2 h / 72 h death credited to whoever stood there. The holder
+    // has the actor loaded now, so the revive goes again. A real kill names its hitters.
+    if (this.reviveDue.get(cellKey)?.has(ref.key) && hittersOf(player, body) === undefined) {
+      log('info', 'world.stale_corpse_death', { cellKey, refKey: ref.key, deathNo });
+      this.flushRevives(cellKey);
+      return;
+    }
+    this.reviveDone(cellKey, ref.key); // OT3-634: it died again; nothing to stand up
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
@@ -4753,8 +4775,9 @@ export class WorldState {
   // WHO IS STILL DEAD HERE. A death older than fCorpseRespawnDelay is forgotten, and with it
   // the placed entry of a peer-rolled levelled spawn (the corpse would otherwise be rebuilt
   // and re-killed on every entry, and each peer restart rolled one more live creature on
-  // top of it). Content-file actors need no placed entry: the engine's CellStore::respawn
-  // re-stands them once the server stops saying they are dead. Read at send time rather than
+  // top of it). Content-file actors need no placed entry: a Respawn-flagged one is re-stood by
+  // the engine's CellStore::respawn once the server stops saying it is dead; any other one only
+  // by the holder's resurrect, which flushRevives asks for (OT3-634). Read at send time rather than
   // on a timer: cell entry is the only moment the answer is observable.
   private liveDeaths(doc: CellDoc, cellKey: string): string[] {
     if (!doc.actorDeaths) return [];
@@ -4771,6 +4794,7 @@ export class WorldState {
       const after = d.reset === true ? UNIQUE_RESET_HOURS : d.openWorld === true ? UNIQUE_OPEN_WORLD_HOURS : CORPSE_RESPAWN_HOURS;
       if (!legacyStory && nowH - d.atH < after) continue;
       delete deaths[key];
+      if (key.startsWith('c:') && d.respawns !== true) this.noteReviveDue(cellKey, key); // OT3-634
       delete doc.placed[key];
       // OT3-278: and its loot row (the shared roll and every character's looted copy). Kept, it
       // was sent on the next entry and applied to the RESPAWNED actor: it stood up with what its
@@ -4779,7 +4803,45 @@ export class WorldState {
       delete doc.containers[key];
       this.cells.markDirty(cellKey);
     }
+    this.flushRevives(cellKey);
     return Object.keys(deaths);
+  }
+
+  private noteReviveDue(cellKey: string, refKey: string): void {
+    let due = this.reviveDue.get(cellKey);
+    if (!due) {
+      if (this.reviveDue.size >= WorldState.REVIVE_DUE_MAX) this.reviveDue.delete(this.reviveDue.keys().next().value!);
+      this.reviveDue.set(cellKey, (due = new Map()));
+    }
+    due.set(refKey, Date.now());
+  }
+
+  /** OT3-634: the holder stands up what the server forgot (actors.lua MP_ActorRevive: the engine's
+   *  resurrect). Its revive edge answers with ActorRevive, which relays to the viewers and clears
+   *  the entry. Re-sent on every state send and grant of the cell until then: a cell the peer has
+   *  not loaded yet resolves no actor, and a resurrect of a living actor is a no-op. */
+  private flushRevives(cellKey: string): void {
+    const due = this.reviveDue.get(cellKey);
+    if (!due || due.size === 0) return;
+    const holderId = this.authority.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.roster.get(holderId);
+    if (!holder) return;
+    const epoch = this.authority.currentEpoch(cellKey) ?? 0;
+    const now = Date.now();
+    for (const [refKey, at] of due) {
+      if (now - at > WorldState.REVIVE_DUE_MS) { due.delete(refKey); continue; }
+      const ref = parseRefKey(refKey);
+      if (ref) holder.peer.sendEvent('ActorRevive', { ...objRefToJs(ref), cellKey, epoch });
+    }
+    if (due.size === 0) this.reviveDue.delete(cellKey);
+    else log('info', 'world.revive_forgotten', { cellKey, n: due.size, holder: holderId });
+  }
+
+  private reviveDone(cellKey: string, refKey: string): void {
+    const due = this.reviveDue.get(cellKey);
+    if (!due) return;
+    due.delete(refKey);
+    if (due.size === 0) this.reviveDue.delete(cellKey);
   }
 
   // Docs written before the timestamp hold a bare deathNo. Upgraded in place on first touch,

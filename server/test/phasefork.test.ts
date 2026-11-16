@@ -551,6 +551,53 @@ test('OT3-511 wired: a hostile actor a quest stage needs dead (story-kills, no p
   assert.equal((await viewOf(a)).disabled.includes(NEST), true, 'but stays gone for its killer');
 });
 
+// OT3-634 (s486, sweep 4): forgetting the death is not enough. The engine re-stands only a
+// Respawn-flagged record, and the peer keeps every cell's state, so the nest crab stayed a corpse
+// on the peer and every puppet after its death was forgotten: B's hitn: found no live crab and B's
+// tally never moved. The server now asks the holder to stand it up (ActorRevive), keeps asking
+// until it does, and a hitter-less report of the old corpse is not a new death.
+test('OT3-634 wired: a forgotten shared death is stood up on the holder, and B\'s own kill counts for B', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined,
+    { mudcrab_hrmudcrabnest: [{ quest: 'hr_mudcrabnest', index: 100 }] });
+  const a = await join('Avis');
+  const NEST = 'c:65:1';
+  const revives = () => evs(peer, 'ActorRevive').filter((v) => v['cellKey'] === CELL);
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 1, 'death relayed');
+  await settle(300);
+  assert.equal(revives().length, 0, 'nothing to stand up while the death holds');
+  server.api.world.advanceTime(2.5);
+  const b = await join('Brannoc'); // B's entry is the send that forgets the death
+  await peer.waitUntil(() => revives().length >= 1, 'the holder is asked to stand the crab up');
+  const r = revives()[0]!;
+  assert.equal(r['epoch'], epoch);
+  assert.deepEqual(r['ref'], R(65), 'the forgotten crab, by its content ref');
+  assert.equal((await deathDoc(server))[NEST], undefined, 'and the doc no longer has it dead');
+
+  // A re-granted tracker reporting the old corpse (no blow named) is no new death: no record, no
+  // tally for the bystander, and the revive goes again.
+  const before = revives().length;
+  const bTallies = () => evs(b.c, 'WorldKillCount').filter((v) => v['refId'] === 'mudcrab_hrmudcrabnest');
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest' });
+  await peer.waitUntil(() => revives().length > before, 'the stale corpse report asks again');
+  await settle(200);
+  assert.equal((await deathDoc(server))[NEST], undefined, 'the stale corpse was not recorded');
+  assert.equal(bTallies().length, 0, 'and counted for nobody');
+
+  // The peer stood it up (its revive edge): relayed to B, and the asking stops.
+  peer.sendEvent('ActorRevive', { ref: R(65), cellKey: CELL, epoch });
+  await b.c.waitUntil(() => evs(b.c, 'ActorRevive').length >= 1, 'B hears the crab stand up');
+  const settled = revives().length;
+  b.c.sendCellChange(CELL, 4096, 4096, 0);
+  await settle(300);
+  assert.equal(revives().length, settled, 'no more revives once the holder confirmed');
+
+  // B kills it (B's blows, the peer's hitters): a new death, on B's own tally (OT3-616 path).
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 2, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [b.id] });
+  await b.c.waitUntil(() => bTallies().some((v) => v['count'] === 1), 'B\'s tally counts B\'s kill');
+  assert.equal((await deathDoc(server))[NEST]?.reset, true, 'a fresh resetting death');
+});
+
 test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
   const { server, peer, epoch, join } = await world(t);
   const players = [await join('Avis'), await join('Brannoc'), await join('Cyrus')];
