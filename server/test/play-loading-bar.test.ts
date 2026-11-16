@@ -109,3 +109,28 @@ test('a new character in chargen never gets the loading screen back over the gam
   tick();
   assert.ok(els.loading.cls.has('hide'), 'stays released after the movie and the join');
 });
+
+// OT3-601 (s193 on 34ad269c, twice): the restore hold gives up 20 s after the first frame, mid-movie,
+// and the poll stopped at the release, so the movie's end and the join were never marked: the boot
+// timeline read videoStart 12 s, released 32 s, no videoEnd, although the client joined at 73 s.
+test('the movie end and the join are marked after the screen was released mid-movie', opts, () => {
+  const { ld, els, window, tick } = boot();
+  const marks: string[] = [];
+  window.__omwMark = (n: string) => { marks.push(n); };
+  ld.set(null, 'Loading Morrowind', '');
+  window.Module = { __omwVideo: 1 };
+  tick();
+  assert.deepEqual(marks, ['videoStart']);
+  ld.done(); // the restore hold gave up while the movie plays
+  assert.ok(els.loading.cls.has('hide'));
+  tick();
+  (window.Module as { __omwVideo: number }).__omwVideo = 0;
+  tick();
+  assert.deepEqual(marks, ['videoStart', 'released', 'videoEnd'], 'the end is marked after the release');
+  assert.equal(els.loading.style.display, 'none', 'and the released screen does not come back');
+  assert.equal(els['ld-status'].textContent, 'Loading Morrowind', 'nor does it take a label');
+  window.omw = { state: { state: 'Connecting' } };
+  tick();
+  assert.deepEqual(marks, ['videoStart', 'released', 'videoEnd', 'netConnecting'], 'the join is marked after the movie');
+  assert.equal(els['ld-status'].textContent, 'Loading Morrowind');
+});

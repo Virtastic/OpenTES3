@@ -929,19 +929,25 @@ window.omw = (function(){
    // sat on "Loading Morrowind" for the movie's minute, hearing it play behind a still screen
    // (prod 2026-10-21: firstFrame 11 s, connecting 69 s). The engine sets Module.__omwVideo while
    // a video plays; the screen steps aside for it and comes back for the join.
+   // OT3-601: THE EDGES ARE RECORDED AFTER THE RELEASE TOO. The screen can be released while the
+   // movie still plays: a new character has no settle hold, and the restore hold gives up 20 s
+   // after the first frame, mid-movie (s193 on 34ad269c: videoStart 12 s, released 32 s, joined
+   // 73 s). The poll stopped at the release, so the movie's end and the join were never marked
+   // and the boot timeline said the video never ended. The marks are taken whatever the screen
+   // does; only the screen's own display is left alone once it is released.
    var videoUp = false;
    setInterval(function(){
-     if (done || !E() || !st) return;
+     if (!E() || !st) return;
      var v = !!(window.Module && window.Module.__omwVideo === 1);
      if (v !== videoUp) {
        videoUp = v;
-       el.style.display = v ? 'none' : '';
+       if (!done) el.style.display = v ? 'none' : '';
        if (v && window.__omwMark) window.__omwMark('videoStart');
        if (!v && window.__omwMark) window.__omwMark('videoEnd');
      }
      var s = (window.omw && window.omw.state) || {}, n = s.state || '';
      if (window.__omwMark && (n === 'Connecting' || n === 'Authing' || n === 'Joined')) window.__omwMark('net' + n);
-     if (!OWNED.test(st.textContent)) return;
+     if (done || !OWNED.test(st.textContent)) return;
      if (NET[n]) set(null, NET[n], '');
      else if (n === 'Joined' && window.__omwAwaitRestore && window.__omwAwaitRestore())
        set(null, 'Placing you where you left off', '');
