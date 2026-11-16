@@ -50,6 +50,21 @@ test('a death is told to the cell and the party, not the server', () => {
   assert.ok(!chats.some((c) => c.target === 'all'));
 });
 
+// OT3-524 (s131's geometry): a drowning on the seabed west of town (-3,-9) is NOT told to someone
+// standing in Seyda Neen (-2,-9) who is not in the party -- a neighbouring cell is another cell.
+// Once they are in a party, they hear it wherever they stand.
+test('a death a cell away reaches a party member, never a non-party player there', () => {
+  const seabed = { cellKey: '-3,-9', x: -19264, y: -72128, z: -1135 };
+  const town = { cellKey: '-2,-9', x: -11000, y: -71000, z: 100 };
+  const fell = (party: number[]) => {
+    const { api, chats } = fakeApi({ positions: { 1: seabed, 2: town }, party });
+    respawn.onPlayerDeath!(api, DEAD);
+    return chats.filter((c) => /Faller has fallen/.test(c.text)).map((c) => c.target);
+  };
+  assert.ok(!fell([]).includes(2), 'not in the party, not in the cell: not told');
+  assert.ok(fell([2]).includes(2), 'in the party: told');
+});
+
 // NEGATIVE CONTROL: alone, the operator's configured point is still honoured exactly as before.
 test('solo: the configured respawn point is used', () => {
   const { api, events } = fakeApi({ positions: { 1: { cellKey: 'x', x: 9, y: 9, z: 9 } } });

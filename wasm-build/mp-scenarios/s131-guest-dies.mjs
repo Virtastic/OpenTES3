@@ -33,6 +33,23 @@ export default async function run(ctx) {
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
     await host.client.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
+    // ...AND A PARTY (OT3-524). Since OT3-176 (ccd77309) '<name> has fallen.' goes to the victim's
+    // cell and party only, never to the whole server: a friend is not told. The guest drowns on the
+    // seabed in -3,-9 while the host stands in Seyda Neen (-2,-9), so a friends-only pair waited
+    // the full 300 s on a line the server never sends to the host (the guest had died, respawned at
+    // the harness point in 26,25 and was being bitten there). A helper who should hear of your
+    // death is a party member; the party also gets the 30 s downed window before the respawn.
+    await host.client.eval("window.omw.state.socialResult = ''; 'cleared'");
+    await host.client.cmd(`social:PartyInvite:${guestHandle}`);
+    await host.client.waitFor(`JSON.parse(window.omw.state.socialResult||'{}').op === 'PartyInvite'`, STEP, 'the party invite was answered');
+    const inv = JSON.parse(await host.client.eval('window.omw.state.socialResult'));
+    assert.ok(inv.ok, `PartyInvite refused: ${inv.detail}`);
+    await guest.client.waitFor(`JSON.parse(window.omw.state.partyInvites||'[]').length > 0`, STEP, 'the guest got the party invite');
+    const inviter = JSON.parse(await guest.client.eval("window.omw.state.partyInvites||'[]'"))[0].acct;
+    await guest.client.cmd(`social:PartyAccept:${inviter}`);
+    for (const [who, cli] of [['host', host.client], ['guest', guest.client]]) {
+      await cli.waitFor(`(JSON.parse(window.omw.state.party||'{}').members||[]).length === 2`, STEP, `${who} sees a party of two`);
+    }
     // ONE WORLD (a10d277c; s128 d670c8c5): the host's roster row for the guest may still carry the
     // guest's login name rather than the handle set since, so the guest is found by connection id,
     // the identity both sides agree on (global.lua mirrorRoster, selfId). s102 covers the rename.
@@ -57,13 +74,14 @@ export default async function run(ctx) {
     // THE HOST SEES IT: the puppet falls (the relayed bars hit zero) and gets up again with
     // the revive. Nobody asserted this before; a death that only the dying player saw is
     // half a death.
-    // OUT OF VIEW OR NOT, THE HOST IS TOLD (486, as s170 asserts): the respawn plugin says '<name> has
-    // fallen.' to everyone. The puppet is not the witness -- the sea bed is a cell from the host and the
+    // OUT OF VIEW OR NOT, THE HOST IS TOLD (486): the respawn plugin says '<name> has fallen.' to the
+    // victim's cell and party (OT3-176), and the host is in the party. The puppet is not the witness -- the sea bed is a cell from the host and the
     // harness respawn puts the guest 28 cells away, so the host's puppet of the guest is despawned by view
     // culling before, during or after the fall, and 'puppet.dead' / a counter of it passed one run in two
     // (#179, #181, #183, #186). The server's line reaches the host whatever the geometry.
     await host.client.waitFor(`String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(guestHandle + ' has fallen')}) >= 0`, 300_000, 'the host is told the guest died (20 s of breath, then 3 hp/s on the peer)');
-    // Respawn: moved, alive again, and STILL in the world with the host watching.
+    // Respawn: moved, alive again, and STILL in the world with the host watching. In a party the
+    // body lies downed for DOWNED_MS (30 s, respawn.ts) before it goes home, inside this window.
     let pose = before;
     const by = Date.now() + 90_000;
     while (Date.now() < by) {
