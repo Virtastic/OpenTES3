@@ -12,7 +12,8 @@
 // HOW IT READS THE ENGINE WITHOUT mp LUA. Single player loads no mp scripts, so there is no
 // window.omw.state mirror. Game time is read from the game's own save instead: a vanilla
 // quicksave (F5), then the newest .omwsave in the running FS, parsed for the SAVE record's
-// TIME sub-record (ESM::TimeStamp: float hour, int day, int month, int year). The WebSocket
+// TSTM sub-record (ESM::EpochTimeStamp: float hour, int day, int month, int year; savedgame.cpp.
+// 'TIME' is the time played, a double: reading it never found an hour, OT3-606). The WebSocket
 // check is a newDocScript wrapper installed before any page script runs.
 //
 // Keys are real CDP key presses (c.key), as in s300. Unverified until a bake of this branch
@@ -45,7 +46,7 @@ const WS_SPY = `(function(){
   ['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(n){ window.WebSocket[n] = W[n]; });
 })();`;
 
-// The newest save in the running FS: its key, mtime, and the SAVE record's TIME.
+// The newest save in the running FS: its key, mtime, and the SAVE record's TSTM (in-game time).
 const NEWEST = `(function(){
   var best = null;
   (function walk(d){ try { FS.readdir(d).forEach(function(e){ if (e === '.' || e === '..') return; var p = d + '/' + e, st = FS.stat(p);
@@ -58,7 +59,7 @@ const NEWEST = `(function(){
   var end = hend + 16 + dv.getUint32(hend + 4, true);
   for (var o = hend + 16; o + 8 <= end;) {
     var n = dv.getUint32(o + 4, true);
-    if (tag(o) === 'TIME' && n >= 16) { best.hour = dv.getFloat32(o + 8, true); best.day = dv.getInt32(o + 12, true);
+    if (tag(o) === 'TSTM' && n >= 16) { best.hour = dv.getFloat32(o + 8, true); best.day = dv.getInt32(o + 12, true);
       best.month = dv.getInt32(o + 16, true); best.year = dv.getInt32(o + 20, true); break; }
     o += 8 + n;
   }
@@ -88,7 +89,7 @@ export default async function run(ctx) {
     for (;;) {
       const now = JSON.parse(await c.eval(NEWEST));
       if (now && now.hour !== undefined && (!before || now.mtime > before.mtime)) return now;
-      if (Date.now() > by) throw new Error(`no new quicksave with a TIME record after F5 (${what}); newest: ${JSON.stringify(now)}`);
+      if (Date.now() > by) throw new Error(`no new quicksave with a TSTM (in-game time) record after F5 (${what}); newest: ${JSON.stringify(now)}`);
       await ctx.sleep(1_000);
     }
   }
