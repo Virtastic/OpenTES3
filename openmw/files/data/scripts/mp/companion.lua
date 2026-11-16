@@ -139,6 +139,18 @@ local REISSUE_RANGE = 450 -- under the engine's own followDistance + 384, so we 
 local REISSUE_EVERY = 3 -- seconds between attempts: this can never become a per-frame loop
 local lastPos, lastReissue = nil, nil
 
+-- Is `target` a player's body here: the player itself (the recruiter's own client), or on the
+-- peer an avatar (a Generated NPC; combat.lua publishes the set in the mpStory section)?
+local function leaderIsPlayer(target)
+    local okP, isPlayer = pcall(function() return types.Player.objectIsInstance(target) end)
+    if okP and isPlayer then return true end
+    local okA, isAvatar = pcall(function()
+        local avatars = require('openmw.storage').globalSection('mpStory'):get('avatars')
+        return avatars ~= nil and avatars[target.id] ~= nil
+    end)
+    return okA and isAvatar == true
+end
+
 local function reissueStalledFollow()
     local mpapi = require('openmw.mp')
     -- MP only. Vanilla single player recruits in range and must keep its exact behaviour.
@@ -146,6 +158,17 @@ local function reissueStalledFollow()
     local okA, pkg = pcall(function() return I.AI.getActivePackage() end)
     local okT, target = pcall(function() return pkg and pkg.type == 'Follow' and pkg.target end)
     if not (okA and okT and target and target:isValid()) then
+        lastPos = nil
+        return
+    end
+    -- OT3-680: ONLY A PLAYER'S COMPANION (bake-9 sweep, s592). The latch above is about a claim that
+    -- lands late, and only a player's recruit travels as a claim. An NPC that follows another NPC
+    -- by its own record (Morrowind.esm has seventy: a boss's bodyguards, a trader's guar) loads
+    -- beside its leader, and standing still next to a leader who stands still is that package
+    -- working. Read as "never activated", every such follower restarted its package (dropping
+    -- the rest of its record's stack: startPackage cancels the others) and logged a line every
+    -- REISSUE_EVERY seconds for as long as its cell was held.
+    if not leaderIsPlayer(target) then
         lastPos = nil
         return
     end

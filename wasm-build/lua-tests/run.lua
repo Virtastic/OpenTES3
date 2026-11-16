@@ -2142,6 +2142,16 @@ do
       and tonumber(cp:match('local REISSUE_EVERY = (%d+)')) >= 2
       and tonumber(cp:match('local REISSUE_RANGE = (%d+)')) <= 450)
   check('it is driven from the 1 Hz poll, not from a bare onUpdate', cp:find('nextPoll = now + POLL', 1, true) < cp:find('            reissueStalledFollow()', 1, true))
+  -- OT3-680, bake-9 sweep (s592): a record follower of another NPC (a boss's bodyguards) standing beside
+  -- its standing leader is not a stalled claim; it was re-issued and logged every 3 s forever.
+  local re = cp:sub((cp:find('local function reissueStalledFollow()', 1, true)))
+  local gate = re:find('if not leaderIsPlayer(target) then', 1, true)
+  check('only a follow of a player (the player, or an avatar on the peer) is ever re-issued',
+    gate ~= nil and gate < re:find("I.AI.startPackage({ type = 'Follow', target = target })", 1, true)
+      and gate < re:find("print(string.format('[mp] follow re-issue on peer", 1, true)
+      and cp:find('local function leaderIsPlayer(target)', 1, true) < cp:find('local function reissueStalledFollow()', 1, true)
+      and cp:find("globalSection('mpStory'):get('avatars')", 1, true) ~= nil
+      and cp:find('types.Player.objectIsInstance(target)', 1, true) ~= nil)
   -- Escort is NOT re-issued: aiescort.cpp re-tests isInEscortRange every frame, so it resumes
   -- by itself -- and re-issuing it from here would need the destination, which only the
   -- holder's original claim carries.
