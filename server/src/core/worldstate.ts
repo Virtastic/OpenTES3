@@ -4108,6 +4108,10 @@ export class WorldState {
    *  nothing (the client's local figure is corrected by the next ContainerState). */
   private merchantGold(player: Player, cont: CellDoc['containers'][string], ref: ObjRef, cellKey: string,
     goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void): void {
+    // What this player's own BarterDone at this merchant says they paid (read before the
+    // refusal check consumes it): a purchase is the purse's rise matched by the pack's fall.
+    const bd = player.lastBarter;
+    const paidIn = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS ? Math.max(0, -bd.gold) : 0;
     const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
@@ -4129,10 +4133,17 @@ export class WorldState {
     // sees (economy's per-character view), never more than it holds.
     if (goldDelta < 0 && before > 0) itemSources.credit(player, 'sale', GOLD, Math.min(-goldDelta, before), cellKey);
     const after = Math.max(0, before + goldDelta);
-    // A single trade moving more than the merchant's whole starting purse is not a trade the
-    // window can make; noted on the moderation ledger (backlog 166).
     if (goldDelta !== 0 && !player.system) metrics.merchantPurseGold.inc({ dir: goldDelta > 0 ? 'paid_in' : 'paid_out' }, Math.abs(goldDelta)); // OT3-379
-    if (cont.goldOrigin !== undefined && Math.abs(goldDelta) > cont.goldOrigin) {
+    // A trade the window cannot make, noted on the moderation ledger (backlog 166):
+    // - a FALL beyond what the purse holds (its starting gold plus what players paid in since
+    //   the restock): the merchant paid out gold it did not have;
+    // - a RISE nobody's BarterDone paid for (a service fee) beyond the whole starting purse.
+    // OT3-379: a PURCHASE (the rise matched by this player's BarterDone paying at least as
+    // much) is never one, whatever the starting purse: Seyda Neen's outdoor NPCs start at 0,
+    // and the old |delta| > goldOrigin flagged every honest purchase from them.
+    const anomaly = goldDelta < 0 ? -goldDelta > before
+      : goldDelta > paidIn && cont.goldOrigin !== undefined && goldDelta > cont.goldOrigin;
+    if (anomaly) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
       log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });
     }

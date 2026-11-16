@@ -372,10 +372,11 @@ test("a travel fare lands on the caravaner's purse from the destination cell", a
   assert.equal(a.inbox.events.filter((e) => e.name === 'ContainerOpResult').length, 0, 'a take from afar is still out of reach');
 });
 
-// A delta larger than the merchant's whole starting purse is not something the trade window
-// can produce. The cap stands (it is not refused); it is NOTED against the account, so a client
-// zeroing or filling a purse by hand shows on the moderation ledger (backlog 166).
-test('a gold delta beyond the merchant\'s starting purse is counted as an anomaly, a real trade is not', async (t) => {
+// A purse op the trade window cannot produce: a fall beyond what the purse holds, or a rise no
+// BarterDone paid for beyond the whole starting purse. The cap stands (it is not refused); it is
+// NOTED against the account, so a client zeroing or filling a purse by hand shows on the
+// moderation ledger (backlog 166).
+test('an unpaid gold delta beyond the merchant\'s starting purse is counted as an anomaly, a real trade is not', async (t) => {
   const TOKEN = 'dash-token';
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { admin: { dashboardToken: TOKEN } } });
@@ -401,4 +402,46 @@ test('a gold delta beyond the merchant\'s starting purse is counted as an anomal
   a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId: 2, op: 'gold', goldDelta: 5000 });
   assert.equal(((await a.waitEvent('ContainerOpResult')).value as { ok: boolean }).ok, true, 'the cap is unchanged: still applied');
   assert.equal((await anomalies()).merchant_gold_delta, 1, 'a delta ten times the purse is noted against the account');
+});
+
+// OT3-379: the anomaly fired on |delta| > the STARTING purse, so an honest purchase from a
+// merchant who starts at 0 (Seyda Neen's outdoor NPCs) was flagged: the player pays, the
+// purse RISES. A purchase -- the rise matched by the player's own BarterDone paying as much --
+// is never an anomaly; a sale beyond what the purse holds (start + what players paid in) is.
+test('OT3-379: a purchase from a merchant who starts at 0 gold is not an anomaly; a sale beyond his purse is', async (t) => {
+  const TOKEN = 'dash-token';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { admin: { dashboardToken: TOKEN } } });
+  t.after(() => server.close());
+  const REF = { __refnum: { index: 95, contentFile: 0 } };
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  a.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [], gold: 0 });
+  assert.equal(((await a.waitEvent('ContainerState')).value as { gold?: number }).gold, 0);
+  const anomalies = async () => {
+    const overview = await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })).json() as { players: { account: string; anomalies: Record<string, number> }[] };
+    return overview.players.find((p) => p.account === 'alice')?.anomalies ?? {};
+  };
+  const op = async (opId: number, goldDelta: number): Promise<boolean> => {
+    a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'gold', goldDelta });
+    return ((await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
+  };
+  await talk(a, REF);
+  // Buys 1,000 arrows for 1,000 gold: the pack paid (BarterDone gold -1000), the purse rose.
+  a.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [{ id: 'iron arrow', n: 1000 }], gave: [], gold: -1000 });
+  assert.equal(await op(1, 1000), true);
+  assert.deepEqual(await anomalies(), {}, 'a paid purchase from a 0-gold merchant is a trade, not a flag');
+  // Sells them back for what he now holds: the purse paid in covers it.
+  sold(a, REF, 1000);
+  assert.equal(await op(2, -1000), true);
+  assert.deepEqual(await anomalies(), {}, 'a sale the purse (start + paid in) covers is a trade, not a flag');
+  // One more sale, from an empty purse: the merchant paid out gold he did not have.
+  sold(a, REF, 50);
+  assert.equal(await op(3, -50), true, 'the op still lands (floored at 0): the anomaly is a note, not a refusal');
+  assert.equal((await anomalies()).merchant_gold_delta, 1, 'a sale beyond the purse is noted against the account');
 });
