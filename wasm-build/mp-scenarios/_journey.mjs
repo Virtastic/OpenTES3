@@ -176,14 +176,45 @@ export const YURT = {
   cell: "Bensiberib Camp, Odaishah's Yurt", outsideCell: '13,3', outside: { x: 108467, y: 25856, z: 336 },
   npc: 'odaishah yasalmibaal',
 };
-/** From anywhere outdoors: snap to the spot outside `place`'s door (snapto: crosses exterior
- *  cells, s198) and walk through the nearest load door (door:enter, s117). `place.outside` is
- *  the interior's own exit destination, so the nearest load door there is the way back in. */
+/** Stand outside `place`'s door, and STAY there (OT3-618). snapto: moves inside the worldspace
+ *  the player is in, so an interior is left through its own door first. The snap is then checked
+ *  after the settle: s444's B (rerun 7) declared -2,-2 one second after leaving the census office
+ *  by door:enter and was back in -2,-9 a second later, with no refusal or correction from the
+ *  server (no conn.move_refused, conn.cell_change_refused or quest.dropped line; harness mode
+ *  skips the jump rules), and door:enter then took the nearest load door THERE (the census
+ *  warehouse). What moved the client back is not in that run's log (the dump keeps its last 30 distinct lines), so
+ *  a snap that does not hold now says so with what the client printed since the command, and is
+ *  made again. */
+const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
+async function snapOutside(ctx, c, place, tries = 3) {
+  const there = `String(window.omw.state.cell||"") === ${JSON.stringify(place.outsideCell)}`;
+  for (let i = 0; i < tries; i++) {
+    const from = await cellOf(c);
+    if (from !== '' && !/^-?\d+,-?\d+$/.test(from)) {
+      await c.cmd('door:enter');
+      await c.waitFor(OUTDOORS, LONG, `${c.name}: never left "${from}" for the outdoors (door:enter chose: ${await c.eval('String(window.omw.state.doorEnter||"")')})`);
+      await ctx.sleep(1_500);
+    }
+    const mark = c.logMatches(/./).length;
+    await c.cmd(`snapto:${place.outside.x},${place.outside.y},${place.outside.z}`);
+    const arrived = await c.waitFor(there, LONG, 'outside').then(() => true, () => false);
+    await ctx.sleep(1_500); // the cell's doors are in the scene before door:enter looks for the nearest
+    const [cell, pose] = [await cellOf(c), await poseOf(c)];
+    const off = pose ? Math.round(Math.hypot(pose.x - place.outside.x, pose.y - place.outside.y)) : null;
+    if (cell === place.outsideCell && off !== null && off < 1_000) return;
+    const said = c.logMatches(/./).slice(mark).filter((l) => !/script enable note|GL Driver Message/.test(l)).slice(-40);
+    ctx.log(`  ${c.name}: the snap to ${place.outsideCell} outside ${place.cell} did not hold (try ${i + 1}: ${arrived ? 'arrived, then moved' : 'never arrived'}; cell="${cell}", ${off === null ? 'no pose' : off + ' u from the spot'}, `
+      + `selfSnap="${await c.eval('String(window.omw.state.selfSnap||"")')}", selfStale="${await c.eval('String(window.omw.state.selfStale||"")')}", uiMode="${await c.eval('String(window.omw.state.uiMode||"")')}"). The client since the snapto:${said.length ? '\n    ' + said.join('\n    ') : ' (nothing)'}`);
+  }
+  throw new Error(`${c.name}: never stood outside ${place.cell} in ${place.outsideCell} (snapto: x${tries}); cell is "${await cellOf(c)}"`);
+}
+/** From anywhere: stand at the spot outside `place`'s door (snapto: crosses exterior cells,
+ *  s198) and walk through the nearest load door (door:enter, s117). `place.outside` is the
+ *  interior's own exit destination, so the nearest load door there is the way back in. A
+ *  door:enter that led somewhere else starts again from the spot, not from where it led. */
 export async function enterDoor(ctx, c, place) {
-  await c.cmd(`snapto:${place.outside.x},${place.outside.y},${place.outside.z}`);
-  await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(place.outsideCell)}`, LONG, `${c.name}: never arrived outside ${place.cell} in ${place.outsideCell} (snapto:)`);
-  await ctx.sleep(1_500); // the cell's doors are in the scene before door:enter looks for the nearest
   for (let i = 0; i < 3; i++) {
+    await snapOutside(ctx, c, place);
     await c.eval('window.omw.state.doorEnter = ""; 1');
     await c.cmd('door:enter');
     const inside = await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(place.cell.toLowerCase())}`, 40_000, 'inside').then(() => true, () => false);
