@@ -98,3 +98,18 @@ test('OT3-566: a spell hit naming the attacker\'s own cell and a far NPC\'s ref 
   const refs = [got.value, ...hits].map((v) => ((v as { target: { ref: { __refnum: { index: number } } } }).target.ref.__refnum.index));
   assert.deepEqual(refs, [43], 'only the NPC actually in the claimed cell is hit');
 });
+
+test('OT3-567: a client cannot hide another player\'s drop (a net ref) for everyone', async (t) => {
+  const { join } = await rig(t);
+  const a = await join('Ann');
+  const b = await join('Bea');
+  a.c.sendEvent('ObjectSpawnRequest', { tempId: 7, recordId: 'misc_com_bottle_01', cellKey: '0,0', x: 1, y: 1, z: 0, rotZ: 0, count: 1 });
+  const netId = ((await a.c.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 7)).value as { netId: number }).netId;
+  await b.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === netId);
+  b.c.sendEvent('ObjectEnabled', { net: netId, cellKey: '0,0', enabled: false });
+  await settle(400);
+  assert.equal(a.c.inbox.events.some((e) => e.name === 'ObjectEnabled'), false, 'Bea\'s toggle reached nobody');
+  // The placer still may.
+  a.c.sendEvent('ObjectEnabled', { net: netId, cellKey: '0,0', enabled: false });
+  await b.c.waitEvent('ObjectEnabled');
+});

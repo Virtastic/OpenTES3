@@ -3668,6 +3668,10 @@ export class WorldState {
       this.invalid(player, 'ObjectEnabled');
       return;
     }
+    // OT3-567: a net ref (a player's drop, a peer-spawned actor) is toggled only by its placer or
+    // the peer, the same rule move and delete use: any client could hide anyone's drop, or a quest
+    // spawn, for everyone.
+    if (ref.kind === 'net' && !this.mayAlter(player, doc, ref, cellKey, 'ObjectEnabled')) return;
     // OT3-541: vanilla Startup (the world's new-game state, quests.ts sendWorldStartup) only sets a
     // DEFAULT. A ref the world already holds a row for keeps it -- a later run (a chargen client's,
     // forwarded to the peer) must not undo what play has since revealed -- and the peer, which
