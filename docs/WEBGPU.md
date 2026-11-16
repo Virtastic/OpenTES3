@@ -26,7 +26,7 @@ The rules this work keeps:
 |---|---|---|---|
 | OT3-245 | WG3 build | **done, unbaked** | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **done, unbaked** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
-| OT3-247 | WG5 shaders | planned | below |
+| OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
 | OT3-248 | WG6 core scene | planned | below |
 | OT3-249 | WG7 sky/weather | planned | below |
 | OT3-250 | WG8 water | planned | below |
@@ -206,6 +206,47 @@ Plan:
 5. **Runtime**: ShaderManager on WebGPU looks up `<hash>.wgsl`; a miss logs the define map and
    falls back to WebGL2 at the next boot (a sessionStorage flag `omw.wgslMiss`, read by WG13
    beside the device-loss count).
+
+**Implemented (2026-11-16), not yet run** (no tools and no capture on the machine it was written on):
+
+- **Capture**, step 1 without an engine change: `?shaderlog=1` on the WebGL2 page wraps
+  `WebGL2RenderingContext.prototype.shaderSource` and keeps every distinct source with its stage;
+  `omwShaderDump()` saves `omw-shaderlog.json` (`format: omw-shaderlog/1`, the sources plus the
+  engine's own permutation keys `globalThis.__omwShaderKeys`). This is the exact GLSL the browser
+  compiles: after ShaderManager's `@define`/`$link`/GLES rewrite AND OSG's builtin conversion
+  (`osg_Vertex`, `osg_*Matrix`), and every omwfx pass as `fx/pass.cpp` assembled it, so the bake
+  re-implements none of the engine's template expansion. Without the flag the block never runs.
+  Save the walk's dump as `wasm-build/webgpu/wgsl/corpus.json` (checked in; it is OpenMW GLSL only).
+- **Tools**: `flock /tmp/omw-build.lock bash wasm-build/webgpu/fetch-shader-tools.sh` builds pinned
+  glslang (`15.1.0`, from source) and naga-cli (`25.0.1`, `cargo install --locked`) in
+  `rust:1.86-bookworm` into `wasm-build/webgpu/.tools/bin` (gitignored); or set `GLSLANG=`/`NAGA=`.
+  **naga instead of Tint** (a change from the plan above): Tint ships no pinnable binary and needs
+  a Dawn checkout to build; naga-cli is one `cargo install`. The browser's own WGSL compiler (Tint
+  in Chrome) still gets the last word at pipeline creation in WG6, and a miss there takes the
+  fallback in step 5. Versions not yet confirmed against the registries; bump them in the script.
+- **Bake**: `node wasm-build/webgpu/wgsl-bake.mjs [--corpus F] [--out D] [--coverage-only]`. Per
+  source: `#version 300 es` -> `310 es` (Vulkan GLSL needs ES 310+, a superset here), `glslang -V
+  --vulkan-relaxed --auto-map-bindings --auto-map-locations` (loose uniforms packed into one
+  default block: the interim binding layout until step 3 replaces it), `naga x.spv x.wgsl`, then
+  `naga x.wgsl` re-validates the output. Writes `<sha256-16 of the captured source>.<stage>.wgsl`
+  and `manifest.json` to `wasm-build/webgpu/wgsl/out/` (gitignored; never in fsroot, so the
+  default `openmw.data` is unchanged; WG6 decides how an `OMW_WEBGPU=1` bake packs it). Exit 1
+  lists every untranslatable source (step + first tool lines) and every **uncovered** scene
+  template (not in the walk's keys, and not in `NOT_ON_WEB` with a reason: multiview, outline
+  (CS only), `bs/*` (Oblivion+ NIFs), `core/*` and the `.comp` shaders) or omwfx pass (no captured
+  fragment source contains its body).
+- **Test**: `server/test/webgpu-wgsl.test.ts`: corpus format, prep, coverage against the real tree
+  and the four techniques, default build untouched (always); a fixture vert/frag shaped like the
+  engine output through the tools (when built); the whole corpus, failing with the list (when a
+  corpus and the tools exist; skipped with the reason otherwise).
+- **Open for WG6**: the runtime key. The manifest is keyed by the captured (post-OSG) source; the
+  WebGPU path has no OSG GL conversion, so WG6 either keys by the permutation key (template +
+  define map, which `getShader` already builds) and the capture learns to record it per source,
+  or applies the same conversion before hashing.
+
+To run it: fetch the tools, boot the default WebGL2 page with `?shaderlog=1` (PP on, HDR on, water
+reflections on, rain), walk Seyda Neen, Balmora, an interior, then `omwShaderDump()`; copy the file
+to `wasm-build/webgpu/wgsl/corpus.json`; `node wasm-build/webgpu/wgsl-bake.mjs`.
 
 Risks: permutations missed by the walk (mitigation: the miss path + harness scenarios as the
 walk); `#extension`/`gl_FragData` and texture-array use the GLES merge already normalises;

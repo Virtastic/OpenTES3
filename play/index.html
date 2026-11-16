@@ -1314,6 +1314,29 @@ window.omw = (function(){
    });
    canvas.addEventListener('webglcontextrestored', function(){ append('GPU context restored'); });
  })();
+ // OT3-247 (WG5): SHADER CAPTURE for the offline WGSL bake (wasm-build/webgpu/wgsl-bake.mjs).
+ // Only with ?shaderlog=1 in the address; without it nothing below runs. Records every distinct
+ // GLSL source the engine hands to WebGL2 (scene shaders after the GLES rewrite and OSG's builtin
+ // conversion, and every omwfx pass) with its stage; omwShaderDump() saves them with the
+ // engine's permutation keys (globalThis.__omwShaderKeys, shadermanager.cpp) as JSON.
+ if (/[?&]shaderlog=1(&|$)/.test(location.search) && window.WebGL2RenderingContext) (function(){
+   var P = WebGL2RenderingContext.prototype, orig = P.shaderSource, seen = {}, list = [];
+   P.shaderSource = function(sh, src){
+     try {
+       var s = String(src);
+       if (!seen[s]) { seen[s] = 1; list.push({ stage: this.getShaderParameter(sh, this.SHADER_TYPE), source: s }); }
+     } catch (e) {}
+     return orig.call(this, sh, src);
+   };
+   window.omwShaderDump = function(){
+     var j = JSON.stringify({ format: 'omw-shaderlog/1', keys: globalThis.__omwShaderKeys || [], sources: list });
+     var a = document.createElement('a');
+     a.href = URL.createObjectURL(new Blob([j], { type: 'application/json' }));
+     a.download = 'omw-shaderlog.json'; document.body.appendChild(a); a.click(); a.remove();
+     return list.length;
+   };
+   append('[shaderlog] capturing WebGL2 shader sources; run omwShaderDump() to save them');
+ })();
  // OT3-255 (WG13) / OT3-258 (WG16): RENDERER SELECTION. WebGL2 is the renderer, and with no
  // opt-in nothing below does anything: no probe, no log line, no telemetry field, the engine
  // loads from the same place and draws on #canvas as it always has (window.__omwRenderer is set
