@@ -32,6 +32,14 @@ export default async function run(ctx) {
   ctx.log(`A's cuirass before the drop: ${worn}`);
   assert.equal(condOf(worn), WORN, `the wear did not take on A (${worn})`);
 
+  // THE SERVER MUST KNOW A HOLDS IT before the drop (OT3-522: [economy] refuseUnownedDrops, on by
+  // default, refuses a drop of what the server never saw arrive -- object.unowned_drop_refused --
+  // and B is then never sent it). give: is a test grant with no server-seen source; only the
+  // client's own PlayerItemAcquired one-shot credits it, so wait for the outbox to drain (the
+  // server applied and acked the credit), as s127/s134 do. The acquisition pass runs every 0.25 s
+  // of game frames (identity.lua): give it a frame past the state read above to queue the credit.
+  await ctx.sleep(1_500);
+  await a.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, "the server acknowledged A's cuirass");
   const before = Object.keys(await netObjs(a));
   await a.cmd(`drop:${ITEM}`);
   await a.waitFor(`Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > ${before.length}`, STEP, 'the drop is netted on A');
