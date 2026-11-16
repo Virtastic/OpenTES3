@@ -190,6 +190,8 @@ for **each** deploy.
      rollback tag is the same repository's `:prev`. The old defaults (`openmw-web`/`openmw-mp`)
      would have overwritten **v1's `openmw-mp:prev`** on the shared box. `--engine-image`/
      `--peer-image` ship a local image built under another name.
+   - Every compose call (and the pre-flight's tag check) uses each project's
+     `docker-compose.prod.yml` when present (the VPS layout), or `--compose-file NAME` (OT3-302).
    - **The ssh user (`ubuntu`) needs passwordless `sudo -n`** (OT3-544). The config and the
      secrets in the data dir are owner-only (uid 1001), so the config check, the smoke's config
      copy, the backup dir creation (`install -d -m 700`, owned by the data owner) and the backup

@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -43,9 +43,15 @@ exit $rc
 `;
 const FAKE_HOST_DOCKER = `#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
+if [ "$1" = compose ]; then
+  # Like compose: -f FILE must exist; without -f only compose.yaml/docker-compose.yml are found
+  # (never docker-compose.prod.yml, the live layout), else "no configuration file provided".
+  shift; f=""; while [ "$1" = -f ]; do f="$2"; shift 2; done
+  if [ -n "$f" ]; then [ -f "$f" ] || exit 1; else [ -f compose.yaml ] || [ -f docker-compose.yml ] || exit 1; fi
+  [ "$1" = config ] || exit 0
+  if [ "$PWD" = "$FAKE_ENGINE_DIR" ]; then echo "$FAKE_ENGINE_IMAGES"; else echo "$FAKE_PEER_IMAGES"; fi; exit 0
+fi
 case "$1 $2" in
-  "compose config")
-    if [ "$PWD" = "$FAKE_ENGINE_DIR" ]; then echo "$FAKE_ENGINE_IMAGES"; else echo "$FAKE_PEER_IMAGES"; fi; exit 0 ;;
   "info -f") echo "$FAKE_DOCKER_ROOT"; exit 0 ;;
   "image inspect")
     case "$4" in
@@ -72,15 +78,17 @@ function fakeHost() {
   chmodSync(join(dataDir, 'config.toml'), 0o000);
   writeFileSync(join(dataDir, 'gateway-token'), 'tok');
   chmodSync(join(dataDir, 'gateway-token'), 0o600);
+  // The play.opentes3.com projects keep only docker-compose.prod.yml (OT3-302).
+  for (const d of [engineDir, peerDir]) writeFileSync(join(d, 'docker-compose.prod.yml'), 'services: {}\n');
   const log = join(dir, 'host.log');
   writeFileSync(log, '');
   return { dir, bin, engineDir, peerDir, dataDir, log };
 }
 type Host = ReturnType<typeof fakeHost>;
 
-function deployRun(h: Host, args: string[], env: Record<string, string> = {}) {
+function deployRun(h: Host, args: string[], env: Record<string, string> = {}, url: string[] = ['--url', 'https://play.example.org']) {
   const r = spawnSync('bash', [deploy, '--dry-run', '--host', 'vps', '--engine-dir', h.engineDir,
-    '--peer-dir', h.peerDir, '--url', 'https://play.example.org', ...args], {
+    '--peer-dir', h.peerDir, ...url, ...args], {
     encoding: 'utf8',
     env: {
       ...process.env, PATH: `${h.bin}:${process.env.PATH}`, FAKE_LOG: h.log,
@@ -116,7 +124,63 @@ test('dry run: ship, then the smoke, then stop -- the smoke runs before anything
   assert.match(out, /\| docker network create --internal/);
   assert.match(out, /\| trap cleanup EXIT/);
   // Every step before the smoke is read-only or a tag/load: no compose stop/up yet.
-  assert.doesNotMatch(out.slice(0, smk), /docker compose (stop|up)/);
+  assert.doesNotMatch(out.slice(0, smk), /docker compose[^\n]* (stop|up)\b/);
+  assert.match(out.slice(smk), /docker compose[^\n]* stop -t 60/);
+});
+
+// OT3-302: the documented production command (AGENTS.md) passes --public-host and no --url, and
+// the live projects keep their compose file as docker-compose.prod.yml.
+test('dry run: --public-host alone sets the gate URL; compose finds docker-compose.prod.yml', skip, () => {
+  const h = fakeHost();
+  const r = deployRun(h, [...TAGS, '--public-host', 'play.example.org', '--apex-host', 'example.org'], {}, []);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /==> 8\/8 gates against https:\/\/play\.example\.org\n/);
+  assert.match(r.stdout, /host-gate\.sh play\.example\.org example\.org/);
+  assert.match(r.stdout, /==> 2\/8 ship opentes3:prod and opentes3-mp:prod/);
+  assert.match(r.stdout, /opentes3-mp && docker compose \$\(test -f docker-compose\.prod\.yml && echo "-f docker-compose\.prod\.yml"\) up -d/);
+  // the test-only-env check gets '-' (auto) as its compose file
+  assert.match(r.stdout, /\+ ssh vps bash -s -- - \S+\/opt\/opentes3 \S+\/opt\/opentes3-mp -- OMW_ALLOW_TEST_BUILDS/);
+  // OT3-544 x OT3-302: the pre-flight's compose-image check reads the same file the deploy uses
+  // (plain `docker compose config` finds nothing in the live layout and would refuse).
+  assert.match(r.stdout, /engine dir +\S+opentes3 \(docker-compose\.prod\.yml\) runs: opentes3:prod/);
+  assert.match(r.stdout, /peer dir +\S+opentes3-mp \(docker-compose\.prod\.yml\) runs: opentes3-mp:prod/);
+  assert.ok(r.calls.some((c) => c === 'docker compose -f docker-compose.prod.yml config --images'));
+});
+
+test('dry run: --compose-file is used as given, by the pre-flight too, and validated', skip, () => {
+  const h = fakeHost();
+  for (const d of [h.engineDir, h.peerDir]) writeFileSync(join(d, 'docker-compose.yml'), 'services: {}\n');
+  const r = deployRun(h, [...TAGS, '--compose-file', 'docker-compose.yml']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /opentes3 && docker compose -f docker-compose\.yml stop -t 60/);
+  assert.match(r.stdout, /\+ ssh vps bash -s -- docker-compose\.yml \S+\/opt\/opentes3 /);
+  assert.match(r.stdout, /engine dir +\S+opentes3 \(docker-compose\.yml\) runs: opentes3:prod/);
+  // A named file that is not there: compose reads nothing, the tags match nothing, refused.
+  const miss = deployRun(fakeHost(), [...TAGS, '--compose-file', 'compose.yaml']);
+  assert.equal(miss.status, 1);
+  assert.match(miss.stderr, /no compose file in \S+opentes3 runs opentes3:prod \(it runs: nothing\)/);
+  const r2 = spawnSync('bash', [deploy, '--dry-run', '--host', 'vps', '--engine-dir', '/opt/e', '--peer-dir', '/opt/p',
+    ...TAGS, '--url', 'https://x.example', '--compose-file', 'x.yml;reboot'], { encoding: 'utf8' });
+  assert.equal(r2.status, 2);
+  assert.match(r2.stderr, /COMPOSE_FILE_NAME/);
+});
+
+test('dry run: a project with only compose.yaml/docker-compose.yml uses compose\'s default file', skip, () => {
+  const h = fakeHost();
+  for (const d of [h.engineDir, h.peerDir]) {
+    rmSync(join(d, 'docker-compose.prod.yml'));
+    writeFileSync(join(d, 'compose.yaml'), 'services: {}\n');
+  }
+  const r = deployRun(h, TAGS);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /engine dir +\S+opentes3 \(default\) runs: opentes3:prod/);
+});
+
+test('dry run: neither --url nor --public-host is refused', skip, () => {
+  const r = spawnSync('bash', [deploy, '--dry-run', '--host', 'vps', '--engine-dir', '/opt/e', '--peer-dir', '/opt/p', ...TAGS],
+    { encoding: 'utf8', env: { ...process.env, GATE_URL: '', PUBLIC_HOST: '' } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /GATE_URL/);
 });
 
 test('dry run: --config-path is what the smoke copies; --skip-smoke skips it loudly', skip, () => {
@@ -153,7 +217,7 @@ test('OT3-544: the pre-flight summary, with the owner-only config read through s
   const h = fakeHost();
   const r = deployRun(h, [...TAGS, '--config-path', join(h.dataDir, 'config.toml')]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  for (const re of [/host +vps \(sudo: ok\)/, /engine dir +\S+opentes3 runs: opentes3:prod/, /peer dir +\S+opentes3-mp runs: opentes3-mp:prod/,
+  for (const re of [/host +vps \(sudo: ok\)/, /engine dir +\S+opentes3 \(docker-compose\.prod\.yml\) runs: opentes3:prod/, /peer dir +\S+opentes3-mp \(docker-compose\.prod\.yml\) runs: opentes3-mp:prod/,
     /ship +opentes3:prod -> opentes3:prod, opentes3-mp:prod -> opentes3-mp:prod/, /config +\S+config\.toml: ok/,
     /data dir +\S+data: ok \(owner \d+:\d+\)/, /backup dir +\S+backups: create/, /disk +\d+ KiB free, need 4096 KiB/,
     /:prev +opentes3:prev will be OVERWRITTEN \(now sha256:5835c81a5712\)/,

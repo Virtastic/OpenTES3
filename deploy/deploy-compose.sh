@@ -10,7 +10,7 @@
 #                            --engine-tag TAG --peer-tag TAG
 #                            [--engine-image IMG] [--peer-image IMG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR]
-#                            [--allow-test-env] [--skip-smoke] [--no-sudo]
+#                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
 #                             [--allow-config-errors]]
 #
@@ -18,7 +18,7 @@
 # ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
 # HEALTH_TIMEOUT, PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
 # ALLOW_CONFIG_ERRORS=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
-# GAMEDATA_DIR, HOST_SUDO=sudo|none).
+# GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
@@ -41,8 +41,12 @@
 #               PRIVATE: it holds players.db (accounts, TOTP secrets) and config.toml (the gateway
 #               server token), so every backup step runs under umask 077 and the directory is
 #               mode 700. Backups are never pruned by this script; delete old ones by hand.
-#   GATE_URL    public base URL the gates run against (https://<PUBLIC_HOST>)
-#   PUBLIC_HOST / APEX_HOST  for ci/jenkins/host-gate.sh (APEX_HOST optional)
+#   GATE_URL    public base URL the gates run against (default https://<PUBLIC_HOST>)
+#   PUBLIC_HOST / APEX_HOST  for ci/jenkins/host-gate.sh (APEX_HOST optional); one of
+#               --url / --public-host is required
+#   COMPOSE_FILE_NAME  compose file in ENGINE_DIR and PEER_DIR (--compose-file). Default: each
+#               project's docker-compose.prod.yml when it exists (the play.opentes3.com layout),
+#               otherwise compose's own default file (compose.yaml / docker-compose.yml).
 #   PHASE_TABLES  image (default) or host, as for build-prod.sh
 #   CONFIG_PATH   remote host path of the config.toml the peer container mounts (optional; e.g.
 #               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
@@ -113,7 +117,8 @@ while [ $# -gt 0 ]; do
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
-    -h|--help) sed -n '5,96p' "$0"; exit 0 ;;
+    --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
+    -h|--help) sed -n '5,100p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -132,7 +137,7 @@ PEER_IMAGE="${PEER_IMAGE:-$PEER_TAG}"
 HOST_SUDO="${HOST_SUDO:-sudo}"
 case "$HOST_SUDO" in sudo|none) ;; *) echo "HOST_SUDO must be sudo or none" >&2; exit 2 ;; esac
 if [ -z "${GATE_URL:-}" ] && [ -n "${PUBLIC_HOST:-}" ]; then GATE_URL="https://$PUBLIC_HOST"; fi
-GATE_URL="${GATE_URL:?set GATE_URL or --url (https://<PUBLIC_HOST>)}"
+GATE_URL="${GATE_URL:?set GATE_URL or --url (https://<PUBLIC_HOST>), or --public-host}"
 PUBLIC_HOST="${PUBLIC_HOST:-$(echo "$GATE_URL" | sed -E 's#^[a-z]+://##; s#/.*$##')}"
 APEX_HOST="${APEX_HOST-}"
 DATA_DIR="${DATA_DIR:-$PEER_DIR/data}"
@@ -152,6 +157,7 @@ SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-300}"
 SMOKE_PEER_MEM="${SMOKE_PEER_MEM:-3g}"
 SMOKE_MIN_FREE_MB="${SMOKE_MIN_FREE_MB:-3584}"
 GAMEDATA_DIR="${GAMEDATA_DIR:-$DATA_DIR/gamedata}"
+COMPOSE_FILE_NAME="${COMPOSE_FILE_NAME-}"
 case "$CONFIG_PROFILE" in playtest|production) ;; *) echo "CONFIG_PROFILE must be playtest or production" >&2; exit 2 ;; esac
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
 
@@ -184,6 +190,7 @@ check SMOKE_PEER_MEM "$SMOKE_PEER_MEM" '^[0-9]{1,6}[kmg]$'
 check GATE_URL "$GATE_URL" "$RE_URL"
 check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
 [ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
+[ -z "$COMPOSE_FILE_NAME" ] || check COMPOSE_FILE_NAME "$COMPOSE_FILE_NAME" '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 if [ -n "$CONFIG_PATH" ]; then
   check CONFIG_PATH "$CONFIG_PATH" "$RE_DIR"
   case "/$CONFIG_PATH/" in */../*|*/./*) bad_arg CONFIG_PATH "$CONFIG_PATH" "a path without . or .. components" ;; esac
@@ -217,6 +224,16 @@ remote() { echo "+ ssh $HOST -- $1"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "
 # remote command whose output is captured; prints a placeholder in a dry run
 remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST -- $1" >&2; echo "$3"; else ssh -o BatchMode=yes -- "$HOST" "$1"; fi; }
 
+# OT3-302: `docker compose` as the remote shell runs it, after `cd` into a project dir. The live
+# projects keep their file as docker-compose.prod.yml, which compose does not find by itself, so
+# without --compose-file it is picked when present (expanded remotely, per directory).
+if [ -n "$COMPOSE_FILE_NAME" ]; then
+  DC="docker compose -f $(q "$COMPOSE_FILE_NAME")"
+else
+  # shellcheck disable=SC2016
+  DC='docker compose $(test -f docker-compose.prod.yml && echo "-f docker-compose.prod.yml")'
+fi
+
 # OT3-544: the prefix of every privileged host command (config reads, data dir, backup).
 SUDO=""; [ "$HOST_SUDO" = sudo ] && SUDO="sudo -n "
 
@@ -230,7 +247,7 @@ remote_script_ro() {
 }
 
 # compose DIR ARGS: DIR is %q-quoted here; ARGS are literal words or already-validated integers.
-compose() { remote "cd $(q "$1") && docker compose $2"; }
+compose() { remote "cd $(q "$1") && $DC $2"; }
 
 # Run a script (stdin) on the host with positional arguments; the script text is never
 # interpolated, every argument is %q-quoted for the remote shell.
@@ -255,7 +272,7 @@ say "0/8 pre-flight: $HOST (read-only: sudo, compose images, config, data dir, d
 PF_CONFIG="${CONFIG_PATH:-}"
 [ -n "$PF_CONFIG" ] || { [ "$SKIP_SMOKE" = 1 ] && PF_CONFIG=- || PF_CONFIG="$DATA_DIR/config.toml"; }
 pf_out="$(remote_script_ro "$REPO/deploy/lib/preflight-host.sh" "$HOST_SUDO" "$ENGINE_DIR" "$PEER_DIR" \
-  "$PF_CONFIG" "$DATA_DIR" "$BACKUP_DIR" "$ENGINE_PREV" "$PEER_PREV")" \
+  "$PF_CONFIG" "$DATA_DIR" "$BACKUP_DIR" "$ENGINE_PREV" "$PEER_PREV" "${COMPOSE_FILE_NAME:--}")" \
   || { echo "FAILED: the host pre-flight could not run on $HOST (ssh?); refusing to deploy" >&2; exit 1; }
 pf() { printf '%s\n' "$pf_out" | sed -n "s/^$1 //p" | head -n1; }
 # A compose image reference as docker names it: no docker.io/library/ prefix, :latest if untagged.
@@ -293,8 +310,8 @@ else
   pf_bad+=("cannot size $ENGINE_IMAGE / $PEER_IMAGE locally (not built?)")
 fi
 echo "    host            $HOST (sudo: $pf_sudo)"
-echo "    engine dir      $ENGINE_DIR runs: ${pf_eimgs:-nothing}"
-echo "    peer dir        $PEER_DIR runs: ${pf_pimgs:-nothing}"
+echo "    engine dir      $ENGINE_DIR ($(pf file_engine)) runs: ${pf_eimgs:-nothing}"
+echo "    peer dir        $PEER_DIR ($(pf file_peer)) runs: ${pf_pimgs:-nothing}"
 echo "    ship            $ENGINE_IMAGE -> $ENGINE_TAG, $PEER_IMAGE -> $PEER_TAG"
 echo "    config          $PF_CONFIG: $pf_cfg"
 echo "    data dir        $DATA_DIR: $pf_data (owner $pf_owner)"
@@ -323,12 +340,14 @@ if [ "$ALLOW_TEST_ENV" = 1 ]; then
 else
   # Prints only the NAMES of offending variables: compose config also holds secrets.
   # shellcheck disable=SC2016
-  if ! remote_script "$ENGINE_DIR" "$PEER_DIR" -- "${TEST_ONLY_ENV[@]}" <<'EOF'
+  if ! remote_script "${COMPOSE_FILE_NAME:--}" "$ENGINE_DIR" "$PEER_DIR" -- "${TEST_ONLY_ENV[@]}" <<'EOF'
 set -u
+cf="$1"; shift
 dirs=(); while [ "$1" != -- ]; do dirs+=("$1"); shift; done; shift
 bad=0
 for d in "${dirs[@]}"; do
-  cfg="$(cd "$d" && docker compose config)" || { echo "FAIL docker compose config failed in $d" >&2; exit 1; }
+  f=(); if [ "$cf" != - ]; then f=(-f "$cf"); elif [ -f "$d/docker-compose.prod.yml" ]; then f=(-f docker-compose.prod.yml); fi
+  cfg="$(cd "$d" && docker compose "${f[@]}" config)" || { echo "FAIL docker compose config failed in $d" >&2; exit 1; }
   for v in "$@"; do
     # environment as a map (KEY: value) or a list (- KEY=value); value quotes stripped
     val="$(printf '%s\n' "$cfg" | sed -nE "s/^[[:space:]]*(-[[:space:]]*)?[\"']?$v[[:space:]]*[:=][[:space:]]*//p" | head -n1 | tr -d "\"' \r")"
@@ -375,8 +394,8 @@ fi
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/8 tag the running images :prev on $HOST"
 # The dry run stands in a placeholder id that passes the same check as a real one.
-ENGINE_CID="$(remote_out "cd $qENGINE_DIR && docker compose ps -q | head -n1" engine-container 0123456789ab)"
-PEER_CID="$(remote_out "cd $qPEER_DIR && docker compose ps -q | head -n1" peer-container 0123456789cd)"
+ENGINE_CID="$(remote_out "cd $qENGINE_DIR && $DC ps -q | head -n1" engine-container 0123456789ab)"
+PEER_CID="$(remote_out "cd $qPEER_DIR && $DC ps -q | head -n1" peer-container 0123456789cd)"
 [ -z "$ENGINE_CID" ] || check ENGINE_CID "$ENGINE_CID" "$RE_CID"
 [ -z "$PEER_CID" ] || check PEER_CID "$PEER_CID" "$RE_CID"
 HAVE_PREV=1
@@ -471,14 +490,14 @@ say "6/8 docker compose up -d"
 wait_healthy() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   if [ "$DRY" = 1 ]; then
-    remote "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)"
-    remote "cd $qENGINE_DIR && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
+    remote "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$($DC ps -q | head -n1)"
+    remote "cd $qENGINE_DIR && docker exec \$($DC ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
     return 0
   fi
   while [ "$SECONDS" -lt "$deadline" ]; do
     local peer eng
-    peer="$(ssh -o BatchMode=yes -- "$HOST" "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q | head -n1)" 2>/dev/null || true)"
-    eng="$(ssh -o BatchMode=yes -- "$HOST" "cd $qENGINE_DIR && docker exec \$(docker compose ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/ && echo ok" 2>/dev/null || true)"
+    peer="$(ssh -o BatchMode=yes -- "$HOST" "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$($DC ps -q | head -n1)" 2>/dev/null || true)"
+    eng="$(ssh -o BatchMode=yes -- "$HOST" "cd $qENGINE_DIR && docker exec \$($DC ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/ && echo ok" 2>/dev/null || true)"
     echo "    peer=$peer engine=$eng"
     [ "$peer" = healthy ] && [ "$eng" = ok ] && return 0
     sleep 5
@@ -488,7 +507,7 @@ wait_healthy() {
 
 rollback() {
   echo "FAILED: $*" >&2
-  remote "cd $qPEER_DIR && docker compose logs --tail 60" || true
+  remote "cd $qPEER_DIR && $DC logs --tail 60" || true
   if [ "$HAVE_PREV" != 1 ]; then
     echo "ROLLBACK: impossible, there was no previous deployment. The new images are left running." >&2
     exit 1

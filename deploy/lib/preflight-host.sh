@@ -8,20 +8,25 @@
 # contents, and prints one "KEY value" line per finding; deploy-compose.sh judges them.
 #
 #   preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV
+#                     [COMPOSE_FILE]
 #
 #   SUDO     "sudo": privileged reads go through `sudo -n` (the ssh user is not the data owner:
 #            config.toml and the secrets are owner-only, uid 1001). "none": read directly.
 #   CONFIG   the config.toml the config check and the smoke read ('-': neither runs)
+#   COMPOSE_FILE  the compose file name in each dir (--compose-file); '-' or absent: the dir's
+#            docker-compose.prod.yml when present (the play.opentes3.com layout), else compose's
+#            default file -- the same choice deploy-compose.sh makes for every compose call
 #
 # Output keys:
 #   sudo ok|FAIL|none          images_engine <img>...   images_peer <img>...
+#   file_engine <name>|default file_peer <name>|default
 #   config ok|FAIL|none        data ok|FAIL             data_owner <uid:gid>|?
 #   backup_dir exists <mode> <owner>|create             disk_kb <available KiB>|?
 #   prev <tag> <image id>|none
 set -u
 
-if [ $# -ne 8 ]; then echo "usage: preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV" >&2; exit 2; fi
-S="$1" ED="$2" PD="$3" CFG="$4" DD="$5" BD="$6" EP="$7" PP="$8"
+if [ $# -ne 8 ] && [ $# -ne 9 ]; then echo "usage: preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV [COMPOSE_FILE]" >&2; exit 2; fi
+S="$1" ED="$2" PD="$3" CFG="$4" DD="$5" BD="$6" EP="$7" PP="$8" CF="${9:--}"
 
 sud() { if [ "$S" = sudo ]; then sudo -n "$@"; else "$@"; fi; }
 
@@ -31,11 +36,19 @@ else
   echo "sudo none"
 fi
 
+# The compose file deploy-compose.sh will use in a dir (empty: compose's own default).
+compose_file() {
+  if [ "$CF" != - ]; then echo "$CF"; elif [ -f "$1/docker-compose.prod.yml" ]; then echo docker-compose.prod.yml; fi
+}
+echo "file_engine $(f="$(compose_file "$ED")"; echo "${f:-default}")"
+echo "file_peer $(f="$(compose_file "$PD")"; echo "${f:-default}")"
+
 # The images each compose project runs. `config --images` (compose v2); the image: lines otherwise.
 compose_images() {
   ( cd "$1" 2>/dev/null || exit 0
-    out="$(docker compose config --images 2>/dev/null)" \
-      || out="$(docker compose config 2>/dev/null | sed -nE 's/^[[:space:]]+image:[[:space:]]*["'\'']?([^"'\'' ]+).*/\1/p')"
+    f=(); cf="$(compose_file "$1")"; [ -z "$cf" ] || f=(-f "$cf")
+    out="$(docker compose "${f[@]}" config --images 2>/dev/null)" \
+      || out="$(docker compose "${f[@]}" config 2>/dev/null | sed -nE 's/^[[:space:]]+image:[[:space:]]*["'\'']?([^"'\'' ]+).*/\1/p')"
     printf '%s\n' "$out" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//' )
 }
 echo "images_engine $(compose_images "$ED")"
