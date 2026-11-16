@@ -1052,6 +1052,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   departures.mode = config.economy.redeclareCheck; // OT3-513
   // OT3-547: the departures the previous process held at a graceful shutdown, read once.
   const departuresFile = join(opts.dataDir, 'departures.json');
+  // OT3-556: the staff flags and recent refusals the previous process held, read once.
+  const refusalsFile = join(opts.dataDir, 'refusals.json');
+  { const n = refusals.load(refusalsFile); if (n > 0) log('info', 'refusals.restored', { flags: n }); }
   if (departures.mode !== 'off') { const n = departures.load(departuresFile); if (n > 0) log('info', 'departures.restored', { entries: n }); }
   cureCheck.mode = config.limits.cureCheck; // OT3-322
   // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
@@ -3947,6 +3950,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // OT3-547: what left each pack by a server-executed transfer stays outstanding across it.
       try { if (departures.mode !== 'off') { const n = departures.save(departuresFile); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
       catch (err) { log('warn', 'departures.save_failed', { error: String(err) }); }
+      try { const n = refusals.save(refusalsFile); if (n > 0) log('info', 'refusals.saved', { flags: n }); }
+      catch (err) { log('warn', 'refusals.save_failed', { error: String(err) }); }
       oidc.close();
       tickets.clear();
       log('info', 'server.stop', {});

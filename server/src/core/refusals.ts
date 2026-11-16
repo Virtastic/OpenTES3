@@ -7,6 +7,7 @@
 // reconciled (the dev HUD logs it), and optionally told to the player ONCE per session per check in
 // plain words. A refusal may also raise a staff FLAG: evidence for a human, never a punishment --
 // flags expire on their own (FLAG_TTL_MS) and `/flags <player> clear` removes them.
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { metrics } from '../metrics';
 import type { Player } from './players';
 
@@ -72,6 +73,49 @@ export class Refusals {
   clearFlags(accountKey: string): number {
     const n = this.flagsBy.get(accountKey)?.length ?? 0;
     this.flagsBy.delete(accountKey);
+    return n;
+  }
+
+  // OT3-556: ACROSS A GRACEFUL RESTART. Flags are a day of evidence for a human, and both lists
+  // were memory only: every deploy wiped what staff had not read yet (the release-night deploy
+  // before a playtest would wipe the playtest's first flags at the next one). Like resume tickets
+  // (server.ts close), the live flags and the recent lists go to a file at shutdown and the next
+  // boot reads it once. A crash writes nothing.
+  save(path: string, now = Date.now()): number {
+    const flags: [string, RefusalEntry[]][] = [];
+    for (const k of this.flagsBy.keys()) { const live = this.flags(k, now); if (live.length) flags.push([k, live]); }
+    const recent = [...this.recentBy].filter(([, l]) => l.length > 0);
+    if (flags.length === 0 && recent.length === 0) { try { unlinkSync(path); } catch { /* none */ } return 0; }
+    writeFileSync(path, JSON.stringify({ v: 1, flags, recent }), { mode: 0o600 });
+    return flags.reduce((n, [, l]) => n + l.length, 0);
+  }
+
+  /** Read once and delete. Returns the flags restored. */
+  load(path: string, now = Date.now()): number {
+    if (!existsSync(path)) return 0;
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { raw = null; }
+    try { unlinkSync(path); } catch { /* already gone */ }
+    const r = raw as { v?: unknown; flags?: unknown; recent?: unknown } | null;
+    if (r?.v !== 1) return 0;
+    let n = 0;
+    const take = (rows: unknown, m: Map<string, RefusalEntry[]>, cap: number, live: (e: RefusalEntry) => boolean): void => {
+      if (!Array.isArray(rows)) return;
+      for (const row of rows.slice(-MAX_ACCOUNTS)) {
+        if (!Array.isArray(row) || typeof row[0] !== 'string' || row[0] === '' || !Array.isArray(row[1])) continue;
+        for (const e of (row[1] as unknown[]).slice(-cap)) {
+          const x = e as RefusalEntry;
+          if (!x || typeof x.check !== 'string' || typeof x.why !== 'string' || !Number.isFinite(x.at) || !live(x)) continue;
+          // Already held (a second server in the same process, as in the test suite): once.
+          if (m.get(row[0])?.some((h) => h.at === x.at && h.check === x.check && h.why === x.why)) continue;
+          push(m, row[0], { check: x.check, why: x.why, at: x.at, ...(x.held === true ? { held: true } : {}),
+            ...(x.detail && typeof x.detail === 'object' && !Array.isArray(x.detail) ? { detail: x.detail } : {}) }, cap);
+          if (m === this.flagsBy) n++;
+        }
+      }
+    };
+    take(r.flags, this.flagsBy, FLAGS_PER_ACCOUNT, (e) => now - e.at < FLAG_TTL_MS);
+    take(r.recent, this.recentBy, RECENT_PER_ACCOUNT, () => true);
     return n;
   }
 }
