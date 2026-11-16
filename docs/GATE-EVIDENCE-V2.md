@@ -1,6 +1,6 @@
 # OpenTES3 (v2): module gate evidence
 
-Status as of commit `7539ea3d` on `OpenTES3` (nothing pushed). Gates are the pass/fail tests written
+Status as of commit `7539ea3d` on `OpenTES3` (nothing pushed); see "Evidence update 2026-11-16" below for the newer evidence. Gates are the pass/fail tests written
 in each Plane module description (project OT3). **No module gate is signed off yet**: the full harness
 sweep on the final head has not run (see "How to close a gate"). This file separates what has been
 measured from what is still open, so nobody reads a green unit suite as a passed gate.
@@ -35,6 +35,53 @@ Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) 
 | 20 opentes3.com launch | new Google/Discord accounts sign in, upload three ESMs, reach chargen; zero-downtime deploy; stopped world pages someone | front door built | DNS/TLS/OAuth, R2/Worker, alerting, legal sign-off: all **owner** |
 | 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
 | 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
+
+## Evidence update 2026-11-16 (head `1e15ed9f`)
+
+The table above is the 2026-11-12 baseline at `7539ea3d`; this section adds what 2026-11-15/16
+measured. **Still no module gate is signed off**: nothing below is a quiet-machine sweep on one head.
+
+**Harness sweep 2 (images from `be3e844c`): timing verdicts void.** It ran 5 lanes beside the
+fan-out agents: load 118-142 on 32 cores, clients at 1-2 fps (below the engine's 200 ms frame cap,
+so the game ran slower than real time). Lanes are now CPU-capped and triage sweeps take at most 2
+lanes (`03204f83`, OT3-506). Passes on that sweep: s01 s03 s100 (FLAKY) s109 s118 s121 s178 s181
+s197 s203 s206 s242. The confirmed failures, triaged:
+
+| Failure | Cause | Fix |
+|---|---|---|
+| s161 | stale scenario: its fixed trader carries CharGenBoatNPC | `4f1215ac` (OT3-155) |
+| s150, s70, s135 | stale: they asserted +8 h on the sleeper's clock; the default `restSky = "shared"` keeps the shared sky | `447d9216`, `c182a0ee` (OT3-278) |
+| s120 | harness: `snapBeside` waited on selfDivergence, which the WoW model never sends | `097e6235` (OT3-518) |
+| s183 | stale: booted without the launcher's provisional id | `10b60219` (OT3-520) |
+| s134 (and s127) | stale: dropped the test-granted dagger before the server credited it | `e12c2cac` (OT3-522) |
+| s131, s170 | stale since OT3-176 (death notice is cell + party only); harness respawn point was open water | `fd3e11bc`, `c149fda9`, `501a495d` (OT3-524) |
+| s209 | harness: the mwscript hook ran before Fargoth was in A's 3x3 | `ae3f5b8e` (OT3-526) |
+| s155 | **real bug**: `--start` and the void reset into the Census office took the PrisonMarker and landed outside the rooms | `8640f36b` (OT3-519) |
+| every client (sweep 1) | **real bug**: the DifficultyBox layout never reached a bake | `85cea2dd`, `be3e844c` (OT3-505) |
+| s340 | **real bug**: a released dialogue lock's answer was read as a refusal, the NPC stayed parked | `be287ae1` (OT3-352) |
+| dialogue at 1-2 fps | **real bug**: the 1 s "window never opened" release fired before a slow frame opened it | `b3db7d27` (OT3-155) |
+
+All of these are committed on `OpenTES3` and **unproven** until sweep 3 (images rebaking from
+`1e15ed9f`, 2 lanes).
+
+**Server-level module gate bots (OT3-509, `ea56822a`; `bots/gates.ts`, `test/modulegates.test.ts`).**
+Real server in process, bots on real sockets. Engine-side behaviour still needs a sweep.
+
+| Module | Full-size verdict (`GATE_FULL=1`) |
+|---|---|
+| 08 Interest index | **FAIL on load** (OT3-525). 500 bots / 50 cells: 0 full-roster scans in hot relays, 0 deliveries outside the 3x3, say 95737/95741, but loop p99 29 s on events and the loop stalled under moves. At 200 bots: events p99 284 ms, moves p99 35 ms. Partial fixes: `7816f22e` (OT3-515/525: hot relays on the interest index, prepared statements, PvP pairs in view only), `8e428af2` (OT3-452: encode a relayed event once), `d5df8d75` (OT3-527: display cap party lookup once per tick; 80 bots in one cell loop p99 2238 -> 85 ms). Remaining: batch frames per recipient, coalesce the peer pass on cell change. |
+| 09 Roster delta | PASS: 89.0 B/s/player at 50, 98.8 at 500 (ratio 1.11). |
+| 13 Clock and crime | PASS: 50 bots x 6 rests of 8 h, shared clock moved only by its own run; 50/50 levelled, 50/50 regained magicka. |
+| 14 Grief locks | PASS: 12/12 grief rows, 24/24 spell rows, 20/20 Fargoth talkers. Found OT3-516 (ObjectMove had no owner check; fixed `7770f75e`). |
+
+**Phase 2 bots (OT3-512, `f1170464`).** Module 15: 1,000 seeded randomized trades between 6 bots
+over the real wire, seeds 0-6 and the default: no duplication, no loss (server-level gate met).
+Module 05: the cheat bot found the redeclare dupe (OT3-513, fixed `7dd837c7`); `[economy]
+redeclareCheck` ships **observe** (counted and logged); enforce is the maintainer's decision
+(DECISIONS OT3-421). The 4 h honest-bot run has not run.
+
+**Not run yet:** isolation soak (OT3-306), capacity soak (OT3-308), production build (OT3-302),
+deploy (OT3-304, needs the maintainer's go-ahead), the formal OT3-407 gate (twice, 1 lane, no retry).
 
 ## The playtest gate (OT3-407, decided 2026-11-13)
 
