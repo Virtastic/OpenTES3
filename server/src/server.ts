@@ -607,6 +607,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     now: () => Date.now(),
     changed: () => pushPvpPairs(), // the peers refuse/allow avatar blows by this table
     busy: (id) => busy.pvpShielded(id), // OT3-278: no duel asks to a player in a window / away / arriving
+    blocked: (a, b) => socialStore.blockedEitherWay(a.accountKey, b.accountKey), // OT3-571
   });
   // The dashboard operator as a command actor (runCommand, factsAction).
   const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):

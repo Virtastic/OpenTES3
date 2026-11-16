@@ -34,6 +34,8 @@ export interface ConsentDeps {
   changed?(): void;
   /** OT3-278: the player is busy (window, away, arriving): no duel can be asked of them. */
   busy?(id: number): boolean;
+  /** OT3-571: either has blocked the other (social.ts): no challenge is delivered. */
+  blocked?(a: Player, b: Player): boolean;
 }
 
 export class PvpConsent {
@@ -129,6 +131,12 @@ export class PvpConsent {
       const busy = this.duels.get(x.id);
       if (busy && now < busy.until) return this.d.tell(p, `${x.id === p.id ? 'You are' : `${t.name} is`} already in a duel.`);
     }
+    // OT3-571: a blocked pair, and a repeat challenge while one is pending, deliver nothing: each
+    // ask was a "challenges you" line on the target's screen at the message rate. Same answer as
+    // nobody-here, so a block is not announced.
+    if (this.d.blocked?.(p, t)) return this.d.tell(p, 'There is nobody by that name here to duel.');
+    const mine = this.asks.get(`${p.id}>${t.id}`);
+    if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.d.tell(p, `You already challenged ${t.name}.`);
     const theirs = this.asks.get(`${t.id}>${p.id}`);
     if (theirs !== undefined && now - theirs < DUEL_ASK_MS) {
       this.asks.delete(`${t.id}>${p.id}`);

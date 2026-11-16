@@ -6,7 +6,7 @@ import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
 
-function world() {
+function world(blocked = false) {
   let now = 1_000_000;
   const told: string[] = [];
   const mk = (id: number, name: string, cellKey: string) => ({ id, name, cellKey, inWorld: true }) as unknown as Player;
@@ -16,6 +16,7 @@ function world() {
     byId: (id) => ps.find((p) => p.id === id),
     tell: (p, t) => told.push(`${p.name}: ${t}`),
     now: () => now,
+    blocked: () => blocked,
   });
   const ev = (p: Player, name: string, k: string, v: string) => c.handleEvent(p, name, new Map([[k, v]]) as never);
   return { c, ps, told, ev, tick: (ms: number) => { now += ms; } };
@@ -60,4 +61,14 @@ test('the gate: no consent blocks; a duel bypasses zones, a flag does not', () =
   assert.equal(hit(api('arena')), true);
   assert.equal(hit(api('flag')), false, 'zone none still applies to the flag');
   assert.equal(hit(api('flag', 'all')), true);
+});
+
+test('OT3-571: a repeat challenge while one is pending, or one across a block, reaches nobody', () => {
+  const { ps: [a], ev, told } = world();
+  for (let i = 0; i < 5; i++) ev(a!, 'DuelRequest', 'name', 'Bob');
+  assert.equal(told.filter((t) => t.startsWith('Bob: ') && /challenges you/.test(t)).length, 1, 'one challenge line, not five');
+  const w = world(true);
+  w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
+  assert.equal(w.told.filter((t) => t.startsWith('Bob: ')).length, 0, 'a blocked pair delivers nothing');
+  assert.match(w.told.at(-1)!, /nobody by that name/, 'and the block is not announced');
 });
