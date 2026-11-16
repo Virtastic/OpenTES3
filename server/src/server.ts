@@ -55,6 +55,7 @@ import { PeerGuard } from './core/peerguard';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { PvpPairsTable, PVP_POLICY_EVENT } from './core/pvp-pairs';
+import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
@@ -3201,14 +3202,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-164: the peer vetoes player damage on story actors (companion.lua, combat.lua); this
   // tells it who may. Every pass, not diffed: the peer maps playerId -> avatar on receipt and an
   // avatar spawned since the last one needs mapping. A few hundred bytes every 2 s.
-  const pushStoryLicence = (): void => {
+  // OT3-525: a cell change re-derives the mover's row only (storylicence.ts).
+  const licenceRows = new StoryLicenceRows({
+    licence: (humans) => contentTable.storyLicence(humans),
+    live: (id) => { const p = roster.get(id); return p !== undefined && p.inWorld && p.system !== true && !p.bot; },
+  });
+  const pushStoryLicence = (mover?: Player): void => {
     if (contentTable.storyActors.size === 0) return;
+    const human = (p: Player) => ({ id: p.id, journal: playerStore.getCached(p.charId)?.journal ?? {} });
     // Per character (OT3-51): only the character's own journal licenses it.
-    const humans = roster.humansInWorld().filter((p) => !p.bot).map((p) => ({
-      id: p.id,
-      journal: playerStore.getCached(p.charId)?.journal ?? {},
-    }));
-    const licence = contentTable.storyLicence(humans);
+    const licence = mover !== undefined && mover.system !== true
+      ? licenceRows.moved(mover.inWorld && !mover.bot ? human(mover) : undefined)
+      : licenceRows.full(roster.humansInWorld().filter((p) => !p.bot).map(human));
     for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
   };
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
@@ -3266,7 +3271,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
