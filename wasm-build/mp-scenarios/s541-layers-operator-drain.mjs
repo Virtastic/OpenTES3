@@ -30,7 +30,7 @@ export default async function run(ctx) {
     const auth = await ownerAuth(GW_PORT);
     const o = await (await fetch(`${base}/overview`, { headers: auth })).json();
     const rows = (o.layers || []).map((l) => `${l.id}:${l.playerCount}`).sort();
-    assert.deepEqual(rows, [`${L0}:1`, `${L1}:1`], `the overview has a row per layer (${JSON.stringify(o.layers)})`);
+    assert.deepEqual(rows, [`${L0}:1`, `${L1}:1`].sort(), `the overview has a row per layer (${JSON.stringify(o.layers)})`);
     assert.ok((o.players || []).some((p) => p.layer === L1), 'B\'s player row names layer 1');
 
     const noReason = await fetch(`${base}/layers/drain`, { method: 'POST', headers: auth, body: JSON.stringify({ from: L1, to: L0 }) });
