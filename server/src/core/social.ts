@@ -577,12 +577,15 @@ export class Social {
     const to = this.d.resolveName(name);
     if (!to) return 'no_such_player';
     if (to === from) return 'self';
-    if (this.d.store.blockedEitherWay(from, to)) return 'blocked';
+    // OT3-583: a block (either way) and a 'private' target answer exactly as an unknown name
+    // does. 'blocked' / 'private' told anyone, for any handle, whether that player had blocked
+    // them and what their privacy mode was. (The blocker knows their own blocks: the list.)
+    if (this.d.store.blockedEitherWay(from, to)) return 'no_such_player';
     if (this.d.store.areFriends(from, to)) return 'already_friends';
     const now = this.d.now();
     const answering = this.d.store.hasRequest(to, from, now);
     // 'private' means do not contact me; answering their own request is not contact.
-    if (!answering && this.presenceMode(to) === 'private') return 'private';
+    if (!answering && this.presenceMode(to) === 'private') return 'no_such_player';
     if (!answering && this.spamRefused('friend', from, to)) return 'too_many_requests';
 
     // If they already asked us, this IS the acceptance. Otherwise two people who both
@@ -690,12 +693,14 @@ export class Social {
   invite(player: Player, targetAcct: AccountKey): SocialFailure | 'ok' {
     const from = player.accountKey;
     if (targetAcct === from) return 'self';
-    if (this.d.store.blockedEitherWay(from, targetAcct)) return 'blocked';
+    // OT3-583: a block unfriends, so a blocked pair is simply not friends; say only that.
+    if (this.d.store.blockedEitherWay(from, targetAcct)) return 'not_friends';
     // Friends only (backlog 371): an invite is "come to my world", which a stranger has no
     // business sending to every account on the server. The friend request is the front door.
     if (!this.d.store.areFriends(from, targetAcct)) return 'not_friends';
-    // 'private' means do not contact me, not just do not locate me.
-    if (this.presenceMode(targetAcct) === 'private') return 'private';
+    // 'private' means do not contact me, not just do not locate me. OT3-583: it answers as
+    // offline (private hides presence too), not as 'private'.
+    if (this.presenceMode(targetAcct) === 'private') return 'not_online';
     // Availability is the reachability rule — NOT "are they in my world". Requiring the
     // latter meant you could only invite someone already standing next to you, which is the
     // one case where you did not need an invite. Being in another world is the normal case.
@@ -1088,16 +1093,19 @@ export class Social {
     const from = player.accountKey;
     if (!targetAcct) return 'no_such_player';
     if (targetAcct === from) return 'self';
-    if (this.d.store.blockedEitherWay(from, targetAcct)) return 'blocked';
-    if (this.presenceMode(targetAcct) === 'private') return 'private';
-    if (!this.isAvailable(targetAcct)) return 'not_online';
+    // The sender's own state first: it reveals nothing about the target.
     const party = this.d.store.partyOf(from);
     if (party && party.leader !== from) return 'not_leader';
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
-    if (this.d.store.partyOf(targetAcct)) return 'in_party';
-    // OT3-392: a stranger is invitable only when standing in this world (co-present) or listed
-    // in the party finder; a harasser who knows a handle cannot reach a player elsewhere.
+    // OT3-583: every refusal about the TARGET that the sender has no right to learn is one answer,
+    // not_online: a block (either way), 'private', the Offline setting, and (OT3-392) a stranger
+    // neither standing in this world nor in the party finder. Before, these answered blocked /
+    // private / not_online / in_party ahead of the stranger gate, so anyone could probe any
+    // handle for a block, a privacy mode and a party.
+    if (this.d.store.blockedEitherWay(from, targetAcct) || this.presenceMode(targetAcct) === 'private'
+        || !this.isAvailable(targetAcct)) return 'not_online';
     if (!this.d.store.areFriends(from, targetAcct) && !this.d.store.isLfg(targetAcct) && !this.onlinePlayer(targetAcct)) return 'not_online';
+    if (this.d.store.partyOf(targetAcct)) return 'in_party';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
     this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
@@ -1108,7 +1116,8 @@ export class Social {
     const me = player.accountKey;
     const now = this.d.now();
     if (!this.d.store.hasPartyInvite(fromAcct, me, now)) return 'no_request';
-    if (this.d.store.blockedEitherWay(me, fromAcct)) return 'blocked';
+    // OT3-583: an inviter who blocked you since is an invite that is gone, not an announced block.
+    if (this.d.store.blockedEitherWay(me, fromAcct)) return 'no_request';
     if (this.d.store.partyOf(me)) return 'in_party';
     const party = this.d.store.partyOf(fromAcct);
     // The inviter's party filled up while the invite was pending.

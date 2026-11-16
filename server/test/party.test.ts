@@ -98,7 +98,7 @@ test('party: accepting while already partied is refused; blocks refuse invites',
   join(w, a, b);
   assert.equal(w.social.partyInvite(c, 'b'), 'in_party');
   assert.equal(w.social.block(c, 'a'), 'ok');
-  assert.equal(w.social.partyInvite(a, 'c'), 'blocked');
+  assert.equal(w.social.partyInvite(a, 'c'), 'not_online'); // OT3-583: a block is not announced
   w.stop(); w.store.close();
 });
 
@@ -460,7 +460,7 @@ test('party invites and friend requests: pair cooldown, sender cap, per-target c
   assert.equal(w.social.requestFriend(a, 'f'), 'sent');
   assert.equal(w.social.requestFriend(a, 'f'), 'too_many_requests');
   w.store.setPresenceMode('p', 'private'); w.add('p');
-  assert.equal(w.social.requestFriend(a, 'p'), 'private');
+  assert.equal(w.social.requestFriend(a, 'p'), 'no_such_player'); // OT3-583: private reads as an unknown name
   assert.equal(w.social.requestFriend(f, 'a'), 'accepted', 'answering a request is never refused');
   w.stop();
 });

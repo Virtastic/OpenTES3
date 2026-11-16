@@ -199,6 +199,10 @@ export const USERNAME_RENAME_COOLDOWN_MS = 7 * 24 * 3600 * 1000;
 // After a rename the OLD handle stays reserved for its previous owner, so nobody can
 // snatch it and impersonate them while friends still know them by it.
 export const USERNAME_RESERVE_MS = 30 * 24 * 3600 * 1000;
+// OT3-583: a case-only change of one's own handle (bob -> Bob) skips the rename cooldown, but
+// each one is two writes and a PlayerJoinWorld to everyone in the world (Roster.renameLive), so
+// alternating bob/BOB at the message rate flooded every client. One per this long per account.
+export const USERNAME_CASE_COOLDOWN_MS = 60_000;
 
 export function validUsername(username: string): 'ok' | 'badformat' | 'reserved-word' {
   if (!USERNAME_RE.test(username)) return 'badformat';
@@ -310,6 +314,7 @@ export class AccountStore {
   // for an id THIS account was given (or a real slot), never any string of the right shape.
   // In memory: a gateway restart forgets them and the launcher mints a fresh one.
   private readonly provisional = new Map<string, string>();
+  private readonly caseChangedAt = new Map<string, number>(); // OT3-583, in memory: a restart may reset it
 
   constructor(dataDir: string) {
     assertV2DataDir(join(dataDir, 'accounts.db'));
@@ -719,7 +724,16 @@ export class AccountStore {
     const usernameLower = username.toLowerCase();
     const oldLower = account.username?.toLowerCase();
     if (oldLower === usernameLower) {
-      // Case-only change of one's own handle: no uniqueness or cooldown question.
+      // Case-only change of one's own handle: no uniqueness question and not the rename
+      // cooldown, but its own short one (OT3-583). The same handle again is no change at all.
+      if (account.username === username) return 'ok';
+      const now = Date.now();
+      const last = this.caseChangedAt.get(accountKey);
+      if (last !== undefined && now - last < USERNAME_CASE_COOLDOWN_MS) return 'cooldown';
+      if (this.caseChangedAt.size > 10_000) {
+        for (const [k, t] of this.caseChangedAt) if (now - t >= USERNAME_CASE_COOLDOWN_MS) this.caseChangedAt.delete(k);
+      }
+      this.caseChangedAt.set(accountKey, now);
       this.mutate(account, (doc) => { doc.username = username; return 'ok'; });
       return 'ok';
     }

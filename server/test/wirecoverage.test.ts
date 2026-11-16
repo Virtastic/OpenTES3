@@ -87,7 +87,7 @@ test('BlockRemove lifts a block: a friend request refused as blocked goes throug
   a.sendEvent('BlockAdd', { name: 'Bob' });
   assert.equal((await result(a, 'BlockAdd')).ok, true);
   b.sendEvent('FriendRequest', { name: 'Alice' });
-  assert.equal((await result(b, 'FriendRequest')).detail, 'blocked', 'a blocked player could still send a request');
+  assert.equal((await result(b, 'FriendRequest')).detail, 'no_such_player', 'a blocked player could still send a request (OT3-583: answered as an unknown name)');
   a.sendEvent('BlockRemove', { acct: 'bob' });
   assert.equal((await result(a, 'BlockRemove')).ok, true);
   b.sendEvent('FriendRequest', { name: 'Alice' });

@@ -238,7 +238,7 @@ test('social: private refuses incoming invites, not merely location', () => {
   const bob = w.add('bob', 'Bob');
   w.store.addFriend('alice', 'bob', w.now()); // #371: invites are friends-only
   assert.equal(w.social.setPresenceMode(bob, 'private'), 'ok');
-  assert.equal(w.social.invite(alice, 'bob'), 'private', 'private must mean do-not-contact');
+  assert.equal(w.social.invite(alice, 'bob'), 'not_online', 'private must mean do-not-contact (OT3-583: answered as offline)');
   w.close();
 });
 

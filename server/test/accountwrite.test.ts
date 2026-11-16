@@ -70,6 +70,16 @@ test('the claimed handle and the account doc agree', async () => {
   assert.equal((await store.get('someone'))?.username, 'Kestrel');
 });
 
+test('OT3-583: a case-only handle change is one per minute; the same handle again writes nothing', async () => {
+  const store = new AccountStore(tmpDataDir());
+  const acct = await newAccount(store, 'flipper');
+  assert.equal(await store.setUsername(acct, 'bob'), 'ok');
+  assert.equal(await store.setUsername(acct, 'Bob'), 'ok', 'fixing the capitals is allowed');
+  assert.equal(await store.setUsername(acct, 'BOB'), 'cooldown', 'bob/BOB at the message rate is not');
+  assert.equal(await store.setUsername(acct, 'Bob'), 'ok', 'the handle it already has is no change');
+  assert.equal((await store.get('flipper'))?.username, 'Bob');
+});
+
 test('email and ban are written through too', async () => {
   const dir = tmpDataDir();
   const store = new AccountStore(dir);

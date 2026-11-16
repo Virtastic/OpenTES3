@@ -100,7 +100,9 @@ test('chat is rate limited, the flooder is told, and it refills', async (t) => {
   // at every player on the world, forever -- and PROTOCOL.md already promises the global
   // tier is rate limited. FLOOD stays under the general budget on purpose: this must be the
   // chat limiter refusing lines, not the connection limiter dropping the socket.
-  const world = await two(t);
+  // OT3-583: proximity say (both in one cell): a line the whole server hears has its own,
+  // tighter per-account budget (the next test).
+  const world = await two(t, { rules: { sayScope: 'proximity' } }, '5,5', '5,5');
   const FLOOD = 40;
   for (let i = 0; i < FLOOD; i++) world.a.sendEvent('ChatSend', { text: `flood ${i}` });
 
@@ -128,6 +130,34 @@ test('chat is rate limited, the flooder is told, and it refills', async (t) => {
   assert.ok(heard >= 20,
     `only ${heard} lines got through; the burst allowance must still cover a pasted paragraph`);
   world.a.close();
+  world.b.close();
+});
+
+test('OT3-583: world chat and world-wide say are held to a per-account budget and the global line length; a reconnect does not refill it', async (t) => {
+  const world = await two(t);
+  const FLOOD = 30;
+  for (let i = 0; i < FLOOD; i++) world.a.sendEvent('ChatSend', { channel: i % 2 ? 'world' : 'say', text: `wide ${i} ` + 'y'.repeat(600) });
+  await world.a.waitEvent('ChatMessage', (v) => {
+    const m = v as { channel?: string; text?: string };
+    return m.channel === 'server' && /Everyone hears this channel: wait \d+ s/.test(m.text ?? '');
+  });
+  // Fence: Bob's own line comes back to Bob (his budget is his own).
+  world.b.sendEvent('ChatSend', { channel: 'world', text: 'fence' });
+  await world.b.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+  const heard = world.b.inbox.events.filter((e) => e.name === 'ChatMessage' && /^wide /.test((e.value as { text?: string }).text ?? ''));
+  assert.ok(heard.length > 0 && heard.length <= 10, `${heard.length} of ${FLOOD} server-wide lines got through`);
+  assert.ok(heard.every((e) => (e.value as { text: string }).text.length <= 256), 'a server-wide line is capped like global');
+  // A reconnect is a new socket, not a new budget.
+  world.a.close();
+  const again = await TestClient.connect(world.server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Alice');
+  await again.waitEvent('PlayerList');
+  again.sendEvent('ChatSend', { channel: 'world', text: 'after reconnect' });
+  await again.waitEvent('ChatMessage', (v) => {
+    const m = v as { channel?: string; text?: string };
+    return m.channel === 'server' && /Everyone hears this channel/.test(m.text ?? '');
+  });
   world.b.close();
 });
 

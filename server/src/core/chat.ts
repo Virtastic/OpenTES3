@@ -25,6 +25,8 @@ export interface ChatContext {
   // OT3-23: accountKey -> when it last spoke on global. Per server, created on first use.
   lastGlobalAt?: Map<string, number>;
   globalCooldownMs?: number;
+  // OT3-583: accountKey -> its budget for lines the whole server hears (world, world-scoped say).
+  wideChat?: Map<string, { tokens: number; at: number }>;
   // OT3-67: may this player read and post on the Novice channel? Absent = nobody may.
   noviceOk?(player: Player): boolean;
   // OT3-185: the public-channel filter (makeChatFilter). Absent = no filtering.
@@ -107,6 +109,36 @@ function globalRefusal(lastGlobalAt: Map<string, number>, cooldownMs: number, pl
     for (const [k, t] of lastGlobalAt) if (now - t >= cooldownMs) lastGlobalAt.delete(k);
   }
   lastGlobalAt.set(player.accountKey, now);
+  return null;
+}
+
+// OT3-583: WORLD chat (every human in the one world, server.ts worldOf) and plain say under the
+// default sayScope = "world" reach the same audience as GLOBAL, and their lines are stored and
+// replayed to every joiner. They went out at the connection's chat rate (5 lines/s, 1024 chars,
+// reset by a reconnect, probation 1 per 5 s). A line the whole server hears is now held to the
+// global line length, and to a per-ACCOUNT budget a reconnect does not refill: WIDE_BURST lines,
+// then one per WIDE_EVERY_MS (WIDE_PROBATION_EVERY_MS on probation). Conversation-paced chat
+// never meets it; a flood is cut to a line every couple of seconds. Proximity say, party,
+// whisper and novice are unchanged; global keeps its own stricter rule.
+const WIDE_BURST = 8;
+const WIDE_EVERY_MS = 2_000;
+const WIDE_PROBATION_EVERY_MS = 5_000;
+
+function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player: Player, now: number): string | null {
+  const every = (player.probationUntil ?? 0) > now ? WIDE_PROBATION_EVERY_MS : WIDE_EVERY_MS;
+  const b = budget.get(player.accountKey) ?? { tokens: WIDE_BURST, at: now };
+  b.tokens = Math.min(WIDE_BURST, b.tokens + (now - b.at) / every);
+  b.at = now;
+  if (b.tokens < 1) {
+    budget.set(player.accountKey, b);
+    return `Everyone hears this channel: wait ${Math.ceil(((1 - b.tokens) * every) / 1000)} s before the next line.`;
+  }
+  b.tokens -= 1;
+  budget.set(player.accountKey, b);
+  // Bounded: drop the accounts whose budget is full again (they would start full anyway).
+  if (budget.size > 10_000) {
+    for (const [k, v] of budget) if (v.tokens + (now - v.at) / WIDE_EVERY_MS >= WIDE_BURST) budget.delete(k);
+  }
   return null;
 }
 
@@ -309,6 +341,14 @@ export function handleChatSend(
     if (refused !== null) {
       serverWhisper(player, refused);
       log('info', 'chat.global_refused', { from: player.name });
+      return;
+    }
+    line = line.slice(0, MAX_GLOBAL_CHARS);
+  } else if (channel === 'world' || (channel === 'say' && ctx.sayProximity !== true)) {
+    const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
+    if (refused !== null) {
+      serverWhisper(player, refused);
+      log('info', 'chat.wide_refused', { from: player.name, channel });
       return;
     }
     line = line.slice(0, MAX_GLOBAL_CHARS);
