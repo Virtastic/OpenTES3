@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // The reverse proxy's configuration, written BY the dashboard.
 //
-// It used to be a hand-edited .env file next to docker-compose.yml, and the wizard's hosting
-// step ended with "here is the line, go and put it in a file we cannot reach". For an
-// audience assumed never to have opened a shell, that is not a setup step, it is where setup
-// stops. So the proxy now reads its whole config out of the data directory, which is the one
-// place both containers share and the server already owns.
+// The server (and the gateway, at boot) writes it to <data>/caddy/Caddyfile from the setup
+// answers, so a Caddy that mounts that directory and runs with --watch applies a domain or
+// hosting change within seconds, with nothing to restart.
 //
-// Caddy runs with --watch, so writing this file IS applying it: no restart, no compose
-// command, nothing for the operator to do. The domain arrives from the wizard, lands here,
-// and a certificate is issued within seconds.
+// The hosted v2 stack (play.opentes3.com) does NOT read this file: the engine container's own
+// Caddy (deploy/Caddyfile) proxies the gateway's paths, behind the edge Caddy on the VPS
+// (deploy/edge/README.md). The file is still written so a local stack with a Caddy beside the
+// gateway works, and writing it is harmless where nothing reads it.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -32,7 +31,7 @@ export interface ProxySettings {
   internal?: boolean;
   /** Which port to listen on. Only meaningful for `internal`; the public path is 443. */
   port?: number;
-  /** Upstream container name and port, as compose names them. */
+  /** Upstream container name and port, as the proxy reaches them. */
   upstream?: string;
 }
 
@@ -74,8 +73,8 @@ ${tls}
 # saving this file applies it: a domain set in the browser gets a certificate within seconds,
 # with nothing to restart and no file to hand-edit.
 #
-# To take this over by hand, point the caddy service at your own config in docker-compose.yml
-# instead of at this directory.
+# To take this over by hand, point your Caddy at your own config instead of at this
+# directory.
 
 {
 	# Add "email you@example.com" if you want Let's Encrypt to warn you about renewal

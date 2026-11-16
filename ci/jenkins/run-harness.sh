@@ -3,7 +3,7 @@
 # engine and peer images just baked there (CLAUDE.md "Build and sweep commands"). Test only: it
 # never touches production, which is deployed by hand with deploy/deploy-compose.sh.
 #
-#   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+#   [SRC=$PWD HOST_SRC=$PWD] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
 #     SCENARIOS="s98 s99" LOG=<file> [HARNESS_LANES=n] bash ci/jenkins/run-harness.sh
 #
 # What it does, in order:
@@ -16,13 +16,14 @@
 #
 # SRC is the checkout as this script sees it; HOST_SRC is the same checkout as the Docker daemon
 # sees it (the -v source of the harness container). Run from a plain shell on the laptop both
-# are the checkout itself, so set both to $PWD (the defaults below are leftovers from the
-# retired Jenkins container, where the two differed). The directory lives under ci/jenkins/
+# are the checkout itself, which is the default (the repo this script lives in); set them only
+# when the daemon sees the checkout under another path. The directory lives under ci/jenkins/
 # only for history.
 set -euo pipefail
 
-SRC="${SRC:-/src}"
-HOST_SRC="${HOST_SRC:-/home/jenkins/morrowind-src}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SRC="${SRC:-$REPO_ROOT}"
+HOST_SRC="${HOST_SRC:-$SRC}"
 ENGINE="${ENGINE_TAG:-morrowind:test}"
 PEER="${PEER_TAG:-openmw-mp:tier2}"
 OUT="wasm-build/harness-out"

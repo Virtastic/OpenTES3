@@ -530,7 +530,7 @@ export function adminRoutes(deps: AdminDeps) {
       //
       // The risk it guards against is specific: a server reachable from the internet being
       // claimed by whoever finds it first. That risk does not exist for a request coming
-      // from this machine or this network, and the person who just ran `docker compose up`
+      // from this machine or this network, and the person who just started the server
       // is, essentially always, exactly there. So: local or LAN, no key. From the internet,
       // key required, and that operator has a shell on the box by definition, because they
       // put it on the internet.
@@ -1021,10 +1021,10 @@ export function adminRoutes(deps: AdminDeps) {
       if (!ctx) return true;
       if (!deps.clientDir || !engineStatus(deps.clientDir).writable) {
         json(res, 200, { ok: false, unavailable: true,
-          error: 'The server cannot write to the game client folder. In docker-compose.yml it is '
-          + './play mounted at /client; restarting the server repairs its ownership '
-          + '(docker compose restart openmw-web). If it is still refused, run next to the compose file: '
-          + 'sudo chown -R "$(docker exec openmw-web id -u):$(docker exec openmw-web id -g)" ./play' });
+          error: 'The server cannot write to the game client folder (/client). On the hosted '
+          + 'OpenTES3 stack the game client is served by the engine container and updated by a '
+          + 'deploy, not from here. Where /client is mounted, restarting the server container '
+          + 'repairs its ownership.' });
         return true;
       }
       log('warn', 'admin.update.engine', { by: ctx.accountKey });

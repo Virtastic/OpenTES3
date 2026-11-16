@@ -16,8 +16,8 @@ export interface FieldHelp {
 
 export const SECTION_HELP: Record<string, string> = {
   setup: 'The answers you gave in the setup wizard. They are shown here and changed there: '
-    + 'each one decides something the wizard also DOES — which program this container runs, '
-    + 'what the proxy config and its certificate are generated from, what game files are '
+    + 'each one decides something the wizard also DOES — '
+    + 'what the generated proxy config and its certificate come from, what game files are '
     + 'expected — so retyping the record here would change the note and not the server. '
     + 'Re-run the wizard to change any of them.',
   server: 'Identity and size of this world: what players see in the browser and how many fit.',
@@ -181,14 +181,14 @@ export const HELP: Record<string, FieldHelp> = {
   // clearest statement of what each answer costs, and the wizard asks exactly these questions:
   // it belongs next to them, not deleted because one consumer went away.
   'setup.domain': {
-    text: 'The domain name players reach this server on. Setting it rewrites the reverse proxy config and a real certificate is fetched within seconds, with nothing to restart. Leave it empty for local network use, which keeps the self-signed certificate and the browser warning that comes with it.',
+    text: 'The domain name players reach this server on. Setting it rewrites the generated reverse proxy config (data/caddy), and a proxy that reads it fetches a real certificate within seconds, with nothing to restart. The hosted OpenTES3 stack is fronted by its own Caddy and does not read it. Leave it empty for local network use, which keeps the self-signed certificate and the browser warning that comes with it.',
   },
   'setup.hosting': {
     text: '"public" gets a real certificate for your domain and serves HTTPS on 443. "internal" serves plain HTTP on the port below, for playing on this machine or for putting your own reverse proxy, tunnel or load balancer in front. Choosing internal clears the domain, since there is nothing for a certificate authority to check.',
     danger: 'Browsers only allow the shared memory the engine needs on a secure address. http://localhost counts as secure and https:// anything counts, but plain http:// to an IP or hostname does not, and players reaching an internal server that way get "browser not supported". Put HTTPS in front of it, or use public hosting with a domain.',
   },
   'setup.httpPort': {
-    text: 'The port the bundled proxy listens on for internal hosting. Change it if something else on this machine already has port 80, or if you forward a different one. Publish the same port for the caddy service in docker-compose.yml, or nothing outside the container reaches it. Ignored for public hosting, which is 443.',
+    text: 'The port the bundled proxy listens on for internal hosting. Change it if something else on this machine already has port 80, or if you forward a different one. Only a proxy that reads the generated Caddyfile (data/caddy) uses it; the hosted OpenTES3 stack is fronted by its own Caddy and ignores it. Ignored for public hosting, which is 443.',
   },
   'setup.deploymentMode': {
     text: 'Always "multiplayer": this server runs one shared world. Any other value refuses to boot.',

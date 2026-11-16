@@ -20,7 +20,8 @@
 #   FRESH_SCENARIO=s241 bash ci/jenkins/run-fresh-install.sh
 set -euo pipefail
 
-SRC="${SRC:-/src}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export SRC="${SRC:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 FRESH_REL="wasm-build/harness-out/fresh-${BUILD_NUMBER:-local}"
 GW_PORT=18700
 
@@ -32,7 +33,7 @@ echo "==> fresh data dir: $FRESH_REL (empty)"
 export HARNESS_DOCKER_ARGS="-e OMW_FRESH_DATA=/repo/$FRESH_REL -e OPENMW_MP_UPSTREAM=127.0.0.1:$GW_PORT"
 export HARNESS_STANDALONE=1 # this script IS the standalone scenario
 FRESH_SCENARIO="${FRESH_SCENARIO:-s170}"
-# s170 keeps the log name the Jenkinsfile archives (fresh-<build>.log); another scenario gets its own.
+# s170 keeps its historical log name (fresh-<build>.log); another scenario gets its own.
 SUFFIX=""; [ "$FRESH_SCENARIO" = s170 ] || SUFFIX="-$FRESH_SCENARIO"
 export SCENARIOS="$FRESH_SCENARIO" LOG="wasm-build/harness-out/fresh${SUFFIX}-${BUILD_NUMBER:-local}.log"
-exec "$(dirname "$0")/run-harness.sh"
+exec "$SCRIPT_DIR/run-harness.sh"
