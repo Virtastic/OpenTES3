@@ -375,6 +375,44 @@ test('#366 a human lowers their bounty only out of a conversation', async (t) =>
   assert.equal(((await peer.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 0);
 });
 
+// OT3-593 (s182): GOING TO JAIL forfeits the bounty at once (World::goToJail sets it to 0 on its
+// first call, while the guard's window is still open); Tribunal's GoToJailWhenDone (Karrod) does
+// it the frame after the window closes. Both stand. The same forfeit with no conversation (the
+// harness `jail` hook used bare) is the declaration #366 refuses.
+test('OT3-593 a jail forfeit in a guard conversation, or just after it closes, lowers the bounty; a bare one does not', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Jailbird');
+  const { c: b } = await join(t, server, 'Friend');
+  const zeroAtPeer = () => peer.inbox.events.filter((e) => e.name === 'CrimeUpdate' && (e.value as { bounty: number }).bounty === 0).length;
+  a.sendEvent('CrimeUpdate', { bounty: 300 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 300);
+  // Bare: refused, the record echoed back.
+  a.sendEvent('CrimeUpdate', { bounty: 0, base: 300 });
+  assert.equal(((await a.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 300, 'a bare jail forfeit was not refused');
+  await fence(a, b);
+  await settle();
+  assert.equal(zeroAtPeer(), 0, 'a bare forfeit cleared the record');
+  // "Go to Jail." chosen in the guard's window: the forfeit lands while the lock is held.
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+  assert.equal(((await a.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  a.sendEvent('CrimeUpdate', { bounty: 0, base: 300 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0);
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
+  // Wanted again; GoToJailWhenDone: talk, the window closes, then the forfeit.
+  a.sendEvent('CrimeUpdate', { bounty: 120, base: 0 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 120);
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted === true);
+  a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
+  await fence(a, b);
+  const before = zeroAtPeer();
+  a.sendEvent('CrimeUpdate', { bounty: 0, base: 120 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0 && zeroAtPeer() > before);
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'jailbird')).crime_drop, 1, 'only the bare forfeit is recorded for moderation');
+});
+
 // crime-law F2: the peer is TOLD a character's crimes are paid (CrimeCleared, every peer, keyed
 // by character), instead of inferring it from a drop between two figures it happened to see.
 test('a paid fine reaches every peer as CrimeCleared for that character; a refused drop does not', async (t) => {

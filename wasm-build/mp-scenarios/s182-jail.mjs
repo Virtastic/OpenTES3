@@ -12,6 +12,12 @@
 //     a jail transfer back to the scene of the crime), and comes back there after a relog;
 //   * the days served reach the world clock as a time request, not as a local-only jump the
 //     server then slews away.
+// OT3-593: the sentence is taken IN a conversation with a guard, as "Go to Jail." always is
+// (Morrowind.esm: Greeting 0 for class Guard, Choice 2 -> GotoJail). The server lowers a
+// bounty only inside a held conversation, an arrest, or 10 s after one (#366): the bare `jail`
+// hook forfeited the bounty with no conversation and the server rightly refused it. dlg: is a
+// real Activate of a Seyda Neen guard (no peer here, so the guard is not Alarmed and greets
+// without the crime menu; the hook then runs what Choice 2's result runs).
 // RETAIL DATA REQUIRED: the prison markers are Morrowind.esm's.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -21,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const BOUNTY = 300; // iDaysinPrisonMod 100 -> three days
+const GUARD = 'imperial guard';
 export const bootTimeoutMs = 420_000;
 
 const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
@@ -35,12 +42,19 @@ export default async function run(ctx) {
   await a.dismissTour();
   await a.cmd(`bounty:${BOUNTY}`);
   await a.waitFor(`window.omw.state.bounty === "${BOUNTY}"`, 30_000, 'the bounty is on record');
+  // Stand beside the guard (the lock is granted only in view, #367).
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(GUARD)}]`, 120_000, `a ${GUARD} is near`);
+  const g = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[GUARD];
+  await a.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y)},${Math.round(g.z + 8)}`);
+  await ctx.sleep(3_000);
   const cell0 = String(await a.eval('window.omw.state.cell||""'));
   const pose0 = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   const t0 = await timeOf(a);
   const req0 = Number(await a.eval('window.omw.state.timeRequests||0'));
   ctx.log(`before: cell=${cell0} gameTime=${JSON.stringify(t0)} bounty=${BOUNTY}`);
 
+  await a.cmd(`dlg:${GUARD}`);
+  await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', 30_000, 'the server granted the conversation with the guard');
   await a.cmd('jail');
   await a.waitFor(`String(window.omw.state.uiMode||'') === 'Jail'`, 30_000, 'the jail screen opened');
   await a.waitFor(`String(window.omw.state.uiMode||'') !== 'Jail'`, 120_000, 'the sentence was served');
