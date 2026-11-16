@@ -3366,6 +3366,22 @@ export class WorldState {
       this.invalid(player, 'ObjectMove');
       return;
     }
+    // OT3-509 (the module 14 griefer bot): A MOVE IS AN ALTERATION. Delete and lock already asked
+    // mayAlter, but a move did not, so any player could carry another player's dropped item off
+    // (or under the floor) and every client was told. No shipped client sends ObjectMove (only the
+    // peer's scripts do), so the same two rules as ObjectEnabled hold: a placed item is its
+    // dropper's, a content ref in a cell a sim peer holds (or while it is down) is the peer's.
+    if (!player.system) {
+      if (ref.kind === 'net' && !this.mayAlter(player, doc, ref, cellKey, 'ObjectMove')) return;
+      if (ref.kind === 'ref') {
+        const holder = this.authority.holderOf(cellKey);
+        if ((holder !== undefined && this.roster.get(holder)?.system === true)
+            || (holder === undefined && this.outageHolds(cellKey, player))) {
+          log('debug', 'world.move_peer_only', { key: ref.key, cellKey, from: player.name });
+          return;
+        }
+      }
+    }
     // #364: the destination is bounded the same way the source is -- a human moves what it
     // can reach to where it stands, not across the cell.
     if (!player.system && player.pose && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
