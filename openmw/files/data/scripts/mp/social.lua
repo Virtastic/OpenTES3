@@ -120,7 +120,8 @@ local SOCIAL_FAIL = {
 local SOCIAL_FAIL_BY_OP = {
     PartyAccept = { in_party = 'Leave your current party first.' },
     PartyLeave = { not_in_party = 'You are not in a party.' },
-    PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.' },
+    PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.',
+        cannot_afford = 'You cannot afford the fare.' },
 }
 
 local SOCIAL_OK = {

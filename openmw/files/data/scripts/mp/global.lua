@@ -2106,9 +2106,10 @@ local eventHandlers = {
         mp.set('invitedTo', tostring(data.cellKey))
     end,
 
-    -- OT3-79: following the party leader's travel. The member pays the leader's fare out of
-    -- their own purse here; short of it, they stay. The destination is the server's copy of
-    -- where the leader is now, as with MP_InviteAccepted.
+    -- OT3-79: following the party leader's travel. The destination is the server's copy of
+    -- where the leader is now, as with MP_InviteAccepted. OT3-450: the server takes the fare
+    -- (a TradeApply sent just before this removes the gold) and says so in `paid`; `fare` is
+    -- then 0. A non-zero `fare` is an older server's: the member pays it here, or stays.
     MP_PartyFollowGo = function(data)
         local player = playerScript()
         if not player then return end
@@ -2123,6 +2124,8 @@ local eventHandlers = {
             local gold = inv:find('gold_001')
             if gold then gold:remove(fare) end
         end
+        local paid = math.max(0, math.floor(tonumber(data.paid) or 0))
+        if paid > 0 then notice('You pay the ' .. paid .. ' gold fare.') end
         local ok, err = pcall(function()
             player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
         end)

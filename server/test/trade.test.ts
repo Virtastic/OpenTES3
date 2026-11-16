@@ -131,3 +131,27 @@ test('1,000 scripted trades: nothing duplicated or lost, disconnects mid-trade i
   assert.ok(done > 500, `most trades completed (${done})`);
   assert.ok(dropped > 50, `disconnects exercised (${dropped})`);
 });
+
+test('charge (OT3-450): a server fare leaves the doc, the ledger and a TradeApply; short = nothing taken', () => {
+  const w = world(2);
+  const [a, b] = w.players;
+  assert.equal(w.trades.charge(a!, [{ id: 'Gold_001', n: 120 }], 'party_fare'), 'ok');
+  assert.deepEqual(w.docs.get('c1')!.find((i) => i.id === 'gold_001'), { id: 'gold_001', n: 380 });
+  assert.equal(w.ledger.length, 1);
+  assert.equal(w.ledger[0]!.b.char, 'server:party_fare');
+  assert.deepEqual(w.ledger[0]!.a.gave, [{ id: 'gold_001', n: 120 }]);
+  const apply = w.sent.filter((x) => x.event === 'TradeApply' && x.to === 1).at(-1)!.body;
+  assert.deepEqual(apply, { id: 0, remove: [{ id: 'gold_001', n: 120 }], add: [] });
+  assert.ok(a!.tradeHoldUntil !== undefined, 'declarations wait for the apply');
+  // More than the purse: refused, nothing moves.
+  assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 381 }], 'party_fare'), 'short');
+  assert.deepEqual(w.docs.get('c1')!.find((i) => i.id === 'gold_001'), { id: 'gold_001', n: 380 });
+  assert.equal(w.ledger.length, 1);
+  // Gold on the table in an open trade cannot pay a fare.
+  w.ev(a!, 'TradeRequest', { name: 'P2' });
+  w.ev(b!, 'TradeAccept', { name: 'P1' });
+  w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'gold_001', n: 300 }]) });
+  assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 100 }], 'party_fare'), 'short');
+  assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 80 }], 'party_fare'), 'ok');
+  assert.equal(w.trades.charge(a!, [], 'party_fare'), 'ok', 'nothing to take is not a refusal');
+});

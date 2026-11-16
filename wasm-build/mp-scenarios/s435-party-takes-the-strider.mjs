@@ -7,7 +7,7 @@
 // for ONE player; core/social.ts partyTravel / partyFollow are unit-tested. Nothing ran the
 // chain a party runs every evening: the leader's click -> the engine's travel -> player.lua's
 // travel watch -> PartyTravel{fare} -> PartyFollowPrompt -> the member's answer ->
-// PartyFollowGo -> the member's own fare and teleport.
+// PartyFollowGo -> the member's fare, taken by the server (OT3-450: Trades.charge, a TradeApply), and teleport.
 //
 // What it proves:
 //   1. A (leader) and B party up in Seyda Neen, each with 200 gold.

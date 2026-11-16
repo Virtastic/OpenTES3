@@ -82,7 +82,8 @@ type SocialFailure =
   | 'not_leader'
   | 'party_full'
   | 'in_party'
-  | 'not_in_party';
+  | 'not_in_party'
+  | 'cannot_afford';
 
 /** OT3-106: party size cap. */
 export const PARTY_MAX = 6;
@@ -117,6 +118,9 @@ interface SocialDeps {
   // OT3-114: the character's current/base health, magicka and fatigue, for the party frame.
   busyOf?(player: Player): boolean; // OT3-105
   vitalsOf?(player: Player): { hp: [number, number]; mp: [number, number]; ft: [number, number] } | undefined;
+  /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
+   *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
+  chargeGold?(player: Player, gold: number, reason: string): boolean;
   // A4/3.8: file a report into the moderation queue (the same store /report writes).
   report?(doc: {
     reporter: { id: number; account: string; name: string };
@@ -1228,7 +1232,10 @@ export class Social {
   }
 
   /** A member said yes: send them to where the leader is NOW (the server's copy, as with
-   *  InviteAccept), carrying the fare their client deducts before it moves them. */
+   *  InviteAccept). OT3-450: THE SERVER TAKES THE FARE (chargeGold, the trade's server-side
+   *  debit) before it sends them, so a modified client cannot ride free; a member who cannot
+   *  pay is refused and stays. PartyFollowGo then carries fare 0 (the client deducted it
+   *  itself before) and `paid`, the amount already taken, for the notice. */
   partyFollow(player: Player, leaderAcct: AccountKey): SocialFailure | 'ok' {
     const me = player.accountKey;
     const offer = this.follows.get(me);
@@ -1237,9 +1244,15 @@ export class Social {
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
     const leader = this.onlinePlayer(leaderAcct);
     if (!leader?.cellKey || !leader.pose) return 'not_online';
+    let fare = offer.fare, paid = 0;
+    if (fare > 0 && this.d.chargeGold) {
+      if (!this.d.chargeGold(player, fare, 'party_fare')) return 'cannot_afford';
+      paid = fare; fare = 0;
+    }
     player.lastDoorAt = Date.now(); // the teleport this asks for is explained (#361)
     player.peer.sendEvent('PartyFollowGo', {
-      cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare: offer.fare,
+      cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare,
+      ...(paid > 0 ? { paid } : {}),
     });
     return 'ok';
   }

@@ -1371,6 +1371,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},
     partyChanged: () => refreshParty(), // OT3-273: the party's shared world follows at once
     busyOf: (p) => busy.isBusy(p.id),
+    // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
+    // below; this runs only on a PartyFollow, long after both exist).
+    chargeGold: (p, gold, reason) => trades.charge(p, [{ id: GOLD_ID, n: gold }], reason) === 'ok',
     vitalsOf: (p) => {
       const d = playerStore.getCached(p.charId)?.stats?.dynamic;
       return d ? { hp: [d.hp.c, d.hp.b], mp: [d.mp.c, d.mp.b], ft: [d.ft.c, d.ft.b] } : undefined;

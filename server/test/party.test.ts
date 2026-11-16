@@ -11,7 +11,7 @@ import type { Player, Roster } from '../src/core/players';
 
 interface Sent { name: string; body: Record<string, unknown> }
 
-function world(store = new SocialStore(':memory:')) {
+function world(store = new SocialStore(':memory:'), extra: Partial<ConstructorParameters<typeof Social>[0]> = {}) {
   const players = new Map<string, Player>();
   const sent = new Map<string, Sent[]>();
   const journals = new Map<string, Record<string, number>>();
@@ -36,6 +36,7 @@ function world(store = new SocialStore(':memory:')) {
     resolveName: (n) => (players.has(n) ? n : undefined),
     now: () => 1_700_000_000_000,
     journalOf: (p) => journals.get(p.accountKey) ?? {},
+    ...extra,
   });
   const lastParty = (a: string) => (sent.get(a) ?? []).filter((e) => e.name === 'PartyState').at(-1)?.body;
   return { store, social, add, players, sent, journals, lastParty, stop: () => social.stop() };
@@ -176,6 +177,35 @@ test('group travel: the leader takes the strider; members in the cell are offere
   w.social.handleEvent(c, 'PartyFollowDecline', new Map([['acct', 'a']]));
   assert.equal(w.social.partyFollow(c, 'a'), 'no_request');
   assert.equal(w.social.partyFollow(far, 'a'), 'no_request');
+  w.stop(); w.store.close();
+});
+
+test('group travel: the server takes the fare before it sends a follower; one who cannot pay stays (OT3-450)', () => {
+  const purse = new Map<string, number>([['b', 50], ['c', 5]]);
+  const charged: string[] = [];
+  const w = world(new SocialStore(':memory:'), {
+    chargeGold: (p, gold, reason) => {
+      charged.push(`${p.accountKey}:${gold}:${reason}`);
+      const have = purse.get(p.accountKey) ?? 0;
+      if (have < gold) return false;
+      purse.set(p.accountKey, have - gold);
+      return true;
+    },
+  });
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c');
+  join(w, a, b); join(w, a, c);
+  for (const p of [b, c]) (p as { cellKey: string }).cellKey = '-2,-9';
+  (a as { cellKey: string }).cellKey = '-3,-2';
+  (a as { pose: unknown }).pose = { x: -20000, y: -10000, z: 500 };
+  w.social.partyTravel(a, '-2,-9', 20);
+  assert.equal(w.social.partyFollow(b, 'a'), 'ok');
+  assert.equal(purse.get('b'), 30, 'the fare left the server copy');
+  assert.deepEqual((w.sent.get('b') ?? []).find((e) => e.name === 'PartyFollowGo')?.body,
+    { cellKey: '-3,-2', x: -20000, y: -10000, z: 500, fare: 0, paid: 20 }, 'the client is not asked to pay again');
+  assert.equal(w.social.partyFollow(c, 'a'), 'cannot_afford');
+  assert.equal(purse.get('c'), 5);
+  assert.equal((w.sent.get('c') ?? []).filter((e) => e.name === 'PartyFollowGo').length, 0, 'short of the fare: no teleport');
+  assert.deepEqual(charged, ['b:20:party_fare', 'c:20:party_fare']);
   w.stop(); w.store.close();
 });
 

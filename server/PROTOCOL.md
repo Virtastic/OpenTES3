@@ -1330,7 +1330,10 @@ Client → server:
   world changes). The synced anchor and the LFG flags are persisted.
 - `PartyTravel{state=<cell left>, value=<fare>}` — the leader's client saw itself travel
   (OT3-79); members get `PartyFollowPrompt`.
-- `PartyFollow{acct}` · `PartyFollowDecline{acct}` — a member's answer to the prompt.
+- `PartyFollow{acct}` · `PartyFollowDecline{acct}` — a member's answer to the prompt. OT3-450: the
+  server takes the fare off the member's server-side pack first (a `TradeApply{id=0, remove=[gold],
+  add=[]}` tells the client, ledger `server:party_fare`) and answers `PartyFollowGo{cellKey,x,y,z,
+  fare=0, paid}`; a member who cannot cover it gets `SocialResult{op=PartyFollow, detail=cannot_afford}`.
 - `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, persisted since OT3-278); both
   answered with `PartyFinder`.
 - `MentorOptIn{state}` — answered by `SocialResult`.

@@ -261,6 +261,40 @@ export class Trades {
     if (this.d.atomically) this.d.atomically(both); else both();
   }
 
+  /** OT3-450: A SERVER CHARGE (a fare, a fee): `items` leave this player's pack for the world,
+   *  the trade's one-sided twin. The doc is rewritten first, the ledger says where it went
+   *  (`server:<reason>`), and the client is told what to remove by the trade's own TradeApply
+   *  (id 0, nothing to add), with its declarations held until it acks -- so a client that
+   *  ignores the apply declares its old pack into the redeclare check (departures), not back
+   *  onto the doc. 'short': the pack (less what an open trade has on the table) cannot cover it;
+   *  nothing is taken. */
+  charge(p: Player, items: Item[], reason: string): 'ok' | 'short' {
+    const want = items.filter((i) => i.n > 0).map((i) => ({ id: i.id.toLowerCase(), n: Math.trunc(i.n) }));
+    if (want.length === 0) return 'ok';
+    this.d.foldPending?.(p);
+    const inv = this.d.inventoryOf(p.charId);
+    if (shortOf(want.map((i) => ({ id: i.id, n: i.n + this.lockedFor(p, i.id) })), inv)) return 'short';
+    const next = sub(inv, want);
+    const states = cloneStates(this.d.statesOf?.(p.charId));
+    moveStates(states, {}, want);
+    const entry: LedgerEntry = {
+      id: 0, ts: this.d.now(), reason: `charge: ${reason}`,
+      a: { char: p.charId, name: p.name, gave: want },
+      b: { char: `server:${reason}`, name: reason, gave: [] },
+    };
+    const write = (): void => {
+      this.d.ledger(entry);
+      this.d.setInventory(p.charId, next);
+      this.d.setStates?.(p.charId, states);
+    };
+    if (this.d.atomically) this.d.atomically(write); else write();
+    for (const i of want) departures.depart(p, i.id, i.n);
+    p.tradeHoldUntil = this.d.now() + HOLD_MS;
+    this.d.send(p, 'TradeApply', { id: 0, remove: want, add: [] });
+    log('info', 'trade.charged', { player: p.name, reason, items: want });
+    return 'ok';
+  }
+
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
   private applied(p: Player, short: LValue | undefined): void {
     if (p.tradeHoldUntil === undefined) return;

@@ -92,6 +92,11 @@ test('social and party messages, over the wire', async (t) => {
   // PartyFollow: a follow nobody offered is refused; the offered one is answered with the destination.
   s.c.sendEvent('PartyFollow', { acct: b.acct });
   assert.equal((await result(s.c, 'PartyFollow')).detail, 'no_request');
+  // OT3-450: the server takes the fare; a fresh character has no gold, so it is refused and stays.
+  a.c.sendEvent('PartyFollow', { acct: b.acct });
+  assert.equal((await result(a.c, 'PartyFollow')).detail, 'cannot_afford');
+  b.c.sendEvent('PartyTravel', { state: '0,0', value: 0 }); // a free trip (a Mages Guild guide paid elsewhere)
+  await a.c.waitEvent('PartyFollowPrompt');
   a.c.sendEvent('PartyFollow', { acct: b.acct });
   await a.c.waitEvent('PartyFollowGo');
 
