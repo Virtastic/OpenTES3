@@ -28,7 +28,8 @@ const STORY = 'ms_quest_state';
 const AMBIENT = 'ambient_glob'; // a GLOB no quest script touches (not random100: a per-frame dice roll that never travels, OT3-528)
 const WORLD = 'mp_world_flag';
 
-function harness(story: ReadonlySet<string> | undefined, isolate?: ReadonlySet<string>) {
+function harness(story: ReadonlySet<string> | undefined, isolate?: ReadonlySet<string>,
+  fight?: { actors: Record<string, string[]>; fighters: () => Player[] }) {
   const players = new Map<number, Player>();
   const docs = new Map<string, { globals?: Record<string, number>; journal?: Record<string, number> }>();
   const shared: { globals: Record<string, { value: number; seq: number }>; campaignGlobals?: Record<string, number> } = { globals: {} };
@@ -52,6 +53,7 @@ function harness(story: ReadonlySet<string> | undefined, isolate?: ReadonlySet<s
     allPeers: () => [peer],
     storyGlobals: () => story,
     peerStoryWrites: () => isolate,
+    ...(fight ? { actorStoryGlobals: (rid: string) => (fight.actors[rid] ? new Set(fight.actors[rid]) : undefined), storyFighters: () => fight.fighters() } : {}),
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   const add = (id: number) => { const p = fake(id); players.set(id, p); return p; };
   return { quests, peer, add, docs, shared };
@@ -208,6 +210,123 @@ test('script classes off, isolation: one player\'s story global is not the peer\
   h.quests.onCharacterLeft(a);
   assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, before + 1, 'once');
   assert.equal(h.docs.get('c1')?.globals?.[HEART], 1, 'A keeps their own');
+});
+
+// OT3-670 (s446, release sweep 5): A destroyed the Heart; B's Sunder and Keening then did nothing
+// (87 blows applied by the peer, HeartDestroyed never 1) because the peer's copy of LorkhanHeart,
+// the only one that sees HitOnMe with script classes off, read A's HeartDestroyed = 1.
+test('content table: actorStoryGlobals name the story globals a client-run script on an actor reads or writes', async () => {
+  const ct = await ContentTable.load(tmpDataDir());
+  assert.equal(ct.actorStoryGlobals.size, 0, 'no table, nothing');
+  ct.setScriptClasses({
+    lorkhanheart: { run: 'client', attachedTo: ['Heart_Akulakhan'], analysis: { globalsRead: ['HeartDestroyed'], globalsWritten: ['heartdestroyed'] } },
+    dagothurcreature2: { run: 'client', attachedTo: ['dagoth_ur_2'], analysis: { globalsRead: ['HeartDestroyed', 'GhostFence'] } },
+    endgame: { run: 'client', attachedTo: [], analysis: { globalsWritten: ['DestroyBlight'] } },
+    fence: { run: 'world', attachedTo: ['fence_post'], analysis: { globalsRead: ['HeartDestroyed'], globalsWritten: ['GhostFence'] } },
+  } as never);
+  assert.deepEqual([...(ct.actorStoryGlobals.get('heart_akulakhan') ?? [])], ['heartdestroyed']);
+  assert.deepEqual([...(ct.actorStoryGlobals.get('dagoth_ur_2') ?? [])], ['heartdestroyed'], 'a global a world script writes is the world\'s');
+  assert.equal(ct.actorStoryGlobals.get('fence_post'), undefined, 'a world script\'s object is not a character\'s fight');
+});
+
+test('OT3-670: the second player destroys the Heart while the first is still online (the peer\'s copy becomes the fighter\'s)', () => {
+  const HEART = 'HeartDestroyed';
+  const fighters: Player[] = [];
+  const h = harness(undefined, new Set(['heartdestroyed']), { actors: { heart_akulakhan: ['heartdestroyed'] }, fighters: () => fighters });
+  const a = h.add(1);
+  const b = h.add(2);
+  const toPeer = () => sentOf(h.peer, 'GlobalVarUpdate');
+  // A, alone: the fork starts with a neutral peer and nothing is said.
+  h.quests.peerStoryForFight(a, 'Heart_Akulakhan');
+  assert.deepEqual(toPeer(), [], 'neutral peer, A at 0');
+  fighters.push(a);
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 1 }));
+  assert.equal(h.docs.get('c1')?.globals?.[HEART], 1);
+  assert.deepEqual(sentOf(a, 'GlobalVarUpdate'), [{ name: HEART, value: 1 }]);
+  assert.deepEqual(toPeer(), [], 'the peer keeps A\'s value: nobody else fights');
+  // B's first blow on the Heart (A still online, still in the chamber): the peer gets B's 0.
+  h.quests.peerStoryForFight(b, 'heart_akulakhan');
+  assert.deepEqual(toPeer(), [{ name: HEART, value: 0 }], 'the name the peer wrote, B\'s value');
+  h.quests.peerStoryForFight(b, 'heart_akulakhan');
+  assert.equal(toPeer().length, 1, 'neutral and B at 0: nothing more to say');
+  fighters.push(b);
+  // B's own blows now count on the peer: its write is B's, A's record does not move.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 2 }));
+  assert.equal(h.docs.get('c2')?.globals?.[HEART], 1, 'B destroyed their Heart');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: HEART, value: 1 }]);
+  assert.equal(h.docs.get('c1')?.globals?.[HEART], 1);
+  assert.equal(sentOf(a, 'GlobalVarUpdate').length, 1, 'A hears nothing of B\'s');
+  assert.equal(toPeer().length, 1, 'A (the other fighter) holds the same value: the peer stays');
+  // The value on the peer is B's now: A leaving changes nothing, B leaving resets it.
+  h.quests.onCharacterLeft(a);
+  assert.equal(toPeer().length, 1);
+  h.quests.onCharacterLeft(b);
+  assert.deepEqual(toPeer().slice(1), [{ name: HEART, value: 0 }]);
+});
+
+test('OT3-670: two players at the Heart at once: the first to finish does not lock the other out', () => {
+  const HEART = 'HeartDestroyed';
+  const fighters: Player[] = [];
+  const h = harness(undefined, new Set(['heartdestroyed']), { actors: { heart_akulakhan: ['heartdestroyed'] }, fighters: () => fighters });
+  const a = h.add(1);
+  const b = h.add(2);
+  const c = h.add(3);
+  fighters.push(a, b);
+  const toPeer = () => sentOf(h.peer, 'GlobalVarUpdate');
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 1 }));
+  assert.equal(h.docs.get('c1')?.globals?.[HEART], 1, 'credited to A');
+  assert.deepEqual(toPeer(), [{ name: HEART, value: 0 }], 'and the peer goes back to B\'s, who is still fighting');
+  assert.equal(h.docs.get('c2')?.globals?.[HEART], undefined);
+  // A strikes the dead Heart again (the peer's copy writes 1 again): credited again, B's again.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 1 }));
+  assert.deepEqual(toPeer(), [{ name: HEART, value: 0 }, { name: HEART, value: 0 }]);
+  // A human's own write of it (a client copy of the script) is relayed live, and yields too.
+  h.quests.handleEvent(c, 'GlobalVarUpdate', ev({ name: HEART, value: 1 }));
+  assert.deepEqual(toPeer().slice(2), [{ name: HEART, value: 1 }, { name: HEART, value: 0 }]);
+  // B finishes: everyone fighting holds 1, the peer keeps it.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: HEART, value: 1, by: 2 }));
+  assert.equal(h.docs.get('c2')?.globals?.[HEART], 1);
+  assert.equal(toPeer().length, 4);
+});
+
+test('OT3-670: only a value the peer holds for someone else is replaced; other actors and the class table change nothing', () => {
+  const fight = { actors: { heart_akulakhan: ['heartdestroyed'] }, fighters: () => [] as Player[] };
+  const h = harness(undefined, new Set(['heartdestroyed']), fight);
+  const a = h.add(1);
+  const b = h.add(2);
+  h.docs.set('c1', { globals: { HeartDestroyed: 1 } }); // A, from an earlier session
+  h.quests.peerStoryForFight(a, 'heart_akulakhan');
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'a neutral peer is left alone: A\'s old ending is not made the peer\'s value');
+  // B's ending is on the peer (written there for B); A strikes their own dead Heart again.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: 'HeartDestroyed', value: 1, by: 2 }));
+  h.quests.peerStoryForFight(b, 'heart_akulakhan');
+  h.quests.peerStoryForFight(a, 'fargoth');
+  h.quests.peerStoryForFight(a, undefined);
+  h.quests.peerStoryForFight(h.peer, 'heart_akulakhan');
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'B\'s own; no script on that actor reads a story global; the peer is nobody\'s fighter');
+  h.quests.peerStoryForFight(a, 'heart_akulakhan');
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [{ name: 'HeartDestroyed', value: 1 }], 'A fights on A\'s own value (1: their Heart is dead)');
+  h.quests.onCharacterLeft(b);
+  assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, 1, 'it is A\'s now');
+  h.quests.onCharacterLeft(a);
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate').slice(1), [{ name: 'HeartDestroyed', value: 0 }], 'neutral again when A leaves');
+
+  // Script classes ON: the peer runs no story script and is never told a story value.
+  const on = harness(new Set(['heartdestroyed']), undefined, fight);
+  const a2 = on.add(1);
+  const b2 = on.add(2);
+  on.quests.handleEvent(on.peer, 'GlobalVarUpdate', ev({ name: 'HeartDestroyed', value: 1, by: 1 }));
+  on.quests.peerStoryForFight(b2, 'heart_akulakhan');
+  assert.deepEqual(sentOf(on.peer, 'GlobalVarUpdate'), []);
+  void a2;
+  // peerStoryIsolation off (no isolated set): the old shared campaign rules, untouched.
+  const off = harness(undefined, undefined, fight);
+  off.add(1);
+  const b3 = off.add(2);
+  off.quests.handleEvent(off.peer, 'GlobalVarUpdate', ev({ name: 'HeartDestroyed', value: 1, by: 1 }));
+  const n = sentOf(off.peer, 'GlobalVarUpdate').length;
+  off.quests.peerStoryForFight(b3, 'heart_akulakhan');
+  assert.equal(sentOf(off.peer, 'GlobalVarUpdate').length, n);
 });
 
 // OT3-278: a running global script's locals are kept per character and handed back at join.

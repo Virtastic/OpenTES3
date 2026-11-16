@@ -258,6 +258,10 @@ export class ContentTable {
    *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
    *  These are character story state: the peer is never seeded with them (quests.ts). */
   storyGlobals: ReadonlySet<string> | undefined = undefined;
+  /** OT3-670: actor record id -> the story globals a client-run local script attached to it reads
+   *  or writes (heart_akulakhan -> heartdestroyed), lowercased. The peer's copy of that script
+   *  runs for whoever fights the actor, so its copy of these globals is then theirs (quests.ts). */
+  actorStoryGlobals = new Map<string, Set<string>>();
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
@@ -304,6 +308,7 @@ export class ContentTable {
     const worldWritten = new Set<string>();
     const moves = new Set<string>();
     const census = new Map<string, CensusClass>();
+    const actorGlobals = new Map<string, Set<string>>();
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
       // OT3-451 (#13): the census class of a peer run; `why` leads with the classifier's reason.
@@ -314,8 +319,16 @@ export class ContentTable {
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
       if (run === 'client') {
+        const mine: string[] = [];
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
-          if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') story.add(g.toLowerCase());
+          if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') { story.add(g.toLowerCase()); mine.push(g.toLowerCase()); }
+        }
+        // OT3-670: by the object the script is attached to.
+        if (mine.length > 0 && Array.isArray(row?.attachedTo)) for (const a of row.attachedTo) {
+          if (typeof a !== 'string') continue;
+          const set = actorGlobals.get(a.toLowerCase()) ?? new Set<string>();
+          for (const g of mine) set.add(g);
+          actorGlobals.set(a.toLowerCase(), set);
         }
       }
       // A global a world-run script writes is the world's, whoever reads it: it stays shared.
@@ -347,6 +360,11 @@ export class ContentTable {
     this.moveScripts = this.scriptClasses ? moves : undefined;
     for (const g of worldWritten) story.delete(g);
     this.storyGlobals = this.scriptClasses ? story : undefined;
+    this.actorStoryGlobals = new Map();
+    if (this.scriptClasses) for (const [a, set] of actorGlobals) {
+      for (const g of worldWritten) set.delete(g);
+      if (set.size > 0) this.actorStoryGlobals.set(a, set);
+    }
   }
 
   /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys

@@ -28,6 +28,16 @@
 //     detector" bucket: (131,1327,1726) by the door and (-225,246,-11) off the bridge. The Heart
 //     is at (-12,3870,-270), 3,240 / 3,630 u from them: in the game you destroy it and walk out.
 //     The scenario goes back to where it arrived, then beside the nearest bucket if still far.
+// OT3-670 (release sweep 5: A done at stage 20, then "B: HeartDestroyed never became 1" after 76
+// Keening swings, 87 blows applied by the peer; the retry lost A to Dagoth Ur at 215 health):
+//   - THE SECOND PLAYER, WITH THE FIRST STILL ONLINE, is what this scenario is for, so A stays in
+//     the chamber while B fights. With script classes off only the PEER's copy of LorkhanHeart
+//     sees HitOnMe, and it read the peer's one HeartDestroyed, which was A's 1 until A logged
+//     out. The server now gives the peer the fighter's own value when their fork of the Heart
+//     starts (quests.ts peerStoryForFight; the log line is quest.peer_story_handed, asserted).
+//   - HEALTH. Dagoth Ur's blows are 75-100 and A lost 171 of 215 in the run that passed: ten
+//     base steps (+600) instead of three. No refill between the weapons: the peer rules the
+//     bars, and a client's own raise of its current health is not a legal move.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - "Akulakhan's Chamber" is a valid ?start= cell; the player arrives within reach of the
@@ -36,16 +46,17 @@
 //   - the equip: hook accepts wraithguard in slot 6 and sunder / keening in slot 16 and a swing with each registers as
 //     HitOnMe Sunder / Keening on the Heart (a creature with SetHealth 5000).
 //   - Dagoth Ur (dagoth_ur_2, teleported in when the player is within 500 u of the Heart) does
-//     not kill a +180 health level-1 character in the ~10 s the five blows take; a death is
-//     reported as such.
+//     not kill a +600 health level-1 character in the time the blows take; a death is reported
+//     as such.
 // SERVER CONFIG: the harness default (script classes off: every client runs every script), the
 // scanner's real tables, [rules] respawnCellKey = "", the server's own sim peer.
 // RETAIL DATA (Morrowind.esm: the Heart, Sunder and Keening are all its records) + the managed sim
-// peer + an engine baked with TEST_HOOKS=1. Unrun.
+// peer + an engine baked with TEST_HOOKS=1. A's half passed in release sweep 5; B's half is unrun
+// since OT3-670.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, realTables } from './_phase.mjs';
 import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
-import { STEP, LONG, dist, docByGlobal, globalOf, hasExpr, pick, stageOf, toughen } from './_journey.mjs';
+import { STEP, LONG, dist, docByGlobal, globalOf, hasExpr, pick, srv, stageOf, toughen } from './_journey.mjs';
 import { closeWindows } from './_dayone.mjs';
 
 export const managedPeer = true;
@@ -59,6 +70,7 @@ const QUEST = 'c3_destroydagoth';
 const FLAG = 'HeartDestroyed';
 const MARK = 'FreedSlavesCounter';
 const GUARD = 'wraithguardEquipped';
+const STEPS = 10; // toughen: +60 health each, one per 11 s
 // Morrowind.esm, Akulakhan's Chamber: the two DagothDoorDetector refs (frmr 262016, 262017).
 const DETECTORS = [{ x: 131, y: 1327, z: 1726 }, { x: -225, y: 246, z: -11 }];
 const DETECT_RANGE = 1200;
@@ -123,7 +135,7 @@ export default async function run(ctx) {
   await a.cmd(`gvar:${MARK}:61`);
   await a.waitFor(hasExpr('globalVars', MARK, 61), STEP, 'A: marker global set');
   await closeWindows(ctx, a).catch(() => {});
-  await toughen(ctx, a, 3);
+  await toughen(ctx, a, STEPS);
   await destroyHeart(ctx, a, 'A', 0);
   await ctx.sleep(8_000);
   const docA = await docByGlobal(ctx, MARK, 61);
@@ -142,10 +154,17 @@ export default async function run(ctx) {
   const row = await probeRec(b, HEART);
   assert.ok(row && row.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(row)})`);
   await closeWindows(ctx, b).catch(() => {});
-  await toughen(ctx, b, 3);
+  await toughen(ctx, b, STEPS);
+  const handed0 = srv(ctx, 'quest.peer_story_handed').length;
 
   // --- 3. B does the same.
+  // A is still online, still in the chamber, and still holds HeartDestroyed = 1.
+  assert.equal(await globalOf(a, FLAG), 1, "A's HeartDestroyed is no longer 1 before B starts");
   await destroyHeart(ctx, b, 'B', Math.PI);
+  const handed = srv(ctx, 'quest.peer_story_handed').slice(handed0);
+  ctx.log(`  the peer's story values handed over during B's fight: ${JSON.stringify(handed.map((e) => [e.name, e.value, e.why]))}`);
+  assert.ok(handed.some((e) => String(e.name).toLowerCase() === FLAG.toLowerCase() && e.value === 0),
+    `the peer was never given B's own ${FLAG} (0) for B's fight: it kept A's 1 (OT3-670)`);
   assert.equal(await stageOf(a, QUEST), 20, "B's destruction moved A's journal");
   await ctx.sleep(8_000);
   const [dA, dB] = [await docByGlobal(ctx, MARK, 61), await docByGlobal(ctx, MARK, 62)];

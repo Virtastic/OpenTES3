@@ -188,6 +188,10 @@ export interface ForkDeps {
   /** OT3-563: `refKey` now fights `attacker` in a fork (a new fork or one joined). The server drops
    *  the ORIGINAL's follow of the attacker (a companion that turned on its leader stops following). */
   onForked?(attacker: ForkPlayer, cellKey: string, refKey: string): void;
+  /** OT3-670: the attacker is about to get their own copy of an actor of this record (called
+   *  right before the variant is requested, so what the server sends the peer here arrives
+   *  before the copy and its replayed first blow). The fork may still be refused after it. */
+  beforeFight?(attacker: ForkPlayer, recordId: string | undefined): void;
 }
 
 export class PhaseForks {
@@ -297,6 +301,7 @@ export class PhaseForks {
         count('refused_write');
         return 'refused';
       }
+      this.deps.beforeFight?.(p, rid);
       const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
@@ -325,6 +330,7 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
+    this.deps.beforeFight?.(p, rid);
     const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);

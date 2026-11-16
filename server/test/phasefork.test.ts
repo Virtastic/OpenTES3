@@ -267,6 +267,25 @@ test('OT3-563 pure: onForked is said only for a fork that happened (not a capped
   assert.deepEqual(said, []);
 });
 
+test('OT3-670 pure: beforeFight names the attacker and the record BEFORE their copy is asked for (a new fork and an actor joining one)', () => {
+  const h = harness();
+  const order: string[] = [];
+  const deps = (h.forks as unknown as { deps: ForkDeps }).deps;
+  const ask = deps.requestVariant;
+  deps.requestVariant = (cell, ref, phase, o) => { order.push(`variant ${ref}`); return ask(cell, ref, phase, o); };
+  deps.beforeFight = (p, rid) => { order.push(`fight ${p.charId} ${rid}`); };
+  assert.equal(h.forks.request(req(1, { blow: true })), 'forked');
+  assert.equal(h.forks.request(req(1, { recordId: 'Guard', refKey: 'c:61:0' })), 'forked');
+  assert.deepEqual(order, ['fight B fargoth', `variant ${X}`, 'fight B guard', 'variant c:61:0'], 'lowercased record, before each variant');
+  assert.equal(h.forks.request(req(2)), 'unlicensed');
+  const capped = harness({ variantOk: false });
+  const said: string[] = [];
+  (capped.forks as unknown as { deps: ForkDeps }).deps.beforeFight = (p) => { said.push(p.charId); };
+  assert.equal(capped.forks.request(req(1)), 'capped');
+  assert.equal(order.length, 4, 'not for a blow that forks nothing');
+  assert.deepEqual(said, ['B'], 'said before the copy is asked for, so also when that is then refused (the value is still theirs)');
+});
+
 test('OT3-270 pure: one fight of two abandoned goes back to the world at once; a held death survives the other\'s disengage', () => {
   const h = harness();
   h.forks.request(req(1));
@@ -429,6 +448,51 @@ test('wired: the first licensed blow forks; the bystander keeps, sees and talks 
   assert.equal('variants' in after, false, 'no variant is stood up for a dead fact');
   assert.equal(((after['deaths'] as string[]) ?? []).includes(X), false);
   assert.deepEqual((after['phaseRefs'] as Record<string, string[]>)[X], ['base'], 'the original is tagged without B\'s phase: X is simply absent for B');
+});
+
+// OT3-670 (s446, release sweep 5): A destroyed the Heart of Lorkhan and stayed online; B's blows on
+// B's own copy were ignored because the peer's one global store still held A's HeartDestroyed.
+test('OT3-670 wired: the second player\'s fight with the Heart runs on their own HeartDestroyed, told to the peer before their copy', async (t) => {
+  const dataDir = tmpDataDir();
+  writeFileSync(pathJoin(dataDir, 'script-classes.json'), JSON.stringify({
+    lorkhanheart: { run: 'client', attachedTo: ['heart_akulakhan'], analysis: { globalsRead: ['HeartDestroyed'], globalsWritten: ['HeartDestroyed'] } },
+  }));
+  const { server, peer, join, forkHit } = await world(t, dataDir, 'simpeer-world', {});
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const HEART = 60;
+  const globalsTo = (c: TestClient) => evs(c, 'GlobalVarUpdate').filter((e) => e['name'] === 'HeartDestroyed').map((e) => e['value']);
+  const storedOf = (who: { charId: string }) => (server.playerStore.getCached(who.charId)?.globals ?? {})['HeartDestroyed'];
+
+  // A: the first blow forks, the peer's copy of LorkhanHeart counts A's blows and writes for A.
+  forkHit(a.id, HEART, 'heart_akulakhan');
+  await peer.waitUntil(() => server.forks.size === 1, 'A forked the Heart');
+  await settle();
+  assert.deepEqual(globalsTo(peer), [], 'a neutral peer and A at 0: nothing to say');
+  peer.sendEvent('GlobalVarUpdate', { name: 'HeartDestroyed', value: 1, by: a.id });
+  await a.c.waitUntil(() => globalsTo(a.c).length === 1, 'A is told');
+  assert.equal(storedOf(a), 1);
+  assert.deepEqual(globalsTo(peer), [], 'nobody else fights the Heart: the peer keeps A\'s value');
+
+  // B, with A still online and in the cell: the peer is given B's 0 BEFORE B's copy.
+  peer.inbox.events.length = 0;
+  forkHit(b.id, HEART, 'heart_akulakhan');
+  await peer.waitUntil(() => server.forks.size === 2, 'B forked the Heart');
+  const KB = server.phases.keyOf(b.charId, CELL)!;
+  await peer.waitUntil(() => peer.inbox.events.some((e) => e.name === 'WorldCellState'
+    && ((e.value as Body)['variants'] as { phase: string }[] | undefined)?.some((v) => v.phase === KB) === true), 'B\'s copy asked for');
+  const names = peer.inbox.events.map((e) => (e.name === 'WorldCellState'
+    && ((e.value as Body)['variants'] as { phase: string }[] | undefined)?.some((v) => v.phase === KB) ? 'copy' : e.name));
+  assert.deepEqual(globalsTo(peer), [0], 'the peer\'s HeartDestroyed is B\'s');
+  assert.ok(names.indexOf('GlobalVarUpdate') >= 0 && names.indexOf('GlobalVarUpdate') < names.indexOf('copy'), `the value first, then the copy (${names.join(',')})`);
+
+  // B's blows count now: the write is B's alone; A keeps theirs and hears nothing.
+  peer.sendEvent('GlobalVarUpdate', { name: 'HeartDestroyed', value: 1, by: b.id });
+  await b.c.waitUntil(() => globalsTo(b.c).length === 1, 'B is told');
+  assert.equal(storedOf(b), 1, 'B destroyed their own Heart');
+  assert.equal(storedOf(a), 1);
+  assert.equal(globalsTo(a.c).length, 1);
+  assert.deepEqual(globalsTo(peer), [0], 'both fighters hold 1: the peer keeps it');
 });
 
 test('wired: B never sees X again after a restart; A later kills their own X and both share one phase key', async (t) => {

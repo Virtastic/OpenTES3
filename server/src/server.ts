@@ -1310,6 +1310,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     harness: config.limits.harness,
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
+    actorStoryGlobals: (rid) => contentTable.actorStoryGlobals.get(rid), // OT3-670
+    storyFighters: (lower) => { // OT3-670: who fights, in their own fork, an actor whose script reads it
+      const out: Player[] = [];
+      for (const f of forks.all()) {
+        if (![...f.actors.values()].some((a) => a.state === 'live' && a.recordId !== undefined
+          && contentTable.actorStoryGlobals.get(a.recordId)?.has(lower) === true)) continue;
+        for (const h of roster.humansInWorld()) if (f.members.includes(h.charId)) out.push(h);
+      }
+      return out;
+    },
     killEffects,
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
@@ -2736,6 +2746,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     allies: () => config.phases.forkAllies, // OT3-553
     onForked: (p, _cellKey, refKey) => { world.dropFollowOnTurn(p.charId, refKey); }, // OT3-563
+    beforeFight: (p, recordId) => { const h = roster.get(p.id); if (h) quests.peerStoryForFight(h, recordId); }, // OT3-670
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
     variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363

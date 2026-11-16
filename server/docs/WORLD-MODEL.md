@@ -330,7 +330,17 @@ HeartDestroyed on the peer). But that write is never filed into its campaign see
 written before the fix is scrubbed of story values when it is sent. When that character leaves
 the world, every story value the peer holds for them goes back to 0, a fresh game's value
 (`omwmp_peer_story_dropped_total{kind="reset"}`). One player's ending therefore no longer
-becomes the peer's truth for later players, in the session or after a restart. Two limits
+becomes the peer's truth for later players, in the session or after a restart.
+OT3-670 closes the same leak while that character is still online. With script classes off the
+peer's copy of an actor's script is the only one that sees a blow (HitOnMe, OnPCHitMe), and
+LorkhanHeart returns at once when HeartDestroyed is 1: after the first player destroyed the
+Heart, every later player's Sunder and Keening were ignored until the first logged out. Now the
+peer's copy of the story globals an actor's script reads is the fighter's. When a fork of such
+an actor starts and the peer holds another character's value, it is given the attacker's own
+first (`fork.ts` `beforeFight`, `quests.ts` `peerStoryForFight`). When a value is written while
+another character fights such an actor in their own fork, the peer goes back to that fighter's
+value (`omwmp_peer_story_dropped_total{kind="handed"}`, log `quest.peer_story_handed`). The
+write itself is still credited to its causer alone. Two limits
 remain. A causer-less peer write of a story global still stays in the peer's own engine until a
 restart, because resetting it would fight per-frame scripts. And a story global whose ESM
 default is not 0 resets to 0.

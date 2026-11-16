@@ -233,6 +233,12 @@ export interface QuestCtx {
   // causer; the peer's seed and its hearing of human writes stay as storyGlobals decides.
   // undefined = no table or [sharing] peerStoryIsolation off.
   peerStoryWrites?(): ReadonlySet<string> | undefined;
+  /** OT3-670: the story globals a script attached to this actor record reads or writes
+   *  (content-table actorStoryGlobals), lowercased; undefined = none or no table. */
+  actorStoryGlobals?(recordId: string): ReadonlySet<string> | undefined;
+  /** OT3-670: the online humans fighting, in a fork of their own, an actor whose script reads
+   *  this story global (lowercased). */
+  storyFighters?(lowerGlobal: string): Player[];
   // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
   killEffects?: KillEffects;
   // OT3-319: a sim-peer journal entry naming no causer, at a stage no recent death reaches.
@@ -1292,7 +1298,8 @@ export class Quests {
           first ??= h;
         }
         // OT3-278: a story value the peer holds is one character's, for as long as they play.
-        if (isolated) { if (first) this.notePeerStory(lower, name, first.charId); }
+        // OT3-670: ...unless someone else is fighting an actor whose script reads it.
+        if (isolated) { if (first) { this.notePeerStory(lower, name, first.charId); this.yieldPeerStory(lower, name, value, first.charId); } }
         else if (!story) this.noteCampaignGlobal(name, value);
         return;
       }
@@ -1304,7 +1311,7 @@ export class Quests {
       // OT3-278: the peer hears a character's story write live (its NPCs act for whoever plays
       // now), but it is never its seed: one player's ending (HeartDestroyed) would otherwise be
       // the peer's truth for every later player, across restarts.
-      if (isolated) this.notePeerStory(lower, name, player.charId);
+      if (isolated) { this.notePeerStory(lower, name, player.charId); this.yieldPeerStory(lower, name, value, player.charId); } // OT3-670
       else this.noteCampaignGlobal(name, value); // the peer's seed
       return;
     }
@@ -1336,6 +1343,66 @@ export class Quests {
   private notePeerStory(lower: string, name: string, charId: string): void {
     this.peerStoryOf.set(lower, { name, charId });
   }
+  // OT3-670: THE PEER'S COPY OF A STORY GLOBAL IS THE FIGHTER'S. The peer has one global store,
+  // and with script classes off its copy of an actor's script is the only one that sees a blow
+  // (HitOnMe, OnPCHitMe: the avatar's swing resolves there). LorkhanHeart starts with
+  // "if ( HeartDestroyed == 1 ) return": once the peer's copy had set it for the first player
+  // (and the peer kept it for as long as they played), every later player's Sunder and Keening
+  // were ignored on their own fork of the Heart, which was no longer even immortal (SetHealth
+  // 5000 comes after that return). Nobody else could finish the main quest until the first
+  // player logged out. Two rules, both for the globals the fought actor's script reads:
+  //   - a fork starts (the withheld first blow) while the peer holds ANOTHER character's value:
+  //     the peer gets the attacker's own, sent before their copy of the actor is asked for
+  //     (fork.ts beforeFight);
+  //   - the peer writes one for a character while another character fights such an actor in a
+  //     fork of their own: the peer goes back to that fighter's value (the write itself is
+  //     already credited to its causer and sent to them).
+  // Only where the peer hears story values at all (script classes off, peerStoryIsolation on):
+  // with the class table on, or peerWorldSeedOnly, the peer runs no story script and holds none.
+  private peerHoldsStory(lower: string): boolean {
+    return this.isIsolatedStory(lower) && !this.isStoryGlobal(lower);
+  }
+  private ownGlobal(charId: string, lower: string): { value: number } | undefined {
+    const g = this.ctx.players.getCached(charId)?.globals;
+    if (!g) return undefined;
+    for (const k of Object.keys(g)) if (k.toLowerCase() === lower) return { value: g[k]! };
+    return undefined;
+  }
+  private handPeerStory(lower: string, name: string, charId: string, value: number, why: string): void {
+    const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
+    for (const pr of peers) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
+    if (value === 0) this.peerStoryOf.delete(lower); // neutral: nobody's
+    else this.notePeerStory(lower, name, charId);
+    metrics.peerStoryDropped.inc({ kind: 'handed' });
+    log('info', 'quest.peer_story_handed', { name, charId, value, why });
+  }
+  /** OT3-670: `player` starts a private fight (a fork) with an actor of this record. */
+  peerStoryForFight(player: Player, recordId: string | undefined): void {
+    if (player.system === true || !player.charId || recordId === undefined) return;
+    const names = this.ctx.actorStoryGlobals?.(recordId.toLowerCase());
+    if (!names) return;
+    for (const lower of names) {
+      if (!this.peerHoldsStory(lower)) continue;
+      // Only a value the peer holds for SOMEONE ELSE is replaced. A neutral peer (nobody's, 0)
+      // is left alone even when the fighter's own value is not 0: nothing blocks them there, and
+      // their value would become what every other script on the peer reads. The name sent is
+      // one an engine wrote (the peer's cache and echo guard are keyed by it).
+      const held = this.peerStoryOf.get(lower);
+      if (!held || held.charId === player.charId) continue;
+      this.handPeerStory(lower, held.name, player.charId, this.ownGlobal(player.charId, lower)?.value ?? 0, 'fork');
+    }
+  }
+  private yieldPeerStory(lower: string, name: string, value: number, writer: string): void {
+    if (!this.peerHoldsStory(lower)) return;
+    for (const h of this.ctx.storyFighters?.(lower) ?? []) {
+      if (h.charId === writer || h.system === true) continue;
+      const theirs = this.ownGlobal(h.charId, lower)?.value ?? 0;
+      if (theirs === value) continue;
+      this.handPeerStory(lower, name, h.charId, theirs, 'fighting');
+      return;
+    }
+  }
+
   /** OT3-278: a character left the world: the story values the peer holds for them are reset. */
   onCharacterLeft(player: Player): void {
     if (player.system === true || !player.charId) return;
