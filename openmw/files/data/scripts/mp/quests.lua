@@ -183,8 +183,16 @@ local lockForced = false -- the window is already open (ForceGreeting): no activ
 -- activation; if no Dialogue (or pickpocket Container) opens -- the NPC turned hostile, the
 -- engine refused, the activation was eaten -- nothing ever released the lock and the NPC
 -- read "talking to <you>" for everyone until you left the cell.
+-- OT3-155: WALL TIME ALONE IS NOT ENOUGH. The window opens a few frames after the grant (the
+-- re-run activation, then the player script's UiModeChanged -> mpLockWindowOpened event); at
+-- 1-2 fps (a loaded box, a low-end device) or after one long stall, a 1 s wall-clock timeout
+-- fired on the very next frame and let go of a conversation that was opening (s200: Fargoth,
+-- a real talker, granted and released as 'noopen' with the window on its way). Release only
+-- once BOTH a few frames have rendered since the grant AND a longer wall-time floor passed.
 local lockGrantedAt = nil
-local LOCK_OPEN_TIMEOUT = 1.0
+local lockGrantFrames = 0 -- quests.tick frames since the grant
+local LOCK_OPEN_TIMEOUT = 3.0
+local LOCK_OPEN_MIN_FRAMES = 5
 local lastLockMirror = nil
 
 local nextDiffAt = 0
@@ -1616,6 +1624,7 @@ handlers.MP_DialogueLockResult = function(data)
         -- greeting's window is already open: nothing to re-run.
         if player and not forced then
             lockGrantedAt = core.getRealTime()
+            lockGrantFrames = 0
             obj:activateBy(player)
         end
     else
@@ -1902,9 +1911,13 @@ function quests.tick(now)
         nextScriptsAt = now + SCRIPTS_INTERVAL
         guard.step('quests.diffGlobalScripts', diffGlobalScripts)
     end
-    if lockGrantedAt and now - lockGrantedAt > LOCK_OPEN_TIMEOUT then
-        print('[mp] dialogue lock: no window opened within ' .. LOCK_OPEN_TIMEOUT .. ' s of the grant, releasing')
-        quests.releaseLock('noopen')
+    if lockGrantedAt then
+        lockGrantFrames = lockGrantFrames + 1
+        if lockGrantFrames >= LOCK_OPEN_MIN_FRAMES and now - lockGrantedAt > LOCK_OPEN_TIMEOUT then
+            print('[mp] dialogue lock: no window opened within ' .. LOCK_OPEN_TIMEOUT .. ' s and '
+                .. lockGrantFrames .. ' frames of the grant, releasing')
+            quests.releaseLock('noopen')
+        end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
     if now - lastMirror >= MIRROR_INTERVAL then

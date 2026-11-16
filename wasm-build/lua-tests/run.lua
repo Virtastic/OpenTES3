@@ -1575,7 +1575,7 @@ do
     and q:find('if lockPending and lockPending.id == obj.id then return end', 1, true) ~= nil)
   check('a forced grant sets lockHeld/lockDisposition like the activation path and does not re-activate',
     q:find('lockAllowOnce = not forced and obj.id or nil', 1, true) ~= nil
-    and q:find('if player and not forced then\n            lockGrantedAt = core.getRealTime()\n            obj:activateBy(player)', 1, true) ~= nil)
+    and q:find('if player and not forced then\n            lockGrantedAt = core.getRealTime()\n            lockGrantFrames = 0\n            obj:activateBy(player)', 1, true) ~= nil)
   check('a forced denial closes the window the other holder owns',
     q:find("if forced then%s+local player = playerObj%(%)%s+if player then pcall%(function%(%) player:sendEvent%('MP_CloseDialogue', {}%) end%) end") ~= nil)
   check('actors.lua hands every MP_ActorDeath to the quest layer',
@@ -5935,21 +5935,38 @@ do
   check('an unnamed script is not', sent('state') == nil)
 end
 
-print('1.7.1 quests.lua -- a granted lock whose window never opens is released after about a second')
+print('1.7.1/OT3-155 quests.lua -- a granted lock whose window never opens is released, after enough frames AND wall time')
 do
-  local function run(opens)
+  -- steps: list of seconds to advance before each quests.tick (one tick = one rendered frame)
+  local function run(opens, steps, openAfter)
     local e, q = questEnv()
     local npc = { id = 'npc', recordId = 'npc', contentFile = 'morrowind.esm', isValid = function() return true end, activateBy = function() end }
     q.onNpcActivate(npc, { id = 'player' })
     q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
-    if opens then q.onLockWindowOpened(npc) end
-    e.advance(0.5); q.tick(e.now())
-    e.advance(1.0); q.tick(e.now())
+    if opens and not openAfter then q.onLockWindowOpened(npc) end
+    for i, dt in ipairs(steps) do
+      e.advance(dt); q.tick(e.now())
+      if opens and openAfter == i then q.onLockWindowOpened(npc) end
+    end
     for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' and c.body.want == false then return true end end
     return false
   end
-  check('no window within ~1 s: the lock is released', run(false) == true)
-  check('the window opened: the lock is kept', run(true) == false)
+  local fast = {}
+  local twoSec = {}
+  for i = 1, 300 do fast[i] = 1 / 60 end -- 5 s at 60 fps
+  for i = 1, 120 do twoSec[i] = 1 / 60 end
+  check('no window, 60 fps: the lock is released (5 s)', run(false, fast) == true)
+  check('the window opened at once: the lock is kept', run(true, fast) == false)
+  check('no window, 60 fps, only 2 s: not yet released (3 s floor)', run(false, twoSec) == false)
+  -- OT3-155 (s200): one 11 s stall, then the frames the window needs to open.
+  check('a long stall right after the grant does not release before the window can open',
+    run(true, { 11, 1, 1 }, 3) == false)
+  -- 1 fps: the window opens on the 3rd frame, 3 s after the grant.
+  check('at 1 fps the window opening on the 3rd frame keeps the lock', run(true, { 1, 1, 1, 1, 1, 1 }, 3) == false)
+  check('at 1 fps with no window, released once 5 frames AND 3 s have passed', run(false, { 1, 1, 1, 1, 1 }) == true)
+  check('at 1 fps with no window, 4 frames are not enough', run(false, { 1, 1, 1, 1 }) == false)
+  check('one 11 s stall plus 4 frames: still 5 frames needed', run(false, { 11, 1, 1, 1 }) == false)
+  check('no window after a stall and 5 frames: released (a non-talker still lets go)', run(false, { 11, 0.5, 0.5, 0.5, 0.5 }) == true)
 end
 
 print('1.7.1 actors.lua -- a per-frame scripted move reaches the holder once, where the actor settles, with its facing')

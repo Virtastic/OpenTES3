@@ -12,7 +12,7 @@
 // THE MERCHANT MUST BE ONE WHO TALKS. The first shared record in the sorted cell list at the
 // Seyda Neen start is "chargen boat guard 1", whose CharGenBoatNPC reads OnActivate and returns:
 // as in single player he never opens a dialogue window, so the client lets the granted lock go
-// ("no window opened within 1 s of the grant", why=noopen) and B read granted=false -- a stale
+// ("no window opened within 3 s and 5+ frames of the grant", why=noopen) and B read granted=false -- a stale
 // target, not a refusal (the server granted every request: quests.dialogue_hold hold=true).
 // A therefore tries the shared NPCs in order and keeps the first whose Dialogue window opens.
 // Trades go through the barter:sell: hook (player.lua -> global.lua mpTestBarter): one item
