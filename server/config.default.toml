@@ -1161,6 +1161,19 @@ ringMargin = 0
 # OT3-500: pin each peer to one of these cores (taskset -c; the first one no running peer uses).
 # Empty = unpinned. With N regions + the spare, list N+1 cores and leave the rest to Node.
 # cpuCores = [2, 3, 4]
+# OT3-308: THE ADMISSION VALVE (core/simadmit.ts). maxPlayers counts heads; a peer pays for AREA:
+# every player standing apart from the others is another 3x3 of cells to load and tick on one
+# mostly single-threaded engine (docs/CAPACITY-2026-11-16.md: 9 cells = 0.44 core at sim/real 1;
+# 121 cells = 0.93; 162 cells = 0.61, the whole world's NPCs at 60 % speed). A peer holding
+# admitHeldCellsPerPeer cells, or whose sim/real over the last 30 s is under admitMinSimReal, is
+# BUSY: a world entry into a cell no peer holds is refused with the transient SERVER_FULL (the
+# client redials on its own: a queue), an entry into a held cell (a reconnect, joining friends)
+# always gets in, staff always get in, and nobody already in the world is touched. Busy clears
+# at 90 % of the cell budget and sim/real >= the floor + 0.05. With [simPeer.cluster] an entry
+# is refused only when every slot is busy. 0 = off (default). omwmp_sim_busy_refused_total{why},
+# log sim.busy_refused (at most once a minute).
+admitHeldCellsPerPeer = 0
+admitMinSimReal = 0
 idleReapMs = 120000               # shut down a peer whose region has had no players this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.

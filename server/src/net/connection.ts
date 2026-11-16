@@ -223,6 +223,9 @@ export interface ServerCtx {
   simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
   /** OT3-323: a staff /restart is under 30 s away: the SHUTDOWN detail to refuse a joiner with. */
   restartRefusal?(): string | undefined;
+  /** OT3-308: the sim admission valve (core/simadmit.ts): the SERVER_FULL detail to refuse an entry
+   *  into `cellKey` with (undefined = admit). Absent = valve off. */
+  simAdmit?(cellKey: string | undefined, rank: number): string | undefined;
   /** OT3-278 (tables): the table set does not fit the world: the SHUTDOWN detail for a joiner. */
   tablesRefusal?(): string | undefined;
   /** OT3-503 (layers, off by default): take this account's lease for this layer. undefined =
@@ -2932,6 +2935,22 @@ export class Connection implements Peer {
     this.disconnect('SHUTDOWN', detail, { recovering: true });
   }
 
+  /** OT3-308: like refuseEnterUnsimulated, but SERVER_FULL (the world is up, just busy) and not
+   *  counted as an outage refusal. The parked resume ticket brings the redial back to this character. */
+  private refuseEnterBusy(detail: string, cellKey: string | undefined): void {
+    const p = this.player!;
+    const saved = this.ctx.players.getCached(p.charId)?.position;
+    const pose = p.pose ?? (saved && saved.cellKey === cellKey
+      ? { x: saved.x, y: saved.y, z: saved.z, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } : undefined);
+    if (!this.ctx.bans.isAccountBanned(p.accountKey)) {
+      this.ctx.resume.park(this.sessionToken, {
+        accountKey: p.accountKey, accountName: p.name, charId: p.charId,
+        ...(cellKey && pose ? { cellKey, pose } : {}),
+      });
+    }
+    this.disconnect('SERVER_FULL', detail);
+  }
+
   private handleReady(): void {
     if (!this.player) return;
     // OT3-301: ENTERING is refused like joining. A session that passed hello before the outage
@@ -2942,6 +2961,9 @@ export class Connection implements Peer {
       const at = this.player.cellKey ?? this.ctx.players.getCached(this.player.charId)?.position?.cellKey;
       const outage = this.ctx.simHealth?.refusal(at);
       if (outage !== undefined) { this.refuseEnterUnsimulated(outage, at); return; }
+      // OT3-308: a busy peer takes no new grid; the redial (SERVER_FULL is transient) is the queue.
+      const busy = this.ctx.simAdmit?.(at, this.player.rank);
+      if (busy !== undefined) { this.refuseEnterBusy(busy, at); return; }
     }
     this.state = 'IN_WORLD';
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a

@@ -104,6 +104,11 @@ export interface Config {
     /** OT3-301: restart a region's peer that is alive but far too slow (core/slowpeer.ts). Opt-in. */
     slowRestart?: boolean;
     slowRestartSimRealBelow?: number;
+    /** OT3-308 admission valve (core/simadmit.ts): a peer holding this many cells is BUSY and a
+     *  new entry into a cell no peer holds is refused with the transient SERVER_FULL. 0 = off. */
+    admitHeldCellsPerPeer?: number;
+    /** OT3-308: a peer whose sim/real over the last 30 s is under this is BUSY (same refusal). 0 = off. */
+    admitMinSimReal?: number;
     slowRestartFrameP99Ms?: number;
     slowRestartAfterSec?: number;
     slowRestartStartGraceSec?: number;
@@ -1006,6 +1011,10 @@ function validate(t: Tree): Config {
       alertAfterRecoveringSec: optNum(t, 'simPeer', 'alertAfterRecoveringSec', 600),
       slowRestart: optBool(t, 'simPeer', 'slowRestart', false),
       slowRestartSimRealBelow: optNum(t, 'simPeer', 'slowRestartSimRealBelow', 0.1),
+      admitHeldCellsPerPeer: ((v: number) => (Number.isInteger(v) && v >= 0 ? v
+        : fail('[simPeer] admitHeldCellsPerPeer', 'a whole number of cells >= 0 (0 = off)')))(optNum(t, 'simPeer', 'admitHeldCellsPerPeer', 0)),
+      admitMinSimReal: ((v: number) => (Number.isFinite(v) && v >= 0 && v < 1 ? v
+        : fail('[simPeer] admitMinSimReal', 'a ratio 0 <= x < 1 (0 = off)')))(optNum(t, 'simPeer', 'admitMinSimReal', 0)),
       slowRestartFrameP99Ms: optNum(t, 'simPeer', 'slowRestartFrameP99Ms', 2000),
       slowRestartAfterSec: optNum(t, 'simPeer', 'slowRestartAfterSec', 180),
       slowRestartStartGraceSec: optNum(t, 'simPeer', 'slowRestartStartGraceSec', 300),

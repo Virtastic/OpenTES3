@@ -120,6 +120,7 @@ import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { SimHealth } from './core/simhealth';
+import { SimAdmission, SIM_ADMIT_DEFAULTS } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
@@ -3399,6 +3400,41 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     noteRefused: (ip) => { metrics.simOutageRefused.inc({}); simHealth.noteRefused(ip); },
   };
+  // OT3-308: THE ADMISSION VALVE (core/simadmit.ts; off unless [simPeer] admitHeldCellsPerPeer or
+  // admitMinSimReal is set). An entry that would make a busy peer load a new grid waits in the
+  // client's SERVER_FULL redial loop; an entry into a cell already held always gets in.
+  const simAdmission = new SimAdmission({
+    ...SIM_ADMIT_DEFAULTS,
+    heldCellsPerPeer: config.simPeer.admitHeldCellsPerPeer ?? 0,
+    minSimReal: config.simPeer.admitMinSimReal ?? 0,
+  });
+  let lastAdmitLog = 0;
+  if (simAdmission.enabled) {
+    ctx.simAdmit = (cellKey, rank) => {
+      const now = Date.now();
+      const live = regionMap.ids.filter((r) => regionHasPeer(r));
+      const loads = live.map((region) => {
+        const rec = peerLoad.recent(region, now, SIM_ADMIT_DEFAULTS.windowMs);
+        return { region, heldCells: rtOf(region).claimed.size, ...(rec ? { recent: { frames: rec.frames, simReal: rec.simReal } } : {}) };
+      });
+      // A cluster's new patch goes to the least-loaded slot (judge them all); a static region map
+      // knows the cell's region without side effects.
+      const region = cellKey !== undefined && !cluster ? regionMap.regionOf(cellKey) : undefined;
+      const v = simAdmission.admit({
+        cellKey, rank, loads,
+        held: cellKey !== undefined && world.holderOf(cellKey) !== undefined,
+        ...(region !== undefined && live.includes(region) ? { region } : {}),
+      });
+      if (v.ok) return undefined;
+      metrics.simBusyRefused.inc({ why: v.why });
+      if (now - lastAdmitLog >= 60_000) {
+        lastAdmitLog = now;
+        log('warn', 'sim.busy_refused', { region: v.region, why: v.why, cellKey: cellKey ?? null,
+          busy: simAdmission.busyRegions(), loads: loads.map((l) => ({ r: l.region, cells: l.heldCells, sr: l.recent?.simReal ?? null })) });
+      }
+      return v.detail;
+    };
+  }
   // OT3-301: ALIVE BUT FAR TOO SLOW (opt-in, [simPeer] slowRestart; core/slowpeer.ts). Only a
   // peer this supervisor runs for a region is judged (the harness's or an operator's own is not
   // ours to kill), and never during an outage or a disabled supervisor: then the peer is the

@@ -62,9 +62,16 @@ allowFrom = ["<OPERATOR_IP>"]    # never a private range
 dashboardToken = ""              # sign in to the dashboard with an account
 
 [server]
-# DECIDE. Nothing with the sim peer is measured (measuredCapacityPerRegion = 0): the cap is a guess.
-# The checker WARNs above 48. Raise only after OT3-308's soak.
-maxPlayers = 40
+# OT3-308 (docs/CAPACITY-2026-11-16.md): 30 is the largest population measured with the sim peer
+# (30 in one town: sim/real 1.0; 30 spread over 20 cells: 0.61). The checker WARNs above 48.
+maxPlayers = 30
+
+[simPeer]
+# OT3-308 admission valve: a peer at 72 held cells (8 separate 3x3 grids) or under 0.9 sim/real
+# takes no NEW area; such an entry waits in the client's SERVER_FULL redial loop, entries into
+# held cells and reconnects always get in. Raise the budget if it refuses while sim/real is 1.0.
+admitHeldCellsPerPeer = 72
+admitMinSimReal = 0.9
 
 [notifications]
 webhookUrl = "<WEBHOOK_URL>"     # an outage must reach someone; an events list must hold sim.outage_*

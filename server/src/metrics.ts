@@ -382,6 +382,8 @@ export const metrics = {
   worldUnsimulatedSec: reg(new Gauge('omwmp_world_unsimulated_seconds', 'Seconds the current sim outage has lasted (0 while simulated).')),
   simPeerDisabled: reg(new Gauge('omwmp_simpeer_disabled', '1 while the sim peer supervisor is disabled and retrying on its slow recovery backoff.')),
   simOutageRefused: reg(new Counter('omwmp_sim_outage_refused_total', 'Joins refused because nothing simulates the world.', [])),
+  // OT3-308: entries refused by the admission valve ([simPeer] admitHeldCellsPerPeer / admitMinSimReal).
+  simBusyRefused: reg(new Counter('omwmp_sim_busy_refused_total', 'World entries refused (transient SERVER_FULL) because the sim peer that would load the new cells is at its cell budget or below its sim/real floor.', ['why'])),
   // OT3-301: the same, per region of a [[simPeer.regions]] world (a region nobody stands in is 0).
   simPeerSlowRestarts: reg(new Counter('omwmp_simpeer_slow_restarts_total', 'Region peers restarted for running far below real time ([simPeer] slowRestart).', ['region'])),
   regionUnsimulatedSec: reg(new LabeledGauge('omwmp_region_unsimulated_seconds', 'Seconds the region has been needed (players in it) with no sim peer (0 while simulated or unoccupied).', ['region'])),

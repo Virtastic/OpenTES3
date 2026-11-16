@@ -77,6 +77,11 @@ Also done for you: build-lock and memory preflight, a fresh container and volume
 content list, the tables, teardown. `--dry-run` prints the plan, the kept config keys and every
 command. A load average above 8 prints a warning: the figures are then not a capacity.
 
+**One step, or on a cluster (OT3-308).** `--only spread30` runs just the named steps of the plan;
+`--cluster 3` (or `3:1` with a warm spare) runs the profile's own capacity steps with
+`[simPeer.cluster]` on (rebalance 60 s, imbalance 2, cooldown 300 s; `PIN_CORES` pins the peers).
+Results and the launch numbers: docs/CAPACITY-2026-11-16.md.
+
 **Peer cluster Stage 1 (`--stage1`, OT3-500).** Six steps, OSG stats on (one file per peer):
 ringMargin 0 vs 7168 on one peer, 2 and 4 regions (the 4-region one with the ring trim, 60 bots),
 a border step (`kind: border`, 2 regions, bots on Seyda Neen's -2,-9 | -1,-9: no actor batch from a
