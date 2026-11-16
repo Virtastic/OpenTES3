@@ -25,7 +25,7 @@ test('esbuild.mjs bundles every data tool into dist/tools/', () => {
 test('the tier2 image ships dist/ (so dist/tools/ comes with it)', { skip: !existsSync(join(root, 'Dockerfile.simpeer')) }, () => {
   const df = readFileSync(join(root, 'Dockerfile.simpeer'), 'utf8');
   assert.match(df, /COPY --from=server-build \/app\/dist \.\/dist/);
-  assert.match(df, /COPY server\/tools \.\/tools\s*\nRUN npm run build/);
+  assert.match(df, /COPY server\/tools \.\/tools\s*\n(?:#[^\n]*\n)*RUN npm run build/, 'the build runs after the tools are copied (comment lines may sit between)');
 });
 
 test('one bundle runs one cli: the main-module check also matches the file name', () => {
