@@ -889,6 +889,9 @@ export class WorldState {
   // The cells simPeerPass has the peer holding right now (anchors and the ring around each
   // player). Set by server.ts; absent (tests, no peer) = none.
   peerHolds?: (cellKey: string) => boolean;
+  /** OT3-501: with several sim peers (regions or cluster slots), may THIS peer hold the cell: is
+   *  it the peer of the region that owns it? Absent = any peer may (one peer, the whole world). */
+  peerMayHold?: (peer: Player, cellKey: string) => boolean;
   /** OT3-501: the holder's ActorSnapshot of a cell was stored (a cluster handover waits on it). */
   onActorSnapshot?: (p: Player, cellKey: string) => void;
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
@@ -1856,7 +1859,14 @@ export class WorldState {
       log('debug', 'authority.chargen_private', { cellKey, player: player.name });
       return;
     }
-    const cells = (player.system ? loadedCells(cellKey) : [cellKey]).filter((c) => !isChargenCell(c));
+    // OT3-501: ONE PEER PER CELL MEANS THE OWNER'S PEER. A peer also arrives here by its own
+    // avatar's PlayerCellChange (the dummy boots at [simPeer] startCell or wherever `place` puts
+    // it), which with one peer is harmless: that peer owns everything. With several, the dummy of
+    // slot B standing in a cell of slot A took it when it was dormant (a cell held by a peer that
+    // is never sent its anchors: frozen actors, and A's stream refused as not the holder), or
+    // queued for it as an occupant and inherited it the moment A left (authority.ts onLeave).
+    const cells = (player.system ? loadedCells(cellKey) : [cellKey]).filter((c) => !isChargenCell(c)
+      && (player.system !== true || this.peerMayHold === undefined || this.peerMayHold(player, c)));
     if (cells.length === 0) return;
     this.enqueue(async () => {
       for (const c of cells) await this.authority.onEnter(player.id, c);

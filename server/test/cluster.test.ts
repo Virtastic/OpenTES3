@@ -454,3 +454,29 @@ test('on the wire: an interior entered through a door is simulated by the peer t
   assert.equal(slotOf('1,1'), street);
   assert.ok(server.world.holderOf('1,1') !== undefined);
 });
+
+test('on the wire: a peer\'s own avatar standing in another slot\'s cell neither takes it nor inherits it', async (t) => {
+  const { server, peers, join, slotOf } = await clusterWorld(t, 2, { failoverGraceSec: 4 });
+  await join('Townie', '1,1', mid(1), mid(1));
+  await until('the town is held', () => slotOf('1,1') !== undefined && slotOf('2,2') !== undefined);
+  const owner = slotOf('1,1')!;
+  const mine = peers[owner === 'c0' ? 0 : 1]!, other = peers[owner === 'c0' ? 1 : 0]!;
+  // The other engine's dummy boots where the players are ([simPeer] startCell) and wanders into
+  // a cell of the same cluster that nobody holds yet: 3,3 is outside the 3x3 around 1,1.
+  other.sendCellChange('3,3', mid(3), mid(3), 0);
+  other.sendCellChange('1,1', mid(1), mid(1), 0);
+  await server.world.drain();
+  await new Promise((r) => setTimeout(r, 300));
+  await server.world.drain();
+  assert.equal(server.world.holderOf('3,3'), undefined, 'a dormant cell of another slot is not taken by standing in it');
+  assert.equal(server.world.holderOf('1,1'), mine.playerId);
+  assert.ok(!other.inbox.events.some((e) => e.name === 'ActorAuthorityGrant'), 'the visiting peer was granted nothing');
+  // The owner dies. For the failover grace the cell is unheld, never handed to the visitor by
+  // seniority; then the surviving slot takes the whole cluster as its owner.
+  mine.close();
+  await until('the dead peer released the town', () => server.world.holderOf('1,1') !== mine.playerId);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(server.world.holderOf('1,1'), undefined, 'not inherited by the peer that merely stood there');
+  await until('failover', () => server.world.holderOf('1,1') === other.playerId, 15_000);
+  assert.equal(server.world.holderOf('2,2'), other.playerId, 'the cluster moved as a whole, by the map');
+});

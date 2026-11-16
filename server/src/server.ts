@@ -2372,11 +2372,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const regionInOutage = (region: string): boolean => regionHealth.get(region)?.inOutage === true;
   // Is a system peer in the world serving this region? No side effects (peerOfRegion has some).
   // OT3-509: the sim peers come from the interest index (hot: once per accepted move).
-  const regionHasPeer = (region: string): boolean => roster.systemsInWorld().some((p) => {
+  // Does this system peer serve the region: keyed to it, or (the default region only) keyed to no
+  // region at all and not a spare (the harness's or an operator's own peer).
+  const peerServes = (p: Player, region: string): boolean => {
     if (p.system !== true) return false;
     const k = simPeers.keyOfAccount(p.name);
     return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && !isSpareKey(k));
-  });
+  };
+  const regionHasPeer = (region: string): boolean => roster.systemsInWorld().some((p) => peerServes(p, region));
+  // OT3-501: with several peers a cell's authority goes to its owner's peer only (worldstate.ts
+  // authorityEnter), whoever's avatar happens to stand in it.
+  if (regionMap.size > 1) world.peerMayHold = (peer, cellKey) => peerServes(peer, regionMap.regionOf(cellKey));
   const lastPeerOfRegion = new Map<string, number>();
   const peerOfRegion = (region: string): Player | undefined => {
     const sys = roster.systemsInWorld();
