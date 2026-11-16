@@ -77,7 +77,10 @@ The source docs are `docs/DECISIONS-V2.md` (why), `docs/KNOWN-LIMITS-V2.md` (acc
 - **One origin.** The page and the gateway share one origin. The engine container's Caddy
   (`deploy/Caddyfile`) proxies exactly `/w/*` (the gameplay WebSocket), `/auth/*`, `/locker/*`,
   `/worlds` and `/worlds/*`, and `/ws` (502 by design) to `MP_UPSTREAM`.
-  - `/admin`, `/metrics`, `/healthz` and `/status` are **never** proxied publicly.
+  - `/admin` **is** proxied, on purpose: the operator runs the box remotely, and the dashboard
+    enforces its own owner sign-in and rate limits (DECISIONS-V2, OT3-535 decision 1; a TOTP
+    second factor is a follow-up ticket). `/metrics`, `/healthz` and `/status` are **never**
+    proxied publicly.
   - `index.html` refuses to hand its ticket to a gateway on another hostname, so there is no
     `mp.` subdomain. The launcher derives everything from `location`, so never bake a hostname in.
 - **Serving contract.** HTTPS, `COOP: same-origin`, `COEP: require-corp`, `CORP: cross-origin`,

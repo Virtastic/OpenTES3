@@ -82,7 +82,8 @@ ticket to a different hostname. Forward to the gateway:
 encodes: **strip `X-Omw-Client-IP`, `True-Client-IP` and any CDN client-IP header from client
 requests** (a forged one grants a fresh login budget and walks past IP bans), preserve
 `X-Forwarded-Proto`, keep the COOP/COEP/CORP isolation headers on the game page, and never
-expose `/admin`, `/metrics`, `/healthz` or `/status` to the internet.
+expose `/metrics`, `/healthz` or `/status` to the internet. `/admin` is proxied on purpose: the
+dashboard enforces its own owner sign-in (DECISIONS-V2, OT3-535 decision 1).
 
 **7. Verify.**
 
