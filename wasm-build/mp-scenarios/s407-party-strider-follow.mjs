@@ -64,6 +64,10 @@ async function fillPurse(ctx, c) {
   let gold = 0;
   for (let i = 0; i < 30 && gold < PURSE; i++) { gold = await countOf(c, GOLD); if (gold < PURSE) await ctx.sleep(500); }
   assert.ok(gold >= PURSE, `${c.name}'s purse never arrived (${gold} gold after give:gold_001 x ${PURSE})`);
+  // ...and on the SERVER's copy of the pack: since OT3-450 (bb819faa) a member's fare is charged
+  // there (Trades.charge), and a give: grant is credited only by the client's acquisition report
+  // through the outbox (OT3-522); a purse the server never saw is refused cannot_afford.
+  await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s purse`);
   return gold;
 }
 
