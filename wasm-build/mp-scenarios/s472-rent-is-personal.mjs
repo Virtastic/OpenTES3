@@ -41,11 +41,16 @@
 // with OwnScripts ([sharing] ownLocalScripts = ["pub_*"]). RETAIL DATA + managed peer + an engine
 // baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, srvEvents } from './_phase.mjs';
+import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, scriptClassesEnv, srvEvents } from './_phase.mjs';
 import { STEP, give, globalOf } from './_journey.mjs';
 import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, teachTopic, topicsOf } from './_dialogue.mjs';
 
 export const managedPeer = true;
+// OT3-631: the server reads the same tables the door is resolved from. Without them (sweeps set
+// no HARNESS_PHASE_TABLES and the test peer image bakes none) the door was not phase-relevant,
+// no OwnScripts went out, and A's lock poll opened the shared row: sweep 4 failed with A's facts
+// empty. (scriptClassesEnv = { OMW_PHASE_TABLES: realTables() }; the switch itself stays off.)
+export const serverEnv = scriptClassesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
 const INN = 'Balmora, Eight Plates', PUBLICAN = 'dulnea ralaal', TOPIC = 'beds', RENT = 'Rent_Balmora_Eight';

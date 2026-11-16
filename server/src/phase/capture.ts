@@ -166,9 +166,17 @@ export class PhaseCapture {
       && (!ev.system || ev.kind === 'death' || ev.kind === 'move');
     if (handsOrDeath) {
       // A human's poll report of its own script's lock is dropped; another player's lockpick is not.
-      if (!this.fresh(ev.cellKey, ev.refKey, ev.kind, ev.system ? undefined : ev.causerCharId ?? '')) return 'world';
-      count('deduped');
-      return 'dropped';
+      if (this.fresh(ev.cellKey, ev.refKey, ev.kind, ev.system ? undefined : ev.causerCharId ?? '')) { count('deduped'); return 'dropped'; }
+      // OT3-631: a human's lock report that only repeats the lock fact its own character holds
+      // (a rented room's poll report arriving after the window, on a slow browser) shows nothing
+      // new to anyone: shared, it would open that character's room for everyone. Dropped however
+      // late. Any other unflagged human unlock stays shared (OT3-576 is undecided).
+      if (!ev.system && ev.causerCharId !== undefined && (ev.kind === 'lock' || ev.kind === 'unlock')) {
+        const cur = this.deps.facts(ev.causerCharId, ev.cellKey)?.[ev.refKey];
+        const next = this.nextFact(ev, ev.causerCharId, cur);
+        if (cur?.t === 'lock' && typeof next === 'object' && next.t === 'lock' && next.level === cur.level) { count('echo'); return 'dropped'; }
+      }
+      return 'world';
     }
 
     if (ev.causerCharId !== undefined) {

@@ -159,6 +159,23 @@ test('pure: hands and deaths stay shared unless they are the state change of a f
   assert.equal(cap.capture(ev('death', { origin: 'object', system: true, fromId: 99, causerCharId: undefined })), 'world', 'stale capture');
 });
 
+// OT3-631: the renter's lock poll can land after the window (a browser at 1-2 fps). It only
+// repeats the renter's own lock fact, so it is dropped, not opened for everyone; a report that
+// differs from the fact, or comes from someone without one, is still the shared path.
+test('pure: a human\'s late lock report that repeats its own lock fact is never the world\'s (OT3-631)', () => {
+  const { cap, facts, ev, tick } = rig();
+  cap.capture(ev('unlock', { args: { level: 0 }, script: 'pub_balmora_eight' }));
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'lock', level: 0 });
+  tick(10_000);
+  assert.equal(cap.capture(ev('unlock', { origin: 'object', args: { level: null } })), 'dropped', 'the renter\'s late unlock poll');
+  assert.equal(cap.capture(ev('lock', { origin: 'object', args: { level: 50 } })), 'world', 'a relock A\'s fact does not say');
+  assert.equal(cap.capture(ev('unlock', { origin: 'object', causerCharId: 'B', fromId: 2, args: { level: null } })), 'world', 'B holds no fact');
+  cap.capture(ev('lock', { args: { level: 50 }, script: 'pub_balmora_eight' }));
+  tick(10_000);
+  assert.equal(cap.capture(ev('lock', { origin: 'object', args: { level: 50 } })), 'dropped', 'the late relock poll');
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'lock', level: 50 });
+});
+
 test('pure: the reporting human is skipped by the delta, a peer report is not; sharers get the same write (P11)', () => {
   const { writes, ev } = rig();
   const facts = new Map<string, CellFacts>();
