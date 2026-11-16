@@ -68,7 +68,14 @@ export default async function run(ctx) {
   const settle = async (c, w) => { for (const until = Date.now() + 60_000; Date.now() < until;) { if (sameMap(await readPack(c), w)) return; await ctx.sleep(1_000); } };
   await settle(a, want.a); await settle(b, want.b);
   assert.ok(sameMap(await readPack(a), want.a) && sameMap(await readPack(b), want.b), `the stock did not land: A ${JSON.stringify(await readPack(a))} B ${JSON.stringify(await readPack(b))}`);
-  await ctx.sleep(4_000); // the inventory declaration is on the server's record before the first offer
+  // The stock is on the SERVER's copy of each pack before the first offer (OT3-522): give: grants
+  // are credited only by the client's acquisition report through the outbox, and a trade swaps
+  // what the server holds (core/trade.ts). A fixed 4 s after ~476 grants each could leave the
+  // first offers naming items the server had not yet credited.
+  for (const c of [a, b]) {
+    await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', 60_000, `the server acknowledged ${c.name}'s granted stock`);
+  }
+  await ctx.sleep(2_000); // the inventory declaration lag
   const total = Object.fromEntries(ITEMS.map((id) => [id, want.a[id] + want.b[id]]));
   const noise0 = srvMatching(ctx, /duplicat|implausible_gain|inventory_refused|trade_refused/i).length;
 
