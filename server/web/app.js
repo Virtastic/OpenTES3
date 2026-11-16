@@ -803,9 +803,11 @@ function stepRegistration() {
     <h5>Who can create an account?</h5>
     ${raw(choice('registration', 'open', 'Anyone',
       'Anyone who reaches the server can sign up.'))}
+    ${raw(choice('registration', 'invite', 'Only with an invite code',
+      'They sign up themselves, but only with the code this server makes for you. You get it, and a ready-made invite link, when you save.', 'Good default'))}
     ${raw(choice('registration', 'closed', 'Nobody, I will create the accounts',
       'Sign-ups refused. You add people from the Accounts page.'))}`,
-  { disabled: !answers.registration || answers.registration === 'invite',
+  { disabled: !answers.registration,
     need: 'Choose who may sign up.' });
   wireChoices();
 }
@@ -1443,7 +1445,7 @@ const LOGIN_LABEL = {
 };
 const REGISTRATION_LABEL = {
   open: 'Anyone can sign up',
-  invite: 'Invite code (removed; choose again in Setup)',
+  invite: 'Only with an invite code (the server makes it)',
   closed: 'Nobody, accounts are created by an admin',
 };
 const CONTENT_LABEL = {
@@ -1551,8 +1553,11 @@ function stepReview() {
       for (const p of Object.keys(answers.ssoCreds || {})) {
         answers.ssoCreds[p].redirectUri = `${publicOrigin()}/auth/${p}/callback`;
       }
-      await api('/setup', { method: 'POST', body: { ...answers, completed: true } });
+      const saved = await api('/setup', { method: 'POST', body: { ...answers, completed: true } });
       clearWizard();
+      // OT3-700: THE INVITE CODE THE SERVER JUST MADE, shown before the restart takes the page
+      // away. The Overview shows it again, with the link and a "New code" button.
+      if (saved && saved.inviteCode) await showInviteCode(saved.inviteCode);
       toast('Settings saved. Restarting the server…');
       await api('/restart', { method: 'POST' });
       // THE SAVE MAY HAVE MOVED THE FRONT DOOR. The hosting answer rewrites the proxy, and
@@ -1591,6 +1596,29 @@ function stepReview() {
       toast('Join link copied.');
     } catch { toast('Could not copy, select the link and copy it yourself.', 'danger'); }
   };
+}
+
+/** OT3-700: the wizard's finish screen for an invite-only server: the generated code and the
+ *  invite link, with a copy button, until the operator continues. */
+function showInviteCode(code) {
+  const origin = joinAddress() || location.origin;
+  const link = `${origin}/play?invite=${encodeURIComponent(code)}`;
+  return new Promise((resolve) => {
+    wizardShell(html`
+      <h5>Your invite code</h5>
+      <p>New players need this code once, when they first sign in. Send them the link: it carries
+        the code, so there is nothing to type.</p>
+      <p class="mb-2">Invite code: <code class="vt-mono" id="wzCode">${code}</code></p>
+      <pre class="vt-mono mb-1" id="wzInviteLink">${link}</pre>
+      <button class="btn btn-sm btn-outline-secondary" id="copyWzInvite">Copy link</button>
+      <p class="text-secondary small mt-3 mb-0">The Overview shows the code and the link again,
+        and makes a new code when you want old links to stop working.</p>`,
+    { back: false, next: 'Restart the server', onNext: () => resolve() });
+    $('#copyWzInvite').onclick = async () => {
+      try { await navigator.clipboard.writeText(link); toast('Invite link copied.'); }
+      catch { toast('Could not copy, select the link and copy it yourself.', 'danger'); }
+    };
+  });
 }
 
 /** Poll until the server answers again, then go to the overview. */
@@ -1903,16 +1931,24 @@ function renderPlatformOverview(o, stat, upText) {
       <td>${p.level ?? '-'}</td>${raw(layered ? html`<td class="vt-mono small">${p.layer || '-'}</td>` : '')}</tr>`).join('')
     : html`<tr><td colspan="${layered ? 4 : 3}" class="vt-empty">Nobody is playing right now.</td></tr>`;
 
-  // THE LINK TO SEND PEOPLE: the front door. (OT3-40: no invite code rides on it any more.)
-  const inviteLink = location.origin;
+  // THE LINK TO SEND PEOPLE. On an invite-only server (OT3-700) it carries the code, so a player
+  // just opens it and signs in; the server hands the code to owners only, and only owners see
+  // this card's code and its "New code" button.
+  let inviteCode = o.inviteCode || '';
+  const inviteLinkFor = (code) => (code ? `${location.origin}/play?invite=${encodeURIComponent(code)}` : location.origin);
+  let inviteLink = inviteLinkFor(inviteCode);
   const inviteCard = html`
     <div class="card card-outline card-success mb-3">
-      <div class="card-header"><h3 class="card-title">Join link</h3></div>
+      <div class="card-header"><h3 class="card-title">${inviteCode ? 'Invite link' : 'Join link'}</h3></div>
       <div class="card-body">
-        <p class="text-secondary small mb-2">Send this to players: they open it in a browser and sign in.</p>
+        <p class="text-secondary small mb-2">${inviteCode
+          ? 'Send this to anyone you want to let in. It carries the invite code, so they open it and sign in; nothing to type. A new player needs the code once; existing accounts are never asked. "New code" stops old links working for new players.'
+          : 'Send this to players: they open it in a browser and sign in.'}</p>
+        ${raw(inviteCode ? html`<p class="mb-2">Invite code: <code class="vt-mono" id="inviteCode">${inviteCode}</code></p>` : '')}
         <div class="d-flex gap-2 align-items-center">
           <code class="vt-mono text-break flex-grow-1" id="inviteLink">${inviteLink}</code>
           <button class="btn btn-sm btn-outline-secondary" id="copyInvite">Copy</button>
+          ${raw(inviteCode ? '<button class="btn btn-sm btn-outline-warning" id="rotateInvite">New code</button>' : '')}
         </div></div></div>`;
 
   view().innerHTML = html`
@@ -1935,6 +1971,24 @@ function renderPlatformOverview(o, stat, upText) {
       await navigator.clipboard.writeText(inviteLink);
       toast('Link copied.');
     } catch { toast('Could not copy, select the link and copy it yourself.', 'danger'); }
+  };
+  const rot = $('#rotateInvite');
+  if (rot) rot.onclick = async () => {
+    const ok = await confirmAction({
+      title: 'Make a new invite code?',
+      body: html`<p>The old code and every link carrying it stop working for new players at once.
+        Players who already have an account are not affected.</p>`,
+      danger: 'New code',
+    });
+    if (!ok) return;
+    try {
+      const r = await api('/invite/rotate', { method: 'POST' });
+      inviteCode = r.inviteCode;
+      inviteLink = inviteLinkFor(inviteCode);
+      $('#inviteCode').textContent = inviteCode;
+      $('#inviteLink').textContent = inviteLink;
+      toast('New invite code made. Send the new link.');
+    } catch (e) { toast(e.message, 'danger'); }
   };
   wireChecklist();
   // OT3-503: drain a layer into another (POST /admin/api/layers/drain, run as /layer drain in
@@ -4131,7 +4185,8 @@ async function pageAccounts() {
     const rows = accounts.map((a) => html`
       <tr>
         <td>${a.name}${raw(a.banned ? ' <span class="badge text-bg-danger">banned</span>' : '')}
-          ${raw(a.twoFactor ? ' <span class="badge text-bg-success">2FA</span>' : '')}</td>
+          ${raw(a.twoFactor ? ' <span class="badge text-bg-success">2FA</span>' : '')}
+          ${raw(a.invited ? ' <span class="badge text-bg-info" title="Came in with the invite code (OT3-700)">invited</span>' : '')}</td>
         <td class="text-secondary small">${a.username || '-'}</td>
         <td>${a.characters ?? 0}</td>
         <td>${a.rank}</td>
@@ -4148,6 +4203,8 @@ async function pageAccounts() {
         <td class="text-end text-nowrap">
           ${raw(a.banned && can('moderator')
             ? html`<button class="btn btn-sm btn-outline-secondary" data-unban="${a.name}">unban</button> ` : '')}
+          ${raw(can('owner')
+            ? html`<button class="btn btn-sm btn-outline-secondary" data-invited="${a.name}" data-on="${a.invited ? '1' : ''}">${a.invited ? 'uninvite' : 'mark invited'}</button> ` : '')}
           ${raw(can('owner')
             ? html`<button class="btn btn-sm btn-outline-secondary" data-pw="${a.name}">set password</button> ` : '')}
           ${raw(can('owner')
@@ -4197,6 +4254,18 @@ async function pageAccounts() {
           await api('/accounts/role', { method: 'POST', body: { name: sel.dataset.roleFor, role: sel.value } });
           toast(`Updated access for ${sel.dataset.roleFor}.`);
         } catch (e) { toast(e.message, 'danger'); render($('#accQ').value); }
+      };
+    });
+    // OT3-700: an account made before the invite code existed has no record of one. Marking it
+    // invited gives it what an invited account gets (the hosted files, when that is switched on).
+    view().querySelectorAll('[data-invited]').forEach((b) => {
+      b.onclick = async () => {
+        const invited = b.dataset.on !== '1';
+        try {
+          await api('/accounts/invited', { method: 'POST', body: { name: b.dataset.invited, invited } });
+          toast(invited ? `${b.dataset.invited} is marked invited.` : `${b.dataset.invited} is no longer marked invited.`);
+          render($('#accQ').value);
+        } catch (e) { toast(e.message, 'danger'); }
       };
     });
     view().querySelectorAll('[data-pw]').forEach((b) => {

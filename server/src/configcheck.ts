@@ -133,10 +133,14 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (providers.length && cfg.auth.allowPasswordLogin) add('auth.password', '[auth] allowPasswordLogin / requireSso', 'WARN',
     'password sign-in stays on beside SSO; it is honoured only for loopback, the sim peer and harness auth (auth/routes.ts:325), so on a public server it is a sign-in path nobody should use (gateway/frontdoor.ts:331 warns the same)',
     'requireSso = true (forces allowPasswordLogin off; the sim peer still authenticates by [server] password)');
-  if (cfg.login.allowRegistration) add('login.registration', '[login] allowRegistration', pt ? 'WARN' : 'INFO',
-    `open: anyone who reaches the URL and has a verified ${providers.length ? providers.join('/') : 'SSO'} account gets an account (auth/routes.ts:218; there is no invite code since OT3-40)${cfg.auth.allowPasswordLogin ? '; password registration likewise reaches only loopback/harness' : ''}`,
-    pt ? 'keep it on until every invited tester has signed in once, then set it false on the dashboard (existing accounts keep working)' : undefined);
+  if (cfg.login.allowRegistration && cfg.login.requireInvite) add('login.registration', '[login] allowRegistration / requireInvite', 'INFO',
+    `invite-only: a new account needs the server's invite code once (auth/invite.ts, OT3-700); ${cfg.login.inviteCode.trim() !== '' ? 'a code is set (owners read it on the dashboard overview)' : 'no code yet: the server generates one at boot'}`);
+  else if (cfg.login.allowRegistration) add('login.registration', '[login] allowRegistration', pt ? 'WARN' : 'INFO',
+    `open: anyone who reaches the URL and has a verified ${providers.length ? providers.join('/') : 'SSO'} account gets an account (auth/routes.ts, [login] requireInvite is off)${cfg.auth.allowPasswordLogin ? '; password registration likewise reaches only loopback/harness' : ''}`,
+    pt ? 'requireInvite = true (the server generates the code; owners hand out the invite link from the dashboard)' : undefined);
   else add('login.registration', '[login] allowRegistration', 'INFO', 'closed: only existing accounts sign in; a new tester gets "this server does not accept new accounts"');
+  if (cfg.content.serveToInvited) add('content.serve_invited', '[content] serveToInvited', 'INFO',
+    'on: accounts that redeemed the invite code read this server\'s own Data Files without uploading their ESMs (OT3-700; docs/LEGAL.md, DECISIONS-V2)');
   if (!providers.length) add('auth.providers', '[auth.google] / [auth.discord] enabled', 'ERROR',
     'no SSO provider is enabled: password sign-in reaches only loopback and the harness (auth/routes.ts:325), so no tester can sign in',
     'enable [auth.google] and/or [auth.discord] with clientId, redirectUri (secret via OMW_OIDC_<P>_SECRET)');

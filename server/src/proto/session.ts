@@ -49,6 +49,7 @@ export interface SessionRegister {
   account: string;
   password: string;
   serverPassword?: string;
+  inviteCode?: string; // OT3-700: required when [login] requireInvite is on (SSO is the player path)
   characterId?: string; // character slots: which character to play; absent = last played
 }
 export interface SessionLoginRequest {
@@ -201,6 +202,7 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
         account: str(o, 'account'),
         password: str(o, 'password'),
         ...(typeof o['serverPassword'] === 'string' ? { serverPassword: o['serverPassword'] } : {}),
+        ...(typeof o['inviteCode'] === 'string' ? { inviteCode: o['inviteCode'].slice(0, 128) } : {}),
         ...(charIdField(o)),
       };
     case 'SessionLoginRequest':

@@ -5,9 +5,8 @@
 // party), then one every twenty minutes. A ban is only worth something if minting the next
 // account costs more than a click.
 //
-// OT3-40: this file used to hold the invite passphrase gate as well. The invite code is gone
-// (a private-world concept); this limiter, and the H2 probation/verified-email rules, are the
-// signup abuse controls now.
+// The invite code gate (OT3-700, back after OT3-40 removed it) lives in auth/invite.ts; this
+// limiter, the invite code and the H2 probation/verified-email rules are the signup abuse controls.
 //
 // ponytail: in-memory and per process (a restart resets the budget).
 import { IpRateLimiter } from '../net/ratelimit';

@@ -96,6 +96,11 @@ export interface Account {
   dashboardRole?: DashboardRole;
   // TOTP shared secret (base32) for the PASSWORD login path. Absent = not enrolled.
   totpSecret?: string;
+  /** OT3-700: when this account redeemed the server's invite code (at sign-up, or later by
+   *  signing in through an invite link), or an owner marked it invited on the dashboard.
+   *  Absent = not invited, which every account made before OT3-700 is. With [content]
+   *  serveToInvited on, it may read the server's own /mwdata without uploading its ESMs. */
+  invitedAt?: string;
 }
 
 // Ordered least -> most privileged; `roleAtLeast` relies on the index.
@@ -876,6 +881,20 @@ export class AccountStore {
     const pwHash = await hash(password, ARGON2_OPTS);
     this.cache.set(name.toLowerCase(), account);
     this.mutate(account, (doc) => { doc.pwHash = pwHash; return 'ok'; });
+    return true;
+  }
+
+  /** OT3-700: mark (or unmark) an account invited. Written through, like a ban: it decides
+   *  what the account may download. False when the account does not exist. */
+  async setInvited(name: string, invited: boolean): Promise<boolean> {
+    const account = await this.get(name);
+    if (!account) return false;
+    this.cache.set(name.toLowerCase(), account);
+    this.mutate(account, (doc) => {
+      if (invited) doc.invitedAt ??= new Date().toISOString();
+      else delete doc.invitedAt;
+      return 'ok';
+    });
     return true;
   }
 

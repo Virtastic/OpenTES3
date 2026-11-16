@@ -183,10 +183,19 @@ downed = false
 
 [login]
 # Sign-up. true = anyone with a verified Google/Discord account who reaches the URL gets an
-# account (there is no invite code, OT3-40). false = closed, but testers who have not signed
-# in yet are refused. Recommended: true on Monday morning, false on the dashboard once every
-# invitee has signed in once.
+# account, unless requireInvite (below) asks for the invite code. false = closed, but testers
+# who have not signed in yet are refused.
 allowRegistration = true
+# OT3-700: a new account needs the invite code once. The server generates the code (never type
+# one here); owners copy the invite link from the dashboard overview. Existing accounts are never asked.
+# requireInvite = true
+# OT3-700: https link shown to a player without a code (e.g. the Discord invite).
+# inviteHelpUrl = ""
+
+[content]
+# OT3-700: true = an account that came in with the invite code plays from this server's own Data
+# Files with no ESM upload (default false; handing out the game has legal weight, docs/LEGAL.md).
+# serveToInvited = true
 
 [sharing]
 # Kill effects from bystanders. "observe" = counted and applied (no tester loses a stage; data

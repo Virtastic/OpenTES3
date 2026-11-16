@@ -29,6 +29,7 @@ import { IdentityStore, LoginTicketStore, SessionIndex, LockerSessionStore, reso
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { allowSignup } from './signup';
+import { checkInvite, inviteRequired } from './invite';
 import { setMwdataCookie } from '../data/locker-routes';
 
 const STATE_COOKIE = 'omwmp_oauth';
@@ -116,7 +117,8 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
   // provider wrote is ever reflected into the response.
   const fail = (req: IncomingMessage, res: ServerResponse, code: string, detail: string, ip: string): true => {
     log('warn', 'auth.sso_failed', { code, detail, ip });
-    if (code === 'signup_limited' || code === 'email_unverified' || code === 'registration_disabled')
+    if (code === 'signup_limited' || code === 'email_unverified' || code === 'registration_disabled'
+      || code === 'invite_required' || code === 'invite_locked')
       metrics.signupRefused.inc({ reason: code }); // OT3-192
     metrics.auth.inc({ op: 'sso', result: 'AUTH_FAILED' });
     const back = resolveReturn(config.auth.returnUrl, req, null);
@@ -165,6 +167,11 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         pending.returnUrl = origin === '' ? '' : `${origin}/admin`;
       } else {
         pending.returnUrl = resolveReturn(config.auth.returnUrl, req, url.searchParams.get('return'));
+        // OT3-700: the invite code rides the round trip (server-side, keyed by state) and is
+        // checked at the callback: required when the sign-in CREATES an account, redeemed
+        // (never required) when it signs in an existing one.
+        const invite = url.searchParams.get('invite');
+        if (invite !== null && invite.trim() !== '') pending.invite = invite.slice(0, 128);
       }
     }
     setCookie(res, STATE_COOKIE, started.state, {
@@ -219,6 +226,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
 
     // ---- login: resolve (iss,sub) to an account, creating one on first sight.
     const known = identities.get(identity.iss, identity.sub);
+    let redeemed = false; // OT3-700: this sign-in presented the right invite code
     if (!known) {
       if (!config.login.allowRegistration)
         return fail(req, res, 'registration_disabled', 'this server does not accept new accounts', ip);
@@ -226,7 +234,19 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
       // then), so an unverified throwaway is refused.
       if (!identity.email)
         return fail(req, res, 'email_unverified', 'a new account needs a verified email at the provider', ip);
-      // Last, so a refused email does not spend the budget.
+      // OT3-700: an invite-only server. Budgeted per IP, per identity and server-wide
+      // (auth/invite.ts); a sign-in with no code spends nothing.
+      if (inviteRequired(config)) {
+        const invite = checkInvite(config.login.inviteCode, pending.invite,
+          [`ip:${ip}`, `id:${identity.iss}|${identity.sub}`]);
+        if (invite === 'locked')
+          return fail(req, res, 'invite_locked', 'too many invite code attempts', ip);
+        if (invite === 'wrong')
+          return fail(req, res, 'invite_required', pending.invite?.trim()
+            ? `wrong invite code (${pending.invite.trim().length} chars)` : 'no invite code', ip);
+        redeemed = true;
+      }
+      // Last, so a wrong invite or a refused email does not spend the budget.
       if (!allowSignup(ip))
         return fail(req, res, 'signup_limited', 'too many new accounts from this address', ip);
     }
@@ -241,6 +261,26 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     // account at ticket redemption, in connection.ts.
     if (bans.isAccountBanned(resolved.accountKey) || (await accounts.get(resolved.accountKey))?.banned)
       return fail(req, res, 'banned', `banned account ${resolved.accountKey} attempted an SSO login`, ip);
+
+    // OT3-700: THE INVITE IS RECORDED ON THE ACCOUNT, so the hosted-files grant ([content]
+    // serveToInvited) can find it. A new account that passed the gate above is invited. An
+    // EXISTING account (or a sign-up on a server that does not require the code) that came
+    // through an invite link redeems it here: never required, a wrong code only logged, and
+    // charged only while the account is not invited yet.
+    if (!pending.adminMode) {
+      const acc = await accounts.get(resolved.accountKey);
+      if (acc && acc.invitedAt === undefined) {
+        if (!redeemed && pending.invite && config.login.inviteCode.trim() !== '') {
+          const r = checkInvite(config.login.inviteCode, pending.invite, [`ip:${ip}`, `id:${identity.iss}|${identity.sub}`]);
+          if (r === 'ok') redeemed = true;
+          else log('warn', 'auth.invite_redeem_refused', { account: resolved.accountKey, result: r, ip });
+        }
+        if (redeemed) {
+          await accounts.setInvited(resolved.accountKey, true);
+          log('info', 'auth.invite_redeemed', { account: resolved.accountKey, created: resolved.created });
+        }
+      }
+    }
 
     // ---- dashboard sign-in: an admin session, not a game ticket.
     if (pending.adminMode) {
@@ -393,6 +433,11 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         providers: oidc.enabledProviders(),
         allowPasswordLogin: config.auth.allowPasswordLogin,
         allowRegistration: config.login.allowRegistration,
+        // OT3-700: whether a NEW account needs the invite code. A flag, never the code: the page
+        // asks for it and sends it as ?invite= on /auth/<provider>/start.
+        inviteRequired: inviteRequired(config),
+        // Only a public link (an https URL), so a typo cannot turn the sign-in page into an open redirect.
+        inviteHelpUrl: /^https:\/\/[^\s"<>]+$/.test(config.login.inviteHelpUrl) ? config.login.inviteHelpUrl : '',
       });
       return true;
     }

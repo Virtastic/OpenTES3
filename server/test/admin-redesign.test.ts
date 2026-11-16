@@ -5,12 +5,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
 import { readDashboardTree, saveTree } from '../src/net/admin/settings-store';
-import { DASHBOARD_FILE } from '../src/config';
 import { validAccountName, accountNameProblem } from '../src/core/accounts';
 import { normaliseDomain } from '../src/net/admin/setup-check';
 
@@ -417,15 +416,23 @@ test('registration is its own answer', async (t) => {
   let written = readDashboardTree(dataDir) as { login?: Record<string, unknown> };
   assert.equal(written.login?.allowRegistration, true, 'open sign-ups stay open');
 
-  // OT3-40: an old page's invite answer changes nothing, and a code an earlier wizard wrote
-  // is dropped on the next save rather than left in config.
-  writeFileSync(join(dataDir, DASHBOARD_FILE), '[login]\nallowRegistration = true\ninviteCode = "friends-only"\n');
-  assert.equal((await call('/setup', { method: 'POST', token, body: {
+  // OT3-700: "only with an invite code" is an answer again, and the SERVER makes the code: a
+  // code the page sends is ignored, the answer comes back with the generated one (the finish
+  // screen shows it), and re-running the wizard keeps it so links already sent still work.
+  const inv = await call('/setup', { method: 'POST', token, body: {
     deploymentMode: 'multiplayer', registration: 'invite', inviteCode: 'friends-only', completed: true,
-  } })).status, 200);
+  } });
+  assert.equal(inv.status, 200);
+  const { inviteCode } = await inv.json() as { inviteCode?: string };
+  assert.match(inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated, not the typed one');
   written = readDashboardTree(dataDir) as { login?: Record<string, unknown> };
   assert.equal(written.login?.allowRegistration, true);
-  assert.equal('inviteCode' in (written.login ?? {}), false, 'the stale code is dropped');
+  assert.equal(written.login?.requireInvite, true);
+  assert.equal(written.login?.inviteCode, inviteCode);
+  const rerun = await (await call('/setup', { method: 'POST', token, body: {
+    deploymentMode: 'multiplayer', registration: 'invite', completed: true,
+  } })).json() as { inviteCode?: string };
+  assert.equal(rerun.inviteCode, inviteCode, 're-answering keeps the code');
 
   // And closed really is closed.
   assert.equal((await call('/setup', { method: 'POST', token, body: {
@@ -433,6 +440,46 @@ test('registration is its own answer', async (t) => {
   } })).status, 200);
   written = readDashboardTree(dataDir) as { login?: Record<string, unknown> };
   assert.equal(written.login?.allowRegistration, false, 'multiplayer can be closed too');
+  assert.equal(written.login?.requireInvite, false, 'closed needs no code');
+});
+
+// OT3-700: owners see the code (the overview's invite link) and rotate it; nobody else sees it,
+// the settings page never offers it as a text box, and an owner can mark an account invited.
+test('the invite code: owner-only on the overview, rotated by the server, never a settings field', async (t) => {
+  const { call, token } = await boot(t, { login: { requireInvite: true } });
+  const ov = await (await call('/overview', { token })).json() as { inviteCode?: string };
+  assert.match(ov.inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated at boot, shown to the owner');
+
+  assert.equal((await call('/accounts/create', {
+    method: 'POST', token, body: { name: 'Watcher', password: 'a-long-enough-passphrase', role: 'moderator' },
+  })).status, 200);
+  const mod = await (await call('/login', { method: 'POST', body: { name: 'Watcher', password: 'a-long-enough-passphrase' } })).json() as { token: string };
+  const modView = await (await call('/overview', { token: mod.token })).text();
+  assert.doesNotMatch(modView, /inviteCode/, 'a moderator never sees the code');
+  assert.equal((await call('/invite/rotate', { method: 'POST', token: mod.token })).status, 403);
+
+  const rot = await call('/invite/rotate', { method: 'POST', token });
+  assert.equal(rot.status, 200);
+  const { inviteCode } = await rot.json() as { inviteCode: string };
+  assert.notEqual(inviteCode, ov.inviteCode);
+  assert.equal((await (await call('/overview', { token })).json() as { inviteCode?: string }).inviteCode, inviteCode,
+    'the new code is live in this process');
+
+  const settings = await (await call('/settings', { token })).json() as { sections: { name: string; fields: { key: string }[] }[] };
+  const login = settings.sections.find((x) => x.name === 'login');
+  assert.ok(login?.fields.some((f) => f.key === 'requireInvite'));
+  assert.ok(!login?.fields.some((f) => f.key === 'inviteCode'), 'the code is generated, never typed');
+
+  assert.equal((await call('/accounts/create', {
+    method: 'POST', token, body: { name: 'Friend', password: 'a-long-enough-passphrase', role: '' },
+  })).status, 200);
+  const row = async () => ((await (await call('/accounts', { token })).json()) as
+    { accounts: { name: string; invited: boolean }[] }).accounts.find((a) => a.name === 'Friend');
+  assert.equal((await row())?.invited, false, 'an account made by hand is not invited');
+  assert.equal((await call('/accounts/invited', { method: 'POST', token: mod.token, body: { name: 'Friend', invited: true } })).status, 403);
+  assert.equal((await call('/accounts/invited', { method: 'POST', token, body: { name: 'Friend', invited: true } })).status, 200);
+  assert.equal((await row())?.invited, true);
+  assert.equal((await call('/accounts/invited', { method: 'POST', token, body: { name: 'Nobody', invited: true } })).status, 404);
 });
 
 test('S3 credentials are asked for in the browser, stored, and masked on read', async (t) => {

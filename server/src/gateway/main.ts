@@ -24,6 +24,7 @@ import { AdminSessionStore } from '../auth/identities';
 import { VERSION } from '../version';
 import { notifyFromLog } from '../net/admin/notify';
 import { loadConfig } from '../config';
+import { ensureInviteCode } from '../auth/invite';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { log, enableFileLog } from '../log';
 import { metrics } from '../metrics';
@@ -72,6 +73,9 @@ enableFileLog(sharedDir);
 // One config drives the gateway and every world it spawns; read it once, here, so the
 // capacity numbers below are derived from it rather than from parallel defaults.
 const config = loadConfig(sharedDir, undefined, sharedDir);
+// OT3-700: an invite-only server with no code yet gets one, written to the dashboard layer
+// BEFORE the front door and the worlds read the config (they load the same shared files).
+ensureInviteCode(sharedDir, config, sharedDir);
 // OT3-278: who the client is behind several proxies (net/http.ts clientIp).
 configureProxyTrust(config.limits);
 // OT3-304: the deploy profile check as one summary line (the worlds log theirs with the tables).
@@ -215,6 +219,7 @@ const adminRoute = gatewayAdminRoutes({
     process.kill(process.pid, 'SIGTERM');
   },
   maintenance,
+  onInviteCode: (code) => frontDoor.setInviteCode(code), // OT3-700: the door checks the new code at once
   // OT3-503 slice 4: the layer routes (proxy to one layer, drain, move).
   ...(layers && layerLeases ? { layers: { isLayer: (id: string) => layers.isLayer(id), leases: layerLeases } } : {}),
 });

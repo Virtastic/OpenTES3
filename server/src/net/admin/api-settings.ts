@@ -13,6 +13,7 @@ import { ENUM_OPTIONS } from '../../config';
 import { readDashboardTree, saveSection, saveTree, type Tree } from './settings-store';
 import { SECTION_HELP, helpFor } from './help';
 import { normaliseDomain } from './setup-check';
+import { generateInviteCode } from '../../auth/invite';
 
 /** Sections grouped for the nav. Anything not listed still renders, under "Other". */
 export const SECTION_GROUPS: { group: string; sections: string[]; note?: string }[] = [
@@ -81,6 +82,10 @@ export const DERIVED_FIELDS = [
   // would change nothing at all while looking exactly like it had, which is worse than not
   // offering it — the real knobs are on this same page, one section away.
   'setup.storage', 'setup.loginMethods', 'setup.registration',
+  // OT3-700: THE INVITE CODE IS GENERATED, NEVER TYPED. The overview's invite card shows it to
+  // owners and its "New code" button rotates it (POST /admin/api/invite/rotate); a text box
+  // here would invite a guessable one.
+  'login.inviteCode',
   // THE SHAPE OF THE DEPLOYMENT. Every one of these was editable here, as a text box, and
   // each is a decision the wizard walks an operator through with context and consequences —
   // then acts on: deploymentMode decides which PROGRAM the container runs (the marker file
@@ -163,7 +168,7 @@ export const DERIVED_FIELDS = [
 // added is masked because of what it is called rather than because it was remembered.
 const SECRET_RE = /pass|secret|token|apikey|webhook|credential|accesskey/i;
 // Fields whose name gives nothing away. Keep this short; prefer naming things clearly.
-const SECRET_KEYS = new Set<string>([]);
+const SECRET_KEYS = new Set<string>(['inviteCode']);
 export const SECRET_MASK = '••••••••';
 
 function isSecret(_section: string, key: string): boolean {
@@ -417,7 +422,7 @@ export interface WizardAnswers {
   /** Which login methods players may use. */
   loginMethods?: string[];
   /** Who may create an account. Independent of deploymentMode. */
-  registration?: 'open' | 'closed';
+  registration?: 'open' | 'invite' | 'closed';
   /** Step 4: extra dashboard accounts are created through the accounts API, not here. */
   owners?: string[];
   /** Step 5: which game content this server expects. */
@@ -451,7 +456,7 @@ export function applyWizard(
   dataDir: string,
   a: WizardAnswers,
   sharedDir?: string,
-): { ok: true } | { ok: false; error: string } {
+): { ok: true; inviteCode?: string } | { ok: false; error: string } {
   if (a.deploymentMode !== undefined && a.deploymentMode !== 'multiplayer') {
     return { ok: false, error: `deploymentMode "${String(a.deploymentMode)}" is not offered: `
       + 'this server runs one shared multiplayer world.' };
@@ -488,7 +493,7 @@ export function applyWizard(
   if (a.deploymentMode) set('setup', 'deploymentMode', a.deploymentMode);
   if (a.storage) set('setup', 'storage', a.storage);
   if (a.loginMethods) set('setup', 'loginMethods', a.loginMethods.filter((m) => typeof m === 'string'));
-  if (a.registration === 'open' || a.registration === 'closed') set('setup', 'registration', a.registration);
+  if (a.registration === 'open' || a.registration === 'invite' || a.registration === 'closed') set('setup', 'registration', a.registration);
   if (a.completed) set('setup', 'completed', true);
 
   if (a.owners && a.owners.length > 0) {
@@ -499,14 +504,18 @@ export function applyWizard(
   // WHO MAY SIGN UP IS ITS OWN ANSWER, not a side effect of the deployment mode. Deriving it
   // meant choosing "single player" silently closed registration, a decision the operator
   // never made and could not see, on a server other people may well be playing on.
-  // OT3-40: there is no invite-only answer any more (an old page sending 'invite' changes
-  // nothing), and a code an earlier wizard wrote is dropped rather than left to warn forever.
-  if (a.registration === 'open') merge('login', { allowRegistration: true });
-  else if (a.registration === 'closed') merge('login', { allowRegistration: false });
-  const login = next['login'] as Tree | undefined;
-  if (login && ('inviteCode' in login || 'inviteHelpUrl' in login)) {
-    const { inviteCode: _c, inviteHelpUrl: _u, ...rest } = login;
-    next['login'] = rest;
+  // OT3-700 (reversing OT3-40): "only with an invite code" is an answer again, and the SERVER
+  // makes the code: crypto-random, generated here once and kept across re-runs of the wizard
+  // (re-answering must not break the links already sent). Rotating it is the dashboard's
+  // "New code" button. Open and closed switch the requirement off and keep the code, so an
+  // invite link already out still redeems the hosted-files grant ([content] serveToInvited).
+  let inviteCode: string | undefined;
+  if (a.registration === 'open') merge('login', { allowRegistration: true, requireInvite: false });
+  else if (a.registration === 'closed') merge('login', { allowRegistration: false, requireInvite: false });
+  else if (a.registration === 'invite') {
+    const have = String(((next['login'] as Tree | undefined)?.inviteCode as string | undefined) ?? '').trim();
+    inviteCode = have !== '' ? have : generateInviteCode();
+    merge('login', { allowRegistration: true, requireInvite: true, inviteCode });
   }
 
   if (a.loginMethods) {
@@ -573,5 +582,8 @@ export function applyWizard(
     set('locker', 'endpoint', ''); // empty endpoint = this server's own disk
   }
 
-  return saveTree(dataDir, next, sharedDir);
+  const saved = saveTree(dataDir, next, sharedDir);
+  // OT3-700: the invite code goes back to the owner who ran the wizard (the finish screen shows
+  // it with the link); never to the log.
+  return saved.ok && inviteCode !== undefined ? { ok: true, inviteCode } : saved;
 }

@@ -61,7 +61,10 @@ export const HELP: Record<string, FieldHelp> = {
   },
 
   // --- login ----------------------------------------------------------------------------
-  'login.allowRegistration': { text: 'Off means nobody new can sign up; existing accounts still work.' },
+  'login.allowRegistration': { text: 'Off means nobody new can sign up; existing accounts still work. Use the invite code for a closed group instead.' },
+  'login.requireInvite': { text: 'On: a new player needs the invite code once, when their first sign-in creates the account. Existing accounts are never asked. The server generates the code; the Overview shows it, with the invite link and a button for a new one.' },
+  'login.inviteHelpUrl': { text: 'Where a player without a code gets one (a Discord invite, say). Shown on the sign-in page. https links only.' },
+  'content.serveToInvited': { text: 'On: accounts that came in with the invite code play from this server\'s own Morrowind files, with no upload. Off (the default): every player proves they own the game by uploading Morrowind.esm, Tribunal.esm and Bloodmoon.esm. Handing out the game has legal weight (docs/LEGAL.md).' },
   // Not offered any more — a handle is always required (see DERIVED_FIELDS). Kept because the
   // wizard explains the same thing when it asks for the first account.
   'login.requireProfile': { text: 'Every player sets an email and a public username before entering the world. This is always on: the username is what other players see, and without one the only name the server has for somebody is their login identifier.' },

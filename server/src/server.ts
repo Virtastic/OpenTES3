@@ -11,7 +11,7 @@ import { join, dirname } from 'node:path';
 import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
 import { logProfileCheck } from './configcheck';
-import { AccountStore, setReservedNpcNames } from './core/accounts';
+import { AccountStore, setReservedNpcNames, roleAtLeast } from './core/accounts';
 import { ContentTable, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
@@ -97,6 +97,7 @@ import { createHttpServer, configureProxyTrust, gateAdmin, type HttpRoute } from
 import { OidcService } from './auth/oidc';
 import { IdentityStore, LoginTicketStore, SessionIndex } from './auth/identities';
 import { createAuthRoutes } from './auth/routes';
+import { ensureInviteCode, inviteRequired } from './auth/invite';
 import { ensureVanillaManifest } from './data/vanilla-manifest';
 import { Locker, loadVanillaManifest } from './data/locker';
 import { lockerStorageFrom, blobRoutes, FsStorage, lockerPublicBase, requestBase } from './data/fsstorage';
@@ -110,7 +111,7 @@ type SaveStorageLike = {
 };
 import { presentMods, readModDoc, resolveMods, setAllowLuaMods } from './core/mods';
 import { eraseSaves } from './data/save-routes';
-import { lockerRoutes, esmOwnerGate } from './data/locker-routes';
+import { lockerRoutes, esmOwnerGate, invitedGrant } from './data/locker-routes';
 import { LockerSessionStore, AdminSessionStore } from './auth/identities';
 import { IpConnTracker, IpRateLimiter } from './net/ratelimit';
 import { disconnectMsg } from './proto/session';
@@ -262,6 +263,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // from the shared dir too (below) so 500MB of Morrowind is not copied per world.
   const config = loadConfig(opts.dataDir, opts.configOverride, sharedDir);
   assertMultiplayer(config);
+  // OT3-700: a standalone invite-only server with no code generates one. Under the gateway
+  // (a separate shared dir) the gateway did it before spawning this world.
+  if (sharedDir === opts.dataDir) ensureInviteCode(opts.dataDir, config);
   // OT3-278: who the client is behind several proxies (net/http.ts clientIp).
   configureProxyTrust(config.limits);
   // OT3-278: the harness's triage lines (core/triage.ts) stay at debug on a real server.
@@ -1768,6 +1772,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // The web dashboard. Its three original endpoints keep their exact shapes (scripts point
   // at them); everything else is new surface gated on account roles rather than the shared
   // token, which now survives only as an automation credential.
+  // OT3-700: invited accounts read the hosted copy while [content] serveToInvited is on.
+  const hostedGrant = invitedGrant(accounts, () => config.content.serveToInvited);
   const adminRoutes = adminDashboardRoutes({
     // OT3-293: "/" is the chooser when this server holds the player app (no Caddy in front).
     ...(clientDir ? { chooser: chooserRoute({ clientDir, singlePlayer: () => config.setup.singlePlayer }) } : {}),
@@ -1926,8 +1932,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       status: () => tablesStatus(),
       regenerate: () => regenerateTables({ sharedDir, dataDir: gameDataDir(sharedDir), list: tablesListNow(), buildId: `server-${VERSION}`, encoding: config.content.encoding }),
     },
-    overview: async () => ({
+    overview: async (role) => ({
       world: { id: worldId, mode: 'public' },
+      // OT3-700: the invite code, owners only (the overview's invite link), as the gateway's.
+      ...(roleAtLeast(role, 'owner') && inviteRequired(config) ? { inviteCode: config.login.inviteCode } : {}),
       // OT3-278 (tables): which table set runs and whether it fits this world.
       tables: tablesStatus(),
       maxPlayers: config.server.maxPlayers,
@@ -2073,7 +2081,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // launcher prompt for a join password that nothing would ever verify — a door with no
     // lock and no handle. There is no player-facing server password in this protocol.
     requiresPassword: false,
-    allowsRegistration: config.login.allowRegistration,
+    allowsRegistration: config.login.allowRegistration && !config.login.requireInvite, // OT3-700: invite-only is not open
     playerCount: roster.humansInWorld().length,
     connectedCount: roster.humanCount, // F3: keeps a world alive while a player is loading / at chargen
     // Live, not configured: the supervisor's own count of running engines. One peer carries
@@ -2125,10 +2133,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       allowStockSwap: () => config.content.allowStockSwap,
       meshCleanup: () => config.engine.meshCleanup,
       dataOrigin: () => config.content.dataOrigin,
-      mayServe: esmOwnerGate(locker, lockerSessions),
+      mayServe: esmOwnerGate(locker, lockerSessions, hostedGrant),
     }),
     lockerRoutes({
-      locker, sessions: lockerSessions,
+      locker, sessions: lockerSessions, hostedGrant,
       eraseSaves: (acct) => eraseSaves(sharedDir, acct, lockerStorage),
       baseFor: (req) => requestBase(req, config.locker.hosts, lockerBase),
     }),

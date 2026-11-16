@@ -175,6 +175,7 @@ const ACK_DELAY_MS = 200;
 const ACK_FORCE_MS = 3_000;
 import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
+import { checkInvite, inviteRequired } from '../auth/invite';
 import { metrics } from '../metrics';
 import { refusals } from '../core/refusals';
 import type { CellWater } from '../core/cellwater';
@@ -2523,6 +2524,17 @@ export class Connection implements Peer {
     if (!cfg.allowRegistration && !this.systemAuthAllowed()) {
       this.authFail('register', 'AUTH_FAILED', 'registration is disabled');
       return;
+    }
+    // OT3-700: the same invite gate and guess budget as SSO sign-up (auth/invite.ts), keyed by
+    // address. The sim peer and harness auth (a loopback test affordance) are exempt; the sim
+    // peer is checked first so it never spends anyone's budget.
+    if (inviteRequired(this.ctx.config) && !this.systemAuthAllowed() && !cfg.allowHarnessAuth) {
+      const invite = checkInvite(cfg.inviteCode, msg.inviteCode, [`ip:${this.ip}`]);
+      if (invite !== 'ok') {
+        this.authFail('register', 'AUTH_FAILED',
+          invite === 'locked' ? 'too many invite code attempts; try again later' : 'invalid invite code');
+        return;
+      }
     }
     if (this.refuseIfBanned('register', msg.account)) return;
     if (this.refuseHarnessAuth('register', msg.password)) return;

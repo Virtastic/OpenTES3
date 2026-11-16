@@ -284,8 +284,24 @@ test('pages name their /admin/static assets by content hash (an edge cache canno
     'a missing file is left alone');
 });
 
-test('the front door asks for no invite code (OT3-40)', () => {
-  assert.doesNotMatch(play, /inviteRequired|inviteHelpUrl|invite_required|invite_locked|id="inviteCode"/);
+// OT3-700: the invite code is back (reversing OT3-40), on the themed sign-in page.
+test('a refused invite says where to get one', () => {
+  // The refusal note REPLACES the invite form's note (note() sets innerHTML), so the help link the
+  // form showed vanished exactly when a player needed it (v1 prod 2026-10-19: 36 refusals).
+  assert.match(play, /note\(said \? esc\(said\) \+ \(code === 'invite_required' \? helpLink : ''\)/,
+    'the invite_required refusal must carry the invite help link');
+  assert.ok(play.indexOf('const helpLink') < play.indexOf("const err = /[#&]mperror="),
+    'helpLink is defined before the refusal note uses it');
+});
+
+test('the invite link pre-fills the code, a typed one rides every provider link, and the field wears the theme', () => {
+  assert.match(play, /new URLSearchParams\(location\.search\)\.get\('invite'\)/, '/play?invite=CODE is read');
+  assert.match(play, /u\.searchParams\.set\('invite', code\)/, 'the code rides /auth/<provider>/start?invite=');
+  assert.match(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
+  assert.match(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
+  // A stale code is forgotten before the links are drawn (v1 s176).
+  assert.ok(play.indexOf("sessionStorage.removeItem('omwmp:invite')") < play.indexOf('const carry'),
+    'a refused code is dropped before the links are built');
 });
 
 test('the front door: sign-in buttons are never greyed, a lost state cookie retries once, Chromium only', () => {

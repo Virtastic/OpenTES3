@@ -47,6 +47,8 @@
 //   GET  /admin/api/signups?days=      [moderator] new accounts, probation, limiter, shared IPs, bans (OT3-192)
 //   GET  /admin/api/accounts           [moderator]
 //   POST /admin/api/accounts/role      [owner]
+//   POST /admin/api/accounts/invited   [owner]     OT3-700: mark/unmark an account invited
+//   POST /admin/api/invite/rotate      [owner]     OT3-700: generate a new invite code
 //   POST /admin/api/accounts/password  [owner]     set a player's password (forgot it)
 //   POST /admin/api/accounts/delete    [owner]     the GDPR erasure path
 //   GET  /admin/api/sessions           [owner]
@@ -74,6 +76,8 @@ import { settingsView, applySection, applyWizard, type WizardAnswers } from './a
 import { checkDomain, normaliseDomain, VERIFY_PATH, VERIFY_NONCE } from './setup-check';
 import { readDashboardTree } from './settings-store';
 import { writeCaddyfile } from './caddy-config';
+import { writeInviteCode, inviteRequired } from '../../auth/invite';
+import type { Config } from '../../config';
 import {
   modsView, saveMods, uploadBundle, uploadContent, gameDataWritable, MAX_UPLOAD_BYTES,
 } from './api-mods';
@@ -155,6 +159,9 @@ export interface AdminDeps {
   clientDir?: string;
   maintenance: { get(): { on: boolean; message: string }; set(on: boolean, message: string): void };
   restart(reason: string): void;
+  /** OT3-700: a rotated invite code, for processes holding their own copy of the config (the
+   *  gateway's front door). This process's config() object is updated by the route itself. */
+  onInviteCode?(code: string): void;
   /** OT3-37: restart the region sim peers one at a time (the world stays up). Returns the
    *  regions it will roll, or 'busy' while a roll is in flight; the roll runs on and logs. */
   rollingRestartPeers?(): string[] | 'busy';
@@ -857,7 +864,8 @@ export function adminRoutes(deps: AdminDeps) {
       });
       if (body.completed === true) setupCompletedNow = true;
       log('info', 'admin.setup_applied', { by: ctx.accountKey, mode: body.deploymentMode });
-      json(res, 200, { ok: true, restartRequired: true });
+      // OT3-700: the generated invite code, for the wizard's finish screen (owner only, as here).
+      json(res, 200, { ok: true, restartRequired: true, ...(result.inviteCode ? { inviteCode: result.inviteCode } : {}) });
       return true;
     }
 
@@ -1153,6 +1161,7 @@ export function adminRoutes(deps: AdminDeps) {
           dashboardRole: a.dashboardRole ?? null,
           banned: !!a.banned,
           twoFactor: !!a.totpSecret,
+          invited: a.invitedAt !== undefined, // OT3-700
           createdAt: a.createdAt,
           lastSeenAt: a.lastSeenAt,
           characters: (a.characters ?? []).length,
@@ -1204,6 +1213,38 @@ export function adminRoutes(deps: AdminDeps) {
       log('warn', 'admin.account_created',
         { account: name.toLowerCase(), role: role || '(player)', by: ctx.accountKey });
       json(res, 200, { ok: true, name, role });
+      return true;
+    }
+    // OT3-700: mark an existing account invited (or take it back). Accounts made before the
+    // invite code existed have no record of one; this is the owner's way to grant them what
+    // an invited account gets ([content] serveToInvited). A player can also redeem the code
+    // themselves by signing in through the invite link.
+    if (method === 'POST' && path === '/admin/api/accounts/invited') {
+      const ctx = await gate(req, res, auth, 'owner');
+      if (!ctx) return true;
+      const body = await readJson<{ name?: string; invited?: boolean }>(req, res);
+      if (body === undefined) return true;
+      const name = String(body.name ?? '');
+      if (!await deps.accounts.setInvited(name, body.invited === true)) {
+        json(res, 404, { error: 'no such account' }); return true;
+      }
+      await deps.accounts.flush();
+      log('info', 'admin.invited_changed', { account: name.toLowerCase(), invited: body.invited === true, by: ctx.accountKey });
+      json(res, 200, { ok: true });
+      return true;
+    }
+    // OT3-700: a new invite code, generated here (nobody types one). Old links stop working at
+    // once in this process and the front door; accounts already invited keep their status.
+    // The code goes back to the owner who asked and nowhere else (not to the log).
+    if (method === 'POST' && path === '/admin/api/invite/rotate') {
+      const ctx = await gate(req, res, auth, 'owner');
+      if (!ctx) return true;
+      const cfg = deps.config() as Config;
+      const code = writeInviteCode(deps.dataDir, cfg, deps.sharedDir);
+      if (code === undefined) { json(res, 500, { error: 'Could not save the new code. The data folder may be read-only or full.' }); return true; }
+      deps.onInviteCode?.(code);
+      log('warn', 'admin.invite_rotated', { by: ctx.accountKey });
+      json(res, 200, { ok: true, inviteCode: code, required: inviteRequired(cfg) });
       return true;
     }
     if (method === 'POST' && path === '/admin/api/accounts/role') {

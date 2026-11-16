@@ -3844,7 +3844,7 @@ window.omw = (function(){
            // silent game with no way to add them. Anything the server lists as needed and the
            // account does not have re-opens the wizard, which now takes a single folder pick.
            var have = (files||[]).map(function(f){ return f.name.toLowerCase(); });
-           var needed, neededFailed = null;
+           var needed, neededFailed = null, lkInvited = false;
            try {
              var nres = await api('/locker/needed');
              if (!nres.ok) throw new Error('HTTP '+nres.status);
@@ -3853,6 +3853,9 @@ window.omw = (function(){
              // The server hosts the game and the locker only proves ownership.
              // Uploaded-but-unverified does not count, so ask again.
              if (!nj.owned) { files = []; have = []; }
+             // OT3-700: an account that came in with the invite code, on a server that hands
+             // its own files to invited accounts: nothing to upload, boot the hosted copy.
+             lkInvited = nj.owned === true && nj.grant === 'invited';
            }
            catch(e){
              // Silent failure here used to mean "no prompt, ever" — the account would keep
@@ -3885,7 +3888,9 @@ window.omw = (function(){
            // What the optional flag changes is that the offer is DECLINABLE, not that it stops
            // being made: `missingReq` is what may hold the player here against their will.
            var missingReq = missing.filter(needs);
-           if (!files || !files.length){
+           if (lkInvited){
+             append('[locker] invited account: this server provides the game files.');
+           } else if (!files || !files.length){
              if (!needed.length) {
                return bounce(neededFailed
                  ? 'Your sign-in could not be verified (' + neededFailed + '). Please sign in again.'

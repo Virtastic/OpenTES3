@@ -110,6 +110,21 @@
   }
 
   let out = '';
+  // THE INVITE LINK (OT3-700). An invite-only server checks the code when an SSO sign-in would
+  // create a new account. The link the dashboard hands out is /play?invite=<code>, so an invited
+  // player never types it. Kept for the tab, so a redirect that drops the query does not lose it.
+  // A returning player who comes through the link redeems it too (the server never asks them).
+  let invited = new URLSearchParams(location.search).get('invite') || '';
+  try {
+    if (invited) sessionStorage.setItem('omwmp:invite', invited);
+    else invited = sessionStorage.getItem('omwmp:invite') || '';
+  } catch { /* storage blocked: the query is all there is */ }
+  // A REFUSED INVITE IS A STALE ONE, forgotten BEFORE the links are drawn: the refusal lands
+  // back here, and re-reading the stored code put the same wrong code on every link (v1 s176).
+  if (/[#&]mperror=invite_required(&|$)/.test(location.hash)) {
+    invited = '';
+    try { sessionStorage.removeItem('omwmp:invite'); } catch { /* blocked */ }
+  }
   if (providers.length) {
     // The theme's large buttons, the first (Google, in NICE's order) as the primary one.
     providers.forEach((p, i) => {
@@ -123,9 +138,46 @@
     if (!a) return;
     try { sessionStorage.setItem('omwmp:prov', a.href); } catch { /* blocked */ }
   });
+  // The code rides on every provider link as ?invite= (checked server-side, never stored there).
+  const carry = (code) => {
+    for (const a of box.querySelectorAll('a.prov')) {
+      const u = new URL(a.href);
+      if (code) u.searchParams.set('invite', code); else u.searchParams.delete('invite');
+      a.href = u.href;
+    }
+  };
+  if (invited) carry(invited.trim());
+
+  // WHERE TO GET A CODE: shown on the invite form AND on a refused sign-in (the refusal note
+  // replaces the form's note, so it must carry the link too: v1 prod 2026-10-19).
+  const helpLink = typeof auth.inviteHelpUrl === 'string' && /^https:\/\//.test(auth.inviteHelpUrl)
+    ? ` <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Get an invite code here.</a>` : '';
+  const help = helpLink || ' Ask whoever runs it for the invite code.';
   if (auth.allowRegistration === false) {
     note('This server is not taking new players: sign-in works for existing accounts, but new '
       + 'ones cannot be created here.');
+  } else if (auth.inviteRequired && !invited) {
+    // NEW PLAYERS TYPE THE CODE when it did not come in a link (a Discord post, a friend reading
+    // it out). It then rides on every provider link exactly as a link's would.
+    const form = document.createElement('form');
+    form.id = 'inviteForm';
+    form.className = 'mw-field';
+    form.innerHTML = '<label for="inviteCode">Invite code (new players only)</label>'
+      + '<input class="mw-input" id="inviteCode" name="invite" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="128">';
+    box.prepend(form);
+    const apply = () => {
+      const code = String($('#inviteCode').value || '').trim();
+      try { if (code) sessionStorage.setItem('omwmp:invite', code); else sessionStorage.removeItem('omwmp:invite'); } catch { /* blocked */ }
+      carry(code);
+    };
+    // THE BUTTONS ARE NEVER GREYED (v1 1.7.6 locked returning players out on a new browser).
+    // The server refuses a new account without a code; that is the gate.
+    $('#inviteCode').addEventListener('input', apply);
+    form.addEventListener('submit', (e) => { e.preventDefault(); apply(); });
+    note('This server is invite-only. New players: enter your invite code above, then pick a sign-in. '
+      + 'Returning players sign in as usual.' + help);
+  } else if (auth.inviteRequired && invited) {
+    note('Your invite code is ready: pick a sign-in to create your account.');
   }
 
   /**
@@ -196,6 +248,9 @@
     // The codes server/src/auth/routes.ts sends back. The ONE map: /join forwards its mperror here.
     const said = {
       registration_disabled: 'This server is not taking new players.',
+      invite_required: 'This server is invite-only, and that sign-in had no working invite code. '
+        + 'Enter the code above and sign in again.',
+      invite_locked: 'Too many attempts with a wrong invite code. Wait a while before trying again.',
       email_unverified: 'New accounts need a verified email address at that provider. Verify it there, then sign in again.',
       signup_limited: 'Too many new accounts from your network. Wait a while before trying again.',
       banned: 'This account is banned from this server.',
@@ -215,7 +270,7 @@
       bad_callback: 'The sign-in came back incomplete. Try again.',
       account: 'The server could not set up your account. Try again; if it keeps happening, tell whoever runs this server.',
     }[code];
-    note(said ? esc(said)
+    note(said ? esc(said) + (code === 'invite_required' ? helpLink : '')
       : `Sign-in did not finish (${esc(code.replace(/_/g, ' '))}). Try again.`, 'err');
   }
 })();

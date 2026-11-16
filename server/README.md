@@ -153,6 +153,9 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
 | `[server] password` | `""` | the sim peer's credential only (checked for system peers, never for players); empty = generated into `<dataDir>/peer-password` on first start |
 | `[login] allowRegistration` | `true` | `false` refuses `SessionRegister` |
+| `[login] requireInvite` | `false` | `true`: a NEW account needs the invite code once (SSO sign-up, `SessionRegister`); the server generates the code (OT3-700) |
+| `[login] inviteCode` | `""` | generated, never typed: written to `config.dashboard.toml`; owners read and rotate it on the dashboard |
+| `[content] serveToInvited` | `false` | `true`: an account that redeemed the invite code reads `/mwdata` without uploading its ESMs |
 | `[login] resumeWindowSec` | `300` | how long a dropped player can resume in place without logging in again (`core/resume.ts`) |
 | `[content] enforce` | `"names"` | `"names"` \| `"strict"` (also compares per-file sha256 against the server's own files) \| `"off"` |
 | `[engine] enforce` | `"warn"` | engineHash mismatch: `"warn"` logs, `"refuse"` -> `BAD_ENGINE`, `"off"` skips |

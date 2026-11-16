@@ -189,10 +189,11 @@ test('phase tables missing or empty: ERROR; not visible: INFO', () => {
 });
 
 test('unknown keys and loader-ignored keys surface as WARN, once each', () => {
-  const r = run({ limits: { noSuchKeyForTheChecker: '"observe"' }, login: { inviteCode: '"x"' } });
+  // OT3-700: [login] inviteCode is a real key again, so the loader-ignored example is a dead [sharing] switch.
+  const r = run({ limits: { noSuchKeyForTheChecker: '"observe"' }, sharing: { journal: 'true' } });
   const unknown = r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key);
   assert.deepEqual(unknown, ['[limits] noSuchKeyForTheChecker']);
-  assert.ok(r.findings.some((f) => f.rule === 'config.ignored' && f.severity === 'WARN' && /invite/.test(f.reason + (f.fix ?? ''))));
+  assert.ok(r.findings.some((f) => f.rule === 'config.ignored' && f.severity === 'WARN' && /journal/.test(f.key + f.reason + (f.fix ?? ''))));
 });
 
 test('a test-only environment switch is reported', () => {

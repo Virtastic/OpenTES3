@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import type { Config } from '../config';
 import { defaultClientDir } from '../net/client-routes';
 import { roleAtLeast, type AccountStore } from '../core/accounts';
+import { inviteRequired } from '../auth/invite';
 import type { AdminSessionStore } from '../auth/identities';
 import { Moderation, reportView } from '../core/moderation';
 import { gameDataDir } from '../core/gamedata';
@@ -65,6 +66,8 @@ interface GatewayAdminDeps {
   chooser?: AdminDeps['chooser'];
   /** OT3-503: [gateway.layers] on. Absent (the default) = one world, no layer routes. */
   layers?: { isLayer(id: string): boolean; leases: LeaseStore };
+  /** OT3-700: a rotated invite code reaches the front door's own config copy. */
+  onInviteCode?: (code: string) => void;
 }
 
 /** The one world, as the dashboard's World health card shows it (OT3-34). */
@@ -164,6 +167,9 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
           ? deps.worlds.list().filter((w) => deps.layers!.isLayer(w.id)).flatMap((w) => w.players.map((p) => ({ ...p, layer: w.id })))
           : world?.players ?? [],
         ...(deps.layers ? { layers: layerRows(now) } : {}),
+        // OT3-700: THE INVITE CODE, owners only: it is a secret and the invite link carries it.
+        // The page builds the link from its own origin; this is only the code.
+        ...(roleAtLeast(role, 'owner') && inviteRequired(cfg) ? { inviteCode: cfg.login.inviteCode } : {}),
       };
     },
     reports: async (limit) => ({
@@ -189,6 +195,7 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
     metricsSnapshot: () => summariseMetrics(),
     maintenance: deps.maintenance,
     restart: deps.restart,
+    ...(deps.onInviteCode ? { onInviteCode: deps.onInviteCode } : {}),
     exportData: async (res) => exportDataDir(deps.sharedDir, res),
     deleteAccount: async (key) => {
       // Same order as the single-world path (server.ts): cut the live sessions, drain the

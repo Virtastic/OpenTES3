@@ -130,6 +130,7 @@ interface Pending {
   addr?: string; // OT3-586: pendingAddrKey of the caller
   linkAccountKey?: string; // set by /auth/link/:provider — bind, do not log in
   linkAccountName?: string;
+  invite?: string; // OT3-700: the invite code carried across the round trip (checked at the callback)
   // This round trip signs in to the ADMIN DASHBOARD, not the game: the callback mints an
   // admin session (for an account that holds a dashboard role) instead of a game ticket.
   adminMode?: boolean;
