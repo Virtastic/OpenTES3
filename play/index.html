@@ -6042,6 +6042,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // name, so a name compare let the player see themselves. Name stays as the fallback for
     // the moment before the id mirror lands.
     var selfId = m.selfId == null ? '' : String(m.selfId);
+    // OT3-450: the same identity rule for a party row (PartyState carries playerId when online).
+    /*PARTYSELF*/function partyRowIsSelf(pm, selfId, selfName){
+      if (!pm) return false;
+      if (selfId && pm.playerId != null) return String(pm.playerId) === selfId;
+      return !!selfName && String(pm.name||'').toLowerCase() === selfName;
+    }/*END PARTYSELF*/
     var otherPlayers = players.filter(function(p){
       if (selfId && p.id != null) return String(p.id) !== selfId;
       return String(p.name||'').toLowerCase() !== selfName; });
@@ -6142,8 +6148,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
             acts.push(['kick', function(){ cmd('social:PartyKick:'+pm.acct); }]);
           }
           // OT3-450: offered only where [social] allows (Welcome flags); the server decides each use.
-          if (pm.online && m.inspectMode && m.inspectMode !== 'off') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]);
-          if (pm.online && m.summonFriend === 'true') acts.push(['summon', function(){ cmd('social:SummonRequest:'+pm.acct); setStatus('Asked '+pm.name+' to join you.'); }]);
+          // Never on your own row: PartyState lists you among the members (the Players tab skips you the same way).
+          var mine = partyRowIsSelf(pm, selfId, selfName);
+          if (!mine && pm.online && m.inspectMode && m.inspectMode !== 'off') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]);
+          if (!mine && pm.online && m.summonFriend === 'true') acts.push(['summon', function(){ cmd('social:SummonRequest:'+pm.acct); setStatus('Asked '+pm.name+' to join you.'); }]);
           sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Story · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
         });
         pwStoriesSection(sec, party, partyMembers); // OT3-273

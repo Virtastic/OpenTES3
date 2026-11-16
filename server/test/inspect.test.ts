@@ -6,6 +6,7 @@
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { Social, INSPECT_CAP, type InspectMode } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
 import type { Player, Roster } from '../src/core/players';
@@ -117,4 +118,25 @@ test('inspect: rate limited per inspector (1 s apart, a cap per minute); over th
   assert.equal(w.social.handleEvent(a, 'InspectPlayer', new Map([['name', 'B']])), true);
   assert.equal(w.result('a')?.name, 'B');
   w.stop();
+});
+
+// The Social page's party card: your own row (PartyState lists you among the members) offers no
+// inspect or summon, by identity when the row carries a playerId, by name before it does.
+const indexUrl = new URL('../../play/index.html', import.meta.url);
+const pageOpts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
+test('page: your own party row offers neither inspect nor summon', pageOpts, () => {
+  const html = readFileSync(indexUrl, 'utf8');
+  const m = /\/\*PARTYSELF\*\/([\s\S]*?)\/\*END PARTYSELF\*\//.exec(html);
+  assert.ok(m, 'helper block present');
+  const isSelf = new Function(`${m[1]}; return partyRowIsSelf;`)() as (pm: unknown, id: string, name: string) => boolean;
+  assert.equal(isSelf({ name: 'Ana', playerId: 7 }, '7', 'ana'), true);
+  assert.equal(isSelf({ name: 'Ana', playerId: 8 }, '7', 'ana'), false, 'identity wins over a shared name');
+  assert.equal(isSelf({ name: 'ANA' }, '7', 'ana'), true, 'offline / no playerId: by name');
+  assert.equal(isSelf({ name: 'Bo' }, '', 'ana'), false);
+  assert.equal(isSelf({ name: '' }, '', ''), false, 'no self name known: nobody is you');
+  for (const op of ['InspectPlayer', 'SummonRequest']) {
+    const line = html.split('\n').find((l) => l.includes(`cmd('social:${op}:'+pm.acct)`));
+    assert.ok(line && /if \(!mine && pm\.online/.test(line), `${op} is gated on not your own row`);
+  }
+  assert.match(html, /var mine = partyRowIsSelf\(pm, selfId, selfName\);/);
 });
