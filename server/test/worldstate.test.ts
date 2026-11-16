@@ -741,10 +741,12 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   assert.equal(plain.cm, undefined, 'a malformed cm is dropped, the beat still relays');
 
   bob.inbox.events.length = 0;
-  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30 }, cm: { fh: 4, att: true, al: true } });
-  const fromTalker = (await bob.waitEvent('ActorDisposition')).value as { cm?: unknown; ai?: unknown };
-  assert.deepEqual(fromTalker.ai, { fight: 30 });
-  assert.equal(fromTalker.cm, undefined, "a talker's cm never reaches another screen");
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 60, ai: { fight: 30 }, cm: { fh: 4, att: true, al: true },
+    personal: -100, personalFor: 1, own: true }); // OT3-568: a recipient's modifier, forged
+  const fromTalker = (await bob.waitEvent('ActorDisposition')).value as Record<string, unknown>;
+  assert.deepEqual(fromTalker['ai'], { fight: 30 });
+  assert.equal(fromTalker['cm'], undefined, "a talker's cm never reaches another screen");
+  for (const k of ['personal', 'personalFor', 'own']) assert.equal(fromTalker[k], undefined, `OT3-568: a talker's ${k} never reaches another screen`);
 });
 
 // OT3-356: the holder's AI package (`ap`) relays bounded; a talker cannot state it.

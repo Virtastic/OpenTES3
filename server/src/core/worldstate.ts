@@ -2465,7 +2465,12 @@ export class WorldState {
       }
       this.personalDisposition?.(player, ref, cellKey, d, m);
       if (ai !== undefined) {
-        const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...shared } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
+        const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...rest } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
+        // OT3-568: and only the ref, the cell and the `ai` travel. `personal` / `personalFor` /
+        // `own` set a RECIPIENT's modifier (actors.lua): relayed from a talker they let one
+        // player set how the NPC feels about everyone else in the cell, or the peer's for a victim.
+        const shared: Record<string, JsLike> = {};
+        for (const [k, v] of Object.entries(rest)) if (k !== 'personal' && k !== 'personalFor' && k !== 'own') shared[k] = v;
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
         // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
         // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
