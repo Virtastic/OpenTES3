@@ -13675,6 +13675,56 @@ do
     and gl:find('pcall(quests.noteThiefShout, core.getRealTime())', 1, true) ~= nil)
 end
 
+print('OT3-451 #13: the sim peer reports its causer-less script runs per id (the OT3-440 census)')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local env = stubs.install({ system = true })
+  local pending = { lonely = 3, gate = 600 }
+  env.mp.takeScriptRuns = function() local r = pending; pending = {}; return r end
+  local q = require('scripts.mp.quests')
+  local function sent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'PeerScriptRuns' then out[#out + 1] = c.body end end
+    return out
+  end
+  q.reportScriptRuns(100)
+  local s = sent()
+  check('the counts leave as one PeerScriptRuns { runs = { [id] = n } }', #s == 1 and s[1].runs.lonely == 3 and s[1].runs.gate == 600)
+  pending = { lonely = 1 }
+  q.reportScriptRuns(105)
+  check('...at most every 10 s', #sent() == 1)
+  q.reportScriptRuns(110)
+  check('...then the next counts', #sent() == 2 and sent()[2].runs.lonely == 1)
+  q.reportScriptRuns(125)
+  check('nothing counted, nothing sent', #sent() == 2)
+  pending = {}
+  for i = 1, 501 do pending['s' .. i] = 1 end
+  q.reportScriptRuns(140)
+  local n1, n2 = 0, 0
+  for _ in pairs(sent()[3].runs) do n1 = n1 + 1 end
+  for _ in pairs(sent()[4].runs) do n2 = n2 + 1 end
+  check('...in batches of at most 500 ids', #sent() == 4 and n1 == 500 and n2 == 1)
+  package.loaded['scripts.mp.quests'] = nil
+  local env2 = stubs.install({})
+  env2.mp.takeScriptRuns = function() error('a client never takes the census') end
+  local q2 = require('scripts.mp.quests')
+  q2.reportScriptRuns(100)
+  check('a client reports nothing', #env2.calls.events == 0)
+  package.loaded['scripts.mp.quests'] = nil
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local sm = io.open('./openmw/apps/openmw/mwscript/scriptmanagerimp.cpp'):read('*a')
+  local pp = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+  check('the note poller reports the census', av:find('quests.reportScriptRuns(now)', 1, true) ~= nil)
+  check('the binding exists', lb:find('api["takeScriptRuns"]', 1, true) ~= nil)
+  local scope, note = sm:find('MWMP::ScriptRunScope runScope(name.getRefIdString());', 1, true), sm:find('MWMP::noteScriptRun();', 1, true)
+  check('every script run is counted inside its run scope (the causer is set by then)', scope ~= nil and note ~= nil and note > scope)
+  local body = pp:match('void noteScriptRun%(%)(.-)\n    }\n') or ''
+  check('...on the sim peer only, and only runs with no causer', body:find('if (!isSimPeer() || sCauser != 0 || sRunningScript.empty())', 1, true) ~= nil
+    and body:find('runs.size() < sMaxScriptRunIds', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

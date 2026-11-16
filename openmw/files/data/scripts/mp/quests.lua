@@ -1712,6 +1712,29 @@ function quests.reportUnclassifiedScripts()
     for _, id in ipairs(ids) do print('[mp] UNCLASSIFIED SCRIPT ' .. tostring(id)) end
 end
 
+-- OT3-451 (mwscript #13, the OT3-440 census), sim peer only: the scripts this engine ran with no
+-- causer, counted per id by the engine (mwmp noteScriptRun), reported every SCRIPT_RUNS_EVERY
+-- seconds as PeerScriptRuns { runs = { [id] = n } } (server: quests.ts peerScriptRuns), at most
+-- SCRIPT_RUNS_BATCH ids per event.
+local SCRIPT_RUNS_EVERY, SCRIPT_RUNS_BATCH = 10, 500
+local scriptRunsAt
+function quests.reportScriptRuns(now)
+    if not mp.isSystem() or not mp.takeScriptRuns then return end
+    if scriptRunsAt and now - scriptRunsAt < SCRIPT_RUNS_EVERY then return end
+    scriptRunsAt = now
+    local ok, runs = pcall(mp.takeScriptRuns)
+    if not ok or type(runs) ~= 'table' then return end
+    local batch, n = {}, 0
+    for id, c in pairs(runs) do
+        batch[id], n = c, n + 1
+        if n >= SCRIPT_RUNS_BATCH then
+            mp.sendEvent('PeerScriptRuns', { runs = batch })
+            batch, n = {}, 0
+        end
+    end
+    if n > 0 then mp.sendEvent('PeerScriptRuns', { runs = batch }) end
+end
+
 -- The holder's half of a forwarded world-script activation (server: quests.ts scriptActivate).
 handlers.MP_ScriptActivate = function(data)
     if not mp.isSystem() or not mp.activateForScript then return end

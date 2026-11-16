@@ -114,6 +114,7 @@ namespace MWScript
             {
                 // OT3-286: notes recorded by this run name it (puppets.hpp ScriptRunScope).
                 MWMP::ScriptRunScope runScope(name.getRefIdString());
+                MWMP::noteScriptRun(); // OT3-451: the sim peer's causer-less run census
                 mInterpreter.run(iter->second.mProgram, interpreterContext);
                 return true;
             }

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <components/esm3/refnum.hpp>
@@ -504,6 +505,13 @@ namespace MWMP
     bool scriptRunsHere(std::string_view scriptId);
     /** Ids this engine ran that the (non-empty) table does not name, each once. */
     std::vector<std::string> takeUnclassifiedScripts();
+    /** OT3-451 (mwscript #13, the OT3-440 census), sim peer only: count the script run starting
+     *  now (runningScript()) when it has no causer -- a local script nobody activated or hit, a
+     *  global nobody started. ScriptManager::run calls it inside its ScriptRunScope. At most 2048
+     *  ids per session; nothing anywhere else. */
+    void noteScriptRun();
+    /** The runs counted since the last take, per script id (ids with none left out). */
+    std::vector<std::pair<std::string, unsigned>> takeScriptRuns();
     /** OT3-290: the WORLD scripts that read OnActivate (ScriptClasses `worldOnActivate`). A
      *  client forwards an activation to the peer only when the object's world script is one of
      *  these; any other world-script object is activated locally, as in single player (the

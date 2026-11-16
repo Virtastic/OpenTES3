@@ -1220,6 +1220,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
+    scriptCensusClass: (id) => contentTable.censusClassOf(id), // OT3-451 (#13)
     ownLocalScripts: () => ownLocalScripts(), // OT3-153
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278

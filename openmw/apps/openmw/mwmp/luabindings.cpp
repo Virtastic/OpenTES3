@@ -1221,6 +1221,14 @@ namespace MWMP
                 out[i++] = std::move(id);
             return out;
         };
+        // OT3-451 (mwscript #13): the sim peer's causer-less script runs since the last take,
+        // { [script id] = runs } (quests.lua reportScriptRuns -> PeerScriptRuns).
+        api["takeScriptRuns"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            for (auto& [id, n] : takeScriptRuns())
+                out[id] = n;
+            return out;
+        };
         // OT3-95: the holder's half of a forwarded activation of a world-script object. Buffers
         // OnActivate for its script exactly as a local activation would (RefData::activate); an
         // object whose script never asked for OnActivate gets the standard action instead.

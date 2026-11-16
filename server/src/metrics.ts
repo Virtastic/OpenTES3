@@ -762,7 +762,11 @@ export const metrics = {
   //         fork_refused        a fight that could not fork: no phase slot or no variant (fork.ts)
   //         phase_capped        a (cell, phase key) the budget sent to base (budget.ts)
   //         phase_capped_players  the players near it at that moment
-  //   by    script | cell | record (the target's record id) | why (fork_refused only)
+  //         peer_script_ran     a script the sim peer ran with no causer, per run (quests.ts
+  //                             peerScriptRuns; why = the scanner's class: world | client |
+  //                             unreferenced | ambient | both | unclassified)
+  //         unreferenced_ran    ...one the scanner calls unreferenced (OT3-451, mwscript #13)
+  //   by    script | cell | record (the target's record id) | why (fork_refused, peer_script_ran)
   census: reg(new Census('omwmp_census_total', 'Shared-world effect and phase-budget census, by script, cell, record or reason (top 200 ids per event, the rest as "other").')),
   phaseCappedPlayersTotal: reg(new Counter('omwmp_phase_capped_players_total', 'Players near a phase key at the moment the budget capped it (they are simulated as base on the peer).', [])),
   // OT3-269/270: player attacks on per-character actors (phase/fork.ts). result: forked | already |

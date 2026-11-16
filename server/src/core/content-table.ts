@@ -179,6 +179,9 @@ const DEFAULT_REWARD_ARTIFACTS = [
 /** OT3-282: the script-class table as the engine takes it (mp.setScriptClasses).
  *  OT3-290: `worldOnActivate` -- the world ids whose script reads OnActivate (the scanner's
  *  analysis.onActivate); present only when there is at least one. */
+/** OT3-451: a script's class as the run census files it (ContentTable.censusClassOf). */
+export type CensusClass = 'world' | 'client' | 'both' | 'unreferenced' | 'ambient';
+
 export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[] }
 
 /** OT3-350: with [sharing] scriptClasses off, the table the SIM PEER gets: every script the game
@@ -256,8 +259,17 @@ export class ContentTable {
       .map(([id, qs]) => [id.toLowerCase(), qs.map((q) => q.toLowerCase())]));
   }
 
+  /** OT3-451 (mwscript #13, the OT3-440 census): what the scanner says about a script the sim
+   *  peer ran: world | client | unreferenced (both: nothing the scanner sees runs it) | ambient |
+   *  both (an override); undefined = the table does not name it. Independent of [sharing]
+   *  scriptClasses: the census is taken with the switch off. */
+  censusClassOf(id: string): CensusClass | undefined {
+    return this.censusClasses.get(id.toLowerCase());
+  }
+  private censusClasses = new Map<string, CensusClass>();
+
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
@@ -265,8 +277,13 @@ export class ContentTable {
     const story = new Set<string>();
     const worldWritten = new Set<string>();
     const moves = new Set<string>();
+    const census = new Map<string, CensusClass>();
     for (const [id, row] of Object.entries(table)) {
       const run = row?.run;
+      // OT3-451 (#13): the census class of a peer run; `why` leads with the classifier's reason.
+      const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
+      if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
+      else if (run === 'both') census.set(id.toLowerCase(), why0 === 'unreferenced' || why0 === 'ambient' ? why0 : 'both');
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
@@ -299,6 +316,7 @@ export class ContentTable {
       }
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
+    this.censusClasses = census;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     for (const g of worldWritten) story.delete(g);

@@ -1496,6 +1496,43 @@ namespace MWMP
         return out;
     }
 
+    namespace
+    {
+        // OT3-451: script id -> causer-less runs since the last take. Never shrinks (a taken id
+        // keeps its slot at 0), so the bound holds for the session.
+        std::unordered_map<std::string, unsigned>& scriptRuns()
+        {
+            static std::unordered_map<std::string, unsigned> v;
+            return v;
+        }
+        constexpr std::size_t sMaxScriptRunIds = 2048;
+    }
+
+    void noteScriptRun()
+    {
+        if (!isSimPeer() || sCauser != 0 || sRunningScript.empty())
+            return;
+        auto& runs = scriptRuns();
+        const auto it = runs.find(sRunningScript);
+        if (it != runs.end())
+            ++it->second;
+        else if (runs.size() < sMaxScriptRunIds)
+            runs.emplace(sRunningScript, 1u);
+    }
+
+    std::vector<std::pair<std::string, unsigned>> takeScriptRuns()
+    {
+        std::vector<std::pair<std::string, unsigned>> out;
+        for (auto& [id, n] : scriptRuns())
+        {
+            if (n == 0)
+                continue;
+            out.emplace_back(id, n);
+            n = 0;
+        }
+        return out;
+    }
+
     std::string cellKeyOf(const MWWorld::CellStore& cell)
     {
         const MWWorld::Cell* c = cell.getCell();

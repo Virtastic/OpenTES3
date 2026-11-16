@@ -27,7 +27,7 @@ import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
 import type { KillEffects } from './killeffects';
-import { metrics } from '../metrics';
+import { metrics, census } from '../metrics';
 import { fanOut } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
@@ -125,7 +125,12 @@ export const QUEST_EVENTS = new Set([
   'PeerMurder', // OT3-451: peer -> the murderer's client (ActorOnMurder)
   'PeerKnockout', // OT3-451: peer -> the fighters' clients (ActorOnKnockout)
   'ScriptDisposition', // OT3-451: a client-class script's disposition change, the character's own
+  'PeerScriptRuns', // OT3-451 (#13): the sim peer's causer-less script runs, counted per id (census)
 ]);
+// OT3-451: one PeerScriptRuns report names at most this many ids (the engine keeps 2048 in all).
+const MAX_SCRIPT_RUN_IDS = 512;
+// ...and an id there may carry a hyphen (vanilla BILL_TT_Bulfim_gra-Shugharz).
+const CENSUS_SCRIPT_ID = /^[A-Za-z0-9_ '-]{1,64}$/;
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
 // A campaign's running global scripts: vanilla plus the expansions start well under a hundred.
@@ -189,6 +194,9 @@ export interface QuestCtx {
   harness?: boolean;
   // OT3-282: the script-class table to ship at join; undefined = none (switch off or no table).
   scriptClasses?(): ScriptClassLists | undefined;
+  /** OT3-451 (#13, the OT3-440 census): the scanner's class of a script id (content-table
+   *  censusClassOf), whatever [sharing] scriptClasses says; undefined = not in the table. */
+  scriptCensusClass?(id: string): string | undefined;
   /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
   peerScriptClasses?(): ScriptClassLists | undefined;
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
@@ -401,6 +409,7 @@ export class Quests {
       case 'PeerMurder': this.peerMurder(player, body); break;
       case 'PeerKnockout': this.peerKnockout(player, body); break;
       case 'ScriptDisposition': this.scriptDisposition(player, body); break;
+      case 'PeerScriptRuns': this.peerScriptRuns(player, body); break;
     }
     return true;
   }
@@ -497,6 +506,33 @@ export class Quests {
     }
     target.peer.sendEvent('ActorOnMurder', { ...objRefToJs(ref), cellKey });
     log('info', 'quest.onmurder_grant', { cellKey, ref: ref.key, to: target.name });
+  }
+
+  // OT3-451 (mwscript #13, measured by the OT3-440 soak): WHICH SCRIPTS THE PEER RUNS FOR
+  // NOBODY. The sim peer counts every script run with no causer (mwmp noteScriptRun: a local
+  // script nobody activated or hit, a global nobody started) and reports the counts per id
+  // every few seconds. Filed under census peer_script_ran by script and by the scanner's class
+  // (why: world | client | unreferenced | ambient | both | unclassified). A script the scanner
+  // calls unreferenced -- nothing it can see runs it, so it is "both" -- that runs anyway is the
+  // evidence #13 waits for: census unreferenced_ran by script, and one warn line per id.
+  private unreferencedSeen = new Set<string>();
+  private peerScriptRuns(player: Player, body: LTable): void {
+    if (player.system !== true) { this.drop(player, 'PeerScriptRuns', 'not a peer'); return; }
+    const runs = body.get('runs');
+    if (!(runs instanceof Map) || runs.size > MAX_SCRIPT_RUN_IDS) { this.drop(player, 'PeerScriptRuns', 'invalid shape'); return; }
+    for (const [k, v] of runs) {
+      const id = typeof k === 'string' && CENSUS_SCRIPT_ID.test(k) ? k.toLowerCase() : undefined;
+      const n = finite(v);
+      if (!id || n === undefined || !Number.isInteger(n) || n < 1 || n > 1e9) continue;
+      const cls = this.ctx.scriptCensusClass?.(id) ?? 'unclassified';
+      census('peer_script_ran', { script: id, why: cls }, n);
+      if (cls !== 'unreferenced') continue;
+      census('unreferenced_ran', { script: id }, n);
+      if (this.unreferencedSeen.size < MAX_SCRIPTS && !this.unreferencedSeen.has(id)) {
+        this.unreferencedSeen.add(id);
+        log('warn', 'quest.unreferenced_ran', { script: id, runs: n });
+      }
+    }
   }
 
   // OT3-451: ONKNOCKOUT IS THE FIGHTERS'. An actor the peer simulates was knocked out; every
