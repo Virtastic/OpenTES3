@@ -14,7 +14,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
 import { startDirectory } from './directory';
-import { layerRouterFrom } from './layers';
+import { layerRouterFrom, releaseCrashedLayer } from './layers';
 import { LeaseStore } from '../persist/leasestore';
 import { SocialStore } from '../core/socialstore';
 import { buildFrontDoor } from './frontdoor';
@@ -210,11 +210,16 @@ writeCaddyfile(sharedDir, {
 // OT3-503: layers (several world processes on the one shared store). OFF unless
 // [gateway.layers] enabled = true; absent, every account plays in the one world as before.
 const layerSettings = config.gateway.layers;
-const layers = layerSettings?.enabled
-  ? layerRouterFrom(layerSettings, new LeaseStore(sharedDir), new SocialStore(sharedDir),
+const layerLeases = layerSettings?.enabled ? new LeaseStore(sharedDir) : undefined;
+const layers = layerSettings && layerLeases
+  ? layerRouterFrom(layerSettings, layerLeases, new SocialStore(sharedDir),
       () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])))
   : undefined;
 if (layers) log('info', 'gateway.layers_on', { ...layerSettings });
+// OT3-503 slice 2: a crashed layer's players are not held out of the others until expiry.
+if (layers && layerLeases) {
+  worlds.onWorldExit = (id, how) => { if (how === 'crashed' && layers.isLayer(id)) releaseCrashedLayer(layerLeases, id); };
+}
 
 const directory = await startDirectory({
   worlds, host: '0.0.0.0', port,

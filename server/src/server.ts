@@ -31,6 +31,8 @@ import { deleteAccount } from './persist/erase';
 import { MAX_CLAIMS, PlayerStore, newJournalEpoch } from './persist/playerstore';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
+import { LeaseStore } from './persist/leasestore';
+import { LayerGuard } from './core/layerguard';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
@@ -200,6 +202,10 @@ export interface RunningServer {
   api: PluginApi;
   /** Account store, so tests can seed players without going through the wire protocol. */
   accounts: AccountStore;
+  /** Character docs (tests: OT3-503 drives a fenced write through it). */
+  playerStore: PlayerStore;
+  /** OT3-503: this world's layer lease guard; undefined unless [gateway.layers] is on. */
+  layerGuard?: LayerGuard;
   /** The operator command gate and the roster it acts on. The dashboard is the only door in
    *  production; the test suite goes through the gate directly, as the dashboard does. */
   admin: Admin;
@@ -263,6 +269,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   const playerStore = new PlayerStore(sharedDir, worldId);
   playerStore.setProgressFlushMs(config.persist.progressFlushMs);
+  // OT3-503 slice 2: with [gateway.layers] on, this world is one layer and holds the account
+  // lease of everyone it plays (admit, renew on the presence beat, fence every character write).
+  // Off (the default): no lease store is opened and PlayerStore writes as before.
+  const layerLeases = config.gateway.layers?.enabled ? new LeaseStore(sharedDir) : undefined;
+  const layerGuard = layerLeases ? new LayerGuard({
+    leases: layerLeases, layer: worldId, ttlMs: config.gateway.layers!.leaseSec * 1000,
+    // The roster first (every online character; no disk read); characterOwner scans the
+    // accounts table and is only reached for an offline character (the guard caches it).
+    accountOfChar: (charId) => roster.activeForChar(charId)?.accountKey ?? accounts.characterOwner(charId)?.key,
+  }) : undefined;
+  if (layerGuard) {
+    playerStore.setWriteFence((charId) => layerGuard.mayWrite(charId));
+    log('info', 'layers.world_guard', { layer: worldId, leaseSec: config.gateway.layers!.leaseSec });
+  }
   const cellStore = new CellStore(opts.dataDir, true);
   cellStore.setCharacterIdle(config.persist.viewIdleDays > 0 ? (charId) => playerStore.idleSince(charId, config.persist.viewIdleDays) : undefined); // OT3-399
   cellStore.setCharacterGone((charId) => playerStore.isErased(charId)); // OT3-278: an erased character's pickups and copies go
@@ -3100,6 +3120,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.simOutage = (cellKey) => simHealth.inOutage || regionInOutage(regionMap.regionOf(cellKey));
   ctx.restartRefusal = () => restartCountdown.refusal();
+  if (layerGuard) ctx.layerAdmit = (accountKey) => layerGuard.admit(accountKey); // OT3-503
   // OT3-278 (tables): never silently run a shared world on tables built for another world.
   ctx.tablesRefusal = () => {
     if (!config.phases.requireMatchingTables || contentTable.stampProblems.length === 0) return undefined;
@@ -3456,6 +3477,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // try: it is also how a friend request reaches a player in another world, and a contended
       // presence write must not skip it (s136 #175).
       try { publishPresence(); broadcastServerRoster(); } catch (err) { log('warn', 'presence.publish_failed', { error: String(err) }); }
+      // OT3-503: renew the account lease of everyone here; a session whose lease moved to
+      // another layer (this process stalled past it) goes, as a presence supersede does.
+      if (layerGuard) {
+        const humans = roster.inWorld().filter((p) => !p.system && !p.bot);
+        const lost = new Set(layerGuard.renew(humans.map((p) => p.accountKey)));
+        for (const p of humans) if (lost.has(p.accountKey)) p.peer.disconnect('SUPERSEDED', 'this character is playing in another layer of the world');
+      }
       social.refreshPresenceViews();
       // Expired friend requests and invites. Swept here rather than on their own timer:
       // this is already the once-per-10s social heartbeat, and sweepExpired had NO production
@@ -3522,6 +3550,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     config,
     api,
     accounts,
+    playerStore,
+    ...(layerGuard ? { layerGuard } : {}),
     admin,
     roster,
     resume,
@@ -3626,6 +3656,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       await playerStore.close();
       await cellStore.close();
       await recordStore.close();
+      layerLeases?.close(); // OT3-503: after the last fenced write (playerStore.close above)
       // The disconnects above parked every in-world session: hand them to the next process.
       try { const n = resume.save(resumeFile); if (n > 0) log('info', 'resume.saved', { tickets: n }); }
       catch (err) { log('warn', 'resume.save_failed', { error: String(err) }); }

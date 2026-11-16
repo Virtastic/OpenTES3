@@ -186,3 +186,16 @@ export function layerRouterFrom(settings: LayerSettings, leases: LeaseStore, soc
     friendLayers: (acct) => layersOf(social.friendsOf(acct).map((f) => f.account)),
   });
 }
+
+/** OT3-503 slice 2: a layer process CRASHED. Its sessions are gone and nothing flushed for them
+ *  after the last write that landed, so its account leases are released at once instead of
+ *  holding those players out of every other layer for up to leaseSec. Release keeps each
+ *  row's epoch: were the process somehow still writing, the fence would refuse it. A clean
+ *  stop or exit (a deploy, a rolling restart) keeps them, so the players return to the same
+ *  layer when it is back. Returns how many were released. */
+export function releaseCrashedLayer(leases: LeaseStore, layer: string): number {
+  let n = 0;
+  for (const l of leases.heldBy('account', layer)) if (leases.release('account', l.key, layer, l.epoch)) n++;
+  if (n) log('warn', 'layers.crash_released', { layer, accounts: n });
+  return n;
+}

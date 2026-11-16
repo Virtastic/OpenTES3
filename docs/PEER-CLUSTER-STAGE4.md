@@ -170,7 +170,7 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
 | Failure | What happens | Mitigation |
 |---|---|---|
 | A layer process crashes | its accounts' leases stay until expiry; presence rows age out in 30 s | the gateway restarts it (crash backoff); reconnects find the lease and go back to it; if it stays down, leases expire and players are packed elsewhere. Next slice: the gateway releases a dead layer's leases at once (`heldBy('account', layer)`). |
-| A layer stalls past `leaseSec` and wakes | its lease may have been taken by another layer | the newcomer-wins presence check drops the stale session; doc writes go through the fence (slice 2) |
+| A layer stalls past `leaseSec` and wakes | its lease may have been taken by another layer | every character write is fenced at once (`layers.write_fenced`); its next presence beat finds the renewal refused and drops the session (`layers.lease_lost`). The fence is a read before the players.db commit, not one transaction across files: a takeover inside that millisecond after a stall of 2/3 `leaseSec` is the residual window |
 | Two placers race (a world and the gateway, or two gateways) | `BEGIN IMMEDIATE` serialises them | the loser reads the winner's row and follows it (`layers.place_lost_race`) |
 | `SQLITE_BUSY` storm on the shared dir | writes wait up to `busy_timeout` | batched write-behind; presence writes are already wrapped (one missed beat is harmless) |
 | Shared dir on a network filesystem | WAL corrupts or locks fail | refuse: same box only; Postgres is the multi-box step |
@@ -182,9 +182,19 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
 1. **Done (this commit):** lease table with fencing, layer settings (`[gateway.layers]`, off),
    placement, gateway routing in `POST /worlds` and revive on dial, tests with two world servers
    on one shared dir (`server/test/layers.test.ts`).
-2. World side: each world renews the `account` lease of its roster on the presence beat and
-   refuses a session whose lease names another layer (instead of relying only on SUPERSEDED);
-   the gateway releases a crashed layer's leases.
+2. **Done:** world side (`server/src/core/layerguard.ts`, built only with layers on). A world
+   admits a session only by taking or extending the account lease (another layer's live lease
+   refuses the join, SUPERSEDED naming that layer, before the roster or the doc is touched);
+   renews its roster's leases on the presence beat at a third of `leaseSec` and drops a session
+   whose lease moved; fences every character write (`PlayerStore.setWriteFence`: the doc, its
+   fact rows, inventory, snapshots, the atomic intent path too, since all of them stage through
+   `PlayerStore.stage`) on the row still naming this layer at the admitted epoch
+   (`LeaseStore.owns`: an expired lease nobody took still writes; a takeover does not). A fenced
+   doc is dropped from the cache, so the next read is the owner's. The gateway releases a
+   crashed layer's account leases at once (`WorldSupervisor.onWorldExit`,
+   `releaseCrashedLayer`); a clean stop keeps them, so players return to their layer. The lease
+   is per ACCOUNT: two characters of one account play in one layer. Tests:
+   `server/test/layerguard.test.ts`.
 3. `Redirect { wsPath }` frame and the layer handoff (party join across layers, operator drain).
 4. Cross-layer whisper and party chat through the gateway relay.
 5. Layer-aware staff tools and dashboard; per-layer `cpuCores`; per-layer metrics labels.

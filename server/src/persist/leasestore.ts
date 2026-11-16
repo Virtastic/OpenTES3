@@ -132,6 +132,15 @@ export class LeaseStore {
     return !!r && r.owner === owner && Number(r.epoch) === epoch && Number(r.expiresAt) > this.now();
   }
 
+  /** The row still names this owner at this epoch, live or expired. What a fenced WRITE needs:
+   *  an expired lease nobody took yet proves nobody else wrote under it (the same rule as
+   *  `renew`), so a renewal missed to SQLITE_BUSY never drops a write; a takeover, a handoff or
+   *  a release-then-acquire moves the epoch and does. */
+  owns(scope: LeaseScope, key: string, owner: string, epoch: number): boolean {
+    const r = this.row(scope, key);
+    return !!r && r.owner === owner && Number(r.epoch) === epoch;
+  }
+
   /** Live leases of one scope held by `owner` (a layer's accounts or cells). */
   heldBy(scope: LeaseScope, owner: string): Lease[] {
     return (this.db.prepare('SELECT scope, key, owner, epoch, expiresAt FROM leases WHERE scope = ? AND owner = ? AND expiresAt > ?')

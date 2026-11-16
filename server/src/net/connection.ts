@@ -212,6 +212,10 @@ export interface ServerCtx {
   restartRefusal?(): string | undefined;
   /** OT3-278 (tables): the table set does not fit the world: the SHUTDOWN detail for a joiner. */
   tablesRefusal?(): string | undefined;
+  /** OT3-503 (layers, off by default): take this account's lease for this layer. undefined =
+   *  admitted; otherwise the layer whose live lease it is (the join is refused). Absent = no
+   *  layers: every session is admitted as before. */
+  layerAdmit?(accountKey: string): string | undefined;
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -2617,6 +2621,15 @@ export class Connection implements Peer {
   private finishAuth(op: AuthOp, account: Account, doc?: PlayerDoc, forceRecord = false, char?: CharacterSummary): void {
     if (this.state !== 'HELLO_OK') return; // raced a disconnect while hashing
     const accountKey = account.name.toLowerCase();
+    // OT3-503: ONE LAYER PER CHARACTER. Checked before anything below supersedes, adds to the
+    // roster or touches the doc: a session refused here leaves nothing behind (a ticket is
+    // handed back by the caller, since the state never reaches AUTHED).
+    const elsewhere = this.isSystem ? undefined : this.ctx.layerAdmit?.(accountKey);
+    if (elsewhere !== undefined) {
+      metrics.auth.inc({ op, result: 'layer' });
+      this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere})`);
+      return;
+    }
     metrics.auth.inc({ op, result: 'success' });
     // One session per character: the newcomer wins and the sitting session is dropped with
     // SUPERSEDED, which the client turns into "this character was opened elsewhere". Per

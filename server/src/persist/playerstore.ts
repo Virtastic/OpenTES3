@@ -649,6 +649,12 @@ export class PlayerStore {
     return seen !== undefined && now - seen > days * 86_400_000;
   }
 
+  // OT3-503 slice 2: with [gateway.layers] on, a character write lands only while this world's
+  // layer holds the account's lease (core/layerguard.ts). Absent (the default), every write
+  // lands as before.
+  private writeFence?: (key: string) => boolean;
+  setWriteFence(fn: ((key: string) => boolean) | undefined): void { this.writeFence = fn; }
+
   /** [persist] progressFlushMs (0 = default-mode writes wait for the sweep, as before OT3-278). */
   setProgressFlushMs(ms: number): void { this.soonMs = Math.max(0, ms); }
 
@@ -1020,6 +1026,14 @@ export class PlayerStore {
     // first flush after ChargenComplete writes everything that happened meanwhile.
     if (this.creating.has(key)) return undefined;
     if (!this.dirty.has(key)) return undefined;
+    if (this.writeFence) {
+      // OT3-503: another layer holds this character now. Its copy is the truth; this one is
+      // stale and is dropped, so the next read here comes from disk. A store error keeps the
+      // doc dirty for the next flush instead.
+      let ok: boolean;
+      try { ok = this.writeFence(key); } catch (err) { log('warn', 'players.fence_check_failed', { player: key, error: String(err) }); return undefined; }
+      if (!ok) { this.forget(key); return undefined; }
+    }
     this.dirty.delete(key);
     this.soonKeys.delete(key);
     const pending = this.debounce.get(key);

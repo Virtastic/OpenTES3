@@ -115,6 +115,12 @@ export class WorldSupervisor {
   private fastCrashes = new Map<string, number>();
   private pollTimer?: NodeJS.Timeout;
   private readonly now: () => number;
+  /** OT3-503: told when a world process is gone (after its bookkeeping): 'crashed' for a death
+   *  the supervisor backs off, else 'stopped'/'exited'. Unset = nobody listens (the default). */
+  onWorldExit?: (id: string, how: 'stopped' | 'exited' | 'crashed') => void;
+  private notifyExit(id: string, how: 'stopped' | 'exited' | 'crashed'): void {
+    try { this.onWorldExit?.(id, how); } catch (err) { log('warn', 'world.exit_hook_failed', { id, error: String(err) }); }
+  }
 
   constructor(private readonly deps: WorldDeps) {
     this.now = deps.now ?? Date.now;
@@ -271,6 +277,7 @@ export class WorldSupervisor {
       this.usedPorts.delete(port);
       if (world.stopping) {
         log('info', 'world.stopped', { id });
+        this.notifyExit(id, 'stopped');
         return;
       }
       // A CLEAN EXIT IS NOT A CRASH. A world that ran past the startup window and exited 0 shut
@@ -281,6 +288,7 @@ export class WorldSupervisor {
       // on startup, or any non-zero one, still backs off: that is the spin this guards.
       if (code === 0 && this.now() - world.startedAt >= 5_000) {
         log('info', 'world.exited', { id, lifeMs: this.now() - world.startedAt });
+        this.notifyExit(id, 'exited');
         return;
       }
       this.blockedUntil.set(id, this.now() + s.restartBackoffMs);
@@ -305,6 +313,7 @@ export class WorldSupervisor {
             + ' binary and the flags the gateway passes it: --data, --shared, --port, --gateway',
         });
       }
+      this.notifyExit(id, 'crashed');
     });
     child.on('error', (err) => log('error', 'world.child_error', { id, error: String(err) }));
     return this.get(id)!;
