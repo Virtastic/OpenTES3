@@ -22,8 +22,12 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
 
   let pa, pb, rec;
+  // AN NPC WHO TALKS (s161, 4f1215ac): the chargen boat's NPCs carry CharGenBoatNPC, which reads
+  // OnActivate and returns, so as in single player no Dialogue window opens and the client lets
+  // the granted lock go within 1 s (why=noopen): the travel claim below then rides no
+  // conversation. They are not candidates.
   ({ found: rec, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
-    && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r) && dist2(pa[r], DEST) > 800)));
+    && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff|chargen/.test(r) && dist2(pa[r], DEST) > 800)));
   assert.ok(rec, 'need a living NPC visible to both, standing away from the spawn');
   const start = pa[rec];
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);
@@ -37,6 +41,7 @@ export default async function run(ctx) {
   // 1.5 s, and say what the mirror holds if it never comes (quests.lua mirrorLock).
   await a.waitFor('/"granted":true/.test(window.omw.state.dialogueLock||"")', 15_000, `the dialogue lock on "${rec}" was granted`)
     .catch(async (e) => { ctx.log(`dialogueLock mirror: ${await a.eval('window.omw.state.dialogueLock')}`); throw e; });
+  await a.waitFor('window.omw.state.uiMode === "Dialogue"', 15_000, `"${rec}" opened a Dialogue window (the conversation the claim rides)`);
   await ctx.sleep(500);
   await a.cmd(`travel:${rec}:${DEST.x},${DEST.y},${DEST.z}`);
   await a.cmd('dlg:release');
