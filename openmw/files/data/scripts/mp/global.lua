@@ -1632,6 +1632,18 @@ local eventHandlers = {
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,
     MP_PartyFinder = function(data) toPlayer('MP_PartyFinder', data) end,
     MP_PartyFollowPrompt = function(data) toPlayer('MP_PartyFollowPrompt', data) end,
+    -- OT3-450: an inspect answer. The server sends record ids; names are resolved here (the
+    -- global script reads every record store) so the page shows "Iron Cuirass", not an id.
+    MP_InspectResult = function(data)
+        local gear = {}
+        for _, id in ipairs(data.equipped or {}) do
+            local rid = worldmp.toLocal(tostring(id))
+            local nm = worldmp.recordNameOf(rid)
+            gear[#gear + 1] = (nm and nm ~= '') and nm or tostring(id)
+        end
+        toPlayer('MP_InspectResult', { acct = data.acct, name = data.name, level = data.level,
+            race = data.race, class = data.class, gear = gear })
+    end,
     MP_PresenceUpdate = function(data) toPlayer('MP_PresenceUpdate', data) end,
     MP_PresenceDelta = function(data) toPlayer('MP_PresenceDelta', data) end, -- OT3-76
     MP_SocialResult = function(data) toPlayer('MP_SocialResult', data) end,
@@ -3132,6 +3144,8 @@ local eventHandlers = {
             SetLfg = true, LfgQuery = true,
             -- OT3-79 group travel.
             PartyTravel = true, PartyFollow = true, PartyFollowDecline = true,
+            -- OT3-450 inspect.
+            InspectPlayer = true,
             -- OT3-177 trade.
             TradeRequest = true, TradeAccept = true, TradeOffer = true,
             TradeConfirm = true, TradeCancel = true,

@@ -83,7 +83,18 @@ type SocialFailure =
   | 'party_full'
   | 'in_party'
   | 'not_in_party'
-  | 'cannot_afford';
+  | 'cannot_afford'
+  | 'disabled'
+  | 'not_allowed';
+
+/** OT3-450: [social] inspect. */
+export type InspectMode = 'off' | 'party' | 'friends' | 'all';
+/** OT3-450: an inspect shows only what is already visible on the body: no pack, no sheet. */
+export interface InspectView { level: number; race: string; class: string; equipped: string[] }
+/** OT3-450: an inspector gets one answer per INSPECT_GAP_MS and INSPECT_CAP per minute. */
+export const INSPECT_GAP_MS = 1_000;
+export const INSPECT_CAP = 15;
+const INSPECT_WINDOW_MS = 60_000;
 
 /** OT3-106: party size cap. */
 export const PARTY_MAX = 6;
@@ -118,6 +129,10 @@ interface SocialDeps {
   // OT3-114: the character's current/base health, magicka and fatigue, for the party frame.
   busyOf?(player: Player): boolean; // OT3-105
   vitalsOf?(player: Player): { hp: [number, number]; mp: [number, number]; ft: [number, number] } | undefined;
+  /** OT3-450: [social] inspect -- who may inspect a character. Absent = 'party'. */
+  inspect?: InspectMode;
+  /** OT3-450: what an inspect shows: what a player standing beside them already sees. */
+  inspectOf?(player: Player): InspectView | undefined;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
@@ -865,6 +880,13 @@ export class Social {
         this.reply(player, 'ReportPlayer', true, 'ok');
         return true;
       }
+      case 'InspectPlayer': {
+        // OT3-450: by name (Players tab) or acct (party/friend rows).
+        const who = this.targetAcct(body) ?? str('acct');
+        const r = this.inspect(player, who);
+        if (r !== 'ok') this.reply(player, 'InspectPlayer', false, r);
+        return true;
+      }
       case 'MuteAdd': {
         const muteTarget = this.targetAcct(body);
         if (muteTarget === undefined) { this.reply(player, 'MuteAdd', false, 'no_such_player'); return true; }
@@ -1204,6 +1226,60 @@ export class Social {
     }
     out.sort((x, y) => Number(y.near) - Number(x.near) || x.level - y.level);
     return out.slice(0, FINDER_MAX);
+  }
+
+  // ------------------------------------------------------------ inspect (OT3-450)
+  private readonly inspectsBy = new Map<AccountKey, number[]>();
+
+  /** OT3-450: INSPECT. The server decides who may look ([social] inspect) and answers with what
+   *  is already visible on the body (InspectResult: name, level, race, class, worn gear) -- never
+   *  the pack, the sheet or the journal. Refused: off, self, offline, blocked either way (as
+   *  no_such_player: a block is not announced), private outside the party, not party/friend as
+   *  the mode asks, a stranger ('all') not in a visible cell (all three not_allowed), and over
+   *  the rate limit. */
+  inspect(player: Player, targetAcct: AccountKey | undefined): SocialFailure | 'ok' {
+    const mode = this.d.inspect ?? 'party';
+    if (mode === 'off') return 'disabled';
+    const me = player.accountKey;
+    if (!targetAcct) return 'no_such_player';
+    if (targetAcct === me) return 'self';
+    if (this.d.store.blockedEitherWay(me, targetAcct)) return 'no_such_player';
+    // The relationship is judged BEFORE presence, and a stranger who may not look is told
+    // not_allowed whether the target is online or not: inspect is no way to probe who is on.
+    const sameParty = this.d.store.partyOf(me)?.members.includes(targetAcct) ?? false;
+    const friends = this.d.store.areFriends(me, targetAcct);
+    const known = sameParty || (mode !== 'party' && friends);
+    if (!known && mode !== 'all') return 'not_allowed';
+    if (!sameParty && this.presenceMode(targetAcct) === 'private') return 'not_allowed';
+    const target = this.onlinePlayer(targetAcct);
+    if (!known) { // 'all', a stranger: only one you could see from where you stand
+      const here = player.cellKey, there = target?.cellKey;
+      const near = !!here && !!there && (here === there
+        || (parseExterior(here) !== null && parseExterior(there) !== null && cellsVisible(here, there)));
+      if (!target || target.system || !near) return 'not_allowed';
+    }
+    if (!target || target.system) return 'not_online';
+    const now = this.d.now();
+    const mine = (this.inspectsBy.get(me) ?? []).filter((at) => now - at < INSPECT_WINDOW_MS);
+    if (mine.length >= INSPECT_CAP || (mine.length > 0 && now - mine[mine.length - 1]! < INSPECT_GAP_MS)) {
+      this.inspectsBy.set(me, mine);
+      return 'too_many_requests';
+    }
+    mine.push(now);
+    this.inspectsBy.set(me, mine);
+    if (this.inspectsBy.size > 10_000) { // bounded: only the last minute matters
+      for (const [k, l] of this.inspectsBy) if (l.every((at) => now - at >= INSPECT_WINDOW_MS)) this.inspectsBy.delete(k);
+    }
+    const v = this.d.inspectOf?.(target);
+    player.peer.sendEvent('InspectResult', {
+      acct: this.wireId(targetAcct),
+      name: target.name,
+      level: v?.level ?? this.d.levelOf?.(target) ?? 1,
+      race: v?.race ?? '',
+      class: v?.class ?? '',
+      equipped: (v?.equipped ?? []).slice(0, 32),
+    });
+    return 'ok';
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)

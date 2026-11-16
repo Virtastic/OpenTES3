@@ -13725,6 +13725,42 @@ do
     and body:find('runs.size() < sMaxScriptRunIds', 1, true) ~= nil)
 end
 
+-- OT3-450: inspect -- the global script names the worn gear, the player script mirrors it;
+-- the page routes InspectName by name and InspectPlayer is whitelisted to the server.
+print('OT3-450 -- inspect answer and the uplink')
+do
+  local forwarded
+  local names = {
+    worldmp = { toLocal = function(x) return x end,
+      recordNameOf = function(id) if id == 'iron_cuirass' then return 'Iron Cuirass' end return nil end },
+    toPlayer = function(n, b) forwarded = { n = n, b = b } end,
+  }
+  local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_InspectResult = function(data)\n', '\n    end,\n',
+    'local t = {', 'end }\nreturn t.MP_InspectResult', names)
+  check('MP_InspectResult is where this test expects it', fn ~= nil)
+  if fn then
+    fn()({ acct = 'p1', name = 'Alda', level = 4, race = 'Dark Elf', class = 'Warrior', equipped = { 'iron_cuirass', 'mystery_ring' } })
+    check('the gear is named, an unknown record stays its id, and the rest rides along',
+      forwarded and forwarded.n == 'MP_InspectResult' and forwarded.b.gear[1] == 'Iron Cuirass'
+        and forwarded.b.gear[2] == 'mystery_ring' and forwarded.b.level == 4 and forwarded.b.class == 'Warrior')
+  end
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local so = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  check('InspectPlayer is on the mpSocial whitelist', gl:find('InspectPlayer = true,', 1, true) ~= nil)
+  check('InspectName goes to the server as InspectPlayer by name',
+    pl:find("if inspectByName then sop = 'InspectPlayer' end", 1, true) ~= nil and pl:find("or sop == 'DuelRequest' or inspectByName)", 1, true) ~= nil)
+  check('social.lua mirrors the answer for the page', so:find("mp.set('inspect', json.encode(", 1, true) ~= nil)
+  local chunk = so:gsub('\r\n', '\n'):match('(local SOCIAL_FAIL = .-\nend\n)')
+  local socialText = chunk and assert((loadstring or load)(chunk .. '\nreturn socialText'))()
+  if socialText then
+    for _, code in ipairs({ 'disabled', 'not_allowed', 'cannot_afford' }) do
+      local t = socialText('InspectPlayer', false, code)
+      check('"' .. code .. '" reads as a sentence', not t:find(code, 1, true), t)
+    end
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

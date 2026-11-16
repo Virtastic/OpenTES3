@@ -232,6 +232,17 @@ plateLevel = "party"
 # friendship sees the same about you; nobody else learns of it).
 friendCue = true
 
+[social]
+# OT3-450: INSPECT another player: their name, level, race, class and the gear they wear -- what a
+# player standing next to them already sees, nothing from their pack, sheet or journal. Who may:
+#   off     -- nobody
+#   party   -- members of your party (the default)
+#   friends -- your party and your friends
+#   all     -- anyone, but a stranger only in your cell or one visible from it
+# A blocked player, a private player (outside your party) and a stranger far away are refused.
+# Rate limited per inspector. Product decision (OT3-450): widening this is the maintainer's.
+inspect = "party"
+
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and
 # crime are per character since OT3-51/OT3-113 and have no switch any more (an old config

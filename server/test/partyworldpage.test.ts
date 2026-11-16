@@ -82,7 +82,7 @@ test('party world JS: one bridge value, toast on a new seq, leader-only switch, 
   assert.match(html, /pwStoriesSection\(sec, party, partyMembers\); \/\/ OT3-273/);
   assert.match(html, /pf\.innerHTML = pwFrameLine\(pwW\) \+ rows\.map/);
   assert.match(html, /\+pwRowTag\(r, pwW, rows, myCell\)\+/);
-  assert.match(html, /answeredTradeSeq, m\.partyWorld\]\.join/);
+  assert.match(html, /answeredTradeSeq, m\.partyWorld[,\]]/);
   assert.doesNotMatch(html, /\['sync to',/, 'the old per-row sync button moved into Stories');
 });
 

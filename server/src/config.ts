@@ -286,6 +286,11 @@ export interface Config {
     esmHashes: string[];
   };
   /** OT3-278: present but not looking (core/busy.ts PresenceConfig, in ms). */
+  /** OT3-450: [social] -- player-facing social features that are product decisions. */
+  social?: {
+    /** Who may inspect a character (name, level, race, class, worn gear). */
+    inspect: 'off' | 'party' | 'friends' | 'all';
+  };
   presence?: {
     renewMs: number; afkMs: number; recentCombatMs: number; hiddenAwayMs: number;
     arrivalGraceMs: number; arrivalCapMs: number; pvpShield: boolean; hiddenMoveCounts: boolean;
@@ -652,6 +657,13 @@ function optBool(t: Tree, sec: string, key: string, dflt: boolean): boolean {
 function optStr(t: Tree, sec: string, key: string, dflt: string): string {
   const v = (t[sec] as Tree | undefined)?.[key];
   return typeof v === 'string' ? v : dflt;
+}
+
+/** OT3-450: [social]. */
+function parseSocial(t: Tree): NonNullable<Config['social']> {
+  return {
+    inspect: optEnum(t, 'social', 'inspect', ['off', 'party', 'friends', 'all'] as const, 'party'),
+  };
 }
 
 /** OT3-278: [presence], seconds/minutes in the file, ms in Config. */
@@ -1072,6 +1084,7 @@ function validate(t: Tree): Config {
       ...parseDowned(t),
     },
     presence: parsePresence(t),
+    social: parseSocial(t),
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a

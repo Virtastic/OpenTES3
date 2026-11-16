@@ -5806,7 +5806,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   tx.addEventListener('keydown', function(e){ e.stopPropagation(); chatKey(e); });
 
   // ================================ SOCIAL ================================
-  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0;
+  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, closedInspectSeq = 0;
   // CHAT VISIBILITY, remembered per browser. Some players want the world without a chat box
   // in the corner, and the only way to get that was not to look at it. localStorage rather
   // than a server setting: it is a per-PERSON display preference, not a property of the
@@ -5976,6 +5976,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     (actions||[]).forEach(function(a){ var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = a[1]; r.appendChild(b); });
     return r;
   }
+  // OT3-450: what the server let you see of another character (social.lua mirrors InspectResult):
+  // level, race, class and the gear they wear. Shown on top of Friends and Players until closed.
+  function inspectCard(sec, m){
+    var ins = pj(m.inspect);
+    if (!ins || !(ins.seq > closedInspectSeq)) return;
+    var c = el('div','card');
+    var rc = [ins.race, ins['class']].filter(function(x){ return x; }).join(' ');
+    c.appendChild(el('div','who','<div class="nm">'+esc(ins.name)+'</div><div class="st">Level '+esc(String(ins.level))+(rc ? ' · '+esc(rc) : '')+'</div>'));
+    var gear = Array.isArray(ins.gear) ? ins.gear : [];
+    c.appendChild(el('div','empty', gear.length ? 'Wearing: '+gear.map(function(g){ return esc(String(g)); }).join(', ') : 'Wearing nothing of note.'));
+    var x = el('button','btn','close'); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
+    c.appendChild(x); sec.appendChild(c);
+  }
   var lastSocialSig = null;
   function renderSocial(force){
     if (!socialOpen) return;
@@ -5987,7 +6000,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld].join(' ')
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -6044,6 +6057,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     sBody.innerHTML = '';
     var sec = el('div');
     if (sTab === 'friends'){
+      inspectCard(sec, m);
       // OT3-177: the trade card. Lock your offer, then accept once both locked; any change to
       // either side unlocks both. The server swaps the items; nothing moves until both accept.
       var tr = pj(m.trade);
@@ -6127,6 +6141,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
             acts.push(['make leader', function(){ cmd('social:PartyLead:'+pm.acct); }]);
             acts.push(['kick', function(){ cmd('social:PartyKick:'+pm.acct); }]);
           }
+          if (pm.online) acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]); // OT3-450
           sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Story · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
         });
         pwStoriesSection(sec, party, partyMembers); // OT3-273
@@ -6171,6 +6186,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           // (OT3-58): everyone can invite, there is no host.
           acts.push(['invite', function(){ cmd('social:InviteSend:'+f.acct); setStatus('Inviting '+f.name+'…'); }]);
           if (canInvite && !inParty[String(f.name).toLowerCase()]) acts.push(partyInviteAct(f.name));
+          acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+f.acct); }]); // OT3-450: [social] inspect decides
           if (f.playerId != null) acts.push(['whisper', function(){ closeSocial(); chChan='whisper'; chWhisper=f.name; openChat(); renderChans(); }]);
         }
         acts.push(['remove', function(){ cmd('social:FriendRemove:'+f.acct); }]);
@@ -6181,6 +6197,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       ai.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ab.onclick(); };
       add.appendChild(ai); add.appendChild(ab); sec.appendChild(add);
     } else if (sTab === 'players'){
+      inspectCard(sec, m);
       sec.appendChild(el('h3',null,'Players here'));
       // YOU FIRST. The list is built from the roster, which excludes you — correct for the
       // wire (you do not need to be told where you are), wrong for a panel titled "Players
@@ -6220,6 +6237,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         else if (!p.reqOut) acts.push(['add friend', function(){
           cmd('social:FriendRequest:'+p.name); setStatus('Friend request sent.'); }, true]);
         if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
+        acts.push(['inspect', function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
         acts.push(['trade', function(){ cmd('social:TradeRequest:'+p.name); setStatus('Asked '+p.name+' to trade (same cell only).'); }]);
         // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
         acts.push(['duel', function(){ cmd('social:DuelRequest:'+p.name); setStatus('Duel challenge sent to '+p.name+' (same cell only).'); }]);

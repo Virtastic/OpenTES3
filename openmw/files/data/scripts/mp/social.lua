@@ -50,6 +50,7 @@ local party = { id = 0, leader = '', members = {} } -- OT3-106: the server's Par
 local partyInvites = {} -- acct -> name (pending party invites)
 local finderSeq = 0 -- OT3-73: bumped per PartyFinder so the overlay sees a fresh nudge
 local followSeq = 0 -- OT3-79: bumped per follow prompt
+local inspectSeq = 0 -- OT3-450: bumped per inspect answer
 local requestsSaid = {} -- same, for friend requests (the snapshot is their only cross-world path)
 local presence = 'friends'
 -- Availability (Online/Offline) — a SEPARATE axis from presence (which is "who sees my
@@ -115,6 +116,9 @@ local SOCIAL_FAIL = {
     party_full        = 'The party is full (6).',
     in_party          = 'They are already in a party.',
     not_in_party      = 'Not in your party.',
+    cannot_afford     = 'You cannot afford that.',
+    disabled          = 'That is turned off on this server.',
+    not_allowed       = 'You cannot do that with this player.',
 }
 
 local SOCIAL_FAIL_BY_OP = {
@@ -122,6 +126,8 @@ local SOCIAL_FAIL_BY_OP = {
     PartyLeave = { not_in_party = 'You are not in a party.' },
     PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.',
         cannot_afford = 'You cannot afford the fare.' },
+    InspectPlayer = { not_allowed = 'You can only inspect players your server allows (party, friends or nearby).',
+        too_many_requests = 'Not so fast.' },
 }
 
 local SOCIAL_OK = {
@@ -457,6 +463,19 @@ return guard.script({
                 seq = followSeq, acct = data.leaderAcct, name = data.leaderName, fare = data.fare or 0,
             }))
             notice(tostring(data.leaderName) .. ' is travelling. Follow? (O)')
+        end,
+        -- OT3-450: what the server let us see of another character: level, race, class, gear.
+        MP_InspectResult = function(data)
+            inspectSeq = inspectSeq + 1
+            local gear = {}
+            for _, g in ipairs(data.gear or {}) do gear[#gear + 1] = tostring(g) end
+            mp.set('inspect', json.encode({ seq = inspectSeq, name = data.name, level = data.level or 1,
+                race = data.race or '', class = data.class or '', gear = gear }))
+            local who = tostring(data.name or '?') .. ', level ' .. tostring(data.level or 1)
+            for _, part in ipairs({ tostring(data.race or ''), tostring(data.class or '') }) do
+                if part ~= '' then who = who .. ' ' .. part end
+            end
+            notice(who .. (#gear > 0 and (' -- wearing ' .. table.concat(gear, ', ')) or ''))
         end,
         MP_PartyFinder = function(data)
             finderSeq = finderSeq + 1

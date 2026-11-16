@@ -1371,6 +1371,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},
     partyChanged: () => refreshParty(), // OT3-273: the party's shared world follows at once
     busyOf: (p) => busy.isBusy(p.id),
+    // OT3-450: inspect shows what a player beside them already sees: race, class, level and the
+    // gear on the body (doc.equipment, the same list their puppet is dressed from).
+    inspect: config.social?.inspect ?? 'party',
+    inspectOf: (p) => {
+      const doc = playerStore.getCached(p.charId);
+      if (!doc) return undefined;
+      const eq = doc.equipment ?? {};
+      return {
+        level: doc.stats?.level ?? 1,
+        race: doc.appearance?.race ?? '',
+        class: doc.appearance?.classSpec?.name ?? doc.appearance?.class ?? '',
+        equipped: Object.keys(eq).map(Number).sort((x, y) => x - y).map((k) => eq[k]!).filter((id) => typeof id === 'string' && id !== ''),
+      };
+    },
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).
     chargeGold: (p, gold, reason) => trades.charge(p, [{ id: GOLD_ID, n: gold }], reason) === 'ok',

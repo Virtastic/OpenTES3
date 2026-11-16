@@ -1334,6 +1334,11 @@ Client → server:
   server takes the fare off the member's server-side pack first (a `TradeApply{id=0, remove=[gold],
   add=[]}` tells the client, ledger `server:party_fare`) and answers `PartyFollowGo{cellKey,x,y,z,
   fare=0, paid}`; a member who cannot cover it gets `SocialResult{op=PartyFollow, detail=cannot_afford}`.
+- `InspectPlayer{name | acct}` — OT3-450: inspect a character. `[social] inspect` (off|party|friends|all,
+  default party) decides who may; answered `InspectResult{acct, name, level, race, class, equipped=[recordId]}`
+  (only what is visible on the body), or `SocialResult{op=InspectPlayer, detail=disabled|self|no_such_player|
+  not_allowed|not_online|too_many_requests}`. A stranger is told not_allowed whether the target is online or
+  not; one answer per second and 15 a minute per inspector.
 - `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, persisted since OT3-278); both
   answered with `PartyFinder`.
 - `MentorOptIn{state}` — answered by `SocialResult`.
