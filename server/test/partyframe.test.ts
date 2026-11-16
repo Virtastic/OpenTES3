@@ -74,5 +74,9 @@ test('PartyUpdate: an offline member is a bare row, a solo "party" sends nothing
 
 test('the server ticks pushPartyUpdates every 2 s with the sim-peer pass', () => {
   const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(src, /simPeerPass\(\); pushStoryLicence\(\); social\.pushPartyUpdates\(\);[^}]*\}, 2_000/);
+  // One setInterval body on one line; it may hold inner blocks (OT3-400 added a per-player
+  // sweep loop), so match to the end of the line rather than to the first '}'.
+  const tick = /setInterval\(\(\) => \{([^\n]*)\}, 2_000\)/.exec(src.slice(src.indexOf('const simPeerTick = ')));
+  assert.ok(tick, 'the 2 s sim-peer tick is not where it was');
+  assert.match(tick[1]!, /simPeerPass\(\); pushStoryLicence\(\); social\.pushPartyUpdates\(\);/);
 });
