@@ -83,6 +83,34 @@ redeclareCheck` ships **observe** (counted and logged); enforce is the maintaine
 **Not run yet:** isolation soak (OT3-306), capacity soak (OT3-308), production build (OT3-302),
 deploy (OT3-304, needs the maintainer's go-ahead), the formal OT3-407 gate (twice, 1 lane, no retry).
 
+## OT3-407 gate: PASSED twice in a row on `d50fbbe1` (2026-11-16)
+
+The formal playtest gate below, run as written: the 40-scenario list (the 35 + `s425 s426 s427 s428
+s432`) with `HARNESS_RETRY=0 HARNESS_LANES=1`, phase tables on (`HARNESS_PHASE_TABLES=auto`, built
+from `play/mwdata`), then `s170` and `s241` through `ci/jenkins/run-fresh-install.sh`, twice in a row,
+on images baked from the release-candidate head `d50fbbe1` (`morrowind:test` TEST_HOOKS=1 and
+`openmw-mp:tier2`, both from the build cache of that commit; `openmw/` unchanged since `cbaf0687`).
+
+| run | start (UTC) | load at start | suite | s170 | s241 | end |
+|---|---|---|---|---|---|---|
+| 1 | 19:49:48 | 1.64 | **40 / 40 PASS**, 0 fail, 0 retry | PASS | PASS | 20:57:30 |
+| 2 | 20:57:30 | 5.06 | **40 / 40 PASS**, 0 fail, 0 retry | PASS | PASS | 22:05:23 |
+
+Logs: the coordinator's scratchpad `gate-1.out`, `gate-2.out`, `gate-*-s170.out`, `gate-*-s241.out`,
+`gate.summary` (session a0df6f5d).
+
+Conditions, stated plainly:
+- Clients rendered on the laptop's Intel Arc A750 (`HARNESS_GPU=intel`, ANGLE gl-egl on Mesa iris;
+  DECISIONS-V2 row 16), not software rendering.
+- The machine was not perfectly idle. A coordinator wait loop (`read -t 30 < /dev/zero`, a bug: it
+  does not sleep) kept ONE of 32 cores busy for most of both runs, and the production UI deploy
+  (OT3-689, 21:21-21:24 UTC: image ship over ssh and a smoke test on the VPS) ran during run 2.
+  Load stayed between 3 and 9 on 32 cores; both runs started under 8. No scenario failed or was
+  retried. Judge the result with that in mind; the next gate run should use `sleep`.
+- The playtest gate's other items: the migration rehearsal on a copy of live data passed (OT3-305,
+  2026-11-16); the capacity soak (OT3-308) and the isolation soak (OT3-306) run next, after the
+  release build.
+
 ## The playtest gate (OT3-407, decided 2026-11-13)
 
 What proves a build is ready for the playtest (blocks OT3-159 go/no-go). All of it on ONE head,
