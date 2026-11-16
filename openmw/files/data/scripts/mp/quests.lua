@@ -1232,6 +1232,10 @@ handlers.MP_QuestSpawn = function(data)
         recordId = data.recordId, questId = tostring(data.questId or ''), forId = data.forId,
         -- Backlog 214: a client's PlaceAtPC, forwarded with its spot; nil for a replay.
         cellKey = data.cellKey, x = data.x, y = data.y, z = data.z, count = data.count,
+        -- OT3-542: a sleeper's attacker (PlaceAtPC on GetPCSleep, a rest ambush) is PRIVATE.
+        -- Without these two the peer never remembered the owner, named it with no forId, and the
+        -- server made it an ordinary shared actor every bystander saw (s458, s345).
+        private = data.private == true or nil, phase = data.phase,
     })
 end
 

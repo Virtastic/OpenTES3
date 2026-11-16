@@ -7356,6 +7356,28 @@ do
     (a:find('mp.takeScriptPlaced, obj', 1, true) or math.huge) < (a:find('deps.requestNetActor(obj, cellKey)', 1, true) or 0)
     and a:find('obj:remove()', 1, true) ~= nil)
 end
+-- OT3-542: the peer's QuestSpawn relay (quests.lua -> mpQuestSpawn) keeps `private` and `phase`.
+-- Dropped, the peer named the sleeper's assassin with no forId and the server shared it (s458).
+print('quests.lua -- a private QuestSpawn reaches mpQuestSpawn still private (OT3-542)')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local env = stubs.install({ system = true })
+  local q = require('scripts.mp.quests')
+  local function relayed()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpQuestSpawn' then out[#out + 1] = c.body end end
+    return out
+  end
+  q.handlers.MP_QuestSpawn({ recordId = 'db_assassin2', cellKey = '-2,-7', x = 1, y = 2, z = 3, count = 1,
+    forId = 7, private = true, phase = 'k9' })
+  local r = relayed()
+  check('a private ask keeps private, its owner and the owner phase',
+    #r == 1 and r[1].private == true and r[1].forId == 7 and r[1].phase == 'k9' and r[1].x == 1)
+  q.handlers.MP_QuestSpawn({ recordId = 'staada', questId = 'q', forId = 3 })
+  r = relayed()
+  check('...a replay or shared ask is not made private', #r == 2 and r[2].private == nil and r[2].phase == nil)
+end
 -- OT3-278: the client's clock applies only the `sky` part of a personal rest offset.
 print('world.lua -- a rest offset reaches the sky only as the server says (OT3-278)')
 do
