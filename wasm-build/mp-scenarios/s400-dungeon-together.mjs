@@ -37,12 +37,16 @@
 //     levelled roll), so a per-character copy cannot be empty for the second looter; the loot:
 //     hook finds the crate by record in the player's cell (no reach limit in the hook; the two
 //     stand beside it anyway so a server reach check passes);
-//   - two level-1 characters with +60 health survive three level-1/2 smugglers.
+//   - two level-1 characters with +60 health survive the first smuggler. They did NOT reliably
+//     survive the back room too (OT3-428, sweep at 1e15ed9f: B's avatar went to hp 0 on the peer
+//     under Melar Baram and Mulvisie Othril, A stood at 40/95), so the pools are refilled before
+//     the back room and kept up while it is fought (keepAlive): step 4a is narration, and a
+//     combat death there only voided the crate half that is under test.
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1.
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
 import { RETAIL, STEP, deadOrGoneExpr, partyUp, seydaPair, srvEvents } from './_phase.mjs';
-import { cellOf, countOf, heldByPeer, raisePool, snapTo, tallyExpr, tallyOf, throughDoor, withEvidence } from './_dayone.mjs';
+import { barsOf, cellOf, countOf, heldByPeer, raisePool, snapTo, tallyExpr, tallyOf, throughDoor, withEvidence } from './_dayone.mjs';
 
 export const serverRules = 'respawnCellKey = ""';
 export const managedPeer = true;
@@ -55,6 +59,23 @@ const CAVE_MOUTH = { x: -6735, y: -67063, z: 400 }; // exterior cell -1,-9
 const FIRST = 'tanisie verethi';
 const BACK_ROOM = ['melar baram', 'mulvisie othril'];
 const CRATE = { id: process.env.S400_CRATE || 'crate_01_skooma', item: process.env.S400_ITEM || 'misc_uni_pillow_01', at: { x: -1560, y: 3700, z: -500 } };
+
+// THE BACK ROOM MUST NOT KILL ANYONE. Heal to the (raised) base whenever a bar drops under 60%,
+// every 2 s, until stopped. A heal up to base is the client's own (CLIENT MAY HEAL, PEER MAY
+// HURT: playerstate.ts), within the restore budget of 4x max health per 10 s. A body already at
+// 0 is not "healed": that would be a resurrect, and the assertion after the fight reports it.
+function keepAlive(ctx, pair) {
+  let on = true;
+  const heals = pair.map(() => 0);
+  const loops = pair.map(async (c, i) => {
+    while (on) {
+      const b = await barsOf(c).catch(() => null);
+      if (b && b.c > 0 && b.c < b.b * 0.6) { await c.cmd(`sethp:${b.b}`).catch(() => {}); heals[i]++; }
+      await ctx.sleep(2_000);
+    }
+  });
+  return async () => { on = false; await Promise.all(loops); return heals; };
+}
 
 const refusedTakes = (c) => c.logMatches(/\[mp\] container op rejected/);
 
@@ -119,7 +140,30 @@ export default async function run(ctx) {
 
   // --- 4a. the back room: beside the crates, the two smugglers who guard them. Bounded and
   // narrated: a kill that does not come is not this scenario's verdict (step 2 was).
+  // Full pools first: the first fight already cost them (A came out at 40/95 at 1e15ed9f).
+  for (const c of pair) {
+    const bars = await barsOf(c);
+    assert.ok(bars && bars.c > 0, `${c.name} died fighting "${FIRST}" (selfStats ${await c.eval('window.omw.state.selfStats')})`);
+    await c.cmd(`sethp:${bars.b}`);
+    await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${bars.b - 10}`, STEP, `${c.name}: the pool refilled before the back room`);
+  }
   for (const [i, c] of pair.entries()) await snapTo(ctx, c, { x: CRATE.at.x + i * 90, y: CRATE.at.y, z: CRATE.at.z }, { what: 'the back room of the cave', within: 500 });
+  // Kept up through the crate too: a smuggler the bounded fight left standing still swings.
+  const stopHealing = keepAlive(ctx, pair);
+  try {
+    await backRoomAndCrate(ctx, pair);
+  } finally {
+    const heals = await stopHealing();
+    ctx.log(`back room: top-up heals A ${heals[0]}, B ${heals[1]}`);
+  }
+
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  ctx.log('PASS: a party of two went into a peer-held cave, fought for real, both got the kill, and each looted their own copy of a fresh crate');
+}
+
+async function backRoomAndCrate(ctx, pair) {
+  const [a] = pair;
   for (const rec of BACK_ROOM) {
     const seen = (await Promise.all(pair.map((c) => probeRec(c, rec)))).some(Boolean);
     if (!seen) { ctx.log(`note: "${rec}" is in neither probe from the back room; not fought`); continue; }
@@ -161,8 +205,4 @@ export default async function run(ctx) {
     assert.equal(timeouts.length, 0, `the holder never answered a container seed: ${JSON.stringify(timeouts.at(-1))}`);
   });
   ctx.log(`crate: ${JSON.stringify(got)}; holder seeds asked ${srvEvents(ctx, 'world.container_seed_ask').length - seedsBefore}`);
-
-  const errs = a.luaErrors().concat(b.luaErrors());
-  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log('PASS: a party of two went into a peer-held cave, fought for real, both got the kill, and each looted their own copy of a fresh crate');
 }
