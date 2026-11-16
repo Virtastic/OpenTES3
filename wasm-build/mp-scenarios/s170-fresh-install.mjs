@@ -5,8 +5,10 @@
 // operator claims it and finishes the setup wizard through the routes the dashboard page
 // calls (owner, game files, a friend's account, the answers, the restart), the server comes
 // back through the entrypoint (always the gateway: no .mode marker, OT3-299), and then two people play a
-// session through the LAUNCHER -- password sign-in, the onboarding handle, the character
-// tiles -- not the harness's ?mp= shortcut. Everything the other
+// session through the LAUNCHER -- the chooser's Morrowind Online card, a sign-in, the door
+// (/join), the onboarding handle, the character tiles -- not the harness's ?mp= shortcut. The
+// one shortcut: the sign-in is the password route (POST /auth/password, loopback only), not
+// the SSO buttons on /play; it mints the same ticket + locker /play hands to /join (OT3-637). Everything the other
 // scenarios get pre-seeded (config.toml, harness auth, a locker session minted by hand) is
 // absent here on purpose: what this proves is the shipped defaults.
 //
@@ -182,20 +184,31 @@ function bootGateway(ctx, dataDir) {
   return gw;
 }
 
-/** Sign in at the real launcher with a username and password, and take the onboarding
- *  handle if it is asked for. Leaves the page on the character screen -- or already on its
- *  way into the game, when the screen auto-creates a first character. */
+/** Sign in from the real chooser and take the onboarding handle if it is asked for. Leaves
+ *  the page on the character screen -- or already on its way into the game, when the screen
+ *  auto-creates a first character.
+ *
+ *  OT3-637: v1's launcher had a multiplayer tile (#card-mp) with a password form (#mp-pw-*).
+ *  OT3-293 made "/" the chooser: Morrowind Online goes to the gateway's /play, which offers
+ *  SSO only (password sign-in is never offered to a player, CL13), and /play's enterGame hands
+ *  the ticket to /join (launcher.html in door mode). This server has no SSO, so the tab signs
+ *  in with the loopback password route, same origin (the locker cookie lands in the browser as
+ *  it would), and goes to /join with exactly what enterGame puts in the fragment. */
 async function launcherSignIn(ctx, client, creds, handle) {
-  await client.waitFor("(function(){ var t = document.getElementById('card-mp'); return !!t && !t.hidden; })()", STEP, 'the launcher shows the multiplayer tile');
-  await client.click('#card-mp');
-  await client.waitFor("!!document.getElementById('mp-pw-go')", STEP, 'the sign-in sheet offers a password form (the server said allowPasswordLogin)');
-  await client.eval(`document.getElementById('mp-pw-name').value = ${JSON.stringify(creds.name)};`
-    + `document.getElementById('mp-pw-pass').value = ${JSON.stringify(creds.password)}; 'filled';`);
-  await client.click('#mp-pw-go');
-  const errNote = "(function(){ var n = document.getElementById('mp-note'); return n && /err/.test(n.className) ? n.textContent : ''; })()";
-  await client.waitFor(`${shown('ob-bd')} || ${shown('cs-bd')} || ${onGamePage} || ${errNote} !== ''`, 60_000, 'the launcher answered the sign-in');
-  const err = await client.eval(`(function(){ try { return ${errNote}; } catch (e) { return ''; } })()`);
-  assert.equal(err, '', `the launcher refused the sign-in: ${err}`);
+  await client.waitFor("(function(){ var t = document.getElementById('card-online'); return !!t && !document.getElementById('chooser').hidden; })()", STEP, 'the chooser offers Morrowind Online');
+  const res = JSON.parse(await client.eval(`(async function(){
+    var r = await fetch('/auth/password', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(${JSON.stringify({ name: creds.name, password: creds.password })}) });
+    var b = {}; try { b = await r.json(); } catch (e) {}
+    if (r.status !== 200 || !b.ticket) return JSON.stringify({ err: r.status + ' ' + JSON.stringify(b) });
+    try { localStorage.setItem('omwmp:returning', '1'); } catch (e) {}
+    location.href = '/join#mpticket=' + encodeURIComponent(b.ticket)
+      + (b.account ? '&mpaccount=' + encodeURIComponent(b.account) : '')
+      + (b.locker ? '&mplocker=' + encodeURIComponent(b.locker) : '');
+    return JSON.stringify({ ok: true });
+  })()`));
+  assert.ok(res.ok, `the password sign-in was refused: ${res.err}`);
+  await client.waitFor(`${shown('ob-bd')} || ${shown('cs-bd')} || ${onGamePage}`, 60_000, 'the door (/join) took the ticket');
   if (await client.eval(`(function(){ try { return ${shown('ob-bd')}; } catch (e) { return false; } })()`)) {
     // First sign-in: the public handle, and an address when the account has none.
     await client.eval(`document.getElementById('ob-username').value = ${JSON.stringify(handle)};`
@@ -428,8 +441,9 @@ export default async function run(ctx) {
   ctx.log('ok: restarted, answers loaded, password sign-in on, the library served only to a proven owner');
 
   // ===================================================================== 4. THE HOST
-  phase(4, 'the first player: launcher -> password -> handle -> new character -> the world');
-  const launcher = { url: `${PLAY}/launcher.html`, waitExpr: "document.readyState === 'complete' && !!document.getElementById('card-mp')", waitWhat: 'the launcher page', newDocScript: NEW_DOC_SCRIPT, joinTimeoutMs: 120_000 };
+  phase(4, 'the first player: chooser -> sign-in -> /join -> handle -> new character -> the world');
+  // "/" is the chooser (play/server.py rewrites it to launcher.html, as Caddy does).
+  const launcher = { url: `${PLAY}/`, waitExpr: "document.readyState === 'complete' && !!document.getElementById('card-online')", waitWhat: 'the chooser page', newDocScript: NEW_DOC_SCRIPT, joinTimeoutMs: 120_000 };
   const host = await ctx.launchClient('host', '', launcher);
   await launcherSignIn(ctx, host, OWNER, HOST_HANDLE);
   // No characters yet: the tile screen creates the first one itself and boots.
@@ -457,7 +471,7 @@ export default async function run(ctx) {
   ctx.log(`ok: the host is in ${hostWorld.id}, simulated by the world's own peer`);
 
   // ===================================================================== 5. THE FRIEND
-  phase(5, 'the friend: launcher -> password -> handle -> character -> the same world, then an invite brings them beside the host');
+  phase(5, 'the friend: chooser -> sign-in -> /join -> handle -> character -> the same world, then an invite brings them beside the host');
   const guest = await ctx.launchClient('guest', '', launcher);
   await launcherSignIn(ctx, guest, FRIEND, GUEST_HANDLE);
   await awaitInWorld(ctx, guest, "the world, as the friend");
@@ -814,10 +828,10 @@ export default async function run(ctx) {
 
   // BOTH EXIT, the friend first (a deliberate leave), then the host.
   await guest.eval('window.__omwExitToLauncher(); "bye"');
-  await guest.waitFor(`/launcher\\.html$/.test(location.pathname) && ${shown('cs-bd')}`, 60_000, 'the friend is back on the tiles');
+  await guest.waitFor(`/^\\/(join|launcher\\.html)$/.test(location.pathname) && ${shown('cs-bd')}`, 60_000, 'the friend is back on the tiles');
   await host.waitFor(`${rowOf(GUEST_HANDLE)}.id === undefined`, STEP, 'the host sees the friend leave');
   await host.eval('window.__omwExitToLauncher(); "bye"');
-  await host.waitFor(`/launcher\\.html$/.test(location.pathname) && ${shown('cs-bd')}`, 60_000, 'the host is back on the tiles');
+  await host.waitFor(`/^\\/(join|launcher\\.html)$/.test(location.pathname) && ${shown('cs-bd')}`, 60_000, 'the host is back on the tiles');
   await host.waitFor("document.querySelectorAll('.cs-tile:not(.new)').length === 1", STEP, "the host's character is on the tiles for next time");
   const by = Date.now() + STEP;
   let empty = false;

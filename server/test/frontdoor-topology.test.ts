@@ -177,6 +177,13 @@ test('local dev (play/server.py): "/" is the launcher in chooser mode', { skip: 
   assert.match(readFileSync(serverPy, 'utf8'), /if LAUNCHER and self\.path\.split\('\?', 1\)\[0\] == '\/':\n\s*self\.path = '\/launcher\.html'/);
 });
 
+test('OT3-636/637 local dev (play/server.py) matches Caddy: /join is the door, /play and the locker upload PUT reach the gateway', { skip: !existsSync(serverPy) && 'play/ is not in this image' }, () => {
+  const t = readFileSync(serverPy, 'utf8');
+  assert.match(t, /if self\.path\.split\('\?', 1\)\[0\] == '\/join':\n\s*self\.path = '\/launcher\.html'/, '/join serves launcher.html (Caddy @door)');
+  assert.match(t, /or p in \([^)]*'\/play'[^)]*\)/, '/play is proxied to the gateway (Caddy @gateway)');
+  assert.match(t, /def do_PUT\(self\):\n\s*if _is_gateway_path\(self\.path\):\n\s*return self\._relay_to_gateway\(\)/, 'PUT /locker/blob/... (the ownership upload) is relayed');
+});
+
 test('OT3-322 M4: the engine page CSP (Caddy, dev server) lets it connect to its own origin only', { skip: !existsSync(caddyfile) && 'deploy/ is not in this image' }, () => {
   const c = readFileSync(caddyfile, 'utf8');
   const m = /Content-Security-Policy\s+"([^"]+)"/.exec(c);

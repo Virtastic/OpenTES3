@@ -141,8 +141,10 @@ def _is_gateway_path(path):
     p = path.split('?', 1)[0]
     # /w/<id> is the gameplay socket, /ws is the launcher's origin base + local direct-dial
     # fallback. /admin, /metrics, /healthz and /status are deliberately NOT forwarded.
+    # /play is the gateway's sign-in page (deploy/Caddyfile @gateway), the Morrowind Online card's
+    # target.
     return (p.startswith(('/w/', '/auth/', '/locker/', '/saves/', '/worlds/'))
-            or p in ('/worlds', '/ws', '/saves', '/clientlog'))
+            or p in ('/worlds', '/ws', '/saves', '/clientlog', '/play'))
 
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -273,6 +275,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         # OT3-293) carry a query, and Caddy's `path /` matcher ignores it too.
         if LAUNCHER and self.path.split('?', 1)[0] == '/':
             self.path = '/launcher.html' + self.path[1:]
+        # /join is launcher.html in DOOR MODE (deploy/Caddyfile @door): where a signed-in player
+        # is handed the ticket, and where the game's Exit returns (index.html: /join#characters).
+        # Without it every Exit to the character screen was a 404 here.
+        if self.path.split('?', 1)[0] == '/join':
+            self.path = '/launcher.html' + self.path[len('/join'):]
         # Self-host path: list whatever is actually in mwdata/ so the game page can load a real
         # "Data Files" folder copied there as-is. That lets a host ship the game data WITH the
         # server — the player just opens the page, nothing to upload and no launcher step — and
