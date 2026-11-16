@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput } from '../src/peers/cluster';
 import { partitionAnchors } from '../src/peers/regions';
+import { DoorLinks } from '../src/core/doorlinks';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -69,6 +70,33 @@ test('clusterOf: square exterior patches (floored), interiors follow a known doo
   m.regionOf('Cave');
   assert.equal(m.learnDoor('Cave', '10,10'), false);
   assert.equal(m.clusterOf('Cave'), 'i:Cave');
+});
+
+test('doorSource: the content\'s door table places an interior on its first read, through nested doors too', () => {
+  const doors = new DoorLinks({ links: {
+    '-2,-9': ['arrille\'s tradehouse'], 'arrille\'s tradehouse': ['-2,-9', 'arrille\'s tradehouse, upstairs'],
+    'arrille\'s tradehouse, upstairs': ['arrille\'s tradehouse'],
+    '10,3': ['one way cave'], // the cave's own door record is missing: found from the other side
+    'sealed vault': ['sealed vault, inner'], 'sealed vault, inner': ['sealed vault'],
+    'two doors': ['7,7', '-1,4'],
+  }, travel: ['mournhold'] });
+  assert.equal(doors.exteriorOf('Arrille\'s Tradehouse'), '-2,-9');
+  assert.equal(doors.exteriorOf('Arrille\'s Tradehouse, Upstairs'), '-2,-9', 'a room behind a room follows the street door');
+  assert.equal(doors.exteriorOf('One Way Cave'), '10,3');
+  assert.equal(doors.exteriorOf('Two Doors'), '-1,4', 'two streets: the same answer every time');
+  assert.equal(doors.exteriorOf('Sealed Vault'), undefined, 'no way out in reach');
+  assert.equal(doors.exteriorOf('Mournhold'), undefined, 'a travel-only cell has no door');
+  assert.equal(doors.exteriorOf('-2,-9'), undefined);
+  assert.equal(doors.exteriorOf('A Mod Cell'), undefined);
+  const m = new ClusterMap(S({ clusterCells: 4 }), 0);
+  m.doorSource = (c) => doors.exteriorOf(c);
+  m.step(0, { live: live('c0', 'c1', 'c2'), clusters: new Map() });
+  const street = m.regionOf('-2,-9');
+  m.step(1, { live: live('c0', 'c1', 'c2'), clusters: stats(m, [[ring(-2, -9), 4]]) });
+  // The first question about the room (no player has walked in yet) already answers the street's slot.
+  assert.equal(m.regionOf('Arrille\'s Tradehouse, Upstairs'), street);
+  assert.equal(m.clusterOf('Arrille\'s Tradehouse'), m.clusterOf('-2,-9'));
+  assert.equal(m.clusterOf('Sealed Vault'), 'i:Sealed Vault');
 });
 
 test('assignment: nobody live = the default slot, not recorded; then neighbours stay together, the rest spread', () => {
@@ -368,4 +396,61 @@ test('on the wire: a live cluster is handed between peers without a dormant mome
   await c0.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === moving && (v as Grant).epoch > grant.epoch, 15_000);
   assert.equal(server.world.holderOf(moving), c0.playerId);
   assert.ok(spawned.includes('c0') && spawned.includes('c1'), 'every slot is started');
+});
+
+// ------------------------------------------------------------------- two fake peers, one world
+
+/** A world with [simPeer.cluster] on and one fake engine per slot (c0 first: one cold start at a time). */
+async function clusterWorld(t: { after(fn: () => unknown): void }, slots: number, over: Record<string, unknown> = {}) {
+  const PASS = 'peer-secret-cluster2';
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32 },
+      simPeer: { cluster: { enabled: true, peers: slots, spares: 0, clusterCells: 4, rebalanceSec: 3600, failoverGraceSec: 3, ...over } as never } },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const peers: TestClient[] = [];
+  for (let i = 0; i < slots; i++) {
+    await until(`c${i} spawned`, () => spawned.includes(`c${i}`));
+    const p = await TestClient.simPeer(server.port, PASS, `simpeer-c${i}`);
+    t.after(() => p.close());
+    peers.push(p);
+  }
+  const join = async (name: string, cell: string, x: number, y: number): Promise<TestClient> => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const w = await c.joinAsNew(name);
+    c.playerId = w['playerId'] as number;
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(cell, x, y, 0);
+    return c;
+  };
+  const slotOf = (ck: string): string | undefined => {
+    const h = server.world.holderOf(ck);
+    const i = peers.findIndex((p) => p.playerId === h);
+    return i < 0 ? undefined : `c${i}`;
+  };
+  return { server, peers, join, slotOf, PASS };
+}
+const mid = (n: number): number => n * 8192 + 4096;
+
+test('on the wire: an interior entered through a door is simulated by the peer that holds the door', async (t) => {
+  const { server, peers, join, slotOf } = await clusterWorld(t, 2);
+  const a = await join('Doorway', '1,1', mid(1), mid(1));
+  await until('the street is held', () => slotOf('1,1') !== undefined);
+  const street = slotOf('1,1')!;
+  // The street's slot now carries load and the other carries none: an interior asked about with
+  // no door known went to the idle slot as a cluster of its own, and stayed there.
+  a.sendCellChange('Test Tradehouse', 100, 100, 0);
+  await until('the room is held', () => slotOf('Test Tradehouse') !== undefined);
+  assert.equal(slotOf('Test Tradehouse'), street, 'the room belongs to its door\'s cluster: no peer boundary at the door');
+  const other = peers[street === 'c0' ? 1 : 0]!;
+  assert.ok(!other.inbox.events.some((e) => e.name === 'ActorAuthorityGrant'), 'the other slot was granted nothing');
+  // And back out: the same peer throughout.
+  a.sendCellChange('1,1', mid(1), mid(1), 0);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(slotOf('1,1'), street);
+  assert.ok(server.world.holderOf('1,1') !== undefined);
 });

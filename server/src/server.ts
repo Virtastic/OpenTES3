@@ -2354,6 +2354,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Off by default; config.ts refuses it together with [[simPeer.regions]].
   const clusterCfg = config.simPeer.cluster?.enabled === true ? config.simPeer.cluster : undefined;
   const cluster = clusterCfg ? new ClusterMap(clusterCfg) : undefined;
+  // An interior belongs to its door's cluster, by the content's door table when there is one.
+  if (cluster) cluster.doorSource = (interior) => contentTable.doorLinks?.exteriorOf(interior);
   const regionMap: CellOwnership = cluster ?? new RegionMap(config.simPeer.regions ?? []);
   if (cluster) clusterStatusImpl = () => cluster.status();
   ctx.regionOfCell = (cellKey) => regionMap.regionOf(cellKey);
@@ -2850,6 +2852,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   const lastRegionOf = new Map<number, string>(); // player id -> region as of the last pass (region.handoff)
   const lastExterior = new Map<number, string>(); // player id -> last exterior cell (learns interior doors)
+  // OT3-501: LEARN THE DOOR ON THE CELL CHANGE ITSELF. The anchor pass learned it (below), but
+  // the pass runs at the END of a cell change and connection.ts asks simReady(cellKey) before
+  // that. Asking a ClusterMap assigns the cell, and an interior asked about with no door known
+  // became a cluster of its own on the least-loaded slot, which learnDoor then never moves: with
+  // a cluster every door led onto another peer (the avatar, its followers and whatever chased it
+  // handed between engines at each one), the opposite of what the map is built for.
+  ctx.noteCellEntry = (p, oldCell, cellKey) => {
+    if (p.system === true || p.bot) return;
+    if (oldCell !== undefined && parseExterior(oldCell)) lastExterior.set(p.id, oldCell);
+    if (parseExterior(cellKey)) return;
+    const from = lastExterior.get(p.id);
+    if (from !== undefined) regionMap.learnDoor(cellKey, from);
+  };
   // Is the world actually being SIMULATED? Read live from the roster rather than kept as
   // state: a peer can arrive, die and be respawned, and the roster is the only thing that is
   // right at every moment. It also stays correct for an operator running their own peer

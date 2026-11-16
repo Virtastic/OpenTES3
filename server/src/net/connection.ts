@@ -240,6 +240,10 @@ export interface ServerCtx {
    *  human's cell change (the pass re-derives only what that move can change, OT3-525);
    *  absent: a peer's hello, the whole pass. */
   onPeerJoined?(mover?: Player): void;
+  /** OT3-501: a human's cell change from `oldCell` to `cellKey` was accepted and nothing has
+   *  asked who owns `cellKey` yet (server.ts learns an interior's door here: with a cluster map
+   *  the first ownership read assigns the cell). */
+  noteCellEntry?(player: Player, oldCell: string | undefined, cellKey: string): void;
   /** OT3-501: a peer reported cells loaded (CellsLoaded {cells}) for a cluster handover. */
   onCellsLoaded?(peer: Player, value: LValue | undefined): void;
   onPlayerJoined?(player: Player): void; // presence at once (server.ts one-character-one-world)
@@ -1952,6 +1956,8 @@ export class Connection implements Peer {
         && this.cellLoadRefused(player, oldCell, cellKey)) return;
     if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey);
     if (oldCell !== undefined && oldCell !== cellKey) { player.prevCellKey = oldCell; player.cellChangedAt = Date.now(); }
+    // OT3-501: before the first question about who owns the new cell (simReady, just below).
+    if (!this.isSystem && oldCell !== cellKey) this.ctx.noteCellEntry?.(player, oldCell, cellKey);
     // OT3-205: SimReady is per REGION. Crossing into a region whose peer is not up (or back
     // into one that is) changes the answer, and the join-time answer was for the default region.
     if (!this.isSystem && this.ctx.simReady && oldCell !== cellKey) {

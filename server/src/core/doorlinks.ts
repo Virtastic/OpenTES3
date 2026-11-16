@@ -19,6 +19,8 @@ export const DOOR_LINKS_FILE = 'door-links.json';
  *  stand in (open sea, the edge of the map). */
 export const EXTERIOR_MARGIN = 10;
 
+const EXTERIOR_KEY = /^-?\d+,-?\d+$/;
+
 export type DoorVerdict = 'linked' | 'travel' | 'unlisted' | 'unlinked';
 
 export class DoorLinks {
@@ -73,6 +75,45 @@ export class DoorLinks {
       log('error', 'content_table.bad_door_links', { file: p, error: String(err) });
       return undefined;
     }
+  }
+
+  /**
+   * OT3-501: the exterior cell an interior is entered from, by the content's own doors: the
+   * nearest exterior over the door graph (either direction, at most `maxDepth` doors: a cellar
+   * under a shop under a town), the smallest key among equals so the answer never changes.
+   * undefined = an exterior, a cell the table does not know, or an interior with no way out in
+   * reach (a travel-only cell).
+   */
+  exteriorOf(cellKey: string, maxDepth = 4): string | undefined {
+    const start = cellKey.toLowerCase();
+    if (EXTERIOR_KEY.test(start) || !this.known.has(start)) return undefined;
+    this.into ??= this.reverse();
+    const seen = new Set([start]);
+    let frontier = [start];
+    for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+      const next = new Set<string>();
+      for (const c of frontier) {
+        for (const n of this.links.get(c) ?? []) if (!seen.has(n)) next.add(n);
+        for (const n of this.into.get(c) ?? []) if (!seen.has(n)) next.add(n);
+      }
+      const out = [...next].filter((n) => EXTERIOR_KEY.test(n)).sort();
+      if (out.length > 0) return out[0];
+      for (const n of next) seen.add(n);
+      frontier = [...next];
+    }
+    return undefined;
+  }
+  private into: Map<string, Set<string>> | undefined;
+  private reverse(): Map<string, Set<string>> {
+    const into = new Map<string, Set<string>>();
+    for (const [from, tos] of this.links) {
+      for (const t of tos) {
+        let set = into.get(t);
+        if (!set) into.set(t, (set = new Set()));
+        set.add(from);
+      }
+    }
+    return into;
   }
 
   /** How a change from `from` to `to` stands against the door table. */

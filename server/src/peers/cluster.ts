@@ -5,7 +5,9 @@
 //
 // A CLUSTER is a square patch of `clusterCells` x `clusterCells` exterior cells plus every
 // interior whose door lies in it (an interior with no known door is its own cluster). A door is a
-// loading screen, so a player going in and out never crosses a peer boundary. Each cluster is
+// loading screen, so a player going in and out never crosses a peer boundary. The door comes from
+// the content's door table (doorSource), else from the first player to walk in (learnDoor, told
+// by server.ts BEFORE anything asks who owns the interior: asking assigns it). Each cluster is
 // owned by exactly one SLOT (c0 .. c{N-1}); the slot's peer claims every held cell of it. The map
 // is mutable: this file is the pure part (assignment, the handover state machine, failover and
 // the rebalance plan); server.ts owns the processes, the sockets and the anchor pass, and reads
@@ -187,6 +189,9 @@ export class ClusterMap implements CellOwnership {
   private handover: Handover | undefined;
   private lastRebalance: number;
   private now: number;
+  /** The exterior an interior is entered from, by the content (server.ts: door-links.json,
+   *  DoorLinks.exteriorOf). Absent or no answer = learned from the first player to walk in. */
+  doorSource: ((interior: string) => string | undefined) | undefined;
   /** Is this slot at its admission budget (server.ts wires core/simadmit.ts busyRegions)? A busy
    *  slot is passed over for a new cluster, a failover and a rebalance target while a live slot
    *  that is not busy exists. Default: nobody is. */
@@ -212,7 +217,13 @@ export class ClusterMap implements CellOwnership {
       const n = this.s.clusterCells;
       return `e:${Math.floor(e.x / n)},${Math.floor(e.y / n)}`;
     }
-    const door = this.doors.get(cellKey);
+    let door = this.doors.get(cellKey);
+    if (door === undefined && this.doorSource !== undefined && !this.owner.has(`i:${cellKey}`)) {
+      // The content's own door, asked on the first read: whoever asks first (a join into the
+      // interior, a quest spawn, a staff tool) gets the door's cluster, not a cluster of its own.
+      const d = this.doorSource(cellKey);
+      if (d !== undefined && parseExterior(d)) { this.doors.set(cellKey, d); door = d; }
+    }
     const de = door !== undefined ? parseExterior(door) : null;
     if (de) return this.clusterOf(door!);
     return `i:${cellKey}`;
