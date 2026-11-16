@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 
@@ -920,6 +921,26 @@ namespace MWMP
     {
         const float owed = sFallOwed;
         sFallOwed = 0.f;
+        return owed;
+    }
+
+    namespace
+    {
+        float sSelfScriptLoss[3] = { 0.f, 0.f, 0.f }; // OT3-622: health, (magicka), fatigue
+    }
+
+    void recordSelfScriptLoss(int index, float loss)
+    {
+        if (index >= 0 && index < 3 && loss > 0.f && std::isfinite(loss))
+            sSelfScriptLoss[index] += loss;
+    }
+
+    float takeSelfScriptLoss(int index)
+    {
+        if (index < 0 || index >= 3)
+            return 0.f;
+        const float owed = sSelfScriptLoss[index];
+        sSelfScriptLoss[index] = 0.f;
         return owed;
     }
 

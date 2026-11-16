@@ -94,6 +94,29 @@ namespace
         return true;
     }
 
+    // OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening /
+    // Sunder wielded without Wraithguard, a scripted trap, a curse). While the peer rules the body
+    // (mwmp/puppets.hpp peerRulesBody, the fall's and drowning's gate) a local drop was erased by
+    // the peer's next report (MP_SelfStats, 4 Hz), and a lethal one died HERE, was refused by the
+    // server (death_unconfirmed: the avatar was alive) and stood back up. So the loss is withheld
+    // and handed to Lua (MWMP::recordSelfScriptLoss -> identity.lua hp.script / ft.script); the
+    // server takes it off the avatar and the next report brings it back here -- 0 kills through
+    // the peer like any other death. Only a LOSS of health or fatigue: a raise stays local and is
+    // claimed as the restore it is (budgeted), magicka's drain is a local spend (`d`). `current`
+    // is the bar before the op, `after` what the op would leave. True = withheld, do not apply.
+    bool withholdSelfLoss(const MWWorld::Ptr& ptr, int index, float current, float after)
+    {
+        if ((index != 0 && index != 2) || !(after < current) || !MWMP::isClient() || !MWMP::peerRulesBody())
+            return false;
+        if (ptr != MWMechanics::getPlayer())
+            return false;
+        // Health stops at zero; fatigue may go below it (a knockdown), but the claim is a loss
+        // off the avatar's bar, which the server clamps at 0 too.
+        const float loss = index == 0 ? current - std::max(after, 0.f) : current - after;
+        MWMP::recordSelfScriptLoss(index, loss);
+        return true;
+    }
+
     // OT3-291: AddSpell / RemoveSpell on a puppet: still applied here (a GetSpell later in the
     // script reads it), and ordered to the holder, whose actor casts with it.
     void noteSpellOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, bool added)
@@ -304,6 +327,10 @@ namespace MWScript
                 const bool wasAlive = stat.getCurrent() > 0.f;
                 if (orderDynamic(ptr, mIndex, "set", value, mIndex == 0 && value <= 0.f)) // OT3-291
                     return;
+                // OT3-622: SetHealth 0 on the player kills through the avatar. A non-lethal Set
+                // moves the base too and is claimed as one (identity.lua, the base step).
+                if (mIndex == 0 && value <= 0.f && withholdSelfLoss(ptr, mIndex, stat.getCurrent(), value))
+                    return;
 
                 stat.setBase(value);
                 stat.setCurrent(stat.getModified(false), true, true);
@@ -357,6 +384,9 @@ namespace MWScript
                 float current = stat.getCurrent();
                 if (orderDynamic(ptr, mIndex, "mod", diff, mIndex == 0 && current + diff <= 0.f)) // OT3-291
                     return;
+                // OT3-622: a lethal ModHealth on the player kills through the avatar (as SetHealth 0).
+                if (mIndex == 0 && current + diff <= 0.f && withholdSelfLoss(ptr, mIndex, current, current + diff))
+                    return;
                 float base = diff + stat.getBase();
                 if (mIndex != 2)
                     base = std::max(base, 0.f);
@@ -393,6 +423,8 @@ namespace MWScript
 
                 Interpreter::Type_Float current = stats.getDynamic(mIndex).getCurrent();
                 if (orderDynamic(ptr, mIndex, "modcurrent", diff, mIndex == 0 && current + diff <= 0.f)) // OT3-291
+                    return;
+                if (withholdSelfLoss(ptr, mIndex, current, current + diff)) // OT3-622
                     return;
 
                 MWMechanics::DynamicStat<float> stat(ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex));

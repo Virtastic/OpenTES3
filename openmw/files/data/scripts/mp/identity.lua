@@ -247,6 +247,55 @@ function identity.fallWatch()
     local okK, kd = pcall(function() return mp.takeFallKnockdown() end)
     if okK and kd == true then fall.kd = true end
 end
+-- OT3-622: WHAT A CLIENT SCRIPT TOOK OFF OUR OWN BARS. Player->ModCurrentHealth -X (Keening or
+-- Sunder wielded without Wraithguard, a scripted trap, a curse; SetHealth 0 / a lethal ModHealth)
+-- ran on this engine only: applied here it was erased by the peer's next report, and a lethal
+-- one died here, was refused (death_unconfirmed) and stood back up. The engine now withholds the
+-- loss while the peer rules the body, as it does a fall (statsextensions.cpp), and hands it over
+-- (mp.takeSelfScriptLoss: 0 = health, 2 = fatigue); it rides the next claim as hp.script /
+-- ft.script and the server takes it off the avatar -- a LOSS only, so a modified client can hurt
+-- nobody but itself with it. A lethal one kills the avatar and comes back as any other death.
+-- Magicka needs none of this: a scripted drain is a local spend and rides `d`.
+local scriptLoss = { hp = 0, ft = 0 }
+identity._scriptLoss = scriptLoss -- test handle
+local SCRIPT_LOSS_INDEX = { hp = 0, ft = 2 }
+local SCRIPT_LOSS_STAT = { hp = 'health', ft = 'fatigue' }
+function identity.scriptLossWatch()
+    for k, i in pairs(SCRIPT_LOSS_INDEX) do
+        local ok, v = pcall(function() return mp.takeSelfScriptLoss(i) or 0 end)
+        if ok and type(v) == 'number' and v > 0 and v < math.huge then scriptLoss[k] = scriptLoss[k] + v end
+    end
+end
+-- The peer rules our bars: put what is owed on `claim` (a bar not claimed yet gets the peer's
+-- last word as `c` and `d = 0`, so the server reads no gain from it). Tenths are sent; the rest
+-- stays owed for the next claim (a per-frame drain is small). True = something was added.
+function identity.claimScriptLoss(claim, peerOf, dyn)
+    local any = false
+    for k in pairs(SCRIPT_LOSS_INDEX) do
+        local send = math.floor(scriptLoss[k] * 10) / 10
+        if send > 0 then
+            claim[k] = claim[k] or { c = math.floor((peerOf(k) or dyn[k].c) + 0.5), b = dyn[k].b, d = 0 }
+            claim[k].script = send
+            scriptLoss[k] = scriptLoss[k] - send
+            any = true
+        end
+    end
+    return any
+end
+-- No fresh peer word (our own bars rule again): the loss is ours to apply, here.
+function identity.applyScriptLossLocally()
+    for k, statName in pairs(SCRIPT_LOSS_STAT) do
+        local owed = scriptLoss[k]
+        scriptLoss[k] = 0
+        if owed > 0 then
+            pcall(function()
+                local st = Actor.stats.dynamic[statName](self)
+                st.current = (k == 'hp') and math.max(0, st.current - owed) or (st.current - owed)
+            end)
+        end
+    end
+end
+function identity.dropScriptLoss() scriptLoss.hp, scriptLoss.ft = 0, 0 end
 local PEER_RULES_S = 5 -- server/src/core/players.ts INPUT_DRIVING_MS, the same predicate
 local trackLocalChange -- defined below; the report handler needs it first
 function identity.notePeerBars(hp, mpv, ft)
@@ -782,6 +831,7 @@ function identity.tick(now)
         wasDead = dead
     end)
 
+    step('identity.scriptLossWatch', function() identity.scriptLossWatch() end) -- OT3-622
     step('identity.fallWatch', function()
         identity.fallWatch()
     end)
@@ -802,6 +852,7 @@ function identity.tick(now)
                 for _, t in pairs(tracked) do t.delta = 0 end
                 fall.owed = 0
                 fall.kd = false
+                identity.dropScriptLoss() -- OT3-622: the template's bars are nobody's
             elseif peerBarsAt and now - peerBarsAt < PEER_RULES_S and not wasDead then -- OT3-278: = this tick's `dead` (the death step set it)
                 -- THE PEER RULES OUR BARS: send only what we changed, on top of what the peer
                 -- last said -- never a bar we merely echo from its report. An echoed report the
@@ -837,6 +888,7 @@ function identity.tick(now)
                 end
                 fall.owed = 0
                 fall.kd = false
+                if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn) then any = true end -- OT3-622
                 if any then
                     mp.sendEvent('PlayerStatsDynamic', claim)
                     if claim.hp then mp.set('hpClaim', guard.int(claim.hp.c) .. '+' .. tostring(claim.hp.d)) end
@@ -849,6 +901,8 @@ function identity.tick(now)
                 -- rest's +24 in a frame the peer's word had gone stale). Say it, then zero it.
                 fall.owed = 0 -- our own bars rule: the drop is already in dyn.hp
                 fall.kd = false
+                -- OT3-622: a withheld script loss is ours to apply now (dead: nothing left to take).
+                if wasDead then identity.dropScriptLoss() else identity.applyScriptLossLocally() end
                 local fp = fingerprint(dyn) -- of the bars alone: a gain is not a change to re-send
                 local anyGain = false
                 for k, t in pairs(tracked) do

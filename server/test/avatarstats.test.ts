@@ -783,6 +783,74 @@ for (const clientAuthority of [true, false]) {
   });
 }
 
+// OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Keening / Sunder without Wraithguard drain
+// 50-125 hp/s; a scripted trap). It ran on the owner's engine only, so the peer's next report
+// erased it, and a lethal burst was refused as death_unconfirmed and the player stood back up.
+// The owner now claims the drop as hp.script / ft.script and the server takes it off the avatar
+// under either model (the avatar never runs the owner's scripts); a LOSS only, capped at the bar.
+for (const clientAuthority of [true, false]) {
+  test(`hp.script / ft.script are taken off the avatar (clientAuthority=${clientAuthority}), a lethal one kills`, async (t) => {
+    const server = await startServer({
+      requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority } },
+    });
+    t.after(() => server.close());
+    const peer = await TestClient.simPeer(server.port, PEER_PASS);
+    peer.sendCellChange('0,0', 0, 0, 0);
+    await peer.waitEvent('ActorAuthorityGrant');
+    t.after(() => peer.close());
+    const a = await TestClient.connect(server.port);
+    t.after(() => a.close());
+    a.playerId = (await a.joinAsNew('Keening'))['playerId'] as number;
+    await a.waitEvent('PlayerList');
+    a.sendCellChange('0,0', 0, 0, 0);
+    let seq = 0;
+    const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+    t.after(() => clearInterval(timer));
+    let hp = 90;
+    const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(hp) }] }), 150);
+    t.after(() => clearInterval(reporter));
+    await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 90);
+    const restores = () => peer.inbox.events.filter((e) => e.name === 'AvatarRestore' && (e.value as { id?: number }).id === a.playerId)
+      .map((e) => e.value as { hp?: { c?: number; g?: number }; ft?: { c?: number; g?: number } });
+
+    // A non-lethal drain: health and fatigue, as a change the avatar adds.
+    peer.inbox.events.length = 0;
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 90, b: 100, d: 0, script: 30 }, ft: { c: 80, b: 100, d: 0, script: 20 } });
+    await new Promise((r) => setTimeout(r, 400));
+    const drain = restores();
+    assert.equal(drain.length, 1, 'the script damage never reached the avatar');
+    assert.equal(drain[0]?.hp?.c, 60, 'the avatar must lose what the script took');
+    assert.equal(drain[0]?.hp?.g, -30, 'as a change, so a report in flight does not undo it');
+    assert.equal(drain[0]?.ft?.c, 60, 'fatigue too');
+    assert.equal(drain[0]?.ft?.g, -20);
+    hp = 60; // the (stub) peer applies it: its next reports carry the drain
+    await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 60);
+
+    // Never a heal: a negative or absurd "loss" changes nothing upward.
+    peer.inbox.events.length = 0;
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 60, b: 100, d: 0, script: -500 } });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(restores().length, 0, 'a negative script loss must never heal');
+
+    // A lethal burst: the avatar is taken to 0, so the client's death is confirmed, not refused.
+    // The reports stop first (still fresh): a stub report in flight would rewrite the doc.
+    clearInterval(reporter);
+    await new Promise((r) => setTimeout(r, 200));
+    peer.inbox.events.length = 0;
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 60, b: 100, d: 0, script: 9999 } });
+    await new Promise((r) => setTimeout(r, 400));
+    const lethal = restores();
+    assert.equal(lethal.length, 1);
+    assert.equal(lethal[0]?.hp?.c, 0, 'a lethal script loss must take the avatar to 0, capped at the bar');
+    assert.equal(lethal[0]?.hp?.g, -60);
+    a.inbox.events.length = 0;
+    a.sendEvent('PlayerDeath', {});
+    const up = await a.waitEvent('PlayerResurrect', () => true, 3000);
+    assert.notDeepEqual(up.value, { restoreHp: false, standUp: true, hp: 60 }, 'the death was refused and the player stood up');
+  });
+}
+
 // 1.7.14 (prod, census office): a cell the peer does not hold is fought on the CLIENT, and
 // the peer's frozen avatar there kept reporting full bars -- every 3 s SelfStats put the
 // owner back to full mid-fight. Unheld cell: no SelfStats, and the client's own bars rule.

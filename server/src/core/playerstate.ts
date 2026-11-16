@@ -510,6 +510,22 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const base = r.hp ?? { c: cur.hp.c, b: cur.hp.b };
       r.hp = { c: Math.max(0, base.c - Math.min(fallLoss, base.b)), b: base.b };
     }
+    // OT3-622: A CLIENT SCRIPT HURT ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening or
+    // Sunder wielded without Wraithguard, a scripted trap, a curse). The owner's engine withholds
+    // the drop while the peer rules the body (statsextensions.cpp, the fall's gate) and claims it
+    // as hp.script / ft.script; taken off the avatar here, so the peer's bars carry it and a
+    // lethal one kills the body that fights (the death then comes back as any other). A LOSS
+    // only, capped at the bar: a modified client can hurt nobody but itself with it. Not gated
+    // on clientAuthority: under either model the avatar never runs the owner's scripts.
+    // Magicka needs nothing: a scripted drain is a local spend and rides `d` (spend above).
+    for (const k of ['hp', 'ft'] as const) {
+      const loss = finite(tbl(body.get(k))?.get('script'));
+      const have = cur?.[k];
+      if (loss === undefined || !(loss > 0) || !have) continue;
+      if (k === 'hp' && player.avatarDead === true && have.c <= 0) continue; // a corpse loses nothing
+      const base = r[k] ?? { c: have.c, b: have.b };
+      r[k] = { c: Math.max(0, base.c - Math.min(loss, base.b)), b: base.b };
+    }
     if (!r.hp && !r.mp && !r.ft) return true; // nothing restored: consumed, not applied
     // Budget the HEALTH restoration (the one that decides whether you die) and the MAGICKA
     // one (the one that decides whether casting costs anything): a spend is accepted like a

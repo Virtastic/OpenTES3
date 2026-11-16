@@ -321,6 +321,16 @@ namespace MWMP
     void recordFallKnockdown();
     bool takeFallKnockdown();
 
+    /** OT3-622, CLIENT ONLY: what a client-run script took off the LOCAL PLAYER's health
+     *  (index 0) or fatigue (index 2) -- Player->ModCurrentHealth -X: Keening / Sunder without
+     *  Wraithguard, a scripted trap -- while the peer rules the body. Withheld here like a fall
+     *  (statsextensions.cpp): applied locally it was erased by the peer's next report, and a
+     *  lethal one died locally, was refused (death_unconfirmed) and stood back up. identity.lua
+     *  takes it and claims it as hp.script / ft.script; the server takes it off the avatar (a
+     *  loss only). Magicka is not withheld: a script's drain is a local spend and rides `d`. */
+    void recordSelfScriptLoss(int index, float loss);
+    float takeSelfScriptLoss(int index);
+
     /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp
      *  records them; combat.lua drains them (mp.takeProjectileLaunches) and sends CombatProjectile.

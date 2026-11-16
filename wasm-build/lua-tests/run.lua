@@ -5324,6 +5324,60 @@ do
   check('mp.takeFallDamage is bound', lb:find('api["takeFallDamage"]', 1, true) ~= nil)
 end
 
+-- ====================================== OT3-622: a client script's damage to its own player reaches the avatar
+print('identity.lua -- a script loss the engine withheld is claimed as hp.script / ft.script (OT3-622)')
+do
+  local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local a = id:find('local scriptLoss = { hp = 0, ft = 0 }', 1, true)
+  local b = a and select(2, id:find('\nfunction identity.dropScriptLoss()', a, true))
+  b = b and select(2, id:find('\n', b + 1, true))
+  local owed = { [0] = {}, [2] = {} }
+  local bars = { health = { current = 40, base = 100 }, fatigue = { current = 10, base = 100 } }
+  local env = setmetatable({ identity = {}, self = {},
+    mp = { takeSelfScriptLoss = function(i) return table.remove(owed[i] or {}, 1) or 0 end },
+    Actor = { stats = { dynamic = { health = function() return bars.health end, fatigue = function() return bars.fatigue end } } } },
+    { __index = SANDBOX_G })
+  local chunk = a and b and loadstring(id:sub(a, b) .. '\nreturn identity')
+  check('the script-loss block is where this test expects it', chunk ~= nil)
+  if chunk then
+    setfenv(chunk, env)
+    local I = chunk()
+    owed[0] = { 12.34, 0, 30 }; owed[2] = { 5 }
+    I.scriptLossWatch(); I.scriptLossWatch(); I.scriptLossWatch()
+    check('the withheld health loss is owed once', math.abs(I._scriptLoss.hp - 42.34) < 1e-6, tostring(I._scriptLoss.hp))
+    check('the withheld fatigue loss too', math.abs(I._scriptLoss.ft - 5) < 1e-6)
+    -- The peer rules: the claim carries it, on a bar built from the peer's word with no gain.
+    local dyn = { hp = { c = 90, b = 100 }, ft = { c = 80, b = 100 } }
+    local claim = { ft = { c = 70, b = 100, d = 3 } }
+    local any = I.claimScriptLoss(claim, function(k) return ({ hp = 88 })[k] end, dyn)
+    check('a claim is made', any == true)
+    check('hp.script carries the tenths owed', claim.hp and claim.hp.script == 42.3, claim.hp and tostring(claim.hp.script))
+    check('...on the peer\'s last word with d = 0 (never read as a heal)', claim.hp and claim.hp.c == 88 and claim.hp.d == 0 and claim.hp.b == 100)
+    check('ft.script rides the existing fatigue claim, its gain kept', claim.ft.script == 5 and claim.ft.d == 3)
+    check('the remainder below a tenth stays owed', math.abs(I._scriptLoss.hp - 0.04) < 1e-6 and I._scriptLoss.ft == 0)
+    local none = {}
+    check('nothing owed (under a tenth): no claim', I.claimScriptLoss(none, function() return nil end, dyn) == false and next(none) == nil)
+    -- Our own bars rule again: applied here, health floored at 0.
+    owed[0] = { 100 }; owed[2] = { 15 }
+    I.scriptLossWatch()
+    I.applyScriptLossLocally()
+    check('applied locally when the peer\'s word is gone (health floored at 0)', bars.health.current == 0, tostring(bars.health.current))
+    check('fatigue may go below 0 (a knockdown)', bars.fatigue.current == -5, tostring(bars.fatigue.current))
+    check('and nothing is owed after', I._scriptLoss.hp == 0 and I._scriptLoss.ft == 0)
+    env.mp.takeSelfScriptLoss = nil
+    I.scriptLossWatch()
+    check('an engine without the binding owes nothing and does not throw', I._scriptLoss.hp == 0)
+  end
+  check('identity.tick takes script losses every frame', id:find("step('identity.scriptLossWatch', function() identity.scriptLossWatch() end) -- OT3-622", 1, true) ~= nil)
+  check('the peer-ruled claim carries them', id:find("if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn) then any = true end", 1, true) ~= nil)
+  check('our own bars rule: applied locally, dropped when dead', id:find("if wasDead then identity.dropScriptLoss() else identity.applyScriptLossLocally() end", 1, true) ~= nil)
+  local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
+  check('ModCurrent* withholds a loss on the peer-ruled player', se:find('if (withholdSelfLoss(ptr, mIndex, current, current + diff)) // OT3-622', 1, true) ~= nil)
+  check('withholdSelfLoss records it for Lua', se:find('MWMP::recordSelfScriptLoss(index, loss);', 1, true) ~= nil)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('mp.takeSelfScriptLoss is bound', lb:find('api["takeSelfScriptLoss"]', 1, true) ~= nil)
+end
+
 -- ====================================== NPC gait and the face-the-talker turn
 print('actors.lua -- NPCs walk from the formula; the held NPC turns to the talker (prod 2026-10-23)')
 do

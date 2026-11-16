@@ -802,6 +802,9 @@ namespace MWMP
         // The fall damage this engine measured but, the peer ruling the body, did not apply
         // (character.cpp). Taken once: the next call returns 0.
         api["takeFallDamage"] = []() -> float { return MWMP::takeFall(); };
+        // OT3-622: what client scripts took off the local player's health (0) / fatigue (2) and
+        // the engine withheld while the peer rules the body (statsextensions.cpp). Taken once.
+        api["takeSelfScriptLoss"] = [](int index) -> float { return MWMP::takeSelfScriptLoss(index); };
         // OT3-349: the latest script move of the local player since the last take (puppets.hpp
         // SelfScriptMove), or nil: {script=, cellKey=, x=, y=, z=}. player.lua drains it every frame.
         api["takeSelfScriptMove"] = [](sol::this_state state) -> sol::object {
