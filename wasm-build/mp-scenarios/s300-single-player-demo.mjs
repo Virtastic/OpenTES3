@@ -16,6 +16,7 @@ const SAVES = '/omwsp/demo/saves'; // single player's own store (OT3-293 saves i
 const F5 = { key: 'F5', code: 'F5', keyCode: 116, text: '' };
 const F9 = { key: 'F9', code: 'F9', keyCode: 120, text: '' };
 const SPACE = { key: ' ', code: 'Space', keyCode: 32, text: ' ' };
+const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 // THE DEMO OPENS ON THE TITLE MENU. index.html?nomw passes no --skip-menu (only ?start= and mp=
 // do: "normal boots keep the full menu -> intro -> chargen"), so the engine sits in the main
 // menu and Module.__omwRunning stays 0 until a game runs (engine.cpp: State_Running). The
@@ -54,10 +55,12 @@ export default async function run(ctx) {
   //    quicksave (F5).
   await pressUntilRunning(c, ctx, SPACE, 'New Game from the title menu');
   await ctx.sleep(8_000);
-  const before = await c.eval(`(function(){ try { return FS.readdir('${SAVES}').length; } catch(e){ return 0; } })()`);
-  await c.key(F5);
-  // Saves live one folder per character under SAVES; count every .omwsave below it.
+  // Saves live one folder per character under SAVES; count every .omwsave below it. (The
+  // count before used to be FS.readdir(SAVES).length, which is 2 for an empty folder -- '.' and
+  // '..' -- so the log read "before=2 after=1" with no save lost; OT3-605.)
   const countSaves = `(function(){ var n=0; function w(d){ try { FS.readdir(d).forEach(function(e){ if(e==='.'||e==='..')return; var p=d+'/'+e; if(FS.isDir(FS.stat(p).mode)) w(p); else if(/\\.omwsave$/.test(e)) n++; }); } catch(e){} } w('${SAVES}'); return n; })()`;
+  const before = await c.eval(countSaves);
+  await c.key(F5);
   await c.waitFor(`${countSaves} > 0`, STEP, 'the quicksave is written');
   await c.eval("new Promise(function(r){ window.__omwSync(); setTimeout(function(){ r('synced'); }, 2000); })");
   ctx.log(`  saves before=${before} after=${await c.eval(countSaves)}`);
@@ -80,7 +83,18 @@ export default async function run(ctx) {
   //    download capture, so the page's test hook (window.__omwSpLastExport, set right after the
   //    Blob is built and the <a download> clicked) is read and checked against the FS file.
   await c.waitFor("!!document.getElementById('sp-dl-save')", STEP, 'the in-game "Download save" button (single player only)');
-  await c.click('#sp-dl-save');
+  // OT3-605: in play the game holds (or is about to take) the pointer lock. A held lock has no
+  // cursor to point at the button with, so a player presses Esc first (the game menu opens and
+  // the engine lets the mouse go); with no lock held, the press goes straight to the button,
+  // which acts on the press and keeps it from SDL (the press used to hand the lock to the game,
+  // the release went to the canvas and no click reached the button: s300 on 34ad269c, twice).
+  const lockedAtClick = await c.eval('!!document.pointerLockElement');
+  if (lockedAtClick) {
+    await c.key(ESC);
+    await c.waitFor('!document.pointerLockElement', 15_000, 'Esc lets the pointer go');
+  }
+  const hit = await c.click('#sp-dl-save');
+  ctx.log(`  download click: locked before=${lockedAtClick}, landed on ${hit}, locked after=${await c.eval('!!document.pointerLockElement')}`);
   await c.waitFor('!!window.__omwSpLastExport', 10_000, 'the download-save hook reports a result');
   const ex = JSON.parse(await c.eval('JSON.stringify(window.__omwSpLastExport)'));
   assert.equal(ex.ok, true, `download save refused: ${ex.why}`);

@@ -2958,7 +2958,31 @@ window.omw = (function(){
            + 'background:rgba(22,17,13,.82);border:1px solid rgba(138,104,56,.6);color:#ece0c6;font:12px/1.3 -apple-system,"Segoe UI",Roboto,sans-serif;opacity:.75';
          b.addEventListener('focus', function(){ b.style.opacity = '1'; b.style.outline = '2px solid #e8c77a'; });
          b.addEventListener('blur', function(){ b.style.opacity = '.75'; b.style.outline = ''; });
-         b.addEventListener('click', function(){ __spDownloadSave(); });
+         // A MOUSE PRESS ACTS ON THE PRESS, and the game never sees it. While the game is in play
+         // it wants the mouse: SDL asks for the pointer lock from its own mouse handlers (and runs
+         // a deferred lock request from the first input event it handles), so a press on this
+         // button captured the cursor, the release went to the locked canvas, no click ever
+         // reached the button, and nothing downloaded (s300 on 34ad269c, twice). The press does
+         // the download itself and stops there, so SDL neither grabs the cursor nor swings the
+         // weapon. Enter/Space on the focused button still arrive as a click; a click right
+         // after a handled press is the same press and is skipped.
+         var pressedAt = 0;
+         function stopForGame(e){ e.stopPropagation(); }
+         b.addEventListener('pointerdown', function(e){
+           e.stopPropagation();
+           if (e.button !== 0) return;
+           e.preventDefault();
+           pressedAt = Date.now();
+           __spDownloadSave();
+         });
+         b.addEventListener('mousedown', stopForGame);
+         b.addEventListener('mouseup', stopForGame);
+         b.addEventListener('pointerup', stopForGame);
+         b.addEventListener('click', function(e){
+           e.stopPropagation();
+           if (Date.now() - pressedAt < 1000) return;
+           __spDownloadSave();
+         });
          document.body.appendChild(b);
        })();
        // ---- OT3-293 SP DOWNLOAD SAVE (end) ----

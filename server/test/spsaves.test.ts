@@ -387,6 +387,35 @@ test('index.html: "Download save" is single player only, a real button, synced f
   assert.ok(sp.includes(m[0]));
 });
 
+// OT3-605: in play the game wants the mouse, and SDL takes the pointer lock from the first
+// input event it handles. A press on the button handed the release to the locked canvas, so no
+// click reached the button (s300 on 34ad269c, twice). The press itself downloads, and the
+// button keeps the press from the game; a keyboard click still works, and is not run twice.
+test('index.html: "Download save" acts on the mouse press and keeps it from the game (OT3-605)', { skip: page ? false : 'no play/' }, () => {
+  const r = /\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(end\) ----/.exec(page)![1]!;
+  const down = /b\.addEventListener\('pointerdown', function\(e\)\{([\s\S]*?)\n {9}\}\);/.exec(r);
+  assert.ok(down, 'a pointerdown handler on the button');
+  const d = down[1]!;
+  assert.ok(d.indexOf('e.stopPropagation()') >= 0 && d.indexOf('e.stopPropagation()') < d.indexOf('__spDownloadSave()'), 'the press never reaches SDL');
+  assert.match(d, /if \(e\.button !== 0\) return;/, 'primary button only');
+  assert.match(d, /e\.preventDefault\(\);/, 'no compatibility mousedown/mouseup for SDL to see');
+  for (const ev of ['mousedown', 'mouseup', 'pointerup']) assert.match(r, new RegExp(`b\\.addEventListener\\('${ev}', stopForGame\\)`), ev + ' stopped at the button');
+  // The handlers, run against a fake button and clock.
+  const handlers: Record<string, (e: any) => void> = {};
+  let n = 0, now = 1_000_000;
+  const b = { addEventListener: (t: string, f: (e: any) => void) => { handlers[t] = f; } };
+  const body = /var pressedAt = 0;[\s\S]*?b\.addEventListener\('click'[\s\S]*?\n {9}\}\);/.exec(r)![0];
+  new Function('b', '__spDownloadSave', 'Date', body)(b, () => { n++; }, { now: () => now });
+  const ev = (button = 0) => { const e = { button, stopped: false, prevented: false, stopPropagation() { e.stopped = true; }, preventDefault() { e.prevented = true; } }; return e; };
+  const pd = ev(); handlers.pointerdown!(pd);
+  assert.equal(n, 1, 'the press downloads');
+  assert.ok(pd.stopped && pd.prevented);
+  for (const t of ['mousedown', 'mouseup', 'pointerup']) { const e = ev(); handlers[t]!(e); assert.ok(e.stopped, t); }
+  now += 50; handlers.click!(ev()); assert.equal(n, 1, 'the press\'s own click is not a second download');
+  handlers.pointerdown!(ev(2)); assert.equal(n, 1, 'a right press does nothing');
+  now += 5_000; handlers.click!(ev()); assert.equal(n, 2, 'Enter/Space on the focused button downloads');
+});
+
 test('launcher.html: each save has a Delete that confirms, goes through the guarded deleteSave and shows its refusal', () => {
   const L = join(PLAY, 'launcher.html');
   if (!existsSync(L)) return;
