@@ -1385,6 +1385,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         equipped: Object.keys(eq).map(Number).sort((x, y) => x - y).map((k) => eq[k]!).filter((id) => typeof id === 'string' && id !== ''),
       };
     },
+    // OT3-450: summon a party member ([social] summonFriend, off by default).
+    summon: {
+      enabled: config.social?.summonFriend ?? false,
+      fareGold: config.social?.summonFare ?? 50,
+      cooldownMs: (config.social?.summonCooldownSec ?? 300) * 1000,
+      denyCells: config.social?.summonDenyCells ?? [],
+    },
+    inCombat: (p) => busy.inCombat(p.id),
+    jailed: (p) => m7.isJailed(p.id),
+    downed: (p) => downed?.isDowned(p.id) ?? false,
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).
     chargeGold: (p, gold, reason) => trades.charge(p, [{ id: GOLD_ID, n: gold }], reason) === 'ok',

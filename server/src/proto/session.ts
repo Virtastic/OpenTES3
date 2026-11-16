@@ -284,6 +284,9 @@ interface SessionFlags {
   hitPrediction?: boolean;
   // OT3-278: [rules] playerCollision; false = other players' bodies do not block (absent = solid, as before).
   playerCollision?: boolean;
+  // OT3-450: [social] inspect and summonFriend, so the page offers only what the server allows.
+  inspect?: 'off' | 'party' | 'friends' | 'all';
+  summon?: boolean;
   // OT3-294: present only when [rules] downed = true: what a client needs to draw hold-to-revive.
   downed?: { holdMs: number; range: number; protectMs: number; reviveBy: 'anyone' | 'party'; bleedMaxMs?: number };
   // OT3-278 outbox: the highest one-shot seq this character has had applied. Sent only to a

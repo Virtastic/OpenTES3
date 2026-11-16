@@ -13751,6 +13751,12 @@ do
   check('InspectName goes to the server as InspectPlayer by name',
     pl:find("if inspectByName then sop = 'InspectPlayer' end", 1, true) ~= nil and pl:find("or sop == 'DuelRequest' or inspectByName)", 1, true) ~= nil)
   check('social.lua mirrors the answer for the page', so:find("mp.set('inspect', json.encode(", 1, true) ~= nil)
+  local nt = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
+  check('SummonRequest is on the mpSocial whitelist; a summon prompt reads as one',
+    gl:find('InspectPlayer = true, SummonRequest = true,', 1, true) ~= nil
+      and so:find("summon = data.summon == true", 1, true) ~= nil and so:find(' asks you to join them. Go? (O)', 1, true) ~= nil)
+  check('the Welcome flags tell the page which social buttons the server allows',
+    nt:find("mp.set('inspectMode',", 1, true) ~= nil and nt:find("mp.set('summonFriend', tostring(net.flags.summon == true))", 1, true) ~= nil)
   local chunk = so:gsub('\r\n', '\n'):match('(local SOCIAL_FAIL = .-\nend\n)')
   local socialText = chunk and assert((loadstring or load)(chunk .. '\nreturn socialText'))()
   if socialText then

@@ -3145,7 +3145,7 @@ local eventHandlers = {
             -- OT3-79 group travel.
             PartyTravel = true, PartyFollow = true, PartyFollowDecline = true,
             -- OT3-450 inspect.
-            InspectPlayer = true,
+            InspectPlayer = true, SummonRequest = true,
             -- OT3-177 trade.
             TradeRequest = true, TradeAccept = true, TradeOffer = true,
             TradeConfirm = true, TradeCancel = true,

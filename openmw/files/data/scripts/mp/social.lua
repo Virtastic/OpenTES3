@@ -125,7 +125,12 @@ local SOCIAL_FAIL_BY_OP = {
     PartyAccept = { in_party = 'Leave your current party first.' },
     PartyLeave = { not_in_party = 'You are not in a party.' },
     PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.',
-        cannot_afford = 'You cannot afford the fare.' },
+        cannot_afford = 'You cannot afford the fare.', in_combat = 'Not while either of you is fighting or down.',
+        jailed = 'Not while either of you is in jail.', no_teleport = 'You cannot be brought there.',
+        disabled = 'Summoning is turned off on this server.' },
+    SummonRequest = { not_in_party = 'You can only summon members of your party.', cooldown = 'You summoned someone a moment ago; wait a little.',
+        in_combat = 'Not while either of you is fighting or down.', jailed = 'Not while either of you is in jail.',
+        no_teleport = 'Nobody can be summoned to where you stand.', disabled = 'Summoning is turned off on this server.' },
     InspectPlayer = { not_allowed = 'You can only inspect players your server allows (party, friends or nearby).',
         too_many_requests = 'Not so fast.' },
 }
@@ -151,6 +156,7 @@ local SOCIAL_OK = {
     PartySync     = 'Party synced.',
     SetLfg        = 'Looking-for-group updated.',
     PartyFollowDecline = 'You stay here.',
+    SummonRequest = 'Summon sent.',
 }
 
 local SOCIAL_SILENT = {}
@@ -461,8 +467,13 @@ return guard.script({
             followSeq = followSeq + 1
             mp.set('partyFollow', json.encode({
                 seq = followSeq, acct = data.leaderAcct, name = data.leaderName, fare = data.fare or 0,
+                summon = data.summon == true, -- OT3-450: they asked us to come to them
             }))
-            notice(tostring(data.leaderName) .. ' is travelling. Follow? (O)')
+            if data.summon == true then
+                notice(tostring(data.leaderName) .. ' asks you to join them. Go? (O)')
+            else
+                notice(tostring(data.leaderName) .. ' is travelling. Follow? (O)')
+            end
         end,
         -- OT3-450: what the server let us see of another character: level, race, class, gear.
         MP_InspectResult = function(data)

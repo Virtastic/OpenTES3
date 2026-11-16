@@ -6000,7 +6000,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq].join(' ')
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -6141,7 +6141,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
             acts.push(['make leader', function(){ cmd('social:PartyLead:'+pm.acct); }]);
             acts.push(['kick', function(){ cmd('social:PartyKick:'+pm.acct); }]);
           }
-          if (pm.online) acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]); // OT3-450
+          // OT3-450: offered only where [social] allows (Welcome flags); the server decides each use.
+          if (pm.online && m.inspectMode && m.inspectMode !== 'off') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]);
+          if (pm.online && m.summonFriend === 'true') acts.push(['summon', function(){ cmd('social:SummonRequest:'+pm.acct); setStatus('Asked '+pm.name+' to join you.'); }]);
           sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Story · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
         });
         pwStoriesSection(sec, party, partyMembers); // OT3-273
@@ -6152,8 +6154,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var fol = pj(m.partyFollow);
       if (fol && fol.seq > answeredFollowSeq && party.id){
         var fc = el('div','card');
-        fc.appendChild(el('div','who','<div class="nm">'+esc(fol.name)+'</div><div class="st">is travelling'+(fol.fare>0?' · fare '+fol.fare+' gold':'')+'</div>'));
-        [['follow', function(){ cmd('social:PartyFollow:'+fol.acct); }, true],
+        fc.appendChild(el('div','who','<div class="nm">'+esc(fol.name)+'</div><div class="st">'+(fol.summon?'asks you to join them':'is travelling')+(fol.fare>0?' · fare '+fol.fare+' gold':'')+'</div>'));
+        [[fol.summon ? 'go' : 'follow', function(){ cmd('social:PartyFollow:'+fol.acct); }, true],
          ['stay', function(){ cmd('social:PartyFollowDecline:'+fol.acct); }]].forEach(function(a){
           var b = el('button','btn'+(a[2]?' pri':''),a[0]);
           b.onclick = function(){ answeredFollowSeq = fol.seq; b.disabled = true; a[1](); };
@@ -6186,7 +6188,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           // (OT3-58): everyone can invite, there is no host.
           acts.push(['invite', function(){ cmd('social:InviteSend:'+f.acct); setStatus('Inviting '+f.name+'…'); }]);
           if (canInvite && !inParty[String(f.name).toLowerCase()]) acts.push(partyInviteAct(f.name));
-          acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+f.acct); }]); // OT3-450: [social] inspect decides
+          if (m.inspectMode === 'friends' || m.inspectMode === 'all') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+f.acct); }]); // OT3-450
           if (f.playerId != null) acts.push(['whisper', function(){ closeSocial(); chChan='whisper'; chWhisper=f.name; openChat(); renderChans(); }]);
         }
         acts.push(['remove', function(){ cmd('social:FriendRemove:'+f.acct); }]);
@@ -6237,7 +6239,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         else if (!p.reqOut) acts.push(['add friend', function(){
           cmd('social:FriendRequest:'+p.name); setStatus('Friend request sent.'); }, true]);
         if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
-        acts.push(['inspect', function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
+        if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
+          || (m.inspectMode === 'friends' && p.friend)) acts.push(['inspect', function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
         acts.push(['trade', function(){ cmd('social:TradeRequest:'+p.name); setStatus('Asked '+p.name+' to trade (same cell only).'); }]);
         // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
         acts.push(['duel', function(){ cmd('social:DuelRequest:'+p.name); setStatus('Duel challenge sent to '+p.name+' (same cell only).'); }]);

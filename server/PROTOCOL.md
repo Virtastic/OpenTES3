@@ -1339,6 +1339,12 @@ Client → server:
   (only what is visible on the body), or `SocialResult{op=InspectPlayer, detail=disabled|self|no_such_player|
   not_allowed|not_online|too_many_requests}`. A stranger is told not_allowed whether the target is online or
   not; one answer per second and 15 a minute per inspector.
+- `SummonRequest{acct | name}` — OT3-450, `[social] summonFriend` (default off): ask a party member to come to
+  you. The target gets `PartyFollowPrompt{leaderAcct, leaderName, fare=[social] summonFare, summon=true}` and
+  answers with `PartyFollow` as for group travel (the server takes the fare from the target, then
+  `PartyFollowGo` to the summoner's live spot). Refused with `disabled|self|not_in_party|not_online|blocked|
+  in_combat|jailed|no_teleport|cooldown`; combat, jail, downed and the cell are checked again at the answer.
+  `SessionWelcome.flags` carries `inspect` (the mode) and `summon` (bool) so the page offers only what is on.
 - `SetLfg{state="on"|"off"}` · `LfgQuery{}` — looking for a group (OT3-73, persisted since OT3-278); both
   answered with `PartyFinder`.
 - `MentorOptIn{state}` — answered by `SocialResult`.
@@ -1349,7 +1355,7 @@ Server → client:
 - `PartyInviteReceived{fromAcct, fromName}`.
 - `PartyState{id, leader, youLead, phase={anchor, anchorName, youAnchor, …}, members=[…]}` — full
   snapshot after any party change; `{id=0, leader='', members={}}` = no party.
-- `PartyFollowPrompt{leaderAcct, leaderName, fare}` · `PartyFollowGo{cellKey, x, y, z, fare}`.
+- `PartyFollowPrompt{leaderAcct, leaderName, fare, summon?}` · `PartyFollowGo{cellKey, x, y, z, fare, paid?}`.
 - `PartyFinder{nudge, lfg, players=[…]}`.
 - `PhaseShift{reason, viewing="party"|"own", …hint}` — the player's world changed (they joined,
   left or re-synced a party); the cell deltas follow (server.ts deliverShift, OT3-273).

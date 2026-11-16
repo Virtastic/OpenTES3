@@ -214,6 +214,9 @@ export class WorldM7 {
   // = served at once), then tells the player they are free. Skill loss stays on the client.
   // ponytail: release is a server chat line until the client has a JailRelease handler.
   private readonly sentences = new Map<number, NodeJS.Timeout>();
+  /** OT3-450: serving a sentence right now (summon refuses either end). */
+  isJailed(playerId: number): boolean { return this.sentences.has(playerId); }
+
   private jail(player: Player, hours: LValue | undefined): void {
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > 30 * 24 || this.sentences.has(player.id)) {
       log('warn', 'time.jail_dropped', { from: player.name, hours: String(hours) });

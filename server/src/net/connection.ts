@@ -2818,6 +2818,9 @@ export class Connection implements Peer {
         clientAuthority: this.ctx.config.limits.clientAuthority,
         hitPrediction: this.ctx.config.rules.hitPrediction !== false,
         playerCollision: this.ctx.config.rules.playerCollision === 'on', // OT3-278
+        // OT3-450: which social buttons the page offers (the server decides each use anyway).
+        inspect: this.ctx.config.social?.inspect ?? 'party',
+        summon: this.ctx.config.social?.summonFriend === true,
         ...(this.ctx.config.rules.downed === true ? { downed: { // OT3-294
           holdMs: Math.round((this.ctx.config.rules.reviveHoldSec ?? 5) * 1000), range: this.ctx.config.rules.reviveRange ?? 150,
           protectMs: Math.round((this.ctx.config.rules.reviveProtectSec ?? 3) * 1000), reviveBy: this.ctx.config.rules.reviveBy ?? 'anyone',

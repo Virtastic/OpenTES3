@@ -665,6 +665,10 @@ dispatch.SessionWelcome = function(msg)
     -- Which movement model this world runs (the WoW model: the client owns its position), so a
     -- scenario asserts the right thing: under it there is no reconcile stream to wait for.
     mp.set('clientAuthority', tostring(net.flags.clientAuthority == true))
+    -- OT3-450: the page offers inspect/summon only where [social] allows them (absent: an older
+    -- server, which has neither).
+    mp.set('inspectMode', type(net.flags.inspect) == 'string' and net.flags.inspect or 'off')
+    mp.set('summonFriend', tostring(net.flags.summon == true))
     mp.set('playerId', tostring(msg.playerId))
     -- Character slots + onboarding profile: the account's slot list, which one this
     -- session plays, and whether the server demands a completed profile before Ready.

@@ -209,6 +209,68 @@ test('group travel: the server takes the fare before it sends a follower; one wh
   w.stop(); w.store.close();
 });
 
+test('summon a friend (OT3-450): off by default; party only; the target pays and lands on the summoner', () => {
+  const off = world();
+  const o1 = off.add('a'); const o2 = off.add('b'); join(off, o1, o2);
+  assert.equal(off.social.summonRequest(o1, 'b'), 'disabled', 'absent rules = off');
+  off.stop(); off.store.close();
+
+  let now = 1_700_000_000_000;
+  const purse = new Map<string, number>([['b', 100], ['c', 10]]);
+  const fighting = new Set<string>(); const jailed = new Set<string>();
+  const w = world(new SocialStore(':memory:'), {
+    now: () => now,
+    summon: { enabled: true, fareGold: 50, cooldownMs: 300_000, denyCells: ['Dagoth Ur'] },
+    inCombat: (p) => fighting.has(p.accountKey),
+    jailed: (p) => jailed.has(p.accountKey),
+    chargeGold: (p, gold) => {
+      const have = purse.get(p.accountKey) ?? 0;
+      if (have < gold) return false;
+      purse.set(p.accountKey, have - gold); return true;
+    },
+  });
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c'); const s = w.add('stranger');
+  join(w, a, b); join(w, a, c);
+  (a as { cellKey: string }).cellKey = 'Balmora, Guild of Mages';
+  (a as { pose: unknown }).pose = { x: 10, y: 20, z: 30 };
+  assert.equal(w.social.summonRequest(a, 'stranger'), 'not_in_party');
+  assert.equal(w.social.summonRequest(a, 'a'), 'self');
+  fighting.add('b');
+  assert.equal(w.social.summonRequest(a, 'b'), 'in_combat', 'the target is fighting');
+  fighting.delete('b'); jailed.add('a');
+  assert.equal(w.social.summonRequest(a, 'b'), 'jailed', 'the summoner is in jail');
+  jailed.delete('a');
+  (a as { cellKey: string }).cellKey = 'Dagoth Ur, Outer Facility';
+  assert.equal(w.social.summonRequest(a, 'b'), 'no_teleport');
+  (a as { cellKey: string }).cellKey = 'Balmora, Guild of Mages';
+  assert.equal(w.social.summonRequest(a, 'b'), 'ok');
+  const prompt = (w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowPrompt').at(-1)?.body;
+  assert.deepEqual(prompt, { leaderAcct: 'a', leaderName: 'a', fare: 50, summon: true });
+  assert.equal(w.social.summonRequest(a, 'c'), 'cooldown', 'one summon per cooldown');
+  // The answer re-checks: the summoner walked into a fight meanwhile.
+  fighting.add('a');
+  assert.equal(w.social.partyFollow(b, 'a'), 'in_combat');
+  assert.equal(purse.get('b'), 100, 'a refused summon costs nothing');
+  fighting.delete('a');
+  now += 300_000;
+  assert.equal(w.social.summonRequest(a, 'b'), 'ok');
+  assert.equal(w.social.partyFollow(b, 'a'), 'ok');
+  assert.equal(purse.get('b'), 50, 'the summoned member paid the fare');
+  assert.deepEqual((w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowGo').at(-1)?.body,
+    { cellKey: 'Balmora, Guild of Mages', x: 10, y: 20, z: 30, fare: 0, paid: 50 });
+  // Too poor: refused, stays.
+  now += 300_000;
+  assert.equal(w.social.summonRequest(a, 'c'), 'ok');
+  assert.equal(w.social.partyFollow(c, 'a'), 'cannot_afford');
+  assert.equal((w.sent.get('c') ?? []).filter((e) => e.name === 'PartyFollowGo').length, 0);
+  // Over the wire: SummonRequest answers SocialResult.
+  now += 300_000;
+  w.social.handleEvent(a, 'SummonRequest', new Map([['name', s.name]]));
+  assert.deepEqual((w.sent.get('a') ?? []).filter((e) => e.name === 'SocialResult').at(-1)?.body,
+    { op: 'SummonRequest', ok: false, detail: 'not_in_party' });
+  w.stop(); w.store.close();
+});
+
 test('party phase: lined up on the leader; out-of-phase members get a hint; sync moves everyone (OT3-84)', () => {
   const w = world();
   const a = w.add('a'); const b = w.add('b'); const c = w.add('c');

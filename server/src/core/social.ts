@@ -85,7 +85,11 @@ type SocialFailure =
   | 'not_in_party'
   | 'cannot_afford'
   | 'disabled'
-  | 'not_allowed';
+  | 'not_allowed'
+  | 'cooldown'
+  | 'in_combat'
+  | 'jailed'
+  | 'no_teleport';
 
 /** OT3-450: [social] inspect. */
 export type InspectMode = 'off' | 'party' | 'friends' | 'all';
@@ -95,6 +99,17 @@ export interface InspectView { level: number; race: string; class: string; equip
 export const INSPECT_GAP_MS = 1_000;
 export const INSPECT_CAP = 15;
 const INSPECT_WINDOW_MS = 60_000;
+
+/** OT3-450: summon a party member to you ([social] summonFriend). */
+export interface SummonRules {
+  enabled: boolean;
+  /** What the summoned member pays (server-taken, as the group travel fare). */
+  fareGold: number;
+  /** One summon per summoner per this long. */
+  cooldownMs: number;
+  /** Cells nobody may be summoned into (case-insensitive prefix of the cell name). */
+  denyCells: string[];
+}
 
 /** OT3-106: party size cap. */
 export const PARTY_MAX = 6;
@@ -133,6 +148,12 @@ interface SocialDeps {
   inspect?: InspectMode;
   /** OT3-450: what an inspect shows: what a player standing beside them already sees. */
   inspectOf?(player: Player): InspectView | undefined;
+  /** OT3-450: [social] summonFriend and its rules. Absent = off. */
+  summon?: SummonRules;
+  /** OT3-450: a player who may not be moved or move someone right now (summon). */
+  inCombat?(player: Player): boolean;
+  jailed?(player: Player): boolean;
+  downed?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
@@ -917,6 +938,11 @@ export class Social {
         if (r !== 'ok') this.reply(player, 'PartyFollow', false, r);
         return true;
       }
+      case 'SummonRequest': { // OT3-450: by acct (party rows)
+        const r = this.summonRequest(player, this.targetAcct(body) ?? str('acct'));
+        this.reply(player, 'SummonRequest', r === 'ok', r);
+        return true;
+      }
       case 'PartyFollowDecline':
         this.follows.delete(player.accountKey);
         this.reply(player, 'PartyFollowDecline', true, this.wireId(str('acct')));
@@ -1283,7 +1309,8 @@ export class Social {
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)
-  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number }>();
+  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true }>();
+  private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
    *  visible from it) are offered to follow; each pays the fare the leader paid, out of
@@ -1320,9 +1347,15 @@ export class Social {
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
     const leader = this.onlinePlayer(leaderAcct);
     if (!leader?.cellKey || !leader.pose) return 'not_online';
+    if (offer.summon) { // OT3-450: everything that held at the ask must still hold at the answer
+      if (!this.d.summon?.enabled) return 'disabled';
+      const why = this.summonBlocked(leader) ?? this.summonBlocked(player);
+      if (why) return why;
+      if (this.summonDenied(leader.cellKey)) return 'no_teleport';
+    }
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
-      if (!this.d.chargeGold(player, fare, 'party_fare')) return 'cannot_afford';
+      if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
       paid = fare; fare = 0;
     }
     player.lastDoorAt = Date.now(); // the teleport this asks for is explained (#361)
@@ -1331,6 +1364,52 @@ export class Social {
       ...(paid > 0 ? { paid } : {}),
     });
     return 'ok';
+  }
+
+  /** OT3-450: SUMMON A FRIEND ([social] summonFriend, off by default: a teleport to a friend is
+   *  a travel-economy decision). A party member asks another member to come to them; the target
+   *  gets the follow prompt (PartyFollowPrompt, summon: true) and, on yes, the server takes the
+   *  fare from THEM (they travel) and moves them to the summoner's live spot, exactly as a
+   *  group-travel follow. Refused: off, not in your party, offline, either side in combat,
+   *  jailed or downed, the summoner in chargen or a [social] summonDenyCells cell, and within
+   *  the summoner's cooldown. All of it is checked again when the answer arrives. */
+  summonRequest(player: Player, targetAcct: AccountKey | undefined): SocialFailure | 'ok' {
+    const rules = this.d.summon;
+    if (!rules?.enabled) return 'disabled';
+    const me = player.accountKey;
+    if (!targetAcct) return 'no_such_player';
+    if (targetAcct === me) return 'self';
+    if (!this.d.store.partyOf(me)?.members.includes(targetAcct)) return 'not_in_party';
+    const target = this.onlinePlayer(targetAcct);
+    if (!target?.cellKey || !player.cellKey || !player.pose) return 'not_online';
+    if (this.d.store.blockedEitherWay(me, targetAcct)) return 'blocked';
+    const why = this.summonBlocked(player) ?? this.summonBlocked(target);
+    if (why) return why;
+    if (this.summonDenied(player.cellKey)) return 'no_teleport';
+    const now = this.d.now();
+    const last = this.lastSummonAt.get(me);
+    if (last !== undefined && now - last < rules.cooldownMs) return 'cooldown';
+    this.lastSummonAt.set(me, now);
+    const fare = Math.max(0, Math.min(Math.round(rules.fareGold), 100_000));
+    this.follows.set(targetAcct, { leader: me, fare, expires: now + FOLLOW_TTL_MS, summon: true });
+    target.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare, summon: true });
+    log('info', 'social.summon_asked', { by: me, target: targetAcct, cellKey: player.cellKey });
+    return 'ok';
+  }
+
+  /** Why this player may not take part in a summon right now (either end), or undefined. */
+  private summonBlocked(p: Player): SocialFailure | undefined {
+    if (this.d.inCombat?.(p)) return 'in_combat';
+    if (this.d.jailed?.(p)) return 'jailed';
+    if (this.d.downed?.(p)) return 'in_combat';
+    return undefined;
+  }
+
+  /** The summoner's cell refuses arrivals: chargen, or a [social] summonDenyCells prefix. */
+  private summonDenied(cellKey: string): boolean {
+    if (isChargenCell(cellKey)) return true;
+    const k = cellKey.toLowerCase();
+    return (this.d.summon?.denyCells ?? []).some((c) => c !== '' && k.startsWith(c.toLowerCase()));
   }
 
   private sendPartyFinder(player: Player, nudge: boolean): void {

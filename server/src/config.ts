@@ -290,6 +290,11 @@ export interface Config {
   social?: {
     /** Who may inspect a character (name, level, race, class, worn gear). */
     inspect: 'off' | 'party' | 'friends' | 'all';
+    /** Summon a party member to you (core/social.ts summonRequest). */
+    summonFriend: boolean;
+    summonFare: number;
+    summonCooldownSec: number;
+    summonDenyCells: string[];
   };
   presence?: {
     renewMs: number; afkMs: number; recentCombatMs: number; hiddenAwayMs: number;
@@ -659,10 +664,18 @@ function optStr(t: Tree, sec: string, key: string, dflt: string): string {
   return typeof v === 'string' ? v : dflt;
 }
 
+/** OT3-450: cells nobody is summoned into by default: the endgame (Dagoth Ur's citadel and the
+ *  Heart chamber, which the main quest walks into on purpose) and prison interiors. */
+const SUMMON_DENY_CELLS = ['Dagoth Ur', "Akulakhan's Chamber", 'Mournhold, Royal Palace: Jail', 'Vivec, Hlaalu Prison Cells', 'Vivec, Telvanni Prison Cells', 'Vivec, Redoran Prison Cells'];
+
 /** OT3-450: [social]. */
 function parseSocial(t: Tree): NonNullable<Config['social']> {
   return {
     inspect: optEnum(t, 'social', 'inspect', ['off', 'party', 'friends', 'all'] as const, 'party'),
+    summonFriend: optBool(t, 'social', 'summonFriend', false),
+    summonFare: optNonNeg(t, 'social', 'summonFare', 50),
+    summonCooldownSec: optNonNeg(t, 'social', 'summonCooldownSec', 300),
+    summonDenyCells: optStrArray(t, 'social', 'summonDenyCells', SUMMON_DENY_CELLS),
   };
 }
 

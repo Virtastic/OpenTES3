@@ -242,6 +242,16 @@ friendCue = true
 # A blocked player, a private player (outside your party) and a stranger far away are refused.
 # Rate limited per inspector. Product decision (OT3-450): widening this is the maintainer's.
 inspect = "party"
+# OT3-450: SUMMON A FRIEND. A party member asks another member to come to them; the target says
+# yes and is moved to the summoner's live spot, paying summonFare (taken by the server, as the
+# group travel fare). Off by default: a teleport to a friend is a travel-economy decision for the
+# maintainer (it undercuts striders, boats, guides and Mark/Recall). Refused when either side is
+# in combat, downed or jailed, when the summoner stands in chargen or a summonDenyCells cell
+# (case-insensitive prefix of the cell name), and within the summoner's cooldown.
+summonFriend = false
+summonFare = 50
+summonCooldownSec = 300
+summonDenyCells = ["Dagoth Ur", "Akulakhan's Chamber", "Mournhold, Royal Palace: Jail", "Vivec, Hlaalu Prison Cells", "Vivec, Telvanni Prison Cells", "Vivec, Redoran Prison Cells"]
 
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and
