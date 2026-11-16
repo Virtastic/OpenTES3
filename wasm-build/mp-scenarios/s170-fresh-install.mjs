@@ -206,16 +206,68 @@ async function launcherSignIn(ctx, client, creds, handle) {
   }
 }
 
+/** JOINED, OR WHY NOT, WITHIN SECONDS OF KNOWING. A bare wait on state === "Joined" sat out the
+ *  whole join budget (900 s on the sweep box) on a page that could never join: the release
+ *  sweep's F5 booted a single-player game and the scenario watched it for fifteen minutes. One
+ *  read a second; the page's road is logged as it changes; it ends at once on a page that left
+ *  the game, on a boot with no multiplayer session, and on a refusal nothing retried for 45 s.
+ *  Every failure carries the page's state, its last [mp] lines and its log tail. */
+async function awaitJoined(ctx, client, what, budgetMs) {
+  const SNAP = `JSON.stringify((function(){ var st = (window.omw && window.omw.state) || {};
+    return { path: location.pathname, search: location.search,
+      mp: typeof window.__omwBootParam === 'function' ? !!window.__omwBootParam('mp') : null,
+      state: String(st.state || ''), err: String(st.lastError || ''), auth: String(st.authPath || '') }; })())`;
+  const t0 = Date.now();
+  let snap = null, road = '', away = 0, noMp = 0, failedAt = 0;
+  const give = (why) => {
+    const mpLines = String(client.logTail(600)).split('\n').filter((l) => l.includes('[mp]')).slice(-8);
+    throw new Error(`[${client.name}] ${what}: ${why} (after ${((Date.now() - t0) / 1000).toFixed(0)} s)`
+      + `\n  the page: ${JSON.stringify(snap)}`
+      + `\n  its last [mp] lines: ${mpLines.length ? '\n    ' + mpLines.join('\n    ') : '(none: the multiplayer scripts never spoke)'}`
+      + `\n--- last logs ---\n${client.logTail(25)}`);
+  };
+  for (;;) {
+    let now = null;
+    try { now = JSON.parse(await client.eval(SNAP)); } catch { /* a navigation in flight: read again */ }
+    if (now) {
+      snap = now;
+      if (snap.state === 'Joined') return snap;
+      const line = `${snap.state || '-'}/${snap.auth || '-'}/${snap.err || '-'}`;
+      if (line !== road) { road = line; ctx.log(`  ${client.name}: ${line} (${((Date.now() - t0) / 1000).toFixed(0)} s)`); }
+      away = /\/index\.html$/.test(snap.path) ? 0 : away + 1;
+      if (away >= 5) give(`the page left the game for ${snap.path}`);
+      // __omwBootParam exists only after the page's own reload-restore has run (it is defined
+      // below it), so "no mp" here is the page's final word on what it is booting.
+      noMp = snap.mp === false ? noMp + 1 : 0;
+      if (noMp >= 2) give('the page booted with NO multiplayer session (a single-player boot): nothing in its fragment, saved fragment or query names a world');
+      if (snap.state === 'Failed') { failedAt = failedAt || Date.now(); if (Date.now() - failedAt > 45_000) give(`refused, and nothing retried for 45 s: ${snap.err}`); } else failedAt = 0;
+    }
+    if (Date.now() - t0 > budgetMs) give(`not Joined within ${Math.round(budgetMs / 1000)} s`);
+    await ctx.sleep(1_000);
+  }
+}
+
 /** The page has navigated into the game: wait for the join, the loading screen and the
  *  character to settle -- what launchClient does for a ?mp= boot, for a launcher boot. */
-async function awaitInWorld(ctx, client, what) {
+async function awaitInWorld(ctx, client, what, joinBudgetMs = Number(process.env.JOIN_TIMEOUT_MS || 300_000)) {
   await client.waitFor(onGamePage, 60_000, `${what}: the launcher handed off to the game page`);
   const t0 = Date.now();
-  await client.waitFor('window.omw.state.state === "Joined"', Number(process.env.JOIN_TIMEOUT_MS || 300_000), `${what}: Joined`);
+  const joined = await awaitJoined(ctx, client, `${what}: Joined`, joinBudgetMs);
   await client.waitFor("(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()",
     Number(process.env.LOADING_CLEAR_MS || 45_000), `${what}: the loading screen cleared`);
   await client.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${what}: the character settled (chargen done or record restored)`);
-  ctx.log(`${client.name}: in the world (${what}) after ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  // THE QA AID LEAVES THE ADDRESS BAR. NEW_DOC_SCRIPT put ?novid&skipintro=1&start= on the first
+  // boot to skip Morrowind's own character creation; the engine read it at boot and never again.
+  // A player's game page has NO query string (launcher.html bootGame: "the address bar shows plain
+  // index.html"), and index.html's F5 path depends on exactly that: it puts the saved fragment
+  // back (sessionStorage omwmp:bootfrag) only when the reloaded URL has neither hash nor query.
+  // Left in place, the query made the friend's F5 a single-player ?start= boot -- "Starting a new
+  // game", state "boot" for ever, and that boot's scrub then removed the saved fragment and the
+  // resume token (release sweep, 900 s on "the friend after F5: Joined"). Not a player's path:
+  // nothing a player clicks produces a query on a multiplayer boot.
+  const qa = String(await client.eval(`(function(){ var q = location.search; if (/[?&]start=/.test(q)) history.replaceState(null, '', location.pathname + location.hash); return q; })()`));
+  ctx.log(`${client.name}: in the world (${what}) after ${((Date.now() - t0) / 1000).toFixed(0)} s, signed in by ${joined.auth || '?'}`
+    + (/[?&]start=/.test(qa) ? `; the QA query ${qa} is off the address bar, as on a player's tab` : ''));
 }
 
 export default async function run(ctx) {
@@ -796,12 +848,29 @@ export default async function run(ctx) {
   assert.match(gwLog(), /respawn.sent.*"via":"surfaced"/, 'the world logged the respawn under the stock rule for a drowning: surfaced (485), not the seabed'); // where-you-fell below an exterior's water comes back at the surface
   ctx.log(`ok: the friend drowned at z=${fell.z.toFixed(0)} and respawned`);
 
-  // RELOG (F5): the page reloads, the parked resume token rejoins the same world.
+  // RELOG (F5): the page reloads and rejoins the same world as the same character, from what a
+  // player's tab holds and nothing else: the boot fragment minus its single-use ticket
+  // (sessionStorage omwmp:bootfrag, put back by index.html when the reloaded URL is bare), the
+  // parked resume token (omwmp:resume), and the locker session in that fragment, from which the
+  // page mints a fresh ticket in case the resume is refused. SAID BEFORE THE RELOAD, so a tab
+  // that cannot come back fails here in a second and names what it lacks.
+  const tab = JSON.parse(await guest.eval(`JSON.stringify({ path: location.pathname, search: location.search, hash: (location.hash || '').length,
+    frag: String(sessionStorage.getItem('omwmp:bootfrag') || '').split('&').filter(Boolean).map(function(kv){ return kv.split('=')[0]; }),
+    hashNew: /[#&]mpnew=1/.test(location.hash || ''), resume: !!sessionStorage.getItem('omwmp:resume') })`));
+  ctx.log(`  the friend's tab before F5: ${tab.path}${tab.search}, hash ${tab.hash} chars, saved fragment [${tab.frag.join(' ')}], resume token ${tab.resume ? 'parked' : 'none'}`);
+  assert.equal(tab.search, '', `the friend's tab still carries a query (${tab.search}): index.html restores the saved fragment only on a bare URL, so this reload would boot single player`);
+  assert.ok(tab.hash > 0 || (tab.frag.includes('mp') && tab.frag.includes('mpchar')), `the friend's tab holds no saved boot fragment naming the world and the character (omwmp:bootfrag: [${tab.frag.join(' ')}]): a reload has nothing to rejoin with`);
+  assert.ok(!tab.frag.includes('mpnew') && !tab.hashNew, `the tab still says mpnew (saved fragment: ${tab.frag.includes('mpnew')}, address bar: ${tab.hashNew}): a reload would run character creation again on a finished character (index.html drops it when chargenDone is mirrored)`);
+  assert.ok(tab.resume || tab.frag.includes('mplocker'), 'the tab holds neither a resume token nor a locker session: a reload cannot sign in');
   await guest.reload(); // the harness's F5: Page.reload, back once the new document has loaded (fresh46/51: an eval sent into the re-fetch was never answered and waitFor sat on it for 300 s)
-  await awaitInWorld(ctx, guest, 'the friend after F5');
+  // 300 s at most, whatever the box's join budget: the game data is cached in this tab's store
+  // (the first join took under half a minute), and awaitJoined ends at once on a boot that
+  // cannot join.
+  await awaitInWorld(ctx, guest, 'the friend after F5', Math.min(300_000, Number(process.env.JOIN_TIMEOUT_MS || 300_000)));
+  assert.equal(await guest.eval('String(window.omw.state.profileUsername||"")'), GUEST_HANDLE, 'the reload came back as the same account');
   await host.waitFor(`${rowOf(GUEST_HANDLE)}.id !== undefined`, STEP, 'the host sees the friend back');
   const guestId2 = String(await guest.eval('window.omw.state.playerId'));
-  ctx.log(`ok: F5 relog (player id ${guestId} -> ${guestId2})`);
+  ctx.log(`ok: F5 relog (player id ${guestId} -> ${guestId2}, by ${await guest.eval('String(window.omw.state.authPath||"?")')})`);
 
   // THE FIRST PLAYER BLIPS AND RETURNS. The transport drops (a wifi blip); the
   // client's own redial brings them back in seconds and the friend plays on undisturbed
