@@ -1320,7 +1320,7 @@ window.omw = (function(){
  // conversion, and every omwfx pass) with its stage; omwShaderDump() saves them with the
  // engine's permutation keys (globalThis.__omwShaderKeys, shadermanager.cpp) as JSON.
  if (/[?&]shaderlog=1(&|$)/.test(location.search) && window.WebGL2RenderingContext) (function(){
-   var P = WebGL2RenderingContext.prototype, orig = P.shaderSource, seen = {}, list = [];
+   var P = window.WebGL2RenderingContext.prototype, orig = P.shaderSource, seen = {}, list = [];
    P.shaderSource = function(sh, src){
      try {
        var s = String(src);
