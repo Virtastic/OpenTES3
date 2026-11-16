@@ -19,12 +19,21 @@
 //   4. The record of each character reads 20, and the weather decision is logged for the run
 //      (not asserted: what the sky should do for the second player is the open weather decision).
 // The two weapons are handed out with give: (finding them is not the path under test).
+// OT3-620 (sweep 4, the first run: "C3_DestroyDagoth never reached 20"; HeartDestroyed WAS 1):
+//   - WRAITHGUARD FIRST. ouch_sunder / ouch_keening take 50-125 hp a second from a wielder whose
+//     wraithguardEquipped is 0; A died over and over at the Heart (stood up each time on the
+//     peer's word). wraithguard (a right gauntlet, slot 6) runs wraithguardScript, which sets the
+//     global while OnPCEquip is 1 (the Lua equip sets it, mwlua/types/actor.cpp).
+//   - WALK BACK. DagothDoorDetector starts EndGame only within 1,200 u of a "dagoth destroy
+//     detector" bucket: (131,1327,1726) by the door and (-225,246,-11) off the bridge. The Heart
+//     is at (-12,3870,-270), 3,240 / 3,630 u from them: in the game you destroy it and walk out.
+//     The scenario goes back to where it arrived, then beside the nearest bucket if still far.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - "Akulakhan's Chamber" is a valid ?start= cell; the player arrives within reach of the
 //     bucket-shaped door detectors (1,200 u) for EndGame to start; otherwise step 1 times out
 //     waiting for stage 20 and says HeartDestroyed was reached.
-//   - the equip: hook accepts sunder / keening in slot 16 and a swing with each registers as
+//   - the equip: hook accepts wraithguard in slot 6 and sunder / keening in slot 16 and a swing with each registers as
 //     HitOnMe Sunder / Keening on the Heart (a creature with SetHealth 5000).
 //   - Dagoth Ur (dagoth_ur_2, teleported in when the player is within 500 u of the Heart) does
 //     not kill a +180 health level-1 character in the ~10 s the five blows take; a death is
@@ -35,8 +44,8 @@
 // peer + an engine baked with TEST_HOOKS=1. Unrun.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, realTables } from './_phase.mjs';
-import { focus, probeOf as probeRec, swingUntil } from './_realfight.mjs';
-import { STEP, LONG, docByGlobal, globalOf, hasExpr, pick, stageOf, toughen } from './_journey.mjs';
+import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
+import { STEP, LONG, dist, docByGlobal, globalOf, hasExpr, pick, stageOf, toughen } from './_journey.mjs';
 import { closeWindows } from './_dayone.mjs';
 
 export const managedPeer = true;
@@ -49,10 +58,38 @@ const HEART = 'heart_akulakhan';
 const QUEST = 'c3_destroydagoth';
 const FLAG = 'HeartDestroyed';
 const MARK = 'FreedSlavesCounter';
+const GUARD = 'wraithguardEquipped';
+// Morrowind.esm, Akulakhan's Chamber: the two DagothDoorDetector refs (frmr 262016, 262017).
+const DETECTORS = [{ x: 131, y: 1327, z: 1726 }, { x: -225, y: 246, z: -11 }];
+const DETECT_RANGE = 1200;
+const nearestDetector = (p) => DETECTORS.map((d) => ({ d, u: dist(p, d) })).sort((l, r) => l.u - r.u)[0];
+
+// Back toward the way out, as a player leaves the Heart: the spawn pose (the door side), then
+// beside the nearest bucket if that is still not within range.
+async function leaveHeart(ctx, c, who, start) {
+  if (start) {
+    await c.cmd(`snapto:${Math.round(start.x)},${Math.round(start.y)},${Math.round(start.z)}`);
+    await c.waitFor(`(function(){ var p = JSON.parse(window.omw.state.pose||"null"); return !!p && Math.hypot(p.x - (${Math.round(start.x)}), p.y - (${Math.round(start.y)})) < 150; })()`, 20_000, `${who}: back at the arrival spot`).catch(() => {});
+  }
+  let me = await poseOf(c);
+  let near = me && nearestDetector(me);
+  ctx.log(`  ${who} left the Heart: ${near ? Math.round(near.u) : '?'} u from the nearest door detector`);
+  if (!near || near.u > DETECT_RANGE - 100) {
+    const t = (near ?? { d: DETECTORS[1] }).d;
+    await snapBeside(ctx, c, { x: t.x, y: t.y, z: t.z }, 0);
+    me = await poseOf(c);
+    near = me && nearestDetector(me);
+    ctx.log(`  ${who} snapped beside the bucket: ${near ? Math.round(near.u) : '?'} u from it`);
+  }
+}
 
 async function destroyHeart(ctx, c, who, side) {
+  const start = await poseOf(c);
   await c.cmd('give:sunder');
   await c.cmd('give:keening');
+  await c.cmd('equip:wraithguard:6');
+  await c.waitFor(`(window.omw.state.equippedIds||"").indexOf("wraithguard") >= 0`, 15_000, `${who}: Wraithguard worn`);
+  await c.waitFor(hasExpr('globalVars', GUARD, 1), STEP, `${who}: ${GUARD} never became 1 (wraithguardScript did not see the equip): Sunder and Keening would kill the wielder`);
   await ctx.sleep(2_000);
   await focus(c);
   const heartOn = () => probeRec(c, HEART);
@@ -70,7 +107,9 @@ async function destroyHeart(ctx, c, who, side) {
     if (r.done) break;
   }
   await c.waitFor(hasExpr('globalVars', FLAG, 1), LONG, `${who}: HeartDestroyed never became 1 on ${who}'s screen after Sunder and Keening`);
-  await c.waitFor(hasExpr('journalEngine', QUEST, 20), 120_000, `${who}: C3_DestroyDagoth never reached 20 (EndGame did not start: the door detectors are 1,200 u away?)`);
+  await leaveHeart(ctx, c, who, start);
+  await c.waitFor(hasExpr('journalEngine', QUEST, 20), 120_000, `${who}: C3_DestroyDagoth never reached 20 within ${DETECT_RANGE} u of a door detector (EndGame did not start)`);
+  ctx.log(`  ${who}: ${GUARD} ${await globalOf(c, GUARD)} at the end`);
   ctx.log(`ok: ${who} destroyed the Heart and is at ${QUEST} 20`);
 }
 
