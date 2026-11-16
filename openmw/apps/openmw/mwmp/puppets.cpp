@@ -755,6 +755,34 @@ namespace MWMP
 
     namespace
     {
+        constexpr std::size_t sMaxForkAssaults = 256;
+        std::vector<std::pair<ESM::RefNum, ESM::RefNum>>& forkAssaults()
+        {
+            static std::vector<std::pair<ESM::RefNum, ESM::RefNum>> v;
+            return v;
+        }
+    }
+
+    void noteForkAssault(ESM::RefNum variant, ESM::RefNum avatar)
+    {
+        if (!variant.isSet() || !avatar.isSet() || forkAssaulted(variant, avatar))
+            return;
+        auto& v = forkAssaults();
+        if (v.size() >= sMaxForkAssaults)
+            v.erase(v.begin());
+        v.emplace_back(variant, avatar);
+        Log(Debug::Info) << "[mp] fork assault: avatar " << avatar.mIndex << " struck " << variant.toString()
+                         << " first";
+    }
+
+    bool forkAssaulted(ESM::RefNum variant, ESM::RefNum avatar)
+    {
+        const auto& v = forkAssaults();
+        return std::find(v.begin(), v.end(), std::make_pair(variant, avatar)) != v.end();
+    }
+
+    namespace
+    {
         std::unordered_map<ESM::RefNum, ESM::RefNum, RefNumHash, RefNumEq>& summoners()
         {
             static std::unordered_map<ESM::RefNum, ESM::RefNum, RefNumHash, RefNumEq> m;

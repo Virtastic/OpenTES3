@@ -8502,6 +8502,12 @@ do
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
     aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end })
 
+  -- OT3-451: the fork's first blow is noted before the fight starts (the variant's death a murder).
+  local assaults = {}
+  env.mp.noteForkAssault = function(victim, attacker)
+    assaults[#assaults + 1] = { victim = victim.id, attacker = attacker.id, fightsBefore = #sentTo }
+    return true
+  end
   variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, seed = { hp = { c = 40, b = 60 } } } })
   check('a row starts pending', variants.dump('3,4') == '3,4: c:42:1|K=pending', variants.dump('3,4'))
   variants.tick(1)
@@ -8536,6 +8542,11 @@ do
     got.mpSetStats and got.mpSetStats.hp.c == 40 and got.mpSetStats.mp ~= nil and got.mpSetStats.ai.fight == 90)
   check('starts the fight it was forked for', got.StartAIPackage and got.StartAIPackage.type == 'Combat'
     and got.StartAIPackage.target.id == 'avatar5')
+  local fightAt = nil
+  for i, e in ipairs(sentTo) do if e.id == vobj.id and e.name == 'StartAIPackage' then fightAt = i end end
+  check('OT3-451: the attacker\'s first blow is noted on the variant, once, before its fight starts',
+    #assaults == 1 and assaults[1].victim == vobj.id and assaults[1].attacker == 'avatar5'
+    and fightAt ~= nil and assaults[1].fightsBefore < fightAt, #assaults)
   check('ready', variants.dump('3,4') == '3,4: c:42:1|K=ready', variants.dump('3,4'))
 
   -- Streaming: the pose goes into K's batch under the ORIGINAL's object; bars name the original + vphase.

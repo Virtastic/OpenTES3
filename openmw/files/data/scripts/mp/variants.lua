@@ -253,6 +253,11 @@ local function copyState(v)
     if v.combat ~= nil and deps and deps.playerObjOf then
         local foe = deps.playerObjOf(v.combat)
         if foe and foe:isValid() then
+            -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
+            -- variant's starting health) is the player striking first. Noted BEFORE the fight
+            -- starts: once the variant is engaged no later blow is an assault, so its death was
+            -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
+            pcall(mp.noteForkAssault, v.obj, foe)
             pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
         end
     end

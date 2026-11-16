@@ -1248,10 +1248,20 @@ namespace MWMechanics
 
         // Did anyone see it?
         bool crimeSeen = false;
+        // OT3-451: a murder of a phased victim (a fork's variant) that only actors outside its
+        // phase heard. They report nothing (crime-law F6: no bounty from bystanders who never saw
+        // that copy), but the victim was still murdered, as vanilla would have it with them in
+        // earshot: its OnMurder must fire (Athyn Sarethi's RedoranMurdered 2, the councillors).
+        bool murderHeardOutsidePhase = false;
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (!canReportCrime(neighbor, victim, playerFollowers))
+            {
+                if (type == OT_Murder && !victim.isEmpty() && neighbor != victim
+                    && canReportCrime(neighbor, victim, playerFollowers, true))
+                    murderHeardOutsidePhase = true;
                 continue;
+            }
 
             if ((neighbor == victim && victimAware)
                 // Murder crime can be reported even if no one saw it (hearing is enough, I guess).
@@ -1270,6 +1280,8 @@ namespace MWMechanics
 
         if (crimeSeen)
             reportCrime(player, victim, type, factionId, arg);
+        else if (murderHeardOutsidePhase)
+            markMurdered(player, victim);
         else if (type == OT_Assault && !victim.isEmpty())
         {
             bool reported = false;
@@ -1284,8 +1296,8 @@ namespace MWMechanics
         return crimeSeen;
     }
 
-    bool MechanicsManager::canReportCrime(
-        const MWWorld::Ptr& actor, const MWWorld::Ptr& victim, std::set<MWWorld::Ptr>& playerFollowers)
+    bool MechanicsManager::canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
+        std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases)
     {
         if (actor == getPlayer() || !actor.getClass().isNpc() || actor.getClass().getCreatureStats(actor).isDead())
             return false;
@@ -1300,12 +1312,12 @@ namespace MWMechanics
         // OT3-270: a crime against an actor in one phase (a fork's variant) is seen and reported
         // only by actors of that phase; an actor tagged for other phases saw nothing. Untagged
         // actors are in every phase (mwmp/phases.hpp), so an unphased world is unchanged.
-        if (!victim.isEmpty() && !MWMP::phasesMeet(actorRef, victim.getCellRef().getRefNum()))
+        if (!ignorePhases && !victim.isEmpty() && !MWMP::phasesMeet(actorRef, victim.getCellRef().getRefNum()))
             return false;
         // crime-law F6: and a PHASED victim (someone's private copy, which bystanders do not
         // see) is witnessed only by actors tagged into one of its phases; an untagged guard or
         // townsperson saw nothing.
-        if (!victim.isEmpty() && actor != victim)
+        if (!ignorePhases && !victim.isEmpty() && actor != victim)
         {
             const MWMP::PhaseMask victimMask = MWMP::phaseMaskOf(victim.getCellRef().getRefNum());
             if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)
@@ -1329,20 +1341,25 @@ namespace MWMechanics
         return true;
     }
 
+    void MechanicsManager::markMurdered(const MWWorld::Ptr& player, const MWWorld::Ptr& victim)
+    {
+        if (victim.isEmpty())
+            return;
+        victim.getClass().getCreatureStats(victim).notifyMurder();
+        // OT3-451: that flag is this engine's; an avatar's murder is forwarded so the
+        // murderer's client (which runs the victim's client-class script) reads OnMurder.
+        if (MWMP::isAvatar(player.getCellRef().getRefNum()))
+            MWMP::recordMurder(player.getCellRef().getRefNum(), victim.getCellRef().getRefNum());
+    }
+
     bool MechanicsManager::reportCrime(
         const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type, const ESM::RefId& factionId, int arg)
     {
         const MWWorld::Store<ESM::GameSetting>& store
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
 
-        if (type == OT_Murder && !victim.isEmpty())
-        {
-            victim.getClass().getCreatureStats(victim).notifyMurder();
-            // OT3-451: that flag is this engine's; an avatar's murder is forwarded so the
-            // murderer's client (which runs the victim's client-class script) reads OnMurder.
-            if (MWMP::isAvatar(player.getCellRef().getRefNum()))
-                MWMP::recordMurder(player.getCellRef().getRefNum(), victim.getCellRef().getRefNum());
-        }
+        if (type == OT_Murder)
+            markMurdered(player, victim);
 
         // Bounty and disposition penalty for each type of crime
         int bounty;
@@ -1804,8 +1821,11 @@ namespace MWMechanics
         // MP (OT3-504): for an avatar, a crime of THAT avatar against the victim (kept per
         // criminal); another player's crime does not make this attack the second blow.
         const ESM::RefNum offenderRef = offender.getCellRef().getRefNum();
+        // OT3-451: or the fork's withheld first blow was its crime (a variant starts engaged, so
+        // no later blow is an assault; mp.noteForkAssault kept that the player struck first).
         const bool victimSawCrime = MWMP::isAvatar(offenderRef)
             ? MWMP::witnessCrimeId(victim.getCellRef().getRefNum(), offenderRef) != -1
+                || MWMP::forkAssaulted(victim.getCellRef().getRefNum(), offenderRef)
             : victimStats.getCrimeId() != -1;
         if (!canCommit && !victimSawCrime)
             return;

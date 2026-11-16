@@ -265,6 +265,13 @@ namespace MWMP
      *  murderer's client, and only it, reads OnMurder on its copy of the victim. */
     void recordMurder(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar);
+    /** OT3-451: a fork's variant stood up for `avatar`'s withheld first blow on a victim of
+     *  crime (variants.lua copyState, mp.noteForkAssault). That blow never ran Npc::onHit on any
+     *  body, and the variant starts engaged, so no later blow is an assault: this is the record
+     *  that the player struck first, read by actorKilled so the kill is a murder (vanilla's
+     *  victim crime id). Peer only; bounded, oldest dropped first. */
+    void noteForkAssault(ESM::RefNum variant, ESM::RefNum avatar);
+    bool forkAssaulted(ESM::RefNum variant, ESM::RefNum avatar);
     /** OT3-451: an actor this peer SIMULATES was knocked out (the frame OnKnockout reads 1 here,
      *  actors.cpp). Every client's puppet is knocked down too (its fatigue is mirrored), so the
      *  peer's scripts forward it (PeerKnockout) and the server grants OnKnockout to the ones who

@@ -49,6 +49,7 @@
 #include "../mwbase/journal.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
 #include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/statemanager.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -1049,6 +1050,25 @@ namespace MWMP
             for (const ESM::RefNum victim : takeMurdersFor(obj.as<MWLua::Object>().id()))
                 out[i++] = MWLua::GObject(victim);
             return out;
+        };
+        // OT3-451: a fork's variant is stood up for `avatar`'s withheld first blow (variants.lua
+        // copyState, before its fight starts). When that blow was a crime (canCommitCrimeAgainst,
+        // read on the still-unengaged variant), the player struck first: actorKilled then counts
+        // the variant's death as a murder (puppets.hpp noteForkAssault). Peer only. No bounty
+        // here: the assault's report stays as the fork has it.
+        api["noteForkAssault"] = [](const sol::object& victim, const sol::object& attacker) -> bool {
+            if (!isSimPeer() || !victim.is<MWLua::Object>() || !attacker.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr v = victim.as<MWLua::Object>().ptrOrEmpty();
+            const MWWorld::Ptr a = attacker.as<MWLua::Object>().ptrOrEmpty();
+            if (v.isEmpty() || a.isEmpty() || !v.getClass().isActor() || !isAvatar(a.getCellRef().getRefNum()))
+                return false;
+            auto* mechanics
+                = dynamic_cast<MWMechanics::MechanicsManager*>(MWBase::Environment::get().getMechanicsManager());
+            if (mechanics == nullptr || !mechanics->canCommitCrimeAgainst(v, a))
+                return false;
+            noteForkAssault(v.getCellRef().getRefNum(), a.getCellRef().getRefNum());
+            return true;
         };
         // The guards that reached a wanted avatar since the last call (AiPursue on the peer
         // records instead of opening a dialogue nobody is there to see). Global context only:

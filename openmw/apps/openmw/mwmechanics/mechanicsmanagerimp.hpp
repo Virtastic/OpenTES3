@@ -250,10 +250,16 @@ namespace MWMechanics
         GreetingState getGreetingState(const MWWorld::Ptr& ptr) const override;
         void fastForwardAi() const override;
 
-    private:
+        // MP (OT3-451): public for mp.noteForkAssault (a fork's withheld first blow).
         bool canCommitCrimeAgainst(const MWWorld::Ptr& victim, const MWWorld::Ptr& attacker);
-        bool canReportCrime(
-            const MWWorld::Ptr& actor, const MWWorld::Ptr& victim, std::set<MWWorld::Ptr>& playerFollowers);
+
+    private:
+        // ignorePhases (OT3-451): every rule but the phase ones (OT3-270, crime-law F6).
+        bool canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
+            std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases = false);
+        // reportCrime's murder bookkeeping: the victim's murdered flag (OnMurder) and, for an
+        // avatar, the record the peer forwards to the murderer's client.
+        void markMurdered(const MWWorld::Ptr& player, const MWWorld::Ptr& victim);
 
         bool reportCrime(const MWWorld::Ptr& ptr, const MWWorld::Ptr& victim, OffenseType type,
             const ESM::RefId& factionId, int arg = 0);
