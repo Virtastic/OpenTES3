@@ -5495,9 +5495,17 @@ do
   check('reportCrime and the guard pursuit tie the crime id to the avatar',
     mm:find('MWMP::noteCrimeOffender(id, player.getCellRef().getRefNum());', 1, true) ~= nil
     and ac:find('MWMP::noteCrimeOffender(crimeId, criminal.getCellRef().getRefNum());', 1, true) ~= nil)
+  -- OT3-504 crime #9: a witness keeps each avatar's crime per character (puppets.cpp
+  -- WitnessCrime), each compared against THAT character's paid mark or the shared one.
   check('a witness compares against its offender\'s own paid id',
-    ac:find('paidCrimeId = std::max(paidCrimeId, MWMP::avatarPaidCrimeId(offender));', 1, true) ~= nil
-    and ac:find('if (npcStats.getCrimeId() <= paidCrimeId)', 1, true) ~= nil)
+    pc:find('c.mCrimeId <= std::max(sharedPaidCrimeId, avatarPaidCrimeId(it->first))', 1, true) ~= nil
+    and ac:find('MWMP::takePaidWitnessCrimes(witnessRef, world->getPlayer().getCrimeId());', 1, true) ~= nil
+    and ac:find('if (npcStats.getCrimeId() <= world->getPlayer().getCrimeId())', 1, true) ~= nil)
+  check('an avatar\'s crime never lands in the witness\'s one NpcStats crime id (OT3-504)',
+    ac:find('crimeId, 0, 0);', 1, true) ~= nil
+    and ac:find('}\n                else\n                    npcStats.setCrimeId(crimeId);', 1, true) ~= nil
+    and mm:find('if (avatarCrime)\n                    MWMP::noteWitnessCrime(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(), id,', 1, true) ~= nil
+    and mm:find('else\n                    observerStats.setCrimeId(id);', 1, true) ~= nil)
   check('puppets.cpp keeps per-avatar crime marks and clears them with the avatars',
     pc:find('void recordAvatarCrimePaid(ESM::RefNum avatar)', 1, true) ~= nil and pc:find('crimeMarks().clear();', 1, true) ~= nil)
   check('mp.recordCrimePaid(obj) pays one avatar, no argument the shared mark',
@@ -5595,9 +5603,17 @@ do
       and mm:find('if (!avatarCrime)\n                    observerStats.setBaseDisposition', 1, true) ~= nil
       and mm:find('if (!avatarCrime)\n                    observerStats.modCrimeDispositionModifier', 1, true) ~= nil
       and mm:find('MWMP::addAvatarGrudge(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(),', 1, true) ~= nil)
-    check('a paid avatar crime stops the fight with that avatar only',
-      ac:find('if (offender.empty())\n                    stopCombat(ptr);', 1, true) ~= nil
-      and ac:find('MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
+    -- OT3-504: the vanilla calm (stopCombat(ptr): every fight) runs only for the local player's
+    -- NpcStats crime id, which no avatar crime sets (checked above); a paid avatar's crime ends
+    -- the fight and the pursuit with THAT avatar's body only.
+    do
+      local paidLoop = ac:find('for (const std::string& offender : paidOffenders)', 1, true)
+      local stopOne = paidLoop and ac:find('seq.stopCombat(std::vector<MWWorld::Ptr>{ foe });', paidLoop, true)
+      local pursueOne = stopOne and ac:find('package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == foe', stopOne, true)
+      check('a paid avatar crime stops the fight with that avatar only',
+        paidLoop and stopOne and pursueOne and (pursueOne - paidLoop) < 1200
+        and ac:find('MWMP::takeSettledGrudges(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
+    end
     check('crime marks are keyed by character and re-attach to a new body',
       pc:find('crimeOffenders()[crimeId] = key;', 1, true) ~= nil and pc:find('void setAvatarKey(ESM::RefNum avatar, const std::string& character)', 1, true) ~= nil
       and lb:find('api["setAvatarKey"]', 1, true) ~= nil and lb:find('recordCharacterCrimePaid(who->as<std::string>());', 1, true) ~= nil)
@@ -5635,11 +5651,15 @@ do
   check('a witness\'s disposition is toward the avatar, never the dummy passed explicitly',
     mm:find('actor, MWMP::isAvatar(player.getCellRef().getRefNum()) ? player : MWWorld::Ptr());', 1, true) ~= nil)
   do
+    -- OT3-504: the victim keeps an avatar's crime per criminal (noteWitnessCrime), the local
+    -- player's in NpcStats; both before the avatar branch that returns.
     local victimAt = mm:find('victim.getClass().getNpcStats(victim).setCrimeId(id);', 1, true)
-    local avatarAt = mm:find('if (MWMP::isAvatar(offender))', 1, true)
+    local victimAvatarAt = mm:find('MWMP::noteWitnessCrime(victim.getCellRef().getRefNum(), offender, id, 0, 0);', 1, true)
     local reportedAt = mm:find('const ESM::RefNum offender = player.getCellRef().getRefNum();', 1, true)
+    local avatarAt = reportedAt and mm:find('// The bounty belongs to the owner\'s client', reportedAt, true)
     check('the victim fights back and keeps the crime id before the avatar branch returns',
-      victimAt and avatarAt and reportedAt and reportedAt < victimAt and victimAt < avatarAt
+      victimAt and victimAvatarAt and avatarAt and reportedAt
+      and reportedAt < victimAvatarAt and victimAvatarAt < avatarAt and reportedAt < victimAt and victimAt < avatarAt
       and select(2, mm:gsub('victim%.getClass%(%)%.getNpcStats%(victim%)%.setCrimeId%(id%);', '')) == 1)
   end
 
