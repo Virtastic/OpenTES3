@@ -245,6 +245,20 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._relay_to_gateway()
         self.send_error(501, 'Unsupported method (OPTIONS)')
 
+    # PUT: the locker's ownership upload. A filesystem-storage server signs its upload URLs as
+    # <publicBase>/locker/blob/<token>/<key>, and publicBase is this origin, so the browser's
+    # three ESM PUTs land here. Without this verb they were answered 501 and the locker wizard
+    # said "Could not add: Morrowind.esm, ..." (s241, sweep 4). Caddy proxies every verb.
+    def do_PUT(self):
+        if _is_gateway_path(self.path):
+            return self._relay_to_gateway()
+        self.send_error(501, 'Unsupported method (PUT)')
+
+    def do_DELETE(self):
+        if _is_gateway_path(self.path):
+            return self._relay_to_gateway()
+        self.send_error(501, 'Unsupported method (DELETE)')
+
     def send_head(self):
         # Launcher gate: ONLY the bare root serves the chooser, which is exactly what the
         # deployed edge does (deploy/Caddyfile).
