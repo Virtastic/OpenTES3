@@ -445,3 +445,60 @@ test('OT3-379: a purchase from a merchant who starts at 0 gold is not an anomaly
   assert.equal(await op(3, -50), true, 'the op still lands (floored at 0): the anomaly is a note, not a refusal');
   assert.equal((await anomalies()).merchant_gold_delta, 1, 'a sale beyond the purse is noted against the account');
 });
+
+// OT3-539: the paid-in amount that excuses a purse rise came from the client's own BarterDone,
+// so a modified client could claim any payment and silence merchant_gold_delta. It now counts
+// only up to gold the server saw in the pack (now, or just before a snapshot showed it fall).
+test('OT3-539: a BarterDone claiming more gold than the pack held does not excuse a purse rise', async (t) => {
+  const TOKEN = 'dash-token';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { admin: { dashboardToken: TOKEN } } });
+  t.after(() => server.close());
+  const REF = { __refnum: { index: 96, contentFile: 0 } };
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    c.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [], gold: 0 });
+    await c.waitEvent('ContainerState');
+    return c;
+  };
+  const anomalies = async (account: string) => {
+    const overview = await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })).json() as { players: { account: string; anomalies: Record<string, number> }[] };
+    return overview.players.find((p) => p.account === account)?.anomalies ?? {};
+  };
+  const op = async (c: TestClient, opId: number, goldDelta: number): Promise<boolean> => {
+    c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'gold', goldDelta });
+    return ((await c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
+  };
+  const pack = async (name: string, gold: number) => {
+    const p = server.roster.findByName(name)!;
+    const c = name === 'Cheat' ? cheat : honest;
+    c.sendEvent('PlayerInventory', { items: gold > 0 ? [{ id: 'gold_001', n: gold }] : [] });
+    for (let i = 0; i < 100; i++) {
+      const inv = server.playerStore.getCached(p.charId)?.inventory ?? [];
+      if ((inv.find((s) => s.id === 'gold_001')?.n ?? 0) === gold) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.fail(`${name}'s pack never showed ${gold} gold`);
+  };
+  const cheat = await join('Cheat');
+  const honest = await join('Honest');
+  await pack('Cheat', 10);
+  await talk(cheat, REF);
+  cheat.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [{ id: 'iron arrow', n: 1 }], gave: [], gold: -1000 });
+  assert.equal(await op(cheat, 1, 1000), true, 'the op still lands: the anomaly is a note');
+  assert.equal((await anomalies('cheat')).merchant_gold_delta, 1, 'a 10-gold pack cannot have paid 1,000');
+
+  // Honest: 1,000 gold, and the snapshot showing the payment lands BEFORE the purse op.
+  await pack('Honest', 1000);
+  await pack('Honest', 0);
+  await talk(honest, REF);
+  honest.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [{ id: 'iron arrow', n: 1000 }], gave: [], gold: -1000 });
+  assert.equal(await op(honest, 2, 1000), true);
+  assert.deepEqual(await anomalies('honest'), {}, 'what the pack held before the payment covers it');
+});

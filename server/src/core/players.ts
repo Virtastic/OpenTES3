@@ -29,6 +29,8 @@ export interface Peer {
 // frame gap put 1.17s between inputs and flapped every gate at 1s), and the only cost of a
 // longer window is how long a vanished client's last authority lingers.
 export const INPUT_DRIVING_MS = 5_000;
+/** OT3-539: how long a server-seen gold peak bounds a barter's paid-in claim (a trade window). */
+export const GOLD_PEAK_MS = 10 * 60_000;
 // How long the peer's newest pose keeps the CLIENT's 0x0100 frames gated (handleMove) and
 // keeps the owner's 0x0103 self-state flowing (movement tick). 2 s, not the old 300 ms:
 // with a 300 ms gate a peer hitch longer than that (GC, load) let the client's frame in,
@@ -183,6 +185,9 @@ export interface Player {
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
   lastBarter?: { key: string; gold: number; at: number };
+  // OT3-539: the most gold the server last saw in the pack before a snapshot lowered it, and
+  // when (playerstate.ts handleInventory). Bounds what a BarterDone may claim it paid in.
+  goldPeak?: { n: number; at: number };
   goldOpWindow?: { at: number; n: number }; // OT3-174: the last exterior spot they left, for "nearest shrine"
   // When the level last stepped up: one step per window (playerstate.ts handleLevel).
   levelStepAt?: number;

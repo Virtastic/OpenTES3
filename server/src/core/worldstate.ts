@@ -9,7 +9,7 @@
 
 import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
-import { INPUT_DRIVING_MS, type Player, type Roster } from './players';
+import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
 import { MONTH_DAYS } from './worldtime';
 import { peekActorMoveBatchEpoch } from '../proto/movement';
@@ -4110,8 +4110,14 @@ export class WorldState {
     goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void): void {
     // What this player's own BarterDone at this merchant says they paid (read before the
     // refusal check consumes it): a purchase is the purse's rise matched by the pack's fall.
+    // OT3-539: the claim is the client's own, so it counts only up to gold the server saw in the
+    // pack: what it holds now, or held before a recent snapshot showed it fall (the payment
+    // itself). No pack doc to judge by (never treated as guilt): the claim as stated.
     const bd = player.lastBarter;
-    const paidIn = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS ? Math.max(0, -bd.gold) : 0;
+    const claimed = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS ? Math.max(0, -bd.gold) : 0;
+    const heldGold = claimed > 0 ? this.heldCount?.(player, GOLD) : undefined;
+    const peak = player.goldPeak && Date.now() - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
+    const paidIn = heldGold === undefined ? claimed : Math.min(claimed, Math.max(heldGold, peak));
     const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });

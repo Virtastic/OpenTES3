@@ -8,7 +8,7 @@
 import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
-import { INPUT_DRIVING_MS } from './players';
+import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
@@ -1474,6 +1474,17 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const usedUp = [...before].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
   if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
   out = budgetInventory(ctx, player, before, out); // OT3-278 (false-positives F3) replaces the whole-snapshot caps
+  // OT3-539: a server-seen fall of the pack's gold keeps what it held before (merchantGold:
+  // a purchase's paid-in claim is bounded by gold the pack really had, even once the snapshot
+  // showing the payment has landed ahead of the purse op).
+  const goldBefore = before.get(GOLD) ?? 0;
+  let goldAfter = 0;
+  for (const i of out) if (i.id === GOLD) goldAfter += i.n;
+  if (goldAfter < goldBefore) {
+    const now = Date.now();
+    const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
+    player.goldPeak = { n: Math.max(goldBefore, recent), at: now };
+  }
   // PER-ITEM STATE, carried alongside rather than folded into the counts. `out` keeps its exact
   // shape because the client's restore grants the SHORTFALL between it and countOf(); changing
   // how entries aggregate would make that subtraction duplicate or destroy real items. States
