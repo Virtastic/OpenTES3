@@ -17,6 +17,14 @@
 //      (loot:, s913). When A found something, B finds the same thing in B's copy, both hold it
 //      10 s later, and no take is reported for something that did not move.
 //
+// A PURCHASE IS A TAKE FROM THE MERCHANT'S STOCK, BY DESIGN (OT3-278): while the barter window is
+// open the merchant's inventory is a shared container (objects.lua lootStore allowLive), and the
+// bought item leaves it as a ContainerOpRequest take (the server removes it from the stock,
+// first buyer wins) that settles with the trade's purse delta; BarterDone (OT3-314) only
+// classifies. So step 1 EXPECTS one '[mp] loot: take 1 x <blade> from <smith>' per buyer, and the
+// corpse rule of step 4 reads only the take lines logged after the corpse step began (it read the
+// whole session and failed on the purchase at 1e15ed9f).
+//
 // WHY NOT ARRILLE: Seyda Neen's only merchant keeps his weapons on owned shelves, not in his own
 // inventory, and the barter:buy hook (the nearest existing hook: nothing can click a row of the
 // MyGUI trade window) moves items out of the merchant's INVENTORY only. The nearest merchant who
@@ -65,6 +73,7 @@ const BLADES = [{ id: 'imperial broadsword', skill: 'longblade' }, { id: 'imperi
 const CRAB = 'mudcrab';
 const CRAB_AT = { x: -15218, y: -67712, z: 200 };
 
+const takeLines = (c) => c.logMatches(/\[mp\] loot: take/);
 const stockOf = async (c) => {
   const all = Object.values(JSON.parse(await c.eval('window.omw.state.containerItems||"{}"')));
   return all.find((s) => BLADES.some((w) => (s[w.id] || 0) > 0)) ?? null;
@@ -82,6 +91,7 @@ async function buyBlade(ctx, c) {
   const stock = await stockOf(c);
   const blade = BLADES.find((w) => (stock[w.id] || 0) > 0);
   const had = await countOf(c, blade.id);
+  const takeMark = takeLines(c).length;
   await c.cmd(`barter:buy:${blade.id}`);
   let now = had;
   for (const until = Date.now() + STEP; Date.now() < until && !(now > had); await ctx.sleep(1_000)) now = await countOf(c, blade.id);
@@ -93,6 +103,10 @@ async function buyBlade(ctx, c) {
   await ctx.sleep(12_000);
   const kept = await countOf(c, blade.id);
   assert.equal(kept, had + 1, `${c.name} bought one ${blade.id} and holds ${kept - had} of it after the trade settled (removed again = the stock had no state; s320)`);
+  // The purchase reached the server as a take from the merchant's stock (OT3-278), once.
+  const takes = takeLines(c).slice(takeMark);
+  assert.equal(takes.filter((l) => l.includes(`take 1 x ${blade.id} from ${SMITH}`)).length, 1,
+    `${c.name}: the purchase was not reported as one take of ${blade.id} from ${SMITH}'s stock: ${JSON.stringify(takes)}`);
   return blade;
 }
 
@@ -169,6 +183,7 @@ export default async function run(ctx) {
   // --- 4. each character's own copy of the corpse.
   await ctx.sleep(5_000); // the corpse settles and the canonical loot replaces each engine's own roll (s913)
   const took = {};
+  const corpseMark = Object.fromEntries(pair.map((c) => [c.name, takeLines(c).length])); // the purchases' takes are step 1's
   await withEvidence(ctx, pair, /world\.container_|contain\.|quest\.corpse_loot|object\.out_of_reach/, async () => {
     for (const c of pair) {
       await c.eval('window.omw.state.lootTest = ""; window.omw.state.lootItem = ""; "cleared"');
@@ -185,7 +200,7 @@ export default async function run(ctx) {
     if (!ta.item) {
       // The canonical roll was empty: then nothing may be reported as taken, by either (s913).
       assert.equal(tb.item, '', `A's copy of the corpse was empty and B's held ${tb.item}: the two copies start from different rolls`);
-      for (const c of pair) assert.deepEqual(c.logMatches(/\[mp\] loot: take/), [], `${c.name}: an empty corpse produced a take report`);
+      for (const c of pair) assert.deepEqual(takeLines(c).slice(corpseMark[c.name]), [], `${c.name}: an empty corpse produced a take report`);
       ctx.log('note: the mudcrab\'s meat roll was empty; the both-take-their-own-copy branch was not exercised');
     } else {
       assert.equal(tb.item, ta.item, `A took ${ta.item} and B's copy of the same corpse held "${tb.item || 'nothing'}": the first looter emptied it for the second (loot is per character, OT3-82)`);
@@ -193,7 +208,7 @@ export default async function run(ctx) {
       await ctx.sleep(10_000);
       for (const c of pair) {
         assert.equal(await countOf(c, took[c.name].item), took[c.name].n, `${c.name}'s looted ${took[c.name].item} was taken away again within 10 s (credited, then reconciled: the prod 2026-10-15 fault)`);
-        for (const l of c.logMatches(/\[mp\] loot: take/)) assert.ok(l.includes(took[c.name].item), `${c.name}: a take was reported for something that did not move: ${l}`);
+        for (const l of takeLines(c).slice(corpseMark[c.name])) assert.ok(l.includes(took[c.name].item), `${c.name}: a take was reported for something that did not move: ${l}`);
       }
     }
   });
