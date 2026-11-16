@@ -183,14 +183,34 @@ interface SocialDeps {
  *  restart, the old behaviour) rather than failing the boot. */
 export function loadWireSecret(dir: string): Buffer {
   const path = join(dir, 'social-wire-secret');
+  const read = (): Buffer | undefined => {
+    if (!existsSync(path)) return undefined;
+    const b = Buffer.from(readFileSync(path, 'utf8').trim(), 'base64url');
+    return b.length >= 32 ? b : undefined;
+  };
   try {
-    if (existsSync(path)) {
-      const b = Buffer.from(readFileSync(path, 'utf8').trim(), 'base64url');
-      if (b.length >= 32) return b;
-    }
+    const have = read();
+    if (have) return have;
     mkdirSync(dir, { recursive: true });
     const minted = randomBytes(32);
-    writeFileSync(path, minted.toString('base64url'), { mode: 0o600 });
+    const text = minted.toString('base64url');
+    // Two worlds starting on a fresh shared dir race here: create-if-absent ('wx'), and the loser
+    // reads the winner's secret back (waiting out the instant between its create and its write),
+    // so every world hashes under ONE secret.
+    try {
+      writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
+      return minted;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    for (let i = 0; i < 50; i++) {
+      const won = read();
+      if (won) return won;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    // Present but still short half a second on (a damaged file): replace it, as before.
+    writeFileSync(path, text, { mode: 0o600 });
+    log('warn', 'social.wire_secret_replaced', { path });
     return minted;
   } catch (e) {
     log('warn', 'social.wire_secret_unpersisted', { error: String(e) });
@@ -230,7 +250,8 @@ export class Social {
   // process: with a per-process secret every deploy, restart or crash gave every account a new
   // id, so the party leader, member and friend rows and the invites a client held from before
   // it no longer matched anything (s426: 'the party leader changed across the deploy' with no
-  // handover), and two layer worlds named one account differently.
+  // handover), and two layer worlds named one account differently. The id is therefore a STABLE
+  // pseudonym (across restarts, worlds and renames), a known trade-off (docs/DECISIONS-V2.md).
   private readonly wireSecret: Buffer;
   private readonly fromWire = new Map<string, AccountKey>();
   wireId(acct: AccountKey): string {

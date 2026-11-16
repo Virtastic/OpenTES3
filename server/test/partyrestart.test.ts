@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { Social, loadWireSecret } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
@@ -52,6 +53,33 @@ test('wire secret: minted once in the shared dir (0600), read back the same; unw
     writeFileSync(join(dir, 'blocker'), 'x');
     const c = loadWireSecret(join(dir, 'blocker', 'sub')); // a file where the dir should be
     assert.equal(c.length, 32, 'a per-process secret instead of a failed boot');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('wire secret: worlds starting together on a fresh shared dir agree on ONE secret; a damaged file is replaced', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omw-wire-'));
+  try {
+    // Separate processes released at the same instant, each minting if the file is absent.
+    const mod = join(import.meta.dirname, '..', 'src', 'core', 'social.ts');
+    const at = Date.now() + 2500;
+    const code = `import { loadWireSecret } from ${JSON.stringify(mod)};
+      while (Date.now() < ${at}) {}
+      process.stdout.write(loadWireSecret(${JSON.stringify(dir)}).toString('hex'));`;
+    const run = () => new Promise<string>((resolve, reject) => {
+      const c = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      c.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+      c.on('error', reject);
+      c.on('exit', () => resolve(out));
+    });
+    const got = await Promise.all([run(), run(), run(), run(), run()]);
+    assert.ok(got.every((g) => g.length === 64), 'every process got a secret');
+    assert.equal(new Set(got).size, 1, 'and the same one');
+    assert.equal(got[0], loadWireSecret(dir).toString('hex'), 'the one on disk');
+    writeFileSync(join(dir, 'social-wire-secret'), 'short');
+    const fixed = loadWireSecret(dir);
+    assert.equal(fixed.length, 32);
+    assert.ok(fixed.equals(loadWireSecret(dir)), 'replaced and read back');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -179,3 +179,14 @@ state the 13+ age; OT3-336 must land that sentence.
 
 **Implies.** Needs new code: stolen flag persistence in trade, link table build, observe counter.
 Tracked by OT3-378, OT3-388.
+
+## OT3-536 The social wire id is a stable pseudonym (known trade-off against OT3-278)
+
+**Decision.** The opaque id other clients see for an account (`Social.wireId`, an HMAC of the
+account key) is keyed by one secret kept in the shared data dir (`social-wire-secret`), so it is
+the same in every world and across restarts, and, being derived from the account key, it does
+not change when a character is renamed. This weakens OT3-278's "means nothing outside this
+process": a client can now link one account across sessions, deploys and name changes. Accepted:
+the id still never reveals the account key (half a password credential), and a per-process id
+broke parties and invites across every deploy (s426). Rotating the secret (deleting the file)
+gives every account a new id at the cost of the stale-row breakage.
