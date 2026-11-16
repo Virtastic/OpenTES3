@@ -72,6 +72,11 @@
 // fork with other fights still running is held until the last of them ends, then every `dead` is
 // written at once (one key change, instead of orphaning the variants still fighting). The kill
 // credit is not held (it is the tally, written at the death).
+//
+// OT3-563: A COMPANION THAT TURNED ON ITS LEADER STOPS FOLLOWING. When the forked actor's original
+// follows or escorts the attacker (worldstate followedBy), onForked drops that follow (the holder's
+// package, the claim): the copy fights its leader in the fork, and nobody else's world shows the
+// original still trailing the player who attacked it.
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -167,6 +172,9 @@ export interface ForkDeps {
   woundMs?: number;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
+  /** OT3-563: `refKey` now fights `attacker` in a fork (a new fork or one joined). The server drops
+   *  the ORIGINAL's follow of the attacker (a companion that turned on its leader stops following). */
+  onForked?(attacker: ForkPlayer, cellKey: string, refKey: string): void;
 }
 
 export class PhaseForks {
@@ -270,6 +278,7 @@ export class PhaseForks {
       running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
       count('joined');
       log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase });
+      this.deps.onForked?.(p, req.cellKey, req.refKey);
       return 'forked';
     }
 
@@ -301,6 +310,7 @@ export class PhaseForks {
       actors: new Map([[req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' }]]) });
     count('forked');
     log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase, attacker: p.id, members: uniq.length });
+    this.deps.onForked?.(p, req.cellKey, req.refKey);
     return 'forked';
   }
 

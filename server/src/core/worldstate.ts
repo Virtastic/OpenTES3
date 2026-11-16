@@ -2276,6 +2276,25 @@ export class WorldState {
     this.relayCellExcept(cellKey, player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
   }
 
+  /** OT3-563: the actor `refKey` turned on the character it follows or escorts (a fork of it by
+   *  that character: the copy fights them in the fork's phase). Vanilla's companion stops following
+   *  the leader it fights; here the ORIGINAL kept its AiFollow on the leader's avatar, so every
+   *  other world showed it trailing that player (and, after the copy died, a companion its leader
+   *  killed). The claim is dropped as a dismissal is: forgotten and stored, the holder (and every
+   *  viewer's puppet) told with a bare ActorAI (actors.lua MP_ActorAI: no follow = Follow and
+   *  Escort removed), and anyone waiting for the companion told it is free. True = dropped. */
+  dropFollowOnTurn(charId: string, refKey: string): boolean {
+    const f = this.followedBy.get(refKey);
+    if (!f || f.charId !== charId) return false;
+    this.followedBy.delete(refKey);
+    this.enqueue(() => this.storeFollow(f.cellKey, refKey));
+    if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', refKey); // OT3-274
+    this.tellFollowWaiters(refKey);
+    this.relayCellExcept(f.cellKey, -1, 'ActorAI', { ...objRefToJs(f.ref), cellKey: f.cellKey, epoch: 0 }, true);
+    log('info', 'actor.follow_turned', { cellKey: f.cellKey, key: refKey, charId });
+    return true;
+  }
+
   /** OT3-291: a client-class script's AiFollow / AiEscort on `player` -- the followClaim rules
    *  without the conversation (the script is the licence; core/scriptorders.ts rate-bounds it):
    *  one owner per actor, MAX_FOLLOWERS per player, stored and replayed like a recruit. */

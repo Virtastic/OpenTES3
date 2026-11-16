@@ -227,6 +227,18 @@ test('OT3-270 pure: a second actor joins the running fork (key unchanged); a dea
   assert.equal(h.forks.size, 0);
 });
 
+test('OT3-563 pure: onForked is said only for a fork that happened (not a capped or refused one)', () => {
+  const said: string[] = [];
+  const capped = harness({ room: false });
+  (capped.forks as unknown as { deps: ForkDeps }).deps.onForked = (_p, _c, ref) => { said.push(ref); };
+  assert.equal(capped.forks.request(req(1)), 'capped');
+  assert.equal(capped.forks.request(req(2)), 'unlicensed');
+  const full = harness({ variantOk: false });
+  (full.forks as unknown as { deps: ForkDeps }).deps.onForked = (_p, _c, ref) => { said.push(ref); };
+  assert.equal(full.forks.request(req(1)), 'capped');
+  assert.deepEqual(said, []);
+});
+
 test('OT3-270 pure: one fight of two abandoned goes back to the world at once; a held death survives the other\'s disengage', () => {
   const h = harness();
   h.forks.request(req(1));
@@ -445,6 +457,37 @@ test('wired: walking away abandons the fork (B back in the base, X whole); a non
   await settle();
   assert.equal(server.forks.size, 0);
   void peer;
+});
+
+test('OT3-563 wired: a companion forked by its leader stops following it (claim dropped, holder told); another\'s companion is not touched', async (t) => {
+  const { server, peer, join, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const recruit = async (who: typeof a, index: number) => {
+    who.c.sendEvent('DialogueLock', { ref: R(index), cellKey: CELL, want: true });
+    await who.c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+    who.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(index), follow: who.id });
+    await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === who.id);
+    who.c.sendEvent('DialogueLock', { ref: R(index), cellKey: CELL, want: false });
+  };
+  await recruit(b, 52);
+  await recruit(a, 54);
+  const followedBy = (server.world as unknown as { followedBy: Map<string, { charId: string }> }).followedBy;
+  assert.equal(followedBy.get('c:52:1')?.charId, b.charId);
+  peer.inbox.events.length = 0;
+  a.c.inbox.events.length = 0;
+  // B's fourth blow on their own companion turns it (forkrule: the friendly hits are the engine's).
+  await lastPeerState(() => forkHit(b.id, 52, 'guar'));
+  assert.equal(server.forks.size, 1);
+  await peer.waitUntil(() => evs(peer, 'ActorAI').some((e) => JSON.stringify(e['ref']) === JSON.stringify(R(52)) && !('follow' in e)), 'the holder drops the follow');
+  assert.equal(followedBy.has('c:52:1'), false, 'the claim is gone: no replay to a restarted peer, no rebind on relog');
+  await a.c.waitUntil(() => evs(a.c, 'ActorAI').some((e) => JSON.stringify(e['ref']) === JSON.stringify(R(52)) && !('follow' in e)),
+    'A\'s puppet stops trailing B too');
+  // A's blow on A's own companion is A's matter; B's fork never drops A's claim.
+  forkHit(b.id, 54, 'guar');
+  await settle(300);
+  assert.equal(followedBy.get('c:54:1')?.charId, a.charId, 'B attacking A\'s companion does not end A\'s follow');
+  assert.equal(server.world.dropFollowOnTurn(b.charId, 'c:54:1'), false);
 });
 
 // ------------------------------------------------------------------ OT3-270 wired
