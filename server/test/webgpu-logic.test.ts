@@ -83,3 +83,16 @@ test('WG10: wg_post.hpp plans the same ping-pong as pingpongcanvas.cpp, and WebG
   const pp = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp'), 'utf8');
   assert.match(pp, /#ifdef __EMSCRIPTEN__[\s\S]{0,900}const int effectiveSamples = 1;/);
 });
+
+const MYGUI = join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguirendermanager.cpp');
+test('WG11: the GUI vertex layout matches what myguirendermanager.cpp feeds GL, and MyGUI clips on the CPU', existsSync(MYGUI) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const src = readFileSync(MYGUI, 'utf8');
+  const hpp = readFileSync(join(DIR, 'wg_gui.hpp'), 'utf8');
+  assert.match(src, /glVertexAttribPointer\(\s*emPosLoc, 3, GL_FLOAT, GL_FALSE, sizeof\(MyGUI::Vertex\), reinterpret_cast<char\*>\(0\)\)/);
+  assert.match(src, /glVertexAttribPointer\(\s*emColLoc, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof\(MyGUI::Vertex\), reinterpret_cast<char\*>\(12\)\)/);
+  assert.match(src, /glVertexAttribPointer\(\s*emUvLoc, 2, GL_FLOAT, GL_FALSE, sizeof\(MyGUI::Vertex\), reinterpret_cast<char\*>\(16\)\)/);
+  assert.match(src, /glDrawArrays\(GL_TRIANGLES,/);
+  assert.match(hpp, /kPositionOffset = 0;[\s\S]*kColourOffset = 12;[\s\S]*kUvOffset = 16;/);
+  // No scissor in the platform: the WebGPU GUI path needs only the viewport (wg_gui.hpp).
+  assert.doesNotMatch(src, /[Ss]cissor/);
+});

@@ -32,7 +32,7 @@ The rules this work keeps:
 | OT3-250 | WG8 water | planned | below |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
-| OT3-253 | WG11 GUI and maps | planned | below |
+| OT3-253 | WG11 GUI and maps | **ring/pipeline/fog/rects written, unbaked; render manager + map RTTs need WG6** | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, host test `webgpu/test/wg_gui_test.cpp` |
 | OT3-254 | WG12 readback | planned | below |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **done, unswept** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
@@ -370,12 +370,31 @@ MSAA + post together, HUD toggle without reload.
 
 ### WG11 (OT3-253) GUI and maps
 
-1. MyGUI (`components/myguiplatform`): one dynamic vertex ring buffer per frame, scissor rects
-   per batch, `gui.vert/frag` via WG5; no buffer creation after warm-up (count it).
-2. Local map (`localmap.cpp:922`): fog texture updates with `writeTexture`; the RTT top-down
-   render through WG6.
-3. Global map (`globalmap.cpp:375`): overlay RTT on WebGPU targets.
-Order: GUI first (menus are needed to test anything else on WebGPU), maps after WG6.
+**Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_gui.hpp` (pure, host-tested) and
+`wg_gui.cpp` (WebGPU objects, syntax-checked against webgpu-headers only).
+
+1. **MyGUI** (`components/myguiplatform`): `GuiRing` is one vertex buffer per frame,
+   sub-allocated per batch with `queue.writeBuffer` (1 MiB to start). It is replaced only at a
+   frame boundary after a frame overflowed (the overflowing batch is skipped for that one frame),
+   to the next power of two above the demand; after warm-up (120 frames) any replacement logs
+   `[gpu] gui ring buffer grown after warm-up`. The host test runs 1,000 steady frames with one
+   creation. The pipeline takes the WG5 module of `gui.vert/frag`, the `MyGUI::Vertex` layout
+   (24 bytes: float32x3 @0, unorm8x4 @12, float32x2 @16, pinned against the GL attribute
+   pointers), SRC_ALPHA/ONE_MINUS_SRC_ALPHA, triangle list, no depth. **No scissor path is
+   needed**: the platform has no glScissor (MyGUI clips on the CPU; pinned); `setGlScissor` exists
+   for anything else.
+2. **Local map fog** (`localmap.cpp`, 32x32 RGBA): `uploadFog` with `writeTexture`, tight
+   128-byte rows (writeTexture has no 256-byte row rule).
+3. **Global map overlay** (`globalmap.cpp`): per-cell viewports into the overlay RTT go through
+   `glRectToWebGpu`, which flips y only on the canvas; RTTs keep GL row order
+   (`wg_conventions.hpp`), so the cell lands on the same texels as on GL. Its `cpuCopy` (an
+   osg::Image attached to the overlay camera) is a readback and must use WG12's async path.
+
+**Left (needs WG6):** the render manager's `doRender` calling the ring/pipeline on the WebGPU
+path, each batch's texture as a bind group (WG6's texture map), the local-map top-down RTT and the
+overlay camera as WebGPU targets, input on the WebGPU canvas (WG4 limit), then on a bake: menus,
+chargen, inventory, dialogue, journal, spellmaking and both maps match WebGL2, and no late ring
+creation in the log.
 
 ### WG12 (OT3-254) readback
 
