@@ -15,7 +15,7 @@ import { metrics } from '../metrics';
 import type { Player, Roster } from './players';
 import type { Config } from '../config';
 import { MSG_PLAYER_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
-import { packMoveBatch, type BatchEntry, type PlayerPose } from '../proto/movement';
+import { packMoveBatch, packMoveBatchFrame, type PlayerPose } from '../proto/movement';
 import { MSG_PLAYER_STATE_BATCH, packPlayerStateBatch } from '../proto/input';
 
 // Phase 3: how long a peer-authored pose stays authoritative without a refresh. Comfortably
@@ -39,6 +39,7 @@ export const RELAY_MIN_MS = 50;
 export const MAX_ABS_COORD = 4_000_000;
 
 const EXTERIOR_RE = /^(-?\d+),(-?\d+)$/;
+const EXT_MEMO_MAX = 4096;
 
 // THE CHARGEN SANCTUARY. Morrowind's opening — the Imperial Prison Ship and the Census and
 // Excise Office — is driven entirely by Morrowind.esm's own mwscripts, and the engine writes
@@ -190,14 +191,31 @@ export function lodStride(d2: number, s: InterestSettings): number {
 // read makes it impossible for the index to disagree with the truth. Incremental
 // maintenance would buy nothing asymptotically and would silently strand players in the
 // wrong bucket the first time a cellKey write site was missed.
+/** The senders visible from one cell this tick, and whether that cell is an exterior. */
+interface Around {
+  tick: number;
+  list: Player[];
+  exterior: boolean;
+}
+
+const NO_CANDIDATES: Around = { tick: -1, list: [], exterior: false };
+
 class CellIndex {
   private buckets = new Map<string, Player[]>();
+  // OT3-525: a cell's 3x3 candidate list is the same for every recipient standing in it, so it is
+  // built once per tick, for the first of them, and shared (it was rebuilt per recipient: nine
+  // bucket lookups, eight template strings and a regex each, for ten recipients per cell at 500).
+  private around = new Map<string, Around>();
+  private tickNo = 0;
 
   rebuild(inWorld: Player[]): void {
+    this.tickNo++;
     // Arrays are truncated and reused, not dropped: rebuilding into fresh arrays every tick
     // is exactly the per-tick garbage this module already goes out of its way to avoid.
     for (const list of this.buckets.values()) list.length = 0;
     for (const p of inWorld) {
+      // Senders are humans only (see tick): a system peer is never bucketed.
+      if (p.system === true) continue;
       // No cellKey = visible to nobody and sees nobody (cellsVisible is false both ways),
       // so such a player is not a candidate for anyone and is simply left unbucketed.
       if (p.cellKey === undefined) continue;
@@ -207,15 +225,22 @@ class CellIndex {
     }
   }
 
-  // Appends every player whose cell is visible from `cellKey` into `out`. Buckets are
-  // disjoint (a player has exactly one cellKey), so no de-duplication is needed.
-  candidates(cellKey: string | undefined, out: Player[]): void {
+  // Every player whose cell is visible from `cellKey`: its own bucket, then (exterior) the eight
+  // neighbours, dx then dy ascending. Buckets are disjoint (a player has exactly one cellKey), so
+  // no de-duplication is needed. The list is valid until the next rebuild; do not change it.
+  candidates(cellKey: string | undefined): Around {
+    if (cellKey === undefined) return NO_CANDIDATES;
+    let a = this.around.get(cellKey);
+    if (a && a.tick === this.tickNo) return a;
+    if (!a) this.around.set(cellKey, (a = { tick: 0, list: [], exterior: false }));
+    a.tick = this.tickNo;
+    const out = a.list;
     out.length = 0;
-    if (cellKey === undefined) return;
     const own = this.buckets.get(cellKey);
     if (own) for (const p of own) out.push(p);
     const e = parseExterior(cellKey);
-    if (!e) return; // interior: the cell rule stops at the same key
+    a.exterior = e !== null;
+    if (!e) return a; // interior: the cell rule stops at the same key
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         if (dx === 0 && dy === 0) continue; // own bucket already added
@@ -223,6 +248,7 @@ class CellIndex {
         if (list) for (const p of list) out.push(p);
       }
     }
+    return a;
   }
 }
 
@@ -264,15 +290,28 @@ export class MoveBroadcaster {
   private readonly inD2: number[] = [];
   private readonly outSet: Player[] = [];
   private readonly outD2: number[] = [];
-  private readonly entries: BatchEntry[] = [];
+  // This tick's batch for the recipient being built: the senders, each entry its current pose.
+  private readonly entries: Player[] = [];
+  // Display-cap scratch (OT3-525: the cap sorted through a Map and five fresh arrays per recipient
+  // per tick, the largest cost of a 500-player tick).
+  private readonly mateIdx: number[] = [];
+  private readonly otherIdx: number[] = [];
+  private readonly keepSet: Player[] = [];
+  private readonly keepD2: number[] = [];
+  /** Nearest first; equal distances keep their candidate order (the stable sort's tie-break). */
+  private readonly byD2 = (a: number, b: number): number => this.inD2[a]! - this.inD2[b]! || a - b;
+  private readonly liveIds = new Set<number>();
+  private sortedD2 = new Float64Array(256);
+  private sortKeys = new Float64Array(256);
   private readonly stagedViews: View[] = [];
   private readonly stagedVer: number[] = [];
   private readonly index = new CellIndex();
-  private readonly cand: Player[] = [];
   private readonly relayedAt = new Map<number, number>(); // sender id -> last relayNow fan-out
-  // OT3-280: sender id -> recipients holding it at the NEAR tier, as of the last tick (the same
-  // snapshot relayNow's view.near reads). Rebuilt each tick in buildBatch; no entry = 0.
-  private readonly nearWatchers = new Map<number, number>();
+  // OT3-280: sender id -> the recipients holding it at the NEAR tier, as of the last tick (the
+  // same snapshot relayNow's view.near reads). Rebuilt each tick in buildBatch; no entry or an
+  // empty list = none. OT3-525: the ids, not just their count, so relayNow visits exactly the near
+  // watchers instead of every watcher (~50 at 500 players, ~9 of them near). The arrays are reused.
+  private readonly nearWatchers = new Map<number, number[]>();
   /** Poses relayNow left to the tick because the sender was in a crowd (OT3-280). */
   crowdDeferred = 0;
   // Sender-candidates examined this tick. This is the number the spatial index exists to
@@ -353,7 +392,8 @@ export class MoveBroadcaster {
     // One seq for the whole tick: each recipient gets at most one batch from it, so every
     // socket still sees a strictly increasing sequence (see nextBroadcastSeq).
     const seq = nextBroadcastSeq();
-    const liveIds = new Set<number>();
+    const liveIds = this.liveIds;
+    liveIds.clear();
     for (const p of inWorld) liveIds.add(p.id);
     // Drop state for recipients that left.
     for (const [id, views] of this.perRecipient) {
@@ -371,9 +411,9 @@ export class MoveBroadcaster {
     //
     // Asymmetric on purpose: the peer stays a RECIPIENT below, because it needs to know where
     // players are in order to simulate around them. It just must never be seen.
-    this.index.rebuild(inWorld.filter((p) => p.system !== true));
+    this.index.rebuild(inWorld);
     this.pairsExamined = 0;
-    this.nearWatchers.clear();
+    for (const [id, list] of this.nearWatchers) { if (liveIds.has(id)) list.length = 0; else this.nearWatchers.delete(id); }
 
     for (const recipient of inWorld) {
       let views = this.perRecipient.get(recipient.id);
@@ -381,8 +421,8 @@ export class MoveBroadcaster {
         views = new Map();
         this.perRecipient.set(recipient.id, views);
       }
-      this.index.candidates(recipient.cellKey, this.cand);
-      this.selectPeers(recipient, this.cand, views);
+      const around = this.index.candidates(recipient.cellKey);
+      this.selectPeers(recipient, around.list, around.exterior, views);
       this.buildBatch(recipient, views, tickNo);
       this.sweep(recipient, views, tickNo);
       this.flush(recipient, seq, tickNo);
@@ -395,7 +435,7 @@ export class MoveBroadcaster {
   // interiors stay cell-granular because there "far" is an occlusion question, not a
   // distance one, and a radius tuned for open terrain would pop peers standing one wall
   // away in a canton.
-  private selectPeers(recipient: Player, candidates: Player[], views: Map<number, View>): void {
+  private selectPeers(recipient: Player, candidates: Player[], exterior: boolean, views: Map<number, View>): void {
     const s = this.s;
     this.inSet.length = 0;
     this.inD2.length = 0;
@@ -404,11 +444,13 @@ export class MoveBroadcaster {
     // One regex per recipient per tick, not per pair: if the recipient's cell is exterior
     // then every cell-visible sender's cell is exterior too (same key or an adjacent grid
     // cell), so this single parse decides comparability for the whole inner loop.
-    const rPose = recipient.cellKey !== undefined && parseExterior(recipient.cellKey) ? recipient.pose : undefined;
+    const rPose = exterior ? recipient.pose : undefined;
+    const inR2 = Math.min(s.enterR2, s.exitR2);
 
     this.pairsExamined += candidates.length;
     metrics.relayChecks.inc({}, candidates.length);
-    for (const sender of candidates) {
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const sender = candidates[ci]!;
       if (sender.id === recipient.id) continue;
       // No cellsVisible() call: the index yields exactly the set it would accept (own key,
       // or an exterior key within Chebyshev 1), so re-testing it here would only re-run two
@@ -423,7 +465,8 @@ export class MoveBroadcaster {
         // Hysteresis: the threshold to STAY in view is wider than the threshold to ENTER
         // it. Without this, a player pacing the boundary spawns and despawns on every
         // other tick in 63 other clients.
-        if (s.cull && d2 > (views.has(sender.id) ? s.exitR2 : s.enterR2)) {
+        // (Inside both radii is in whichever applies: the view lookup only for the band.)
+        if (s.cull && d2 > inR2 && d2 > (views.has(sender.id) ? s.exitR2 : s.enterR2)) {
           this.outSet.push(sender);
           this.outD2.push(d2);
           continue;
@@ -438,7 +481,7 @@ export class MoveBroadcaster {
     // actually bites, which in a crowded cell is never.
     const need = Math.min(s.minPeers - this.inSet.length, this.outSet.length);
     if (need > 0) {
-      const order = this.outSet.map((_, i) => i).sort((a, b) => this.outD2[a]! - this.outD2[b]!);
+      const order = this.outSet.map((_, i) => i).sort((a, b) => this.outD2[a]! - this.outD2[b]!); // rare: only a thin crowd
       for (let i = 0; i < need; i++) {
         const j = order[i]!;
         this.inSet.push(this.outSet[j]!);
@@ -452,19 +495,52 @@ export class MoveBroadcaster {
     const cap = s.maxVisible;
     if (cap > 0 && this.inSet.length > cap) {
       const n = this.inSet.length;
-      const order = this.inSet.map((_, i) => i);
       const party = this.partyOf?.(recipient);
-      const mate = (i: number): boolean => party?.has(this.inSet[i]!.accountKey) === true;
-      const rank = new Map<number, boolean>();
-      for (const i of order) rank.set(i, mate(i));
-      order.sort((a, b) => (rank.get(b)! ? 1 : 0) - (rank.get(a)! ? 1 : 0) || this.inD2[a]! - this.inD2[b]!);
-      const keepIdx = order.slice(0, Math.max(cap, order.filter((i) => rank.get(i)).length));
-      const keepSet = keepIdx.map((i) => this.inSet[i]!);
-      const keepD2 = keepIdx.map((i) => this.inD2[i]!);
+      // Every mate, then the nearest others up to the cap; each group nearest first, ties in
+      // candidate order. The same order as one sort by (mate first, then distance).
+      const mates = this.mateIdx, others = this.otherIdx;
+      mates.length = 0; others.length = 0;
+      if (party === undefined || party.size === 0) for (let i = 0; i < n; i++) others.push(i);
+      else for (let i = 0; i < n; i++) (party.has(this.inSet[i]!.accountKey) ? mates : others).push(i);
+      if (mates.length > 1) mates.sort(this.byD2);
+      this.sortByD2(others);
+      const keepOthers = Math.max(0, cap - mates.length);
+      const ks = this.keepSet, kd = this.keepD2;
+      ks.length = 0; kd.length = 0;
+      for (const i of mates) { ks.push(this.inSet[i]!); kd.push(this.inD2[i]!); }
+      for (let j = 0; j < keepOthers; j++) { const i = others[j]!; ks.push(this.inSet[i]!); kd.push(this.inD2[i]!); }
       this.inSet.length = 0; this.inD2.length = 0;
-      for (let i = 0; i < keepSet.length; i++) { this.inSet.push(keepSet[i]!); this.inD2.push(keepD2[i]!); }
-      metrics.displayCapped.inc({}, n - keepSet.length);
+      for (let i = 0; i < ks.length; i++) { this.inSet.push(ks[i]!); this.inD2.push(kd[i]!); }
+      metrics.displayCapped.inc({}, n - ks.length);
     }
+  }
+
+  // Sorts candidate indices nearest first, ties in index order: exactly idx.sort(this.byD2), but
+  // with the engine's native numeric sort instead of a comparator call per comparison (OT3-525:
+  // the display cap's sort of ~70 candidates per recipient per tick was the largest cost of a
+  // 500-player tick). Each index becomes the key rank(d2) * n + index, where rank is the number of
+  // candidates strictly nearer, so the keys order exactly as (d2, index) and decode back.
+  private sortByD2(idx: number[]): void {
+    const m = idx.length;
+    if (m < 2) return;
+    const d2 = this.inD2;
+    const n = d2.length; // every index is < n
+    if (this.sortedD2.length < m) { this.sortedD2 = new Float64Array(m * 2); this.sortKeys = new Float64Array(m * 2); }
+    const sorted = this.sortedD2.subarray(0, m), keys = this.sortKeys.subarray(0, m);
+    for (let j = 0; j < m; j++) {
+      const v = d2[idx[j]!]!;
+      if (v !== v) { idx.sort(this.byD2); return; } // NaN: leave it to the comparator's rules
+      sorted[j] = v;
+    }
+    sorted.sort();
+    for (let j = 0; j < m; j++) {
+      const i = idx[j]!, v = d2[i]!;
+      let lo = 0, hi = m; // first position holding v (lower bound)
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (sorted[mid]! < v) lo = mid + 1; else hi = mid; }
+      keys[j] = lo * n + i;
+    }
+    keys.sort();
+    for (let j = 0; j < m; j++) idx[j] = keys[j]! % n;
   }
 
   private buildBatch(recipient: Player, views: Map<number, View>, tickNo: number): void {
@@ -486,7 +562,11 @@ export class MoveBroadcaster {
       }
       const st = lodStride(this.inD2[i]!, s);
       view.near = st === 1;
-      if (view.near) this.nearWatchers.set(sender.id, (this.nearWatchers.get(sender.id) ?? 0) + 1);
+      if (view.near) {
+        let near = this.nearWatchers.get(sender.id);
+        if (!near) this.nearWatchers.set(sender.id, (near = []));
+        near.push(recipient.id);
+      }
       if (!sender.pose) continue; // nothing to relay yet
       if (view.version === sender.poseVersion) continue; // unchanged since last batch
       // LOD. version < 0 is a first sighting or a re-entry: it bypasses the stride so the
@@ -494,7 +574,7 @@ export class MoveBroadcaster {
       // the low-rate tiers across ticks instead of bunching every far peer onto one frame.
       if (view.version >= 0 && st > 1 && (tickNo + sender.id) % st !== 0) continue;
       if (this.entries.length >= 255) break;
-      this.entries.push({ id: sender.id, pose: sender.pose });
+      this.entries.push(sender);
       // Staged, NOT committed: the send below can be shed under backpressure, and marking
       // a pose delivered that never left leaves this recipient stale until the sender
       // moves again — which for someone standing still never happens.
@@ -521,7 +601,7 @@ export class MoveBroadcaster {
   relayNow(sender: Player): void {
     if (sender.system === true || !sender.pose) return;
     const crowd = this.s.relayCrowd ?? 0;
-    if (crowd > 0 && (sender.pose.flags & POSE_EDGE_BITS) === 0 && (this.nearWatchers.get(sender.id) ?? 0) > crowd) {
+    if (crowd > 0 && (sender.pose.flags & POSE_EDGE_BITS) === 0 && (this.nearWatchers.get(sender.id)?.length ?? 0) > crowd) {
       this.crowdDeferred++;
       metrics.moveCrowdDeferred.inc();
       return;
@@ -530,10 +610,12 @@ export class MoveBroadcaster {
     if ((sender.pose.flags & POSE_EDGE_BITS) === 0 && now - (this.relayedAt.get(sender.id) ?? -Infinity) < RELAY_MIN_MS) return;
     this.relayedAt.set(sender.id, now);
     let frame: Buffer | undefined;
-    const watching = this.watchers.get(sender.id);
+    // Only near-tier watchers can be relayed to (view.near below), and those are exactly this list.
+    const watching = this.nearWatchers.get(sender.id);
     if (!watching) return;
     let relayed = false;
-    for (const rid of watching) {
+    for (let wi = 0; wi < watching.length; wi++) {
+      const rid = watching[wi]!;
       this.relayExamined++;
       const view = this.perRecipient.get(rid)?.get(sender.id);
       if (!view || !view.near || view.version < 0 || view.version === sender.poseVersion) continue;
@@ -541,7 +623,7 @@ export class MoveBroadcaster {
       // The peer already heard it (connection.ts handleMove); the tick covers it otherwise.
       if (!recipient || !recipient.inWorld || recipient.system === true) continue;
       // The view is as of the last tick; a cell change since then must not leak a pose.
-      if (!cellsVisible(recipient.cellKey, sender.cellKey)) continue;
+      if (!this.visible(recipient.cellKey, sender.cellKey)) continue;
       frame ??= packEnvelope(MSG_PLAYER_MOVE_BATCH, nextBroadcastSeq(), packMoveBatch([{ id: sender.id, pose: sender.pose }]));
       if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) continue;
       view.version = sender.poseVersion;
@@ -549,6 +631,27 @@ export class MoveBroadcaster {
       relayed = true;
     }
     if (relayed) metrics.moveRelayNow.inc();
+  }
+
+  // cellsVisible with the exterior parse remembered per cell key (OT3-525: two regexes per near
+  // watcher per relayed pose). A cell key's parse never changes; the memo is bounded by the cells
+  // players stand in, and dropped whole past EXT_MEMO_MAX in case keys churn.
+  private readonly extMemo = new Map<string, { x: number; y: number } | null>();
+  private ext(cellKey: string): { x: number; y: number } | null {
+    let e = this.extMemo.get(cellKey);
+    if (e === undefined) {
+      if (this.extMemo.size >= EXT_MEMO_MAX) this.extMemo.clear();
+      this.extMemo.set(cellKey, (e = parseExterior(cellKey)));
+    }
+    return e;
+  }
+
+  private visible(a: string | undefined, b: string | undefined): boolean {
+    if (a === undefined || b === undefined) return false;
+    if (a === b) return true;
+    const ea = this.ext(a), eb = this.ext(b);
+    if (!ea || !eb) return false;
+    return Math.abs(ea.x - eb.x) <= 1 && Math.abs(ea.y - eb.y) <= 1;
   }
 
   // Forget senders that left the interest set so their return force-includes, and tell the
@@ -576,7 +679,7 @@ export class MoveBroadcaster {
 
   private flush(recipient: Player, seq: number, tickNo: number): void {
     if (this.entries.length === 0) return;
-    const frame = packEnvelope(MSG_PLAYER_MOVE_BATCH, seq, packMoveBatch(this.entries));
+    const frame = packMoveBatchFrame(MSG_PLAYER_MOVE_BATCH, seq, this.entries);
     if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) return;
     metrics.moveBatchFrames.inc();
     for (let i = 0; i < this.stagedViews.length; i++) {

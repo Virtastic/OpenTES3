@@ -110,6 +110,27 @@ export function packMoveBatch(entries: BatchEntry[]): Buffer {
   return b;
 }
 
+/** OT3-525: the whole PlayerMoveBatch frame, envelope included, in one allocation: byte for byte
+ *  packEnvelope(type, seq, packMoveBatch(entries)), for the per-recipient tick (movement.ts), which
+ *  built the batch and then copied it into a second buffer behind the envelope. `senders[i].pose`
+ *  is entry i; every sender must have a pose. */
+export function packMoveBatchFrame(type: number, seq: number, senders: readonly { id: number; pose?: PlayerPose }[]): Buffer {
+  const n = senders.length;
+  if (n > 255) throw new ProtoError('PlayerMoveBatch count exceeds u8');
+  const b = Buffer.allocUnsafe(6 + 1 + n * (2 + MOVE_PAYLOAD_BYTES));
+  b.writeUInt16LE(type, 0);
+  b.writeUInt32LE(seq >>> 0, 2);
+  b.writeUInt8(n, 6);
+  let off = 7;
+  for (let i = 0; i < n; i++) {
+    const e = senders[i]!;
+    b.writeUInt16LE(e.id & 0xffff, off);
+    writeMove(e.pose!, b, off + 2);
+    off += 2 + MOVE_PAYLOAD_BYTES;
+  }
+  return b;
+}
+
 export function unpackMoveBatch(payload: Buffer): BatchEntry[] {
   if (payload.length < 1) throw new ProtoError('PlayerMoveBatch payload missing count');
   const count = payload.readUInt8(0);
