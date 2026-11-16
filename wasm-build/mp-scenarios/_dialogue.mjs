@@ -113,7 +113,12 @@ export async function choose(c, n, { expectInfo = null, allowFail = false } = {}
 function checkInfo(c, r, expectInfo, what) {
   if (expectInfo == null) return;
   const want = Array.isArray(expectInfo) ? expectInfo.map(String) : [String(expectInfo)];
-  if (!want.includes(String(r.info))) {
+  // A nearby NPC's voice greeting ("hello" barked as the player passes) lands in the same
+  // response list and can come last; it is never the answer to a topic or a choice, so a
+  // non-voice response carrying the expected INFO counts (s472, sweep 4: Meril Hlaano's hello
+  // after Dulnea Ralaal's "beds").
+  const answered = [String(r.info), ...(Array.isArray(r.responses) ? r.responses.filter((x) => x && x.type !== 'voice').map((x) => String(x.info)) : [])];
+  if (!answered.some((i) => want.includes(i))) {
     throw new Error(`[${c.name}] ${what} was answered by INFO ${r.info}, expected ${want.join(' or ')} (responses: ${JSON.stringify(r.responses)})`);
   }
 }
