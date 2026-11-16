@@ -87,6 +87,15 @@ export class IdentityStore {
   listForAccount(accountKey: string): IdentityRecord[] {
     return [...this.byKey.values()].filter((r) => r.accountKey === accountKey);
   }
+
+  /** Erasure: the rows are deleted from identities.db by deleteAccount; this drops the copy
+   *  loaded at boot. Without it the next sign-in with the same Google/Discord identity found the
+   *  binding in memory and logged straight back into the erased account (OT3-554). */
+  forgetAccount(accountKey: string): void {
+    for (const [k, r] of [...this.byKey]) if (r.accountKey === accountKey) this.byKey.delete(k);
+    try { this.db.prepare('DELETE FROM identities WHERE accountKey = ?').run(accountKey); }
+    catch { /* best effort: deleteAccount removes the rows too */ }
+  }
 }
 
 // ------------------------------------------------------------- display names
@@ -257,6 +266,13 @@ export class LoginTicketStore {
         .run(ticket, rec.accountKey, rec.accountName, rec.expiresAt);
     } catch { /* in-process memory still works */ }
     return ticket;
+  }
+
+  /** Erasure (OT3-554): every unspent ticket of the account, in memory and in tickets.db. */
+  revokeAccount(accountKey: string): void {
+    for (const [t, v] of [...this.tickets]) if (v.accountKey === accountKey) this.tickets.delete(t);
+    try { this.db?.prepare('DELETE FROM tickets WHERE accountKey = ?').run(accountKey); }
+    catch { /* best effort */ }
   }
 
   /** Read a ticket WITHOUT spending it. Exists so the caller can run its refusals — world

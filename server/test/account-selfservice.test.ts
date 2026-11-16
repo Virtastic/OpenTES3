@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { AccountStore } from '../src/core/accounts';
 import { PlayerStore } from '../src/persist/playerstore';
-import { LockerSessionStore } from '../src/auth/identities';
+import { IdentityStore, LockerSessionStore, LoginTicketStore } from '../src/auth/identities';
 import { deleteAccount, ERASURE_LOG, readErasureLog, replayErasures, hashAccountKey } from '../src/persist/erase';
 import { accountRoutes, resetAccountRouteLimit } from '../src/gateway/frontdoor';
 import { tmpDataDir } from './helpers';
@@ -104,5 +104,38 @@ test('OT3-322: the export and delete routes have a per-account budget', async ()
     for (let i = 0; i < 10; i++) codes.push((await fetch(`${base}/auth/account/export`, { headers: { authorization: `Bearer ${token}` } })).status);
     assert.deepEqual(codes.slice(0, 6), [200, 200, 200, 200, 200, 200]);
     assert.ok(codes.slice(6).every((c) => c === 429), `codes ${codes.join(',')}`);
+  } finally { srv.close(); resetAccountRouteLimit(); }
+});
+
+test('OT3-554: after delete the bearer, the cached account, unspent tickets and the identity binding are gone in this process', async () => {
+  resetAccountRouteLimit();
+  const f = await fixture();
+  const sessions = new LockerSessionStore(60_000, f.dir);
+  const token = sessions.mint('victim');
+  const tickets = new LoginTicketStore(60_000, f.dir);
+  const ticket = tickets.mint('victim', 'Victim');
+  const identities = new IdentityStore(f.dir);
+  await identities.bind('https://accounts.google.com', 'sub-1', 'victim');
+  const route = accountRoutes({
+    accounts: f.accounts, lockerSessions: sessions, players: f.players,
+    locker: { filesOf: async () => [], erase: async () => undefined },
+    isPlayed: () => false,
+    // the gateway's callback (frontdoor.ts): the databases, then this process's copies
+    erase: async (k) => { await deleteAccount(f.dir, k); identities.forgetAccount(k); tickets.revokeAccount(k); },
+  });
+  const srv = createServer((req, res) => {
+    void Promise.resolve(route(req, res, new URL(req.url!, 'http://x'))).then((h: boolean) => { if (!h) { res.writeHead(404); res.end(); } });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  const auth = { authorization: `Bearer ${token}` };
+  try {
+    const del = await fetch(`${base}/auth/account/delete`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ confirm: 'DELETE' }) }).then((r) => r.json()) as { ok: boolean };
+    assert.equal(del.ok, true);
+    assert.equal(sessions.resolve(token), undefined, 'the bearer no longer resolves');
+    assert.equal(await f.accounts.get('victim'), undefined, 'no cached ghost account');
+    assert.equal((await fetch(`${base}/auth/account/export`, { headers: auth })).status, 401);
+    assert.equal(tickets.peek(ticket), undefined, 'the unspent ticket is gone');
+    assert.equal(identities.get('https://accounts.google.com', 'sub-1'), undefined, 'a re-sign-in starts a new account');
   } finally { srv.close(); resetAccountRouteLimit(); }
 });

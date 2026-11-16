@@ -309,6 +309,11 @@ export function accountRoutes(d: AccountRouteDeps): HttpRoute {
     for (const id of ids) await d.players.erase(id);
     await d.accounts.flush();
     await d.erase(accountKey);
+    // OT3-554: THE IN-MEMORY COPIES TOO. deleteAccount rewrites the databases, but this process
+    // kept the 24 h bearer in its token map and the account doc in its cache: the same token
+    // still minted tickets and exported the erased email, and reserved usernames for a dead key.
+    d.lockerSessions.revokeAccount(accountKey);
+    d.accounts.forget(accountKey);
     log('info', 'frontdoor.account_deleted', { account: account.name });
     sendJson(res, 200, { ok: true });
     return true;
@@ -475,6 +480,8 @@ export async function buildFrontDoor(
       await locker.erase(key); // S3-backed bytes are reachable only from here
       await eraseSaves(sharedDir, key, storage);
       await deleteAccount(sharedDir, key);
+      identities.forgetAccount(key); // OT3-554: a re-sign-in must not find the old binding
+      tickets.revokeAccount(key);
     },
   });
   const social = new SocialStore(sharedDir);
