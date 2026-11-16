@@ -518,5 +518,44 @@ function M.new(deps)
     return S
 end
 
+-- OT3-532: THE PEER SAYS WE ARE ALIVE, SO WE STAND UP. This engine's dead flag is a latch: a bar
+-- write below 1 sets it (CreatureStats::setDynamic) and only a resurrect clears it, so a bar
+-- report of 9 written into a dead body changes the number and leaves the corpse. The resurrect
+-- used to come only from a PlayerResurrect, and any hp 0 that landed after it (a report taken
+-- before the peer stood the body up, a refill racing the stand-up) killed us again with no second
+-- resurrect coming: s221 lay dead for ~6 s after a real revive with the peer reporting hp 9, until
+-- the server's second death refusal stood it up. The peer owns the bars; its living report while
+-- we lie dead is the server's own verdict (playerstate.ts refuses that death), so we stand up on
+-- it -- except while the server says we are DOWN: the peer then holds the body at 0 and a living
+-- report is a body it has not laid down yet (avatar.lua holdDowned), not a revive.
+-- Pure, like the rest of this file: player.lua resurrects, writes the bar and rebases the tracker.
+M.STANDUP_REASSERT_S = 2
+function M.newStandUp()
+    local L = { pending = nil }
+    -- One peer bar report. dead: the engine holds us dead; hp: the peer's current health;
+    -- downed: the server says we are down. True = stand up now (mp.resurrect).
+    function L.report(dead, hp, downed, now)
+        hp = tonumber(hp)
+        if dead ~= true then L.pending = nil; return false end -- alive: the report's own write rules
+        if hp == nil or hp ~= hp or hp < 1 or downed == true then L.pending = nil; return false end
+        L.pending = { hp = hp, untilT = num(now, 0) + M.STANDUP_REASSERT_S }
+        return true -- every such report: a resurrect of a living body is a no-op (MechanicsManager)
+    end
+    -- Per frame, once the resurrect has run: the peer's bar to write again, or nil. The resurrect
+    -- refills to the base, and when another bar write was queued earlier in the same frame the
+    -- refill lands AFTER the report's write; the first living frame puts the peer's value back.
+    function L.tick(dead, cur, now)
+        local p = L.pending
+        if not p then return nil end
+        if num(now, 0) > p.untilT then L.pending = nil; return nil end
+        if dead == true then return nil end
+        L.pending = nil
+        if tonumber(cur) and math.abs(cur - p.hp) < 0.5 then return nil end
+        return p.hp
+    end
+    function L.isPending() return L.pending ~= nil end
+    return L
+end
+
 -- The marker over each downed body is the engine UI's (nameplates.lua markerText), not here.
 return M

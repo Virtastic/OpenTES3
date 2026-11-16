@@ -933,6 +933,19 @@ local function touchTick()
         ATTACK_ANY = self.ATTACK_TYPE.Any, ATTACK_NONE = self.ATTACK_TYPE.NoAttack,
     }, self.controls)
 end
+-- OT3-532: the stand-up on the peer's word (downed.lua newStandUp): MP_SelfStats resurrects,
+-- this puts the peer's bar back on the first living frame if the resurrect's refill landed last.
+local standUp = require('scripts.mp.downed').newStandUp()
+local function standUpTick()
+    if not standUp.isPending() then return end
+    local okd, dead = pcall(types.Actor.isDead, self)
+    local okh, cur = pcall(function() return types.Actor.stats.dynamic.health(self).current end)
+    local hp = standUp.tick(okd and dead == true, okh and cur or nil, core.getRealTime())
+    if hp then
+        identity.rebaseBars()
+        types.Actor.stats.dynamic.health(self).current = hp
+    end
+end
 local function downedTick()
     local joined = mp.status().state == 'Joined'
     -- A new session forgets the old one's downs; the server re-sends what is true on join.
@@ -1884,6 +1897,7 @@ local script = {
                 step('touchTick', touchTick) -- OT3-296: after the commands, before the input is sent
                 step('movementTick', movementTick)
                 step('downedTick', downedTick) -- OT3-294
+                step('standUpTick', standUpTick) -- OT3-532
             end
         end)(),
     },
@@ -2015,6 +2029,14 @@ local script = {
                 local okd, isDead = pcall(types.Actor.isDead, self)
                 if okd and isDead == true and data.hp.c >= 1 then
                     print(string.format('[mp] self is dead-latched while the peer reports hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
+                end
+                -- OT3-532: ...and now it can: the peer's living bar stands us up (not while the
+                -- server says we are down). Queued BEFORE the write below, so the resurrect's
+                -- refill normally lands first; standUpTick covers the frame where it does not.
+                if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime()) then
+                    identity.rebaseBars()
+                    mp.resurrect()
+                    print(string.format('[mp] stood up on the peer\'s word: hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
                 end
                 d.health(self).current = data.hp.c
                 if mpB then d.magicka(self).current = mpB.c end

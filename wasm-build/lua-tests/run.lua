@@ -9572,6 +9572,44 @@ do
   package.loaded['scripts.mp.nameplates'] = nil
 end
 
+-- OT3-532: the peer's living bar stands a dead-latched client up (s221: ~6 s a corpse after a
+-- real revive with the peer at hp 9). The engine's dead flag is cleared only by a resurrect.
+print('OT3-532: the stand-up on the peer\'s word')
+do
+  package.loaded['scripts.mp.downed'] = nil
+  local D = require('scripts.mp.downed')
+  local L = D.newStandUp()
+  check('alive, a report changes nothing', L.report(false, 30, false, 10) == false and not L.isPending())
+  check('dead and the peer at 0: still dead (no stand-up)', L.report(true, 0, false, 10) == false and not L.isPending())
+  check('dead and the peer at 0.5: below a living bar', L.report(true, 0.5, false, 10) == false)
+  check('dead while the server says DOWN: no stand-up (the peer has not laid the body yet)', L.report(true, 9, true, 10) == false and not L.isPending())
+  check('dead, not down, the peer at 9: stand up', L.report(true, 9, false, 10) == true and L.isPending())
+  check('a junk bar: no stand-up', D.newStandUp().report(true, 'x', false, 10) == false)
+  check('tick: still dead this frame (the resurrect not run yet): nothing yet', L.tick(true, 0, 10.1) == nil and L.isPending())
+  check('tick: up, but the refill landed last (hp 35): the peer\'s 9 again', L.tick(false, 35, 10.2) == 9 and not L.isPending())
+  L.report(true, 12, false, 20)
+  check('tick: up at the peer\'s value already: nothing to write', L.tick(false, 12, 20.1) == nil and not L.isPending())
+  L.report(true, 12, false, 30)
+  check('a newer living report while still dead updates the value', L.report(true, 14, false, 30.1) == true and L.tick(false, 35, 30.2) == 14)
+  L.report(true, 12, false, 40)
+  check('an alive report clears a pending stand-up (its own write rules)', L.report(false, 20, false, 40.1) == false and not L.isPending())
+  L.report(true, 12, false, 50)
+  check('the peer at 0 again before we got up: nothing pending', L.report(true, 0, false, 50.1) == false and L.tick(false, 35, 50.2) == nil)
+  L.report(true, 12, false, 60)
+  check('never got up within the window: given up', L.tick(true, 0, 60 + D.STANDUP_REASSERT_S + 0.1) == nil and not L.isPending())
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local h = pl:match('MP_SelfStats = function%(data%)(.-)\n        end,\n')
+  check('wired: MP_SelfStats resurrects on standUp.report (with the downed flag), before the bar write',
+    h ~= nil and h:find('standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime())', 1, true) ~= nil
+    and h:find('mp.resurrect()', 1, true) ~= nil
+    and h:find('mp.resurrect()', 1, true) < h:find('d.health(self).current = data.hp.c', 1, true), tostring(h ~= nil))
+  check('wired: standUpTick runs every frame and rebases the bar tracker',
+    pl:find("step('standUpTick', standUpTick)", 1, true) ~= nil and pl:find('identity.rebaseBars()', 1, true) ~= nil)
+  local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  check('identity.rebaseBars forgets prev and banks nothing', id:find('function identity.rebaseBars()\n    for _, t in pairs(tracked) do t.prev = nil end\nend', 1, true) ~= nil)
+  package.loaded['scripts.mp.downed'] = nil
+end
+
 -- OT3-294 follow-ups: names on the events, the late joiner's hold ring, the bleed ring's fixed
 -- size, the reviver's reward, not_facing; then both halves of the chained global handlers.
 print('OT3-294 follow-ups (client)')

@@ -263,6 +263,12 @@ function identity.notePeerBars(hp, mpv, ft)
         end
     end
 end
+-- OT3-532: a stand-up this engine did on the peer's word (resurrect, then the peer's bar): the
+-- resurrect's refill to the base is not a heal of ours. The measurement restarts from whatever
+-- the bar reads next (prev forgotten, nothing banked) instead of counting the refill.
+function identity.rebaseBars()
+    for _, t in pairs(tracked) do t.prev = nil end
+end
 -- A gain this engine PRODUCED and reported itself (mp.restHours returns what the rest
 -- healed): banked into the next claim without a read, because the read is what the peer
 -- report races (notePeerBars above, backlog 460). prev moves with it so the per-frame
