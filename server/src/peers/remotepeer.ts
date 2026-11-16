@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // REMOTE SIM PEERS (OT3-502, peer cluster Stage 3): a peer on another host dials this world over
 // a configurable link and proves who it is with ITS OWN token, not the shared [server] password.
 //

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-120: the HTML compass math (extracted from play/index.html and executed) and the
 // party-frame markup wiring (OT3-114).
 

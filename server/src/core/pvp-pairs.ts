@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // ONE RULE FOR EVERY PLAYER-VS-PLAYER BLOW. The pvp plugin (onPlayerHit) decides relayed
 // spells on the server; melee, arrows, thrown weapons, on-strike enchantments, summons and
 // followers are resolved NATIVELY on the sim peer, which used to check only the world-wide

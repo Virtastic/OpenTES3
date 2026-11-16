@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-584: combat and quest CLAIMS the server took on the sender's word. Each case is the exploit
 // from the trust audit (2026-11-16): a cast shown on another player's puppet, a revive by a
 // spell that heals nothing, helper gold for a quest stage no content has, a peer-only quest

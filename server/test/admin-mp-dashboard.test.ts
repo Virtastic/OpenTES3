@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The multiplayer server's dashboard, and the wizard that starts the server you chose.
 //
 // Choosing multiplayer in the wizard used to record a setting and leave the single-game

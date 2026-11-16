@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-272 (P10): PER-CHARACTER NPC / CONTAINER INVENTORY AND LOCKS FROM QUESTS.
 //
 // capture.ts records a quest's AddItem / RemoveItem on a ref as the causer's `invDelta` fact and

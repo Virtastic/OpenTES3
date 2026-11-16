@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Write the `items` list of <sharedDir>/content-table.json: every carryable item record id in
 // the content files you give it. With it present the server drops inventory entries naming an
 // id no content defines (core/content-table.ts isKnownItem). Other keys in an existing table

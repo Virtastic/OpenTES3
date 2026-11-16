@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-287 (S7): IS THIS CLIENT'S QUEST EFFECT ONE THE GAME DATA KNOWS?
 //
 // Quest scripts run on the owning client, so a client could claim any effect on a phase-relevant

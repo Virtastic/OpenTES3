@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // IS THIS PLAYER'S PROGRESSION AND SPELLBOOK PLAUSIBLE? OBSERVE ONLY (OT3-383, OT3-384).
 //
 // Skills, attributes, level and the spellbook are the client's own declarations. The server

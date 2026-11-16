@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // F3 entry point: run the world supervisor + directory.
 //
 //   node dist/gateway.mjs --worlds ./worlds --port 8080

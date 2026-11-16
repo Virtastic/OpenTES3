@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 2b: THE PEER GETS THE WHOLE CHARACTER, not a cosmetic puppet's look. To simulate an
 // avatar authoritatively it needs attributes, skills, level, spells, and the inventory WITH
 // per-item state (condition/charge/soul) — the itemStates regression has bitten this

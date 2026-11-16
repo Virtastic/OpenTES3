@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase C store. These target the rules whose failure modes are SILENT — a friendship that
 // half-exists, a block that only works one way, a request that outlives its TTL — rather
 // than the happy path, which any smoke test would catch.

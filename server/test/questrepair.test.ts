@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 4: scripted-spawn replay and the unstick tool. Morrowind fires a one-shot
 // encounter once; the player who was not there stands in an empty room with an active
 // quest entry, which is the most reported co-op quest break there is.

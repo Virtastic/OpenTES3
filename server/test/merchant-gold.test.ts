@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Economy fix 1: a merchant purse op (ContainerOpRequest op=gold) is a client-stated delta. It
 // is accepted only from the merchant's talker, a fall only as the other half of that player's
 // own BarterDone, at a bounded rate; and with [economy] merchantPurse = character each

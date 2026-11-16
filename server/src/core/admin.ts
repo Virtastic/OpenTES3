@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M8 operator commands (PROTOCOL.md §M8). ONE implementation serves both entry points —
 // the `/slash` chat path and the `AdminCommand` event — so a rank gate can never be
 // enforced on one and forgotten on the other.

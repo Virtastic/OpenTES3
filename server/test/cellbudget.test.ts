@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-578: a PlayerCellChange key was checked only as a 1-128 char string, and the only bound was
 // 4096 distinct keys per SESSION, cleared by a reconnect. Each invented key leaves an authority
 // Cell and cached CellDocs (with its eight neighbours for an exterior) that are never reclaimed.

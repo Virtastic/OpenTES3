@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Replacing a stock data file (Morrowind/Tribunal/Bloodmoon .esm/.bsa) with a community copy,
 // through the mod manager. Opt-in twice (config + a tick on the mod); default behaviour unchanged.
 

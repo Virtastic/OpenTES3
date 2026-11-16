@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 3 input tier: the server is a ROUTER for movement now, not a believer. A player's
 // PlayerInput frames go to the world peer; the peer's AvatarMoveBatch is the authoritative
 // pose everyone renders; the owner gets a PlayerStateBatch (pose + lastInputSeq) to

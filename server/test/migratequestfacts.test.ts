@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-276 (P14): the offline migration that moves quest effects out of the shared cell docs into
 // the characters' facts (tools/migrate-quest-facts.ts).
 import test from 'node:test';

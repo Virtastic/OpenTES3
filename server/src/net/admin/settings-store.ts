@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The dashboard's own config file: read it, patch one section, write it back safely.
 //
 // Writes go to <dataDir>/config.dashboard.toml and NEVER to the operator's config.toml.
@@ -108,7 +108,7 @@ function rotate(dataDir: string): void {
 
 function header(): string {
   return [
-    '# Written by the OpenMW-Web admin dashboard. Safe to delete: everything here is a',
+    '# Written by the OpenTES3 admin dashboard. Safe to delete: everything here is a',
     '# layer ON TOP of your own config.toml, which the dashboard never edits.',
     '#',
     '# Comments you add to THIS file will be lost on the next dashboard save. Put anything',

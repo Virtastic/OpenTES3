@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // JSON session tier (text frames) per PROTOCOL.md: parse+validate client messages,
 // build server messages. One JSON object per frame, discriminated by "t".
 

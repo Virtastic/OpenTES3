@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-275: the peer key (overlay projection) vs the viewer key (all facts), the per-cell /
 // per-region phase budget, its metrics, forgetting offline characters, the soak's synthetic
 // facts, and the key-distribution simulation (phasesim.ts).

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Crowded-cell survival: the peer's actor stream is never shed, a player's is shed instead
 // of disconnected, the abuse budgets still disconnect, and a client that stops draining is shed then
 // dropped WITHOUT touching its neighbours.

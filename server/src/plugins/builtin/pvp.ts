@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M5 PvP gate. Owns the decision so operators can swap this plugin for faction/team/
 // duel rules without touching the relay. Only PLAYER-targeted hits reach this hook —
 // actor targets are never gated.

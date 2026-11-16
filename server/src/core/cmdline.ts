@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-295: THE TEXT COMMAND LINE -> argument list. Used by the dashboard's raw command box
 // (POST /admin/api/command {line}); the dashboard's forms send structured {cmd, args} and never
 // come through here.

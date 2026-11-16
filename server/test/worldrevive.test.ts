@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // THE ONE WORLD COMES BACK ON DIAL (OT3-28).
 //
 // After a crash or an operator stop, the next /w/vvardenfell dial restarts it. Any other id is

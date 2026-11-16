@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 4: scripted-spawn replay, the quest whitelist, and the unstick tool.
 //
 // THREE PROBLEMS THAT ARE REALLY ONE. Morrowind quests were written for exactly one

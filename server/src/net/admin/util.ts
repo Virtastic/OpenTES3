@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Wire helpers shared by every admin route. Small on purpose: the dashboard speaks JSON to
 // its own page and nothing else, so there is no framework here to earn its keep.
 

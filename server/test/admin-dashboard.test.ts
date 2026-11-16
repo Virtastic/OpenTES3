@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The admin dashboard: first-run setup, account-based login, the role matrix, two-factor,
 // settings persistence and the mod load order.
 //
@@ -705,7 +705,7 @@ test('the dashboard page and its vendored assets are served', async (t) => {
   const { base } = await boot(t);
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /OpenMW-Web admin/);
+  assert.match(await page.text(), /OpenTES3 admin/);
 
   for (const asset of ['app.js', 'app.css', 'vendor/adminlte.min.css', 'vendor/bootstrap.bundle.min.js']) {
     const r = await fetch(`${base}/admin/static/${asset}`);

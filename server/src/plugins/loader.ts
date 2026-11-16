@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Hook bus over the built-in plugin registry. Static imports (the bundle can't
 // dynamic-import by path); config `plugins` selects and orders them. A throwing
 // plugin is logged and skipped — never fatal.

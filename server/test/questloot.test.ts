@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-337 / OT3-338: quest items from a quest actor's body, once per credited character, owed on
 // the doc so a disconnect or restart before the grace does not lose them.
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: COMBAT LOGGING. Closing the tab mid-fight used to take the body out of the world at
 // once, so a duel loser or someone about to die to a boss came back healthy. Now a player whose
 // avatar the PEER reports hurt within `windowMs` (AvatarStatsBatch: health went down; the peer

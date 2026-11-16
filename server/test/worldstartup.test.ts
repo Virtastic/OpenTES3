@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-541: vanilla Startup is the WORLD's new-game state. The sim peer boots with --skip-menu
 // (CharGenState -1), so its Main never started Startup, and a chargen client's run reached the
 // peer as that player's: every Startup-disabled ref (the Sarethi Manor assassins, Fight 90) stood

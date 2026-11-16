@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278 (tables): what every table generator agrees on -- WHICH content files, in WHICH order,
 // decoded with WHICH code page. Shared by scan-quests.mjs, gen-content-table.mjs,
 // tables-stamp.mjs and build-tables.sh, so the tables of one set can never be built from two

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 4D: inventory keeps the peer's avatar current in BOTH directions.
 //   owner -> avatar: a PlayerInventory snapshot forwards a refreshed AvatarState to the peer,
 //                    so a weapon picked up mid-session is in the avatar's hands for 4C.

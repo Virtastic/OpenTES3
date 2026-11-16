@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Worlds are reachable through ONE port. Each world is its own process on its own port, and
 // production publishes none of them — the edge reaches only the gateway (deploy/
 // openmw-mp.caddy: `reverse_proxy openmw-mp:8080`), so before this the multi-world

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The content gate. Covers tier 1 (adopt-first, today's behaviour) and tier 2 (the server
 // owns the world's data, so the canonical list is pinned and clients are measured against
 // it rather than against whichever stranger connected first).

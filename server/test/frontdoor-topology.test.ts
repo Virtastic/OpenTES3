@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-293 part 2: "/" is the chooser in every topology that can serve the player app, not only
 // behind the engine container's Caddy. For each one: "/", "/play", "/join", "/launcher.html",
 // with [setup] singlePlayer on and off.

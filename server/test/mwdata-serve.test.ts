@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // "This server hands out the files" — the half of the wizard's delivery step that was never
 // wired. These cover the two things that make it work (a manifest, and ranged reads) and the
 // two that keep it safe (the operator's answer gates it, and the path cannot escape).

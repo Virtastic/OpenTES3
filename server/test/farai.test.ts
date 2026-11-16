@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-698: far-actor AI decimation on the sim peer ([simPeer] farAi / farAiDistance / farAiEvery).
 // The engine half is openmw/apps/openmw/mwmechanics/farai.hpp (unit-tested in
 // apps/openmw_tests/mwmechanics/testfarai.cpp) and Actors::update; this file pins the server half:

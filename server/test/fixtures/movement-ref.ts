@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-525: the movement tick AS IT WAS before its allocation-free rewrite (src/core/movement.ts at
 // 2dce67f1), kept verbatim (comments trimmed) as the reference test/movetick-equiv.test.ts compares
 // the live MoveBroadcaster against, frame for frame. Not used by the server.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-377: unreferenced custom records are evicted near the ceiling; referenced and the newest stay.
 import test from 'node:test';
 import assert from 'node:assert/strict';

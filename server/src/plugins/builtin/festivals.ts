@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-201: calendar festivals on the world's own clock (api.world.time(), the M7 shared
 // calendar; month is 0-based, Morning Star = 0). A festival is on for its whole game day:
 // the tick notices the date turning onto it (announced to everyone) and off it (said goodbye),

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-269 (P7): a licensed fight with a story actor forks into the killer's phase. The fork fact
 // and its keys, the fork registry (trigger, members, cap fallback, death, disengage, stale
 // facts), and the wired path: the peer's withheld first blow -> a variant seeded with it; a

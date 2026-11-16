@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // The admin dashboard, as one vanilla ES module. No framework and no build step: this file
 // is served exactly as it is written, which means what you read here is what runs, and a
@@ -1707,7 +1707,7 @@ function waitForRestart() {
 // login
 // ---------------------------------------------------------------------------------------
 function pageLogin(totpRequired = false, notice = '') {
-  setTitle('Sign in', 'Administration for this OpenMW-Web server.');
+  setTitle('Sign in', 'Administration for this OpenTES3 server.');
   view().innerHTML = html`
     <div class="vt-wizard" style="max-width:24rem">
       ${raw(notice ? html`<div class="alert alert-info">${notice}</div>` : '')}

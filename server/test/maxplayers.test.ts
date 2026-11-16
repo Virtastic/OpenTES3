@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-139: THE PLAYER CAP COMES FROM THE MEASURED CAPACITY, NOT A HARD 256.
 //
 // One region = one sim peer, and the peer is the ceiling, so the cap is (measured players per

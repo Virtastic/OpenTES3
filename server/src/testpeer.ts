@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A SIM PEER for the BROWSER harness, and nothing else.
 //
 // WHY THIS FILE EXISTS. `canSimulate` is now `p.system === true`: only a sim peer may hold a

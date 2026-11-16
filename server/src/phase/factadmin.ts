@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-277 (P15): STAFF VIEW AND RESET OF A CHARACTER'S WORLD FACTS.
 //
 // "The quest NPC is gone for me and I never killed him", "I killed the wrong person, reset my

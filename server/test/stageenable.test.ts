@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-676: the enable a journal stage's own result script makes is the server's to write.
 // Caius's "Orders" (Journal "A2_2_6thHouse" 5 ; "dagoth gares"->enable): the world's base holds
 // Dagoth Gares disabled (Startup, OT3-541), and a returning character's engine holds him enabled

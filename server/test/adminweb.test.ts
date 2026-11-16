@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 3.6/3.8: the web dashboard's auth boundary and actions, persistent mutes being
 // enforced at delivery, the plausible-speed anomaly counter, and the shipped harness
 // password being refused unless an operator opts in.
@@ -27,7 +27,7 @@ test('dashboard: page is public, api needs the bearer, unknown action refused', 
 
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200, 'the page itself does nothing without a token, so it is servable');
-  assert.match(await page.text(), /OpenMW-Web admin/);
+  assert.match(await page.text(), /OpenTES3 admin/);
 
   assert.equal((await fetch(`${base}/admin/api/overview`)).status, 401, 'no token');
   assert.equal((await fetch(`${base}/admin/api/overview`, {

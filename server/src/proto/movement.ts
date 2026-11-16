@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M1 movement tier per PROTOCOL.md: PlayerMove (0x0100, C->S, 20-byte payload) and
 // PlayerMoveBatch (0x0101, S->C, u8 count + count x (u16 playerId + 20-byte payload)).
 // All little-endian. Quantization helpers mirror what the client transport does.

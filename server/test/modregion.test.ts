@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-83: ModRegion (endgame blight) is saved, relayed and replayed; a script's ChangeWeather on
 // a non-holder is forwarded to the region holder instead of being overwritten by its next say.
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-295: `/quest set <who> <Q> <n> effects` applies the world changes of Q's stages <= n as that
 // character's facts (opt-in; the plain form only moves the journal), clears facts of later
 // stages, reports and audits both, and leaves out what the tables cannot say safely.

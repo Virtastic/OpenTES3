@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Economy fixes 2 and 6: a container put takes its item off the server's copy of the pack at
 // the request (wire order), an offered stack cannot leave the pack while its trade is open,
 // a put arriving after the trade swapped it away is refused, and a put into a merchant's

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-580 over real clients: under clientAuthority the avatar moves by 0x0100 PlayerMove, never
 // by PlayerInput, so a client that claimed a window (UiBusy, renewed) or a hidden tab and then
 // walked by PlayerMove alone stayed busy for good: it carried the PvP shield and nobody could

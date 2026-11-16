@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 slice 2 (layers, OFF by default): the world side of the account lease. A layer admits
 // a session only under the account's lease, renews it on the presence beat, drops a session
 // whose lease moved, and fences every character write on it. Two in-process worlds on one

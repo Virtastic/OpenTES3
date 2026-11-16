@@ -8,7 +8,7 @@
 plugins = ["motd", "respawn", "death-penalty", "pvp", "sharing", "cell-reset", "admin", "bounty-board", "festivals", "world-events", "strongholds"]
 
 [server]
-name = "OpenMW-Web server"        # shown in SessionHelloOk and /status
+name = "OpenTES3 server"          # shown in SessionHelloOk and /status
 motd = "Welcome."                 # sent in SessionWelcome and as a server chat line on join
 # FALLBACK cap, used only while measuredCapacityPerRegion is 0. 256 is not a measurement.
 maxPlayers = 256

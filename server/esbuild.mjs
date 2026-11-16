@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Bundles the server into a single dist/server.mjs. Only @node-rs/argon2 stays external
 // (native .node addon); ws's optional native accelerators are externalized so its
 // try/catch require of them survives bundling.

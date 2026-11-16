@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // End-to-end session tier over real ws clients against a server on an ephemeral port.
 
 import test from 'node:test';
@@ -23,7 +23,7 @@ test('session flow end to end', async (t) => {
     const a = await TestClient.connect(server.port);
     a.hello();
     const helloOk = await a.waitJson('SessionHelloOk');
-    assert.equal(helloOk['serverName'], 'OpenMW-Web server');
+    assert.equal(helloOk['serverName'], 'OpenTES3 server');
     assert.equal(helloOk['contentPolicy'], 'names');
     a.register('Alice', 'correct horse');
     const w = await a.waitJson('SessionWelcome');

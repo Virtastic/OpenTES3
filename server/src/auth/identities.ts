@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase B SSO storage: the (iss,sub) -> account index, the short-lived login ticket that
 // carries a browser-side SSO result over to the WebSocket, and the live-session index the
 // account-linking route authenticates against.

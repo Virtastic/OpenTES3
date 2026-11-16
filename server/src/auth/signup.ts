@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // NEW ACCOUNTS PER ADDRESS, shared by SSO sign-up (auth/routes.ts). Ten (a household or a LAN
 // party), then one every twenty minutes. A ban is only worth something if minting the next

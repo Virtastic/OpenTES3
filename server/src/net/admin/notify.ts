@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Email and webhooks: password recovery, and telling an operator something happened while
 // they were not looking.
 //
@@ -239,12 +239,12 @@ export function notifyEvent(cfg: NotifyConfig, event: string, fields: Record<str
       headers: { 'content-type': 'application/json' },
       // Slack, Discord and Mattermost all accept {text}; anything else gets the structured
       // fields alongside it and can pick what it wants.
-      body: JSON.stringify({ text: `OpenMW-Web: ${summary}`, event, ...fields }),
+      body: JSON.stringify({ text: `OpenTES3: ${summary}`, event, ...fields }),
     }).catch((err: unknown) => log('warn', 'notify.webhook_failed', { event, error: String(err) }));
   }
 
   if (cfg.host !== '' && cfg.to !== '') {
-    void sendMail(cfg, cfg.to, `OpenMW-Web: ${event}`, summary)
+    void sendMail(cfg, cfg.to, `OpenTES3: ${event}`, summary)
       .catch((err: unknown) => log('warn', 'notify.mail_failed', { event, error: String(err) }));
   }
 }

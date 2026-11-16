@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Economy fix 4: player-made items (mp_<kind>_<n>) are first-class items even when the content
 // table carries an `items` whitelist: they persist across a relog, they can be traded (and the
 // receiver is sent the record), and their `value` is clamped.

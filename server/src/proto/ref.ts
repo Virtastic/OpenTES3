@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M3 object addressing (PROTOCOL.md §M3): tagged union {ref=<RefNum userdata>} for
 // content-file objects | {net=<number>} for server-spawned ones. Canonical string form
 // for doc maps and comparisons: "c:<index>:<contentFile>" / "n:<netId>".

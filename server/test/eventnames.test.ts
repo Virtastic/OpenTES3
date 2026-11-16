@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // THE ENGINE OWNS THE `MP_` PREFIX. mwmp/netmanager.cpp dispatches every event-tier message
 // from the server as `addGlobalEvent({ "MP_" + name, ... })`, so the server must send the BARE
 // name: `sendEvent('AvatarState')` is received by a Lua handler called `MP_AvatarState`.

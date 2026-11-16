@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M3: refKey forms, spawn ack/place ordering, cell-scoped fan-out, tombstones,
 // container first-open capture + transactional conservation, WorldCellState on
 // entry/resync, doc persistence + netId continuity across restart.

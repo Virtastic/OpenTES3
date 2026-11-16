@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The soak bots' container / drop / pick messages VALIDATE (backlog 87): each one gets the
 // ok it would get from a real client, so the soak measures the transactional paths rather
 // than the invalid-message counter.

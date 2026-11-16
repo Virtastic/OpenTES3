@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M6 quest layer: journal monotonic-max arbitration (+ regress allowlist), shared vs
 // individual mode for journal and factions, global-var seq ordering and time-global
 // exclusion, member vars, crime, dialogue-lock contention and release paths, and

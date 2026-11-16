@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-547: the OT3-513 departures ledger was memory only, so a deploy's announced restart was a
 // window to give a stack away and declare the old pack back in the next process unseen. The
 // live entries now cross a graceful restart: once, inside the window, never replayed.

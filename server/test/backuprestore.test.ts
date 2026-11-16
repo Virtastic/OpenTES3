@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-397: the restore drill as a test. tools/backup-sqlite.mjs backs up a data dir whose
 // databases are open and written (WAL), the data dir is then changed in every way a server
 // changes it, tools/restore-sqlite.mjs puts the archive back, and the data dir must equal the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-509: module gates 08, 09, 13 and 14 as runnable, server-level evidence (no browser, no peer
 // binary). Each gate boots the real server in this process (startServer, requireGameData false)
 // and drives it over real WebSockets with protocol bots (test/helpers TestClient):

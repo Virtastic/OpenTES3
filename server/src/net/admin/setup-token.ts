@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Proof that whoever is claiming the first admin account can read this server's own files.
 //
 // WHY THIS EXISTS, because the first version did not have it and was badly wrong.

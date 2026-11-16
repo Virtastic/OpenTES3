@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The front door (/): SSO sign-in, then the ticket goes to /join. v2 is one multiplayer world
 // (CL4): no single-player branch, no password form, and one SSO error map for both pages.
 //

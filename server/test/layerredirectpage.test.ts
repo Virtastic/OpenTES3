@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-632: THE PAGE FOLLOWS A LAYER REDIRECT. net.lua publishes layerRedirect ("stamp|wsUrl") and
 // play/index.html's watchLayerRedirect reboots the page into that layer. Its origin gate compared
 // host:port exactly, so in the harness (page on one loopback port, gateway on another) every

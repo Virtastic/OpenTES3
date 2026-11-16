@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-281: the pure planning half of bots/soak.ts -- --mixed shape assignment, --quests stage
 // assignment, and the cross-character leak detector the quest read-back is judged by.
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // RFC 6238 TOTP over node:crypto. Sixty lines beats a dependency here: the standard is
 // frozen, the whole algorithm is one HMAC plus a base32 alphabet, and this repo already
 // refuses CDN/vendor weight everywhere else in the admin surface.
@@ -60,7 +60,7 @@ export function verifyTotp(secret: string, token: string): boolean {
 }
 
 /** otpauth:// URI an authenticator app scans as a QR code. */
-export function totpUri(secret: string, account: string, issuer = 'OpenMW-Web'): string {
+export function totpUri(secret: string, account: string, issuer = 'OpenTES3'): string {
   return `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}` +
     `?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-197: with 100 bots in one hub, each client is sent at most the display cap of other
 // players, party members always included; the cap is off at 0.
 import test from 'node:test';

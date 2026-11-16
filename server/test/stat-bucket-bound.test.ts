@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-322 (review 2026-11-13): the stat raise buckets (playerstate.ts spendBucket) took a slot
 // for any key a client named and never let one go: 64 made-up skills per message grew the
 // session's heap without bound. The map is bounded; real keys keep working.

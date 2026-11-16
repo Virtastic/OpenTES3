@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-440: the effect census. A counter per script id and per cell for causer-less peer effects,
 // unexpected client effects, fork refusals and capped phases; the label space stays bounded
 // (top N ids, the rest "other"); tools/census-export.mjs ranks a scrape or a log.

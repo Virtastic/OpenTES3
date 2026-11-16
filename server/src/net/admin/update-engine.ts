@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // One-click update of the game client bundle (play/, mounted at /client).
 //
 // The engine is a ~330MB build artifact that lives in GitHub Releases, not in git, so

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M3 world persistence: per-cell delta docs at <dataDir>/world/cells/<enc(cellKey)>.json
 // (in-memory canonical, write-behind: 45 s sweep + cell-empty flush + signals/close),
 // plus the global netId counter in <dataDir>/world/global.json. netIds are never reused:

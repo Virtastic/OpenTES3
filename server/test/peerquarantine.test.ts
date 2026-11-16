@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: peer crash quarantine. The server remembers what it forwarded to the peer on whose
 // behalf; a session in flight at two peer crashes inside the window is disconnected and flagged.
 import test from 'node:test';

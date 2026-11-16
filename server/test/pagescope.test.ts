@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // SCOPE RESOLUTION FOR play/index.html. Reading a name that is not in scope throws
 // ReferenceError at RUNTIME, so the page parses perfectly and dies on the first tick of
 // whatever callback contains it. That has shipped three times:

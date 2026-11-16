@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: faction rank is client-declared (FactionUpdate). The server now checks it can be
 // real: the faction exists in content, the rank is within its ranks, a rise is one step, and a
 // join / promotion / reinstatement comes with a dialogue or a journal write. "observe" (the

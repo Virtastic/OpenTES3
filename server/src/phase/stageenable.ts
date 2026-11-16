@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-676: AN ENABLE THE STAGE'S OWN RESULT SCRIPT MAKES IS THE SERVER'S TO WRITE.
 //
 // Caius's "Orders" runs `Journal "A2_2_6thHouse" 5 ; ... ; "dagoth gares"->enable`. The world's

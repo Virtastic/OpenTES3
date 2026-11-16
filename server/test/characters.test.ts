@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Character slots: default character creation at first auth, legacy account-keyed doc
 // migration, explicit characterId selection (and its refusal), per-world positions in a
 // shared character doc, resume returning to the same character.

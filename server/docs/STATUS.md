@@ -1,6 +1,6 @@
 <!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web -->
-# openmw-web multiplayer — state of play
+<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+# OpenTES3 multiplayer — state of play
 
 > **Historical log; read the dated note first (2026-11-12).** This file is a log, newest entry at
 > the top as of 2026-09-04, and it has not been kept up since. Superseded statements are left as

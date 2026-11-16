@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: deleting a character removed only its slot and PlayerDoc (its facts live there and
 // went with it); its rows in the cell docs -- private container views, NPCs following it, the
 // content refs it took -- stayed forever. A world now prunes them when it loads the cell doc.

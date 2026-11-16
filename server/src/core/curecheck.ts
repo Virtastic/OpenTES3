@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-322 (H1/H2): IS THIS CURE ONE THE SERVER SAW A REASON FOR?
 //
 // Since OT3-300 a client's report that an attribute's damage FELL, or that a spell left its book,

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-322 (M1): a condition/charge rise needs a repair/recharge cause in the same report (observed).
 import test from 'node:test';
 import assert from 'node:assert/strict';

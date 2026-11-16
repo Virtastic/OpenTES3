@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-274 (P12): ghosts. Engagement start/end and linger, per-viewer ghost on/off (bystander yes,
 // same-phase party member no, far viewer no), ghost target subscription and its ghost-addressed
 // poses reaching only subscribers, late joiner, a phase change ending the ghost, the cap

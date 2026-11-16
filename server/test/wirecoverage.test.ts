@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // THE SIX CLIENT->SERVER MESSAGES NO TEST SENT (MP-READINESS-AUDIT, item 3). Each handler was
 // reachable only through a browser: the talked-to write lands on the character doc, the two
 // social un-actions (unblock, unmute) are safety controls, and PresenceMode/SetAvailability were

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-20: a moderator cannot ban, mute or otherwise sanction the dashboard owner, or a fellow
 // staff member of equal rank, through the dashboard's /action route -- and the refusal says
 // why. The owner usually plays at in-game rank 0, so the target's DASHBOARD role must count.

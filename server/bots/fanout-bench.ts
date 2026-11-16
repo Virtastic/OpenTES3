@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-452: the one-cell FAN-OUT benchmark. N protocol bots and a stand-in sim peer crowd one
 // cell and drive the hot relays (15 Hz poses, the peer's ActorMoveBatch, chat, AvatarActiveSpells);
 // the server runs IN THIS PROCESS and the bots in a forked child, so the event-loop and CPU

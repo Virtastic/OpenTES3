@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-677: the child of test/tmpdirs.test.ts. A small test file run in its own process with a
 // private TMPDIR: it makes directories the way the suite does (a server on a tmpDataDir, a bare
 // tmpDir, one with a test context) and writes what it made to OMW_TMPDIRS_REPORT. The parent

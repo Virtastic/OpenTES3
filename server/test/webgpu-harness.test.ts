@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-256 (WG14) / OT3-257 (WG15): the harness's WebGPU modes and the WebGPU-vs-WebGL2 table.
 // Every existing SMOKE_GL mode must keep its own Chrome flags (gpu-modes.mjs returns null), a
 // WebGPU mode asks the page for ?renderer=webgpu and stops a run that fell back to WebGL2.

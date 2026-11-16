@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // v2 is hosted-only (CL12): the updater agent and the setup scripts are gone. What is left of
 // the update path spans the compose file, the dashboard and the server; these pins hold it.
 

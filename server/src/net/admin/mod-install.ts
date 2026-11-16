@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Installing a mod: upload the zip, choose what is inside it, extract.
 //
 // TWO STEPS, AND IT IS THE FORMAT THAT MAKES IT SO. A zip's central directory is at the END of

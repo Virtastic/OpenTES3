@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // TWO PROCESSES OPENING THE SAME SHARED DATABASE AT THE SAME MOMENT.
 //
 // openDb read the applied-migration set ONCE, before its loop, and used a plain BEGIN — which

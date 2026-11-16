@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The shared dir (accounts, identities, locker, players) is opened by the front door AND by
 // every world process at once, so the persistence layer's multi-process behaviour is a real
 // requirement, not a theoretical one. These tests pin the two things that make it work.

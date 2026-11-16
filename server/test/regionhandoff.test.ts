@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-204: players and actors crossing a region border are handed from one region peer to the
 // other -- exactly one author at a time, nothing lost on the way (the fight goes with the actor).
 import test from 'node:test';

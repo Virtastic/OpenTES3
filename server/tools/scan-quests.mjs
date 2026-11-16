@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-11 / OT3-14: the quest/phase scanner. Reads a load order's CELL/REFR, DIAL/INFO, SCPT,
 // SSCR, GLOB and scripted-object records and writes five tables and a report:
 //

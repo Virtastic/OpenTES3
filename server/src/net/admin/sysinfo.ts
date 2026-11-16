@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // What the machine is doing: CPU, memory, disk and network for the dashboard.
 //
 // CGROUPS FIRST, os.* SECOND, AND THAT ORDER MATTERS. Inside a container os.totalmem() and

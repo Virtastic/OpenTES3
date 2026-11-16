@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The picture behind the admin dashboard's live map: Vvardenfell (and Solstheim) drawn from the
 // game's own land records, so a player dot lands on a coastline rather than on a blank box.
 //

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-308: the playtest soak verdict (bots/soak-verdict.ts). Fixture rows for a clean step and
 // for each kind of failure; missing data must FAIL, never pass.
 import { tmpDir } from './tmpdirs';

@@ -1,4 +1,4 @@
-# openmw-mp — multiplayer server for OpenMW-Web (see server/README.md).
+# openmw-mp — multiplayer server for OpenTES3 (see server/README.md).
 # Multi-stage: deps -> build (typecheck+test+bundle) -> prod-deps -> tiny runtime.
 # The deploy workflow builds --target test first as a hard gate, then the default target.
 

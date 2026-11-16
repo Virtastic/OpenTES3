@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase B SSO, driven end to end against a MOCK OpenID provider that runs in-process with
 // a freshly generated RSA key — so CI needs no live Discord/Google/Microsoft credentials
 // and every rejection path (bad signature, wrong aud, wrong iss, expired, replayed state)

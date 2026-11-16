@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 3/4 content rules: quest items never deplete from a container (so a second
 // player can still complete the same quest), and in a resetting public world a unique
 // NPC's corpse is stripped (an infinite-respawn world must not mint artifacts).

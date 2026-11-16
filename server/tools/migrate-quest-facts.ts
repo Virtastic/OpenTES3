@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-276 (P14): MOVE QUEST EFFECTS ALREADY IN THE SHARED WORLD INTO CHARACTERS' FACTS.
 //
 // Worlds that ran before the per-character world (OT3-263..275) hold quest-caused changes to

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-624: GET /auth/account/export through the REAL front door (buildFrontDoor, the route the
 // gateway mounts). createAuthRoutes read every three-segment GET /auth/<x>/<y> as an SSO
 // /auth/<provider>/start|callback; "account" is not a provider, so it answered a 302 to the

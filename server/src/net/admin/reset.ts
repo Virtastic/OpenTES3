@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // "Forgot my password", for the dashboard. One implementation, two servers: a game and the
 // multiplayer server both serve /admin against the same shared account store, and the reset
 // flow must behave identically on each or an operator locked out of one has a different

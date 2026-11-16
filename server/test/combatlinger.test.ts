@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: combat logging. A body hurt by the peer just before its session closes stays in the
 // world for the linger and can die; a clean exit is instant; downed keeps its own rule.
 

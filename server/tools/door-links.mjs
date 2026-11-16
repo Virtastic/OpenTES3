@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-388 (OT3-426 decision): the DOOR LINK table. Which cell a load door in each cell leads to
 // (door DODT destination position + DNAM destination cell name), and which cells a travel
 // service can drop you in (NPC_ DODT/DNAM destinations). The server checks an interior entry

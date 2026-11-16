@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // CL13: players sign in by SSO only. Account+password stays for the sim peer, the harness
 // (allowHarnessAuth) and loopback (this suite), never a browser on a public address. The
 // public client is modelled the way the gateway delivers one: over loopback with the real

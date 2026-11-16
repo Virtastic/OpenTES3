@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A world server for the TEST HARNESSES, and nothing else.
 //
 // WHY THIS FILE EXISTS. main.ts refuses to boot without real game data, a peer binary and a

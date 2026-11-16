@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-556: staff flags (a day of evidence) and the recent refusals were memory only, so every
 // deploy wiped what staff had not read. They now cross a graceful restart, once.
 

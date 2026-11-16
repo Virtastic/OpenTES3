@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-525: a cell change re-derives only the mover's StoryLicense row; the licence sent equals the
 // full one whenever only the mover's journal could have changed since the last full licence.
 import { test } from 'node:test';

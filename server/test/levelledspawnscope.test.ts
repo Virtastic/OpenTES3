@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-146 / OT3-97: a levelled spawn takes the LOWEST avatar level in ITS OWN cell, never a
 // world-wide party level. Source-grep (the engine is C++; the harness covers the behaviour).
 import test from 'node:test';

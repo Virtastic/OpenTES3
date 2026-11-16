@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 4A: the peer reports each avatar's dynamic bars; the server owns the doc and hands
 // the OWNER their own bars (MP_SelfStats). One writer: while peer reports are fresh, the
 // client's own PlayerStatsDynamic assertion is ignored — and a player not driving the input

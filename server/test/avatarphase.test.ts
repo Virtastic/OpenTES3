@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-207: the peer learns each player's phase for the cell they enter, so it can tag the
 // avatar; with no phase hook (every world today) PlayerCellChange is unchanged.
 import test from 'node:test';

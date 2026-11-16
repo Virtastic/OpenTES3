@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-475: confiscated goods go to the character's own view of the evidence chest, in a cell
 // they are not in; nobody else's view and the shared row stay empty.
 // OT3-574: only into a `stolen_goods` chest of the content files, only items the character's

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: CHARGEN IS A PRIVATE VIEW, NOT A PRIVATE CELL.
 //
 // Seyda Neen (-2,-9) is where every new character walks out of the prison ship, and where

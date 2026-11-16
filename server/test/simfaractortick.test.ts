@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-656: distance-tiered actor simulation on the sim peer ([simPeer] farActorTick). The config
 // and the spawner env are run here; the engine side is C++ and is source-checked (the capacity
 // soak measures it: bots/run-playtest-soak.sh --profile playtest --capacity --only spread30).

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // H2: a new account's first [limits] probationHours: it hands nothing to anyone in the shared
 // world (no drops, no container puts) and chats at one line per 5 s.
 import test from 'node:test';

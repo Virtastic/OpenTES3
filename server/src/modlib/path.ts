@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Forward-slash path helpers for the shared mod module. No node:path: this file runs in the
 // browser too, and every path it sees is an archive/VFS path, never an OS one.
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-407: deploy/config.playtest.example.toml still says what was decided for the 2026-11-16
 // playtest. The file is loaded through the real loader (src/config.ts loadConfig, merged over
 // config.default.toml exactly as at boot) and judged by the real checker (tools/check-config.ts).

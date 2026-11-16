@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M7 world state: the server-owned clock (broadcast, rest-for-everyone, restart), the
 // per-region weather authority (claim/handoff/dormancy, mirroring the M4 cell
 // invariants), server-issued custom records (ack ordering, peer + late-joiner sync,

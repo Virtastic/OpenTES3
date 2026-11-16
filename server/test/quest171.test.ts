@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // 1.7.1 quest/journal/script fixes: guest triggers outside dialogue, restarts to logged
 // stages, standalone peer persistence, refused global convergence, world-global seq at
 // rejoin, member vars filed under the object's own cell.

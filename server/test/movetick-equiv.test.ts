@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-525: the movement tick's rewrite (shared per-cell candidate lists, an allocation-free
 // display cap with a native sort, one-allocation batch frames, a remembered exterior parse in
 // relayNow) sends exactly what the tick sent before it (test/fixtures/movement-ref.ts): two

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 slice 2 (peer cluster Stage 4, OFF by default): the WORLD side of the account lease.
 //
 // The gateway places an account in a layer and writes the 'account' lease (gateway/layers.ts).

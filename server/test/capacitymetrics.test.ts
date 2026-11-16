@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-70 / 195: the capacity series are on /metrics with a peer running, and they move with load.
 import test from 'node:test';
 import assert from 'node:assert/strict';

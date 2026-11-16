@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-626: a script's message box with buttons (MessageBox "..." "Yes" "No": shrines, the
 // Mournhold transport, countless quest choices) is MyGUI, not DOM, and pushes no UI mode, so s450
 // answered it blind with keys and could not tell which box was up. mp.testDialogue "msgbox" (test

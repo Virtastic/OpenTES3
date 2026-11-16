@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Config = config.default.toml (shipped next to the package) deep-merged with
 // <dataDir>/config.toml, then a programmatic override (tests). Scalars/arrays replace,
 // tables merge key-by-key. Validated into a strict shape; bad values fail boot loudly.

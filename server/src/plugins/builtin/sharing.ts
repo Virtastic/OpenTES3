@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M6 sharing policy. Whether a quest family is world-shared or per-player is an operator
 // decision, so it lives here rather than in the relay: swap this plugin to scope sharing
 // to a party, a faction, or a time window without touching core.

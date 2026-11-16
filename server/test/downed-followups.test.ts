@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-294 follow-ups: names in the downed events, the hold ring for late joiners and the bleed
 // ring's fixed size, the server-side facing check at ReviveStart, the reviver's reward on
 // PlayerRevived, and no arrest of a downed or just-revived player (core/downed.ts, connection.ts).

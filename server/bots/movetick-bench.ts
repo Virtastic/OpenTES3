@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-525: what the 66 ms movement tick (MoveBroadcaster.tick) and the on-arrival relay (relayNow)
 // cost with N players over a gate-08 grid of exteriors, no sockets: players are seated straight
 // into a Roster with fake peers that accept every frame, each moves on ~2 of 3 ticks (10 Hz poses

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-632: a party invite to someone playing in ANOTHER process (another layer of a crowded
 // world, s540) reaches them on that process's presence heartbeat. Before, partyInvite pushed
 // PartyInviteReceived through the local roster only and answered the leader 'ok': the invitee

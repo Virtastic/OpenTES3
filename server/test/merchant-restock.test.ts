@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-126: a merchant's STOCK restocks on the 24h rule, not just its purse -- but only the
 // entries the record marks as restocking (negative count; the client reports them at first
 // open), and only the shortfall, so nothing a player sold in or a unique is ever duplicated.

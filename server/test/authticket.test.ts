@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // POST /auth/ticket: the character-select screen re-enters worlds after the original SSO
 // ticket was spent. The locker Bearer token (proof of the SSO login) mints a fresh single-use
 // login ticket; no token = 401, and the minted ticket claims to the right account.

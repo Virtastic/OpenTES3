@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-501 (peer cluster Stage 2): N interchangeable peers own cell clusters by load
 // ([simPeer.cluster], peers/cluster.ts): assignment, the prepare/freeze/grant handover, failover of
 // a dead peer's clusters and the rebalance plan. Off by default.

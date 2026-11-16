@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // ONE SCRAPE TARGET, EVERY WORLD IN IT.
 //
 // Worlds listen on internal ports that deploy/Caddyfile does not proxy, so the gateway folds

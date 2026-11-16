@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-268: A PHASE-ONLY VARIANT OF A CONTENT ACTOR.
 //
 // A phase tag (peertags.ts) can say "this content ref exists in phases {A,B}". It cannot make the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278 (state F10): the character record's size per section, and the soft-cap alarm.
 import test from 'node:test';
 import assert from 'node:assert/strict';

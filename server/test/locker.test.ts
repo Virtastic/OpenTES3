@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 3.5/3.55 storage locker. The assertions here are the LEGAL invariants, not just
 // behaviour: per-account prefixes, no dedup, owner-only reads, attestation before bytes,
 // and refusal of anything that is not one of the three ESMs by exact hash (CL2). Breaking one of these is what

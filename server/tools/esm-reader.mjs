@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The TES3 record walk shared by gen-content-table.mjs and scan-quests.mjs.
 //
 // Record: type(4) size(4) unused(4) flags(4), then `size` bytes of subrecords name(4) len(4) data.

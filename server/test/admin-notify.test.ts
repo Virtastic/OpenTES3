@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Password recovery and event notifications.
 //
 // The security-relevant property under test is that NONE of this leaks whether an account
@@ -179,7 +179,7 @@ test('a webhook fires only for events on the operator list', async (t) => {
   const payload = received[0] as { text: string; event: string; account: string };
   assert.equal(payload.event, 'admin.account_deleted');
   assert.equal(payload.account, 'someone');
-  assert.match(payload.text, /OpenMW-Web/, 'chat services render {text}');
+  assert.match(payload.text, /OpenTES3/, 'chat services render {text}');
 });
 
 test('a dead webhook never throws into the caller', async () => {

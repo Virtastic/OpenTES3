@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 slice 7 (layers, OFF by default): hub overflow copies with cell leases. A hub cell is
 // one doc shared by every layer: the holder of its 'cell' lease writes it (fenced, published to
 // <shared>/leases.db), any other layer serves a read-mostly copy that writes nothing and refuses

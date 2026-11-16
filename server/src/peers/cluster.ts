@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // CLUSTERS (OT3-501, peer cluster Stage 2): which of N interchangeable local peers simulates
 // which patch of the map, decided by load instead of hand-cut rectangles.
 //

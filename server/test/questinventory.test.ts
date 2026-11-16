@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-272 (P10): what a quest gives to / takes from an NPC or a container is the causer's, a lock
 // a quest sets or clears is the causer's, and an object a quest enables is takeable by the causer
 // only. Acceptance: "A hands a quest item to an NPC; B pickpocketing or killing that NPC (in B's

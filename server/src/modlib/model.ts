@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The mod list model, shared by the server (modlist.json) and the browser's own mod manager.
 //
 // A MOD IS A FOLDER, and THE ARRAY IS THE ORDER: there is no `order` field, because two

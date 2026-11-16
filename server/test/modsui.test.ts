@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-293 part 3: the single-player mod manager's decisions (play/mods.html, the DOM-free
 // <script id="mods-logic"> block) with the real shared module: per-plugin master reports,
 // "Fix order" through modlib's fixDocOrder, the conflict view, and the groundcover

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M7 world-state family (PROTOCOL.md §M7): the server-owned clock, per-region weather
 // authority, server-issued custom records, operator cell resets, shared map exploration
 // and server-pushed GUI. This module is the router + the two pieces that have nowhere

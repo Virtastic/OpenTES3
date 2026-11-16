@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-63: a backup of the data dir with a consistent snapshot of every SQLite database in it,
 // safe to take while the server writes. Other files (chat logs, JSON stores) are copied as-is. `VACUUM INTO` copies one transaction-consistent image per DB (no
 // SIGUSR1, no torn WAL trio), each copy must pass PRAGMA integrity_check, and the set is tarred

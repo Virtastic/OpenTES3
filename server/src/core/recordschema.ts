@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278 (wire F1): THE SHAPE OF A PLAYER-MADE RECORD. A RecordCreate body is client-authored,
 // stored, and replayed to every viewer and to the sim peer, whose engine builds a real record
 // from it (world.lua applyRecord -> createRecordDraft). The engine honours every field a draft

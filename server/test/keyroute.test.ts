@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-159: the page's own keys in play (play/index.html omwKeyRoute). T is Rest/Wait in
 // Morrowind's default bindings, so it must reach the game; chat is Enter, Social is O, and both
 // match the PHYSICAL key so a non-QWERTY layout gets the same position. Executes the block.

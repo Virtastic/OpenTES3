@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-198: visit a friend's stronghold. Containers and placed items are per character
 // (OT3-82 container views, OT3-165 per-character takes), so a stronghold's contents are its
 // builder's own copy. A party member who has not built that stronghold and walks into it while

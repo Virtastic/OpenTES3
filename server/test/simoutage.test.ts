@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: "Refuse players when the sim peer is dead, and have a recovery." SimHealth (the
 // policy, on an injected clock) and the whole loop on the wire: an established world loses its
 // peer, joiners are refused retryably, players inside keep their session for the grace and are

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: durability of the persist layer. Crash injection (a throw at each step of a
 // cross-database commit, then reopen from the files as they are), the facts table and its
 // migration, the boot integrity check, and the write-path costs as tests with generous bounds.

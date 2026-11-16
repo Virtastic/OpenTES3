@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Plugin surface: lifecycle + gameplay hooks and a small action API. Built-ins only in
 // M0; the shapes are the contract later external plugins will get.
 

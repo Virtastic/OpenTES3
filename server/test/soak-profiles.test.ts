@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-308 / OT3-443 (package N13): the soak profiles of bots/run-playtest-soak.sh. Step lists,
 // the config a step's server gets (the playtest config's game tables and nothing else of it),
 // threshold parsing, the verdict's pass/fail lines, and the script's own --dry-run.

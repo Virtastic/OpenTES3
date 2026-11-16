@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The generated proxy config, pinned where getting it wrong is invisible until a human looks.
 //
 // Since issue #203 the proxy is a plain HTTPS front: the server serves the player app, its

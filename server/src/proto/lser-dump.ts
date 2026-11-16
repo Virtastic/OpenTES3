@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // LSER blob -> JSON pretty printer. CLI: npm run lser-dump -- <file>
 // Form: 1..n integer-keyed tables print as arrays, string-keyed as objects, mixed as
 // {"__kv":[[k,v],...]}; userdata as {"__refnum":...} etc. Empty blob prints null (nil).

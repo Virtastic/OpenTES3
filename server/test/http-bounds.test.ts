@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-586: what one anonymous or signed-in caller can make the public HTTP routes hold: the disk
 // (parallel PUTs of one presigned URL, each its own temp file of up to the signed cap) and the
 // log (/clientlog lines).

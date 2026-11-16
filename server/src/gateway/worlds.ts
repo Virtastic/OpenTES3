@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // F3 — the world supervisor: the world PROCESS, with the directory in front of it.
 //
 // v2 runs ONE public world (vvardenfell, OT3-28). main.ts ensures it at boot and nothing

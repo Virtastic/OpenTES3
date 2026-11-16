@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The savegame STORE: the per-account index of .omwsave files kept in the locker's storage.
 //
 // v2 has no /saves routes (CL6): a multiplayer character is server-owned state, and the client

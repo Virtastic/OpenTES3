@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // TypeScript mirror of the engine's Lua-value serializer ("LSER"):
 // openmw/components/lua/serialization.cpp, FORMAT_VERSION 0. Blob = version byte + one value;
 // the empty blob is nil. Hardened per PROTOCOL.md: depth <= 16, nodes <= 65536, every length

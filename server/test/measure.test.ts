@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // docs/MEASUREMENTS.md: the report scripts (bots/measure.ts), the step budgets of the soak verdict
 // (OT3-209 / OT3-441), the new profiles and the mwdata bandwidth tool.
 import { tmpDir } from './tmpdirs';

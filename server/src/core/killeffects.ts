@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-292: A KILL'S SCRIPT CONSEQUENCES ARE THE KILLER'S (with [sharing] scriptClasses OFF).
 //
 // With the class table off every engine runs every MWScript. An NPC dies on the sim peer and

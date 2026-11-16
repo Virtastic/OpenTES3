@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-557: a conversation a graceful restart cut has its ActorDisposition replayed from the
 // client's outbox into the NEXT process. The dropped-talk note that admits that replay
 // (quests.takeDroppedTalk) was memory only, so the replay was refused and the disposition the talk

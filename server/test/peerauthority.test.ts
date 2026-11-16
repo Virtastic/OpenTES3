@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The sim peer runs the SERVER's own game data, so its content list is the world's truth.
 // It used to be CHECKED before it was allowed to pin that list — so a client connecting
 // first installed its own list (tier-1 adopt-first), the peer was measured against that

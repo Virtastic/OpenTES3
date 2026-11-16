@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: the offline data tools must run in the production image, which has no tsx and no
 // src/. esbuild.mjs compiles them into dist/tools/, which Dockerfile.simpeer copies into tier2;
 // server/README.md documents `node dist/tools/<tool>.mjs`. Text checks, so this costs no build.

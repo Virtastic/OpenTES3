@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // .7z archives, which is half of what Nexus actually serves.
 //
 // WHY THIS ONE SHELLS OUT WHEN zip.ts DOES NOT. 7z is LZMA/LZMA2/BCJ and a container format to

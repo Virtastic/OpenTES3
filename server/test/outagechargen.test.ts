@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-322 (L2): one character in chargen no longer lifts the outage holds for a whole cell.
 import test from 'node:test';
 import assert from 'node:assert/strict';

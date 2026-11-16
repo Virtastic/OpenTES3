@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-319 with [sharing] scriptClasses OFF: the cross-character leaks the OT3-292/284 pass left
 // open. Each rule is checked with two characters in one cell and one elsewhere, the party
 // exception where one applies, and both orders of arrival.

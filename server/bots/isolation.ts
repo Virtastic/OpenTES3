@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278 (plan P16 + C4): THE ISOLATION SOAK. Bots at DIFFERENT stages of the same quests share
 // cells and act; the run fails on any state crossing between characters.
 //

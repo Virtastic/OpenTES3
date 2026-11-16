@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase 3.7 cell lifecycle: a reset RESTOCKS containers to their first-seen roll (rather
 // than forgetting them) and hands the restored truth to players standing in the cell as
 // CellSnapshotReplace — the primitive TES3MP lacks, whose absence forces its admins to

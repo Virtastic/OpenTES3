@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-444: what the world holds on disk, as one JSON line. Run INSIDE the server container
 // (run-playtest-soak.sh docker cp's it in and execs it before and after each step); read by
 // bots/measure.ts growth. Read-only: it opens every database with readOnly and never writes.

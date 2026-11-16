@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-293 part 1: the front page's chooser ("Morrowind" / "Morrowind Online") in
 // play/launcher.html. Its decisions live in one DOM-free block (<script id="chooser-logic">),
 // which is run here in a VM; the wiring around it is pinned statically, the same way the other

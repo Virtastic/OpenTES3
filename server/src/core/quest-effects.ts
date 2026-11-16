@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-295: `/quest set <who> <Q> <n> effects` -- ALSO APPLY THE WORLD CHANGES OF Q's STAGES <= n
 // as that character's facts, the way they would have been captured had the stages played out.
 //

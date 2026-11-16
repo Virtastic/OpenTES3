@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase H4 — on-demand headless simulation peers.
 //
 // A sim peer is a real OpenMW with rendering disabled (OPENMW_HEADLESS=1) that connects to

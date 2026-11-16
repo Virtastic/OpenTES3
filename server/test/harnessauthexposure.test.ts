@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-54: the shipped default keeps the harness login off, and a server that turns it on
 // while reachable from outside is reported at startup.
 import test from 'node:test';

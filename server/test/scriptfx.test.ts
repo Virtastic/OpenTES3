@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-307: what a world script shows or plays on the sim peer (core/scriptfx.ts): a pose and an
 // object sound reach the cell's viewers, a 2D sound and a MessageBox reach the causer only,
 // only the holding peer may send them, and they are bounded and rate-limited per cell.

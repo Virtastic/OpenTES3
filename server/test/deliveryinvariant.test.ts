@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // EVERY EVENT THE SERVER SENDS HAS SOMEWHERE TO LAND. The engine hands every server event to Lua
 // as a GLOBAL event named MP_<name> (openmw/apps/openmw/mwmp/netmanager.cpp: addGlobalEvent), and
 // the global script's event table is global.lua's own handlers plus those of the modules it

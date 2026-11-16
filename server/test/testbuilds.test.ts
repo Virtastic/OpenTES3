@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-302: a client whose SessionHello says testHooks (a TEST_HOOKS=1 bake: give items, set
 // stats and quest stages, run MWScript from the page) is refused by a world that is not a
 // harness world, so hook-made state is never stored as normal play. An honesty flag only.

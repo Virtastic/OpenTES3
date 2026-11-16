@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M1 movement relay: occupancy/visibility rules and the 66 ms PlayerMoveBatch tick.
 // Visibility = same cellKey, or both exterior ("x,y" ints) with Chebyshev distance <= 1.
 // A player with no cellKey yet is visible to nobody (the client sends PlayerCellChange

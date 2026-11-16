@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-296: the on-screen touch controls in play/index.html. Markup, CSS and JS each sit in ONE
 // delimited block; the pure math is extracted and executed; whole-page scope resolution is
 // pagescope.test.ts's job, the Lua half is wasm-build/lua-tests (touch.lua).

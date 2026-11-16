@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The zip reader, and mostly the things it must REFUSE.
 //
 // This parser exists to open files a stranger uploaded, so the interesting cases are all hostile:

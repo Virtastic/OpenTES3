@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-293 part 2: single player's own save store (play/spsaves.js) -- its paths per source,
 // the one-time move out of the shared /userdata database, import validation and the export zip
 // -- and the page-level rule that an online boot never mounts, lists or writes it.

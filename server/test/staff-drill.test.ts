@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-159: the playtest-day staff drill (docs/PLAYTEST-OPS.md). Each staff command added for an
 // incident the per-character world can produce, driven through Admin.exec (rank, outrank, the
 // audit row) against the real module it acts on.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # Starts the multiplayer server: dist/gateway.mjs, which starts and supervises the one world
 # (vvardenfell) inside THIS container. That is the only program this image runs (OT3-299).

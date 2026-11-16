@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-599: levelled ITEM lists (LEVI: container loot, corpse and NPC inventories, script AddItem)
 // roll at the same level as levelled creatures (OT3-97/146/598: the lowest avatar level in the
 // holder's cell, else the nearest avatar), never at the sim peer's idle level-1 dummy player.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278 (tables): write <out>/tables-stamp.json, the identity card of a table set. The server
 // reads it at boot and whenever the world's content list is adopted (src/core/tables.ts) and
 // refuses a set built for another load order, another edition or another generator schema.

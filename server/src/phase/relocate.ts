@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): A QUEST MOVED AN NPC TO ANOTHER CELL -- FOR THE CHARACTER WHO MOVED IT.
 //
 // The fact is filed under the ref's HOME cell (facts.ts setFact: facts live with the ref they

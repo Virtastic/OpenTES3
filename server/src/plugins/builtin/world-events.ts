@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-200: open-world events. Every [worldEvents] intervalMin the server starts one in the
 // busiest weather region (the region players declare, core/weather.ts) and runs it for
 // durationMin:

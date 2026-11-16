@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A plugin's TES3 header -> the masters it declares. Bytes in, names out; no file access.
 // Only the header is read and nothing here parses game records, and it must not start to.
 

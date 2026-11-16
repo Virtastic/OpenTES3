@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-278 (tables): THE one entry point that builds a complete table set from one content list:
 #   build-tables.sh <Data Files dir> <out dir> [--content-list <file>] [--encoding win1252]

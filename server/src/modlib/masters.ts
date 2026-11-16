@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Masters: is every enabled plugin's master going to be loaded, and loaded EARLIER? A missing
 // master aborts OpenMW at startup; a master loaded later is silently worse (the engine searches
 // only earlier files and re-points the references at the plugin itself).

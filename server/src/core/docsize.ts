@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // OT3-278 (state F10): HOW BIG A CHARACTER RECORD IS, AND WHICH PART. The caps per field allow a
 // worst case of ~15 MB of JSON (facts 512 x 256, journalLog 5000, explored 8192 ...) with no

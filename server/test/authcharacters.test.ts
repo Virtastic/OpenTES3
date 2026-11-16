@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // /auth/characters: the pre-boot HTTP surface for the launcher's character tile screen.
 // Account comes from the Bearer locker token (never the body); slots + level list, alias
 // create, MAX_CHARACTERS cap, alias validation.

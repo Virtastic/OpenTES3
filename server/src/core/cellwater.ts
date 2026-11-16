@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-534: interior water levels, so a respawn point is never under water.
 //
 // cell-water.json (tools/cell-water.mjs, part of every table set: tools/build-tables.sh) lists

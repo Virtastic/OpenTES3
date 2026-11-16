@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A4 moderation: a durable chat log and a player-report inbox.
 //
 // Chat already goes to stdout via log(), but stdout is the operator's stream: it is level

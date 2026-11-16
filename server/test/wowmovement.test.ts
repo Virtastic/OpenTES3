@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // THE WOW MODEL ([limits] clientAuthority = true, the default since 2026-10-22). Each player's
 // own client owns its position: the server validates a move and relays it, and the sim peer
 // stands the avatar where the client put it. The peer's own avatar stream then describes that

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 slice 7 (peer cluster Stage 4, OFF by default): HUB OVERFLOW COPIES with cell leases.
 //
 // With layers on, every layer is its own copy of the world and its cell docs are its own

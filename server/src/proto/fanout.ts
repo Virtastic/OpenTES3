@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-452: ENCODE ONCE, SEND TO MANY. A relayed event (a chat line, an avatar's active spells,
 // a cell change to everyone in the 3x3) went through jsToL + lserEncode + packEvent once per
 // RECIPIENT, though every recipient gets the same body. A fan-out site runs its loop inside

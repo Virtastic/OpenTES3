@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-377: EVICTING CUSTOM RECORDS NOTHING REFERENCES. The record store is one registry per
 // deployment with a ceiling (m7.ts MAX_CUSTOM_RECORDS), and every join replays all of it, so
 // about fifty heavy crafters could fill it and stop enchanting and alchemy for everyone. A

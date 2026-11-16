@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-77 / 202 / 203 / 205 / 135: region ownership, per-region SimAnchors, anchor-send diffing,
 // the warm-spare promotion, and the per-region SimReady scope.
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-266: each browser sees the base cell with ITS character's facts laid over it, and a fact
 // change reaches that browser alone as live object events (no reload).
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-304: deploy/ops/uptime-probe.sh is the off-box probe for release night. Against the public
 // site it used to probe only /healthz, which the engine Caddy never proxies, so it failed on
 // every run. It now takes PROBE_PATHS and WORLD (/worlds/<id> must be up and not recovering).

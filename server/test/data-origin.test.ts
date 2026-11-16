@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-44: the data-origin half. URL/config logic, the manifest header, the S3 upload tool against a
 // local fake bucket (nothing leaves the machine, no real credential), and the page wiring.
 import { tmpDir } from './tmpdirs';

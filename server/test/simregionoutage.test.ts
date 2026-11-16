@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-301: ONE REGION'S PEER DOWN. With [[simPeer.regions]], a region whose peer is gone while
 // players stand in it is an outage of that region only: its players go to the reconnect screen
 // after the grace, re-entering there is refused retryably until its peer is back, and players in

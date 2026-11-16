@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Purple buildings and holes in the terrain on self-hosted servers (2026-10-27): a streamed read
 // that failed mid-game left the engine's caches holding the warning image until the player walked
 // away and came back. Two halves, pinned here because streamfs.js is browser code with no module

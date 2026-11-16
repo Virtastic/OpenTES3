@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-291: a client-class script's order on a peer-owned actor (AiFollow, StartCombat, Cast,
 // SetFight, SetHealth ...) reaches the holder as ScriptOrder {kind, ref, cellKey, args, by},
 // validated, deduped and rate-bounded; "player" is always the reporter.

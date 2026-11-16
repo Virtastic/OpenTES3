@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M8 ban list: <dataDir>/bans.db (SQLite). Two independent tables — accounts (by lowercased
 // name) and IPs — because an account ban is about a person and an IP ban is about a source.
 // IP bans are checked at socket accept (cheapest possible refusal); account bans at auth and

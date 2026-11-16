@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Backlog 307: the peer's avatar takes a hit on its armour or blocks; the use reaches the
 // OWNER as SelfSkillUse so their I.SkillProgression counts it. Armour/block family, and (OT3-447)
 // a weapon skill's successful hit; world peer only, bounded per owner.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-589: the attribute/skill bound (playerstate.ts parseNumberMap). The client sends BASE values
 // only (identity.lua snapProgression); Fortify Skill and werewolf form are modifiers and never
 // reach it. A base passes 100 honestly through the content's own scripts (Morrowind.esm

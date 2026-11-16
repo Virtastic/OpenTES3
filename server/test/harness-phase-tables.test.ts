@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-535 decision 12: harness sweeps and the formal gate run with the phase tables on.
 // ci/jenkins/run-harness.sh defaults HARNESS_PHASE_TABLES=auto when play/mwdata/Morrowind.esm
 // exists; an explicit value (a directory, or off/0/none/"" to drop them) wins. The default block

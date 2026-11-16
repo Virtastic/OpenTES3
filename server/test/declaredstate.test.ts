@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A client authors its OWN character: PlayerInventory/PlayerLevel overwrite the doc with
 // whatever is sent (playerstate.ts), and the sim peer does not guard this — its one
 // anti-cheat role is cell authority over NPCs (worldstate.handleActorMoveBatch). Containers

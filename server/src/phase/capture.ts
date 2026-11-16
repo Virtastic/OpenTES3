@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-265 (P3): A QUEST EFFECT ON A PHASE-RELEVANT REF IS THE CAUSER'S FACT, NOT THE WORLD'S.
 //
 // Every object event and ScriptEffect the server accepts passes through `capture` first:

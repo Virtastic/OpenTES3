@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 slice 4 (layers, OFF by default): whisper and party chat reach players in ANOTHER
 // layer through the shared dir's relay mailbox (persist/layerrelay.ts). Two in-process worlds
 // on one shared dir stand for two layer processes.

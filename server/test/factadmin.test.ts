@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-277 (P15): staff view and reset of a character's world facts: the list, each clear online
 // (live delta to that player only) and offline (on disk for the next login), audit rows, the
 // quest reset bringing back that quest's NPC for that character only (keeping a fact another

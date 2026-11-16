@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-503 (peer cluster Stage 4, OFF by default): layers. The shared lease table, layer
 // placement, the gateway routing an account to a layer, and two world processes (in-process
 // here) on one shared store keeping an account in the layer it plays in.

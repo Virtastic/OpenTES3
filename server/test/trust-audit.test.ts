@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Class audit 2026-11-16 (pre-release trust audit): what a modified client may no longer do.
 // One case per finding, named by its ticket. Each fails without its fix.
 import test from 'node:test';

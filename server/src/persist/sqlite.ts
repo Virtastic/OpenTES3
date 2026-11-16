@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // Shared SQLite open/migrate helper (docs/archive/SQLITE-CONSOLIDATION.md step 1). Every store that
 // moves off JSON goes through here so the pragmas and the migration runner exist in ONE place.

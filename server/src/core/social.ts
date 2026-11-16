@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Phase C: friends, presence and invites. Storage lives in socialstore.ts; this file is the
 // policy — who may see whom, who may contact whom, and what a reconnect looks like to your
 // friends.

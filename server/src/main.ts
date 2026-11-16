@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // CLI bootstrap: node dist/server.mjs [--data <dir>] [--port <n>]
 //                 node dist/server.mjs --data <dir> --delete-account <name>  (M8 erasure)
 // Data dir defaults to /data when it exists (container), else ./devdata.

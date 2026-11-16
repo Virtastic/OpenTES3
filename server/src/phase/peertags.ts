@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-206: THE PEER LOADS EVERY ACTIVE PHASE OF A CELL SIDE BY SIDE.
 //
 // A player sees the base cell plus the overlay for their phase key. The sim peer simulates one

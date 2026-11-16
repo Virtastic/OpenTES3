@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The three peer-side gates no other test sent anything through (MP-READINESS-AUDIT item 3):
 //  - a frame that throws inside the server drops a player at once, but the AUTHENTICATED sim
 //    peer only after a run of them (connection.ts onMessage catch);

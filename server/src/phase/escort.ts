@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): AN ESCORT OR FOLLOW QUEST FORKS THE NPC FOR THE CHARACTER WHO STARTED IT.
 //
 // THE TRIGGER. A client-class quest script orders a PHASE-RELEVANT NPC (phase-refs.json lists it

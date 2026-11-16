@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-283: peer events carry the causing character. The sim peer runs every player's world
 // scripts; its engine keeps the causing player through a script run (a forwarded activation, a
 // started global, an avatar's kill) and stamps that player's id as `by`. The server maps it to

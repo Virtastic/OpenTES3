@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-397: put a tools/backup-sqlite.mjs archive back as the data dir.
 //
 //   node server/tools/restore-sqlite.mjs --archive <sqlite-*.tar.gz> --data <dir> [--apply]

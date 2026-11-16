@@ -1,6 +1,6 @@
 # openmw-mp
 
-Multiplayer server for openmw-web. Two processes come out of one build: the **world
+Multiplayer server for OpenTES3. Two processes come out of one build: the **world
 server** (`dist/server.mjs`) validates and relays play, enforces the session rules in
 [PROTOCOL.md](PROTOCOL.md), persists accounts and world state, and supervises a **sim
 peer** — a headless OpenMW that holds cell authority and is the only thing simulating
@@ -148,7 +148,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[rules] pvp` | `false` | `false` → the pvp plugin drops player-targeted combat hits (actor targets unaffected) |
 | `[rules] difficulty` | `0` | surfaced in `SessionWelcome.flags`; applied client-side by the victim |
 | `[limits] maxHitDamage` | `1000` | sanity bound on relayed damage / effect magnitudes (not balance) |
-| `[server] name` | `"OpenMW-Web server"` | shown in `SessionHelloOk` and `/status` |
+| `[server] name` | `"OpenTES3 server"` | shown in `SessionHelloOk` and `/status` |
 | `[server] motd` | `"Welcome."` | sent in `SessionWelcome` + as a server chat line on join |
 | `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
 | `[server] password` | `""` | the sim peer's credential only (checked for system peers, never for players); empty = generated into `<dataDir>/peer-password` on first start |

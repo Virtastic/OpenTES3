@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Behind the gateway's splice a world sees every client as 127.0.0.1, so per-IP connection
 // limits became a WHOLE-WORLD cap (three sockets from one attacker locking everyone out) and
 // IP bans stopped matching real addresses. The gateway now stamps the real address; the world

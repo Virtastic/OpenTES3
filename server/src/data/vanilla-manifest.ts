@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Building the locker's allow-list from a real Data Files tree.
 //
 // The manifest is the sha256 allow-list uploads are checked against, so the locker only ever

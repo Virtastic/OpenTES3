@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-627: an honest cast is never counted unpaid, whichever path its magicka claim takes.
 // castCheck (core/castcheck.ts) pairs a CombatCast with a magicka spend claimed within
 // UNPAID_WINDOW_MS. The spend was heard only while the peer ruled the player's bars, so a cast

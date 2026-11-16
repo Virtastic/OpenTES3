@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-265 (P3): a quest effect on a phase-relevant ref becomes the CAUSER's fact; the shared
 // cell doc is untouched and nobody else hears of it. Unattributed peer copies of an attributed
 // effect never reach the world; a genuinely world-caused effect still does. No table = today.

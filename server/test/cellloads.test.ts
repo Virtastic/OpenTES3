@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-278: interior cell changes were unchecked, so one modified client could make the shared
 // peer load interiors nonstop (60 msg/s, 4096 names). Load-type cell changes are now capped
 // per 10 s ([limits] cellLoadsPer10s); a session that keeps at it is disconnected.

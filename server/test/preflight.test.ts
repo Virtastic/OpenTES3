@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-159: every pre-flight refusal on the engine page (insecure page, unsupported browser, no
 // cross-origin isolation, no memory64, touch only, no WebGL2) says what to do, is announced,
 // and leaves one line in /clientlog. Executes the WebGL2 probe and the refusal helper.

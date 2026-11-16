@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Finding the game data inside an uploaded mod tree (an archive's listing or a dropped folder).
 // Nexus has no packaging standard for Morrowind, so this does the "find the folder with Meshes
 // and Textures in it" step, and where the answer is ambiguous it returns every option. Pure:
