@@ -97,8 +97,14 @@ export default async function run(ctx) {
   await c.waitFor(firstFrame, bootTimeoutMs, 'first frame in safe mode');
   const cfg = String(await c.eval("FS.readFile('/openmw.cfg',{encoding:'utf8'})"));
   assert.ok(!cfg.toLowerCase().includes(PLUGIN.toLowerCase()), 'safe mode still loaded the broken plugin');
+  // The page's #log keeps only its last 400 lines and the boot's addAnimSource warnings push the
+  // early safe-mode line out (sweep 4): read the page's record (window.__omwSpSafeMode, also on the
+  // console), and fall back on the DOM log for images baked before it existed.
+  const safeRec = JSON.parse(String(await c.eval('JSON.stringify(window.__omwSpSafeMode || null)')));
   const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''"));
-  assert.match(log, /\[sp-mods\] safe mode: \d+ mod\(s\)/, 'the engine log has no "[sp-mods] safe mode" line');
+  const consoleHit = c.logMatches ? c.logMatches(/\[sp-mods\] safe mode: \d+ mod\(s\)/).length : 0;
+  assert.ok((safeRec && safeRec.left > 0) || consoleHit > 0 || /\[sp-mods\] safe mode: \d+ mod\(s\)/.test(log),
+    'safe mode left no mod out (no window.__omwSpSafeMode, no "[sp-mods] safe mode" line)');
 
   // 5. /?play=sp&safe=1: the Morrowind step, safe mode ticked, and the demo boots with it.
   await goTo(c, ctx, '/?play=sp&safe=1');

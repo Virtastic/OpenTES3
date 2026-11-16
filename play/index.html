@@ -2829,7 +2829,7 @@ window.omw = (function(){
            var st = await window.OmwSpMods.state(M.modlib);
            M.profile = st.active; M.profiles = st.profiles;
            var on = st.active.doc.mods.filter(function(m){ return m.enabled; });
-           if (M.safe) { if (on.length) append('[sp-mods] safe mode: ' + on.length + ' mod(s) of "' + st.active.name + '" left out'); return; }
+           if (M.safe) { if (on.length) { var __sm = '[sp-mods] safe mode: ' + on.length + ' mod(s) of "' + st.active.name + '" left out'; append(__sm); window.__omwSpSafeMode = { left: on.length, profile: st.active.name }; try { console.info(__sm); } catch(e){} } return; }
            if (!on.length) return;
            StreamFS.init();
            var ok = await window.OmwSpMods.mountMods(on, function(p, h, n){ StreamFS.mountLocal(p, h, n); },
