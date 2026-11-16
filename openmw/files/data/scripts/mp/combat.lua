@@ -389,7 +389,9 @@ combat.handlers.MP_CombatSpellHit = function(data)
     end
     -- OT3-269: a player's spell on an original that forks is withheld; the fight forks and the
     -- next cast from the attacker is routed to the variant by the server.
-    if combat.forkGate(victim, data.attackerId) then
+    -- OT3-550: only a cast that harms is an attack: a heal or a cure lands on the shared actor,
+    -- as vanilla starts no fight over a spell with no harmful effect.
+    if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then
         print(string.format('[mp] %s: spell from player %s withheld, fight forks', tostring(victim.recordId), tostring(data.attackerId)))
         return
     end
@@ -650,6 +652,29 @@ function combat.onForkHit(data)
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
     combat.requestFork(data.actor, pid, hp)
+end
+
+-- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the
+-- beneficial filter in MP_CombatSpellHit does)? `effects` = the record's effect list (default:
+-- looked up by the spell id). A cast its sender calls beneficial lands only its harmless effects;
+-- an effect whose record cannot be read counts as harmful (the fork stays the safe side).
+function combat.castHarms(data, effects)
+    if type(data) ~= 'table' or data.beneficial == true then return false end
+    effects = effects or sourceEffects(worldmp.toLocal(data.spellId))
+    if type(effects) ~= 'table' then return true end
+    local picked = {}
+    if type(data.indexes) == 'table' and #data.indexes > 0 then
+        for _, i in ipairs(data.indexes) do
+            if type(i) == 'number' and effects[i + 1] then picked[#picked + 1] = effects[i + 1] end
+        end
+    else
+        for _, e in ipairs(effects) do picked[#picked + 1] = e end
+    end
+    for _, e in ipairs(picked) do
+        local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
+        if not okH or harmful ~= false then return true end
+    end
+    return false
 end
 
 -- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).

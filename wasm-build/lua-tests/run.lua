@@ -7992,7 +7992,21 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua routes mpForkHit to combat.onForkHit', gl:find('combat.onForkHit(data)', 1, true) ~= nil)
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
-  check('MP_CombatSpellHit asks forkGate after the licence check', cb:find('if combat.forkGate(victim, data.attackerId) then', 1, true) ~= nil)
+  check('MP_CombatSpellHit asks forkGate after the licence check, for a harmful cast only (OT3-550)',
+    cb:find('if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then', 1, true) ~= nil)
+  -- OT3-550: a heal or a cure on a peaceful NPC is no attack: it never forks into a fight.
+  env.core.magic = env.core.magic or {}
+  env.core.magic.effects = { records = { restorehealth = { harmful = false }, curecommondisease = { harmful = false },
+    firedamage = { harmful = true } } }
+  local heal = { { id = 'restorehealth' } }
+  local mixed = { { id = 'firedamage' }, { id = 'restorehealth' } }
+  check('OT3-550: a heal harms nobody', combat.castHarms({ spellId = 'x' }, heal) == false)
+  check('OT3-550: a cure harms nobody', combat.castHarms({ spellId = 'x' }, { { id = 'curecommondisease' } }) == false)
+  check('OT3-550: a fire bite harms', combat.castHarms({ spellId = 'x' }, { { id = 'firedamage' } }) == true)
+  check('OT3-550: a mixed cast harms; only its heal index does not', combat.castHarms({ spellId = 'x' }, mixed) == true
+    and combat.castHarms({ spellId = 'x', indexes = { 1 } }, mixed) == false and combat.castHarms({ spellId = 'x', indexes = { 0 } }, mixed) == true)
+  check('OT3-550: a cast its sender calls beneficial lands no harm', combat.castHarms({ spellId = 'x', beneficial = true }, mixed) == false)
+  check('OT3-550: an unreadable effect counts as harmful', combat.castHarms({ spellId = 'x' }, { { id = 'nosuch' } }) == true)
   holder = false
   check('a peer that does not hold the cell never asks', combat.requestFork({ id = 'z', recordId = 'x', isValid = function() return true end }, 3) == false)
 end
