@@ -6895,9 +6895,44 @@ do
 
   check('hpBar draws the party member health', np.hpBar({ 60, 60 }) == '[||||||||]' and np.hpBar({ 0, 60 }) == '[........]' and np.hpBar(nil) == nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
-  check('global.lua hands the sneak posture bit to the plates', gl:find('sneak = sneak or nil }', 1, true) ~= nil)
+  check('global.lua hands the sneak posture bit to the plates', gl:find('sneak = sneak or nil, level = tr.level, friend = tr.friend }', 1, true) ~= nil)
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua feeds the party frame to the plates', pls:find('if plates then plates.setParty(m) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.nameplates'] = nil
+end
+-- OT3-504 (presence #4): level and friend cue on the plate, as the server sent them for this viewer.
+print('nameplates.lua -- level and friend cue (OT3-504)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('nameLine: plain, with level, with friend cue, junk level ignored',
+    np.nameLine('Ann') == 'Ann' and np.nameLine('Ann', 12) == 'Ann - Lv 12' and np.nameLine('Ann', 12, true) == 'Ann - Lv 12 (friend)'
+    and np.nameLine('Ann', nil, true) == 'Ann (friend)' and np.nameLine('Ann', 0) == 'Ann' and np.nameLine('Ann', 'x') == 'Ann')
+  local els = {}
+  local pl = np.new({ now = function() return 0 end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+    posOf = function(o) return o.pos end, project = function(x, y) return x, y end,
+    create = function()
+      local e = {}
+      e.show = function(txt, x, y, style) e.txt, e.style, e.vis = txt, style, true end
+      e.hide = function() e.vis = false end
+      e.destroy = function() end
+      els[#els + 1] = e
+      return e
+    end })
+  pl.setPlates({ { id = 1, name = 'Ann', title = 'Apprentice', level = 7, friend = true, obj = { pos = { x = 100, y = 0, z = 0 } } },
+    { id = 2, name = 'Bob', level = 3, obj = { pos = { x = 200, y = 0, z = 0 } } },
+    { id = 3, name = 'Cid', obj = { pos = { x = 300, y = 0, z = 0 } } } })
+  pl.setParty({ [2] = { hp = { 10, 10 } } })
+  pl.update(0.2)
+  local by = {}
+  for _, e in ipairs(els) do if e.vis then by[e.txt:match('^(%a+)')] = e end end
+  check('a friend: level, "(friend)", title kept, friend colour', by.Ann and by.Ann.txt == 'Ann - Lv 7 (friend)\nApprentice' and by.Ann.style == 'friend', by.Ann and by.Ann.txt)
+  check('a party member: level, bar, party colour wins', by.Bob and by.Bob.txt == 'Bob - Lv 3\n[||||||||]' and by.Bob.style == 'party', by.Bob and by.Bob.txt)
+  check('a stranger the server sent nothing for: name only', by.Cid and by.Cid.txt == 'Cid' and by.Cid.style == 'plate')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua keeps a level/friend-only PlayerTitles row (no faction needed)',
+    gl:find("if type(row) == 'table' and type(row.id) == 'number' then", 1, true) ~= nil and gl:find("friend = row.friend == true or nil", 1, true) ~= nil)
+  check('global.lua re-sends the plates when a level or friend cue changes', gl:find("tostring(tr.level) .. (tr.friend and ':f' or '')", 1, true) ~= nil)
   package.loaded['scripts.mp.nameplates'] = nil
 end
 -- OT3-450: chat bubbles over the speaker's plate.

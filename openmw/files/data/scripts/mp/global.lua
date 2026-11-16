@@ -1248,7 +1248,7 @@ end
 -- title changed (a GameObject cannot be hashed, so the signature is ids + titles).
 local plateState = { titles = {}, sig = nil }
 local function rankTitle(t)
-    if not t then return nil end
+    if not t or t.faction == nil then return nil end
     local ok, name = pcall(function() return core.factions.records[t.faction].ranks[t.rank].name end)
     return ok and name or nil
 end
@@ -1264,8 +1264,10 @@ local function pushNameplates()
         local title = rankTitle(plateState.titles[id])
         -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
         local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
-        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil }
+        local tr = plateState.titles[id] or {}
+        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil, level = tr.level, friend = tr.friend }
         parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
+            .. ':' .. tostring(tr.level) .. (tr.friend and ':f' or '')
     end
     table.sort(parts)
     local sig = table.concat(parts, ',')
@@ -2148,7 +2150,13 @@ local eventHandlers = {
     MP_PlayerTitles = function(data)
         local t = {}
         for _, row in ipairs(data.titles or {}) do
-            if type(row) == 'table' and type(row.id) == 'number' and row.faction then t[row.id] = { faction = row.faction, rank = row.rank } end
+            -- OT3-504: a row may carry only a level and/or a friend cue (the server decides, per
+            -- viewer, who may see a level: [presence] plateLevel).
+            if type(row) == 'table' and type(row.id) == 'number' then
+                local lvl = tonumber(row.level)
+                t[row.id] = { faction = row.faction, rank = row.rank,
+                    level = (lvl and lvl >= 1 and lvl < 1e6) and math.floor(lvl) or nil, friend = row.friend == true or nil }
+            end
         end
         plateState.titles = t
         plateState.sig = nil -- resend with the new titles

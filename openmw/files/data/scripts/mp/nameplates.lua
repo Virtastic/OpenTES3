@@ -18,6 +18,17 @@ M.RATE = 0.1
 M.HEAD_Z = 120 -- above the body's origin (feet) to above the head
 M.BODY_Z = 60 -- OT3-294: over a body lying on the floor
 
+-- OT3-504 (presence #4): the name line carries the level and the friend cue when the server
+-- sent them for this viewer ([presence] plateLevel decides who may see a level; the friend cue
+-- reaches only the friend). Text, so the cue is not colour-only.
+function M.nameLine(name, level, friend)
+    local s = tostring(name or '?')
+    local l = tonumber(level)
+    if l and l >= 1 then s = s .. ' - Lv ' .. math.floor(l) end
+    if friend then s = s .. ' (friend)' end
+    return s
+end
+
 -- OT3-294: `status` ("Downed") replaces the title line while it applies.
 function M.label(name, title, status)
     name = tostring(name or '?')
@@ -36,7 +47,7 @@ end
 -- Colours: parchment for a plain plate/down, gold for held or help (never red vs green).
 M.BAR = 10
 M.HELP_S = 6
-M.STYLE = { plate = 'plate', down = 'down', held = 'held', help = 'help', party = 'party' }
+M.STYLE = { plate = 'plate', down = 'down', held = 'held', help = 'help', party = 'party', friend = 'friend' }
 
 -- m = {bleedMs (as of `at`), total, paused, by, at, helpAt}; now in seconds. -> text, style
 function M.markerText(m, now)
@@ -267,7 +278,7 @@ function M.new(env)
                 seen[p.id] = true
                 -- A body lying down: the marker sits lower than a standing head.
                 live[#live + 1] = { id = p.id, obj = p.obj, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
-                    sneak = p.sneak == true, dz = mk and M.BODY_Z or M.HEAD_Z,
+                    sneak = p.sneak == true, dz = mk and M.BODY_Z or M.HEAD_Z, level = p.level, friend = p.friend == true,
                     pos = { x = pos.x, y = pos.y, z = pos.z + (mk and M.BODY_Z or M.HEAD_Z) } }
             end
         end
@@ -292,10 +303,10 @@ function M.new(env)
                 local txt, style = M.markerText(p.marker, t)
                 s.text, s.style, s.want = tostring(p.name or p.marker.name or 'Someone') .. '\n' .. txt, style, 1
             else
-                s.text = M.partyLabel(p.name, p.title, p.status, member)
+                s.text = M.partyLabel(M.nameLine(p.name, p.level, p.friend), p.title, p.status, member)
                 local b = self.bubbles[p.id]
                 if b and t - b.at >= 0 and t - b.at < M.BUBBLE_S then s.text = b.text .. '\n' .. s.text end
-                s.style = member and M.STYLE.party or M.STYLE.plate
+                s.style = member and M.STYLE.party or (p.friend and M.STYLE.friend) or M.STYLE.plate
                 local dx, dy, dz = p.pos.x - cam.x, p.pos.y - cam.y, p.pos.z - cam.z
                 local st = env.stealthOf and p.obj and env.stealthOf(p.obj) or nil
                 if st or p.sneak then st = st or {}; st.sneak = p.sneak end
@@ -415,6 +426,8 @@ function M.engineEnv()
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
         -- OT3-278: a party member, pale blue (distinct from parchment and gold by lightness too).
         party = util.color.rgb(0.62, 0.82, 1.0),
+        -- OT3-504: a friend outside the party, pale lavender (the "(friend)" text carries it too).
+        friend = util.color.rgb(0.84, 0.76, 1.0),
     }
     local okT, types = pcall(require, 'openmw.types')
     local okN, nearby = pcall(require, 'openmw.nearby')

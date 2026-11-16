@@ -973,7 +973,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let worldPeerImpl: () => Player | undefined = () => undefined;
   // OT3-99: faction titles for nameplates (PlayerTitles, on change).
   const titles = new Titles({ roster, factionsOf: (p) => playerStore.getCached(p.charId)?.factions,
-    unverifiedOf: (p) => playerStore.getCached(p.charId)?.factionsUnverified }); // OT3-278
+    unverifiedOf: (p) => playerStore.getCached(p.charId)?.factionsUnverified, // OT3-278
+    // OT3-504: level and friend cue on plates, per recipient ([presence] plateLevel / friendCue).
+    levelOf: (p) => playerStore.getCached(p.charId)?.stats?.level,
+    plateLevel: config.presence?.plateLevel, friendCue: config.presence?.friendCue,
+    partyOf: (a) => { const party = socialStore.partyOf(a); return party ? new Set(party.members) : undefined; },
+    friendsOf: (a) => new Set(socialStore.friendsOf(a).map((f) => f.account)) });
   // OT3-105: busy players (menus, dialogue). The world peer is told every edge.
   // OT3-278: one presence rule (windows, hidden tab, cell load; core/busy.ts). Every region peer
   // that may hold an avatar of the player is told; viewers get the nameplate marks.

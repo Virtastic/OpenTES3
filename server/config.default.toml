@@ -224,6 +224,13 @@ pvpShield = true
 # true = movement input from a hidden tab ends its busy state. Default false: a key stuck down
 # after alt-tab is honest, so it is only counted (log busy.hidden_input).
 hiddenMoveCounts = false
+# OT3-504: who sees another player's level on their nameplate: "party" (party members only),
+# "friends" (party members and friends) or "all" (everyone in view). What a stranger may learn
+# about you is a product call; the default shows it to your party only.
+plateLevel = "party"
+# true = a friend's nameplate says "(friend)", on your screen only (the other side of the
+# friendship sees the same about you; nobody else learns of it).
+friendCue = true
 
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and
