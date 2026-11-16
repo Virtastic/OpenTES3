@@ -33,6 +33,7 @@ import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
 import { LayerGuard } from './core/layerguard';
+import { LayerRelay, type RelayMail } from './persist/layerrelay';
 import { layerIndex, layerId } from './gateway/layers';
 
 /** OT3-503: what started a layer handoff (log field; the metrics label in slice 6). */
@@ -1449,6 +1450,77 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }),
   }, { ...socialTuning, partyLeadGraceMs: config.limits.partyLeadGraceSec * 1000 });
   socialRef = social;
+
+  // OT3-503 slice 4 (layers on only): CROSS-LAYER WHISPER AND PARTY CHAT through the shared
+  // dir's mailbox (persist/layerrelay.ts). A whisper to someone the account lease places in
+  // another routed layer, and a party line for the members playing elsewhere, are posted to
+  // that layer; each layer takes its own mail every relayPollMs and delivers it here. Mutes and
+  // blocks are checked where the listener is (the shared social store answers the same in
+  // every layer). Off: nothing is opened and chat stays this process's, as before.
+  const layerRelay = layerGuard ? new LayerRelay(sharedDir) : undefined;
+  if (layerRelay) {
+    /** A whisper box's `to` (a character name, a handle, an account key or a wire id) -> an account. */
+    const whisperAccount = (to: string): { acct: string; name: string } | undefined => {
+      const wire = social.acctIn(to);
+      if (wire !== to) return { acct: wire, name: accounts.usernameOf(wire) ?? to };
+      const byChar = accounts.characterByName(to);
+      if (byChar) return { acct: byChar.key, name: byChar.name };
+      const key = accounts.keyForUsername(to) ?? (accounts.existsNow(to) ? to.toLowerCase() : undefined);
+      return key ? { acct: key, name: accounts.usernameOf(key) ?? to } : undefined;
+    };
+    chatCtx.relayWhisper = (player, to, line) => {
+      const t = whisperAccount(to);
+      const layer = t && t.acct !== player.accountKey ? otherLayerOf(t.acct) : undefined;
+      if (!t || layer === undefined) return undefined;
+      if (chatCtx.isMuted?.(t.acct, player.accountKey) !== true) {
+        try {
+          layerRelay.post(layer, 'whisper', { toAcct: t.acct, from: player.name, fromAcct: player.accountKey, text: line });
+        } catch (err) { log('warn', 'layers.relay_post_failed', { kind: 'whisper', error: String(err) }); }
+      }
+      return t.name;
+    };
+    chatCtx.relayParty = (player, msg, members) => {
+      const byLayer = new Map<string, string[]>();
+      for (const m of members) {
+        if (m === player.accountKey || roster.activeForAccount(m)?.inWorld) continue;
+        const layer = otherLayerOf(m);
+        if (layer !== undefined) byLayer.set(layer, [...(byLayer.get(layer) ?? []), m]);
+      }
+      for (const [layer, accts] of byLayer) {
+        try {
+          layerRelay.post(layer, 'party', { accounts: accts, from: player.name, fromAcct: player.accountKey, text: msg.text });
+        } catch (err) { log('warn', 'layers.relay_post_failed', { kind: 'party', error: String(err) }); }
+      }
+    };
+  }
+  const deliverRelayed = (mail: RelayMail): void => {
+    const b = mail.body;
+    const from = typeof b['from'] === 'string' ? b['from'] : '';
+    const fromAcct = typeof b['fromAcct'] === 'string' ? b['fromAcct'] : '';
+    const text = typeof b['text'] === 'string' ? b['text'] : '';
+    if (from === '' || fromAcct === '' || text === '') return;
+    const hears = (acct: unknown): Player | undefined => {
+      const p = typeof acct === 'string' ? roster.activeForAccount(acct) : undefined;
+      return p?.inWorld && chatCtx.isMuted?.(p.accountKey, fromAcct) !== true ? p : undefined;
+    };
+    if (mail.kind === 'whisper') {
+      // No fromId: player ids are per process and would name someone else here.
+      hears(b['toAcct'])?.peer.sendEvent('ChatMessage', { channel: 'whisper', from, text } satisfies ChatMessageBody);
+    } else if (mail.kind === 'party' && Array.isArray(b['accounts'])) {
+      for (const acct of b['accounts']) {
+        const p = hears(acct);
+        // Still in the speaker's party now (a kick between post and take drops it).
+        if (p && socialStore.partyOf(p.accountKey)?.members.includes(fromAcct)) {
+          p.peer.sendEvent('ChatMessage', { channel: 'party', from, text } satisfies ChatMessageBody);
+        }
+      }
+    }
+  };
+  const relayTimer = layerRelay ? setInterval(() => {
+    try { for (const m of layerRelay.take(worldId)) deliverRelayed(m); }
+    catch (err) { log('warn', 'layers.relay_take_failed', { error: String(err) }); } // SQLITE_BUSY: next poll
+  }, config.gateway.layers!.relayPollMs) : undefined;
+  relayTimer?.unref();
 
   const trades = new Trades({
     findByName: (name) => roster.findByName(name),
@@ -3711,6 +3783,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       schedule.stop();
       restartCountdown.stop();
       clearInterval(pluginTick);
+      if (relayTimer) clearInterval(relayTimer); // OT3-503
       clearInterval(itemSourceTick);
       clearInterval(econTick);
       for (const u of econUnhooks) u();
@@ -3782,6 +3855,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       await cellStore.close();
       await recordStore.close();
       layerLeases?.close(); // OT3-503: after the last fenced write (playerStore.close above)
+      layerRelay?.close();
       // The disconnects above parked every in-world session: hand them to the next process.
       try { const n = resume.save(resumeFile); if (n > 0) log('info', 'resume.saved', { tickets: n }); }
       catch (err) { log('warn', 'resume.save_failed', { error: String(err) }); }

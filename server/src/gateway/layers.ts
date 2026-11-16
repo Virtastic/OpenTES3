@@ -29,9 +29,11 @@ export interface LayerSettings {
   hardCap: number;
   /** How long a placement holds an account to its layer after the last placement/renewal. */
   leaseSec: number;
+  /** How often a layer takes its cross-layer whisper/party mail (persist/layerrelay.ts). */
+  relayPollMs: number;
 }
 
-export const LAYER_DEFAULTS: LayerSettings = { enabled: false, maxLayers: 2, softCap: 150, hardCap: 200, leaseSec: 900 };
+export const LAYER_DEFAULTS: LayerSettings = { enabled: false, maxLayers: 2, softCap: 150, hardCap: 200, leaseSec: 900, relayPollMs: 500 };
 
 export function parseLayerSettings(raw: unknown): LayerSettings {
   if (raw === undefined || raw === null) return { ...LAYER_DEFAULTS };
@@ -44,7 +46,7 @@ export function parseLayerSettings(raw: unknown): LayerSettings {
     if (typeof o.enabled !== 'boolean') throw new Error('[gateway.layers] enabled must be true or false');
     out.enabled = o.enabled;
   }
-  const int = (k: 'maxLayers' | 'softCap' | 'hardCap' | 'leaseSec', lo: number, hi: number): void => {
+  const int = (k: 'maxLayers' | 'softCap' | 'hardCap' | 'leaseSec' | 'relayPollMs', lo: number, hi: number): void => {
     const v = o[k];
     if (v === undefined) return;
     if (!Number.isInteger(v) || (v as number) < lo || (v as number) > hi) throw new Error(`[gateway.layers] ${k} must be an integer ${lo}..${hi}`);
@@ -54,6 +56,7 @@ export function parseLayerSettings(raw: unknown): LayerSettings {
   int('softCap', 1, 10_000);
   int('hardCap', 1, 10_000);
   int('leaseSec', 10, 86_400);
+  int('relayPollMs', 50, 10_000);
   if (out.hardCap < out.softCap) throw new Error('[gateway.layers] hardCap must be >= softCap');
   return out;
 }

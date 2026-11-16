@@ -119,6 +119,7 @@ maxLayers = 2     # 1..16, layer 0 included
 softCap = 150     # no new placements past this unless with party/friends
 hardCap = 200     # nobody past this, not even a party (a held account still returns)
 leaseSec = 900
+relayPollMs = 500 # cross-layer whisper/party mail poll (slice 4)
 ```
 
 ## 6. The hard parts (remaining slices)
@@ -231,7 +232,18 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
      layerDrain}` on the platform channel (`/admin/api/action`, serverToken, loopback), run as
      `/layer` by the actor `(platform)` and audited as such.
    Tests: `server/test/layertriggers.test.ts`, `staff-outrank.test.ts` (`/layer move`).
-4. Cross-layer whisper and party chat through the gateway relay.
+4. **Done: cross-layer whisper and party chat** through a mailbox in the shared dir
+   (`server/src/persist/layerrelay.ts`, `<shared>/layerrelay.db`), not the gateway: every layer
+   already shares the dir on one box, so the relay needs no new channel or credential and keeps
+   working while the gateway restarts. A whisper whose recipient is not in this layer is looked
+   up (character name, handle, account key or wire id) and, when the account lease places it in
+   another routed layer, posted there; the sender's echo is the local one, and a mute or block
+   drops it silently. A party line is delivered locally and posted once per other layer holding
+   members. Each layer takes its own mail every `relayPollMs` (default 500 ms) in one
+   `BEGIN IMMEDIATE` (at most once), checks mutes and that the listener is still in the
+   speaker's party, and delivers without `fromId` (ids are per process). Mail older than a
+   minute is dropped, not delivered out of context. Local chat (say, world, global, novice)
+   stays per layer by design. Tests: `server/test/layerchat.test.ts`.
 5. Layer-aware staff tools and dashboard; per-layer `cpuCores`; per-layer metrics labels.
 6. A harness scenario with two layers (layer 0 at a tiny `softCap`).
 7. Hub overflow copies with the `cell` lease (only if section 1 measures a hub-specific overload).

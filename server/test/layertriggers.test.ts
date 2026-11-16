@@ -125,7 +125,7 @@ test('/layer: status, where, move (outrank, reason, audit), drain (rank 2)', asy
   const row = w1.admin.auditRecent(5, { cmd: 'layer' }).find((r) => r.outcome === 'ok');
   assert.ok(row, 'the move is in admin_audit');
   assert.equal(row.reason, 'rebalance');
-  assert.equal(row.fields['to'], L0);
+  assert.equal(row.fields?.['to'], L0);
 
   assert.equal((await w1.admin.execRec(staff(1), 'layer', ['drain', L0, '--', 'retire'])).why, 'minrank', 'drain is rank 2');
   const drained = await w1.admin.exec(staff(2), 'layer', ['drain', L0, '--', 'retire layer 1']);

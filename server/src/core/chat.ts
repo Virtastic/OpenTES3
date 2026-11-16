@@ -29,6 +29,12 @@ export interface ChatContext {
   noviceOk?(player: Player): boolean;
   // OT3-185: the public-channel filter (makeChatFilter). Absent = no filtering.
   filter?(line: string): string;
+  // OT3-503 (layers, off by default): a whisper to someone playing in ANOTHER layer of the
+  // world. Returns the name to echo when it was relayed (a mute drops it silently, as here),
+  // undefined when `to` plays in no other layer. Absent = one world process.
+  relayWhisper?(player: Player, to: string, line: string): string | undefined;
+  // OT3-503: a party line, for the members who are not in this layer (the relay picks them out).
+  relayParty?(player: Player, msg: ChatMessageBody, members: readonly string[]): void;
 }
 
 // OT3-185: mask listed words (whole words, any case) and links on PUBLIC channels. Party and
@@ -220,6 +226,17 @@ function deliverWhisper(
     return;
   }
   if (!target || !target.inWorld) {
+    // OT3-503: in another layer of the world? The relay carries it there (the sender's echo is
+    // the same as for a local whisper, a mute there drops it silently).
+    const relayed = ctx.relayWhisper?.(player, toAcct, line);
+    if (relayed !== undefined) {
+      recordChat(mod, player, 'whisper', line);
+      player.peer.sendEvent('ChatMessage', {
+        channel: 'whisper', from: player.name, fromId: player.id, to: relayed, text: line,
+      } satisfies ChatMessageBody);
+      log('info', 'chat.whisper', { from: player.name, to: relayed, chars: line.length, relayed: true });
+      return;
+    }
     serverWhisper(player, `Nobody called ${toAcct} is online here.`);
     return;
   }
@@ -337,6 +354,8 @@ export function handleChatSend(
         p.peer.sendEvent('ChatMessage', m);
       }
     });
+    // OT3-503: members playing in another layer hear it through the relay.
+    if (channel === 'party') ctx.relayParty?.(player, msg, members);
   } else if (channel === 'novice') {
     fanOut(msg, (m) => {
       for (const p of ctx.roster.inWorld()) {
