@@ -212,8 +212,16 @@ export default async function run(ctx) {
     lastBefore = await countOf(a, ARROW); // the owner's count as this shot's press goes out
     const held = a.mouseHold(1500);
     if (shots === 0) {
+      // OT3-635: under the WoW model (clientAuthority, the default) the owner gets no self-state
+      // stream unless a move is refused, so selfFlags never fills; the peer's avatar logs each
+      // edge of its use control instead ("[mp] avatar use press:"). Either proves the draw.
+      const pressesNow = () => (typeof ctx.peerLogTail === 'function' ? String(ctx.peerLogTail(400_000)).split(String.fromCharCode(10)).filter((l) => l.includes('[mp] avatar use press:')).length : 0);
+      const press0 = pressesNow();
       try {
-        await a.waitFor('(Number(window.omw.state.selfFlags||0) & 8) === 8', 10_000, 'the avatar reports drawing the bow (use bit on the state stream)');
+        for (const until = Date.now() + 10_000; ; await new Promise((r) => setTimeout(r, 250))) {
+          if ((Number(await a.eval('window.omw.state.selfFlags||0')) & 8) === 8 || pressesNow() > press0) break;
+          if (Date.now() > until) throw new Error('timeout (10000ms) waiting for: the avatar reports drawing the bow (use bit on the state stream, or an avatar use press on the peer)');
+        }
       } catch (e) {
         await held;
         ctx.log(`no draw seen: pose=${await a.eval('window.omw.state.pose')} selfFlags=${await a.eval('window.omw.state.selfFlags')} stance=${await a.eval('window.omw.state.stance')} divergence=${await a.eval('window.omw.state.selfDivergence')} equipped=${await a.eval('window.omw.state.equippedIds')}`);
