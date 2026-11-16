@@ -34,7 +34,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, deadExpr, hitUntil } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, toughen } from './_journey.mjs';
-import { goodbye, pickTopic, stageOf, talkTo } from './_dialogue.mjs';
+import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -80,8 +80,10 @@ export default async function run(ctx) {
   await a.cmd(`mwscript:${BRALLION}:Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`);
   await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(ROOM)}`, LONG, `A never reached ${ROOM} (cell "${await cellOf(a)}")`);
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(STACEY)}]`, LONG, 'A sees Stacey');
+  // Taught to the engine BEFORE the window opens (teachTopic): learntopic: only feeds the topic
+  // sync, and the window reads its topic list when it opens, so it was never offered.
+  await teachTopic(a, TOPIC);
   await talkTo(ctx, a, STACEY);
-  await a.cmd(`learntopic:${TOPIC}`);
   const r = await pickTopic(a, TOPIC);
   await a.waitFor(hasExpr('journalEngine', QUEST, 120), STEP, `Stacey's answer did not write ${QUEST} 120 (INFO ${r.info}, stage ${await stageOf(a, QUEST)})`);
   await goodbye(a).catch(() => {});
