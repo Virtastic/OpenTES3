@@ -3042,6 +3042,32 @@ local eventHandlers = {
         local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
         if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
     end,
+    -- OT3-614: gscript:<id>[:<nonce>] -- a GLOBAL script's state as the engine holds it, read in this
+    -- handler (no MWScript compile, no dialogue result, no delayed action): mirror globalScript =
+    -- {id, nonce, present, running, vars = {lowercased name = value}}. The same binding quests.lua's
+    -- diff and restore of OT3-278 use, so it is the state the product files and restores. s427
+    -- read Strong_Build1_H.daysPassed through `Set <scratch> to <script>.<var>` on Fargoth: a
+    -- loaded lane twice never saw the scratch move, which could not tell "not running" from
+    -- "never read".
+    mpTestGlobalScript = function(data)
+        local id = tostring(data.id or '')
+        local out = { id = id, nonce = tostring(data.nonce or ''), present = false, running = false, vars = {} }
+        local okG, script = pcall(function() return world.mwscript.getGlobalScript(id) end)
+        if okG and script then
+            out.present = true
+            local okR, running = pcall(function() return script.isRunning end)
+            out.running = okR and running == true
+            pcall(function()
+                for k, v in pairs(script.variables) do
+                    if type(k) == 'string' and type(v) == 'number' and v == v then out.vars[string.lower(k)] = v end
+                end
+            end)
+        elseif not okG then
+            out.error = tostring(script)
+        end
+        mp.set('globalScript', json.encode(out))
+        print(string.format('[mp] mpTestGlobalScript: %s present=%s running=%s', id, tostring(out.present), tostring(out.running)))
+    end,
 
     -- Toggle/lock/unlock the nearest content-file door (the real ref path).
     -- The nearest load door, activated by the player: the engine's own transition, with

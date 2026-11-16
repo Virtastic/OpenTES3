@@ -1596,6 +1596,10 @@ local function dispatch(cmd)
         -- ':'; the line may.
         local msRec, msLine = cmd:match('^mwscript:([^:]+):(.+)$')
         if msRec then core.sendGlobalEvent('mpTestRunScript', { id = msRec, line = msLine }) end
+        -- gscript:<script id>[:<nonce>]: publish a global script's running flag and locals, the
+        -- nonce echoed so a read knows its own answer (OT3-614, s427).
+        local gsId, gsNonce = cmd:match('^gscript:([^:]+):?(.*)$')
+        if gsId then core.sendGlobalEvent('mpTestGlobalScript', { id = gsId, nonce = gsNonce }) end
         if cmd == 'door:toggle' then core.sendGlobalEvent('mpDoorToggle', {}) end
         -- door:enter: walk through the nearest LOAD door, the way a player does (s117).
         if cmd == 'door:enter' then core.sendGlobalEvent('mpDoorEnter', {}) end

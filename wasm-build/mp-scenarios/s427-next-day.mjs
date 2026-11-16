@@ -17,17 +17,20 @@
 //   - the PARTY: the same two members, A still the leader, B still the synced story anchor
 //     (PartySync before the logout).
 //
-// HOW A SCRIPT LOCAL IS READ: no mirror carries one. The test-build mwscript: hook runs one
-// MWScript line as Fargoth's dialogue result (s209): `Set abelmawiaCounter to
-// Strong_Build1_H.daysPassed` copies it into a global nothing in Seyda Neen touches, and the
-// globalVars mirror shows it. The scratch global is set to -1 first, so a stale value cannot
-// pass for a read.
+// HOW A SCRIPT LOCAL IS READ (OT3-614): the test-build gscript:<id>:<nonce> hook reads
+// world.mwscript.getGlobalScript(id) in its own handler (the binding OT3-278's diff and restore
+// use) and publishes the globalScript mirror {id, nonce, present, running, vars}. The read says
+// whether the script runs, not only its value. It replaces `Set abelmawiaCounter to
+// Strong_Build1_H.daysPassed` run as Fargoth's dialogue result into a scratch global: sweep 3
+// (attempt 1, before the night) and sweep 4 (34ad269c, after it) dispatched that line 4-6 times
+// on a lane at ~0.3 fps with no compile or DelayedAction error and the scratch never left -1, so
+// "the script is not running" and "the hook could not read it" were one NaN.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - the mwscript: hook compiles `StartScript Strong_Build1_H`, `Set Strong_Build1_H.daysPassed
-//     to 3` and the read line (member access to a GLOBAL script by name). Checked BEFORE the
-//     logout: if the first read does not return 3 the scenario fails there and says the hook,
-//     not the product, is the problem.
+//   - the mwscript: hook runs `StartScript Strong_Build1_H` and `Set Strong_Build1_H.daysPassed
+//     to 3` (member access to a GLOBAL script by name; both worked in sweeps 3 and 4). Checked
+//     BEFORE the logout: if the first read does not return 3 the scenario fails there and says
+//     the hook, not the product, is the problem.
 //   - the client's 5 s global-script diff has sent the changed local within 15 s.
 //   - [sharing] scriptClasses is OFF (the default): with it ON a world-class script is the
 //     peer's and never stored on the character, and this scenario does not apply.
@@ -38,7 +41,7 @@
 // SWEEP 3 (1e15ed9f): the hook lines compile and work (the retry read 3 before and after the
 // night); the first attempt's single read never reached the mirror on a loaded lane, so the
 // read is resent. The party leader is compared by NAME: its wire id is re-keyed at each boot.
-// RETAIL DATA + an engine baked with TEST_HOOKS=1.
+// RETAIL DATA + an engine baked with TEST_HOOKS=1 (and OT3-614's gscript: hook).
 import assert from 'node:assert/strict';
 import { BOOT, FARGOTH, RETAIL, acctName, memberAcct, partyUp } from './_phase.mjs';
 import { STEP, LONG, countOf, factionOf, give, globalOf, hasExpr, joinFresh, partyOf, partySizeExpr, stageOf } from './_journey.mjs';
@@ -49,7 +52,6 @@ export const timeoutMs = 30 * 60_000;
 const QUEST = 'a1_2_antabolisinformant', STORY = 'FreedSlavesCounter', RENT = 'Rent_Balmora_Eight';
 const FACTION = 'fighters guild', RANK = 2;
 const SCRIPT = 'Strong_Build1_H', LOCAL = 'daysPassed', LOCAL_VALUE = 3, BUILT_QUEST = 'hh_stronghold';
-const SCRATCH = 'abelmawiaCounter';
 const VALS = { a: { stage: 10, story: 7, rent: 1, item: 'iron dagger' }, b: { stage: 1, story: 3, rent: 0, item: 'iron longsword' } };
 
 async function write(c, v) {
@@ -60,24 +62,40 @@ async function write(c, v) {
   await c.waitFor(hasExpr('globalVars', STORY, v.story), STEP, `${c.name}: ${STORY} = ${v.story}`);
   await c.waitFor(hasExpr('globalVars', RENT, v.rent), STEP, `${c.name}: ${RENT} = ${v.rent}`);
 }
-/** The running script's local, through the scratch global (see the header). NaN when unreadable.
- *  The read line is SENT AGAIN every 8 s for up to 40 s (it only copies, so a second run is
- *  harmless): sweep 3 (1e15ed9f, a loaded lane, frames of several seconds) ran it once, it never
- *  reached the mirror in 15 s, and the retry of the same scenario read 3 with the same lines. */
-async function readLocal(ctx, c) {
-  await c.cmd(`gvar:${SCRATCH}:-1`);
-  await c.waitFor(hasExpr('globalVars', SCRATCH, -1), STEP, `${c.name}: the scratch global ${SCRATCH} never read -1 (gvar: hook)`);
+/** The script's state as the engine holds it (OT3-614): the gscript: hook publishes the
+ *  globalScript mirror {id, present, running, vars} from world.mwscript.getGlobalScript in the
+ *  hook's own handler, the binding OT3-278's diff and restore use. null when the hook never
+ *  answered (an engine baked before it). Resent every 8 s for up to 40 s (a loaded lane).
+ *  Sweeps 3 (attempt 1, before the night) and 4 (after it) read the local through
+ *  `Set <scratch global> to Strong_Build1_H.daysPassed` run as Fargoth's dialogue result: the
+ *  hook line was dispatched 4-6 times, no compile or DelayedAction error, and the scratch never
+ *  left -1 on a lane at ~0.3 fps, so "not running" and "never read" looked the same. */
+async function probeScript(ctx, c) {
+  const want = SCRIPT.toLowerCase();
+  const nonce = String(Date.now() % 1e9);
   for (const until = Date.now() + 40_000; Date.now() < until;) {
-    await c.cmd(`mwscript:${FARGOTH.id}:Set ${SCRATCH} to ${SCRIPT}.${LOCAL}`);
+    await c.cmd(`gscript:${SCRIPT}:${nonce}`);
     for (const again = Math.min(until, Date.now() + 8_000); Date.now() < again;) {
-      const v = await globalOf(c, SCRATCH);
-      if (v !== -1 && v !== undefined) return Number(v);
+      const raw = await c.eval('window.omw.state.globalScript||""');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (String(p.id).toLowerCase() === want && String(p.nonce) === nonce) return p; // this read's answer
+      }
       await ctx.sleep(500);
     }
   }
-  return NaN;
+  return null;
 }
-const hookLog = (c) => c.logMatches(/mpTestRunScript|script error|compil|Dialogue error|DelayedAction/i).slice(-4).join(' | ') || 'no hook line in the console';
+/** The running script's local (NaN when the hook did not answer, or the script is not running). */
+async function readLocal(ctx, c) {
+  const p = await probeScript(ctx, c);
+  c.__s427Probe = p;
+  if (!p || !p.running) return NaN;
+  const v = (p.vars || {})[LOCAL.toLowerCase()];
+  return typeof v === 'number' ? v : NaN;
+}
+const probeSaid = (c) => (c.__s427Probe ? JSON.stringify(c.__s427Probe) : 'no globalScript answer to gscript: (an engine baked before OT3-614?)');
+const hookLog = (c) => c.logMatches(/mpTestRunScript|mpTestGlobalScript|script error|compil|Dialogue error|DelayedAction/i).slice(-4).join(' | ') || 'no hook line in the console';
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -112,7 +130,7 @@ export default async function run(ctx) {
     localBefore = await readLocal(ctx, a);
   }
   assert.equal(localBefore, LOCAL_VALUE,
-    `SCENARIO ASSUMPTION, not a product failure: the mwscript: hook could not set or read ${SCRIPT}.${LOCAL} (read ${localBefore}, wanted ${LOCAL_VALUE}); console: ${hookLog(a)}`);
+    `SCENARIO ASSUMPTION, not a product failure: the mwscript: hook could not set or read ${SCRIPT}.${LOCAL} (read ${localBefore}, wanted ${LOCAL_VALUE}; probe ${probeSaid(a)}); console: ${hookLog(a)}`);
   ctx.log(`A runs ${SCRIPT} with ${LOCAL} = ${localBefore}`);
 
   // --- the party: A leads, B is the synced anchor.
@@ -158,9 +176,9 @@ export default async function run(ctx) {
     if (local >= LOCAL_VALUE) break;
     await ctx.sleep(3_000); // GlobalScriptsSync starts it, the locals are put back once it runs
   }
-  ctx.log(`${SCRIPT}.${LOCAL} on A after the night: ${local} (console: ${a.logMatches(/\[mp\] (started \d+ campaign global scripts|global script vars)/).slice(-2).join(' | ') || 'no global-script line'})`);
+  ctx.log(`${SCRIPT}.${LOCAL} on A after the night: ${local} (probe ${probeSaid(a)}; console: ${a.logMatches(/\[mp\] (started \d+ campaign global scripts|global script vars)/).slice(-2).join(' | ') || 'no global-script line'})`);
   assert.ok(local === LOCAL_VALUE || local === LOCAL_VALUE + 1,
-    `A's ${SCRIPT}.${LOCAL} is ${local} after the night, not ${LOCAL_VALUE} (or ${LOCAL_VALUE + 1} past a game midnight): ${local === 1 ? 'the script restarted from scratch, its locals were not restored' : Number.isNaN(local) ? 'the script is not running, or the hook could not read it: ' + hookLog(a) : 'unexpected value'}`);
+    `A's ${SCRIPT}.${LOCAL} is ${local} after the night, not ${LOCAL_VALUE} (or ${LOCAL_VALUE + 1} past a game midnight): ${local === 1 ? 'the script restarted from scratch, its locals were not restored' : !a.__s427Probe ? 'the gscript: hook never answered: ' + hookLog(a) : !a.__s427Probe.running ? 'the script is not running after the night (GlobalScriptsSync did not start it): ' + probeSaid(a) : 'unexpected value: ' + probeSaid(a)}`);
   assert.equal(await stageOf(a, BUILT_QUEST), undefined, `${BUILT_QUEST} was written: the stronghold script ran past its day count`);
 
   // The party and its anchor.

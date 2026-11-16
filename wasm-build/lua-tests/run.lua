@@ -14613,6 +14613,90 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- ============================== OT3-614: gscript: reads a global script's state in the handler (s427)
+print('OT3-614 -- gscript:<id>:<nonce> publishes a global script\'s running flag and locals, test builds only')
+do
+  for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json', 'scripts.mp.objects', 'scripts.mp.actors',
+      'scripts.mp.combat', 'scripts.mp.quests', 'scripts.mp.world', 'scripts.mp.admin', 'scripts.mp.reconcile', 'scripts.mp.avatars' }) do
+    package.loaded[m] = nil
+  end
+  local env = stubs.install({})
+  local anything
+  local mt = {}
+  mt.__index = function() return anything end
+  mt.__call = function() return anything end
+  mt.__add = function() return 0 end; mt.__sub = mt.__add; mt.__mul = mt.__add; mt.__div = mt.__add
+  mt.__unm = function() return 0 end
+  mt.__concat = function(a, b) return tostring(type(a) == 'table' and '' or a) .. tostring(type(b) == 'table' and '' or b) end
+  mt.__len = function() return 0 end
+  mt.__lt = function() return false end; mt.__le = function() return false end
+  anything = setmetatable({}, mt)
+  local function permissive(tb)
+    local old = getmetatable(tb)
+    local oldIndex = old and old.__index
+    return setmetatable(tb, { __index = function(tbl, k)
+      if oldIndex then
+        local v = type(oldIndex) == 'function' and oldIndex(tbl, k) or oldIndex[k]
+        if v ~= nil then return v end
+      end
+      return anything
+    end })
+  end
+  setmetatable(package.loaded['openmw.mp'], nil)
+  for _, name in ipairs({ 'openmw.world', 'openmw.core', 'openmw.types', 'openmw.util', 'openmw.interfaces', 'openmw.mp' }) do
+    permissive(package.loaded[name])
+  end
+  for _, sub in ipairs({ 'Actor', 'NPC', 'Item', 'Player' }) do permissive(env.types[sub]) end
+  permissive(env.core.magic); permissive(env.world.mwscript)
+  local scripts = { strong_build1_h = { running = true, vars = { daysPassed = 3, myDay = 12 } }, idle = { running = false, vars = { n = 0 } } }
+  rawset(env.world.mwscript, 'getGlobalScript', function(id)
+    local sc = scripts[string.lower(id)]
+    if not sc then return nil end
+    return { isRunning = sc.running, variables = sc.vars }
+  end)
+  local published = {}
+  package.loaded['openmw.mp'].set = function(k, v) published[k] = v end
+  local json = require('scripts.mp.json')
+  local ok, script = pcall(function() return assert(loadfile('./openmw/files/data/scripts/mp/global.lua'))() end)
+  check('global.lua loads for the gscript: hook', ok and type(script) == 'table', tostring(script))
+  if ok and type(script) == 'table' then
+    pcall(script.engineHandlers.onInit)
+    local h = script.eventHandlers.mpTestGlobalScript
+    check('global.lua has the mpTestGlobalScript handler', type(h) == 'function')
+    local function read(id, nonce)
+      published.globalScript = nil
+      local okH, errH = pcall(h, { id = id, nonce = nonce })
+      if not okH then return nil, tostring(errH) end
+      return published.globalScript and json.decode(published.globalScript), nil
+    end
+    local r, e = read('Strong_Build1_H', '42')
+    check('a running script: present, running, its locals by lowercased name, the nonce echoed',
+      r ~= nil and r.present == true and r.running == true and r.vars.dayspassed == 3 and r.vars.myday == 12 and r.nonce == '42',
+      tostring(e) .. ' ' .. tostring(published.globalScript))
+    r = read('idle', '7')
+    check('a script the engine holds but does not run: present, not running', r ~= nil and r.present == true and r.running == false)
+    r = read('nosuch', '8')
+    check('a script the engine does not hold: not present (not an error)', r ~= nil and r.present == false and r.running == false and r.nonce == '8')
+  end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('player.lua dispatches gscript:<id>[:<nonce>] to mpTestGlobalScript',
+    pl:find("cmd:match('^gscript:([^:]+):?(.*)$')", 1, true) ~= nil and pl:find("core.sendGlobalEvent('mpTestGlobalScript'", 1, true) ~= nil)
+  local function strip(src)
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  check('mpTestGlobalScript is blanked out of the release bake', gl:find('mpTestGlobalScript', 1, true) ~= nil and not strip(gl):find('mpTestGlobalScript', 1, true))
+  local sc = io.open('./wasm-build/mp-scenarios/s427-next-day.mjs'):read('*a')
+  check('s427 reads the stronghold counter through gscript:, not a scratch global set by a dialogue result',
+    sc:find('gscript:${SCRIPT}:${nonce}', 1, true) ~= nil and not sc:find('Set ${SCRATCH} to', 1, true))
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
