@@ -36,6 +36,19 @@ function forkrule.decide(i)
     return 'fork'
 end
 
+-- OT3-553: does an actor siding with a forked victim (its follower or escort, or the NPC it
+-- follows) join the fork to come to its aid? Exactly when a blow of the same player on it would
+-- fork: a content actor, alive, not Respawn-flagged, peaceful by default, or a story actor the
+-- player is licensed for (an unlicensed one stays out, as it is spared their blows). A hostile-
+-- by-default one already fights in the shared world. No friendly-hit grace: nobody struck it.
+function forkrule.siderJoins(i)
+    if type(i) ~= 'table' then return false end
+    local j = {}
+    for k, v in pairs(i) do j[k] = v end
+    j.follower, j.friendlyHits = nil, nil
+    return forkrule.decide(j) == 'fork'
+end
+
 -- The engine facts about `obj` the verdict needs beyond the licence (types = openmw.types).
 function forkrule.actorInfo(obj, types)
     local info = { content = false, dead = false, respawning = false, fight = 0 }

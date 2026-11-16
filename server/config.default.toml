@@ -1345,6 +1345,10 @@ releaseGraceSec = 30              # a phase whose players walked off (still onli
 # witness of its phase has Alarm >= 100, the victim's own crime id). false = no assault bounty
 # in a forked fight (the rule before OT3-540). Decision noted on OT3-540.
 forkAssaultCrime = true
+# OT3-553: the actors siding with a forked victim (who follows or escorts it, the NPC it follows)
+# join the fork and fight the attacker, as vanilla's ally aid does; each costs a variant in the
+# fork's phase (no new phase key). false = a fight in a fork is one on one (the rule before OT3-553).
+forkAllies = true
 maxGhostTargetsPerViewer = 6      # OT3-274: ghost NPCs (another phase's fight/talk/escort) one viewer sees at once, nearest first
 # TEST ONLY (OT3-209 soak): give every online character one synthetic peer-visible fact in the
 # cell they stand in (variant = hash(character) mod N), so a bot soak produces phased cells.

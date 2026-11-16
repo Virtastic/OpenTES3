@@ -3313,6 +3313,10 @@ local eventHandlers = {
     mpForkHit = function(data)
         combat.onForkHit(data)
     end,
+    -- OT3-553: an actor siding with a forked victim answered (companion.lua mpForkSider).
+    mpForkSiderYes = function(data)
+        combat.onForkSider(data)
+    end,
     mpActorCombat = function(data)
         actors.noteCombat(data and data.actor, data and data.target)
     end,

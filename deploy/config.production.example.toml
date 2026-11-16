@@ -141,6 +141,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [sharing] ownLocalScripts = ["pub_*"]   publicans' rent scripts filed per character
 # [setup]  singlePlayer = true            the front page offers single player
 # [phases] forkAssaultCrime = true        assaulting a peaceful NPC in a forked fight is vanilla's assault (OT3-540)
+# [phases] forkAllies = true              a forked victim's followers and escorts join its fight (OT3-553)
 # Capacity and hygiene:
 # [limits] maxVisiblePlayers = 50         0 = no cap (WARN)
 # [limits] peerCrashQuarantine = true     a crash-the-peer input is cut off after two crashes

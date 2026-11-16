@@ -73,6 +73,13 @@
 // written at once (one key change, instead of orphaning the variants still fighting). The kill
 // credit is not held (it is the tally, written at the death).
 //
+// OT3-553: THE VICTIM'S FRIENDS COME TO ITS AID. Vanilla actorAttacked pulls every actor siding
+// with the victim (getActorsSidingWith: who follows or escorts it, and whom it follows) into the
+// fight. A fork copies only the victim, and its friends follow the ORIGINAL, tagged out of the
+// attacker's phase, so the fight was one on one. When the peer forks a victim it asks the same
+// for each sider it finds (companion.lua mpForkSider, ActorForkRequest `allyOf`): the sider joins
+// the RUNNING fork (same id, same key, its variant fighting the attacker), never starts one, so
+// no sider of a refused fork is copied. [phases] forkAllies = false turns it off.
 // OT3-563: A COMPANION THAT TURNED ON ITS LEADER STOPS FOLLOWING. When the forked actor's original
 // follows or escorts the attacker (worldstate followedBy), onForked drops that follow (the holder's
 // package, the claim): the copy fights its leader in the fork, and nobody else's world shows the
@@ -110,6 +117,10 @@ export interface ForkRequest {
   /** OT3-547: a player's withheld blow asked for this fork (ActorForkRequest), not a script's
    *  StartCombat (OT3-358): the player struck first, and the variant replays that blow (OT3-540). */
   blow?: boolean;
+  /** OT3-553: this actor sides with `allyOf` (it follows or escorts it, or `allyOf` follows it:
+   *  vanilla getActorsSidingWith) and joins the attacker's running fork of `allyOf` to come to
+   *  its aid, as vanilla actorAttacked pulls a victim's siders into the fight. Never starts a fork. */
+  allyOf?: string;
 }
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string }
@@ -172,6 +183,8 @@ export interface ForkDeps {
   woundMs?: number;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
+  /** OT3-553: do a victim's siders join its fork ([phases] forkAllies)? Absent = true, vanilla. */
+  allies?(): boolean;
   /** OT3-563: `refKey` now fights `attacker` in a fork (a new fork or one joined). The server drops
    *  the ORIGINAL's follow of the attacker (a companion that turned on its leader stops following). */
   onForked?(attacker: ForkPlayer, cellKey: string, refKey: string): void;
@@ -255,6 +268,18 @@ export class PhaseForks {
       return 'refused';
     }
 
+    // OT3-553: a sider of a victim only ever joins the attacker's running fight with that victim,
+    // in the fork's own phase; it never starts a fork of its own (a capped or refused victim fork
+    // leaves its friends in the shared world, where nothing was hit).
+    const running = this.forkOf(p.charId, req.cellKey);
+    if (req.allyOf !== undefined) {
+      if (this.deps.allies?.() === false) { count('refused_ally_off'); return 'refused'; }
+      if (!running || running.actors.get(req.allyOf)?.state !== 'live' || this.deps.keyOf(p.charId, req.cellKey) !== running.phase) {
+        count('refused_ally_no_fork');
+        return 'refused';
+      }
+    }
+
     // OT3-363: a fight dropped a few minutes ago resumes with the wounds it left: the opponent starts
     // at the lower of the two healths (the withheld blow is already in req.hp).
     const kept = this.takeWound(p.charId, req.cellKey, req.refKey);
@@ -263,9 +288,8 @@ export class PhaseForks {
     const seed: VariantStats | undefined = hp ? { hp } : undefined;
     // OT3-540/547: a blow (not a script's StartCombat) is the player striking first; the new
     // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
-    const blow: BlowOpts = req.blow === true ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
+    const blow: BlowOpts = req.blow === true && req.allyOf === undefined ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
-    const running = this.forkOf(p.charId, req.cellKey);
     if (running && this.deps.keyOf(p.charId, req.cellKey) === running.phase) {
       const join = running.members.filter((c) => this.deps.facts(c, req.cellKey)?.[req.refKey] === undefined || c === p.charId);
       if (!this.deps.writeFacts(join, req.cellKey, req.refKey, { t: 'forked', id: running.id })) {
@@ -276,8 +300,9 @@ export class PhaseForks {
       const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
-      count('joined');
-      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase });
+      count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
+      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase,
+        ...(req.allyOf !== undefined ? { allyOf: req.allyOf } : {}) });
       this.deps.onForked?.(p, req.cellKey, req.refKey);
       return 'forked';
     }

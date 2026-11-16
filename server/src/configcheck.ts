@@ -411,6 +411,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
+    { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },
   ];
 }
 

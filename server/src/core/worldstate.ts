@@ -1646,7 +1646,12 @@ export class WorldState {
     const c = hpT instanceof Map ? finite(hpT.get('c')) : undefined;
     const b = hpT instanceof Map ? finite(hpT.get('b')) : undefined;
     const recordId = str(body.get('recordId'), MAX_RECORD_ID);
-    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, blow: true, ...(recordId ? { recordId } : {}),
+    // OT3-553: `allyOf` = the victim this actor sides with (companion.lua mpForkSider): it joins
+    // that victim's fork to come to its aid. No blow of the player's landed on it (no replay).
+    const rawAlly = body.get('allyOf');
+    const ally = rawAlly === undefined ? undefined : parseObjRef(new Map<LValue, LValue>([['ref', rawAlly]]));
+    if (ally === null) { this.invalid(player, 'ActorForkRequest'); return; }
+    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true }), ...(recordId ? { recordId } : {}),
       ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
   }
 

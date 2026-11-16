@@ -8108,6 +8108,62 @@ do
     and combat.castHarms({ spellId = 'x', indexes = { 1 } }, mixed) == false and combat.castHarms({ spellId = 'x', indexes = { 0 } }, mixed) == true)
   check('OT3-550: a cast its sender calls beneficial lands no harm', combat.castHarms({ spellId = 'x', beneficial = true }, mixed) == false)
   check('OT3-550: an unreadable effect counts as harmful', combat.castHarms({ spellId = 'x' }, { { id = 'nosuch' } }) == true)
+  -- OT3-553: a forked victim's friends come to its aid: every live non-avatar actor near it is asked
+  -- whether it sides with the victim; a yes that would fork on this player's blow joins the fork.
+  check('OT3-553 siderJoins: a peaceful content sider joins', fr.siderJoins({ content = true, fight = 30 }) == true)
+  check('OT3-553 siderJoins: a hostile-by-default sider already fights in the shared world', fr.siderJoins({ content = true, fight = 90 }) == false)
+  check('OT3-553 siderJoins: an unlicensed story sider stays out; a licensed one joins',
+    fr.siderJoins({ story = true, licensed = false, content = true }) == false and fr.siderJoins({ story = true, licensed = true, content = true }) == true)
+  check('OT3-553 siderJoins: no friendly-hit grace (nobody struck it), and a corpse, a levelled spawn or garbage never joins',
+    fr.siderJoins({ content = true, follower = true, friendlyHits = 1 }) == true and fr.siderJoins({ content = true, dead = true }) == false
+    and fr.siderJoins({ content = false }) == false and fr.siderJoins(nil) == false)
+  local vmt = {}
+  vmt.__sub = function(p, q) return setmetatable({ x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }, vmt) end
+  vmt.__index = { length = function(v) return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end }
+  local function at(x) return setmetatable({ x = x, y = 0, z = 0 }, vmt) end
+  local room, other = { isExterior = false, name = 'room' }, { isExterior = false, name = 'other' }
+  local asked = {}
+  local function actorAt(id, cell, x, extra)
+    local o = { id = id, recordId = id, contentFile = 'morrowind.esm', cell = cell, position = at(x), isValid = function() return true end,
+      sendEvent = function(self, name, body) asked[#asked + 1] = { who = self.id, name = name, body = body } end }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return o
+  end
+  local victim = actorAt('vic', room, 0)
+  local guar = actorAt('guar', room, 300)
+  local far = actorAt('far', room, 9000)
+  local elsewhere = actorAt('else', other, 10)
+  local avBody = actorAt('av9', room, 50)
+  combat.noteAvatarBody(avBody, true, 9)
+  env.world.activeActors = { victim, guar, far, elsewhere, avBody }
+  holder = true
+  env.calls.events = {}
+  local leader = actorAt('lead', room, 100)
+  combat.onForkHit({ actor = victim, attacker = avBody, damage = 10, successful = true, leaders = { leader } })
+  local whoAsked = {}
+  for _, e in ipairs(asked) do whoAsked[#whoAsked + 1] = e.who .. ':' .. e.name end
+  check('OT3-553: the fork asks the actors near the victim (not it, not an avatar, not another room, not out of range) whether they side with it',
+    table.concat(whoAsked, ',') == 'guar:mpForkSider' and asked[1].body.victim == victim and asked[1].body.playerId == 9, table.concat(whoAsked, ','))
+  local fs = forks()
+  check('OT3-553: the victim forks first, then the NPC it follows joins as its ally (allyOf, no blow, its own health)',
+    #fs == 2 and fs[1].ref == victim and fs[1].allyOf == nil and fs[2].ref == leader and fs[2].allyOf == victim and fs[2].playerId == 9
+    and fs[2].hp ~= nil and fs[2].hp.c == fs[2].hp.b, tostring(#fs))
+  combat.onForkSider({ actor = guar, victim = victim, playerId = 9 })
+  fs = forks()
+  check('OT3-553: a follower that answers yes joins the fork as the victim\'s ally', #fs == 3 and fs[3].ref == guar and fs[3].allyOf == victim)
+  check('OT3-553: an avatar never joins as a sider', combat.onForkSider({ actor = avBody, victim = victim, playerId = 9 }) == false)
+  check('OT3-553: a story sider the player is not licensed for stays out',
+    combat.onForkSider({ actor = actorAt('cc9', room, 10, { recordId = 'Crassius Curio' }), victim = victim, playerId = 9 }) == false)
+  asked = {}
+  combat.onForkHit({ actor = victim, attacker = avBody, damage = 10, successful = true })
+  check('OT3-553: no fork asked (the resend window) -> nobody is asked to side', #asked == 0)
+  local cps = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  local gls = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('OT3-553: companion.lua answers mpForkSider only when it follows or escorts the victim, and sends its NPC leaders with the hit',
+    cps:find("if followsActor(data.victim) then", 1, true) ~= nil and cps:find("core.sendGlobalEvent('mpForkSiderYes'", 1, true) ~= nil
+    and cps:find('leaders = npcLeaders(avatars)', 1, true) ~= nil)
+  check('OT3-553: global.lua routes mpForkSiderYes to combat.onForkSider', gls:find('combat.onForkSider(data)', 1, true) ~= nil)
+  check('OT3-553: a spell fork asks the siders too', cb:find('then combat.askSiders(victim, tonumber(attackerId)) end', 1, true) ~= nil)
   holder = false
   check('a peer that does not hold the cell never asks', combat.requestFork({ id = 'z', recordId = 'x', isValid = function() return true end }, 3) == false)
 end

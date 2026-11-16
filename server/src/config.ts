@@ -166,6 +166,11 @@ export interface Config {
      *  the iCrimeAttack bounty when a witness of Alarm >= 100 does. true = vanilla (the default);
      *  false = the fight in a fork raises no assault bounty (the pre-OT3-540 rule). */
     forkAssaultCrime: boolean;
+    /** OT3-553: the actors siding with a forked victim (its followers and escorts, the NPC it
+     *  follows) join the fork and fight the attacker, as vanilla's ally aid does. Each costs a
+     *  variant in the fork's phase (no new phase key). true = vanilla (the default); false = the
+     *  pre-OT3-553 rule: a fight in a fork is one on one. */
+    forkAllies: boolean;
   };
   login: {
     allowRegistration: boolean;
@@ -770,8 +775,9 @@ function parsePhases(t: Tree): Config['phases'] {
   const harnessAuth = (t['login'] as Tree | undefined)?.['allowHarnessAuth'] === true;
   const requireMatchingTables = optBool(t, 'phases', 'requireMatchingTables', !harnessAuth);
   const forkAssaultCrime = optBool(t, 'phases', 'forkAssaultCrime', true);
+  const forkAllies = optBool(t, 'phases', 'forkAllies', true);
   return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
-    requireMatchingTables, forkAssaultCrime };
+    requireMatchingTables, forkAssaultCrime, forkAllies };
 }
 
 /**

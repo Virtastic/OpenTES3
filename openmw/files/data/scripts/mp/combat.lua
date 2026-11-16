@@ -636,7 +636,8 @@ end
 -- free, by telling the player; a swing in between is withheld like the first.
 local FORK_RESEND_S = 1.5
 local forkSent, forkSentN = {}, 0
-function combat.requestFork(actor, playerId, hp)
+-- OT3-553: `allyOf` = the victim this actor sides with: it joins that fork (never starts one).
+function combat.requestFork(actor, playerId, hp, allyOf)
     if not mp.isSystem() or not (actor and playerId) then return false end
     local okv, valid = pcall(function() return actor:isValid() end)
     if not (okv and valid) then return false end
@@ -649,8 +650,65 @@ function combat.requestFork(actor, playerId, hp)
     local cellKey = deps and deps.cellKeyOfObj(actor)
     if not cellKey or not deps.isHolderOf(cellKey) then return false end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
-        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp })
+        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf })
     return true
+end
+
+-- OT3-553: THE VICTIM'S FRIENDS COME TO ITS AID. Vanilla actorAttacked pulls every actor siding
+-- with the victim (MechanicsManager getActorsSidingWith: whoever follows or escorts it, and whom
+-- it follows) into the fight. A fork copies only the victim, so its friends, following the
+-- ORIGINAL out of the attacker's phase, never joined. Who follows whom is only readable from the
+-- actor's own script (companion.lua), so every actor near the victim is asked (mpForkSider) and
+-- the ones that side with it answer (mpForkSiderYes -> onForkSider); the NPCs the victim itself
+-- follows come with the hit (`leaders`). Each that would fork on a blow of this player (forkrule
+-- siderJoins: content, alive, peaceful or a licensed story actor) joins the fork.
+local SIDER_RANGE = 7168 -- the engine's default actors processing range
+local function nearVictim(a, victim)
+    local ok, near = pcall(function()
+        local same = a.cell == victim.cell or (a.cell.isExterior and victim.cell.isExterior)
+        return same and (a.position - victim.position):length() <= SIDER_RANGE
+    end)
+    return ok and near == true
+end
+function combat.askSiders(victim, playerId, leaders)
+    if not mp.isSystem() or not (victim and playerId) then return 0 end
+    local n = 0
+    local okW, world = pcall(require, 'openmw.world')
+    for _, a in ipairs(okW and world.activeActors or {}) do
+        local okI, aid = pcall(function() return a.id end)
+        local okV, vid = pcall(function() return victim.id end)
+        if okI and okV and aid ~= vid and not avatarBodies[aid] and not variants.isVariant(a) and nearVictim(a, victim) then
+            local okD, dead = pcall(function() return types.Actor.isDead(a) end)
+            if not (okD and dead) then
+                n = n + 1
+                pcall(function() a:sendEvent('mpForkSider', { victim = victim, playerId = playerId }) end)
+            end
+        end
+    end
+    for _, l in ipairs(type(leaders) == 'table' and leaders or {}) do
+        combat.onForkSider({ actor = l, victim = victim, playerId = playerId })
+    end
+    return n
+end
+function combat.onForkSider(data)
+    if not mp.isSystem() or type(data) ~= 'table' or not data.actor or not data.victim then return false end
+    local pid = tonumber(data.playerId)
+    local a = data.actor
+    local okI, aid = pcall(function() return a.id end)
+    if not (pid and okI) or avatarBodies[aid] or variants.isVariant(a) then return false end
+    local okr, rid = pcall(function() return string.lower(a.recordId) end)
+    if not okr then return false end
+    local lic = story.byPlayer[pidKey(pid)]
+    local info = forkrule.actorInfo(a, types)
+    info.story = story.actors[rid] == true
+    info.licensed = lic ~= nil and lic[rid] == true
+    if not forkrule.siderJoins(info) then return false end
+    local hp = nil
+    pcall(function()
+        local h = types.Actor.stats.dynamic.health(a)
+        hp = { c = math.max(1, math.floor(h.current + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
+    end)
+    return combat.requestFork(a, pid, hp, data.victim)
 end
 
 -- A melee blow companion.lua withheld (mpForkHit). hp = the original's health minus the blow,
@@ -666,7 +724,7 @@ function combat.onForkHit(data)
         if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
-    combat.requestFork(data.actor, pid, hp)
+    if combat.requestFork(data.actor, pid, hp) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553
 end
 
 -- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the
@@ -703,7 +761,7 @@ function combat.forkGate(victim, attackerId)
     info.licensed = lic ~= nil and lic[rid] == true
     local verdict = forkrule.decide(info)
     if verdict ~= 'fork' then return false end
-    combat.requestFork(victim, tonumber(attackerId), nil)
+    if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
     return true
 end
 

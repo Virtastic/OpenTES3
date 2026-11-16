@@ -90,6 +90,22 @@ local function followsActor(actor)
     return false
 end
 
+-- OT3-553: the actors this one follows or escorts that are not a player's avatar (an NPC leader):
+-- they side with it (vanilla getActorsSidingWith), so a fork of it brings them in.
+local function npcLeaders(avatars)
+    local out = {}
+    for _, kind in ipairs({ 'Follow', 'Escort' }) do
+        local ok, targets = pcall(function() return I.AI.getTargets(kind) end)
+        if ok and targets then
+            for _, t in ipairs(targets) do
+                local okT, tid = pcall(function() return t.id end)
+                if okT and tid and not avatars[tid] and not types.Player.objectIsInstance(t) then out[#out + 1] = t end
+            end
+        end
+    end
+    return out
+end
+
 -- Follow, or Escort. An escort quest ("AIEscort player 0 x y z" from a dialogue result) is
 -- the NPC leading the player somewhere, and it runs on the same client-only path a recruit
 -- does -- so without this the pilgrim stood at the shrine on every other screen. The
@@ -246,7 +262,7 @@ return guard.script({
                         elseif verdict == 'fork' then
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
                             core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
-                                damage = d.health, successful = attack.successful == true })
+                                damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
                         end
                     end
@@ -374,6 +390,15 @@ return guard.script({
         end,
     },
     eventHandlers = {
+        -- OT3-553: the peer forked `victim` for a player's attack (combat.askSiders). Do we side
+        -- with it (follow or escort it)? Then we come to its aid: the global script decides
+        -- whether we join the fork (combat.onForkSider). Silent for everyone else.
+        mpForkSider = function(data)
+            if not isPeer or type(data) ~= 'table' or not data.victim then return end
+            if followsActor(data.victim) then
+                core.sendGlobalEvent('mpForkSiderYes', { actor = self.object, victim = data.victim, playerId = data.playerId })
+            end
+        end,
         MP_DialogueHold = function(data)
             -- Said, so a "they walked off mid-conversation" report can be traced: did the hold
             -- reach this body, and did the park take (prod 2026-10-23).

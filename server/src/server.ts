@@ -2727,6 +2727,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
+    allies: () => config.phases.forkAllies, // OT3-553
     onForked: (p, _cellKey, refKey) => { world.dropFollowOnTurn(p.charId, refKey); }, // OT3-563
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,

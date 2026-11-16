@@ -227,6 +227,34 @@ test('OT3-270 pure: a second actor joins the running fork (key unchanged); a dea
   assert.equal(h.forks.size, 0);
 });
 
+test('OT3-553 pure: a forked victim\'s sider joins the running fork to its aid; it never starts one', () => {
+  const h = harness();
+  const turned: string[] = [];
+  (h.forks as unknown as { deps: ForkDeps }).deps.onForked = (p, cell, ref) => { turned.push(`${p.charId}|${cell}|${ref}`); };
+  const GUAR = 'c:70:1';
+  const ally = (extra = {}) => ({ cellKey: CELL, refKey: GUAR, recordId: 'guar', playerId: 1, hp: { c: 40, b: 40 }, allyOf: X, ...extra });
+  assert.equal(h.forks.request(ally()), 'refused', 'no fork of the victim yet: the sider stays in the shared world');
+  assert.equal(h.facts.get('B'), undefined, 'nothing written');
+  assert.equal(h.variants.size, 0);
+  assert.equal(h.forks.request(req(1, { blow: true })), 'forked');
+  const K = h.keyOf('B')!;
+  const id = (h.facts.get('B')![CELL]![X] as Extract<Fact, { t: 'forked' }>).id;
+  assert.equal(h.forks.request(ally({ allyOf: 'c:99:1' })), 'refused', 'siding with an actor not fought in the fork: refused');
+  assert.equal(h.forks.request(ally({ blow: true })), 'forked', 'the victim\'s friend joins its fight');
+  assert.deepEqual(h.facts.get('B')![CELL]![GUAR], { t: 'forked', id }, 'same fork id: the key does not move');
+  assert.equal(h.keyOf('B'), K);
+  assert.deepEqual(h.variants.get(`${CELL}|${GUAR}|${K}`), { state: 'live', combat: 1, seed: { hp: { c: 40, b: 40 } } },
+    'its copy fights the attacker at its own health; no blow is replayed on it (the player never struck it)');
+  assert.equal(h.forks.size, 1);
+  assert.deepEqual(turned, [`B|${CELL}|${X}`, `B|${CELL}|${GUAR}`], 'onForked for the victim and the joined sider (OT3-563)');
+  assert.equal(h.forks.request(ally({ playerId: 3 })), 'refused', 'another player with no fork of the victim: refused');
+  const off = harness();
+  (off.forks as unknown as { deps: ForkDeps }).deps.allies = () => false;
+  assert.equal(off.forks.request(req(1, { blow: true })), 'forked');
+  assert.equal(off.forks.request(ally()), 'refused', '[phases] forkAllies = false: a fight in a fork is one on one');
+  assert.equal(off.variants.size, 1);
+});
+
 test('OT3-563 pure: onForked is said only for a fork that happened (not a capped or refused one)', () => {
   const said: string[] = [];
   const capped = harness({ room: false });
@@ -457,6 +485,33 @@ test('wired: walking away abandons the fork (B back in the base, X whole); a non
   await settle();
   assert.equal(server.forks.size, 0);
   void peer;
+});
+
+test('OT3-553 wired: the victim\'s follower joins B\'s fork (its copy fights B, no blow replayed); with no fork of the victim it is refused', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  await license(b);
+  const sider = (playerId: number) => peer.sendEvent('ActorForkRequest',
+    { cellKey: CELL, epoch, ref: R(51), recordId: 'guar', playerId, hp: { c: 40, b: 40 }, allyOf: R(50) });
+  sider(b.id);
+  await settle();
+  assert.equal(server.forks.size, 0, 'a sider never starts a fork');
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  const state = await lastPeerState(() => sider(b.id));
+  const vs = (state['variants'] as Body[]).filter((v) => v['ref'] === 'c:51:1');
+  assert.deepEqual(vs, [{ ref: 'c:51:1', phase: K, combat: b.id, seed: { hp: { c: 40, b: 40 } } }],
+    'the follower stands up in B\'s fight, fighting B, struck by nobody');
+  assert.equal(server.phases.keyOf(b.charId, CELL), K, 'B\'s key did not move');
+  assert.deepEqual((state['phaseRefs'] as Record<string, string[]>)['c:51:1'], ['base'], 'the original follower stays with A\'s world');
+  sider(a.id);
+  await settle();
+  assert.equal(server.phases.keyOf(a.charId, CELL), undefined, 'A (no fight with the victim) is untouched');
+  // A malformed allyOf is dropped, not read as a blow.
+  peer.sendEvent('ActorForkRequest', { cellKey: CELL, epoch, ref: R(53), recordId: 'rat', playerId: b.id, allyOf: 'c:50:1' });
+  await settle();
+  assert.equal(server.forks.all()[0]!.actors.has('c:53:1'), false);
 });
 
 test('OT3-563 wired: a companion forked by its leader stops following it (claim dropped, holder told); another\'s companion is not touched', async (t) => {
