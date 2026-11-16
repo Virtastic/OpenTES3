@@ -526,7 +526,9 @@ maxBufferedBytes = 262144         # 256 KB ~= 4 s of the byte budget
 maxBufferedBytesHard = 1048576    # 1 MB
 # OT3-525: frames to one client in one event-loop iteration leave in one socket write (same
 # WebSocket messages and bytes). false = one write per message.
-# coalesceWrites = false   # OT3-525: neutral at 80 bots (447 vs 453 ms/s); on only after a 200+ bot or VPS benchmark shows a gain
+# On by default since gate 08 at 200 bots (movement window loop p99 82 -> 12 ms, 24.5 -> 9.3 ms
+# with the tick rewrite); neutral at 80 in one cell.
+# coalesceWrites = true
 # Per source IP. The target audience is friends, and friends share a NAT: a LAN party of four
 # is four sockets from one address, and a reconnect after a wifi blip briefly makes it five
 # while the dying socket drains. 3 refused the fourth friend with conn.ip_cap_refused and
