@@ -4,8 +4,8 @@ Notable changes to OpenMW-Web. Dates are release dates, newest first.
 
 ## 2.0 (OpenTES3), 2026-11-17
 
-The first OpenTES3 (v2) release since the 2026-11-09 build on play.opentes3.com: about 790
-commits on `OpenTES3`, OT3-37 to OT3-542. Player-facing notes: `docs/RELEASE-NOTES-2026-11-17.md`.
+The first OpenTES3 (v2) release since the 2026-11-09 build on play.opentes3.com: about 1,190
+commits on `OpenTES3`, OT3-37 to OT3-638 (release head `fa334381`). Player-facing notes: `docs/RELEASE-NOTES-2026-11-17.md`.
 Plane holds per-ticket status; much of this was still Awaiting Bake/Sweep at writing, and the
 OT3-407 gate status is in the readiness module and `docs/GATE-EVIDENCE-V2.md`. Accepted limits:
 `docs/KNOWN-LIMITS-V2.md`. Decisions: `docs/DECISIONS-V2.md` (OT3-410 to OT3-426).
@@ -94,6 +94,38 @@ OT3-505); pre-flight browser/WebGL2/touch checks, Esc/pointer-lock hint, physica
 (Enter chat, O Social, T rest), IME-safe chat, gamepad note (OT3-159); touch controls prototype,
 off (OT3-296); single-player load-order warning (OT3-310); refused masters name the accepted
 release (OT3-369). Opt-in WebGPU renderer track, not in the default bake (OT3-245 to OT3-258).
+
+**Release-candidate fixes (2026-11-16, `34ad269c..fa334381`).** From sweep 4 and the
+security pass. Items: a drop or put whose own inventory declaration lands first is not refused
+unowned (OT3-591); a shop purchase is always reported, closing the shelf-and-pack dupe (OT3-617);
+a book is read natively and only its Take asks the server (OT3-600); a record with no icon is not
+a bad icon path (OT3-588); one over-bound stat key no longer drops the whole map, and a script
+reward past 100 is kept (OT3-589); loot provenance: only content Organic/Respawn containers regrow
+(OT3-585). World: a companion carried through a door reaches the interior (OT3-590); levelled
+creature and item lists roll at the lowest avatar level in the cell, the arriving player included
+(OT3-598, OT3-599); a forgotten shared death stands up on the peer, so kill-N quests are
+completable again (OT3-634); a dying NPC's victim is not a co-fighter (OT3-616); forked victims
+get their followers' and allies' aid (OT3-553); a companion forked by its leader stops following
+(OT3-563); scripts reading another actor see the forked fight (OT3-562); a client script's damage
+to its own player reaches the avatar (OT3-622); a peer script's self Enable/Disable of a
+phase-tagged ref is skipped (OT3-607). State: timed effects survive a relog (OT3-613); an
+in-flight net enable/disable is not re-captured (OT3-612); a reconnect re-adopts its net objects
+(OT3-611); bound items stay on the peer's avatar for the effect (OT3-629); restart leftovers
+(OT3-557). Social: party invites cross layers (OT3-632); duel asks honour blocks and do not repeat
+(OT3-571); social replies stop revealing blocks and privacy, server chat budget (OT3-583); party
+travel and invites obey the summon rules (OT3-579); names frozen after creation (OT3-570); busy
+is social only and `[presence] maxBusyMin` ships 10 (OT3-580). Web: account export reachable
+(OT3-624); account delete clears the gateway's memory (OT3-554); single player finishes a load
+after Yes (OT3-608) and Download save takes its click (OT3-605); an engine-initiated pointer
+release no longer presses Escape (OT3-594). Trust (release decisions 2 and 3, OT3-535): a human's
+unflagged unlock is the sender's own (OT3-576); every world global is peer-only (OT3-575); plus
+bounds on client-named cells, spawns, scripts, actives, quest maps, records, weather regions,
+Confiscated, disposition, net-ref enables, ActorAI forwards, tickets and public HTTP routes
+(OT3-560 to OT3-578, OT3-581 to OT3-586). Ops: release decisions recorded (OT3-535); /admin
+stays proxied behind owner login; maxPlayers 30 with the capacity valve (OT3-308); soak frame gate
+100 ms (OT3-587); deploy config checks via the shell's test (OT3-544); container runs only the
+gateway (OT3-299); sweeps and the gate run with phase tables on (OT3-407). Harness: s170/s241
+front door (OT3-636, OT3-637) and scenario repairs (OT3-593 to OT3-635).
 
 **Tests and docs.** New harness scenarios for the per-character world, journeys, factions and
 first contracts (OT3-158, OT3-278, OT3-428 to OT3-439, OT3-442, OT3-511, OT3-518 to OT3-526);

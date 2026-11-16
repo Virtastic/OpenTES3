@@ -108,6 +108,51 @@ makes the game quicker to start. Thank you for playing and for every bug report 
 - **Chat is logged** for moderation, whispers included. The chat panel says so.
 - **Hold-to-revive** (falling down instead of dying, and friends picking you up) is built but
   switched off for now. We may turn it on later and will say so when we do.
+- **Menus do not protect you from monsters.** Opening your inventory, a dialogue or the map, or
+  switching to another tab, still keeps other players from sending you trade, party or duel
+  requests, but NPCs and creatures can attack you as before. After 10 minutes in a menu you are
+  marked away.
+- **Your character's name is fixed** once creation is finished.
+- **Enchanted and custom items** you make are limited to what the original game allows.
+- **Emptied chests stay empty.** Only plants and the containers that refill in the original game
+  grow back for you; an ordinary chest you have looted does not.
+
+## Fixed just before release
+
+- **Dropping or storing an item right after you got it** no longer fails with a refusal.
+- **Companions follow you indoors** again: a follower you lead through a door arrives inside with
+  you, and every player sees it there.
+- **Levelled creatures and loot** are rolled for the lowest-level player in the area, including
+  the player who just walked in, so a new character no longer meets monsters (or finds treasure)
+  meant for someone far stronger.
+- **Shops:** an item you buy leaves the shop's stock every time. Before, a quick purchase could
+  leave the same item both in your pack and on the shelf.
+- **Kill-count quests** (for example clearing a mudcrab nest) work for every player: the
+  creatures come back for the next player instead of staying dead for everyone.
+- **Kill credit** no longer goes to a bystander that a dying quest NPC happened to swing at.
+- **Party invites** reach a friend who is in another copy of a busy area.
+- **Bound weapons and armour** stay in your hands for the whole spell, and other players see them.
+- **Potions, scrolls, blessings and curses** keep running after you log out and back in, for the
+  time they have left.
+- **People a quest brings in or sends away** stay that way after you log back in.
+- **After a dropped connection,** chests and items you had around you are picked up again instead
+  of being placed twice, and chests open normally.
+- **Reading a book** that lies on a table or shelf no longer picks it up; use Take in the book
+  window to keep it.
+- **Skills and attributes above 100** that quest rewards give you are kept.
+- **Trading a custom item** (one without an inventory icon) to another player works.
+- **The game menu** no longer opens by itself in the middle of a fight.
+- **NPCs' friends join in:** attack an NPC with followers or allies and they come to its aid, as
+  in the original game, and a companion you attack stops following you.
+- **Quests that react to a fight** (an NPC who notices you attacked someone) see your fight.
+- **Keening and Sunder without Wraithguard** hurt you again, and other magic that drains your own
+  health works as in the original game.
+- **Account page:** downloading a copy of your account data works, and deleting your account
+  signs you out everywhere at once.
+- **Duel challenges** from a player you blocked no longer reach you, and a challenge is not
+  repeated while one is waiting.
+- **Single player:** answering **Yes** when the game asks about a save's missing or reordered
+  plugins now loads the save, and the **Download save** button works while the game has the mouse.
 
 ## Known limits
 
