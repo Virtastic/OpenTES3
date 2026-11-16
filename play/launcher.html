@@ -13,31 +13,14 @@
  html,body{margin:0; min-height:100%}
  [hidden], .ch-page[hidden], .ch-step[hidden]{display:none !important}
 
- /* THE TITLE SCREEN: near-black, a warm glow round the middle, black at the edges. */
+ /* THE TITLE SCREEN (OT3-701). The backdrop, the drifting ash and the masthead are the theme's
+    (body.mw, .mw-masthead), shared with the sign-in page and the game's loading screen: every
+    page before the game starts at the same height under the same name. */
  body.mw{
-   display:flex; flex-direction:column; align-items:center; justify-content:center;
-   padding:clamp(36px,7vh,84px) 16px 48px;
-   background:
-     radial-gradient(ellipse 60% 45% at 50% 34%, rgba(150,104,48,.22), rgba(80,54,24,.10) 50%, transparent 75%),
-     radial-gradient(ellipse 130% 100% at 50% 45%, transparent 50%, rgba(0,0,0,.9) 100%),
-     #0a0805;
-   background-attachment:fixed;
- }
- /* Faint ashfall grain against the flat-digital look (inline SVG noise, nothing fetched). */
- body::after{
-   content:''; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.05; mix-blend-mode:overlay;
-   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+   display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+   padding:var(--mw-page-top) 16px 48px;
  }
  @keyframes fade{from{opacity:0} to{opacity:1}}
-
- /* The name, as the game's title screen sets it: a Daedric line over OpenTES3 in Mystic Cards. */
- .ch-brand{text-align:center; animation:fade .5s ease}
- .ch-brand .mw-daedric{font-size:19px; color:var(--mw-text-dim); letter-spacing:.32em}
- .ch-logo{font-size:clamp(48px,10vw,80px); line-height:1.05; color:var(--mw-text-over); letter-spacing:.06em;
-   text-shadow:0 0 28px rgba(202,165,96,.28), 0 3px 10px #000}
- .ch-tag{margin-top:4px; color:var(--mw-text-dim); font-size:17px; letter-spacing:.06em}
- .door-brand{text-align:center; font-size:30px; color:var(--mw-text-over); letter-spacing:.06em; margin:0 0 10px;
-   text-shadow:0 0 18px rgba(202,165,96,.22), 0 2px 6px #000}
 
  /* Buttons: every .btn on this page (and the ones its scripts build) is a Morrowind button. */
  .mw .btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:34px; padding:4px 16px;
@@ -49,8 +32,7 @@
  .mw .btn:active{color:var(--mw-text-pressed); background:rgba(20,15,9,.9);
    border-top-color:var(--mw-frame-lo); border-left-color:var(--mw-frame-lo); border-right-color:var(--mw-frame-hi); border-bottom-color:var(--mw-frame-hi)}
  .mw .btn[disabled]{color:var(--mw-text-disabled); opacity:.55; cursor:default}
- .mw .btn-primary{color:var(--mw-text-over); border-color:var(--mw-frame-hi);
-   box-shadow:0 0 0 1px var(--mw-frame-outer), 0 0 14px rgba(202,165,96,.18)}
+ .mw .btn-primary{color:var(--mw-text-over); border-color:var(--mw-frame-hi); box-shadow:0 0 0 1px var(--mw-frame-outer)}
  .mw .btn-primary:hover, .mw .btn-primary:focus-visible{color:var(--mw-text-pressed)}
  .mw .btn .arw{font-size:13px}
  .mw .btn.cs-danger{color:var(--mw-bad)}
@@ -71,7 +53,10 @@
    align-items:flex-start; justify-content:center; overflow-y:auto;
    background:radial-gradient(ellipse at 50% 40%, rgba(12,9,6,.6), rgba(0,0,0,.88))}
  .modal-bd.show{display:flex}
- .door-col{margin:auto; width:min(480px,100%); padding:24px 0}
+ .door-col{margin:0 auto; width:min(540px,100%)}
+ /* The name step is a screen of the door, not a dialog over something: the page's own backdrop,
+    and its window under the masthead where every other screen's is. */
+ #ob-bd{padding:var(--mw-page-top) 16px 40px; background:none}
  .mw .modal{position:relative; max-width:520px; width:100%; margin:auto; background:rgba(12,9,6,.97); animation:fade .18s ease}
  .mw .door-col .modal{margin:0}
  .modal p{margin:0 0 10px; font-size:16px; line-height:1.45}
@@ -85,12 +70,8 @@
  .modal .m-close:hover, .modal .m-close:focus-visible{color:var(--mw-text-over)}
  .mw-msgbox{text-align:center}
 
- /* The steps of the door, across the top of each window. */
- .door-steps{flex-wrap:wrap; margin:0 0 12px}
- .mw .door-steps > [aria-current="step"]{color:var(--mw-text-pressed)}
-
  /* Name (first sign-in). */
- .mp-modal{max-width:480px}
+ .mp-modal{max-width:540px}
  .mp-modal > p{text-align:center}
  .ob-field{display:block; margin:12px 0 0}
  .ob-field span{display:block; color:var(--mw-text-over); font-size:16px; margin-bottom:4px}
@@ -103,13 +84,10 @@
  #ob-continue{display:flex; margin:16px auto 0; min-width:170px}
 
  /* Character select: a full screen, one window, the characters as a list in a well. */
- .cs-page{position:fixed; inset:0; z-index:70; display:none; overflow-y:auto; padding:clamp(24px,6vh,64px) 16px 40px;
-   background:
-     radial-gradient(ellipse 60% 45% at 50% 34%, rgba(150,104,48,.20), transparent 75%),
-     radial-gradient(ellipse 130% 100% at 50% 45%, transparent 50%, rgba(0,0,0,.9) 100%),
-     #0a0805}
+ .cs-page{position:fixed; inset:0; z-index:70; display:none; overflow-y:auto; padding:var(--mw-page-top) 16px 40px}
  .cs-page.show{display:flex}
- .cs-wrap{margin:auto; width:min(560px,100%); animation:fade .18s ease}
+ .cs-wrap{margin:0 auto; width:min(540px,100%)}
+ .cs-wrap > .mw-window, .door-col > .mw-window{animation:fade .18s ease}
  .cs-sub{margin:0 0 10px; text-align:center; color:var(--mw-text-disabled); font-size:16px}
  .mw .cs-grid{padding:0; max-height:min(50vh,430px); overflow-y:auto}
  .cs-grid > .note{padding:10px; margin:0}
@@ -147,34 +125,40 @@
  .cs-confirm .note:empty{min-height:0; margin:0}
  .cs-confirm .mw-msgbox-buttons{flex-direction:row-reverse}
 
- /* --- The chooser (OT3-293): "/" asks which game before any sign-in or download. --- */
- .ch-page{width:min(860px,100%); text-align:center; animation:fade .5s ease}
- /* "Choose your game" between two gold rules, under the name. */
- .ch-page h1{display:flex; align-items:center; gap:16px; margin:26px 0 0; font-size:21px; color:var(--mw-text); letter-spacing:.1em}
- .ch-page h1::before, .ch-page h1::after{content:''; flex:1; height:1px; opacity:.6;
-   background:linear-gradient(90deg, transparent, var(--mw-frame-hi) 30%, var(--mw-frame-hi) 70%, transparent)}
- .ch-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(min(300px,100%), 1fr)); gap:20px; margin:18px 0 12px; padding:0; list-style:none}
- .ch-grid li{display:flex}
- /* Each game is a bevelled window you click. */
- .ch-card{position:relative; width:100%; display:flex; flex-direction:column; align-items:center; gap:6px; padding:20px 22px 18px;
-   font:inherit; color:var(--mw-text); text-align:center; cursor:pointer; border-radius:0;
-   background:var(--mw-fill); border:2px solid var(--mw-frame);
-   border-top-color:var(--mw-frame-hi); border-left-color:var(--mw-frame-hi); border-right-color:var(--mw-frame-lo); border-bottom-color:var(--mw-frame-lo);
-   box-shadow:0 0 0 1px var(--mw-frame-outer), inset 0 0 0 1px var(--mw-frame-outer), inset 0 0 0 2px rgba(163,138,92,.18), 0 10px 40px rgba(0,0,0,.65);
-   transition:background-color 80ms linear}
- .ch-card:hover{background:rgba(32,25,15,.92)}
- .ch-card:active{border-top-color:var(--mw-frame-lo); border-left-color:var(--mw-frame-lo); border-right-color:var(--mw-frame-hi); border-bottom-color:var(--mw-frame-hi)}
+ /* --- The chooser (OT3-293): "/" asks which game before any sign-in or download. ---
+    OT3-701: Morrowind's title screen. No cards and no boxes: the name, then the menu as a column
+    of words that light up, each with one quiet line under it. */
+ .ch-page{width:min(640px,100%); text-align:center}
+ .ch-grid, #ch-separate{animation:fade .3s ease}
+ .ch-grid{display:flex; flex-direction:column; align-items:center; gap:clamp(10px,2.6vh,24px);
+   margin:clamp(14px,5vh,52px) 0 0; padding:0; list-style:none}
+ .ch-card{display:block; padding:2px 18px 6px; font:inherit; color:var(--mw-text); text-align:center; cursor:pointer;
+   background:none; border:0; border-radius:0}
  .ch-card:focus-visible, .ch-opt:focus-visible, .ch-link:focus-visible{outline:2px solid var(--gold); outline-offset:3px}
- .ch-card .glyph{display:block; font-size:15px; color:var(--mw-text-dim); letter-spacing:.3em}
- .ch-card .nm{display:block; font-size:31px; color:var(--mw-text-over); letter-spacing:.05em; text-shadow:0 2px 6px #000}
- .ch-card:hover .nm, .ch-card:focus-visible .nm{color:var(--mw-text-pressed)}
- .ch-card .nm::after{content:''; display:block; width:140px; height:1px; margin:8px auto 2px; opacity:.6;
-   background:linear-gradient(90deg, transparent, var(--mw-frame-hi), transparent)}
- .ch-card .desc{display:block; color:var(--mw-text-disabled); font-size:16px; line-height:1.4; max-width:36ch}
- .ch-card .st{display:block; margin-top:auto; padding-top:10px; font-size:15px; color:var(--mw-text-dim)}
+ .ch-card .nm{display:block; font-size:clamp(30px,7vw,42px); line-height:1.15; color:var(--mw-text); letter-spacing:.06em;
+   text-shadow:0 2px 6px #000; transition:color 80ms linear}
+ .ch-card:hover .nm, .ch-card:focus-visible .nm{color:var(--mw-text-over)}
+ .ch-card:active .nm{color:var(--mw-text-pressed)}
+ .ch-card .desc{display:block; margin-top:1px; color:var(--mw-text-disabled); font-size:16px; line-height:1.35}
+ .ch-card .st{display:block; font-size:15px; line-height:1.35; color:var(--mw-text-dim)}
  .ch-card .st.up{color:var(--mw-good)} .ch-card .st.bad{color:var(--mw-bad)}
+ .ch-card.ch-minor .nm{font-size:clamp(21px,5vw,25px)}
+ /* The arrivals notice: a paper, like the ones the game hands you. */
+ .mw .modal.nt-paper{max-width:560px; padding:26px 30px 22px; text-align:left; color:var(--mw-ink); background-color:var(--mw-parchment);
+   outline:1px solid var(--mw-frame-outer)}
+ .nt-paper .nt-office{text-align:center; font-size:14px; letter-spacing:.2em; text-transform:uppercase; color:#6b5230}
+ .mw .nt-paper h3{margin:4px 0 4px; text-align:center; font-size:27px; color:#3a250f}
+ .mw .nt-paper hr{margin:8px 40px 14px; background:#8a6f43; opacity:.7}
+ .nt-paper p{font-size:17px; line-height:1.42}
+ .nt-paper b{color:#3a250f; font-weight:normal; letter-spacing:.05em; border-bottom:1px solid rgba(90,60,20,.45)}
+ .nt-paper .nt-sign{margin:14px 0 0; text-align:right; font-size:16px; color:#6b5230}
+ .nt-paper .nt-glyph{display:block; font-size:15px; letter-spacing:.3em; color:#8a6f43}
+ .nt-paper .m-close{color:#6b5230} .nt-paper .m-close:hover, .nt-paper .m-close:focus-visible{color:#000}
+ .mw .nt-paper :focus-visible{outline-color:#3a250f}
+ .nt-paper .mw-msgbox-buttons{display:flex; justify-content:center; margin-top:12px}
  /* The Morrowind step: one window, the sources as rows in a well. */
- .ch-step{width:min(540px,100%); animation:fade .25s ease}
+ .ch-step{width:min(540px,100%)}
+ .ch-step > .mw-window{animation:fade .18s ease}
  .ch-step h2{margin:2px 0 0; text-align:center; font-size:23px}
  .ch-step h2:focus{outline:none}
  .ch-opts{display:flex; flex-direction:column; margin:12px 0 0; background:var(--mw-fill-sunken);
@@ -211,12 +195,12 @@
  .sv-badge{display:inline-block; margin-left:6px; padding:0 5px; border:1px solid var(--mw-bad); color:var(--mw-bad); font-size:13px}
  .sv-acts{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px}
  .sv-usage{margin-top:10px}
- #ch-separate{margin-top:14px}
+ #ch-separate{margin:clamp(22px,6vh,56px) auto 0; max-width:46ch; font-size:14px; line-height:1.4}
 
  @media (max-width:560px){
-   .ch-page h1{font-size:18px; margin-top:20px}
-   .ch-card .nm{font-size:27px}
-   .door-brand{font-size:26px}
+   .mw .modal.nt-paper{padding:22px 18px 18px}
+   .nt-paper .nt-office{font-size:12px; letter-spacing:.12em}
+   .mw .nt-paper h3{font-size:23px}
    .cs-grid{max-height:none}
  }
 </style>
@@ -247,26 +231,27 @@
 </head>
 <body class="mw">
 <!-- THE CHOOSER (OT3-293). Hidden in door mode (/join); shown by the chooser script below.
-     OT3-690: laid out as Morrowind's title screen: the name, then the two games as windows. -->
+     OT3-701: Morrowind's title screen: the name, then the menu as a column of words. -->
 <main class="ch-page" id="chooser" hidden aria-labelledby="ch-title">
-  <div class="ch-brand">
-    <div class="mw-daedric" aria-hidden="true">opentes</div>
-    <div class="ch-logo">OpenTES3</div>
-    <div class="ch-tag">Morrowind, in your browser</div>
-  </div>
-  <h1 id="ch-title">Choose your game</h1>
+  <header class="mw-masthead">
+    <div class="mw-masthead-glyph" aria-hidden="true">opentes</div>
+    <div class="mw-masthead-name">OpenTES3</div>
+    <div class="mw-masthead-tag">Morrowind, in your browser</div>
+  </header>
+  <h1 class="mw-sr" id="ch-title">Choose your game</h1>
   <ul class="ch-grid">
+    <li><button class="ch-card" id="card-online" type="button" aria-describedby="online-desc online-st">
+      <span class="nm">Morrowind Online</span>
+      <span class="desc" id="online-desc">One shared world with other players.</span>
+      <span class="st" id="online-st" role="status" aria-live="polite">Checking the server…</span>
+    </button></li>
     <li id="li-sp"><button class="ch-card" id="card-sp" type="button" aria-describedby="sp-desc">
-      <span class="glyph mw-daedric" aria-hidden="true">single</span>
       <span class="nm">Morrowind</span>
       <span class="desc" id="sp-desc">Single player. Your own saves and mods.</span>
       <span class="st">The free demo or your own game files</span>
     </button></li>
-    <li><button class="ch-card" id="card-online" type="button" aria-describedby="online-desc online-st">
-      <span class="glyph mw-daedric" aria-hidden="true">online</span>
-      <span class="nm">Morrowind Online</span>
-      <span class="desc" id="online-desc">One shared world with other players. Needs Morrowind with both expansions (Tribunal and Bloodmoon), English Game of the Year edition (Steam, GOG or the GOTY disc).</span>
-      <span class="st" id="online-st" role="status" aria-live="polite">Checking the server…</span>
+    <li><button class="ch-card ch-minor" id="card-notice" type="button" aria-haspopup="dialog">
+      <span class="nm">New to Vvardenfell?</span>
     </button></li>
   </ul>
   <div class="sv-safe" id="ch-safe" role="alert" hidden>
@@ -282,9 +267,13 @@
 
 <!-- Morrowind: where the game files come from. Only the hosted copy needs an account. -->
 <section class="ch-step" id="sp-source" hidden aria-labelledby="sp-title">
-  <div class="door-brand" aria-hidden="true">OpenTES3</div>
-  <div class="mw-window mw-studs">
-    <div class="m-kicker mw-window-title">Morrowind &middot; single player</div>
+  <header class="mw-masthead" aria-hidden="true">
+    <div class="mw-masthead-glyph">opentes</div>
+    <div class="mw-masthead-name">OpenTES3</div>
+    <div class="mw-masthead-tag">Morrowind</div>
+  </header>
+  <div class="mw-window">
+    <div class="m-kicker mw-window-title">Single player</div>
     <h2 id="sp-title" tabindex="-1">Where are your game files?</h2>
     <div class="ch-opts">
       <button class="ch-opt" id="src-hosted" type="button" hidden><b>Continue with my game</b><span>Your copy of Morrowind on this server, from any device.</span></button>
@@ -313,6 +302,30 @@
   </div>
 </div>
 
+<!-- The arrivals notice (OT3-701): what this is and what you need, as a paper from the Census
+     and Excise office instead of a paragraph of requirements on the title screen. Original text. -->
+<div class="modal-bd" id="nt-bd" role="dialog" aria-modal="true" aria-labelledby="nt-title">
+  <div class="modal mw-parchment nt-paper">
+    <button class="m-close" id="nt-close" type="button" aria-label="Close">&times;</button>
+    <div class="nt-office">Census and Excise &middot; Seyda Neen</div>
+    <h3 id="nt-title">Notice to arriving outlanders</h3>
+    <hr>
+    <p>Welcome to Vvardenfell. This is Morrowind, whole, running in your browser. There is
+       nothing to install and no fee to land.</p>
+    <p><b>Travel alone.</b> Morrowind as you remember it, with your own saves and your own mods.
+       If you carry no game files, a small free demo is waiting for you.</p>
+    <p><b>Travel together.</b> Morrowind Online is one island shared by everyone on it. Each
+       traveller keeps their own journal and their own story, and the road is open to friends.</p>
+    <p><b>Your papers.</b> For the shared world we ask once to see your own copy of Morrowind:
+       the Game of the Year edition, in English, with Tribunal and Bloodmoon. Three files are
+       checked and you are sent on your way.</p>
+    <p>Bring a keyboard, a mouse and a recent Chrome, Edge or Firefox.</p>
+    <p class="nt-sign">Stamped and filed. Walk well, outlander.
+      <span class="nt-glyph mw-daedric" aria-hidden="true">welcome</span></p>
+    <div class="mw-msgbox-buttons"><button class="btn" id="nt-ok" type="button">Fold the notice away</button></div>
+  </div>
+</div>
+
 <!-- Single-player saves (OT3-293): listed straight from this browser's storage, no game needed. -->
 <div class="modal-bd" id="sv-bd" role="dialog" aria-modal="true" aria-labelledby="sv-title">
   <div class="modal mw-window">
@@ -335,12 +348,15 @@
      none). Shown once, after sign-in, before entering any world. -->
 <div class="modal-bd" id="ob-bd" role="dialog" aria-modal="true" aria-labelledby="ob-title">
   <div class="door-col">
-    <div class="door-brand" aria-hidden="true">OpenTES3</div>
-    <div class="mw-steps door-steps" aria-label="Steps"><span class="mw-done">Sign in</span>·<span aria-current="step">Name</span>·<span>Character</span>·<span>Game files</span>·<span>World</span></div>
-    <div class="modal mw-window mw-studs mp-modal">
+    <header class="mw-masthead" aria-hidden="true">
+      <div class="mw-masthead-glyph">opentes</div>
+      <div class="mw-masthead-name">OpenTES3</div>
+      <div class="mw-masthead-tag">Morrowind Online</div>
+    </header>
+    <div class="modal mw-window mp-modal">
       <h3 class="mw-window-title" id="ob-title">Choose your username</h3>
-      <p>This is your public name: how other players see you, and how friends add you. It is
-         3&ndash;20 letters and numbers, no spaces, and unique. Your real name is never shown.</p>
+      <p>Other travellers will know you by this name, and friends will find you by it.
+         3&ndash;20 letters and numbers, no spaces. Your real name is never shown.</p>
       <label class="ob-field" id="ob-email-wrap">
         <span>Email (for your account, never shown to anyone)</span>
         <input id="ob-email" type="email" spellcheck="false" autocomplete="email" placeholder="you@example.com">
@@ -359,9 +375,12 @@
      launcher (#characters). One window: the characters as a list, the chosen one selected, Play. -->
 <div class="cs-page" id="cs-bd" role="dialog" aria-modal="true" aria-labelledby="cs-title">
   <div class="cs-wrap">
-    <div class="door-brand" aria-hidden="true">OpenTES3</div>
-    <div class="mw-steps door-steps" aria-label="Steps"><span class="mw-done">Sign in</span>·<span class="mw-done">Name</span>·<span aria-current="step">Character</span>·<span>Game files</span>·<span>World</span></div>
-    <section class="mw-window mw-studs">
+    <header class="mw-masthead" aria-hidden="true">
+      <div class="mw-masthead-glyph">opentes</div>
+      <div class="mw-masthead-name">OpenTES3</div>
+      <div class="mw-masthead-tag">Morrowind Online</div>
+    </header>
+    <section class="mw-window">
       <h3 class="mw-window-title" id="cs-title">Choose your character</h3>
       <p class="cs-sub">Each character has their own story and journal.</p>
       <div class="cs-grid mw-well" id="cs-grid" role="listbox" aria-labelledby="cs-title"></div>
@@ -965,6 +984,16 @@
 
    $('card-sp').addEventListener('click', showSource);
    $('card-online').addEventListener('click', goOnline);
+   // The arrivals notice (OT3-701): opened from the menu, never on its own.
+   (function notice(){
+     const bd = $('nt-bd');
+     const shut = () => { bd.classList.remove('show'); $('card-notice').focus(); };
+     $('card-notice').addEventListener('click', () => { bd.classList.add('show'); $('nt-ok').focus(); });
+     $('nt-ok').addEventListener('click', shut);
+     $('nt-close').addEventListener('click', shut);
+     bd.addEventListener('click', (e) => { if (e.target === bd) shut(); });
+     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bd.classList.contains('show')) shut(); });
+   })();
    $('sp-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); showChooser(); });
    $('src-demo').addEventListener('click', () => bootSingle('demo'));
    $('src-local').addEventListener('click', () => bootSingle('local'));

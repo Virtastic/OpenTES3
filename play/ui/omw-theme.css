@@ -66,6 +66,11 @@
   --mw-font-daedric: "Demonic Letters", var(--mw-font);
   --mw-radius: 0;               /* Morrowind windows are square */
   --mw-gap: 12px;
+
+  /* The title screen's measures (OT3-701): every page before the game puts the same masthead at
+   * the same height, so moving between them changes what is under the title, not the title. */
+  --mw-page-top: clamp(18px, 7vh, 76px);
+  --mw-mast: clamp(42px, 10vw, 76px);
 }
 
 /* ------------------------------------------------------------------ base */
@@ -78,13 +83,20 @@
   letter-spacing: 0.01em;
   -webkit-font-smoothing: antialiased;
 }
+/* The backdrop: night over the Ashlands. A low lamp-glow behind the title, a dull ember along the
+ * foot of the screen (Red Mountain, far off), black at the edges. .mw-backdrop puts the same
+ * picture on any full-screen layer that is not <body> (the game page's loading screen). */
+body.mw, .mw-backdrop {
+  background:
+    radial-gradient(ellipse 62% 44% at 50% 26%, rgba(150, 104, 48, 0.20), rgba(80, 54, 24, 0.08) 52%, transparent 76%),
+    radial-gradient(ellipse 150% 60% at 50% 128%, rgba(198, 90, 46, 0.20), rgba(198, 90, 46, 0.04) 40%, transparent 64%),
+    radial-gradient(ellipse 130% 100% at 50% 45%, transparent 52%, rgba(0, 0, 0, 0.9) 100%),
+    #0a0805;
+}
 body.mw {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(ellipse at 50% 35%, rgba(70, 52, 28, 0.35), transparent 60%),
-    radial-gradient(ellipse at 50% 120%, rgba(0, 0, 0, 0.9), transparent 55%),
-    #0a0805;
+  background-attachment: fixed;
 }
 .mw a { color: var(--mw-link); text-decoration: none; }
 .mw a:hover, .mw a:focus-visible { color: var(--mw-link-over); text-decoration: underline; }
@@ -120,7 +132,7 @@ body.mw {
   box-shadow:
     inset 0 0 0 1px var(--mw-frame-outer),
     inset 0 0 0 2px rgba(163, 138, 92, 0.18),
-    0 10px 40px rgba(0, 0, 0, 0.65);
+    0 0 0 3px rgba(0, 0, 0, 0.45);
   padding: 14px 16px 16px;
   border-radius: var(--mw-radius);
   backdrop-filter: blur(2px);
@@ -184,7 +196,7 @@ body.mw {
   background: rgba(20, 15, 9, 0.9);
 }
 .mw .mw-button:disabled, .mw .mw-button[aria-disabled="true"] { color: var(--mw-text-disabled); opacity: 0.55; cursor: default; }
-.mw .mw-button-primary { color: var(--mw-text-over); border-color: var(--mw-frame-hi); box-shadow: 0 0 0 1px var(--mw-frame-outer), 0 0 14px rgba(202, 165, 96, 0.18); }
+.mw .mw-button-primary { color: var(--mw-text-over); border-color: var(--mw-frame-hi); box-shadow: 0 0 0 1px var(--mw-frame-outer); }
 .mw .mw-button-primary:hover { color: var(--mw-text-pressed); }
 .mw .mw-button-large { min-height: 46px; padding: 8px 26px; font-size: 21px; }
 /* The base rule's element-qualified selectors (.mw a.mw-button, .mw button.mw-button) outweigh a
@@ -346,8 +358,132 @@ body.mw {
 }
 @keyframes mw-spin { to { transform: rotate(360deg); } }
 
+/* ------------------------------------------------------------------ title screen (OT3-701) */
+/* The masthead: a Daedric line, the name in large Mystic Cards, one line under it. Fixed line
+ * heights, so its height is known (the sign-in page hangs its window frame from it, below).
+ *   <header class="mw-masthead"><div class="mw-masthead-glyph" aria-hidden="true">opentes</div>
+ *     <div class="mw-masthead-name">OpenTES3</div><div class="mw-masthead-tag">...</div></header>
+ * Not scoped under .mw: the game page's loading screen uses it without opting its root in. */
+.mw-masthead { text-align: center; margin: 0 auto 22px; font-family: var(--mw-font); }
+.mw-masthead-glyph, .mw .door-wrap .door-glyph {
+  margin: 0; height: 22px; overflow: hidden; white-space: nowrap;
+  font-family: var(--mw-font-daedric); font-size: 17px; line-height: 22px; letter-spacing: 0.32em;
+  color: var(--mw-text-dim);
+}
+.mw-masthead-name, .mw .door-wrap .door .door-name {
+  margin: 0; height: calc(var(--mw-mast) * 1.08); white-space: nowrap;
+  font-family: var(--mw-font); font-weight: normal; font-size: var(--mw-mast); line-height: 1.08;
+  letter-spacing: 0.06em; color: var(--mw-text-over); text-shadow: 0 3px 10px #000;
+}
+.mw-masthead-tag, .mw .door-wrap .door .door-kicker {
+  margin: 2px 0 0; height: 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 17px; line-height: 24px; letter-spacing: 0.08em; color: var(--mw-text-dim);
+}
+
+/* Ash on the wind: two sheets of specks drifting down and across, the far one slower. Drawn
+ * behind the page on <body class="mw">, or inside any box given <div class="mw-ash">. Only
+ * transforms move, so the compositor does it; reduced motion leaves the specks still. */
+body.mw::before, body.mw::after, .mw-ash::before, .mw-ash::after {
+  content: ""; position: fixed; z-index: -1; inset: -360px -720px; pointer-events: none;
+  background-repeat: repeat; will-change: transform;
+}
+.mw-ash { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mw-ash::before, .mw-ash::after { position: absolute; z-index: 0; }
+body.mw::before, .mw-ash::before {
+  background-size: 720px 360px; opacity: 0.5;
+  background-image:
+    radial-gradient(circle at 337px 83px, rgba(214, 190, 150, 0.33) 0 0.7px, transparent 1.5px),
+    radial-gradient(circle at 554px 54px, rgba(214, 190, 150, 0.32) 0 0.7px, transparent 1.5px),
+    radial-gradient(circle at 525px 115px, rgba(214, 190, 150, 0.23) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 77px 129px, rgba(214, 190, 150, 0.25) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 585px 69px, rgba(214, 190, 150, 0.49) 0 1.0px, transparent 1.8px),
+    radial-gradient(circle at 602px 37px, rgba(214, 190, 150, 0.38) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 232px 29px, rgba(214, 190, 150, 0.38) 0 0.8px, transparent 1.6px),
+    radial-gradient(circle at 435px 79px, rgba(214, 190, 150, 0.37) 0 1.0px, transparent 1.8px),
+    radial-gradient(circle at 579px 98px, rgba(214, 190, 150, 0.25) 0 1.0px, transparent 1.8px),
+    radial-gradient(circle at 198px 196px, rgba(214, 190, 150, 0.25) 0 1.1px, transparent 1.9px),
+    radial-gradient(circle at 583px 36px, rgba(214, 190, 150, 0.39) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 550px 224px, rgba(214, 190, 150, 0.44) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 470px 191px, rgba(214, 190, 150, 0.3) 0 1.1px, transparent 1.9px);
+  animation: mw-ash-near 44s linear infinite;
+}
+body.mw::after, .mw-ash::after {
+  background-size: 480px 240px; opacity: 0.4;
+  background-image:
+    radial-gradient(circle at 363px 205px, rgba(190, 160, 120, 0.24) 0 0.6px, transparent 1.4px),
+    radial-gradient(circle at 274px 132px, rgba(190, 160, 120, 0.36) 0 0.6px, transparent 1.4px),
+    radial-gradient(circle at 153px 161px, rgba(190, 160, 120, 0.38) 0 0.5px, transparent 1.3px),
+    radial-gradient(circle at 220px 48px, rgba(190, 160, 120, 0.34) 0 0.5px, transparent 1.3px),
+    radial-gradient(circle at 256px 113px, rgba(190, 160, 120, 0.21) 0 0.6px, transparent 1.4px),
+    radial-gradient(circle at 397px 148px, rgba(190, 160, 120, 0.3) 0 0.7px, transparent 1.5px),
+    radial-gradient(circle at 166px 93px, rgba(190, 160, 120, 0.33) 0 0.6px, transparent 1.4px),
+    radial-gradient(circle at 302px 210px, rgba(190, 160, 120, 0.28) 0 0.7px, transparent 1.5px);
+  animation: mw-ash-far 96s linear infinite;
+}
+/* Each sheet moves by whole tiles, so the loop has no seam. */
+@keyframes mw-ash-near { to { transform: translate3d(-720px, 360px, 0); } }
+@keyframes mw-ash-far { to { transform: translate3d(-480px, 240px, 0); } }
+
+/* One page becomes the next WITHOUT a cross-document view transition (@view-transition). The
+ * pages share this backdrop and put the masthead at one height, and the browser holds the old
+ * page's paint until the new one's first, so the name stays put and only what is under it
+ * changes; each page fades its own window in (.mw-fade-in). A view transition would look much the
+ * same but takes pointer input away from the page while it runs, and the release scenarios click
+ * the door's buttons with a real mouse as soon as they appear. */
+.mw .mw-fade-in { animation: mw-fade-in 220ms ease both; }
+@keyframes mw-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* A screen-reader-only heading (the title screen has no visible "choose" line). */
+.mw .mw-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* ------------------------------------------------------------------ the sign-in page (OT3-701) */
+/* server/web/play.html, which the gateway serves at /play. Its markup is one window holding the
+ * name, the lede and the buttons; these rules lay it out as the same title screen as the chooser
+ * and the door: the name lifted out above as the masthead (flex order), the window frame drawn
+ * from below the masthead down (::before), and "What you need" unfolding as a paper notice.
+ * They live here, not in that page, so the page's own file is not touched. */
+/* body.mw: the page's own phone rule (.mw .door-wrap { padding: 16px }) comes later in the
+ * cascade; the masthead must stay at the shared height there too. */
+body.mw .door-wrap { place-items: start center; padding-top: var(--mw-page-top); }
+.mw .door-wrap .door {
+  display: flex; flex-direction: column; isolation: isolate; max-width: 480px; padding-top: 0; margin-top: -2px; /* its unseen top border */
+  background: none; border-color: transparent; outline: 0; box-shadow: none; backdrop-filter: none;
+}
+.mw .door-wrap .door::before {
+  content: ""; position: absolute; z-index: -1; width: auto; height: auto;
+  left: -2px; right: -2px; bottom: -2px; top: calc(22px + var(--mw-mast) * 1.08 + 26px + 22px);
+  background: var(--mw-fill);
+  border: 2px solid var(--mw-frame);
+  border-color: var(--mw-frame-hi) var(--mw-frame-lo) var(--mw-frame-lo) var(--mw-frame-hi);
+  outline: 1px solid var(--mw-frame-outer);
+  box-shadow: inset 0 0 0 1px var(--mw-frame-outer), inset 0 0 0 2px rgba(163, 138, 92, 0.18), 0 0 0 3px rgba(0, 0, 0, 0.45);
+}
+.mw .door-wrap .door::after { content: none; }
+.mw .door-wrap .door-glyph { order: -5; }
+.mw .door-wrap .door .door-name { order: -4; }
+.mw .door-wrap .door .door-kicker { order: -3; margin-bottom: 22px; }
+.mw .door-wrap .door > .mw-window-title { order: -2; margin-top: 0; }
+.mw .door-wrap .door .door-lede { margin: 6px auto 16px; color: var(--mw-text-disabled); }
+.mw .door-wrap .door-more > summary { list-style: none; letter-spacing: 0.04em; }
+.mw .door-wrap .door-more > summary::before { content: "\25B8\00A0"; font-size: 13px; }
+.mw .door-wrap .door-more[open] > summary::before { content: ""; }
+.mw .door-wrap .door-more > summary::-webkit-details-marker { display: none; }
+.mw .door-wrap .door-more[open] {
+  margin: 16px -4px 4px; padding: 14px 18px 16px; color: var(--mw-ink);
+  background: var(--mw-parchment);
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(255, 250, 230, 0.5), transparent 50%),
+    radial-gradient(ellipse at 80% 90%, rgba(120, 90, 40, 0.25), transparent 55%);
+  border: 1px solid #8a6f43; box-shadow: inset 0 0 40px rgba(120, 90, 40, 0.35);
+}
+.mw .door-wrap .door-more[open] > summary { color: #3a250f; font-size: 19px; }
+.mw .door-wrap .door-more[open] > summary:hover { color: #000; }
+.mw .door-wrap .door-more[open] b { color: #3a250f; }
+.mw .door-wrap .door-more[open] code { color: #3a250f; background: rgba(90, 60, 20, 0.14); }
+.mw .door-wrap .door-more[open] details > summary { color: #2f3f8f; }
 @media (prefers-reduced-motion: reduce) {
   .mw *, .mw *::before, .mw *::after { animation-duration: 0.01ms !important; transition: none !important; }
+  body.mw::before, body.mw::after, .mw-ash::before, .mw-ash::after { animation: none; }
 }
 @media (max-width: 560px) {
   .mw { font-size: 16px; }
