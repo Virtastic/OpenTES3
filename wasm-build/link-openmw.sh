@@ -133,6 +133,18 @@ else
   done
 fi
 cp "$ROOT/openmw/files/data/mp.omwscripts" "$ROOT/fsroot/resources/vfs/mp.omwscripts"
+# OT3-505 follow-up (2026-11-16): the MyGUI layouts are authored in openmw/files/data/mygui and
+# read by C++ (getWidget by name), so they must ship with the code that reads them. They were part
+# of the hand-kept mirror, and OT3-505's new DifficultyBox never reached a bake: every client
+# died at boot with "widget name 'DifficultyBox' ... not found", which failed the whole sweep. Copy
+# them on every link, and refuse to link if any repo layout still differs from what gets packed.
+MYGUI_SRC="$ROOT/openmw/files/data/mygui"
+MYGUI_DST="$ROOT/fsroot/resources/vfs/mygui"
+mkdir -p "$MYGUI_DST"
+cp -a "$MYGUI_SRC/." "$MYGUI_DST/"
+for f in "$MYGUI_SRC"/*; do
+  cmp -s "$f" "$MYGUI_DST/$(basename "$f")" || { echo "FATAL: mygui layout not synced: $(basename "$f")" >&2; exit 1; }
+done
 # OT3-214: the mesh hand-fix list, read by the engine from the VFS at meshfixes/meshfixes.yaml.
 mkdir -p "$ROOT/fsroot/resources/vfs/meshfixes"
 cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vfs/meshfixes/meshfixes.yaml"
