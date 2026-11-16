@@ -14220,6 +14220,59 @@ do
 end
 
 
+print("global.lua -- loot: reports the count it moved, read before moveInto zeroes it (OT3-615, s429/s433)")
+do
+  local g = globalSrc()
+  local body = g:match('\n    mpTestLoot = (function%(data%).-\n    end),')
+  check('global.lua mpTestLoot is extractable', body ~= nil)
+  if body then
+    local function newStore() local s = { items = {} }; function s:getAll() local c = {}; for i, x in ipairs(self.items) do c[i] = x end; return c end; return s end
+    local barrelStore, pack = newStore(), newStore()
+    -- As the engine: moveInto drops the object's own count to 0 at once (objectbindings removeFn).
+    local function stack(id, n, store)
+      local it = { recordId = id, count = n }
+      function it:moveInto(to)
+        for i, x in ipairs(store.items) do if x == self then table.remove(store.items, i) break end end
+        to.items[#to.items + 1] = { recordId = self.recordId, count = self.count }
+        self.count = 0
+      end
+      return it
+    end
+    barrelStore.items = { stack('misc_com_bottle_10', 1, barrelStore), stack('ring_keley', 1, barrelStore) }
+    local origin = { length = function() return 1 end }
+    local pos = setmetatable({}, { __sub = function() return origin end })
+    local barrel = { recordId = 'chargen barrel fatigue', position = pos, store = barrelStore }
+    function barrel:isValid() return true end
+    local me = { position = pos, pack = pack, cell = {} }
+    function me.cell:getAll() return { barrel } end
+    local timers = {}
+    local env = { mirrors = {},
+      world = { players = { me }, activeActors = {} },
+      types = { Actor = { isDead = function() return false end, inventory = function(o) return o.pack end,
+                          objectIsInstance = function() return false end },
+                Container = { content = function(o) return o.store end, objectIsInstance = function() return true end } },
+      objects = { onActivate = function() end },
+      require = function() return { newUnsavableSimulationTimer = function(_, _, fn) timers[#timers + 1] = fn end } end,
+      print = function() end,
+    }
+    env.mp = { set = function(k, v) env.mirrors[k] = v end }
+    setmetatable(env, { __index = SANDBOX_G })
+    local chunk = assert((loadstring or load)('return ' .. body, 'testloot'))
+    if setfenv then setfenv(chunk, env) end
+    local f = chunk()
+    f({ record = 'chargen barrel fatigue', item = 'ring_keley' })
+    timers[1]()
+    check('a real move of the ring reports moved:1, not the zeroed count after the move',
+      env.mirrors.lootTest == 'moved:1' and env.mirrors.lootItem == 'ring_keley' and #pack.items == 1, tostring(env.mirrors.lootTest))
+    env.mirrors = {}
+    f({ record = 'chargen barrel fatigue', item = 'ring_keley' })
+    timers[2]()
+    check('nothing left to take reports moved:0 and names no item',
+      env.mirrors.lootTest == 'moved:0' and env.mirrors.lootItem == nil, tostring(env.mirrors.lootTest))
+  end
+end
+
+
 -- OT3-501 (peer cluster Stage 2): a cluster handover asks the new peer to report its cells loaded
 -- (SimPrepare -> CellsLoaded) and the old one for a fresh snapshot of what it holds (SimFreeze).
 print('OT3-501 actors.lua: SimPrepare reports loaded cells once, SimFreeze snapshots held cells now')

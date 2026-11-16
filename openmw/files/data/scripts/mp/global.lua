@@ -2795,9 +2795,14 @@ local eventHandlers = {
             local store = types.Container.objectIsInstance(corpse) and types.Container.content(corpse) or types.Actor.inventory(corpse)
             for _, item in ipairs(store:getAll()) do
                 if (data.item == '*' or item.recordId == data.item) and moved == 0 then
-                    pcall(function() item:moveInto(types.Actor.inventory(me)) end)
-                    moved = item.count or 1
-                    mp.set('lootItem', tostring(item.recordId))
+                    -- OT3-615: the count BEFORE the move. moveInto zeroes the moved object's own
+                    -- count at once (objectbindings removeFn), so reading it after reported
+                    -- moved:0 for every real take (s429/s433/s443 on Fargoth's ring).
+                    local n = item.count or 1
+                    if pcall(function() item:moveInto(types.Actor.inventory(me)) end) then
+                        moved = n
+                        mp.set('lootItem', tostring(item.recordId))
+                    end
                 end
             end
             print(string.format('[mp] mpTestLoot: moved %d x %s from %s', moved, tostring(data.item), tostring(data.record)))
