@@ -273,6 +273,19 @@ test('run-playtest-soak.sh --dry-run --profile playtest prints the plan and touc
   assert.match(text, /left behind: .*\[auth\]/);
   assert.match(text, /bots\/soak\.ts --attach 18737 .* --onecell --cellkey -3\\?,-2 --layout cluster --bots 10 --minutes 1/);
   assert.match(text, /bots\/soak-verdict\.ts/);
+  // OT3-501: the cluster measurement (docs/PEER-CLUSTER-RUNBOOK.md). One step, the cluster table
+  // after the playtest keys, the valve kept, and the bots held back until every slot is up.
+  const cl = spawnSync('bash', [SCRIPT, '--dry-run', '--image', 'openmw-mp:none', '--out', out, '--profile', 'playtest', '--capacity', '--only', 'spread30', '--cluster', '3'],
+    { encoding: 'utf8', env: { ...process.env, MWDATA_DIR: '', ISO_CELLKEYS: '', OSG_STATS: '0', PHASE_TABLES: '', SOAK_CONTENT: '', PIN_CORES: '2,3,4' } });
+  const ct = cl.stdout + cl.stderr;
+  assert.equal(cl.status, 0, ct);
+  assert.deepEqual([...ct.matchAll(/=== step \d\/1: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`), ['spread30:30']);
+  assert.match(ct, /\+\s+\[simPeer\.cluster\]\n\+\s+enabled = true\n\+\s+peers = 3\n\+\s+spares = 0/);
+  assert.match(ct, /\+\s+cpuCores = \[2, 3, 4\]/);
+  assert.match(ct, /simPeer\.admitHeldCellsPerPeer = 72/);
+  assert.match(ct, /omwmp_world_simulated 1, omwmp_peer_up 1 on all 3 cluster slots/, 'no bot attaches before every slot is up');
+  assert.doesNotMatch(text, /omwmp_peer_up/, 'a one-peer step waits as before');
+  assert.equal(run(['--profile', 'playtest', '--cluster', '1']).status, 2, 'a cluster is at least 2 peers');
   // A typo in the profile, or a threshold nobody meant, stops before anything is planned.
   const typo = run(['--profile', 'playtset']);
   assert.equal(typo.status, 2, typo.stdout + typo.stderr);

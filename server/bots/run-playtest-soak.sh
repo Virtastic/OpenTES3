@@ -287,18 +287,25 @@ scrape() { # $1 token $2 file
   curl -fsS -H "Authorization: Bearer $1" "http://127.0.0.1:$PORT/metrics" > "$2" || { say "metrics scrape failed -> $2 left empty"; : > "$2"; }
 }
 
-wait_ready() { # $1 container $2 token: peer up (sim.state -> up), content pinned, world simulated
-  local c="$1" tok="$2" t=0
+# $3 (OT3-501): how many peers must be up before the bots attach (omwmp_peer_up ... 1), default 1.
+# A cluster step waits for EVERY slot: peers cold-start one at a time (~11 s each), a cluster is
+# assigned to a slot that is live when it is first asked about, and the rebalance moves one cluster
+# per rebalanceSec. Bots attached at the first peer all landed on c0 and the step measured one
+# overloaded engine beside idle ones, not the cluster.
+wait_ready() { # $1 container $2 token [$3 peers]: peer(s) up (sim.state -> up), content pinned, world simulated
+  local c="$1" tok="$2" want="${3:-1}" t=0 m up
   while [ "$t" -lt "$READY_TIMEOUT" ]; do
     [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || { say "container $c exited during start"; return 1; }
     local logs; logs="$(docker logs "$c" 2>&1)"
+    m="$(curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$PORT/metrics" 2>/dev/null || true)"
+    up="$(grep -c '^omwmp_peer_up{[^}]*} 1$' <<<"$m" || true)"
     if grep '"event":"sim.state"' <<<"$logs" | grep -q '"to":"up"' && grep -q '"event":"content.authoritative"' <<<"$logs" \
-      && curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$PORT/metrics" 2>/dev/null | grep -q '^omwmp_world_simulated 1'; then
-      say "peer ready after ${t}s"; return 0
+      && grep -q '^omwmp_world_simulated 1' <<<"$m" && { [ "$want" -le 1 ] || [ "${up:-0}" -ge "$want" ]; }; then
+      say "peer ready after ${t}s${want:+ ($want peer(s) wanted, ${up:-0} up)}"; return 0
     fi
     sleep 5; t=$((t + 5))
   done
-  say "peer not ready after ${READY_TIMEOUT}s"; return 1
+  say "peer not ready after ${READY_TIMEOUT}s (${up:-0} of $want peer(s) up)"; return 1
 }
 
 ISO_TABLES_DIR=''
@@ -352,8 +359,9 @@ for s in "${STEPS[@]}"; do
     sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
-  if [ "$DRY" = 1 ]; then echo "+ wait <= ${READY_TIMEOUT}s: log sim.state -> up, content.authoritative, omwmp_world_simulated 1"
-  else wait_ready "$C" "$TOKEN" || { docker logs "$C" > "$DIR/server.log" 2>&1 || true; echo '{"step":"'"$NAME"'","kind":"'"$KIND"'","bots":'"$BOTS"',"exitCode":-1,"startedAt":"","endedAt":""}' > "$DIR/meta.json"; teardown; continue; }; fi
+  WANT_UP=1; case "$SPROF" in cluster4*|clusterN) WANT_UP="$REGIONS" ;; esac # OT3-501: every cluster slot, before a bot attaches
+  if [ "$DRY" = 1 ]; then echo "+ wait <= ${READY_TIMEOUT}s: log sim.state -> up, content.authoritative, omwmp_world_simulated 1$([ "$WANT_UP" -gt 1 ] && echo ", omwmp_peer_up 1 on all $WANT_UP cluster slots")"
+  else wait_ready "$C" "$TOKEN" "$WANT_UP" || { docker logs "$C" > "$DIR/server.log" 2>&1 || true; echo '{"step":"'"$NAME"'","kind":"'"$KIND"'","bots":'"$BOTS"',"exitCode":-1,"startedAt":"","endedAt":""}' > "$DIR/meta.json"; teardown; continue; }; fi
 
   if [ -n "${SOAK_CONTENT:-}" ]; then CONTENT="$SOAK_CONTENT"
   elif [ "$DRY" = 1 ]; then CONTENT='<content.authoritative files>'
