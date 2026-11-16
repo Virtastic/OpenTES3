@@ -1885,7 +1885,9 @@ do
     check('an entry without n applies to the whole stack, as before', inv3.items[1].itemData.condition == 5 and #inv3.items == 1)
     -- The peer's report of that inventory: exactly one filled entry, the empty stack kept as {n}.
     local ok2, snap = pcall(function()
-      return assert((loadstring or load)('local types, worldmp = ...\n' .. snapChunk .. '\nreturn snapAvatarItemStates'))(fakeTypes, {})
+      -- OT3-447: the walk also counts bound items (shared.isBoundRecord, core passed through).
+      local fakeShared = { isBoundRecord = function(_, id) return string.lower(id) == 'bound_dagger' end }
+      return assert((loadstring or load)('local types, worldmp, shared, core = ...\n' .. snapChunk .. '\nreturn snapAvatarItemStates'))(fakeTypes, {}, fakeShared, {})
     end)
     check('snapAvatarItemStates loads', ok2 and type(snap) == 'function', tostring(snap))
     if type(snap) == 'function' then
@@ -1896,6 +1898,10 @@ do
       check('the peer reports the 3-stack as two entries with exactly one filled gem',
         #gems == 2 and filled == 1 and gems[1].n == 2 and gems[2].n == 1 and gems[2].soul == 'scamp',
         '#gems=' .. #gems .. ' filled=' .. filled)
+      local _, bound = snap(fakeInventory({ { recordId = 'Bound_Dagger', count = 1 }, { recordId = 'iron_dagger', count = 1 } }))
+      local _, none = snap(inv)
+      check('OT3-447: the peer walk counts the bound dagger on the avatar (one copy), and nothing else',
+        bound.bound_dagger == 1 and bound.iron_dagger == nil and next(none) == nil)
     end
   end
   -- Wiring: the owner's copy is applied in the GLOBAL script (split() is global-context), and
@@ -2324,6 +2330,12 @@ do
       sh.isBoundRecord(fakeCore, 'Bound_Dagger') and sh.isBoundRecord(fakeCore, 'bound_cuirass')
       and not sh.isBoundRecord(fakeCore, 'iron dagger')
       and g:find('if mp.isSystem() and shared.isBoundRecord(core, grantId) then', 1, true) ~= nil)
+    local avb = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('the peer says how many copies of a bound item each avatar holds, on change (s454 reads it)',
+      avb:find("if shared.isBoundRecord(core, item.recordId) then", 1, true) ~= nil
+      and avb:find("'[mp] avatar #%s bound item %s count=%s'", 1, true) ~= nil
+      and avb:find("'[mp] avatar #%s bound item %s count=0'", 1, true) ~= nil
+      and avb:find('if ok and bound then noteBoundCounts(id, bound) end', 1, true) ~= nil)
     check('shared.cellKeyOf: grid for an exterior, lowercased name inside, nil for no cell',
       sh.cellKeyOf({ isExterior = true, gridX = -2, gridY = 3 }) == '-2,3'
       and sh.cellKeyOf({ isExterior = false, name = 'Balmora, Guild of Mages' }) == 'balmora, guild of mages'

@@ -666,9 +666,13 @@ local AVATAR_ITEMSTATES_REFRESH_S = 10.0
 -- walks the record's stacks positionally, and a skipped empty stack would shift every state
 -- after it onto the wrong item.
 local function snapAvatarItemStates(obj)
-    local states = {}
+    local states, bound = {}, {}
     local inv = types.Actor.inventory(obj)
     for _, item in ipairs(inv:getAll()) do
+        if shared.isBoundRecord(core, item.recordId) then
+            local b = string.lower(item.recordId)
+            bound[b] = (bound[b] or 0) + (item.count or 1)
+        end
         local d = types.Item.itemData(item)
         local one = { n = item.count or 1 }
         local okC, cond = pcall(function() return d.condition end)
@@ -682,7 +686,23 @@ local function snapAvatarItemStates(obj)
         local bucket = states[rid]
         bucket[#bucket + 1] = one
     end
-    return states
+    return states, bound
+end
+
+-- OT3-447 (combat #15): HOW MANY COPIES OF A BOUND ITEM THE AVATAR HOLDS, said on the peer's
+-- stdout whenever it changes (the scenario s454 reads it as simpeer.output: a doubled blade was
+-- the engine's conjured one plus a fabricated one, and only this body knows the count). Rides
+-- the item-state walk above, so it costs a table compare every 2 s, and a line per change.
+local avatarBoundLast = {} -- id -> { boundRecordLower -> count }
+local function noteBoundCounts(id, bound)
+    local last = avatarBoundLast[id] or {}
+    for rid, n in pairs(bound) do
+        if last[rid] ~= n then print(string.format('[mp] avatar #%s bound item %s count=%s', tostring(id), rid, guard.int(n))) end
+    end
+    for rid, _ in pairs(last) do
+        if bound[rid] == nil then print(string.format('[mp] avatar #%s bound item %s count=0', tostring(id), rid)) end
+    end
+    avatarBoundLast[id] = bound
 end
 
 local function avatarItemStatesTick(now)
@@ -692,7 +712,8 @@ local function avatarItemStatesTick(now)
     local entries = {}
     for id, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
-            local ok, states = pcall(snapAvatarItemStates, p.obj)
+            local ok, states, bound = pcall(snapAvatarItemStates, p.obj)
+            if ok and bound then noteBoundCounts(id, bound) end
             if ok and states then
                 local key = json.encode(states)
                 if avatarItemStatesLast[id] ~= key
@@ -1256,6 +1277,7 @@ function M.forgetPlayer(id)
     spellAddPending[id] = nil
     shedProbeAt[id] = nil
     deadMismatchAt[id] = nil
+    avatarBoundLast[id] = nil
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)

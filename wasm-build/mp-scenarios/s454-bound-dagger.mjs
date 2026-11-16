@@ -17,6 +17,11 @@
 //   4. When the 60 s run out, the dagger is gone from A's pack and from B's view of A's hands,
 //      and A's own pack holds no bound_dagger (a re-login would otherwise keep a permanent
 //      free weapon).
+//   5. OT3-447 (combat #15): A's AVATAR ON THE SIM PEER holds exactly ONE bound_dagger while the
+//      spell runs and NONE after expiry. The peer used to fabricate one from the equipment
+//      stream beside the one its own mirrored effect conjured: two blades, one permanent. Read
+//      from the peer's "[mp] avatar #<id> bound item bound_dagger count=<n>" lines (avatars.lua,
+//      printed on change from the 2 s item-state walk; simpeer.output in the server log).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - the item's record id is bound_dagger (the engine's own "Conjure Bound Dagger" creates it)
 //     and the effect is equipped automatically; equippedIds lists record ids.
@@ -25,13 +30,27 @@
 // RETAIL DATA + the sim peer. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { prepareCast } from './_spell.mjs';
-import { RETAIL, SEYDA } from './_phase.mjs';
+import { RETAIL, SEYDA, peerLines } from './_phase.mjs';
 import { STEP, countOf, srvMatching, storedDocs } from './_journey.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const DAGGER = 'bound_dagger', SPELL = 'bound dagger';
+
+/** Every count the peer reported for `id`'s bound dagger, oldest first (avatars.lua, OT3-447). */
+function avatarDaggerCounts(ctx, id) {
+  const re = new RegExp(`\\[mp\\] avatar #${id} bound item ${DAGGER} count=(\\d+)`);
+  const out = [];
+  for (const l of peerLines(ctx)) { const m = re.exec(l); if (m) out.push(Number(m[1])); }
+  return out;
+}
+async function waitAvatarCount(ctx, id, want, timeoutMs, what) {
+  let seen = avatarDaggerCounts(ctx, id);
+  for (const until = Date.now() + timeoutMs; seen.at(-1) !== want && Date.now() < until; await ctx.sleep(1_000)) seen = avatarDaggerCounts(ctx, id);
+  assert.equal(seen.at(-1), want, `${what}: the peer's counts for A's avatar were [${seen.join(',')}]`);
+  return seen;
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -63,10 +82,17 @@ export default async function run(ctx) {
     .catch(async (e) => { ctx.log(`B's row of A: ${await b.eval(`JSON.stringify(${rowOf})`)}; A equippedIds=${await a.eval('window.omw.state.equippedIds')}`); throw e; });
   ctx.log('ok: conjured, equipped, and held on the friend\'s screen');
 
+  // --- 5a. the avatar on the peer holds exactly one (OT3-447 #15).
+  await waitAvatarCount(ctx, idA, 1, STEP, "A's avatar on the peer holds the conjured dagger");
+
   // --- 3. nothing flagged while it lives.
   await ctx.sleep(6_000);
   const noise = srvMatching(ctx, /implausible_gain|stat_refused|gain_refused|inventory_refused/i).slice(noise0);
   assert.deepEqual(noise.map((e) => e.event), [], `the server flagged the conjured item: ${JSON.stringify(noise).slice(0, 600)}`);
+  const living = avatarDaggerCounts(ctx, idA);
+  assert.equal(living.at(-1), 1, `A's avatar no longer holds exactly one dagger while the spell runs: [${living.join(',')}]`);
+  assert.ok(living.every((n) => n <= 1), `A's avatar held more than one bound dagger (the doubled blade): [${living.join(',')}]`);
+  ctx.log(`ok: A's avatar on the peer holds one bound dagger (counts [${living.join(',')}])`);
 
   // --- 4. it expires, everywhere.
   const left = Math.max(1_000, t0 + 60_000 - Date.now());
@@ -75,9 +101,12 @@ export default async function run(ctx) {
   for (const until = Date.now() + 30_000; n > 0 && Date.now() < until; await ctx.sleep(2_000)) n = await countOf(a, DAGGER);
   assert.equal(n, 0, `the dagger is still in A's pack ${Math.round((Date.now() - t0) / 1000)} s after the cast (a 60 s spell)`);
   await b.waitFor(`(${rowOf}.eq||[]).indexOf(${JSON.stringify(DAGGER)}) < 0`, 60_000, "B's puppet of A still holds the expired dagger");
+  // --- 5b. ...and none once it has expired (a fabricated copy would have stayed).
+  const all = await waitAvatarCount(ctx, idA, 0, STEP, "A's avatar on the peer still holds a bound dagger after expiry");
+  assert.ok(all.every((n) => n <= 1), `A's avatar held more than one bound dagger at some point: [${all.join(',')}]`);
   await ctx.sleep(6_000); // the inventory declaration lags the pack by up to 2 s
   const held = (await storedDocs(ctx)).filter((d) => JSON.stringify(d.inventory ?? d.items ?? {}).toLowerCase().includes(DAGGER));
   assert.equal(held.length, 0, 'the expired dagger is still in a stored inventory (a re-login would keep a free weapon)');
   assert.equal(a.luaErrors().length + b.luaErrors().length, 0, 'Lua errors:\n' + a.luaErrors().concat(b.luaErrors()).join('\n'));
-  ctx.log('PASS: Conjure Bound Dagger put a blade in the hand, the friend saw it, the server did not flag it, and it was gone everywhere at expiry');
+  ctx.log('PASS: Conjure Bound Dagger put a blade in the hand, the friend saw it, the server did not flag it, the avatar on the peer held exactly one, and it was gone everywhere at expiry');
 }
