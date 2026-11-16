@@ -33,7 +33,7 @@
 //   - a start in "Balmora, Eight Plates" lands near Dulnea and the cell has a load door
 //     (changeCellAndBack goes out through the nearest one and back);
 //   - "beds" is offered to a fresh character (a publican's greeting adds it); if not, it is taught
-//     with learntopic: and logged;
+//     with topic: (teachTopic) and the conversation reopened, logged;
 //   - give:gold_001 hands one drake per command (the rent filter wants 10 in the pack);
 //   - rest:24 is the clock-only personal rest (s135) and the day turns on A's engine within the
 //     slew (~12 s).
@@ -43,7 +43,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, srvEvents } from './_phase.mjs';
 import { STEP, give, globalOf } from './_journey.mjs';
-import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, topicsOf } from './_dialogue.mjs';
+import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, teachTopic, topicsOf } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -71,8 +71,12 @@ async function rentWaits(ctx, c, want, what) {
 async function rent(ctx, c, side) {
   await talkTo(ctx, c, PUBLICAN, { side });
   if (!(await topicsOf(c)).includes(TOPIC)) {
-    ctx.log(`  (${c.name}: "${TOPIC}" not offered; teaching it with learntopic:)`);
-    await c.cmd(`learntopic:${TOPIC}`);
+    // learntopic: only feeds the topic sync; the engine learns a topic by topic:, and the
+    // window reads its list when it opens, so the conversation is reopened after teaching.
+    ctx.log(`  (${c.name}: "${TOPIC}" not offered; teaching it with topic: and talking again)`);
+    await goodbye(c);
+    await teachTopic(c, TOPIC);
+    await talkTo(ctx, c, PUBLICAN, { side });
   }
   const ask = await pickTopic(c, TOPIC);
   assert.notEqual(String(ask.info), INFO.adequate,
