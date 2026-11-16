@@ -1484,7 +1484,8 @@ export function settleHeldInventory(ctx: StateCtx, player: Player): boolean {
 export const LEFT_GRACE_MS = 5_000;
 const MAX_LEFT_IDS = 256;
 
-function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number): void {
+function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number,
+  held: ReadonlyMap<string, number> = before): void {
   const now = new Map<string, number>();
   for (const i of out) now.set(i.id, (now.get(i.id) ?? 0) + i.n);
   const left = player.invLeft;
@@ -1495,7 +1496,8 @@ function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: read
       else if (back > 0) { if (e.n > back) e.n -= back; else left.delete(id); }
     }
   }
-  for (const [id, had] of before) {
+  // OT3-666: `held` = the doc plus the credits this declaration clears (handleInventory).
+  for (const [id, had] of held) {
     const gone = had - (now.get(id) ?? 0);
     if (gone <= 0) continue;
     const l = (player.invLeft ??= new Map());
@@ -1576,14 +1578,24 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     out.push(...had.map((i) => ({ ...i })));
     refusals.refuse(player, 'inventory_shape', 'count_out_of_range', { detail: { item: id } });
   }
+  // OT3-666: WHAT THE PACK HELD since the last declaration: the doc plus every credit
+  // (PlayerItemAcquired) this declaration is about to clear. An item acquired and used up, or
+  // dropped, between two declarations was never in the doc: this declaration (the client sends
+  // one after every credit now, identity.lua) is the only place the server sees it leave. It is
+  // "just left" like any other: a source for the effect it gave (a looted potion drunk at once,
+  // whose PlayerActiveSpells may land after this), a cure cause, and funds for the drop or put
+  // this declaration may have overtaken (OT3-591). Never used to judge a GAIN: those stay
+  // measured against the doc.
+  const held = new Map(before);
+  for (const [id, n] of player.pendingAcquired ?? []) held.set(id, (held.get(id) ?? 0) + n);
   // #359: ids leaving the inventory now, kept a moment for handleActiveSpells' source check.
   const nowIds = new Set(out.map((i) => i.id));
   if ((player.recentlyUsed?.size ?? 0) > 512) player.recentlyUsed!.clear(); // bounded; entries expire in 10 s anyway
-  for (const id of before.keys()) if (!nowIds.has(id)) (player.recentlyUsed ??= new Map()).set(id, Date.now());
+  for (const id of held.keys()) if (!nowIds.has(id)) (player.recentlyUsed ??= new Map()).set(id, Date.now());
   // OT3-322: something was used up (a potion drunk, a scroll read): a cure cause for a moment,
   // carrying that item's effects (an id the table does not know: causes only).
   const nowN = new Map(out.map((i) => [i.id, i.n]));
-  const usedUp = [...before].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
+  const usedUp = [...held].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
   if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
   out = budgetInventory(ctx, player, before, out); // OT3-278 (false-positives F3) replaces the whole-snapshot caps
   // OT3-539: a server-seen fall of the pack's gold keeps what it held before (merchantGold:
@@ -1664,7 +1676,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     const worldPeer = ctx.peerFor(player.cellKey);
     if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
   });
-  noteLeft(player, before, out, Date.now()); // OT3-591
+  noteLeft(player, before, out, Date.now(), held); // OT3-591; OT3-666: credits that never reached a declaration too
   // The snapshot now accounts for everything credited since the last one, so the credit is
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
   // double-counting: credit and snapshot are the same items seen twice.

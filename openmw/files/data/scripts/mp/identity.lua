@@ -53,6 +53,16 @@ local nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, in
 -- that one only advances on the slow cadence, and comparing against it would re-report the same
 -- gain every 0.25 s until the snapshot caught up.
 -- Acquisition baseline (count per record id) lives in `last.acquired` so a StateRefused can forget it (#400).
+-- OT3-666: EVERY CREDIT IS FOLLOWED BY A DECLARATION. The server keeps each PlayerItemAcquired in
+-- a ledger that only the next PlayerInventory clears, and folds what is left into the record at
+-- logout. The declaration goes out only when its fingerprint changed, so an item acquired AND
+-- used up between two declarations (a potion looted and drunk at once) left the pack as it was
+-- declared: nothing was sent, the credit stayed, and the bottle was back after the relog with
+-- its effect still running (s428). recordId -> true for each credit not yet followed by a
+-- declaration; while any stands the next declaration is sent whatever its fingerprint, and at
+-- once (not at the 2 s beat) when a credited count has already gone down again.
+local creditedUndeclared = {}
+local declareNow = false
 local wasDead = false
 local deathSentAt = nil -- the last PlayerDeath sent (resent while still dead)
 local restoring = false -- suppress broadcasts while the rejoin record is being applied
@@ -1019,9 +1029,14 @@ function identity.tick(now)
             -- as freshly acquired would credit their whole inventory twice over — once here and
             -- again in the snapshot — and on a rejoin-restore that is the entire restored doc.
             if last.acquired ~= nil then
+                -- OT3-666: a credited item already leaving again, before any declaration held it.
+                for id in pairs(creditedUndeclared) do
+                    if (counts[id] or 0) < (last.acquired[id] or 0) then declareNow = true end
+                end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
                     if n > before then
+                        creditedUndeclared[id] = true -- OT3-666
                         -- Through global for the record registry, like the inventory itself: sent
                         -- raw, a just-made item's LOCAL id sat in the server's credit ledger beside the
                         -- declaration's net id, was folded into the doc at logout, and the relog
@@ -1040,11 +1055,16 @@ function identity.tick(now)
     -- record the new engine had minted under that number.
     step('identity.records', function()
         if baselineReady then
+            -- OT3-666: a credit is outstanding: this declaration goes out even if the pack reads
+            -- as last declared (the server's ledger is cleared by a declaration, nothing else).
+            if declareNow then nextAt.inventory = 0 end
+            if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
                 -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
                 -- MP_SelfItemStatesApplied). Outside the fingerprint: it is not a change to send.
                 snap.statesSeen = identity.statesSeen
                 core.sendGlobalEvent('mpInventoryOut', snap)
+                creditedUndeclared, declareNow = {}, false -- OT3-666: sent; the credits are answered
             end)
         end
     end)
@@ -1156,6 +1176,7 @@ function identity.reset()
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored
     -- inventory as newly acquired.
     last.acquired = nil
+    creditedUndeclared, declareNow = {}, false -- OT3-666
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
     restoring = false

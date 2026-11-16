@@ -256,6 +256,93 @@ identity.tick(11.2)
 local okOrder, why = creditBeforeDeclaration('Generated:0x0')
 check('the credit precedes the declaration (else the logout fold doubles it)', okOrder, why)
 
+-- OT3-666 (s428, release sweep on fa334381): the server keeps every credit until the next
+-- declaration and folds what is left into the record at logout. The declaration went out only
+-- when the pack's fingerprint had changed, and a potion gained and drunk between two
+-- declarations leaves the pack as declared: nothing was sent, the credit stayed, and the bottle
+-- was back after the relog with its effect running. Every credit is now followed by a
+-- declaration, at once when the credited count has already gone down again.
+print('identity.lua — a gain used up before the next declaration is still declared (OT3-666)')
+do
+  fresh()
+  env = stubs.install({})
+  local id666 = require('scripts.mp.identity')
+  local PACK = { { recordId = 'gold_001', count = 30 } }
+  local BRANDY = 'p_vintagecomberrybrandy1'
+  local function declarations()
+    local out = {}
+    for i, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = { at = i, body = c.body } end end
+    return out
+  end
+  local function credits()
+    local out = {}
+    for i, c in ipairs(env.calls.events) do if c.name == 'mpItemAcquiredOut' then out[#out + 1] = { at = i, body = c.body } end end
+    return out
+  end
+  local function holds(decl, rec)
+    for _, e in ipairs(decl.body.items or {}) do if e.id == rec then return true end end
+    return false
+  end
+  env.setInventory(PACK)
+  id666.markBaselineReady()
+  id666.tick(100.0) -- seeds the baseline; the first declaration (next due 102.0)
+  local d0 = #declarations()
+  check('the pack is declared once at the start', d0 == 1, d0 .. ' declarations')
+  id666.tick(100.5)
+  id666.tick(102.1)
+  check('an unchanged pack with no credit outstanding is not declared again', #declarations() == d0, #declarations() .. ' declarations')
+
+  -- Gained at 102.3, drunk at 102.4: both inside one declaration interval (next due 104.1).
+  env.setInventory({ PACK[1], { recordId = BRANDY, count = 1 } })
+  id666.tick(102.4)
+  local cr = credits()
+  check('the gain is credited', #cr == 1 and cr[1].body.id == BRANDY and cr[1].body.n == 1, #cr .. ' credits')
+  check('...and not declared yet (the 2 s beat)', #declarations() == d0)
+  env.setInventory(PACK) -- drunk: the pack reads exactly as last declared
+  id666.tick(102.7) -- the next acquisition pass sees the credited count go down
+  local ds = declarations()
+  check('a credited item used up before any declaration is declared at once, not at the 2 s beat',
+    #ds == d0 + 1, #ds .. ' declarations by 102.7 (the next beat is 104.1)')
+  check('...by a declaration without it, after its credit', ds[#ds] and not holds(ds[#ds], BRANDY) and ds[#ds].at > cr[1].at)
+  id666.tick(103.0)
+  id666.tick(104.2)
+  id666.tick(106.3)
+  check('...once: the credit is answered, an unchanged pack is silent again', #declarations() == d0 + 1, #declarations() .. ' declarations')
+
+  -- Gained and KEPT: declared at the ordinary beat, once, with the item (nothing extra).
+  local dk = #declarations()
+  env.setInventory({ PACK[1], { recordId = BRANDY, count = 1 } })
+  id666.tick(106.6)
+  check('a gain that is kept is not declared early', #declarations() == dk)
+  id666.tick(108.4)
+  ds = declarations()
+  check('...and is declared once at the beat, with the item', #ds == dk + 1 and holds(ds[#ds], BRANDY))
+  id666.tick(110.5)
+  check('...and not again', #declarations() == dk + 1)
+
+  -- Two gained, one drunk inside the interval: declared at once with the one that is left.
+  env.setInventory({ PACK[1], { recordId = BRANDY, count = 3 } })
+  id666.tick(110.8)
+  env.setInventory({ PACK[1], { recordId = BRANDY, count = 2 } })
+  id666.tick(111.1)
+  ds = declarations()
+  local n
+  for _, e in ipairs(ds[#ds].body.items or {}) do if e.id == BRANDY then n = e.n end end
+  check('two gained, one used up at once: declared at once with what is left', #ds == dk + 2 and n == 2, #ds .. ' declarations, n=' .. tostring(n))
+
+  -- A reset (disconnect) forgets the outstanding credit with the rest of the diff state.
+  env.setInventory({ PACK[1], { recordId = BRANDY, count = 5 } })
+  id666.tick(111.4)
+  id666.reset()
+  id666.markBaselineReady()
+  env.setInventory(PACK)
+  local dr = #declarations()
+  id666.tick(120.0) -- the new session's first declaration
+  id666.tick(120.3)
+  id666.tick(122.1)
+  check('after a reset only the session\'s first declaration goes out', #declarations() == dr + 1, (#declarations() - dr) .. ' declarations')
+end
+
 -- An active effect is judged against the book and the inventory (#359), so it waits behind the
 -- same gate: a chargen cast / Fargoth's ring used in the census office went out first, was
 -- refused as active_spell_unknown on prod, and the diff cache never sent it again.
