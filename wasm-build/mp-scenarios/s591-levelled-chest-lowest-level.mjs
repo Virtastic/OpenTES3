@@ -35,8 +35,10 @@
 //     the open (global.lua mpTestLoot calls objects.onActivate, then looks for the item).
 //   - the avatar's level reaches the peer as an "avatar doc stats" line on each PlayerLevel (the
 //     mid-session AvatarState carries the whole stats doc; avatar.lua prints it on a change).
-//   - a client's containerItems mirror keys a content container by its local object id, so the
-//     barrel's entry is found as the one holding ring_keley (nobody takes the ring here).
+//   - (confirmed, bake-9 sweep) the roll lines, the seed ask, H's state and H's take.
+//   - the open's state of a content container is filed under the client's object key; the row
+//     under the server's ref key is the cell state's snapshot (see barrelExpr). The barrel's
+//     live row is the one holding ring_keley that is not a "c:" key (nobody takes the ring).
 //   - both random_pos rolls coming up empty (5 % each: 1 run in 400) fails step 5 by name.
 // RETAIL DATA + the managed sim peer + an engine and peer baked with OT3-599 and OT3-655, and
 // TEST_HOOKS=1. Unrun at commit time (no harness in the authoring session).
@@ -62,9 +64,15 @@ const rollsOf = (ctx) => peerLines(ctx).map((l) => ROLL.exec(l)).filter(Boolean)
   .map((m) => ({ list: m[1].toLowerCase(), level: Number(m[2]), item: idOf(m[3]), line: m[0] }));
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 const nearExpr = (x, y, r) => `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${x}),p.y-(${y}))<${r};})()`;
-/** In-page: `body` evaluated with `s` = this client's state of the barrel ({ itemId: n }, or undefined). */
-const barrelExpr = (key, body) => `(function(){var all=JSON.parse(window.omw.state.containerItems||"{}");var s=all[${JSON.stringify(key)}];`
-  + `if(!s){for(var k in all){if(all[k]&&all[k][${JSON.stringify(FIXED)}]>0){s=all[k];break;}}}return ${body};})()`;
+/** In-page: `body` evaluated with `s` = this client's LIVE state of the barrel ({ itemId: n }, or
+ *  undefined). containerItems holds two kinds of rows (bake-9 sweep: the peer showed L's pack
+ *  with the item and this scenario still read "lists 1"): the state an OPEN answered, filed under the client's own
+ *  object key ("o:<id>") and kept current by every ContainerUpdate, and the cell state's
+ *  snapshot of each seeded container, filed under the server's ref key ("c:<ref>:<file>") when
+ *  the character entered the cell and never touched again. A second opener has both, and the
+ *  snapshot still lists what it took. `key` is the server's ref key: that row is skipped. */
+const barrelExpr = (key, body) => `(function(){var all=JSON.parse(window.omw.state.containerItems||"{}"),s;`
+  + `for(var k in all){if(k!==${JSON.stringify(key)}&&k.indexOf("c:")!==0&&all[k]&&all[k][${JSON.stringify(FIXED)}]>0){s=all[k];break;}}return ${body};})()`;
 const barrelOf = async (c, key) => JSON.parse(String(await c.eval(barrelExpr(key, 'JSON.stringify(s||null)'))));
 const refused = (c) => c.logMatches(/\[mp\] container op rejected/);
 
