@@ -67,7 +67,9 @@ test('sim peer: [simPeer] farActorTick reaches the spawner as OPENMW_MP_FAR_ACTO
 });
 
 test('config.default.toml documents farActorTick with the default the code uses', () => {
-  const toml = readFileSync(join(ROOT, 'server', 'config.default.toml'), 'utf8');
+  // Relative to server/ itself: the server image runs this suite from /app (server/ alone), where
+  // ROOT/server does not exist.
+  const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'config.default.toml'), 'utf8');
   assert.match(toml, /^farActorTick = 4$/m);
   assert.match(toml, /OPENMW_MP_FAR_ACTOR_TICK/);
 });
