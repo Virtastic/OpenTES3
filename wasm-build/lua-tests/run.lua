@@ -8348,8 +8348,38 @@ do
     for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
     return out
   end
-  local valid = { isValid = function() return true end }
+  local valid = { isValid = function() return true end, contentFile = 'morrowind.esm' }
   local gone = { isValid = function() return false end }
+
+  -- OT3-552: an activation note's object is sent by its WIRE address. A runtime object's RefNum
+  -- is a dynamic index only this engine gave out; sent raw, the receiver resolved its own object
+  -- of that number. Net id first, a content ref as before, a fork's body as its original.
+  do
+    local env1, q1 = boot(false)
+    local runtime = { id = 'rt1', isValid = function() return true end }
+    q1.init({ playerFn = function() return nil end, netIdOf = function(o) return o == runtime and 4242 or nil end })
+    q1.noteScriptActivate({ kind = 'scriptactivate', ref = runtime, cellKey = '3,4' })
+    local sa = evs(env1, 'ScriptActivate')
+    check('a runtime object is activated by its net id, not its local RefNum (OT3-552)',
+      #sa == 1 and sa[1].net == 4242 and sa[1].ref == nil)
+    q1.noteScriptActivate({ kind = 'scriptactivate', ref = valid, cellKey = '3,4' })
+    sa = evs(env1, 'ScriptActivate')
+    check('...a content ref still goes as its ref', #sa == 2 and sa[2].ref == valid and sa[2].net == nil)
+    local unnamed = { id = 'rt2', isValid = function() return true end }
+    q1.noteScriptActivate({ kind = 'scriptactivate', ref = unnamed, cellKey = '3,4' })
+    check('...an object nobody else can resolve is not sent at all', #evs(env1, 'ScriptActivate') == 2)
+    local env2, q2 = boot(true)
+    q2.init({ playerFn = function() return nil end, netIdOf = function(o) return o == runtime and 4242 or nil end })
+    q2.noteDefaultActivate({ kind = 'defaultactivate', ref = runtime, cellKey = '3,4', by = 5 })
+    local da = evs(env2, 'ScriptDefaultActivate')
+    check('the peer hands a runtime object back by net id with its causer (OT3-552)',
+      #da == 1 and da[1].net == 4242 and da[1].ref == nil and da[1].by == 5)
+    q2.noteDefaultActivate({ kind = 'defaultactivate', ref = unnamed, cellKey = '3,4', by = 5 })
+    check('...and never an unaddressable one', #evs(env2, 'ScriptDefaultActivate') == 1)
+    local qs = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+    local na = qs:match('local function noteAddr%(obj%)(.-)\nend') or ''
+    check('a fork body is addressed as its original', na:find('variants.originalOf(obj)', 1, true) ~= nil)
+  end
 
   -- The class table carries the list into the engine, after setScriptClasses.
   local env, q = boot(false)

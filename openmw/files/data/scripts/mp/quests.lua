@@ -28,6 +28,7 @@ local scriptClasses = require('scripts.mp.scriptclasses')
 -- OT3-278: one-shot progress (journal, story globals, factions, crime, topics, NPC locals) is
 -- held until the server acknowledges it and replayed after a reconnect.
 local outbox = require('scripts.mp.outbox')
+local variants = require('scripts.mp.variants') -- OT3-552: a fork's body is addressed as its original
 
 local quests = {}
 
@@ -80,6 +81,23 @@ local function npcAddr(obj)
     if obj.contentFile then return { ref = obj } end
     return nil
 end
+
+-- OT3-552: THE ADDRESS OF AN ACTIVATION NOTE's OBJECT. The engine notes it by RefNum, and a
+-- runtime object's RefNum (a quest NPC or chest placed by a script, a peer's fork body) is a
+-- DYNAMIC index this engine alone gave out: sent raw it passed the server's ref check as
+-- "c:<n>:-1" and the receiver resolved its own object number n -- the peer fed some other
+-- object's OnActivate, a client ran a stranger's default action, or nothing at all. Net id first
+-- (npcAddr), a content ref as before, a fork's body as the original every client's copy shares;
+-- anything else stays here.
+local function noteAddr(obj)
+    if obj == nil then return nil end
+    local ok, a = pcall(npcAddr, obj)
+    if ok and a then return a end
+    local orig = variants.originalOf(obj)
+    if orig then return { ref = orig } end
+    return nil
+end
+quests._noteAddr = noteAddr -- test handle
 
 
 local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
@@ -1688,7 +1706,9 @@ end
 -- WORLD-class. The script does not run here, so the holder must see the activation.
 function quests.noteScriptActivate(n)
     if n.ref == nil or type(n.cellKey) ~= 'string' or n.cellKey == '' then return end
-    mp.sendEvent('ScriptActivate', { ref = n.ref, cellKey = n.cellKey })
+    local a = noteAddr(n.ref)
+    if not a then print('[mp] script activate: object has no wire address, not forwarded (' .. n.cellKey .. ')') return end
+    mp.sendEvent('ScriptActivate', { ref = a.ref, net = a.net, cellKey = n.cellKey })
 end
 
 -- OT3-290 (ScriptNote 'defaultactivate', sim peer): a world script asked for the default
@@ -1697,7 +1717,9 @@ end
 function quests.noteDefaultActivate(n)
     if not mp.isSystem() then return end
     if n.ref == nil or type(n.cellKey) ~= 'string' or n.cellKey == '' then return end
-    mp.sendEvent('ScriptDefaultActivate', { ref = n.ref, cellKey = n.cellKey, by = causerArg(n.by) })
+    local a = noteAddr(n.ref)
+    if not a then print('[mp] default activation: object has no wire address, not sent (' .. n.cellKey .. ')') return end
+    mp.sendEvent('ScriptDefaultActivate', { ref = a.ref, net = a.net, cellKey = n.cellKey, by = causerArg(n.by) })
 end
 
 -- OT3-292 (ScriptNote 'clientstartscript', sim peer): a world script started a CLIENT-class
