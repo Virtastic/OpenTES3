@@ -114,8 +114,15 @@ echo "==> smoke: candidate $PEER + $ENG on the internal network $NET (no publish
 docker network create --internal --label "$LABEL" "$NET" >/dev/null || fail "docker network create $NET"
 docker volume create --label "$LABEL" "$VOL" >/dev/null || fail "docker volume create $VOL"
 # The config copy, owner-only (it holds the gateway token). Never echoed.
+# OWNED BY THE IMAGE'S RUNTIME USER. The image starts as root and its entrypoint drops to
+# $OMW_RUN_AS (uid 1001) after repairing the ownership of DIRECTORIES only; the fresh volume's
+# /data already belongs to that user (copied from the image), so a root-owned 600 copy stayed
+# unreadable and the candidate died on "EACCES: permission denied, open '/data/config.toml'"
+# (release deploy, 2026-11-16 18:36 UTC: refused, live site untouched). The live file is owned by
+# that user already; this makes the copy match it. No OMW_RUN_AS (an image that pins USER) leaves
+# the copy as written, by that user.
 read_cfg | docker run --rm -i --network none --label "$LABEL" -v "$VOL:/data" --entrypoint sh "$PEER" \
-  -c 'umask 077 && cat > /data/config.toml && test -s /data/config.toml' \
+  -c 'umask 077 && cat > /data/config.toml && test -s /data/config.toml && { [ -z "${OMW_RUN_AS:-}" ] || [ "$(id -u)" != 0 ] || chown "$OMW_RUN_AS:" /data/config.toml; }' \
   || fail "could not copy the config into the scratch volume"
 docker run -d --name "$PC" --label "$LABEL" --network "$NET" --restart no \
   --memory "$MEM" --memory-swap "$MEM" \
