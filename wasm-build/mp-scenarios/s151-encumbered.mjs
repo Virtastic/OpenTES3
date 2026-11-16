@@ -33,6 +33,17 @@ export default async function run(ctx) {
   const rowOf = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
   await b.waitFor(`${rowOf}.x !== undefined`, STEP, 'B has a puppet of A');
   await ctx.sleep(3_000);
+  // THE WOW MODEL (OT3-518, [limits] clientAuthority, the default): the server sends the owner no
+  // self samples, so selfDivergence is never written and "A settled on the avatar" can only time
+  // out (nine 20 s waits here). There the avatar is placed on A's accepted poses: nothing to settle,
+  // and the weight that matters on A's own screen is A's engine's. B's screen still has to agree.
+  await a.waitFor(`window.omw.state.clientAuthority === 'true' || window.omw.state.clientAuthority === 'false'`, STEP, 'the movement model is known');
+  const wow = String(await a.eval("String(window.omw.state.clientAuthority||'')")) === 'true';
+  const settle = async (label, after) => {
+    if (wow) return;
+    await a.waitFor("Number(window.omw.state.selfDivergence||999) < 10", 20_000, label)
+      .catch(async () => ctx.log(`  not settled: divergence ${await a.eval("window.omw.state.selfDivergence")}${after}`));
+  };
 
   // Control: unburdened, a 3 s walk covers ground. The start faces the Census office wall,
   // so find an open direction first (forward, back, left, right) and keep it.
@@ -78,8 +89,7 @@ export default async function run(ctx) {
   // until it refuses. An avatar that never refuses is the bug this scenario exists for.
   let loaded = false;
   for (let i = 0; i < 8 && !loaded; i++) {
-    await a.waitFor("Number(window.omw.state.selfDivergence||999) < 10", 20_000, "A settled on the avatar")
-      .catch(async () => ctx.log(`  not settled: divergence ${await a.eval("window.omw.state.selfDivergence")}`));
+    await settle('A settled on the avatar', '');
     const q0 = JSON.parse(await b.eval(`JSON.stringify(${rowOf})`));
     await a.cmd(`walk:${dir},1500`);
     await ctx.sleep(2_500);
@@ -88,8 +98,7 @@ export default async function run(ctx) {
     ctx.log(`  probe ${i + 1}: the avatar moved ${dist2(q0, q1).toFixed(0)} u on B's screen (${loaded ? 'loaded' : 'not yet carrying the load'})`);
   }
   assert.ok(loaded, 'the avatar never became over-encumbered: the pack never reached the peer, or the peer lets an over-encumbered body walk');
-  await a.waitFor("Number(window.omw.state.selfDivergence||999) < 10", 20_000, "A settled on the avatar before the encumbered walk")
-    .catch(async () => ctx.log(`  not settled: divergence ${await a.eval("window.omw.state.selfDivergence")} (measuring anyway)`));
+  await settle('A settled on the avatar before the encumbered walk', ' (measuring anyway)');
   const p2 = await pose(a);
   const q2 = JSON.parse(await b.eval(`JSON.stringify(${rowOf})`));
   await a.cmd(`walk:${dir},3000`);
