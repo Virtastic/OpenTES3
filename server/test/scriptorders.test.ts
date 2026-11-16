@@ -203,7 +203,7 @@ const WREF = { __refnum: { index: 4242, contentFile: 0 } };
 test('wired: a client ScriptEffect with order=true reaches the holder as ScriptOrder; without it nothing is forwarded', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS } },
+    configOverride: { server: { password: PEER_PASS }, sharing: { scriptClasses: true } },
   });
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS);

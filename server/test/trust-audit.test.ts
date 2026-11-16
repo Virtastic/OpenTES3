@@ -42,3 +42,17 @@ test('OT3-560: a human cannot place an object in a cell it cannot see', async (t
   place(2, '0,0');
   await a.c.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 2);
 });
+
+test('OT3-561: with [sharing] scriptClasses off (the shipping default) a ScriptEffect order is never forwarded', async (t) => {
+  const { server, join } = await rig(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant');
+  const a = await join('Avis');
+  const WREF = { __refnum: { index: 4242, contentFile: 0 } };
+  a.c.sendEvent('ScriptEffect', { ref: WREF, cellKey: '0,0', kind: 'combat', args: { on: true, target: 'player', order: true }, script: 'x' });
+  a.c.sendEvent('ScriptEffect', { ref: WREF, cellKey: '0,0', kind: 'aisetting', args: { op: 'set', setting: 'fight', value: 100, order: true } });
+  await settle(400);
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ScriptOrder').length, 0);
+});

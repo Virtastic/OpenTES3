@@ -886,6 +886,8 @@ export class WorldState {
   /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
    *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
   reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
+  /** OT3-561: ScriptEffect orders (OT3-291) are honoured only with [sharing] scriptClasses on. */
+  acceptScriptOrders = false;
   /** OT3-314: is this a record id the deployment's content defines? (content table `items`) */
   isKnownItem?: (recordId: string) => boolean;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
@@ -3835,7 +3837,17 @@ export class WorldState {
     }
     this.onScriptEffect?.(effect);
     // OT3-291: the client withheld it from its puppet; the holder must carry it out.
-    if (args.order === true) this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+    // OT3-561: only with [sharing] scriptClasses on. With it off an honest engine never marks an
+    // order (puppets.hpp ordersPuppet needs a class table), so an order then is a forged one: any
+    // client could knock out, set hostile or set fighting any NPC in sight for everyone.
+    if (args.order === true) {
+      if (!this.acceptScriptOrders && !player.system) {
+        metrics.scriptEffects.inc({ kind, result: 'order_refused' });
+        log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key });
+        return;
+      }
+      this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+    }
   }
 
   private async door(player: Player, body: LTable): Promise<void> {

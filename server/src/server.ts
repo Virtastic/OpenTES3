@@ -398,6 +398,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
   world.reachCheck = config.limits.reachCheck;
+  world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;
   // OT3-278: the tables' c: keys index the scanner's files, the wire's the world's content list.
   world.onContentList = (names) => contentTable.adoptContentList(names);
