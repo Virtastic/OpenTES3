@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s473: WITH SCRIPT CLASSES ON, ONKNOCKOUT REACHES THE DUELIST, NOT A WATCHER AT THE SAME STAGE
+// s475: WITH SCRIPT CLASSES ON, ONKNOCKOUT REACHES THE DUELIST, NOT A WATCHER AT THE SAME STAGE
 // (OT3-451).
 //
 // The knockout happens on the sim peer; every client's puppet goes down with it (the fatigue is

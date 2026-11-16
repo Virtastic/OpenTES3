@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
-// s472: WITH SCRIPT CLASSES ON, ONMURDER REACHES THE MURDERER'S CLIENT, AND ONLY IT (OT3-451).
+// s474: WITH SCRIPT CLASSES ON, ONMURDER REACHES THE MURDERER'S CLIENT, AND ONLY IT (OT3-451).
 //
 // The murder is committed on the sim peer (reportCrime OT_Murder sets the victim's murdered flag
 // on the peer's copy only). The peer drains it (mp.takeMurders, PeerMurder ahead of the death's
