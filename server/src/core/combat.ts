@@ -87,6 +87,8 @@ interface CombatCtx {
   pvpShielded?(id: number): boolean;
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
+  /** OT3-566: the holder streams this actor in another cell, not the claimed one (worldstate). */
+  actorElsewhere?(cellKey: string, refKey: string): boolean;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
@@ -371,6 +373,12 @@ export class Combat {
     // only checked when supplied.
     if (!cellsVisible(attacker.cellKey, target.cellKey)) {
       this.drop(attacker, name, 'attacker not near the target cell');
+      return null;
+    }
+    // OT3-566: the claimed cell must be where the actor is. The peer finds the victim by RefNum
+    // wherever it is loaded, so a client naming its own cell and a far NPC's ref hit that NPC.
+    if (!attacker.system && target.ref.kind === 'ref' && this.ctx.actorElsewhere?.(target.cellKey, target.ref.key) === true) {
+      this.drop(attacker, name, 'target actor is in another cell');
       return null;
     }
     // OT3-278: a character in creation fights its OWN copies of the actors (it is never told a

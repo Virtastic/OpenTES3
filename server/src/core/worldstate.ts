@@ -631,6 +631,20 @@ export class WorldState {
     const at = this.actorRefs.get(cellKey)?.get(refKey);
     return at !== undefined && Date.now() - at <= ACTOR_REF_TTL_MS;
   }
+  /** OT3-566: the holder streams this actor in ANOTHER cell and not in `cellKey`: a claim that it
+   *  stands in `cellKey` is false. The peer resolves a hit's victim by RefNum wherever it is
+   *  loaded, so the claimed cell was the only reach check and an NPC across the map could be hit.
+   *  An actor nobody streamed (just loaded, not sampled yet) is never refused here. */
+  actorStreamedElsewhere(cellKey: string, refKey: string): boolean {
+    if (this.isActorRef(cellKey, refKey)) return false;
+    const now = Date.now();
+    for (const [k, refs] of this.actorRefs) {
+      if (k === cellKey) continue;
+      const at = refs.get(refKey);
+      if (at !== undefined && now - at <= ACTOR_REF_TTL_MS) return true;
+    }
+    return false;
+  }
 
   // Phase 4: lowercased record ids of quest-critical items that must never deplete from a
   // container (see containerOp). Loaded from the content table; empty = vanilla behaviour.

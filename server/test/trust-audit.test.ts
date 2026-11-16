@@ -69,3 +69,32 @@ test('OT3-564: a human\'s running-scripts list never carries a new game\'s setup
   assert.ok(running.includes('sleepers'), `the character's own script still reaches the peer (${running.join(',')})`);
   assert.ok(!running.includes('startup') && !running.includes('marktrstartscript'), running.join(','));
 });
+
+test('OT3-566: a spell hit naming the attacker\'s own cell and a far NPC\'s ref does not reach that NPC', async (t) => {
+  const { server, join } = await rig(t);
+  const carol = await join('Carol', '0,0');
+  await join('Bob', '9,9'); // keeps 9,9 held
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const e1 = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  peer.sendCellChange('9,9', 0, 0, 0);
+  const e2 = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '9,9')).value as { epoch: number }).epoch;
+  const pose = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 };
+  peer.sendActorMoveBatch(e2, [{ ref: { index: 42, contentFile: 0 }, pose }]); // the far NPC, in 9,9
+  peer.sendActorMoveBatch(e1, [{ ref: { index: 43, contentFile: 0 }, pose }]); // a near one, in 0,0
+  await settle();
+  carol.c.sendEvent('PlayerSpellbook', { add: ['mp_test_bolt'], remove: [] });
+  const hit = (index: number) => {
+    carol.c.sendEvent('CombatCast', { spellId: 'mp_test_bolt', casterId: carol.id, kind: 'spell' });
+    carol.c.sendEvent('CombatSpellHit', { target: { ref: { __refnum: { index, contentFile: 0 } }, cellKey: '0,0' },
+      spellId: 'mp_test_bolt', casterId: carol.id, effects: [{ id: 'fire_damage', magnitude: 15, duration: 3 }] });
+  };
+  hit(42);
+  hit(43);
+  const got = await peer.waitEvent('CombatSpellHit');
+  await settle();
+  const hits = peer.inbox.events.filter((e) => e.name === 'CombatSpellHit').map((e) => e.value);
+  const refs = [got.value, ...hits].map((v) => ((v as { target: { ref: { __refnum: { index: number } } } }).target.ref.__refnum.index));
+  assert.deepEqual(refs, [43], 'only the NPC actually in the claimed cell is hit');
+});
