@@ -5,7 +5,16 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// OT3-674: no sleeps. Every wait here was `sleep(100)` and then a read of what had arrived: on a
+// loaded machine (the image build) 100 ms is not a bound, and a late echo read as a wrong one.
+// A chat line rides the same socket in both directions, in order: once `watcher` has it, the server
+// has handled everything `from` sent before it and `watcher` has everything that produced.
+let fenceNo = 0;
+async function fence(from: TestClient, watcher: TestClient = from): Promise<void> {
+  const text = `fence-${++fenceNo}`;
+  from.sendEvent('ChatSend', { text });
+  await watcher.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === text);
+}
 const LOOK = { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_01', isMale: true, class: 'warrior', name: 'Vel', birthsign: 'the warrior' };
 
 test('a look changed after creation is put back; a vampire spell needs the spellbook', async (t) => {
@@ -14,14 +23,14 @@ test('a look changed after creation is put back; a vampire spell needs the spell
   t.after(() => server.close());
   const a = await TestClient.connect(server.port); t.after(() => a.close());
   const { playerId } = await a.joinAsNew('Vel');
-  await sleep(100);
+  await fence(a);
   const me = server.roster.get(playerId)!;
   assert.notEqual(me.inChargen, true, 'a joined test character is past creation');
   a.sendEvent('PlayerAppearance', LOOK); // the first look a character has is stored as sent
-  await sleep(100);
+  await fence(a);
   const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
   a.sendEvent('PlayerAppearance', { ...LOOK, race: 'breton', birthsign: 'the lady', class: 'battlemage', isWerewolf: true, vampireSpell: 'vampire aundae specials' });
-  await sleep(100);
+  await fence(a);
   const got = looks().at(-1)!;
   assert.equal(got['race'], 'dark elf');
   assert.equal(got['birthsign'], 'the warrior');
@@ -30,9 +39,10 @@ test('a look changed after creation is put back; a vampire spell needs the spell
   assert.equal(got['vampireSpell'], undefined, 'a vampire spell the book does not hold');
   // The disease's progression puts the spell in the book: then the face follows.
   a.sendEvent('PlayerSpellbook', { add: ['vampire aundae specials'], remove: [] });
-  await sleep(150);
-  assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Someone Else' }); // OT3-570: no rename after creation
-  await sleep(100);
+  await fence(a);
+  assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');
+  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Someone Else' }); // OT3-570: no rename after creation
+  await fence(a);
   assert.equal(looks().at(-1)!['name'], 'Vel', 'the name is fixed after creation (OT3-570)');
 });
 
@@ -49,23 +59,23 @@ test('in creation the race/class/sign picks are taken; after ChargenComplete the
   a.register('Newbie', 'hunter22', { characterId: 'c' + 'cd'.repeat(12) }); // provisional = in creation
   const w = await a.waitJson('SessionWelcome');
   a.sendJson({ t: 'SessionReady' });
-  await sleep(100);
+  await fence(a);
   const me = server.roster.get(w['playerId'] as number)!;
   assert.equal(me.inChargen, true, 'a provisional slot is in creation');
   const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
   const TEMPLATE = { ...LOOK, name: 'Vivia', birthsign: '', class: 'acrobat' };
   a.sendEvent('PlayerAppearance', TEMPLATE);
-  await sleep(100);
+  await fence(a);
   const PICKED = { ...TEMPLATE, race: 'argonian', head: 'b_n_argonian_f_head_01', hair: 'b_n_argonian_f_hair01', birthsign: 'elfborn' };
   a.sendEvent('PlayerAppearance', PICKED);
-  await sleep(100);
+  await fence(a);
   assert.equal(looks().at(-1)!['race'], 'argonian', 'no pick was put back while in creation');
   assert.equal(looks().at(-1)!['birthsign'], 'elfborn');
   a.sendEvent('ChargenComplete', {});
-  await sleep(100);
+  await fence(a);
   assert.equal(me.inChargen, false);
   a.sendEvent('PlayerAppearance', { ...PICKED, race: 'breton', birthsign: 'the lady' });
-  await sleep(100);
+  await fence(a);
   const got = looks().at(-1)!;
   assert.equal(got['race'], 'argonian', 'the race chosen in creation is the stored one');
   assert.equal(got['birthsign'], 'elfborn');
@@ -91,9 +101,9 @@ test('a head/hair claimed after creation never reaches a viewer', async (t) => {
   const viewer = await mk('Watcher');
   const isA = (v: unknown): boolean => (v as { id?: number }).id === a.playerId;
   a.c.sendEvent('PlayerAppearance', LOOK);
-  await viewer.c.waitEvent('PlayerAppearance', isA, 3000);
+  await viewer.c.waitEvent('PlayerAppearance', isA);
   a.c.sendEvent('PlayerAppearance', { ...LOOK, head: 'b_n_dark elf_m_head_02', hair: 'b_n_dark elf_m_hair_02' });
-  await sleep(150);
+  await fence(a.c, viewer.c);
   const seen = viewer.c.inbox.events.filter((e) => e.name === 'PlayerAppearance' && isA(e.value)).map((e) => e.value as Record<string, unknown>);
   assert.ok(seen.length >= 1);
   for (const v of seen) {

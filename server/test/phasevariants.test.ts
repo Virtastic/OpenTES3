@@ -132,6 +132,14 @@ const ORIG = 'c:50:0';
 const R = (i: number) => ({ __refnum: { index: i, contentFile: 0 } });
 const entry = (i: number): ActorEntry => ({ ref: { index: i, contentFile: 0 }, pose: { x: 100, y: 100, z: 0, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } });
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+// Polls a condition over several clients (TestClient.waitUntil only wakes on its own socket).
+async function until(pred: () => boolean, what: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!pred()) {
+    if (Date.now() > deadline) assert.fail(`timeout waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
 const TAG = 16777216;
 type Body = Record<string, unknown>;
 
@@ -243,10 +251,15 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
     peer.sendActorMoveBatch(epoch + kId * TAG, [entry(50)]);
     peer.sendActorMoveBatch(epoch + baseId * TAG, [entry(50)]);
   }
-  await settle(500);
+  // OT3-674: waited for, not slept for. `settle(500)` and then "exactly 6" failed whenever the
+  // twelve relays took longer than half a second (a loaded machine); the pause left is only for
+  // a batch that should NOT come.
+  const solidOf = (c: TestClient) => c.inbox.actorBatches.filter((x) => x.batch.entries.every((e) => e.ref.contentFile !== -2));
+  await until(() => a.c.inbox.actorBatches.length >= 6 && solidOf(b.c).length >= 6, 'both viewers have their six batches');
+  await settle();
   assert.equal(a.c.inbox.actorBatches.length, 6, 'A gets K\'s batches only (byte-relayed)');
   // OT3-274: A is fighting the variant, so B (base) also gets K's batch as GHOST copies (net-addressed).
-  const solid = b.c.inbox.actorBatches.filter((x) => x.batch.entries.every((e) => e.ref.contentFile !== -2));
+  const solid = solidOf(b.c);
   assert.equal(solid.length, 6, 'B gets the original\'s only (plus ghost copies)');
 
   // Death: A sees it and is credited; B does not; the shared cell doc is untouched.

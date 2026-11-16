@@ -10,7 +10,7 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { connect, createServer } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,13 +23,13 @@ class FakeChild extends EventEmitter {
   kill(sig: string): boolean { queueMicrotask(() => this.emit('exit', 0, sig)); return true; }
 }
 
-async function harness(bootHoldMs: number) {
+async function harness(bootHoldMs: number, basePort = 43100) {
   const wdir = tmpDir('omw-boothold-');
   let listening = false; // the fake world answers /status only once this flips
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
-      basePort: 43100, maxWorlds: 8, startTimeoutMs: 1000, restartBackoffMs: 1000,
+      basePort, maxWorlds: 8, startTimeoutMs: 1000, restartBackoffMs: 1000,
       sharedDir: tmpDir('omw-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
@@ -70,13 +70,20 @@ function dial(port: number, path: string): Promise<{ got: string; ms: number }> 
 }
 
 test('a dial to a booting world is held, then spliced once the world is up', async () => {
-  const h = await harness(5000);
   // The world's own listener: it answers the replayed handshake.
   const upstream = createServer((s) => s.once('data', (b) => {
     s.end(/^GET \/ws /.test(b.toString()) ? 'HTTP/1.1 101 Switching Protocols\r\n\r\n' : 'bad');
   }));
-  await new Promise<void>((r) => upstream.listen(h.worlds.get(h.id)!.port, '127.0.0.1', r));
+  // OT3-674: the listener takes a free port and the world is given THAT one. It listened on the
+  // fixed 43100, which is inside the kernel's ephemeral range (32768-60999): any socket on the
+  // machine could hold it (the image build runs with --network=host, beside every other test
+  // run), the listen then failed with EADDRINUSE as an uncaught 'error', and the file never
+  // ended (full-suite run under load, 2026-11-16: failed in 63 ms, then hung for 7 minutes).
+  await new Promise<void>((r, reject) => { upstream.once('error', reject); upstream.listen(0, '127.0.0.1', r); });
+  const worldPort = (upstream.address() as AddressInfo).port;
+  const h = await harness(5000, worldPort).catch((e: unknown) => { upstream.close(); throw e; });
   try {
+    assert.equal(h.worlds.get(h.id)!.port, worldPort, 'the world was given the port its listener holds');
     const pending = dial(h.dir.port, `/w/${h.id}`);
     setTimeout(h.goUp, 600);
     const { got, ms } = await pending;
