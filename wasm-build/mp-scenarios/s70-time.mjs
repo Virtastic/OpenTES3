@@ -3,8 +3,10 @@
 // s70 (M7): the server owns the clock (PROTOCOL.md §M7 WorldTime / WorldTimeRequest).
 //   1. Both clients apply a WorldTime at join and agree on the calendar.
 //   2. A rests 8 hours -> A's client DETECTS the local jump and sends WorldTimeRequest
-//      (asserted on the counter, not inferred). OT3-108: the server takes it as PERSONAL, so
-//      A keeps the 8 hours and B's clock does not move (v1 advanced everyone).
+//      (asserted on the counter, not inferred). OT3-108: the server takes it as PERSONAL (A's
+//      character's clock offset, time.personal) and B's clock does not move (v1 advanced
+//      everyone). OT3-278: under the default [rules] restSky = "shared" only whole days of that
+//      offset reach A's clock, so after 8 h A sits back on the shared sky with B.
 //   3. B never originated a request of its own: applying a WorldTime must not look like a
 //      local jump and bounce back (that loop would ratchet the world clock forever).
 //   0. The clock is the SERVER's, proven against a value only the server can supply (its
@@ -70,14 +72,24 @@ export default async function run(ctx) {
     "A's rest was detected and sent as a WorldTimeRequest");
   ctx.log('ok: local jump detected -> WorldTimeRequest');
 
-  // OT3-108: the rest is PERSONAL. A's own clock keeps the 8 hours; the shared sky does not
-  // skip, so B's clock stays on the world's. Give a periodic WorldTime time to arrive (it would
-  // pull A back if the offset were lost, and move B if the skip were shared).
+  // OT3-108: the rest is PERSONAL: the server files the hours as A's own clock offset
+  // (m7.ts personalRest -> time.personal) and the shared sky does not skip, so B's clock stays on
+  // the world's. OT3-278: under the default [rules] restSky = "shared" only WHOLE DAYS of the
+  // offset reach A's clock (MP_TimeOffset sky = 0 for 8 h), so A slews back onto the shared sky
+  // too; under restSky = "personal" A shows all 8 h. Give a periodic WorldTime time to arrive (it
+  // would move B if the skip were shared).
   await ctx.sleep(12_000);
+  const filed = String(ctx.serverLogTail(200_000)).split(String.fromCharCode(10))
+    .filter((l) => l.includes('"event":"time.personal"') && l.includes(`"from":${JSON.stringify(a.name)}`))
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const total = filed.length ? Number(filed[filed.length - 1].total) : NaN;
   const [t1a, t1b] = await Promise.all([timeOf(a), timeOf(b)]);
-  ctx.log(`after rest: A=${t1a.abs.toFixed(2)} B=${t1b.abs.toFixed(2)} (B was ${beforeB.toFixed(2)})`);
-  assert.ok(t1a.abs - beforeB > REST_HOURS - 1, `A's rest did not stick (A ${t1a.abs.toFixed(2)}, was ${beforeB.toFixed(2)})`);
+  ctx.log(`after rest: A=${t1a.abs.toFixed(2)} B=${t1b.abs.toFixed(2)} (B was ${beforeB.toFixed(2)}); A's filed offset ${total} h`);
+  assert.ok(total >= REST_HOURS - 0.5, `the server did not file A's ${REST_HOURS} h rest as A's personal offset (time.personal total ${total})`);
   assert.ok(Math.abs(t1b.abs - beforeB) < 1, `B's clock moved ${(t1b.abs - beforeB).toFixed(2)} h on A's personal rest`);
+  const aAhead = t1a.abs - t1b.abs;
+  assert.ok(Math.abs(aAhead) < 1 || Math.abs(aAhead - REST_HOURS) < 1,
+    `A's clock is ${aAhead.toFixed(2)} h off the shared sky after a ${REST_HOURS} h rest: neither the shared sky (restSky "shared", 0 h) nor the whole offset (restSky "personal", ${REST_HOURS} h)`);
   assert.equal(await num(a, 'timeRefused'), 0, "A's rest was refused");
   // Echo guard: B applied no skip and must not have read anything as its own rest.
   assert.equal(await num(b, 'timeRequests'), 0, 'B sent a WorldTimeRequest it never made');
