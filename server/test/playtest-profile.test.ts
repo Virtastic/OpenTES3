@@ -69,6 +69,8 @@ const tables = mkdtempSync(join(tmpdir(), 'omw-playtest-tables-'));
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
 // OT3-327: the checker also wants the content table and the tables stamp next to the phase tables.
 writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
+writeFileSync(join(tables, 'door-links.json'), JSON.stringify({ links: { 'balmora': ['balmora, guild of mages'] }, travel: [] }));
+writeFileSync(join(tables, 'cell-water.json'), JSON.stringify({ water: { 'vivec, arena pit': 0 }, arrivals: {} }));
 writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES_SCHEMA_GENERATOR, tool: 't', builtAt: 'x', encoding: 'win1252',
   content: [{ name: 'Morrowind.esm', size: 1, sha256: '' }, { name: 'Tribunal.esm', size: 1, sha256: '' }, { name: 'Bloodmoon.esm', size: 1, sha256: '' }] }));
 test.after(() => rmSync(tables, { recursive: true, force: true }));

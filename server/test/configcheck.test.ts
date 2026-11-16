@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkText, isMainModule } from '../tools/check-config';
 import { PHASE_TABLE_FILES } from '../src/core/content-table';
-import { logProfileCheck, summarise, type Finding, type Profile } from '../src/configcheck';
+import { checkModes, logProfileCheck, productKeys, summarise, type Finding, type Profile } from '../src/configcheck';
 import { TABLES_SCHEMA_GENERATOR } from '../src/core/tables';
 import { loadConfig } from '../src/config';
 
@@ -20,6 +20,8 @@ for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify
 writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
 writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES_SCHEMA_GENERATOR, tool: 't', builtAt: 'x', encoding: 'win1252',
   content: [{ name: 'Morrowind.esm', size: 1, sha256: '' }, { name: 'Tribunal.esm', size: 1, sha256: '' }] }));
+writeFileSync(join(tables, 'door-links.json'), JSON.stringify({ links: { 'balmora': ['balmora, guild of mages'] }, travel: [] }));
+writeFileSync(join(tables, 'cell-water.json'), JSON.stringify({ water: { 'vivec, arena pit': 0 }, arrivals: {} }));
 
 // Placeholder values only (documentation ranges, example domains).
 const CLEAN = `
@@ -236,4 +238,82 @@ test('OT3-456/457: content-table.json and the tables stamp are checked next to t
   for (const f of PHASE_TABLE_FILES) writeFileSync(join(bare, f), JSON.stringify({ x: 'y'.repeat(100) }));
   assert.deepEqual(sevOf(bare, 'content.table'), ['ERROR']);
   assert.deepEqual(sevOf(bare, 'phase.stamp'), ['ERROR']);
+});
+
+// ---- OT3-327: keys added or re-defaulted since the 2026-11-09 production build --------------
+
+test('OT3-327: every key config.default.toml states is a known key (none reported unknown)', () => {
+  const all = readFileSync(join(import.meta.dirname, '..', 'config.default.toml'), 'utf8');
+  const r = checkText(all, { profile: 'production', phaseTablesDir: tables, env: {} });
+  assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);
+});
+
+test('OT3-327: code-only keys and nested tables are known keys', () => {
+  const r = run({ limits: { coalesceWrites: 'false' }, 'gateway.layers': { enabled: 'false', leaseSec: '900' },
+    'simPeer.cluster': { enabled: 'false', peers: '4' }, simPeer: { wsUrl: '""' }, presence: { busyRenewSec: '60', afkMin: '15', arrivalCapSec: '20' },
+    phases: { requireMatchingTables: 'true' }, content: { dataOrigin: '""' } });
+  assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);
+});
+
+test('OT3-327: the checker\'s shipping modes and product values are the loader\'s defaults', () => {
+  const cfg = loadConfig(mkdtempSync(join(tmpdir(), 'omw-cc-defaults-')));
+  for (const c of checkModes(cfg)) assert.equal(c.value, c.ships, c.key);
+  for (const d of productKeys(cfg)) assert.deepEqual(d.value, d.ships, d.key);
+});
+
+test('OT3-327: a check moved to enforce or off is a WARN; one relaxed to observe is INFO', () => {
+  const at = (r: ReturnType<typeof run>, key: string) => r.findings.filter((f) => f.rule === 'checks.mode' && f.key === key).map((f) => f.severity);
+  assert.deepEqual(at(run({ limits: { pickpocketCheck: '"enforce"' } }), '[limits] pickpocketCheck'), ['WARN']);
+  assert.deepEqual(at(run({ economy: { redeclareCheck: '"off"' } }), '[economy] redeclareCheck'), ['WARN']);
+  assert.deepEqual(at(run({ limits: { positionClaimCheck: '"observe"' } }), '[limits] positionClaimCheck'), ['INFO']);
+  assert.deepEqual(at(run({ economy: { containTrade: 'false' } }), '[economy] containTrade'), ['WARN']);
+  assert.deepEqual(sev(run().findings, 'checks.mode'), ['OK']);
+});
+
+test('OT3-327: summon a friend with no fare or no deny list is an ERROR; on at all is a WARN', () => {
+  assert.deepEqual(sev(run({ social: { summonFriend: 'true', summonFare: '0' } }).findings, 'social.summon'), ['ERROR']);
+  assert.deepEqual(sev(run({ social: { summonFriend: 'true', summonDenyCells: '[]' } }).findings, 'social.summon_deny'), ['ERROR']);
+  assert.deepEqual(sev(run({ social: { summonFriend: 'true' } }).findings, 'social.summon'), ['WARN']);
+  assert.deepEqual(sev(run().findings, 'social.summon'), ['OK']);
+  assert.deepEqual(sev(run({ social: { inspect: '"all"' } }).findings, 'social.inspect'), ['WARN']);
+});
+
+test('OT3-327: hubCells with layers off is an ERROR; layers or the peer cluster on is an ERROR for a playtest, a WARN for production', () => {
+  assert.deepEqual(sev(run({ 'gateway.layers': { hubCells: '["-3,-2"]' } }).findings, 'gateway.hub_cells'), ['ERROR']);
+  assert.deepEqual(sev(run({ 'gateway.layers': { enabled: 'true', hubCells: '["-3,-2"]' } }).findings, 'gateway.hub_cells'), []);
+  assert.deepEqual(sev(run({ 'gateway.layers': { enabled: 'true' } }).findings, 'gateway.layers'), ['ERROR']);
+  assert.deepEqual(sev(run({ 'gateway.layers': { enabled: 'true' } }, 'production').findings, 'gateway.layers'), ['WARN']);
+  assert.deepEqual(sev(run({ 'simPeer.cluster': { enabled: 'true' } }, 'production').findings, 'simpeer.cluster'), ['WARN']);
+});
+
+test('OT3-327: remote peers are a WARN; one without a token hash is refused by the loader', () => {
+  const hash = 'a'.repeat(64);
+  const ok = checkText(cfgText({}) + `\n[[simPeer.remotePeers]]\nkey = "world"\naccount = "remote1"\ntokenSha256 = "${hash}"\n`, { profile: 'production', phaseTablesDir: tables, env: {} });
+  assert.deepEqual(sev(ok.findings, 'simpeer.remote'), ['WARN']);
+  const bad = checkText(cfgText({}) + '\n[[simPeer.remotePeers]]\nkey = "world"\naccount = "remote1"\n', { profile: 'production', env: {} });
+  assert.equal(bad.code, 2);
+  assert.deepEqual(sev(run({ simPeer: { wsUrl: '"ws://10.0.0.5:8080/ws"' } }).findings, 'simpeer.ws_url'), ['WARN']);
+  assert.deepEqual(sev(run({ simPeer: { wsUrl: '"wss://peer.example.org/ws"' } }).findings, 'simpeer.ws_url'), []);
+});
+
+test('OT3-327: no visible-player cap, no quarantine or mismatched tables admitted: WARN; appeal contact empty WARN only for production', () => {
+  assert.deepEqual(sev(run({ limits: { maxVisiblePlayers: '0' } }).findings, 'limits.visible'), ['WARN']);
+  assert.deepEqual(sev(run({ limits: { peerCrashQuarantine: 'false' } }).findings, 'limits.quarantine'), ['WARN']);
+  assert.deepEqual(sev(run({ phases: { requireMatchingTables: 'false' } }).findings, 'phases.matching_tables'), ['WARN']);
+  assert.deepEqual(sev(run({}, 'production').findings, 'moderation.appeal'), ['WARN']);
+  assert.deepEqual(sev(run({ moderation: { appealContact: '"appeals@example.org"' } }, 'production').findings, 'moderation.appeal'), []);
+  assert.deepEqual(sev(run().findings, 'limits.coalesce'), ['INFO']);
+});
+
+test('OT3-327: a product key moved off its shipping value is reported (INFO)', () => {
+  const r = run({ rules: { restSky: '"personal"' }, presence: { plateLevel: '"all"' } });
+  assert.deepEqual(r.findings.filter((f) => f.rule === 'product.changed').map((f) => f.key).sort(), ['[presence] plateLevel', '[rules] restSky']);
+  assert.deepEqual(sev(run().findings, 'product.changed'), []);
+});
+
+test('OT3-327: door-links.json / cell-water.json missing from the tables: WARN', () => {
+  const bare = mkdtempSync(join(tmpdir(), 'omw-cc-nodw-'));
+  for (const f of [...PHASE_TABLE_FILES, 'content-table.json', 'tables-stamp.json']) writeFileSync(join(bare, f), readFileSync(join(tables, f)));
+  assert.deepEqual(sev(run({}, 'playtest', bare).findings, 'content.door_water'), ['WARN']);
+  assert.deepEqual(sev(run().findings, 'content.door_water'), ['OK']);
 });

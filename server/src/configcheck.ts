@@ -18,6 +18,8 @@ import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
 import { lockerPublicBase } from './data/fsstorage';
+import { DOOR_LINKS_FILE } from './core/doorlinks';
+import { CELL_WATER_FILE } from './core/cellwater';
 
 export type Severity = 'ERROR' | 'WARN' | 'INFO' | 'OK';
 export type Profile = 'playtest' | 'production';
@@ -222,6 +224,12 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
       `${ct} missing: spell, item and chargen ceilings and the cure/repair checks are NOT enforced (content_table.missing); a content-table.json in the shared dir would stand in, and this check cannot see that`,
       'rebuild the peer image with the game data (tools/build-tables.sh), or run tools/gen-content-table.mjs');
     else add('content.table', 'content-table.json', 'OK', 'present');
+    // OT3-388 / OT3-534: the same table build writes door-links.json and cell-water.json.
+    const extra = [DOOR_LINKS_FILE, CELL_WATER_FILE].filter((f) => { const p = join(o.phaseTablesDir!, f); return !existsSync(p) || statSync(p).size <= 2; });
+    if (extra.length) add('content.door_water', extra.join(', '), 'WARN',
+      `missing from ${o.phaseTablesDir}: ${extra.includes(DOOR_LINKS_FILE) ? '[limits] doorLinkCheck judges no interior entry (core/doorlinks.ts)' : ''}${extra.length === 2 ? '; ' : ''}${extra.includes(CELL_WATER_FILE) ? 'every interior is taken as dry, so a player under interior water is not seen as swimming (core/cellwater.ts)' : ''}`,
+      'rebuild the peer image with the game data (tools/build-tables.sh builds both; deploy/lib/verify-images.sh requires them)');
+    else add('content.door_water', 'door-links.json, cell-water.json', 'OK', 'present');
     // OT3-457: which content list were the tables built for?
     const st = readStamp(o.phaseTablesDir);
     if (st.error || !st.stamp) add('phase.stamp', 'tables-stamp.json', 'ERROR',
@@ -273,6 +281,77 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     ? `on: a player at 0 health lies downed for ${(cfg.rules.bleedOutSec ?? [45, 30, 15]).join('/')} s and can be revived by ${cfg.rules.reviveBy ?? 'anyone'} (core/downed.ts)`
     : 'off: death respawns as before (OT3-174 party Restore Health within 30 s)');
 
+  // ---- OT3-327: keys added or re-defaulted since the 2026-11-09 production build -------------
+  // Outcome checks (DECISIONS OT3-421: observe until a playtest shows zero false refusals; the
+  // few that ship enforce refuse only what cannot be honest). One finding per check that is not
+  // at its shipping mode; none moved = one OK line.
+  let moved = 0;
+  for (const c of checkModes(cfg)) {
+    if (c.value === c.ships) continue;
+    moved++;
+    if (c.value === 'off') add('checks.mode', c.key, 'WARN', `off (ships "${c.ships}"): nothing is counted or refused (${c.code})`, `${c.key.replace(/^\[[^\]]+\] /, '')} = "${c.ships}"`);
+    else if (c.value === 'enforce') add('checks.mode', c.key, 'WARN',
+      `enforce (ships "${c.ships}"): refuses players before any playtest has shown it makes no false refusals (DECISIONS OT3-421, ${c.code})`,
+      'leave "observe" until the playtest counters (omwmp_refused_total / the roster refusal list) show zero false refusals for this check');
+    else add('checks.mode', c.key, 'INFO', `"${c.value}" (ships "${c.ships}"): counted and let through, not refused (${c.code})`);
+  }
+  for (const [k, on] of [['[economy] refuseUnownedPuts', cfg.economy.refuseUnownedPuts], ['[economy] containTrade', cfg.economy.containTrade]] as const) {
+    if (on === false) { moved++; add('checks.mode', k, 'WARN', 'false (ships true): one of the few checks that ship enforced, because it refuses only what cannot be honest (AGENTS.md "Trust")', `${k.replace(/^\[[^\]]+\] /, '')} = true`); }
+  }
+  if (!moved) add('checks.mode', 'outcome checks', 'OK', 'every check at its shipping mode (docs/PLAYTEST-OPS.md "Checks")');
+
+  // [social] (OT3-450, decisions in OT3-535).
+  const so = cfg.social;
+  if (so?.summonFriend) {
+    if (!(so.summonFare > 0)) add('social.summon', '[social] summonFriend / summonFare', 'ERROR',
+      'summon on with a fare of 0: a free teleport to any party member, anywhere, undercuts every strider, boat, guide and Mark/Recall (core/social.ts summonRequest)',
+      'summonFare = 50 (near a silt strider fare), or summonFriend = false');
+    else add('social.summon', '[social] summonFriend', 'WARN',
+      `on (fare ${so.summonFare}): the decision digest (OT3-535) recommends off until party travel (s435) is proven`, 'summonFriend = false for the release unless the maintainer decided otherwise');
+    if (so.summonDenyCells.length === 0) add('social.summon_deny', '[social] summonDenyCells', 'ERROR',
+      'empty with summon on: a player can summon a friend out of a prison cell or into Dagoth Ur / Akulakhan\'s Chamber', 'leave the default list (config.default.toml)');
+    if (so.summonCooldownSec === 0) add('social.summon_cooldown', '[social] summonCooldownSec', 'WARN', '0 with summon on: no cooldown between summons', 'summonCooldownSec = 300');
+  } else add('social.summon', '[social] summonFriend', 'OK', 'off (the shipping default)');
+  if (so?.inspect === 'all') add('social.inspect', '[social] inspect', 'WARN',
+    '"all": any stranger sees any character\'s level, class and worn gear (OT3-450); the digest recommends party for the playtest, friends for the beta', 'inspect = "party" or "friends"');
+
+  // OT3-503 layers: several world processes over one store. Not proven by any sweep.
+  const ly = cfg.gateway.layers;
+  if (ly?.enabled) add('gateway.layers', '[gateway.layers] enabled', pt ? 'ERROR' : 'WARN',
+    `on: up to ${ly.maxLayers} world processes share the store, each with its own sim peer (gateway/layers.ts); no harness sweep or soak has proven it, and each layer needs its own peer's memory`,
+    'enabled = false for the release (the default)');
+  if (ly && ly.hubCells.length > 0 && !ly.enabled) add('gateway.hub_cells', '[gateway.layers] hubCells', 'ERROR',
+    `${ly.hubCells.length} hub cell(s) with layers off: hub overflow needs the layer leases that exist only with layers on (server.ts HubCellGuard), so this list does nothing while saying it does`,
+    'remove hubCells, or turn layers on deliberately');
+
+  // OT3-501 / OT3-502 peer cluster. Off by default; not proven on the production box.
+  const sp0 = cfg.simPeer;
+  if (sp0.cluster?.enabled) add('simpeer.cluster', '[simPeer.cluster] enabled', pt ? 'ERROR' : 'WARN',
+    `on: ${sp0.cluster.peers} sim peers own cell clusters with handover and failover (peers/cluster.ts); unproven on this box, and each peer is a full native OpenMW (RAM)`,
+    'enabled = false for the release (the default: one peer for the world)');
+  if ((sp0.remotePeers ?? []).length > 0) {
+    add('simpeer.remote', '[[simPeer.remotePeers]]', 'WARN',
+      `${sp0.remotePeers!.length} remote peer(s) may authenticate as the world's sim (net/connection.ts): a leaked token is a peer that writes the world. The public Caddy answers /ws with 502 by design, so they need a private route to the gateway`,
+      'leave empty unless a remote peer host is really deployed; keep each token out of the repo (only its sha256 is here)');
+  }
+  if ((sp0.wsUrl ?? '') !== '' && /^ws:\/\//.test(sp0.wsUrl!) && !/^ws:\/\/(127\.|localhost|\[::1\])/.test(sp0.wsUrl!)) add('simpeer.ws_url', '[simPeer] wsUrl', 'WARN',
+    'plaintext ws:// to a non-loopback address: the peer\'s credential crosses the network unencrypted', 'empty (loopback), or a wss:// / private-network URL');
+
+  // Capacity and hygiene keys.
+  if ((cfg.limits.maxVisiblePlayers ?? 50) === 0) add('limits.visible', '[limits] maxVisiblePlayers', 'WARN',
+    '0 = no cap: every client is sent every other player in range (relay bytes grow with the square of a crowd; OT3-197)', 'maxVisiblePlayers = 50 (the default)');
+  if (cfg.limits.peerCrashQuarantine === false) add('limits.quarantine', '[limits] peerCrashQuarantine', 'WARN',
+    'off: a session in flight at two sim-peer crashes is not disconnected and flagged (core/peerquarantine.ts), so a crash-the-peer input can repeat', 'peerCrashQuarantine = true');
+  if (!cfg.phases.requireMatchingTables) add('phases.matching_tables', '[phases] requireMatchingTables', 'WARN',
+    'false: players are admitted while the table set was built for another content list (content_table.stamp_mismatch); per-character facts are then keyed against the wrong data', 'requireMatchingTables = true (the default outside the harness)');
+  add('limits.coalesce', '[limits] coalesceWrites', 'INFO', `${cfg.limits.coalesceWrites ?? true ? 'on' : 'off'} (OT3-525 open decision: on saved no CPU at 80 bots, cut p99; bench at 200+ bots, then decide)`);
+  if (cfg.persist.viewIdleDays === 0) add('persist.view_idle', '[persist] viewIdleDays', 'INFO', '0: idle characters\' per-cell copies are kept forever (cell docs grow with every character that ever played)');
+  if ((cfg.moderation.appealContact ?? '') === '') add('moderation.appeal', '[moderation] appealContact', o.profile === 'production' ? 'WARN' : 'INFO',
+    'empty: a banned player is told to contact the operators but not how (net/connection.ts banDetail)', 'appealContact = "<an email, Discord invite or URL>"');
+
+  // Product keys whose shipping value is a maintainer decision: report any that moved.
+  for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
+
   // ---- keys the loader does not use --------------------------------------------------------
   for (const e of o.ignored ?? []) add('config.ignored', e.keys?.length ? e.keys.join(', ') : e.event, 'WARN', `the loader ignores it (${e.event})`, e.fix);
   for (const path of unknownKeys(cfg)) {
@@ -284,6 +363,54 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   }
   return out;
 }
+
+/** OT3-327: the outcome checks with their shipping mode and the code that applies them. Shipping
+ *  modes are the loader's defaults (configcheck.test.ts compares them with loadConfig). */
+export function checkModes(cfg: Config): { key: string; value: string; ships: string; code: string }[] {
+  const l = cfg.limits, e = cfg.economy;
+  return [
+    { key: '[limits] cureCheck', value: l.cureCheck ?? 'observe', ships: 'observe', code: 'core/curecheck.ts' },
+    { key: '[limits] pickpocketCheck', value: l.pickpocketCheck ?? 'observe', ships: 'observe', code: 'OT3-386' },
+    { key: '[limits] factionCheck', value: l.factionCheck ?? 'observe', ships: 'observe', code: 'faction claims' },
+    { key: '[limits] castCheck', value: l.castCheck ?? 'observe', ships: 'observe', code: 'unpaid casts' },
+    { key: '[limits] progressCheck', value: l.progressCheck ?? 'observe', ships: 'observe', code: 'progress claims' },
+    { key: '[limits] spellCheck', value: l.spellCheck ?? 'observe', ships: 'observe', code: 'spell list claims' },
+    { key: '[limits] reachCheck', value: l.reachCheck ?? 'observe', ships: 'observe', code: 'reach past 800 u' },
+    { key: '[limits] doorLinkCheck', value: l.doorLinkCheck ?? 'observe', ships: 'observe', code: 'core/doorlinks.ts' },
+    { key: '[limits] peerRecordIdCheck', value: l.peerRecordIdCheck ?? 'observe', ships: 'observe', code: 'core/peerguard.ts' },
+    { key: '[limits] positionClaimCheck', value: l.positionClaimCheck ?? 'enforce', ships: 'enforce', code: 'ActorAI position claims' },
+    { key: '[limits] sameCellJump', value: l.sameCellJump ?? 'enforce', ships: 'enforce', code: 'same-cell jumps over 1024 u' },
+    { key: '[economy] merchantGoldCheck', value: e.merchantGoldCheck ?? 'enforce', ships: 'enforce', code: 'core/economy.ts' },
+    { key: '[economy] redeclareCheck', value: e.redeclareCheck ?? 'observe', ships: 'observe', code: 'OT3-513 traded/dropped items declared back' },
+    { key: '[rules] fineGuardCheck', value: cfg.rules.fineGuardCheck ?? 'observe', ships: 'observe', code: 'fines outside an arrest' },
+  ];
+}
+
+/** OT3-327: product keys (decisions OT3-535 and earlier) with their shipping value and why. */
+export function productKeys(cfg: Config): { key: string; value: unknown; ships: unknown; why: string }[] {
+  const r = cfg.rules, so = cfg.social, pr = cfg.presence, e = cfg.economy;
+  return [
+    { key: '[rules] thiefShout', value: r.thiefShout ?? true, ships: true, why: 'a reported theft makes the witness shout "Thief!" for everyone near (OT3-510)' },
+    { key: '[rules] restSky', value: r.restSky, ships: 'shared', why: 'one sun for everyone; "personal" lets each character\'s rest move its own clock' },
+    { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
+    { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
+    { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },
+    { key: '[social] inspect', value: so?.inspect ?? 'party', ships: 'party', why: 'who may inspect a character (OT3-450)' },
+    { key: '[presence] plateLevel', value: pr?.plateLevel ?? 'party', ships: 'party', why: 'who sees a player\'s level on the nameplate (OT3-504)' },
+    { key: '[presence] friendCue', value: pr?.friendCue ?? true, ships: true, why: 'a friend\'s plate carries a cue (OT3-504)' },
+    { key: '[economy] merchantPurse', value: e.merchantPurse ?? 'character', ships: 'character', why: 'each character sees its own merchant purse; "shared" is the pre-fix rule' },
+    { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
+    { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
+    { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
+  ];
+}
+
+/** File keys whose Config field has another name (parsePresence: seconds/minutes in the file,
+ *  ms in Config). Without these the checker calls valid keys unknown. */
+const FILE_KEY_FIELDS: Record<string, string> = {
+  'presence.busyRenewSec': 'renewMs', 'presence.afkMin': 'afkMs', 'presence.recentCombatSec': 'recentCombatMs',
+  'presence.hiddenAwaySec': 'hiddenAwayMs', 'presence.arrivalGraceSec': 'arrivalGraceMs', 'presence.arrivalCapSec': 'arrivalCapMs',
+};
 
 /** Config paths whose string value (or an array entry) still contains a <PLACEHOLDER>. */
 export function placeholders(cfg: Config): string[] {
@@ -307,7 +434,8 @@ export function unknownKeys(cfg: Config): string[] {
     const body = c[section];
     if (body === undefined) { out.push(path); continue; }
     if (key === undefined) continue;
-    if (typeof body !== 'object' || body === null || Array.isArray(body) || !(key in body)) out.push(path);
+    const field = FILE_KEY_FIELDS[path] ?? key;
+    if (typeof body !== 'object' || body === null || Array.isArray(body) || !(field in body)) out.push(path);
   }
   return out;
 }
