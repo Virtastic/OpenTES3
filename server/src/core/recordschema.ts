@@ -97,6 +97,10 @@ function okPath(v: string, exts: RegExp): boolean {
 }
 const MODEL_EXT = /\.(nif|osgt|dae)$/i;
 const ICON_EXT = /\.(dds|tga|bmp|png|jpg)$/i;
+// A record made with icon = '' reads back through correctIconPath('') as the bare top-level
+// directory ("icons/"): the engine's own spelling of "no icon" (s108's test helmet was refused
+// on it). It names no file, and a receiver building a record from it reads it back unchanged.
+const NO_ICON = /^icons[\\/]?$/i;
 const ENCHANT_ID = /^mp_enchantment_\d+$/;
 
 /** Who may an `enchant` id name: a custom enchantment this player authored or was given. */
@@ -115,7 +119,7 @@ function check(rule: Rule, v: unknown, enchantOk: EnchantCheck | undefined): str
       return undefined;
     case 'str': return typeof v === 'string' && v.length <= rule.max ? undefined : 'bad string';
     case 'model': return typeof v === 'string' && okPath(v, MODEL_EXT) ? undefined : 'bad model path';
-    case 'icon': return typeof v === 'string' && (v === '' || okPath(v, ICON_EXT)) ? undefined : 'bad icon path';
+    case 'icon': return typeof v === 'string' && (v === '' || NO_ICON.test(v) || okPath(v, ICON_EXT)) ? undefined : 'bad icon path';
     case 'enchant':
       if (v === '') return undefined;
       if (typeof v !== 'string' || !ENCHANT_ID.test(v)) return 'enchant is not a player-made enchantment';

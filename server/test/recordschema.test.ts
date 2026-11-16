@@ -159,3 +159,12 @@ test('OT3-581: the record store keys identical bodies by a digest, not the body'
   assert.ok(keys.every((k) => k.length < 64), 'the content key held the whole body again');
   await store.close();
 });
+
+// s108: a record created with icon = '' reads back as the bare "icons/" (correctIconPath('')),
+// and that is what world.lua recordData() sends. It was refused as 'bad icon path'.
+test('schema: the engine\'s no-icon spelling ("icons/") passes, a directory-ish dodge does not', () => {
+  const helmet = (icon: string) => ({ name: 'MP Test Helmet', model: 'meshes/marker_error.osgt', icon, type: 0,
+    weight: 1, value: 1, health: 100, baseArmor: 5, enchantCapacity: 0 });
+  for (const icon of ['', 'icons/', 'icons\\', 'icons', 'Icons/']) assert.equal(validateRecord('armor', helmet(icon)), undefined, icon);
+  for (const icon of ['icons/x', 'icons//', '../icons/', 'icons/../']) assert.match(validateRecord('armor', helmet(icon))!.why, /icon/, icon);
+});
