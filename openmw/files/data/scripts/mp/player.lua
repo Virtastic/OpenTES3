@@ -1600,6 +1600,10 @@ local function dispatch(cmd)
         -- nonce echoed so a read knows its own answer (OT3-614, s427).
         local gsId, gsNonce = cmd:match('^gscript:([^:]+):?(.*)$')
         if gsId then core.sendGlobalEvent('mpTestGlobalScript', { id = gsId, nonce = gsNonce }) end
+        -- lscript:<recordId>[:<nonce>]: publish the local script state of the nearest content ref
+        -- of that record (OT3-619, s590's failure reports).
+        local lsId, lsNonce = cmd:match('^lscript:([^:]+):?(.*)$')
+        if lsId then core.sendGlobalEvent('mpTestLocalScript', { id = lsId, nonce = lsNonce }) end
         if cmd == 'door:toggle' then core.sendGlobalEvent('mpDoorToggle', {}) end
         -- door:enter: walk through the nearest LOAD door, the way a player does (s117).
         if cmd == 'door:enter' then core.sendGlobalEvent('mpDoorEnter', {}) end

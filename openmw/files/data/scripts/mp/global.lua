@@ -3097,6 +3097,35 @@ local eventHandlers = {
         mp.set('globalScript', json.encode(out))
         print(string.format('[mp] mpTestGlobalScript: %s present=%s running=%s', id, tostring(out.present), tostring(out.running)))
     end,
+    -- OT3-619: lscript:<recordId>[:<nonce>] -- the LOCAL script of the nearest content ref of that
+    -- record on THIS engine (enabled or not): whether the ref exists, is enabled, how far it is
+    -- from the player, and its script's locals, published as the localScript mirror with the
+    -- nonce echoed. A read, nothing else: no compile, no delayed action. s590's first run waited
+    -- 120 s for a box of Socucius Ergalla's script (CharGenClassNPC) and could not say what
+    -- state the script was in: a leftover name window kept MenuMode at 1, and every chargen
+    -- script returns on its first line while a menu is up.
+    mpTestLocalScript = function(data)
+        local id = tostring(data.id or '')
+        local out = { id = id, nonce = tostring(data.nonce or ''), present = false, scripted = false, vars = {} }
+        local best = nearestContentRef(id, function() return true end)
+        if best then
+            out.present = true
+            pcall(function() out.enabled = best.enabled == true end)
+            pcall(function() out.d = math.floor((best.position - playerScript().position):length()) end)
+            local okS, script = pcall(function() return world.mwscript.getLocalScript(best) end)
+            if okS and script then
+                out.scripted = true
+                pcall(function()
+                    for k, v in pairs(script.variables) do
+                        if type(k) == 'string' and type(v) == 'number' and v == v then out.vars[string.lower(k)] = v end
+                    end
+                end)
+            elseif not okS then
+                out.error = tostring(script)
+            end
+        end
+        mp.set('localScript', json.encode(out))
+    end,
 
     -- Toggle/lock/unlock the nearest content-file door (the real ref path).
     -- The nearest load door, activated by the player: the engine's own transition, with

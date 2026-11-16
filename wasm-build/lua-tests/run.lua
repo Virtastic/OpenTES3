@@ -15311,6 +15311,114 @@ do
     sc:find('gscript:${SCRIPT}:${nonce}', 1, true) ~= nil and not sc:find('Set ${SCRATCH} to', 1, true))
 end
 
+-- ============================== OT3-619: lscript: reads a content ref's LOCAL script state (s590's failure reports)
+print('OT3-619 -- lscript:<record>:<nonce> publishes the local script state of the nearest content ref, test builds only')
+do
+  for _, m in ipairs({ 'scripts.mp.net', 'scripts.mp.identity', 'scripts.mp.json', 'scripts.mp.objects', 'scripts.mp.actors',
+      'scripts.mp.combat', 'scripts.mp.quests', 'scripts.mp.world', 'scripts.mp.admin', 'scripts.mp.reconcile', 'scripts.mp.avatars' }) do
+    package.loaded[m] = nil
+  end
+  local env = stubs.install({})
+  local anything
+  local mt = {}
+  mt.__index = function() return anything end
+  mt.__call = function() return anything end
+  mt.__add = function() return 0 end; mt.__sub = mt.__add; mt.__mul = mt.__add; mt.__div = mt.__add
+  mt.__unm = function() return 0 end
+  mt.__concat = function(a, b) return tostring(type(a) == 'table' and '' or a) .. tostring(type(b) == 'table' and '' or b) end
+  mt.__len = function() return 0 end
+  mt.__lt = function() return false end; mt.__le = function() return false end
+  anything = setmetatable({}, mt)
+  local function permissive(tb)
+    local old = getmetatable(tb)
+    local oldIndex = old and old.__index
+    return setmetatable(tb, { __index = function(tbl, k)
+      if oldIndex then
+        local v = type(oldIndex) == 'function' and oldIndex(tbl, k) or oldIndex[k]
+        if v ~= nil then return v end
+      end
+      return anything
+    end })
+  end
+  setmetatable(package.loaded['openmw.mp'], nil)
+  for _, name in ipairs({ 'openmw.world', 'openmw.core', 'openmw.types', 'openmw.util', 'openmw.interfaces', 'openmw.mp' }) do
+    permissive(package.loaded[name])
+  end
+  for _, sub in ipairs({ 'Actor', 'NPC', 'Item', 'Player' }) do permissive(env.types[sub]) end
+  permissive(env.core.magic); permissive(env.world.mwscript)
+  -- A position whose difference has a length: all the hook asks of one.
+  local function at(x)
+    return setmetatable({ x = x }, { __sub = function(a, b) local dx = a.x - b.x; return { length = function() return math.abs(dx) end } end })
+  end
+  local function ref(id, rec, x, enabled, content)
+    return { id = id, recordId = rec, position = at(x), enabled = enabled, contentFile = content, isValid = function() return true end }
+  end
+  local near = ref('n1', 'CharGen Class', 300, true, 'morrowind.esm')
+  local far = ref('n2', 'chargen class', 900, true, 'morrowind.esm')
+  local papers = ref('b1', 'chargen statssheet', 120, false, 'morrowind.esm') -- disabled until his state 20
+  local plain = ref('d1', 'chargen door hall', 50, true, 'morrowind.esm')
+  local made = ref('g1', 'made at runtime', 10, true, nil) -- no content file: not a content ref
+  local locals = { n1 = { State = 12, timer = 0.5, NoLore = 0 }, n2 = { State = 0 }, b1 = { state = 0, OnPCAdd = 0 } }
+  local cell = { isExterior = false, name = 'Seyda Neen, Census and Excise Office' }
+  function cell:getAll() return { far, near, papers, plain, made } end
+  local player = { id = 'p', recordId = 'player', position = at(0), cell = cell, isValid = function() return true end }
+  for _, o in ipairs({ near, far, papers, plain, made }) do o.cell = cell end
+  rawset(env.world, 'players', { player })
+  rawset(env.world.mwscript, 'getLocalScript', function(obj)
+    local v = locals[obj.id]
+    if not v then return nil end
+    return { variables = v }
+  end)
+  local published = {}
+  package.loaded['openmw.mp'].set = function(k, v) published[k] = v end
+  local json = require('scripts.mp.json')
+  local ok, script = pcall(function() return assert(loadfile('./openmw/files/data/scripts/mp/global.lua'))() end)
+  check('global.lua loads for the lscript: hook', ok and type(script) == 'table', tostring(script))
+  if ok and type(script) == 'table' then
+    pcall(script.engineHandlers.onInit)
+    local h = script.eventHandlers.mpTestLocalScript
+    check('global.lua has the mpTestLocalScript handler', type(h) == 'function')
+    local function read(id, nonce)
+      published.localScript = nil
+      local okH, errH = pcall(h, { id = id, nonce = nonce })
+      if not okH then return nil, tostring(errH) end
+      return published.localScript and json.decode(published.localScript), nil
+    end
+    local r, e = read('chargen class', '5')
+    check('the NEAREST ref of the record (any case): present, enabled, its distance, its locals by lowercased name, the nonce echoed',
+      r ~= nil and r.present == true and r.enabled == true and r.scripted == true and r.d == 300
+        and r.vars.state == 12 and r.vars.timer == 0.5 and r.vars.nolore == 0 and r.nonce == '5',
+      tostring(e) .. ' ' .. tostring(published.localScript))
+    r = read('chargen statssheet', '6')
+    check('a DISABLED ref is still read (the papers before Socucius shows them): present, enabled = false, its locals',
+      r ~= nil and r.present == true and r.enabled == false and r.scripted == true and r.vars.onpcadd == 0 and r.nonce == '6',
+      tostring(published.localScript))
+    r = read('chargen door hall', '7')
+    check('a ref with no script: present, not scripted, no locals', r ~= nil and r.present == true and r.scripted == false and next(r.vars) == nil)
+    r = read('made at runtime', '8')
+    check('a ref that is not content is not found: not present (not an error)', r ~= nil and r.present == false and r.nonce == '8')
+    r = read('nosuch', '9')
+    check('a record with no ref here: not present', r ~= nil and r.present == false and r.scripted == false)
+    rawset(env.world.mwscript, 'getLocalScript', function() error('Object is not available') end)
+    r = read('chargen class', '10')
+    check('a throwing script lookup is reported, not thrown', r ~= nil and r.present == true and r.scripted == false and tostring(r.error):find('not available', 1, true) ~= nil)
+  end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('player.lua dispatches lscript:<record>[:<nonce>] to mpTestLocalScript',
+    pl:find("cmd:match('^lscript:([^:]+):?(.*)$')", 1, true) ~= nil and pl:find("core.sendGlobalEvent('mpTestLocalScript'", 1, true) ~= nil)
+  local function strip(src)
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  check('mpTestLocalScript is blanked out of the release bake', gl:find('mpTestLocalScript', 1, true) ~= nil and not strip(gl):find('mpTestLocalScript', 1, true))
+end
+
 -- OT3-617 (s442): TWO PLAYERS BUY THE SHOP'S ONLY ITEM; THE LOSER'S TAKE IS SENT AND REFUSED, NEVER
 -- ABSORBED. Sweep 4 ended with the only Dwemer coin in both packs: the loser's engine had already
 -- taken it when the winner's ContainerUpdate arrived, the -1 removed nothing, the expected store

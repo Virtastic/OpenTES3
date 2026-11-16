@@ -1,118 +1,438 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s590 (OT3-619): THE VANILLA TUTORIAL, PAPERS TO THE EXIT DOOR, TWO NEW PLAYERS AT ONCE. Every
-// new player's first ten minutes hang on one chain in Morrowind.esm, and until now no scenario
-// walked it: s241 and s405 end creation by writing chargenstate -1, and s444 stands in for the
-// papers greeting with the topic: hook (OT3-618). This one plays the chain as the game wrote it:
-//   1. carry the release papers ("chargen statssheet", a scroll: read, then its window's Take);
-//   2. Sellus Gravius (chargen captain) greets a character carrying them with Greeting 1's
-//      papers INFO ("First, let me take your identification papers ... welcome you to
-//      Morrowind."): its result takes the papers and its text names "Morrowind";
-//   3. his "Morrowind" answer ("... I have instructions on your duties.") names "duties";
-//   4. "duties" at journal 0: A1_1_FindSpymaster 1, bk_a1_1_caiuspackage, the directions,
-//      87 gold, and addtopic "Caius Cosades" (and eight more);
-//   5. the census office's exit door (CharGen Exit Door, script CharGenDoorExitCaptain) refuses
-//      a character without the package ("Make sure you ask Sellus Gravius about your duties")
-//      and, with it, sets CharGenState -1 (creation ends) and opens onto Seyda Neen.
-// Two fresh slots (newGame + a provisional charId: the server has both IN creation) do it side
-// by side. Each runs the census office on its own engine (the chargen sanctuary), so nothing one
-// does may reach the other: A leaves first while B is still inside, still creating, with its own
-// papers/journal/pack untouched. Once both are out, the server's stored record of each holds
-// the stage, the package, the gold and the topics, and the server logged no refusal or
-// unexplained item for any of it (the package and the gold arrived in creation, from the game).
+// s590 (OT3-619): THE VANILLA TUTORIAL, PRISON SHIP TO THE EXIT DOOR, TWO NEW PLAYERS AT ONCE.
+// Every new player's first ten minutes hang on one chain in Morrowind.esm, and no other scenario
+// walks it: s241 and s405 end creation by writing chargenstate -1, and s444 stands in for the
+// papers greeting with the topic: hook (OT3-618). This one lets the GAME'S OWN SCRIPTS run the
+// opening and answers what they put on screen:
+//   ship    Jiub (chargen name, CharGenNameNPC) asks the name: EnableNameMenu;
+//   dock    the guard (chargen dock guard, CharGenRaceNPC) asks the race when the player is
+//           within 108 u: EnableRaceMenu;
+//   office  Socucius Ergalla (chargen class, CharGenClassNPC), within 100 u: EnableClassMenu
+//           (the three-way choice; we take "pick from the list"), EnableBirthMenu,
+//           EnableStatReviewMenu, two tutorial boxes, then he ENABLES the release papers
+//           (chargen statssheet) and says "Read your papers ... select 'Take'";
+//   papers  a scroll: activating it reads it, its window's Take puts it in the pack;
+//   door    CharGen Exit Door (CharGenDoorExitCaptain) refuses a character without the package
+//           ("Make sure you ask Sellus Gravius about your duties before leaving.");
+//   captain Sellus Gravius (chargen captain) greets a character CARRYING the papers with
+//           Greeting 1's papers INFO: it takes the papers and names "Morrowind"; his
+//           "Morrowind" answer names "duties"; "duties" at journal 0 writes
+//           A1_1_FindSpymaster 1 and gives bk_a1_1_caiuspackage, the directions, 87 gold and
+//           the topic "Caius Cosades";
+//   door    with the package the exit door sets CharGenState -1 (creation ends) and opens onto
+//           Seyda Neen (-2,-9), where the journal box (CharGenJournalMessage) comes up.
+// Two fresh slots (newGame + a provisional charId: the server has both IN creation) do all of
+// it at the same time, each on its own engine's copy of the ship and the office (the chargen
+// sanctuary). Asserted per character: its own name / race / class / sign, its own papers, the
+// refusal, the papers greeting, the topics, journal 1, one package, one set of directions,
+// +87 gold; A leaves while B is still inside and creating, and B's journal, pack and creation
+// do not move; both end outside, see each other, the server filed both, each stored record
+// holds the stage, the items, the gold and the topics, and the server logged no refusal and no
+// unexplained item for any of it. No Lua errors.
 //
-// WHAT IS REAL: the creation windows (s405's helpers: name typed, rows clicked), the ship's
-// hatches (leaveShip), the papers read by activation and taken by a click on the scroll
-// window's Take button, the captain's greeting / topics by the dialogue window's own handlers
-// (the quest bot, _dialogue.mjs), both doors by activation (activate: = obj:activateBy, so the
-// doors' MWScripts run their OnActivate exactly as for a click). Nothing writes a journal
-// stage, a topic, chargenstate or an item.
-// SEAMS (each logged): (a) the walk from the dock to the office door is a PositionCell to that
-// door's own destination (door:enter refuses chargen cells by design, and the dock guard's race
-// talk is s405's windows); (b) Socucius Ergalla's class / birthsign / stat-review sequence is
-// jumped to its state 20 (his own script then shows the papers, as it does after the review
-// window): mwscript:"chargen class":set state to 20. The windows themselves are s405's.
+// WHY THE FIRST RUN FAILED (release sweep, bake fa334381). It opened the creation windows with
+// the ui: hook (s405's way) and then set Socucius's `state` to 20 to skip his windows. Jiub's
+// own EnableNameMenu arrived after the hooked name window, so a ChargenName window stayed on
+// the GUI stack for the rest of the run (the log: "ChargenRace: OK at 557,412 -> ChargenName",
+// "hatch try 0: ... uiMode=ChargenName"). Every chargen script starts with
+// `if ( menumode == 1 ) return`, so Socucius's script never ran a line after the `set`, and the
+// box the scenario waited for could not come. Nothing was wrong with the scripts: the scanner
+// classes all of them `client`, so the browser runs them. So: no window is opened by a hook
+// any more, and no script variable is written. s405 still leaves that window up; it ends
+// creation by the global, so it does not notice.
+//
+// HOW IT IS DRIVEN. `drive()` is one loop per player: read the script message box on screen
+// (bot:msgbox, OT3-626: a box has no UI mode, and uiMode says "MessageBox" for any of them) and
+// press its first button; else answer the creation window that is up (by its UI mode); else,
+// with nothing up, check the step's goal and give the step's nudge (stand beside the NPC whose
+// script waits on GetDistance; activate the papers or the door). Every box and window it met is
+// kept in a history, and a failure prints that history, the box on screen, the UI mode, the
+// cell, and the local script variables of the chargen refs in the cell (lscript:, this commit:
+// `state`, `timer`, `done`, enabled, distance), so one run says which line a script stopped on.
+// Activation is refused while the world is paused (a box or a menu up: I.Activation), so every
+// activate: is a nudge that is repeated until its effect shows.
+//
+// SEAMS (each logged): (a) the hatch: door:enter teleports through the ship's door (s405's
+// leaveShip; the walk through the hold with the escort is not played); (b) the walks are
+// snapto: beside the NPC a script measures the distance to; (c) inside the office the
+// courtyard between its two halves (the barrel with Fargoth's ring, the two doors) is skipped
+// by a snap within the same interior cell; (d) only if activating the dock's office door does
+// not move the player: a PositionCell to that door's own destination. A creation window the
+// game never opens by itself is opened by the ui: hook so the run can go on and report more,
+// and that is a FAILURE at the end of the run, not a seam.
 //
 // ASSUMPTIONS ONLY A RUN CAN CONFIRM (written without a harness run):
-//   - activate:"chargen statssheet" opens the Scroll window (CharGenStatsSheet: OnActivate ->
-//     Activate + EnableInventoryMenu, so the Take button shows in creation), and the Take button
-//     sits at (12,14) of the centred 512x372 scroll window at 1280x720 (openmw_scroll.layout);
-//   - activate:"chargen exit door" runs CharGenDoorExitCaptain: a box without the package, the
-//     teleport to exterior -2,-9 near (-10199,-71534) with it;
-//   - the server files each character (character.created) when the exit door ends creation.
-// Frame-rate: every wait is on state (uiMode, cell, counts, journal, the server log/db), with
-// budgets sized for 2-lane sweeps (clients at 0.25-0.5 fps). No fixed sleep gates an assert.
-// RETAIL DATA + an engine baked with TEST_HOOKS=1. No managed peer: the office is the sanctuary.
+//   - the class choice box (three ways + Back) is centred and its second button ("Give him the
+//     info (Pick from Class List)") lies about 11 px above the screen centre (openmw_infobox
+//     layout: four 24-27 px buttons, 6 px apart, in a dialog with a 4 px border);
+//   - the review window's OK is the rightmost button of its bottom row (541x428; clicked at
+//     519,404);
+//   - the scroll window's Take button is at (12,14) of the centred 512x372 window;
+//   - Say/SayDone complete in the harness browser. Jiub's own name menu did open in the first
+//     run, but only after the scenario had pressed keys on the canvas (20 s after the join for
+//     the first player), so either the page held a UI mode until then or the voice line needed
+//     the browser's audio gesture. Both are covered: a Shift tap on the canvas first, and an
+//     Interface mode (the tour's hold) is closed like any other window. If the menu still does
+//     not come, the report prints Jiub's `state` and `timer`;
+//   - the server grants the captain's conversation to a character still in creation, and
+//     files what creation's last room gave (journal 1, the items, the topics) once
+//     ChargenComplete lands.
+// Frame-rate: every wait is on state; budgets are sized for clients at 0.25-0.5 fps.
+// RETAIL DATA + an engine baked with TEST_HOOKS=1 (bot:msgbox; lscript: only improves failure
+// reports and is optional). No managed peer: the ship and the office are the sanctuary.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { NL, RETAIL, srvEvents, waitSrv } from './_phase.mjs';
-import { countOf, goldOf, goodbye, moveNear, pickTopic, stageExpr, stageOf, talkTo } from './_dialogue.mjs';
-import { cellOf, chargenName, chargenPicks, closeWindows, escapeWindows, leaveShip, poseOf, uiModeOf, withEvidence } from './_dayone.mjs';
+import { bot, countOf, goldOf, goodbye, pickTopic, stageExpr, stageOf, talkTo } from './_dialogue.mjs';
+import { cellOf, poseOf, uiModeOf, whoami, withEvidence } from './_dayone.mjs';
 import { docByGlobal, pick } from './_journey.mjs';
+import { probeOf } from './_realfight.mjs';
 
-export const windowSize = '1280,720'; // the chargen windows (s405) and the scroll window's Take
+export const windowSize = '1280,720'; // the creation windows' geometry (s405) and the scroll window's Take
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 40 * 60_000;
+export const timeoutMs = 50 * 60_000;
 
 const STEP = 60_000;
+const SHIP = 'Imperial Prison Ship';
 const OFFICE = 'Seyda Neen, Census and Excise Office';
+const JIUB = 'chargen name', DOCK_GUARD = 'chargen dock guard', CLASS_NPC = 'chargen class', CAPTAIN = 'chargen captain';
 const OFFICE_DOOR = 'chargen customs door'; // the dock's door into the office (exterior -2,-9)
 const OFFICE_IN = '-48 -135 270'; // that door's own destination (Morrowind.esm DODT)
-const CLASS_NPC = 'chargen class'; // Socucius Ergalla, script CharGenClassNPC
 const PAPERS = 'chargen statssheet';
-const CAPTAIN = 'chargen captain';
 const EXIT_DOOR = 'chargen exit door'; // "CharGen Exit Door", script CharGenDoorExitCaptain
+const EXIT_INSIDE = { x: 1175, y: -611, z: 272 }; // where its exterior twin (chargendoorjournal) puts a player: in front of it
 const EXIT_TO = { x: -10199, y: -71534 }; // its destination, exterior -2,-9
 const QUEST = 'a1_1_findspymaster';
 const PACKAGE = 'bk_a1_1_caiuspackage', DIRECTIONS = 'bk_a1_1_directionscaiuscosades';
 const MARK = 'FreedSlavesCounter';
-const WHO = [{ label: 'tut-a', name: 'Tavia', rowDy: 0, mark: 61, side: 0 }, { label: 'tut-b', name: 'Melsa', rowDy: 36, mark: 62, side: Math.PI }];
+// The dock runs from the ship's plank up to the office door; the guard walks it. Standing ahead
+// of or behind him ALONG it keeps the player on the planks (beside it is water, and a body
+// under the dock is more than his 108 u away).
+const ALONG_DOCK = Math.atan2(-0.57, 0.82);
+const WHO = [
+  { label: 'tut-a', name: 'Tavia', rowDy: 0, mark: 61, side: 0, dockSide: ALONG_DOCK },
+  { label: 'tut-b', name: 'Melsa', rowDy: 36, mark: 62, side: Math.PI, dockSide: ALONG_DOCK + Math.PI },
+];
+// The chargen refs whose local script state a failure report reads (those in the cell answer).
+const DIAG_REFS = [JIUB, 'chargen boat guard 2', 'chargen_shipdoor', DOCK_GUARD, CLASS_NPC, PAPERS, 'chargen door guard', CAPTAIN, EXIT_DOOR, 'chargendoorjournal'];
 const inOffice = `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(OFFICE.toLowerCase())}`;
+const OUTDOORS = /^-?\d+,-?\d+$/;
+const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
+const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
+const SRV_RE = /chargen|character\.created|item\.|quest\.|dialogue|refus|reject|unexplained/;
 const st = async (c, k) => String(await c.eval(`String(window.omw.state.${k}||'')`));
-const SRV_RE = /chargen|character\.created|item\.|quest\.|refus|reject|unexplained/;
+const first = (e) => String(e?.message ?? e).split(NL)[0].slice(0, 200);
+const safe = async (fn, fallback) => { try { return await fn(); } catch (e) { return fallback === undefined ? `(${first(e)})` : fallback; } };
+const gone = (c, mode, ms) => c.waitFor(`String(window.omw.state.uiMode||"none") !== ${JSON.stringify(mode)}`, ms, `${mode} closed`).then(() => true, () => false);
 
 // A point inside a centred MyGUI window, in page coordinates (_dayone.mjs inWindow).
 const inWindow = (c, winW, winH, x, y) => c.eval(`(function(){ var cv = document.getElementById('canvas'),
   r = cv.getBoundingClientRect(), sx = r.width / cv.width, sy = r.height / cv.height;
   var L = Math.floor((cv.width - ${Number(winW)}) / 2), T = Math.floor((cv.height - ${Number(winH)}) / 2);
   return { x: r.left + (L + ${Number(x)}) * sx, y: r.top + (T + ${Number(y)}) * sy }; })()`);
+const clickIn = async (c, winW, winH, x, y) => { const q = await inWindow(c, winW, winH, x, y); await c.clickAt(q.x, q.y); };
 
-/** Close every tutorial box that turns up within `quietMs` of the last one (the chargen scripts
- *  raise them a frame or two apart). Returns how many were closed. */
-async function drainBoxes(ctx, c, quietMs = 30_000) {
-  let n = 0;
-  for (; n < 6; n++) {
-    const up = await c.waitFor('String(window.omw.state.uiMode||"none") === "MessageBox"', quietMs, 'a tutorial box').then(() => true, () => false);
-    if (!up) break;
-    await closeWindows(ctx, c);
-  }
-  return n;
+// ---------------------------------------------------------------- per-player state and reports
+const newState = (c, w) => ({ c, w, hist: [], boxes: [], done: new Map(), typed: false, named: false, tookPapers: false, takeTry: 0, classTry: 0, sameBox: 0, busyAt: Date.now(), soft: [], missing: new Set(), lscript: undefined });
+function note(ctx, s, text) {
+  s.hist.push(text);
+  ctx.log(`  ${s.c.name}: ${text}`);
+}
+const sawBox = (s, re) => s.boxes.some((t) => re.test(t));
+/** A NEW error: the original's message, then `text`. (Appending to e.message is lost for an
+ *  AssertionError: the harness prints err.stack, and assert fixes that text when it throws.) */
+function withMore(e, text) {
+  const at = String(e?.stack ?? '').split(NL).filter((l) => /^\s+at /.test(l)).slice(0, 3).join(NL);
+  return new Error(`${e?.message ?? e}${NL}${text}${at ? `${NL}--- thrown at ---${NL}${at}` : ''}`, { cause: e });
+}
+/** drive() ran out of budget (as opposed to a hook that did not answer, or a window that would not close). */
+class DriveTimeout extends Error {}
+
+/** The script message box on screen (no UI mode of its own) and the UI mode, in one report. */
+const screenOf = (c, timeoutMs = 120_000) => bot(c, 'msgbox', { allowFail: true, timeoutMs, what: 'the box and the window on screen' });
+
+let nonceSeq = 0;
+/** The local script state of the nearest content ref of `rec` (lscript:, OT3-619). */
+async function lscript(c, rec) {
+  const nonce = String(++nonceSeq);
+  await c.cmd(`lscript:${rec}:${nonce}`);
+  await c.waitFor(`(function(){try{return JSON.parse(window.omw.state.localScript||"{}").nonce===${JSON.stringify(nonce)};}catch(e){return false;}})()`, 10_000, `the lscript: hook answered for ${rec}`);
+  return JSON.parse(await c.eval('window.omw.state.localScript'));
 }
 
-/** Read the papers (activation opens the Scroll window) and press its Take button. */
-async function takePapers(ctx, c) {
-  for (let i = 0; i < 5 && (await uiModeOf(c)) !== 'Scroll'; i++) {
-    if ((await uiModeOf(c)) === 'MessageBox') await closeWindows(ctx, c);
-    await c.cmd(`activate:${PAPERS}`);
-    await c.waitFor('window.omw.state.uiMode === "Scroll"', 30_000, 'the papers opened').catch(() => {});
-  }
-  if ((await uiModeOf(c)) !== 'Scroll') {
-    throw new Error(`${c.name}: activating "${PAPERS}" never opened the Scroll window (uiMode=${await uiModeOf(c)}; `
-      + `console: ${c.logMatches(/mpTestActivate|mpTestRunScript/).slice(-4).join(' | ')})`);
-  }
-  // TakeButton at (12,14) of the 512x372 window (openmw_scroll.layout; adjustButton keeps the
-  // corner and sizes it to its texture). Close sits at x >= 415, so none of these can close it.
-  for (const p of [{ x: 40, y: 26 }, { x: 30, y: 22 }, { x: 56, y: 30 }, { x: 24, y: 32 }]) {
-    const q = await inWindow(c, 512, 372, p.x, p.y);
-    await c.clickAt(q.x, q.y);
-    if (await c.waitFor('window.omw.state.uiMode !== "Scroll"', 20_000, 'the scroll window closed').then(() => true, () => false)) {
-      ctx.log(`  ${c.name}: Take at ${p.x},${p.y}`);
-      break;
+/** Everything a failure needs to say where this player's tutorial stands. */
+async function report(ctx, s) {
+  const c = s.c;
+  const out = [`--- ${c.name} ---`];
+  out.push(`cell="${await safe(() => cellOf(c))}" uiMode=${await safe(() => uiModeOf(c))} chargenDone=${await safe(() => st(c, 'chargenDone'))} pose=${JSON.stringify(await safe(() => poseOf(c)))}`
+    + ` tour=${await safe(() => c.eval(`(function(){var t=document.getElementById('omw-tour');return !!t&&t.classList.contains('show');})()`))}`);
+  const scr = await safe(() => screenOf(c, 30_000), null);
+  out.push(`box on screen: ${scr === null ? '(the bot did not answer)' : scr.msgbox ? `${JSON.stringify(scr.msgboxText)} ${JSON.stringify(scr.msgboxButtons)}` : 'none'}; bot mode=${scr?.mode}`);
+  if (s.lscript !== false) {
+    for (const rec of DIAG_REFS) {
+      const r = await safe(() => lscript(c, rec), null);
+      if (r === null) { s.lscript = false; out.push('script state: (no lscript: hook in this bake, or it did not answer)'); break; }
+      s.lscript = true;
+      if (r.present) out.push(`script state: "${rec}" enabled=${r.enabled} ${r.d} u away, ${r.scripted ? `locals ${JSON.stringify(r.vars)}` : `no local script${r.error ? ` (${r.error})` : ''}`}`);
     }
   }
-  assert.notEqual(await uiModeOf(c), 'Scroll', `${c.name}: no click on the scroll window's Take button closed it`);
-  assert.equal(await countOf(c, PAPERS), 1, `${c.name}: the scroll window closed but the papers are not in the pack (Take not pressed?)`);
+  out.push(`boxes answered: ${JSON.stringify(s.boxes.slice(-12))}`);
+  out.push(`history (last ${Math.min(s.hist.length, 30)} of ${s.hist.length}): ${s.hist.slice(-30).join(' | ')}`);
+  out.push(`console: ${c.logMatches(/mpTestActivate|mpTestRunScript|nearestContentRef|door:enter|\[mp\] bot|addTopic|dialogue lock/).slice(-8).map((l) => l.slice(0, 220)).join(' | ')}`);
+  return out.join(NL);
 }
+
+// ---------------------------------------------------------------- answering what is on screen
+async function answerBox(ctx, s, scr) {
+  const c = s.c;
+  const text = String(scr.msgboxText ?? '');
+  s.sameBox = s.boxes.length > 0 && s.boxes[s.boxes.length - 1] === text ? s.sameBox + 1 : 0;
+  const again = s.sameBox;
+  if (again >= 5) throw new Error(`${c.name}: the box ${JSON.stringify(text)} ${JSON.stringify(scr.msgboxButtons)} is still up after ${again} presses of its first button`);
+  s.boxes.push(text);
+  note(ctx, s, `box ${JSON.stringify(text.slice(0, 90))} ${JSON.stringify(scr.msgboxButtons)} -> button 0`);
+  const r = await bot(c, 'msgbox:0', { allowFail: true, timeoutMs: 120_000, what: 'the box\'s first button' });
+  if (!r.ok) {
+    note(ctx, s, `(bot:msgbox:0 answered "${r.result}"; pressing Enter)`);
+    await c.eval(`document.getElementById('canvas').focus()`);
+    await c.key(ENTER);
+  }
+}
+
+// One row of a list (or none), then OK. OK is the rightmost button at the bottom; `okFixed` is
+// where s405 found it (first run: race 557,412; class 477,304 and sign 513,366 = w-14, h-12).
+async function rowAndOk(ctx, s, mode, win, row, okFixed) {
+  const c = s.c;
+  if (row) await clickIn(c, win.w, win.h, row.x, row.y);
+  const tries = [okFixed, { x: win.w - 14, y: win.h - 12 }, { x: win.w - 22, y: win.h - 18 }, { x: win.w - 30, y: win.h - 12 }, { x: win.w - 38, y: win.h - 24 }].filter(Boolean);
+  for (const p of tries) {
+    await clickIn(c, win.w, win.h, p.x, p.y);
+    if (await gone(c, mode, 20_000)) { note(ctx, s, `${mode}: ${row ? `row at ${row.x},${row.y}, ` : ''}OK at ${p.x},${p.y} -> ${await uiModeOf(c)}`); return; }
+  }
+  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it (tried ${JSON.stringify(tries)} of a centred ${win.w}x${win.h} window)`);
+}
+
+const WINDOWS = {
+  // Jiub's name window (or its second coming, name already in the field: only Enter then).
+  ChargenName: async (ctx, s) => {
+    const c = s.c;
+    await c.eval(`document.getElementById('canvas').focus()`);
+    if (!s.typed) {
+      for (const ch of s.w.name) await c.key({ key: ch, code: `Key${ch.toUpperCase()}`, keyCode: ch.toUpperCase().charCodeAt(0), text: ch });
+      s.typed = true;
+    }
+    await c.key(ENTER);
+    let how = 'Enter';
+    if (!(await gone(c, 'ChargenName', 30_000))) { how = 'its OK button'; await clickIn(c, 320, 97, 285, 71); }
+    if (!(await gone(c, 'ChargenName', 30_000))) throw new Error(`${c.name}: the name window did not close on Enter or on its OK button`);
+    s.named = true;
+    note(ctx, s, `ChargenName: "${s.w.name}" by ${how} -> ${await uiModeOf(c)}`);
+  },
+  ChargenRace: (ctx, s) => rowAndOk(ctx, s, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + s.w.rowDy }, { x: 557, y: 412 }),
+  // The three-way choice (an InfoBoxDialog: no list, four stacked buttons, centred). The second
+  // button is "pick from the list". A click in a gap does nothing, so the next offset is tried;
+  // a click that lands on another button is named by the mode it opens.
+  ChargenClass: async (ctx, s) => {
+    const c = s.c;
+    const offsets = [-11, -15, -7, -19, -3];
+    if (s.classTry >= offsets.length) throw new Error(`${c.name}: no click at ${JSON.stringify(offsets)} px from the screen centre pressed a button of the class choice box (uiMode still ChargenClass)`);
+    const dy = offsets[s.classTry++];
+    const at = await c.eval(`(function(){ var r = document.getElementById('canvas').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const sy = Number(await c.eval(`(function(){ var cv = document.getElementById('canvas'); return cv.getBoundingClientRect().height / cv.height; })()`)) || 1;
+    await c.clickAt(at.x, at.y + dy * sy);
+    const closed = await gone(c, 'ChargenClass', 15_000);
+    const now = await uiModeOf(c);
+    note(ctx, s, `ChargenClass: click ${dy} px from the centre -> ${closed ? now : 'still up'}`);
+    if (now === 'ChargenClassGenerate' || now === 'ChargenClassCreate') {
+      throw new Error(`${c.name}: the click ${dy} px from the screen centre hit the class choice's "${now === 'ChargenClassGenerate' ? 'answer his questions' : 'create a custom class'}" button, not "pick from the list": `
+        + `the buttons are ${now === 'ChargenClassGenerate' ? 'lower' : 'higher'} on screen than computed (four stacked buttons, centred; pick is the second)`);
+    }
+  },
+  ChargenClassPick: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + s.w.rowDy }, { x: 477, y: 304 }),
+  ChargenBirth: (ctx, s) => rowAndOk(ctx, s, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + s.w.rowDy }, { x: 513, y: 366 }),
+  // The review sheet (541x428): its button row is 24 px high at y 392-416 and ends at x 529
+  // (openmw_chargen_review.layout: HBox "0 388 525 24" in a client inset by 4), OK rightmost.
+  ChargenClassReview: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassReview', { w: 541, h: 428 }, null, { x: 519, y: 404 }),
+  // The papers, open to read: its Take button. TakeButton sits at (12,14) of the 512x372
+  // window (openmw_scroll.layout); Close is at x >= 415, so none of these can press it.
+  Scroll: async (ctx, s) => {
+    const c = s.c;
+    const pts = [{ x: 40, y: 26 }, { x: 30, y: 22 }, { x: 56, y: 30 }, { x: 24, y: 32 }, { x: 70, y: 28 }];
+    if (s.takeTry >= pts.length) throw new Error(`${c.name}: no click on the scroll window's Take button closed it (tried ${JSON.stringify(pts)} of the centred 512x372 window; the papers are open to read, uiMode Scroll)`);
+    const p = pts[s.takeTry++];
+    await clickIn(c, 512, 372, p.x, p.y);
+    if (!(await gone(c, 'Scroll', 20_000))) { note(ctx, s, `Scroll: a click at ${p.x},${p.y} did not close it (not on Take)`); return; }
+    const n = await countOf(c, PAPERS);
+    s.tookPapers = n >= 1; // 0 here is not final: the step's goal counts again
+    note(ctx, s, `Scroll: Take at ${p.x},${p.y} -> closed, ${n} x ${PAPERS} in the pack`);
+  },
+  // The page's own hold (the first-join tour): closed by its x, as a player does.
+  Interface: async (ctx, s) => {
+    await s.c.dismissTour(3_000).catch(() => {});
+    if ((await uiModeOf(s.c)) === 'Interface') { await s.c.eval(`document.getElementById('canvas').focus()`); await s.c.key(ESC); await gone(s.c, 'Interface', 5_000); }
+    note(ctx, s, `Interface (the page's hold / the tour) -> ${await uiModeOf(s.c)}`);
+  },
+};
+
+/**
+ * Answer what the game puts on screen until `goal()` holds with nothing on screen.
+ * `nudge` runs (at most every `nudgeEveryMs`) when nothing is on screen and the goal is not met.
+ */
+async function drive(ctx, s, goal, what, { budgetMs = 240_000, nudge = null, nudgeEveryMs = 8_000 } = {}) {
+  const c = s.c;
+  const until = Date.now() + budgetMs;
+  let lastNudge = 0, strange = 0;
+  for (;;) {
+    if (Date.now() > until + 180_000) break; // boxes or windows kept coming long past the budget
+    const scr = await screenOf(c);
+    if (scr.msgbox) { s.busyAt = Date.now(); await answerBox(ctx, s, scr); s.busyAt = Date.now(); continue; }
+    let mode = typeof scr.mode === 'string' && scr.mode !== '' ? scr.mode : await uiModeOf(c);
+    if (mode === 'MessageBox') mode = 'none'; // the mirror's name for a box the bot no longer sees: look again
+    if (mode === 'none') {
+      if (await goal()) return;
+      if (Date.now() > until) break;
+      if (nudge && Date.now() - lastNudge >= nudgeEveryMs) { lastNudge = Date.now(); await nudge(); }
+      await c.waitFor('String(window.omw.state.uiMode||"none") !== "none"', 3_000, 'a window or a box').catch(() => {});
+      continue;
+    }
+    if (Date.now() > until) break;
+    s.busyAt = Date.now();
+    if (mode === 'Loading' || mode === 'LoadingWallpaper') { await gone(c, mode, 15_000); continue; }
+    // The handlers wait on the page's uiMode mirror: let it show this window first.
+    await c.waitFor(`String(window.omw.state.uiMode||"none") === ${JSON.stringify(mode)}`, 5_000, 'the mirror shows the window').catch(() => {});
+    if (WINDOWS[mode]) {
+      s.done.set(mode, (s.done.get(mode) ?? 0) + 1);
+      if (s.done.get(mode) > 8) throw new Error(`${c.name}: the ${mode} window came up ${s.done.get(mode)} times while waiting for ${what}`);
+      await WINDOWS[mode](ctx, s);
+    } else {
+      if (++strange > 4) throw new Error(`${c.name}: a window this scenario does not expect stays up while waiting for ${what}: uiMode=${mode}`);
+      note(ctx, s, `unexpected window ${mode}: closing it`);
+      await c.cmd(`svc:close:${mode}`).catch(() => {});
+      if (!(await gone(c, mode, 5_000))) { await c.eval(`document.getElementById('canvas').focus()`); await c.key(ESC); await gone(c, mode, 5_000); }
+    }
+    s.busyAt = Date.now();
+  }
+  throw new DriveTimeout(`${c.name}: timeout (${budgetMs} ms) waiting for ${what}`);
+}
+
+/** Answer the boxes a step is known to raise (each of `res` seen). A box that does not come is
+ *  noted, not a failure: what the step is FOR is asserted by the step itself. */
+async function expectBoxes(ctx, s, res, what, budgetMs = 60_000) {
+  try {
+    await drive(ctx, s, async () => res.every((re) => sawBox(s, re)), what, { budgetMs });
+  } catch (e) {
+    if (!(e instanceof DriveTimeout)) throw e;
+    note(ctx, s, `(${what}: not seen within ${budgetMs} ms; last boxes ${JSON.stringify(s.boxes.slice(-3).map((t) => t.slice(0, 40)))})`);
+  }
+}
+/** Nothing on screen for `ms` from now (so an activation is not refused by a paused world). */
+async function settle(ctx, s, ms, what) {
+  s.busyAt = Date.now();
+  await drive(ctx, s, async () => Date.now() - s.busyAt >= ms, what, { budgetMs: 120_000 });
+}
+
+/** Stand `dist` u from the NPC as this engine draws it (snapto:), on the side `side` (radians). */
+async function standBy(ctx, s, npc, { reach = 90, dist = 60, side = 0 } = {}) {
+  const c = s.c;
+  const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  const t = await probeOf(c, npc);
+  if (!t) {
+    if (!s.missing.has(npc)) { s.missing.add(npc); note(ctx, s, `(cannot stand by "${npc}": not among this engine's actors (actorProbe); said once)`); }
+    return false;
+  }
+  const me = await poseOf(c);
+  if (me && flat(t, me) <= reach) return true;
+  const spot = { x: Math.round(t.x + dist * Math.cos(side)), y: Math.round(t.y + dist * Math.sin(side)), z: Math.round(t.z + 8) };
+  await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
+  await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${spot.x}),p.y-(${spot.y}))<40;})()`, 30_000, 'the snap landed').catch(() => {});
+  const [t2, me2] = [await probeOf(c, npc), await poseOf(c)];
+  const d = t2 && me2 ? flat(t2, me2) : Infinity;
+  note(ctx, s, `stood by "${npc}": ${Math.round(d)} u (flat)${me2 && t2 ? `, ${Math.round(me2.z - t2.z)} u above` : ''}`);
+  return d <= reach;
+}
+
+/** A creation window the game must open by itself; opened by the ui: hook only so the run can
+ *  go on, which is then a failure of the run (s.soft). */
+async function ownWindow(ctx, s, mode, what, opts) {
+  try {
+    await drive(ctx, s, async () => (s.done.get(mode) ?? 0) > 0, what, opts);
+  } catch (e) {
+    if (!(e instanceof DriveTimeout)) throw e;
+    const why = `${s.c.name}: ${what} NEVER CAME BY ITSELF (${first(e)}).${NL}${await report(ctx, s)}`;
+    s.soft.push(why);
+    ctx.log(`  SOFT FAILURE (the run goes on with the ui:${mode} hook): ${why}`);
+    await s.c.cmd(`ui:${mode}`);
+    await drive(ctx, s, async () => (s.done.get(mode) ?? 0) > 0, `${what} (opened by the hook)`, { budgetMs: 120_000 });
+  }
+}
+
+// ---------------------------------------------------------------- the opening, one player
+async function creation(ctx, s) {
+  const c = s.c, w = s.w;
+  // A player's first key press. The scripts wait on SayDone, and a browser starts audio only on
+  // a gesture on the page: in the first run Jiub's name menu came only after the scenario had
+  // typed into the canvas. Shift does nothing here (the opening holds the controls).
+  await c.eval(`document.getElementById('canvas').focus()`);
+  await c.key({ key: 'Shift', code: 'ShiftLeft', keyCode: 16 });
+  // SHIP. Jiub's script: 1 s, his line, EnableNameMenu.
+  await ownWindow(ctx, s, 'ChargenName', 'Jiub\'s name window (CharGenNameNPC: EnableNameMenu after his first line)', { budgetMs: 240_000 });
+  note(ctx, s, 'SEAM: the hatch by door:enter (the walk through the hold with the escort is not played)');
+  for (let i = 0; i < 4 && !OUTDOORS.test(await cellOf(c)); i++) {
+    await c.eval("window.omw.state.doorEnter = ''; 'cleared'");
+    await c.cmd('door:enter');
+    await c.waitFor(`/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))`, 45_000, 'outdoors').catch(() => {});
+    note(ctx, s, `hatch try ${i}: cell=${await cellOf(c)} door=${await st(c, 'doorEnter')}`);
+  }
+  assert.match(await cellOf(c), OUTDOORS, `${c.name} never left "${SHIP}" by its hatch (still in "${await cellOf(c)}")`);
+
+  // DOCK. The guard asks the race once the player is within 108 u (his state 10 -> 20).
+  await ownWindow(ctx, s, 'ChargenRace', 'the dock guard\'s race window (CharGenRaceNPC: EnableRaceMenu after "our records don\'t show from where")',
+    { budgetMs: 300_000, nudge: () => standBy(ctx, s, DOCK_GUARD, { reach: 80, dist: 50, side: w.dockSide }) });
+
+  // INTO THE OFFICE by the dock's door (no script on it: the engine's own teleport).
+  for (let i = 0; i < 3 && !(await c.eval(inOffice)); i++) {
+    await settle(ctx, s, 1_500, 'nothing on screen before the office door');
+    await c.cmd(`activate:${OFFICE_DOOR}`);
+    await c.waitFor(inOffice, 30_000, 'in the office').catch(() => {});
+    note(ctx, s, `office door try ${i}: cell=${await cellOf(c)}`);
+  }
+  if (!(await c.eval(inOffice))) {
+    note(ctx, s, `SEAM: activating "${OFFICE_DOOR}" did not move the player; PositionCell to its destination instead`);
+    await c.cmd(`mwscript:${OFFICE_DOOR}:Player->PositionCell ${OFFICE_IN} 0 "${OFFICE}"`);
+    await c.waitFor(inOffice, STEP, `${c.name} is in "${OFFICE}" (console: ${c.logMatches(/mpTestRunScript|mpTestActivate/).slice(-3).join(' | ')})`);
+  }
+
+  // SOCUCIUS. Within 100 u: class (choice, then the list), sign, review, two boxes, then he
+  // enables the papers and says how to take them (his state 30 -> -1).
+  await drive(ctx, s, async () => sawBox(s, /papers/i), 'Socucius Ergalla\'s "Read your papers" box (CharGenClassNPC through class, birthsign and review to its state 30)',
+    { budgetMs: 600_000, nudge: () => standBy(ctx, s, CLASS_NPC, { reach: 90, side: w.side }) });
+  for (const mode of ['ChargenClass', 'ChargenClassPick', 'ChargenBirth', 'ChargenClassReview']) {
+    assert.ok((s.done.get(mode) ?? 0) > 0, `${c.name}: Socucius showed his papers box but the ${mode} window never came up (history: ${s.hist.slice(-20).join(' | ')})`);
+  }
+
+  // THE PAPERS: read (activation), Take (the scroll window's button).
+  await drive(ctx, s, async () => s.tookPapers || (s.tookPapers = (await countOf(c, PAPERS)) >= 1), 'the release papers read and taken (activate, the Scroll window, its Take button)', {
+    budgetMs: 300_000, nudgeEveryMs: 12_000,
+    nudge: async () => {
+      await c.cmd(`activate:${PAPERS}`);
+      await c.waitFor('String(window.omw.state.uiMode||"none") !== "none"', 15_000, 'the papers opened').catch(() => {});
+    },
+  });
+  // CharGenStatsSheet's two boxes about the inventory menu (OnPCAdd, then its state 10).
+  await expectBoxes(ctx, s, [/Inventory Menu/i, /Like all menus/i], 'the papers\' two inventory-menu boxes');
+}
+
+/** Stand in front of the exit door (where its exterior twin puts a player); best effort. */
+async function toExitDoor(ctx, s) {
+  await s.c.cmd(`snapto:${EXIT_INSIDE.x},${EXIT_INSIDE.y},${EXIT_INSIDE.z}`);
+  const ok = await s.c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${EXIT_INSIDE.x}),p.y-(${EXIT_INSIDE.y}))<120;})()`, 30_000, 'at the exit door').then(() => true, () => false);
+  if (!ok) note(ctx, s, `(the snap to the exit door did not land: pose ${JSON.stringify(await safe(() => poseOf(s.c)))})`);
+}
+const activateExit = (ctx, s) => async () => {
+  await s.c.cmd(`activate:${EXIT_DOOR}`);
+  await s.c.waitFor(`String(window.omw.state.uiMode||"none") !== "none" || !(${inOffice})`, 10_000, 'the exit door answered').catch(() => {});
+};
 
 /** The server's stored record of the character marked `mark`, once `ok(doc)` holds. */
 async function storedWhen(ctx, mark, ok, what) {
@@ -127,156 +447,173 @@ async function storedWhen(ctx, mark, ok, what) {
   const summary = d ? JSON.stringify({ stage: pick(d.journal ?? {}, QUEST), topics: (d.topics ?? []).slice(0, 20), inv: (d.inventory ?? []).filter((i) => /a1_1|gold_001|statssheet/i.test(String(i.id))) }) : 'no record with the marker';
   throw new Error(`the server's stored record (marker ${MARK} = ${mark}) never showed ${what}: ${summary}`);
 }
-const packOf = (d, id) => (d.inventory ?? []).filter((i) => String(i.id).toLowerCase() === id).reduce((s, i) => s + Number(i.n || 0), 0);
+const packOf = (d, id) => (d.inventory ?? []).filter((i) => String(i.id).toLowerCase() === id).reduce((n, i) => n + Number(i.n || 0), 0);
 const knows = (d, t) => (d.topics ?? []).some((x) => String(x).toLowerCase() === t);
+
+/** Run `fn(s)` for both players at once; a failure carries BOTH players' reports. */
+async function both(ctx, states, what, fn) {
+  const res = await Promise.allSettled(states.map((s) => fn(s)));
+  const bad = res.map((r, i) => ({ r, s: states[i] })).filter((x) => x.r.status === 'rejected');
+  if (bad.length === 0) return;
+  const reports = [];
+  for (const s of states) reports.push(await safe(() => report(ctx, s)));
+  const e = bad[0].r.reason;
+  throw withMore(new Error(`${what}: ${bad.map((x) => `${first(x.r.reason)}`).join(' || ')}`), `${reports.join(NL)}${NL}--- first failure in full ---${NL}${e?.stack ?? e}`);
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const clients = [];
+  const states = [];
   for (const w of WHO) {
     const c = await ctx.launchClient(w.label, '', { retail: true, newGame: true, joinTimeoutMs: 420_000, charId: 'c' + randomBytes(12).toString('hex') });
     await c.dismissTour(15_000).catch(() => {});
     assert.notEqual(await st(c, 'chargenDone'), '1', `${c.name}: a fresh slot must start IN character creation`);
-    clients.push(c);
+    states.push(newState(c, w));
   }
-  const [a, b] = clients;
-  const who = new Map(clients.map((c, i) => [c, WHO[i]]));
+  const [sa, sb] = states;
+  const [a, b] = [sa.c, sb.c];
+  const clients = [a, b];
+  const soft = () => states.flatMap((s) => s.soft);
+  try {
+    const inCreation = srvEvents(ctx, 'conn.chargen_state').filter((e) => e.inChargen === true).map((e) => String(e.player));
+    for (const w of WHO) assert.ok(inCreation.some((n) => n.toLowerCase().includes(w.label)), `the server does not have ${w.label} in creation (conn.chargen_state inChargen=true): ${JSON.stringify(inCreation)}`);
 
-  // --- 1. creation windows (s405), then out of the ship and into the census office.
-  for (const c of clients) await escapeWindows(ctx, c);
-  for (const c of clients) await chargenName(ctx, c, who.get(c).name);
-  for (const c of clients) await chargenPicks(ctx, c, who.get(c).rowDy);
-  for (const c of clients) await leaveShip(ctx, c);
-  for (const c of clients) {
-    await escapeWindows(ctx, c);
-    ctx.log(`  SEAM ${c.name}: the walk from the dock into the office is a PositionCell to "${OFFICE_DOOR}"'s destination`);
-    await c.cmd(`mwscript:${OFFICE_DOOR}:Player->PositionCell ${OFFICE_IN} 0 "${OFFICE}"`);
-    await c.waitFor(inOffice, STEP, `${c.name} is in "${OFFICE}" (console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
-  }
-  for (const c of clients) {
-    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(CAPTAIN)}]`, 120_000, `${c.name} sees the captain in "${OFFICE}"`);
-    assert.notEqual(await st(c, 'chargenDone'), '1', `${c.name} left creation before the exit door`);
-    assert.equal(await stageOf(c, QUEST), undefined, `${c.name} already has ${QUEST}`);
-    assert.equal(await countOf(c, PACKAGE), 0, `${c.name} already carries the package`);
-    assert.equal(await countOf(c, PAPERS), 0, `${c.name} already carries the papers`);
-  }
-  ctx.log('ok: both new characters are in the census office, still in creation');
-
-  // --- 2. the papers: Socucius shows them (his state 20), each reads and takes their own copy.
-  for (const c of clients) {
-    ctx.log(`  SEAM ${c.name}: Socucius's class / sign / review sequence jumped to his state 20 (the windows are s405's)`);
-    await c.cmd(`mwscript:${CLASS_NPC}:set state to 20`);
-  }
-  // His state 30 raises "Read your papers ... select 'Take'": the papers are enabled by then.
-  await Promise.all(clients.map((c) => c.waitFor('String(window.omw.state.uiMode||"none") === "MessageBox"', 120_000,
-    `${c.name}: Socucius's "read your papers" box (his script reached state 30; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`)));
-  await Promise.all(clients.map((c) => drainBoxes(ctx, c, 20_000)));
-  for (const c of clients) await takePapers(ctx, c);
-  // CharGenStatsSheet's two inventory-menu boxes (OnPCAdd, then state 10).
-  await Promise.all(clients.map((c) => drainBoxes(ctx, c)));
-  for (const c of clients) assert.equal(await countOf(c, PAPERS), 1, `${c.name}: holds ${await countOf(c, PAPERS)} release papers, not 1 (the other's take reached it?)`);
-  ctx.log('ok: each took their own release papers by the scroll window\'s Take');
-
-  // --- 3. the exit door refuses a character without the package.
-  for (const c of clients) {
-    await c.cmd(`activate:${EXIT_DOOR}`);
-    await c.waitFor('String(window.omw.state.uiMode||"none") === "MessageBox"', STEP,
-      `${c.name}: the exit door answered without the package (CharGenDoorExitCaptain's "ask Sellus Gravius about your duties" box; console: ${c.logMatches(/mpTestActivate/).slice(-2).join(' | ')})`);
-    await closeWindows(ctx, c);
-    assert.ok(await c.eval(inOffice), `${c.name} left the office through the exit door WITHOUT the package (now in "${await cellOf(c)}")`);
-    assert.notEqual(await st(c, 'chargenDone'), '1', `${c.name}: the refused exit door ended creation`);
-  }
-  ctx.log('ok: the exit door sends both back to the captain');
-
-  // --- 4. both at the captain at once: papers greeting -> "Morrowind" -> "duties".
-  const gold0 = new Map();
-  for (const c of clients) gold0.set(c, await goldOf(c));
-  for (const c of clients) await moveNear(ctx, c, CAPTAIN, { side: who.get(c).side });
-  // CharGenDialogueMessage: "Press Activate to talk to the Captain ..." within 300 u.
-  await Promise.all(clients.map((c) => drainBoxes(ctx, c, 30_000)));
-  const hello = new Map();
-  for (const c of clients) hello.set(c, await talkTo(ctx, c, CAPTAIN, { side: who.get(c).side }));
-  for (const c of clients) {
-    const h = hello.get(c);
-    ctx.log(`  ${c.name}: greeting INFO ${h.info}, offered ${JSON.stringify(h.topics)}`);
-    assert.ok(h.topics.includes('morrowind'), `${c.name}: the captain's greeting did not name "Morrowind" (offered: ${JSON.stringify(h.topics)}; greeting INFO ${h.info}). `
-      + 'A character carrying the papers must get the papers greeting, not "Who are you? Where are your papers?"');
-    assert.ok(!h.topics.includes('duties'), `${c.name}: "duties" is offered before the captain named it (offered: ${JSON.stringify(h.topics)})`);
-    assert.equal(await countOf(c, PAPERS), 0, `${c.name}: the papers greeting did not take the papers (its result: removeitem "chargen statssheet")`);
-  }
-  for (const c of clients) {
-    const told = await pickTopic(c, 'morrowind');
-    assert.ok(told.topics.includes('duties'), `${c.name}: the captain's "Morrowind" answer (INFO ${told.info}) did not teach "duties" (offered: ${JSON.stringify(told.topics)})`);
-  }
-  for (const c of clients) {
-    const r = await pickTopic(c, 'duties');
-    await c.waitFor(stageExpr(QUEST, 1), STEP, `${c.name}: "duties" wrote A1_1_FindSpymaster 1 (INFO ${r.info})`);
-    assert.ok(r.topics.includes('caius cosades'), `${c.name}: "duties" did not teach "Caius Cosades" (addtopic; offered: ${JSON.stringify(r.topics)})`);
-  }
-  for (const c of clients) {
-    assert.equal(await countOf(c, PACKAGE), 1, `${c.name}: the package was not handed over once`);
-    assert.equal(await countOf(c, DIRECTIONS), 1, `${c.name}: the directions were not handed over once`);
-    assert.equal(await goldOf(c), gold0.get(c) + 87, `${c.name}: the 87 gold of the errand did not arrive once (${gold0.get(c)} -> ${await goldOf(c)})`);
-    assert.equal(await stageOf(c, QUEST), 1, `${c.name}: journal is not at A1_1_FindSpymaster 1`);
-    await goodbye(c);
-  }
-  ctx.log('ok: both got the papers greeting, learned "Morrowind" -> "duties", journal 1, the package and 87 gold');
-
-  // --- 5. A leaves first, while B is still inside and creating; then B.
-  const outside = async (c) => {
-    await withEvidence(ctx, clients, SRV_RE, async () => {
-      await closeWindows(ctx, c);
-      await c.cmd(`activate:${EXIT_DOOR}`);
-      await c.waitFor(`!(${inOffice})`, 90_000, `${c.name} went out through the exit door (console: ${c.logMatches(/mpTestActivate/).slice(-2).join(' | ')})`);
-      const cell = await cellOf(c);
-      assert.match(cell, /^-?\d+,-?\d+$/, `${c.name}: the exit door led to "${cell}", not the Seyda Neen exterior`);
-      await c.waitFor('window.omw.state.chargenDone === "1"', STEP, `${c.name}: the exit door ended creation (CharGenState -1)`);
-      const p = await poseOf(c);
-      const d = p ? Math.hypot(p.x - EXIT_TO.x, p.y - EXIT_TO.y) : Infinity;
-      ctx.log(`  ${c.name} outside: cell ${cell}, ${Math.round(d)} u from the exit door's destination`);
-      assert.ok(d < 800, `${c.name} came out ${Math.round(d)} u from the exit door's destination: another door?`);
-      await waitSrv(ctx, 'character.created', (es) => es.find((e) => String(e.account ?? '').toLowerCase().includes(who.get(c).label)), STEP,
-        `the server filed ${who.get(c).label}'s new character (character.created)`);
-    });
-  };
-  await outside(a);
-  assert.ok(await b.eval(inOffice), `A leaving moved B (B is in "${await cellOf(b)}")`);
-  assert.notEqual(await st(b, 'chargenDone'), '1', 'A leaving ended B\'s creation');
-  assert.equal(await stageOf(b, QUEST), 1, "A's exit moved B's journal");
-  assert.equal(await countOf(b, PACKAGE), 1, "A's exit took B's package");
-  await outside(b);
-  assert.equal(await countOf(a, PACKAGE), 1, "B's exit changed A's package");
-  ctx.log('ok: A left while B was still creating inside; then B; both stand in Seyda Neen');
-
-  // --- 6. outside together, and the server's record of each.
-  await withEvidence(ctx, clients, SRV_RE, async () => {
-    for (const c of clients) await c.waitFor('Number(window.omw.state.playerId||0) > 0', STEP, `${c.name} knows its id`);
-    const ids = [Number(await a.eval('window.omw.state.playerId')), Number(await b.eval('window.omw.state.playerId'))];
-    await a.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(${JSON.stringify(String(ids[1]))})`, STEP, 'A sees B outside the office');
-    await b.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(${JSON.stringify(String(ids[0]))})`, STEP, 'B sees A outside the office');
-    for (const c of clients) {
-      const { mark } = who.get(c);
-      await c.cmd(`gvar:${MARK}:${mark}`);
-      const d = await storedWhen(ctx, mark, (x) => pick(x.journal ?? {}, QUEST) === 1 && packOf(x, PACKAGE) === 1 && packOf(x, DIRECTIONS) === 1
-        && knows(x, 'duties') && knows(x, 'caius cosades'), 'journal 1, the package, the directions and the topics "duties" / "Caius Cosades"');
-      assert.equal(packOf(d, 'gold_001'), gold0.get(c) + 87, `${c.name}: the stored gold is ${packOf(d, 'gold_001')}, not ${gold0.get(c) + 87}`);
-      assert.equal(packOf(d, PAPERS), 0, `${c.name}: the stored pack still holds the release papers the captain took`);
+    // --- 1. the opening, both at once: name, hatch, race, office, class / sign / review, papers.
+    await both(ctx, states, 'the opening (ship -> dock -> Socucius -> papers)', (s) => creation(ctx, s));
+    const made = [await whoami(a), await whoami(b)];
+    ctx.log(`created: ${JSON.stringify(made)}`);
+    for (const [i, s] of states.entries()) {
+      assert.equal(made[i].name, s.w.name, `${s.c.name} typed "${s.w.name}" and is called "${made[i].name}"`);
+      assert.ok(made[i].race && made[i].class && made[i].sign, `${s.c.name}: race, class and birthsign are not all set: ${JSON.stringify(made[i])}`);
+      assert.ok(await s.c.eval(inOffice), `${s.c.name} is not in the census office after the papers (in "${await cellOf(s.c)}")`);
+      assert.notEqual(await st(s.c, 'chargenDone'), '1', `${s.c.name} left creation before the exit door`);
+      assert.equal(await countOf(s.c, PAPERS), 1, `${s.c.name} holds ${await countOf(s.c, PAPERS)} release papers, not 1`);
+      assert.equal(await stageOf(s.c, QUEST), undefined, `${s.c.name} already has ${QUEST}`);
+      assert.equal(await countOf(s.c, PACKAGE), 0, `${s.c.name} already carries the package`);
     }
-  });
-  // Nothing about the errand was refused or unexplained: it came from the game, in creation.
-  const ids = [PACKAGE, DIRECTIONS, 'gold_001', QUEST, PAPERS];
-  const bad = [];
-  for (const line of String(ctx.serverLogTail(400_000)).split(NL)) {
-    const at = line.indexOf('{');
-    if (at < 0) continue;
-    let e; try { e = JSON.parse(line.slice(at)); } catch { continue; }
-    if (!/unexplained|refus|reject|rubber|cheat/i.test(String(e.event ?? ''))) continue;
-    const s = JSON.stringify(e).toLowerCase();
-    if (ids.some((id) => s.includes(id))) bad.push(line.slice(0, 320));
+    assert.notEqual(made[0].race, made[1].race, `both ended up ${made[0].race}: B clicked the race list 36 px lower than A (s405: argonian / dark elf)`);
+    ctx.log('ok: both went through the game\'s own creation windows and each took their own release papers');
+
+    // --- 2. the exit door refuses a character without the package.
+    await both(ctx, states, 'the exit door without the package', async (s) => {
+      await toExitDoor(ctx, s);
+      await drive(ctx, s, async () => sawBox(s, /Sellus Gravius/i), 'the exit door\'s "ask Sellus Gravius about your duties" box (CharGenDoorExitCaptain without the package)',
+        { budgetMs: 180_000, nudgeEveryMs: 12_000, nudge: activateExit(ctx, s) });
+      assert.ok(await s.c.eval(inOffice), `${s.c.name} left the office through the exit door WITHOUT the package (now in "${await cellOf(s.c)}")`);
+      assert.notEqual(await st(s.c, 'chargenDone'), '1', `${s.c.name}: the refused exit door ended creation`);
+    });
+    ctx.log('ok: the exit door sends both back to the captain');
+
+    // --- 3. both at the captain at once: papers greeting -> "Morrowind" -> "duties".
+    const gold0 = new Map();
+    for (const c of clients) gold0.set(c, await goldOf(c));
+    note(ctx, sa, 'SEAM: the courtyard between the office\'s two halves (barrel, ring, two doors) is skipped by a snap to the captain');
+    const hello = new Map();
+    await both(ctx, states, 'opening the conversation with the captain', async (s) => {
+      for (let i = 0; ; i++) {
+        await standBy(ctx, s, CAPTAIN, { reach: 100, side: s.w.side });
+        // CharGenDialogueMessage: "Press Activate to talk to the Captain ..." within 300 u.
+        await expectBoxes(ctx, s, [/talk to the Captain/i], 'the captain\'s "press Activate to talk" box', i === 0 ? 45_000 : 10_000);
+        await settle(ctx, s, 1_000, 'nothing on screen before talking to the captain');
+        try { hello.set(s.c, await talkTo(ctx, s.c, CAPTAIN, { side: s.w.side })); break; } catch (e) {
+          if (i >= 2) throw e;
+          note(ctx, s, `talk try ${i} failed (${first(e)}); answering what is on screen and trying again`);
+        }
+      }
+    });
+    for (const c of clients) {
+      const h = hello.get(c);
+      ctx.log(`  ${c.name}: greeting INFO ${h.info}, offered ${JSON.stringify(h.topics)}`);
+      assert.ok(h.topics.includes('morrowind'), `${c.name}: the captain's greeting did not name "Morrowind" (offered: ${JSON.stringify(h.topics)}; greeting INFO ${h.info}; responses ${JSON.stringify(h.responses)}). `
+        + 'A character carrying the papers must get the papers greeting, not "Who are you? Where are your papers?"');
+      assert.ok(!h.topics.includes('duties'), `${c.name}: "duties" is offered before the captain named it (offered: ${JSON.stringify(h.topics)})`);
+      assert.equal(await countOf(c, PAPERS), 0, `${c.name}: the papers greeting did not take the papers (its result: removeitem "chargen statssheet")`);
+    }
+    for (const c of clients) {
+      const told = await pickTopic(c, 'morrowind');
+      assert.ok(told.topics.includes('duties'), `${c.name}: the captain's "Morrowind" answer (INFO ${told.info}) did not teach "duties" (offered: ${JSON.stringify(told.topics)})`);
+    }
+    for (const c of clients) {
+      const r = await pickTopic(c, 'duties');
+      await c.waitFor(stageExpr(QUEST, 1), STEP, `${c.name}: "duties" wrote A1_1_FindSpymaster 1 (INFO ${r.info})`);
+      assert.ok(r.topics.includes('caius cosades'), `${c.name}: "duties" did not teach "Caius Cosades" (addtopic; offered: ${JSON.stringify(r.topics)})`);
+    }
+    for (const c of clients) {
+      assert.equal(await countOf(c, PACKAGE), 1, `${c.name}: the package was not handed over once`);
+      assert.equal(await countOf(c, DIRECTIONS), 1, `${c.name}: the directions were not handed over once`);
+      assert.equal(await goldOf(c), gold0.get(c) + 87, `${c.name}: the 87 gold of the errand did not arrive once (${gold0.get(c)} -> ${await goldOf(c)})`);
+      assert.equal(await stageOf(c, QUEST), 1, `${c.name}: journal is not at A1_1_FindSpymaster 1`);
+      await goodbye(c);
+    }
+    ctx.log('ok: both got the papers greeting, learned "Morrowind" -> "duties", journal 1, the package and 87 gold');
+
+    // --- 4. A leaves first, while B is still inside and creating; then B.
+    const outside = async (s) => {
+      const c = s.c;
+      await withEvidence(ctx, clients, SRV_RE, async () => {
+        try {
+          await toExitDoor(ctx, s);
+          await drive(ctx, s, async () => !(await c.eval(inOffice)), 'the exit door to open with the package (CharGenDoorExitCaptain: CharGenState -1, Activate)',
+            { budgetMs: 240_000, nudgeEveryMs: 12_000, nudge: activateExit(ctx, s) });
+          const cell = await cellOf(c);
+          assert.match(cell, OUTDOORS, `${c.name}: the exit door led to "${cell}", not the Seyda Neen exterior`);
+          await c.waitFor('window.omw.state.chargenDone === "1"', STEP, `${c.name}: the exit door ended creation (CharGenState -1)`);
+          const p = await poseOf(c);
+          const d = p ? Math.hypot(p.x - EXIT_TO.x, p.y - EXIT_TO.y) : Infinity;
+          note(ctx, s, `outside: cell ${cell}, ${Math.round(d)} u from the exit door's destination`);
+          assert.ok(d < 800, `${c.name} came out ${Math.round(d)} u from the exit door's destination: another door?`);
+          // CharGenJournalMessage on the door outside: "Press Journal to use your journal ...".
+          await expectBoxes(ctx, s, [/journal/i], 'the journal box outside the exit door');
+          await waitSrv(ctx, 'character.created', (es) => es.find((e) => String(e.account ?? '').toLowerCase().includes(s.w.label)), STEP,
+            `the server filed ${s.w.label}'s new character (character.created)`);
+        } catch (e) {
+          throw withMore(e, await safe(() => report(ctx, s)));
+        }
+      });
+    };
+    await outside(sa);
+    assert.ok(await b.eval(inOffice), `A leaving moved B (B is in "${await cellOf(b)}")`);
+    assert.notEqual(await st(b, 'chargenDone'), '1', 'A leaving ended B\'s creation');
+    assert.equal(await stageOf(b, QUEST), 1, "A's exit moved B's journal");
+    assert.equal(await countOf(b, PACKAGE), 1, "A's exit took B's package");
+    await outside(sb);
+    assert.equal(await countOf(a, PACKAGE), 1, "B's exit changed A's package");
+    ctx.log('ok: A left while B was still creating inside; then B; both stand in Seyda Neen');
+
+    // --- 5. outside together, and the server's record of each.
+    await withEvidence(ctx, clients, SRV_RE, async () => {
+      for (const c of clients) await c.waitFor('Number(window.omw.state.playerId||0) > 0', STEP, `${c.name} knows its id`);
+      const ids = [Number(await a.eval('window.omw.state.playerId')), Number(await b.eval('window.omw.state.playerId'))];
+      await a.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(${JSON.stringify(String(ids[1]))})`, STEP, 'A sees B outside the office');
+      await b.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(${JSON.stringify(String(ids[0]))})`, STEP, 'B sees A outside the office');
+      for (const s of states) {
+        const c = s.c;
+        await c.cmd(`gvar:${MARK}:${s.w.mark}`);
+        const d = await storedWhen(ctx, s.w.mark, (x) => pick(x.journal ?? {}, QUEST) === 1 && packOf(x, PACKAGE) === 1 && packOf(x, DIRECTIONS) === 1
+          && knows(x, 'duties') && knows(x, 'caius cosades'), 'journal 1, the package, the directions and the topics "duties" / "Caius Cosades"');
+        assert.equal(packOf(d, 'gold_001'), gold0.get(c) + 87, `${c.name}: the stored gold is ${packOf(d, 'gold_001')}, not ${gold0.get(c) + 87}`);
+        assert.equal(packOf(d, PAPERS), 0, `${c.name}: the stored pack still holds the release papers the captain took`);
+      }
+    });
+    // Nothing about the errand was refused or unexplained: it came from the game, in creation.
+    const ids = [PACKAGE, DIRECTIONS, 'gold_001', QUEST, PAPERS];
+    const bad = [];
+    for (const line of String(ctx.serverLogTail(400_000)).split(NL)) {
+      const at = line.indexOf('{');
+      if (at < 0) continue;
+      let e; try { e = JSON.parse(line.slice(at)); } catch { continue; }
+      if (!/unexplained|refus|reject|rubber|cheat/i.test(String(e.event ?? ''))) continue;
+      const text = JSON.stringify(e).toLowerCase();
+      if (ids.some((id) => text.includes(id))) bad.push(line.slice(0, 320));
+    }
+    assert.equal(bad.length, 0, `the server refused or could not explain part of the tutorial errand:${NL}${bad.join(NL)}`);
+    assert.equal(srvEvents(ctx, 'item.unexplained_increase').length, 0,
+      `item.unexplained_increase was logged during the tutorial: ${JSON.stringify(srvEvents(ctx, 'item.unexplained_increase')).slice(0, 600)}`);
+    for (const c of clients) assert.deepEqual(c.luaErrors(), [], `no Lua error on ${c.name}`);
+  } catch (e) {
+    if (soft().length) throw withMore(e, `--- EARLIER IN THIS RUN: a creation window the game did not open by itself ---${NL}${soft().join(NL)}`);
+    throw e;
   }
-  assert.equal(bad.length, 0, `the server refused or could not explain part of the tutorial errand:${NL}${bad.join(NL)}`);
-  assert.equal(srvEvents(ctx, 'item.unexplained_increase').length, 0,
-    `item.unexplained_increase was logged during the tutorial: ${JSON.stringify(srvEvents(ctx, 'item.unexplained_increase')).slice(0, 600)}`);
-  for (const c of clients) assert.deepEqual(c.luaErrors(), [], `no Lua error on ${c.name}`);
-  ctx.log('PASS: two new players walked the tutorial at once (papers -> "Morrowind" -> "duties" -> package, 87 gold, journal 1 -> the exit door), each on their own copy, and the server filed both cleanly');
+  assert.ok(soft().length === 0, `the tutorial was walked to the end, but only with a creation window opened by the ui: hook:${NL}${soft().join(NL)}`);
+  ctx.log('PASS: two new players walked the tutorial at once on the game\'s own scripts (name, race, class, sign, review, papers -> "Morrowind" -> "duties" -> package, 87 gold, journal 1 -> the exit door), each on their own copy, and the server filed both cleanly');
 }
