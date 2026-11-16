@@ -26,7 +26,7 @@ import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
-import { WORLD_SETUP_SCRIPTS } from './worldsetup';
+import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { metrics, census } from '../metrics';
 import { fanOut } from '../proto/fanout';
@@ -656,6 +656,15 @@ export class Quests {
     const script = str(body.get('script'), 64);
     if (!script || !SCRIPT_ID.test(script)) { this.drop(player, 'ScriptStart', 'invalid shape'); return; }
     if (player.system === true) return;
+    // OT3-564: ONLY A WORLD-CLASS SCRIPT, NEVER A NEW GAME'S. The engine notes a StartScript only
+    // for a script its class table calls world-class (no table: it runs every script itself and
+    // sends none), so anything else is forged -- and the peer's startGlobalScript runs any SCPT it
+    // has: Startup, MarkTRStartScript or a quest driver, re-run on the shared simulator.
+    const lowerId = script.toLowerCase();
+    if (isWorldSetupScript(lowerId) || !this.worldScripts().has(lowerId)) {
+      this.drop(player, 'ScriptStart', 'not a world-class script');
+      return;
+    }
     const peer = this.ctx.peerFor?.(player.cellKey) ?? this.ctx.worldPeer?.();
     if (!peer) { this.drop(player, 'ScriptStart', 'no peer'); return; }
     player.questTriggerAt = Date.now();
@@ -712,6 +721,16 @@ export class Quests {
         this.ctx.players.update(h.charId, (doc) => { doc.scripts = apply(doc.scripts); });
       }
       return;
+    }
+    // OT3-564: a human's list is replayed to the peer (sendScriptsSync), so a new game's setup
+    // script never lands on the character, nor an id no script could have.
+    {
+      const keep = started.filter((s) => CENSUS_SCRIPT_ID.test(s) && !isWorldSetupScript(s));
+      if (keep.length !== started.length) {
+        log('info', 'quest.scripts_refused', { from: player.name, scripts: started.filter((s) => !keep.includes(s)).slice(0, 16) });
+        started.length = 0;
+        started.push(...keep);
+      }
     }
     // OT3-285: a world-class script is the peer's. A client's StartScript of one still lists it
     // as running there (the engine adds it, then skips it), so it must not land on the character
@@ -812,7 +831,8 @@ export class Quests {
       const set = new Set(this.ctx.cells.worldShared().scripts ?? []);
       for (const h of this.ctx.roster.humansInWorld()) {
         if (h.bot === true) continue;
-        for (const s of this.ctx.players.getCached(h.charId)?.scripts ?? []) set.add(s);
+        // OT3-564: a character's list never restarts the world's new-game scripts.
+        for (const s of this.ctx.players.getCached(h.charId)?.scripts ?? []) if (!isWorldSetupScript(s)) set.add(s);
       }
       running = [...set].slice(0, MAX_SCRIPTS);
     } else {

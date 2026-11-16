@@ -56,3 +56,16 @@ test('OT3-561: with [sharing] scriptClasses off (the shipping default) a ScriptE
   await settle(400);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ScriptOrder').length, 0);
 });
+
+test('OT3-564: a human\'s running-scripts list never carries a new game\'s setup script to the peer', async (t) => {
+  const { server, join } = await rig(t);
+  const a = await join('Ann');
+  a.c.sendEvent('GlobalScriptsUpdate', { started: ['Startup', 'MarkTRStartScript', 'Sleepers'] });
+  await settle();
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const sync = (await peer.waitEvent('GlobalScriptsSync')).value as { running: Map<number, string> | string[] };
+  const running = Array.isArray(sync.running) ? sync.running : [...Object.values(sync.running as object)] as string[];
+  assert.ok(running.includes('sleepers'), `the character's own script still reaches the peer (${running.join(',')})`);
+  assert.ok(!running.includes('startup') && !running.includes('marktrstartscript'), running.join(','));
+});

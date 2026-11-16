@@ -31,6 +31,7 @@ function harness(holders: Record<string, number>) {
     roster,
     holderOf: (k: string) => holders[k],
     peerFor: () => peerP,
+    scriptClasses: () => ({ world: ['sleepers_script', 'startup'], client: ['clientone'], both: [] }),
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   const add = (id: number, cellKey: string) => { const p = fake(id, cellKey); players.set(id, p); return p; };
   return { quests, peer: peerP, add };
@@ -69,6 +70,11 @@ test("a client's StartScript of a world script is started on the peer", () => {
   start('x'.repeat(65));
   start('bad;id');
   start(5);
+  // OT3-564: never a new game's setup script (even if the table calls it world), nor a script the
+  // table does not call world-class (an honest engine notes only those).
+  start('Startup');
+  start('ClientOne');
+  start('NoSuchScript');
   assert.deepEqual(sentOf(h.peer, 'ScriptStart'), [{ script: 'sleepers_script', by: 1 }]); // OT3-283: the starter rides along
 });
 

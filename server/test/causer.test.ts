@@ -47,6 +47,7 @@ function harness() {
     holderOf: () => 99,
     peerFor: () => peer,
     worldPeer: () => peer,
+    scriptClasses: () => ({ world: ['sleepers_script'], client: [], both: [] }), // OT3-564: ScriptStart needs a world-class id
     regressAllowed: () => false,
     cells: { worldShared: () => shared, saveShared: () => {}, markSharedDirty: () => {},
       worldM7: () => ({ time: { gameHour: 9, day: 16, month: 8, year: 427 } }) },
