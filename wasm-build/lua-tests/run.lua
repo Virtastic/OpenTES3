@@ -11982,6 +11982,63 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-529 (s198): a put whose pack side lands on the rebase poll after a network apply. The rebase
+-- retook the pack's baseline with the store's, so the store's +1 a frame later had no pack change
+-- to match and was dropped as "not ours": A's item sat in A's corpse and never reached the server.
+print('OT3-529 a put racing the rebase poll is still reported (the rebase is the store\'s, not the pack\'s)')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, logged, t = {}, {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
+    nil, 'return diffContainer', names)
+  check('diffContainer is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local diff = fn()
+    local obj = { id = 'scrib' }
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; diff(obj, names.watch) end
+    -- Opened with the pants in the pack; the server's view (empty) is applied: rebase + expect.
+    pack = { common_pants_01 = 1, gold_001 = 5 }
+    names.watch = { obj = obj, last = {}, pack = { common_pants_01 = 1, gold_001 = 5 } }
+    local w = names.watch
+    w.last, w.rebase, w.expect, w.expectFrame = nil, true, {}, names.frameNo + 3
+    pack = { gold_001 = 5 } -- the put's source side, this frame; the store's lands at its end
+    poll()
+    check('the rebase poll takes the store\'s baseline and keeps the pack\'s', w.rebase == nil and w.pack.common_pants_01 == 1, tostring(w.pack.common_pants_01))
+    store = { common_pants_01 = 1 }
+    poll()
+    check('the store\'s half a frame later is matched: the put is reported once', #sent == 1 and sent[1] == 'put:common_pants_01:1',
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+    for _ = 1, 10 do poll() end
+    check('...and nothing else is', #sent == 1, table.concat(sent, ','))
+    -- A lone pack change across a rebase (a potion drunk) is still nobody's business: it expires.
+    sent, logged = {}, {}
+    w.last, w.rebase, w.expect, w.expectFrame = nil, true, { common_pants_01 = 1 }, names.frameNo + 3
+    pack = { gold_001 = 4 }
+    poll()
+    for _ = 1, 10 do poll() end
+    check('a lone pack change across a rebase is not reported as a container op', #sent == 0, table.concat(sent, ','))
+    -- A canonical correction of the store with no pack change after the baseline: still not ours.
+    store = { common_pants_01 = 1, crab_meat = 1 }
+    for _ = 1, 10 do poll() end
+    check('a store change with no pack change is still not ours', #sent == 0 and saidLine(logged, 'crab_meat changed with no matching change'),
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+  end
+end
+
 -- Finding 13: a container watch whose final diff throws was never let go (threw every frame).
 do
   local OB = './openmw/files/data/scripts/mp/objects.lua'

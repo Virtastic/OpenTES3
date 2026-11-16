@@ -495,13 +495,21 @@ local function diffContainer(obj, watch)
         dropOut('ContainerOpRequest', 'contents-unreadable', guard.rid(obj))
         return
     end
+    -- OT3-529: A REBASE IS THE CONTAINER'S, NEVER THE PACK'S. A network apply rewrites the store,
+    -- not our pack, so only the store's baseline is retaken. Retaking the pack too swallowed a
+    -- put whose source side had already left the pack when the rebase poll ran (a put lands
+    -- in two frames: the pack at once, the store at the end of the frame): the store's +1 then
+    -- came with no pack change and was dropped as "not ours" -- A's item vanished into A's
+    -- copy of the corpse and never reached the server (s198, a put right after ContainerView).
+    -- A pack change in the window that is not a put stays a lone pack change and expires.
     if watch.rebase or watch.last == nil then
         if watch.expect then
             if sameCounts(current, watch.expect) then
-                -- The apply has landed and nothing else happened: this is the baseline.
+                -- The apply has landed and nothing else happened: this is the baseline. The
+                -- CONTAINER's: the pack keeps its old baseline (OT3-529 above).
                 watch.rebase, watch.expect, watch.expectFrame = nil, nil, nil
                 watch.last = current
-                watch.pack = pack
+                watch.pack = watch.pack or pack
                 return
             elseif frameNo < watch.expectFrame then
                 return -- still landing; look again next poll
@@ -515,7 +523,7 @@ local function diffContainer(obj, watch)
             -- deferred rewrite has landed. Nothing to report.
             watch.rebase = nil
             watch.last = current
-            watch.pack = pack
+            watch.pack = watch.pack or pack
             return
         end
     end
@@ -1776,6 +1784,7 @@ handlers.MP_ContainerOpResult = function(data)
                 watch.last = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
                 watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
             end
+            local moved = 0
             pcall(function()
                 local inv = types.Actor.inventory(player)
                 local left = op.n
@@ -1785,9 +1794,15 @@ handlers.MP_ContainerOpResult = function(data)
                         local piece = take < item.count and item:split(take) or item
                         piece:moveInto(inv)
                         left = left - take
+                        moved = moved + take
                     end
                 end
             end)
+            -- ...and the pack it comes back to is the pack's baseline too: the rebase keeps the
+            -- pack's (OT3-529), so this return must not read as a lone take into the pack.
+            if watch and watch.pack and moved > 0 then
+                watch.pack[localId] = (watch.pack[localId] or 0) + moved
+            end
         end
     end
     noteBarterOp(op, true)
