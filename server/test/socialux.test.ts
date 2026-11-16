@@ -161,6 +161,26 @@ test('a friend request can be accepted when the sender is in another world', () 
   w.close();
 });
 
+// OT3-538: the Requests card's accept button sends the row's acct, the opaque wire id
+// (OT3-278), and player.lua puts every FriendAccept argument in `name`. Resolved as a name
+// only, it answered no_request and the friendship never formed (s45).
+test('a friend request is accepted by the wire id the request row carried', () => {
+  const w = world();
+  const bob = w.add('bob', 'Bob');
+  const ada = w.add('ada', 'Ada');
+  w.social.handleEvent(ada, 'FriendRequest', new Map([['name', 'Bob']]) as never);
+  const wire = w.social.wireId('ada');
+  assert.notEqual(wire, 'ada', 'the row carries the opaque id, not the account key');
+  w.social.handleEvent(bob, 'FriendAccept', new Map([['name', wire]]) as never);
+  const res = w.last('bob', 'SocialResult');
+  assert.equal(res?.body.ok, true, `accept by wire id was refused: ${JSON.stringify(res?.body)}`);
+  assert.ok(w.store.areFriends('ada', 'bob'), 'the friendship was never recorded');
+  // Both sides are pushed the new list (s45 waits on A's).
+  const listA = w.last('ada', 'FriendList')?.body.friends as { acct: string }[];
+  assert.deepEqual(listA.map((f) => f.acct), ['bob']);
+  w.close();
+});
+
 test('a pending invite from another world is carried in the friend-list snapshot', () => {
   const w = world();
   const bob = w.add('bob', 'Bob');

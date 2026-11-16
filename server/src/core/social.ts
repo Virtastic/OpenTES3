@@ -810,7 +810,12 @@ export class Social {
     // add-a-friend-by-username flow dead-ended on its last step. MuteAdd had the same hole
     // for a friend talking to you from another world. Broadening is safe because each op
     // gates itself — accept needs a request actually addressed to you, mute is self-scoped.
-    if (nm !== '') return this.d.roster.findByName(nm)?.accountKey ?? this.d.resolveName(nm);
+    // OT3-538: player.lua routes every by-person op's argument into `name`, but the Requests
+    // card's accept button (play/index.html) sends the row's acct, which since OT3-278 is the
+    // opaque wire id: no name resolves to it, the accept fell through to an empty acct and was
+    // refused no_request (s45 'A sees the friendship'). A name that resolves to no one is tried
+    // as a wire id this world handed out; never as a raw account key, so a name cannot probe one.
+    if (nm !== '') return this.d.roster.findByName(nm)?.accountKey ?? this.d.resolveName(nm) ?? this.fromWire.get(nm);
     const acct = this.acctIn(s('acct'));
     if (acct === '') return undefined;
     return this.d.roster.inWorld().some((p) => p.accountKey === acct) ? acct : undefined;
