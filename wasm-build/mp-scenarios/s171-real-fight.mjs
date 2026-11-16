@@ -111,9 +111,18 @@ export default async function run(ctx) {
   {
     const p = probe0[victim];
     const dx = me0.x - p.x, dy = me0.y - p.y, d = Math.hypot(dx, dy) || 1;
-    await a.cmd(`snapto:${Math.round(p.x + (dx / d) * 300)},${Math.round(p.y + (dy / d) * 300)},${Math.round(p.z + 16)}`);
-    await a.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'x'");
-    await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', 60_000, 'the avatar is beside us').catch((e) => ctx.log('  (avatar settle: ' + e.message + ')'));
+    const sx = Math.round(p.x + (dx / d) * 300), sy = Math.round(p.y + (dy / d) * 300);
+    await a.cmd(`snapto:${sx},${sy},${Math.round(p.z + 16)}`);
+    // THE WOW MODEL (OT3-518, [limits] clientAuthority, the default): the server sends the owner
+    // no self samples, so selfDivergence is never written and a wait on it only burned 60 s. The
+    // avatar is placed on our accepted poses; what can go wrong is our own snap: wait for it.
+    if (String(await a.eval("String(window.omw.state.clientAuthority||'')")) === 'true') {
+      await a.waitFor(`(function(){ var q = JSON.parse(window.omw.state.pose||"null"); return !!q && Math.hypot(q.x - (${sx}), q.y - (${sy})) < 120; })()`, 60_000, 'the snap landed')
+        .catch((e) => ctx.log('  (snap settle: ' + e.message + ')'));
+    } else {
+      await a.eval("if (window.omw.state) window.omw.state.selfDivergence = null; 'x'");
+      await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', 60_000, 'the avatar is beside us').catch((e) => ctx.log('  (avatar settle: ' + e.message + ')'));
+    }
   }
   // NO STING: the fight below starts it with a real swing (a scrib will not come on its own, so the
   // loop walks up to it). Real swings are never forwarded, so the count must not move at all.
