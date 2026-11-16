@@ -264,7 +264,7 @@ function dumpRows(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[]).map((r) => JSON.stringify(r)).sort();
 }
 const PLAYER_TABLES = ['players', 'erased', 'snapshots', 'player_facts', 'player_rev', 'schema_migrations'];
-const WORLD_TABLES = ['cells', 'world_global', 'kill', 'schema_migrations'];
+const WORLD_TABLES = ['cells', 'taken', 'world_global', 'kill', 'schema_migrations'];
 
 function backupTo(players: DatabaseSync, world: DatabaseSync, backupDir: string): NonNullable<Report['backup']> {
   const dir = join(resolve(backupDir), `migrate-${new Date().toISOString().replace(/[:.]/g, '-')}`);

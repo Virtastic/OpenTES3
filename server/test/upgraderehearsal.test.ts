@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import { readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
-import type { CellDoc } from '../src/persist/cellstore';
+import { readFullCellDoc, type CellDoc } from '../src/persist/cellstore';
 
 // The fixture is written by OLD builds taken from git history (`git archive <commit>`). The image
 // build runs this suite on a copy of server/ with no repository: skip everything there.
@@ -33,7 +33,7 @@ const test = (HAVE_HISTORY ? nodeTest : nodeTest.skip) as typeof nodeTest;
 import { TestClient } from './helpers';
 import {
   generateOldDataDir, runOld, writeTables, OLD_COMMIT, OLDEST_COMMIT, SETUP_WEEK_COMMIT, WORLD_ID, PEER_PASS, PASSWORD,
-  L0, L1, SN, MH, SO, XC, type OldDataDir,
+  L0, L1, SN, MH, SO, XC, FIXTURE_TAKEN, type OldDataDir,
 } from './upgradefixture';
 
 const N = Number(process.env.UPGRADE_REHEARSAL_N ?? 300);
@@ -87,7 +87,9 @@ function players(root: string, table = 'players'): Map<string, PlayerDoc> {
 function cells(root: string): Map<string, CellDoc> {
   const db = new DatabaseSync(join(root, 'worlds', WORLD_ID, 'world', 'world.db'), { readOnly: true });
   try {
-    return new Map((db.prepare('SELECT cellKey, doc FROM cells').all() as { cellKey: string; doc: string }[]).map((r) => [r.cellKey, JSON.parse(r.doc) as CellDoc]));
+    // OT3-508: the current build keeps the per-character pickups (`taken`) in taken rows, not in
+    // the doc JSON. Read the doc as the game sees it: the rows folded back in.
+    return new Map((db.prepare('SELECT cellKey, doc FROM cells').all() as { cellKey: string; doc: string }[]).map((r) => [r.cellKey, readFullCellDoc(db, r.cellKey, r.doc)]));
   } finally { db.close(); }
 }
 const withoutKeyspace = (d: PlayerDoc): PlayerDoc => { const { keyspace: _k, ...rest } = d; return rest; };
@@ -232,6 +234,15 @@ test('B(i): first boot of the current build on the old data, same content list',
   const snaps = players(fx.root, 'snapshots');
   for (const [k, d] of snapsBefore) assert.deepEqual(withoutKeyspace(snaps.get(k)!), d, `snapshot ${k}`);
   sameBig(cells(fx.root), cellsBefore, 'cell docs untouched (same list)');
+  // OT3-508: migration 004-taken moved the old build's inline pickups into rows, the doc lost the key.
+  assert.deepEqual(cellsBefore.get(SN)!.taken, FIXTURE_TAKEN, 'the old build wrote its pickups inline');
+  const wdb = new DatabaseSync(join(fx.root, 'worlds', WORLD_ID, 'world', 'world.db'), { readOnly: true });
+  try {
+    const raw = JSON.parse((wdb.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(SN) as { doc: string }).doc) as CellDoc;
+    assert.equal('taken' in raw, false, 'the stored doc no longer carries taken');
+    const rows = wdb.prepare('SELECT refKey, charId FROM taken WHERE cellKey = ? ORDER BY rowid').all(SN) as { refKey: string; charId: string }[];
+    assert.deepEqual(rows.map((r) => `${r.refKey} ${r.charId}`), Object.entries(FIXTURE_TAKEN).flatMap(([k, ids]) => ids.map((id) => `${k} ${id}`)));
+  } finally { wdb.close(); }
   // index 0 (builtin.omwscripts) and past-the-end keys are provably scanner/stale; Tribunal index 1 is not counted.
   const bulkScanner = bulkKeys((i) => i % 10 === 0).length;
   assert.ok(warn, 'players.facts_in_scanner_keyspace fired');
@@ -268,6 +279,8 @@ test('B(ii): on a copy, a content list with a file inserted before Morrowind.esm
   }
   assert.deepEqual(Object.keys(post.get(C('eli'))!.facts![XC] ?? {}), [], 'the past-the-end key is dropped by the remap');
   assert.deepEqual(Object.keys(cells(copy).get(SN)!.actorDeaths!).sort(), Object.keys(preCells.get(SN)!.actorDeaths!).map(shift).sort());
+  // OT3-508: the pickup rows are re-keyed with the doc.
+  assert.deepEqual(Object.keys(cells(copy).get(SN)!.taken!).sort(), Object.keys(preCells.get(SN)!.taken!).map(shift).filter((x) => x !== null).sort());
   // THE HAZARD the runbook orders around: bram's scanner-space Tribunal key c:200:1 was moved as
   // if it were Morrowind.esm (c:200:2); it is now neither the right key (c:200:3) nor repairable.
   assert.deepEqual(Object.keys(post.get(C('bram'))!.facts![MH]!), ['c:200:2']);
@@ -428,13 +441,16 @@ test('F: rollback: restore the step-A backup; and the old build on the upgraded 
   finalCells = cells(fx.root);
   // The old build on the dir the new one booted, repaired and migrated (read-compat of keyspace & co).
   const spec = { ...fx.spec, readKeys: [C('ava'), C('bram')], readCells: [SN], loginAs: [{ account: 'ava', password: PASSWORD }, { account: 'cleo', password: PASSWORD }] };
-  const old = runOld(OLD_COMMIT, 'read', spec) as { ok: boolean; errors: string[]; playerCount: number; login: Record<string, { ok: boolean; position: unknown }>; players: Record<string, PlayerDoc> };
+  const old = runOld(OLD_COMMIT, 'read', spec) as { ok: boolean; errors: string[]; playerCount: number; login: Record<string, { ok: boolean; position: unknown }>; players: Record<string, PlayerDoc>; cells: Record<string, CellDoc> };
   note('F.oldOnUpgraded', { ok: old.ok, players: old.playerCount, login: old.login, errors: old.errors });
   assert.equal(old.ok, true, old.errors.join('\n'));
   assert.equal(old.playerCount, before.size);
   assert.deepEqual(old.players[C('ava')]!.keyspace, L0, 'the old build carries the stamp through untouched (it does not know it)');
   assert.deepEqual(Object.fromEntries(Object.entries(old.login).map(([k, v]) => [k, v.ok])), { ava: true, cleo: true });
   assert.deepEqual((old as unknown as { kills: unknown }).kills, { rh_mudcrab: 3, rh_cliffracer: 7 }, 'kill tally intact for this build');
+  // ONE-WAY (OT3-508, like 002-kill-table): migration 004-taken moved the pickups into rows the old
+  // build does not read. A code-only rollback re-offers every pickup; restore the backup instead.
+  assert.equal(old.cells[SN]!.taken, undefined, 'a code-only rollback does not see the pickups');
 
   // Restore = untar the archive over an emptied data dir (README "Backups").
   fs.rmSync(fx.root, { recursive: true, force: true });

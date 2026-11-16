@@ -42,6 +42,8 @@ export const MH = 'Mournhold, Great Bazaar';    // Tribunal phase ref
 export const SO = 'Solstheim, Thirsk';          // Bloodmoon phase ref
 export const XC = 'Balmora, Guild of Mages';    // no phase refs at all
 export const EMPTY_CELL = 'Pelagiad, Halfway Tavern';
+/** OT3-508: pickups the old build holds inline in SN's doc (refKey -> charIds, in the order taken). */
+export const FIXTURE_TAKEN: Record<string, string[]> = { 'c:105:1': ['taker-one', 'taker-two'], 'c:106:2': ['taker-one'] };
 
 /** Scanner-keyed phase-refs.json (Morrowind.esm = 0, Tribunal.esm = 1, Bloodmoon.esm = 2). */
 export const RAW_REFS: Record<string, Record<string, { id: string; ops: string[]; stages: string[] }>> = {
@@ -135,6 +137,7 @@ export function fixtureSpec(root: string, tables: string, commit: string, bulk =
         moved: { [K(103, 1)]: { x: 1, y: 2, z: 3, rotZ: 0.5 }, [K(902, 1)]: { x: 4, y: 5, z: 6, rotZ: 0 } },
         deleted: [K(104, 1), K(904, 1)],
         containers: { [K(950, 1)]: { items: [{ id: 'gold_001', n: 25 }], stateSeq: 3 } },
+        taken: FIXTURE_TAKEN, // OT3-508: per-character pickups, inline in the old build's doc
       } },
       { cellKey: MH, doc: { enabled: { [K(200, 2)]: false } } },
       { cellKey: SO, doc: { actorDeaths: { [K(300, 3)]: { deathNo: 1, atH: 40 } } } },

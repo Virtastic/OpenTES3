@@ -51,7 +51,101 @@ const CELL_MIGRATIONS = [
       db.exec('CREATE TABLE intent (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, why TEXT NOT NULL, players TEXT NOT NULL)');
     },
   },
+  {
+    // OT3-508: per-character pickups (OT3-165 `doc.taken`, refKey -> charIds) get one row per
+    // (cell, ref, character). They are never pruned for idle characters (that would give a
+    // returning character the pickup again), so inline they grew with every character that ever
+    // looted the cell and writeKey rewrote all of it on every flush. In memory the doc still
+    // carries `taken` (CellStore.get folds the rows back in); a flush writes the doc without it
+    // and only the rows that changed (syncTaken).
+    //
+    // Reversible by restoring the backup `before` takes (world.db.pre-004-<ts>). ONE-WAY for a
+    // code-only rollback, like 002-kill-table: an older build reads the stripped docs as nobody
+    // having taken anything. A doc whose JSON still HAS `taken` (an older build wrote it since,
+    // a tool) is merged with its rows at load (union) and stripped at its next write.
+    name: '004-taken',
+    before: (db: DatabaseSync, path: string) => {
+      const n = (db.prepare("SELECT count(*) AS n FROM cells WHERE json_type(doc, '$.taken') IS NOT NULL").get() as { n: number }).n;
+      if (!n || path === ':memory:') return;
+      const file = `${path}.pre-004-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      db.prepare('VACUUM INTO ?').run(file);
+      log('warn', 'world.migration_backup', { file, docsWithTaken: n,
+        restore: 'stop the server, replace world.db with this file (delete world.db-wal/-shm), start an OLDER build' });
+    },
+    up: (db: DatabaseSync) => {
+      const t0 = Date.now();
+      db.exec('CREATE TABLE taken (cellKey TEXT NOT NULL, refKey TEXT NOT NULL, charId TEXT NOT NULL, PRIMARY KEY (cellKey, refKey, charId))');
+      const moved = splitTakenSql(db);
+      log('info', 'world.taken_split', { ...moved, ms: Date.now() - t0 });
+    },
+  },
 ];
+
+/** OT3-508: moves every cell doc's inline `taken` into taken rows (in SQL, no JSON parse in JS)
+ *  and removes the key from the doc. Idempotent: rows already there are kept (a union). */
+export function splitTakenSql(db: DatabaseSync): { docs: number; rows: number } {
+  const rows = Number(db.prepare(`INSERT OR IGNORE INTO taken (cellKey, refKey, charId)
+    SELECT c.cellKey, j.key, k.value FROM cells c, json_each(c.doc, '$.taken') j, json_each(j.value) k
+    WHERE json_type(c.doc, '$.taken') = 'object' AND j.type = 'array' AND k.type = 'text'`).run().changes);
+  const docs = Number(db.prepare(`UPDATE cells SET doc = json_remove(doc, '$.taken') WHERE json_type(doc, '$.taken') IS NOT NULL`).run().changes);
+  return { docs, rows };
+}
+
+const TAKEN_SEP = '\u0000';
+
+function hasTakenTable(db: DatabaseSync): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'taken'").get() !== undefined;
+}
+
+/** OT3-508: a cell's pickup rows, refKey -> charIds in the order they were taken. */
+function readTakenRows(db: DatabaseSync, cellKey: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const r of db.prepare('SELECT refKey, charId FROM taken WHERE cellKey = ? ORDER BY rowid').all(cellKey) as { refKey: string; charId: string }[]) {
+    (out[r.refKey] ??= []).push(r.charId);
+  }
+  return out;
+}
+
+/** OT3-508: `rows` with an inline `taken` (an older build's write, a tool's) merged in. Mutates
+ *  and returns `rows`. True in `.extra` when the inline copy held something the rows did not. */
+function unionTaken(rows: Record<string, string[]>, inline: unknown): { taken: Record<string, string[]>; extra: boolean } {
+  let extra = false;
+  if (inline && typeof inline === 'object') {
+    for (const [ref, ids] of Object.entries(inline as Record<string, unknown>)) {
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        if (typeof id !== 'string') continue;
+        const have = (rows[ref] ??= []);
+        if (!have.includes(id)) { have.push(id); extra = true; }
+      }
+    }
+  }
+  for (const k of Object.keys(rows)) if (rows[k]!.length === 0) delete rows[k];
+  return { taken: rows, extra };
+}
+
+function takenSet(taken: Record<string, string[]> | undefined): Set<string> {
+  const s = new Set<string>();
+  for (const [ref, ids] of Object.entries(taken ?? {})) for (const id of ids) s.add(ref + TAKEN_SEP + id);
+  return s;
+}
+
+/** The doc as stored: everything but `taken`, which lives in its own rows (OT3-508). */
+function docJson(doc: CellDoc): string {
+  if (!('taken' in doc)) return JSON.stringify(doc);
+  const { taken: _t, ...rest } = doc;
+  return JSON.stringify(rest);
+}
+
+/** OT3-508, for tools and tests that open world.db directly: the cell doc as the game sees it,
+ *  its pickup rows folded back into `taken` (merged with any inline copy). */
+export function readFullCellDoc(db: DatabaseSync, cellKey: string, json: string): CellDoc {
+  const doc = JSON.parse(json) as CellDoc;
+  if (!hasTakenTable(db)) return doc;
+  const { taken } = unionTaken(readTakenRows(db, cellKey), doc.taken);
+  if (Object.keys(taken).length) doc.taken = taken; else delete doc.taken;
+  return doc;
+}
 import { log } from '../log';
 import { metrics, timeFlush } from '../metrics';
 
@@ -306,6 +400,9 @@ export class CellStore {
   private readonly db: DatabaseSync;
   private cache = new Map<string, CellDoc>();
   private dirty = new Set<string>();
+  /** OT3-508: per cached cell, the pickups its `taken` rows hold on disk (ref NUL charId), so a
+   *  flush writes only the rows that changed. Absent = not known (read from the table on use). */
+  private savedTaken = new Map<string, Set<string>>();
   private sweepTimer: NodeJS.Timeout;
   private nextNetId = 1;
   private netIdCeiling = 1; // ids < ceiling are reserved on disk
@@ -461,11 +558,15 @@ export class CellStore {
         for (const row of rows) {
           seen.add(row.cellKey);
           const cached = this.cache.get(row.cellKey);
-          const doc = cached ?? (JSON.parse(row.doc) as CellDoc);
+          const doc = cached ?? readFullCellDoc(this.db, row.cellKey, row.doc);
           const r = remapCellDoc(doc, idxMap);
           changed += r.changed; dropped += r.dropped;
           if (cached) this.dirty.add(row.cellKey);
-          else if (r.changed || r.dropped) upd.run(JSON.stringify(doc), row.cellKey);
+          else if (r.changed || r.dropped) {
+            upd.run(docJson(doc), row.cellKey);
+            this.syncTaken(row.cellKey, doc); // OT3-508: the pickup rows are re-keyed with it
+            this.savedTaken.delete(row.cellKey);
+          }
         }
         for (const [key, doc] of this.cache) {
           if (seen.has(key)) continue;
@@ -562,6 +663,16 @@ export class CellStore {
     const row = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as
       { doc: string } | undefined;
     const doc = row ? (JSON.parse(row.doc) as CellDoc) : emptyCellDoc();
+    if (row) {
+      // OT3-508: the pickups live in their own rows; fold them back in. An inline copy (an older
+      // build wrote the doc since, a tool) is merged and the doc rewritten without it.
+      const rows = readTakenRows(this.db, cellKey);
+      this.savedTaken.set(cellKey, takenSet(rows));
+      const inline = 'taken' in doc;
+      const { taken, extra } = unionTaken(rows, doc.taken);
+      if (Object.keys(taken).length) doc.taken = taken; else delete doc.taken;
+      if (inline || extra) this.markDirty(cellKey);
+    } else this.savedTaken.delete(cellKey);
     this.cache.set(cellKey, doc);
     if (row && this.charGone && pruneCharacters(doc, this.charGone) > 0) {
       log('info', 'world.cell_pruned_erased_chars', { cellKey });
@@ -624,6 +735,7 @@ export class CellStore {
    *  across the eviction. The next get() reloads the row. */
   evictClean(cellKey: string): boolean {
     if (this.dirty.has(cellKey)) return false;
+    this.savedTaken.delete(cellKey);
     return this.cache.delete(cellKey);
   }
 
@@ -637,7 +749,7 @@ export class CellStore {
   /** Undo a throwing op: the cell goes back to its snapshot, or, if it was not loaded before the
    *  op, out of the cache (it reloads from disk, which the op never reached). */
   restoreCell(cellKey: string, snap: { json: string; dirty: boolean } | undefined): void {
-    if (!snap) { this.cache.delete(cellKey); this.dirty.delete(cellKey); return; }
+    if (!snap) { this.cache.delete(cellKey); this.dirty.delete(cellKey); this.savedTaken.delete(cellKey); return; }
     this.cache.set(cellKey, JSON.parse(snap.json) as CellDoc);
     if (snap.dirty) this.dirty.add(cellKey); else this.dirty.delete(cellKey);
   }
@@ -650,16 +762,40 @@ export class CellStore {
     if (!this.dirty.delete(cellKey)) return;
     const doc = this.cache.get(cellKey);
     if (!doc) return;
+    // OT3-508: the doc and its pickup rows land together (a savepoint nests in a caller's tx).
+    this.db.exec('SAVEPOINT cell_write');
     try {
-      const json = JSON.stringify(doc);
+      const json = docJson(doc);
       metrics.persistDocBytes.observe({ store: 'cells' }, json.length);
       this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, json);
-      metrics.persistRows.inc({ store: 'cells' });
+      const rows = this.syncTaken(cellKey, doc);
+      this.db.exec('RELEASE cell_write');
+      metrics.persistRows.inc({ store: 'cells' }, 1 + rows);
     } catch (err) {
+      try { this.db.exec('ROLLBACK TO cell_write'); this.db.exec('RELEASE cell_write'); } catch { /* the tx is gone already */ }
+      this.savedTaken.delete(cellKey); // not known any more: re-read at the next write
       this.dirty.add(cellKey);
       log('error', 'world.cell_flush_failed', { cellKey, error: String(err) });
       if (rethrow) throw err;
     }
+  }
+
+  /** OT3-508: brings the cell's `taken` rows in line with `doc.taken`, writing only the
+   *  difference from what is known to be on disk. Run inside the caller's transaction; the
+   *  caller drops savedTaken for the cell if that transaction does not commit. Returns rows written. */
+  private syncTaken(cellKey: string, doc: CellDoc): number {
+    let saved = this.savedTaken.get(cellKey);
+    if (!saved) saved = takenSet(readTakenRows(this.db, cellKey));
+    const now = takenSet(doc.taken);
+    let n = 0;
+    if (now.size || saved.size) {
+      const ins = this.db.prepare('INSERT OR IGNORE INTO taken (cellKey, refKey, charId) VALUES (?, ?, ?)');
+      const del = this.db.prepare('DELETE FROM taken WHERE cellKey = ? AND refKey = ? AND charId = ?');
+      for (const k of now) if (!saved.has(k)) { const i = k.indexOf(TAKEN_SEP); ins.run(cellKey, k.slice(0, i), k.slice(i + 1)); n++; }
+      for (const k of saved) if (!now.has(k)) { const i = k.indexOf(TAKEN_SEP); del.run(cellKey, k.slice(0, i), k.slice(i + 1)); n++; }
+    }
+    if (this.cache.has(cellKey)) this.savedTaken.set(cellKey, now); else this.savedTaken.delete(cellKey);
+    return n;
   }
 
   /** OT3-278 (persist/atomic.ts): writes the dirty cells among `cellKeys` AND an intent row
@@ -678,7 +814,7 @@ export class CellStore {
         }
       });
     } catch (err) {
-      for (const k of keys) this.dirty.add(k);
+      for (const k of keys) { this.dirty.add(k); this.savedTaken.delete(k); }
       throw err;
     } finally {
       this.db.exec('PRAGMA synchronous = NORMAL');
@@ -701,7 +837,7 @@ export class CellStore {
     try {
       await timeFlush('cells', async () => tx(this.db, () => { for (const key of keys) this.writeKey(key); }));
     } catch (err) {
-      for (const key of keys) this.dirty.add(key); // rolled back: every key is unwritten again
+      for (const key of keys) { this.dirty.add(key); this.savedTaken.delete(key); } // rolled back: every key is unwritten again
       log('error', 'cells.sweep_failed', { error: String(err) });
     }
     await this.globalWrite; // kills / shared quest state must be on disk too
