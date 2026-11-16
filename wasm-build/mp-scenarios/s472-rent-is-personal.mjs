@@ -34,7 +34,8 @@
 //     (changeCellAndBack goes out through the nearest one and back);
 //   - "beds" is offered to a fresh character (a publican's greeting adds it); if not, it is taught
 //     with topic: (teachTopic) and the conversation reopened, logged;
-//   - give:gold_001 hands one drake per command (the rent filter wants 10 in the pack);
+//   - give:gold_001 hands one drake per command (the rent filter wants 10 in the pack, and each
+//     rental takes 10: rent() tops the pack up before it asks and checks the fare was taken);
 //   - rest:24 is the clock-only personal rest (s135) and the day turns on A's engine within the
 //     slew (~12 s).
 // Default config ([sharing] scriptClasses off): the server names the rent scripts to the client
@@ -42,7 +43,7 @@
 // baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, scriptClassesEnv, srvEvents } from './_phase.mjs';
-import { STEP, give, globalOf } from './_journey.mjs';
+import { STEP, countOf, countUntil, give, globalOf } from './_journey.mjs';
 import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, teachTopic, topicsOf } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -55,6 +56,9 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
 const INN = 'Balmora, Eight Plates', PUBLICAN = 'dulnea ralaal', TOPIC = 'beds', RENT = 'Rent_Balmora_Eight';
 const INFO = { rented: '21432111501574114700', adequate: '792795413069525055' };
+// The room costs 10 drakes. With fewer in the pack, choice 1 is answered by INFO
+// 1614216812759915904 ("Sorry. Doesn't look like you can afford it."; filter Gold_001 < 10).
+const GOLD = 'gold_001', FARE = 10;
 const timeOf = async (c) => JSON.parse(await c.eval('window.omw.state.gameTime||"{}"'));
 const rentOf = async (c) => Number((await globalOf(c, RENT)) ?? 0);
 const DOOR = 'rent_balmora_eight_door';
@@ -74,6 +78,11 @@ async function rentWaits(ctx, c, want, what) {
 }
 
 async function rent(ctx, c, side) {
+  // OT3-631: every rental pays the fare, so the pack is topped up to it first. Step 4 (the
+  // second rental, first reached in the bake-9 sweep) asked with the 2 drakes left of the 12
+  // and was told "you can't afford it".
+  const had = await countOf(c, GOLD);
+  const gold = had < FARE ? await give(ctx, c, GOLD, FARE - had) : had;
   await talkTo(ctx, c, PUBLICAN, { side });
   if (!(await topicsOf(c)).includes(TOPIC)) {
     // learntopic: only feeds the topic sync; the engine learns a topic by topic:, and the
@@ -89,6 +98,8 @@ async function rent(ctx, c, side) {
   assert.ok(ask.inChoice || (ask.choices ?? []).length > 0, `${c.name}: asking about ${TOPIC} opened no yes/no choice (INFO ${ask.info})`);
   await choose(c, 1, { expectInfo: INFO.rented });
   await goodbye(c);
+  const left = await countUntil(ctx, c, GOLD, (n) => n === gold - FARE, 20_000);
+  assert.equal(left, gold - FARE, `${c.name}: the room's fare was not taken from the pack (${gold} -> ${left} drakes, fare ${FARE})`);
 }
 
 export default async function run(ctx) {
@@ -101,7 +112,7 @@ export default async function run(ctx) {
     await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
     await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(PUBLICAN)}]`, 180_000, `${c.name} sees ${PUBLICAN} in "${INN}"`);
     assert.equal(await rentOf(c), 0, `${c.name} starts with a room rented`);
-    await give(ctx, c, 'gold_001', 12);
+    await give(ctx, c, GOLD, 12);
   }
   const own = a.logMatches(/\[mp\] own scripts: \d+/);
   ctx.log(own.length ? `ok: ${own[own.length - 1].trim()}` : 'WARN: no "[mp] own scripts" line: is [sharing] scriptClasses on (then the class table names them) or are the tables missing?');
