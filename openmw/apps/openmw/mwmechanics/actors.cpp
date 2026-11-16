@@ -1250,14 +1250,19 @@ namespace MWMechanics
                     creatureStats.getAiSequence().stack(AiPursue(criminal), ptr);
                 creatureStats.setAlarmed(true);
                 const int crimeId = world->getPlayer().getNewCrimeId();
-                npcStats.setCrimeId(crimeId);
-                // MP: tie the id to the avatar, so ITS paid fine is the one that calms this guard.
+                // MP: tie the id to the avatar, so ITS paid fine is the one that calms this guard,
+                // and keep it per criminal (OT3-504): the guard's one NpcStats id is the local
+                // player's, and another avatar's pursuit would overwrite it.
                 if (MWMP::isAvatar(criminal.getCellRef().getRefNum()))
                 {
                     MWMP::noteCrimeOffender(crimeId, criminal.getCellRef().getRefNum());
+                    MWMP::noteWitnessCrime(
+                        ptr.getCellRef().getRefNum(), criminal.getCellRef().getRefNum(), crimeId, 0, 0);
                     // Registered (no Fight bonus) so that avatar's paid fine stops this fight.
                     MWMP::addAvatarGrudge(ptr.getCellRef().getRefNum(), criminal.getCellRef().getRefNum(), 0);
                 }
+                else
+                    npcStats.setCrimeId(crimeId);
                 return true;
             };
 
@@ -1304,31 +1309,13 @@ namespace MWMechanics
         if (npcStats.getCrimeId() != -1)
         {
             // if you've paid for your crimes and I haven't noticed
-            // MP: an avatar's crime is settled by that avatar's own payment (mwmp/puppets.hpp);
-            // the shared mark (a party-wide fine, or no avatars at all) still settles everything.
-            int paidCrimeId = world->getPlayer().getCrimeId();
-            const std::string offender = MWMP::crimeOffender(npcStats.getCrimeId());
-            if (!offender.empty())
-                paidCrimeId = std::max(paidCrimeId, MWMP::avatarPaidCrimeId(offender));
-            if (npcStats.getCrimeId() <= paidCrimeId)
+            // (The local player's crime only: an avatar's is kept per criminal, below.)
+            if (npcStats.getCrimeId() <= world->getPlayer().getCrimeId())
             {
                 // Calm witness down
                 if (ptr.getClass().isClass(ptr, "Guard"))
                     creatureStats.getAiSequence().stopPursuit();
-                // MP: an avatar's paid crime ends the fight with THAT avatar only (takeSettledGrudges
-                // below); a fight with another, unpaid criminal goes on.
-                if (offender.empty())
-                    stopCombat(ptr);
-                else
-                {
-                    // Paid by the shared mark (no settled list): end the fight with that
-                    // character's body here, and its grudge with it.
-                    MWMP::forgiveAvatarGrudge(ptr.getCellRef().getRefNum(), offender);
-                    const MWWorld::Ptr foe
-                        = MWBase::Environment::get().getWorldModel()->getPtr(MWMP::avatarBodyOf(offender));
-                    if (!foe.isEmpty())
-                        creatureStats.getAiSequence().stopCombat(std::vector<MWWorld::Ptr>{ foe });
-                }
+                stopCombat(ptr);
 
                 // Reset factors to attack
                 creatureStats.setAttacked(false);
@@ -1341,6 +1328,36 @@ namespace MWMechanics
                 // Update witness crime id
                 npcStats.setCrimeId(-1);
             }
+        }
+
+        // MP (OT3-504 crime #9): the crimes of AVATARS this witness saw, one per character. A
+        // character whose crimes are paid (its own CrimeCleared, or the shared mark) is no longer
+        // pursued or fought by this witness and its disposition toward that character is restored;
+        // another character's unpaid crime keeps its pursuit, fight and disposition untouched.
+        // Never non-empty without avatars, so single player is the vanilla block above.
+        const ESM::RefNum witnessRef = ptr.getCellRef().getRefNum();
+        const std::vector<std::string> paidOffenders
+            = MWMP::takePaidWitnessCrimes(witnessRef, world->getPlayer().getCrimeId());
+        for (const std::string& offender : paidOffenders)
+        {
+            MWMP::forgiveAvatarGrudge(witnessRef, offender);
+            Log(Debug::Info) << "[mp] witness " << witnessRef.mIndex << " forgives a paid crime; still unpaid: "
+                             << (MWMP::hasWitnessCrimes(witnessRef) ? "yes" : "no");
+            const MWWorld::Ptr foe
+                = MWBase::Environment::get().getWorldModel()->getPtr(MWMP::avatarBodyOf(offender));
+            if (foe.isEmpty())
+                continue;
+            AiSequence& seq = creatureStats.getAiSequence();
+            seq.stopCombat(std::vector<MWWorld::Ptr>{ foe });
+            seq.erasePackagesIf([&](const auto& package) {
+                return package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == foe;
+            });
+        }
+        // The last unpaid crime gone (and none of the local player's): no longer alarmed.
+        if (!paidOffenders.empty() && npcStats.getCrimeId() == -1 && !MWMP::hasWitnessCrimes(witnessRef))
+        {
+            creatureStats.setAttacked(false);
+            creatureStats.setAlarmed(false);
         }
 
         // MP: characters whose crimes were just paid: stop fighting each of them, nobody else.

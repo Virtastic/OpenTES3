@@ -163,6 +163,27 @@ namespace MWMP
     /** The bodies this witness should stop fighting because their crimes were just paid. */
     std::vector<ESM::RefNum> takeSettledGrudges(ESM::RefNum witness);
 
+    /** OT3-504 crime #9: A WITNESS REMEMBERS EACH CRIMINAL'S CRIME. Vanilla keeps one crime id and
+     *  one crime disposition modifier on the witness's NpcStats, which is right for the one player
+     *  of single player; on the peer two players' crimes in front of the same NPC overwrote each
+     *  other, so paying one fine ended the witness's reaction to the other (or kept it on the
+     *  payer). For an avatar's crime the witness's id and disposition change are kept here per
+     *  (witness, character) instead; the local player keeps the vanilla NpcStats fields, so a game
+     *  with no avatars (single player, a client) never reaches this.
+     *  `disposition` is undone when that character's crimes are paid; `permanent` (vanilla's
+     *  setBaseDisposition for a victim) is not. Both are added toward that avatar only. */
+    void noteWitnessCrime(ESM::RefNum witness, ESM::RefNum avatar, int crimeId, int disposition, int permanent);
+    /** That witness's unpaid crime id for that avatar's character, -1 when none. */
+    int witnessCrimeId(ESM::RefNum witness, ESM::RefNum avatar);
+    /** The disposition change that witness holds toward that avatar's character for its crimes. */
+    int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar);
+    /** True while that witness remembers an unpaid crime of any avatar. */
+    bool hasWitnessCrimes(ESM::RefNum witness);
+    /** Settle every crime this witness remembers whose id is paid -- by its character's own mark
+     *  or by `sharedPaidCrimeId` (the dummy's mark: a party-wide fine). Returns those characters;
+     *  the caller ends the pursuit and fight with each one's body (avatarBodyOf), nobody else. */
+    std::vector<std::string> takePaidWitnessCrimes(ESM::RefNum witness, int sharedPaidCrimeId);
+
     /** THE LEADER'S LEVEL SCALES THE WORLD. Levelled lists on the sim peer used to roll against
      *  the nearest avatar, so a level-3 friend helping a level-20 host met level-3 creatures
      *  wherever THEY stood -- the host's game got easier around the helper. Set from the world

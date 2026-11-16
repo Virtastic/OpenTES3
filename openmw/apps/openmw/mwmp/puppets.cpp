@@ -362,6 +362,26 @@ namespace MWMP
             static std::unordered_map<std::string, Grudges> sGrudges;
             return sGrudges;
         }
+        struct WitnessCrime
+        {
+            int mCrimeId = -1; // the newest unpaid crime id; -1 once paid
+            int mDisposition = 0; // undone when paid (vanilla's crime disposition modifier)
+            int mPermanent = 0; // kept (vanilla's setBaseDisposition for a victim)
+        };
+        using WitnessCrimes = std::unordered_map<std::string, WitnessCrime>; // character -> crime
+        std::unordered_map<ESM::RefNum, WitnessCrimes, RefNumHash, RefNumEq>& witnessCrimes()
+        {
+            static std::unordered_map<ESM::RefNum, WitnessCrimes, RefNumHash, RefNumEq> sCrimes;
+            return sCrimes;
+        }
+        const WitnessCrime* findWitnessCrime(ESM::RefNum witness, const std::string& character)
+        {
+            const auto w = witnessCrimes().find(witness);
+            if (w == witnessCrimes().end())
+                return nullptr;
+            const auto it = w->second.find(character);
+            return it == w->second.end() ? nullptr : &it->second;
+        }
         std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq>& settled()
         {
             static std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq> sSettled;
@@ -409,6 +429,18 @@ namespace MWMP
                 int& f = to[witness];
                 f = std::max(f, fight);
             }
+        }
+        for (auto& [witness, crimes] : witnessCrimes())
+        {
+            const auto c = crimes.find(old);
+            if (c == crimes.end())
+                continue;
+            const WitnessCrime moved = c->second;
+            crimes.erase(c);
+            WitnessCrime& to = crimes[character];
+            to.mCrimeId = std::max(to.mCrimeId, moved.mCrimeId);
+            to.mDisposition += moved.mDisposition;
+            to.mPermanent += moved.mPermanent;
         }
     }
 
@@ -503,6 +535,83 @@ namespace MWMP
         return out;
     }
 
+    void noteWitnessCrime(ESM::RefNum witness, ESM::RefNum avatar, int crimeId, int disposition, int permanent)
+    {
+        if (!witness.isSet() || !avatar.isSet())
+            return;
+        const std::string key = keyOf(avatar);
+        keyBodies().try_emplace(key, avatar); // a fallback key's body, for avatarBodyOf
+        auto& all = witnessCrimes();
+        // ponytail: bounded like noteAvatarHit; a region with 4096 alarmed witnesses forgets.
+        if (all.size() >= 4096 && all.find(witness) == all.end())
+            all.clear();
+        WitnessCrimes& crimes = all[witness];
+        WitnessCrime& c = crimes[key];
+        // Once per (witness, criminal) crime, not per frame (a guard's pursuit re-notes it).
+        if (c.mCrimeId == -1)
+            Log(Debug::Info) << "[mp] witness " << witness.mIndex << " remembers a crime of avatar "
+                             << avatar.mIndex << " (" << crimes.size() << " criminal(s))";
+        c.mCrimeId = std::max(c.mCrimeId, crimeId);
+        c.mDisposition += disposition;
+        c.mPermanent += permanent;
+    }
+
+    int witnessCrimeId(ESM::RefNum witness, ESM::RefNum avatar)
+    {
+        if (witnessCrimes().empty())
+            return -1;
+        const WitnessCrime* c = findWitnessCrime(witness, keyOf(avatar));
+        return c ? c->mCrimeId : -1;
+    }
+
+    int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar)
+    {
+        if (witnessCrimes().empty())
+            return 0;
+        const WitnessCrime* c = findWitnessCrime(witness, keyOf(avatar));
+        return c ? c->mDisposition + c->mPermanent : 0;
+    }
+
+    bool hasWitnessCrimes(ESM::RefNum witness)
+    {
+        if (witnessCrimes().empty())
+            return false;
+        const auto w = witnessCrimes().find(witness);
+        if (w == witnessCrimes().end())
+            return false;
+        for (const auto& entry : w->second)
+            if (entry.second.mCrimeId != -1)
+                return true;
+        return false;
+    }
+
+    std::vector<std::string> takePaidWitnessCrimes(ESM::RefNum witness, int sharedPaidCrimeId)
+    {
+        std::vector<std::string> out;
+        if (witnessCrimes().empty())
+            return out;
+        const auto w = witnessCrimes().find(witness);
+        if (w == witnessCrimes().end())
+            return out;
+        for (auto it = w->second.begin(); it != w->second.end();)
+        {
+            WitnessCrime& c = it->second;
+            if (c.mCrimeId != -1 && c.mCrimeId <= std::max(sharedPaidCrimeId, avatarPaidCrimeId(it->first)))
+            {
+                out.push_back(it->first);
+                c.mCrimeId = -1;
+                c.mDisposition = 0; // restore the disposition toward THIS character only
+            }
+            if (c.mCrimeId == -1 && c.mPermanent == 0)
+                it = w->second.erase(it);
+            else
+                ++it;
+        }
+        if (w->second.empty())
+            witnessCrimes().erase(w);
+        return out;
+    }
+
     void clearAvatars()
     {
         avatars().clear();
@@ -514,6 +623,7 @@ namespace MWMP
         keyBodies().clear();
         grudges().clear();
         settled().clear();
+        witnessCrimes().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)

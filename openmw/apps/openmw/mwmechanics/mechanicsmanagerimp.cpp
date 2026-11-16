@@ -570,6 +570,10 @@ namespace MWMechanics
         static const float fDispDiseaseMod = gmst.find("fDispDiseaseMod")->mValue.getFloat();
         x -= fDispCrimeMod
             * (towardAvatar ? MWMP::avatarBounty(playerPtr.getCellRef().getRefNum()) : playerStats.getBounty());
+        // MP (OT3-504): what this NPC saw THAT character do (vanilla's crime disposition modifier
+        // and victim's base change, kept per criminal; 0 for everyone else).
+        if (towardAvatar)
+            x += MWMP::witnessCrimeDisposition(ptr.getCellRef().getRefNum(), playerPtr.getCellRef().getRefNum());
         if (playerStats.hasCommonDisease() || playerStats.hasBlightDisease())
             x += fDispDiseaseMod;
 
@@ -1505,6 +1509,9 @@ namespace MWMechanics
             }
 
             bool setCrimeId = false;
+            // MP (OT3-504): an avatar's disposition change, kept toward that character only
+            // (MWMP::noteWitnessCrime below): undone when it pays, or (a victim's) never.
+            int avatarDisposition = 0, avatarPermanent = 0;
             if (isPermanent && dispositionModifier != 0 && !applyOnlyIfHostile)
             {
                 setCrimeId = true;
@@ -1512,6 +1519,8 @@ namespace MWMechanics
                 int baseDisposition = observerStats.getBaseDisposition();
                 if (!avatarCrime)
                     observerStats.setBaseDisposition(baseDisposition + dispositionModifier);
+                else
+                    avatarPermanent = dispositionModifier;
             }
             else if (dispositionModifier != 0 && !applyOnlyIfHostile)
             {
@@ -1519,6 +1528,8 @@ namespace MWMechanics
                 dispositionModifier = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
                 if (!avatarCrime)
                     observerStats.modCrimeDispositionModifier(dispositionModifier);
+                else
+                    avatarDisposition = dispositionModifier;
             }
 
             if (isActorGuard && alarm >= 100)
@@ -1559,11 +1570,14 @@ namespace MWMechanics
 
                 if (observerFightRating + fightTerm >= 100)
                 {
-                    if (dispositionModifier != 0 && applyOnlyIfHostile && !avatarCrime)
+                    if (dispositionModifier != 0 && applyOnlyIfHostile)
                     {
                         dispositionModifier
                             = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
-                        observerStats.modCrimeDispositionModifier(dispositionModifier);
+                        if (!avatarCrime)
+                            observerStats.modCrimeDispositionModifier(dispositionModifier);
+                        else
+                            avatarDisposition = dispositionModifier;
                     }
 
                     startCombat(actor, player, &playerFollowers);
@@ -1592,8 +1606,16 @@ namespace MWMechanics
 
             // Set the crime ID, which we will use to calm down participants
             // once the bounty has been paid and restore their disposition to player character.
+            // MP (OT3-504 crime #9): an avatar's crime is kept per criminal; the witness's one
+            // NpcStats id would be overwritten by the next player's crime.
             if (setCrimeId)
-                observerStats.setCrimeId(id);
+            {
+                if (avatarCrime)
+                    MWMP::noteWitnessCrime(actor.getCellRef().getRefNum(), player.getCellRef().getRefNum(), id,
+                        avatarDisposition, avatarPermanent);
+                else
+                    observerStats.setCrimeId(id);
+            }
         }
 
         if (reported)
@@ -1612,9 +1634,14 @@ namespace MWMechanics
 
                 // Set the crime ID, which we will use to calm down participants
                 // once the bounty has been paid.
-                victim.getClass().getNpcStats(victim).setCrimeId(id);
-                if (MWMP::isAvatar(offender)) // its paid fine stops this fight (actors.cpp)
+                // MP: an avatar's is kept per criminal (OT3-504); its paid fine stops this fight.
+                if (MWMP::isAvatar(offender))
+                {
+                    MWMP::noteWitnessCrime(victim.getCellRef().getRefNum(), offender, id, 0, 0);
                     MWMP::addAvatarGrudge(victim.getCellRef().getRefNum(), offender, 0);
+                }
+                else
+                    victim.getClass().getNpcStats(victim).setCrimeId(id);
             }
 
             if (MWMP::isAvatar(offender))
@@ -1774,7 +1801,13 @@ namespace MWMechanics
             }
         }
 
-        if (!canCommit && victimStats.getCrimeId() == -1)
+        // MP (OT3-504): for an avatar, a crime of THAT avatar against the victim (kept per
+        // criminal); another player's crime does not make this attack the second blow.
+        const ESM::RefNum offenderRef = offender.getCellRef().getRefNum();
+        const bool victimSawCrime = MWMP::isAvatar(offenderRef)
+            ? MWMP::witnessCrimeId(victim.getCellRef().getRefNum(), offenderRef) != -1
+            : victimStats.getCrimeId() != -1;
+        if (!canCommit && !victimSawCrime)
             return;
 
         // Simple check for who attacked first: if the player attacked first, a crimeId should be set
