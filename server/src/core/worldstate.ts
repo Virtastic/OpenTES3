@@ -83,6 +83,9 @@ const MAX_CONTAINER_ENTRIES = 512;
 const MAX_FIRST_OPEN_GOLD = 50_000;
 // OT3-278 (containers): openers / ops one container's pending seed ask holds (askSeed).
 const SEED_ASK_MAX_PARKED = 32;
+// OT3-678: how long past the seed wait the holder's read of a copy it was asked about at its
+// death is still taken (the copy itself is gone from the registry by then).
+const VARIANT_SEED_GRACE_MS = 5000;
 // OT3-278: quest item ids an ActorStripLoot names to keep (the content table's list is short).
 const MAX_STRIP_KEEP = 256;
 // Backlog 337: a far ObjectEnabled may name an exterior this many cells from the origin
@@ -1582,8 +1585,9 @@ export class WorldState {
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
     this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
     if (recordId) this.onKill?.({ ...vkill, witnesses });
+    const from = this.variants.get(cellKey, ref.key, vphase)?.from; // OT3-678: a relocated copy's home cell
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
-      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo });
+      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo, ...(from !== undefined ? { from } : {}) });
     log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
     this.ghosts.releaseRef(cellKey, ref.key, vphase); // OT3-274: the fight's ghosts fade; the corpse ghost shows dead
   }
@@ -4091,8 +4095,51 @@ export class WorldState {
     (timer as { unref?: () => void }).unref?.();
     this.seedAsks.set(k, { waiters: [{ player, body }], ops: [], timer });
     const hp = this.roster.get(holder);
-    hp?.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey });
-    log('info', 'world.container_seed_ask', { player: player.name, cellKey, key: refKey, holder });
+    // OT3-678: the opener's copy of a ref that stands here from another cell is the holder's
+    // variant of it (phase/relocate.ts), so the holder is asked about THAT body.
+    const vphase = this.foreignVariantFor(player, cellKey, refKey);
+    // ...and a corpse already asked for at its death (seedVariantCorpse) is on its way: the
+    // opener only waits for it (a second, unnamed ask would be answered from the original).
+    const now = Date.now();
+    const onItsWay = vphase === undefined && [...this.variantSeeds].some(([vk, v]) => v.until >= now && vk.startsWith(`${k}|`));
+    if (!onItsWay) hp?.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, ...(vphase !== undefined ? { [VARIANT_FIELD]: vphase } : {}) });
+    log('info', 'world.container_seed_ask', { player: player.name, cellKey, key: refKey, holder, ...(vphase !== undefined ? { phase: vphase } : {}) });
+  }
+
+  // OT3-678: THE CONTAINER OF A RELOCATED NPC. A quest script moved R from its home cell H to D
+  // for a character (a `moved` fact, phase/relocate.ts), and the holder stands a copy of R in D
+  // for that character's phase K (an at-rest variant). Every other request about R from a K
+  // viewer already reached the copy (variantRouteFor); a container open did not: the holder was
+  // asked about "R in D", resolved the ORIGINAL (alive, in H), answered for H, and the ask for D
+  // timed out. No barter with a relocated merchant, no loot from one killed (s460: Brallion's
+  // ring, "container op rejected: nostate"). Now the ask names the copy (`vphase`), the holder
+  // reads the copy and answers with the same name, and that read seeds the row (D, R). The row
+  // key is unambiguous: R's own row lives in H's doc, and every character loots their own view
+  // of a row (OT3-82), so two phases with a copy of R in D share nothing but the first contents.
+  // Never for a variant in its home cell (a fork): the row there is the original's.
+  private foreignVariantFor(p: Player, cellKey: string, refKey: string): string | undefined {
+    const vphase = this.variantRouteFor(p, cellKey, refKey);
+    return vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.from !== undefined ? vphase : undefined;
+  }
+  /** cell|ref|phase -> a corpse the holder was asked about at its death (seedVariantCorpse). */
+  private readonly variantSeeds = new Map<string, { until: number; recordId?: string }>();
+
+  /** OT3-678: a relocated copy just died and its phase is about to lose it (the killers' `dead`
+   *  fact takes the place of `moved`, so the holder drops the body with its next cell state).
+   *  Ask the holder for the corpse NOW, before that state is sent: its answer is the row the
+   *  killers loot from the body still lying on their screens. No answer (an older peer): no row,
+   *  as before. */
+  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string): boolean {
+    const ref = parseRefKey(refKey);
+    const holder = this.authority.holderOf(cellKey);
+    const hp = holder === undefined ? undefined : this.roster.get(holder);
+    if (!ref || hp?.system !== true || this.variants.get(cellKey, refKey, phase)?.from === undefined) return false;
+    const now = Date.now();
+    if (this.variantSeeds.size > 256) for (const [k, v] of this.variantSeeds) if (v.until < now) this.variantSeeds.delete(k);
+    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}) });
+    hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
+    log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'relocated_corpse' });
+    return true;
   }
 
   /** A take/put/gold op on a container whose seed is being asked for waits for it. */
@@ -4158,6 +4205,29 @@ export class WorldState {
     const got = await this.docAndRef(player, body, 'ContainerOpen');
     if (!got) return;
     const { doc, ref, cellKey } = got;
+    // OT3-678: the holder's read of a COPY (askSeed / seedVariantCorpse named it). Only a copy
+    // that stands here from another cell seeds a row: in its home cell the row is the
+    // original's, and a read that outlived both the copy and the ask is stale.
+    const vphase = player.system === true ? variantPhaseOf(Object.fromEntries(body)) : undefined;
+    let corpseStrip = false;
+    if (vphase !== undefined) {
+      const k = `${cellKey}|${ref.key}|${vphase}`;
+      const asked = this.variantSeeds.get(k);
+      this.variantSeeds.delete(k);
+      if (this.variants.get(cellKey, ref.key, vphase)?.from === undefined && !(asked && asked.until >= Date.now())) {
+        log('info', 'phase.variant_stale', { name: 'ContainerOpen', cellKey, key: ref.key, phase: vphase });
+        return;
+      }
+      // The unique no-drop rule (actorDeath) holds for a copy's corpse too: quest items only.
+      corpseStrip = this.noDrop && asked?.recordId !== undefined && this.uniqueActors.has(asked.recordId.toLowerCase());
+      const had = doc.containers[ref.key];
+      if (corpseStrip && had) { // a row from when it stood (its barter stock)
+        const kept = had.items.filter((i) => this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+        doc.containers[ref.key] = { items: kept, stateSeq: had.stateSeq + 1, origin: kept.map((i) => ({ ...i })) };
+        this.cells.markDirty(cellKey);
+        log('info', 'world.unique_no_drop', { refId: asked?.recordId ?? null, cellKey, phase: vphase });
+      }
+    }
     if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
@@ -4221,6 +4291,10 @@ export class WorldState {
       // fact: that amount is not the world's (phase/inventory.ts InvEcho.stripSeed).
       const relevant = this.phaseCapture?.relevant(cellKey, ref.key) === true;
       let items = player.system === true && relevant ? this.invEcho.stripSeed(cellKey, ref.key, contents) : contents;
+      if (corpseStrip) { // OT3-678
+        items = items.filter((i) => this.questItems.has(i.id.toLowerCase()));
+        log('info', 'world.unique_no_drop', { cellKey, key: ref.key, phase: vphase ?? null });
+      }
       if (player.system !== true) {
         const goldIn = contents.filter((i) => i.id === 'gold_001').reduce((n, i) => n + i.n, 0);
         // #365: no levelled list or merchant stocks more than a few dozen of one thing; a
@@ -4263,10 +4337,15 @@ export class WorldState {
             if (restock.length) cont.restock = restock;
           }
         }
+        // OT3-678: a stripped corpse with nothing left is canonical, not "nobody looked yet".
+        if (corpseStrip && cont.stateSeq < 2) cont.stateSeq = 2;
         doc.containers[ref.key] = cont;
         this.cells.markDirty(cellKey);
       }
     }
+    // OT3-678: the copy's read is not the original's state: the holder is sent nothing (a
+    // ContainerState naming R would be laid over the original in its home cell).
+    if (vphase !== undefined) { await this.seedAnswered(cellKey, ref.key); return; }
     // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
     if (!player.system && cont.gold === undefined) {
       // OT3-585: whether it regrows is the CONTENT's word (the container record's Organic or

@@ -32,6 +32,10 @@
 //   2. A kills Brallion (hitn: relay hook) in Fara's and the body is dead on A's screen.
 //   3. A loots exquisite_ring_brallion from the body (loot: hook = the container window's
 //      take): the pack holds exactly one, still one 12 s later, no "container op rejected".
+//      OT3-678: the death is filed for A under Brallion's home cell (phase.relocated_killed), the
+//      body's contents are the holder's read of its copy (no container_seed_timeout in Fara's),
+//      and the ring is never an unexplained item. The bake-9 sweep (cbaf0687) failed here: the
+//      holder was asked about the original (alive, in 17,4) and the take was refused `nostate`.
 //   4. A is placed in Stacey's room (mwscript PositionCell, the line MHTransportScript-style
 //      results run), talks to her by the real dialogue handlers, asks "brallion's ring" and the
 //      journal reads 120; A still holds the ring (it was not handed over).
@@ -48,8 +52,8 @@
 //     of that record).
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, rowOf } from './_phase.mjs';
-import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, toughen } from './_journey.mjs';
+import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, rowOf, waitSrv } from './_phase.mjs';
+import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, srv, toughen } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -92,6 +96,12 @@ export default async function run(ctx) {
   const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
   assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook)`);
   ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
+  // OT3-678: the copy that died in Fara's is A's kill: `dead` for A under his home cell, and the
+  // holder was asked for the corpse of the copy before the phase lost it.
+  const killed = await waitSrv(ctx, 'phase.relocated_killed', (l) => l.find((e) => e.refId === BRALLION), STEP,
+    `the server did not file ${BRALLION}'s death in ${FARA.cell} for A (no dead fact: he would stand there again)`);
+  assert.equal(killed.home, START, `the death was filed under ${killed.home}, not his home cell`);
+  assert.equal(killed.corpseAsked, true, 'the holder was not asked for the corpse of the copy');
   await ctx.sleep(3_000);
 
   // --- 3. the ring off the body.
@@ -106,6 +116,12 @@ export default async function run(ctx) {
   await ctx.sleep(12_000);
   assert.equal(await countOf(a, RING), 1, 'the looted ring was taken back');
   assert.equal(refused().length, refused0, `the take was refused: ${refused().slice(-2).join(' | ')}`);
+  // OT3-678: the body's contents came from the holder's copy, not from a timed-out ask, and the
+  // ring in the pack is a container take the server knows (never an unexplained item).
+  const timedOut = srv(ctx, 'world.container_seed_timeout').filter((e) => String(e.cellKey).toLowerCase() === FARA.cell.toLowerCase());
+  assert.equal(timedOut.length, 0, `the holder never answered for the body: ${JSON.stringify(timedOut.slice(-1))}`);
+  const unexplained = srv(ctx, 'item.unexplained_increase').filter((e) => e.item === RING);
+  assert.equal(unexplained.length, 0, `the server could not explain the ring: ${JSON.stringify(unexplained.slice(-1))}`);
 
   // --- 4. Stacey.
   await a.cmd(`mwscript:${BRALLION}:Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`);

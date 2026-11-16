@@ -1840,8 +1840,52 @@ end
 -- chest, a plant or a merchant by itself -- so a player's first open in a cell this peer holds
 -- got no state at all. The answer is the ordinary first-opener read of OUR copy, at once (the
 -- peer has no window to wait for: its cells are loaded), one-shot like a script-op read.
+--
+-- OT3-678: THE ASK MAY NAME A COPY (`vphase`). A quest moved R to another cell for a character,
+-- and this peer stands a copy of R there for that character's phase (variants.lua, a row with
+-- `from`). The character's open of R is about THAT body; resolved as before, the ask found the
+-- original (alive, in its home cell) and the answer was filed under the home cell, so the opener
+-- never got a state: no barter with a relocated merchant, no loot from one killed (s460:
+-- Brallion's ring). The copy has no address of its own (never a net id), so the answer names the
+-- original plus `vphase`, like every report about a copy -- and it is read and sent HERE, not on
+-- the next update: the server asks for a dead copy's corpse just before the cell state that
+-- takes the body away. No copy of that ref in that phase: nothing is said, never the original's.
+function objects.variantSeedAnswer(data)
+    local obj = variants.resolve(data)
+    local orig, cellKey = nil, nil
+    if obj then orig, cellKey = variants.originalOf(obj) end
+    if not (obj and orig and cellKey) then return nil end
+    local live = false
+    if types.Actor.objectIsInstance(obj) then
+        local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
+        live = not (okd and dead)
+    end
+    local snapshot = snapshotContainer(obj, live)
+    if not snapshot then return nil end
+    local body = { ref = orig, cellKey = cellKey, vphase = data.vphase, contents = countsToItems(snapshot) }
+    if live then -- a merchant's purse and restocking entries ride the first open (openContainerNow)
+        local okg, g = pcall(function() return types.Actor.getBarterGold(obj) end)
+        if okg and type(g) == 'number' then body.gold = g end
+        local okr, ids = pcall(function() return obj.type.record(obj).restockingItems end)
+        if body.gold ~= nil and okr and ids then
+            body.restocking = {}
+            for _, id in ipairs(ids) do body.restocking[#body.restocking + 1] = worldmp.toNet(id) end
+        end
+    end
+    return body
+end
+
 handlers.MP_ContainerSeedAsk = function(data)
     if not mp.isSystem() then return end
+    if data.vphase ~= nil then -- OT3-678
+        local body = objects.variantSeedAnswer(data)
+        if body then
+            mp.sendEvent('ContainerOpen', body)
+        else
+            print('[mp] container seed ask: no copy of that ref in phase ' .. tostring(data.vphase) .. ' here, nothing answered')
+        end
+        return
+    end
     local obj = resolveBody(data)
     if not (obj and obj:isValid()) then
         print('[mp] container seed ask: ref not resolvable here, the server falls back')

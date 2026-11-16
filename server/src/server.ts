@@ -137,6 +137,7 @@ import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
 import { MovedIndex, touchedDestinations } from './phase/relocate';
+import type { VariantDeath } from './phase/variants';
 import { EscortForks } from './phase/escort';
 import { soakFactsSource } from './phase/soakfacts';
 
@@ -2894,7 +2895,29 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
   world.onForkRequest = (req) => { forks.request(req); };
   world.onCombatOrderFork = (p, home, refKey) => forks.request({ cellKey: home, refKey, playerId: p.id }); // OT3-358
-  world.onVariantDeath = (d) => { if (!forks.onDeath(d)) escorts.onDeath(d); };
+  // OT3-678: A RELOCATED NPC DIED WHERE A QUEST PUT IT. A copy at rest in another cell (a `moved`
+  // fact, phase/relocate.ts) is no fork and no escort, so its death used to be nobody's: the
+  // `moved` fact stayed, and the NPC stood alive again in the destination the next time that
+  // phase was stood up (the killer's own tally said 1). Now it is `dead` for every credited
+  // character whose own world held it there, filed under its home cell like any fact about it
+  // (and like an escort's death). The holder is asked for the corpse first (the write drops the
+  // copy from the peer), so the body left lying on their screens can be looted; a quest item it
+  // carries is owed as on a shared corpse: taken from the body, or given after the grace.
+  const relocatedDeath = (d: VariantDeath): boolean => {
+    const home = d.from;
+    if (home === undefined) return false;
+    const holding = [...new Set(d.witnesses.map((id) => roster.get(id)?.charId).filter((c): c is string => !!c))].filter((c) => {
+      const f = factsOf(c)?.[home]?.[d.refKey];
+      return f?.t === 'moved' && f.cell === d.cellKey;
+    });
+    if (holding.length === 0) return false;
+    const asked = world.seedVariantCorpse(d.cellKey, d.refKey, d.phase, d.recordId);
+    for (const c of holding) changeFact(c, home, d.refKey, () => setFact(playerStore, c, home, d.refKey, { t: 'dead' }, factCapOf(home)));
+    questLoot.onDead(holding, d.cellKey, d.refKey, d.recordId, 'shared');
+    log('info', 'phase.relocated_killed', { cellKey: d.cellKey, home, refKey: d.refKey, refId: d.recordId ?? null, phase: d.phase, members: holding.length, corpseAsked: asked });
+    return true;
+  };
+  world.onVariantDeath = (d) => { if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386

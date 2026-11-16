@@ -9170,6 +9170,76 @@ do
   check('variants.lua ships to the peer', cm:find('scripts/mp/variants.lua', 1, true) ~= nil)
 end
 
+-- OT3-678: a relocated NPC's copy is asked about by its own name (vphase). The answer is read
+-- from the copy and sent in the handler itself, addressed as the original + vphase + the copy's
+-- cell; the original (alive, in its home cell) is never read for it.
+print('OT3-678 objects.lua -- a seed ask naming a copy is answered from the copy, at once, as the original + vphase')
+do
+  local savedObjects, savedVariants, savedWorld = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.variants'], package.loaded['scripts.mp.world']
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = true })
+  local FARA = "sadrith mora, fara's hole in the wall"
+  local orig = { id = 'orig', recordId = 'brallion', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local copy = { id = 'copy', recordId = 'brallion', isValid = function() return true end }
+  local dead, readOrig = false, 0
+  env.types.Weapon = env.types.Weapon or {}
+  env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  env.types.Container = env.types.Container or {}
+  env.types.Container.objectIsInstance = function() return false end
+  env.types.Actor.objectIsInstance = function(o) return o == orig or o == copy end
+  env.types.Actor.isDead = function(o) return o == copy and dead end
+  env.types.Actor.inventory = function(o)
+    if o ~= copy then readOrig = readOrig + 1 end
+    return { getAll = function() return { { recordId = 'exquisite_ring_brallion', count = 1 }, { recordId = 'expensive_shirt_02', count = 1 } } end }
+  end
+  env.types.Actor.getBarterGold = function() return 250 end
+  package.loaded['scripts.mp.variants'] = {
+    resolve = function(d) return (d.vphase == 'K' and d.ref == orig) and copy or nil end,
+    originalOf = function(o) if o == copy then return orig, FARA end end,
+    applyCellState = function() end, rehome = function() end, isVariant = function(o) return o == copy end,
+  }
+  local objects = require('scripts.mp.objects')
+  local events = env.mp._calls.events
+  local function opens()
+    local out = {}
+    for _, e in ipairs(events) do if e.name == 'ContainerOpen' then out[#out + 1] = e.body end end
+    return out
+  end
+  local function has(body, id)
+    for _, it in ipairs(body.contents or {}) do if it.id == id and it.n == 1 then return true end end
+    return false
+  end
+  -- The corpse of the copy (the server asks at its death, just before the body goes).
+  dead = true
+  objects.handlers.MP_ContainerSeedAsk({ ref = orig, cellKey = FARA, vphase = 'K' })
+  local o = opens()
+  check('a dead copy is answered in the handler itself (not on the next update)', #o == 1, #o)
+  check('the answer names the original, the copy\'s cell and its phase',
+    o[1] ~= nil and o[1].ref == orig and o[1].cellKey == FARA and o[1].vphase == 'K')
+  check('the contents are the copy\'s', o[1] ~= nil and has(o[1], 'exquisite_ring_brallion') and has(o[1], 'expensive_shirt_02')
+    and #o[1].contents == 2 and readOrig == 0, readOrig)
+  check('a corpse carries no purse', o[1] ~= nil and o[1].gold == nil)
+  -- A live copy (a relocated merchant): its barter stock and purse.
+  dead = false
+  objects.handlers.MP_ContainerSeedAsk({ ref = orig, cellKey = FARA, vphase = 'K' })
+  o = opens()
+  check('a live copy answers with its stock and purse', #o == 2 and o[2].gold == 250 and has(o[2], 'exquisite_ring_brallion') and o[2].vphase == 'K')
+  -- No copy in that phase here: nothing is said, and the original is never read in its place.
+  objects.handlers.MP_ContainerSeedAsk({ ref = orig, cellKey = FARA, vphase = 'J' })
+  check('an ask for a phase with no copy here is not answered from the original', #opens() == 2 and readOrig == 0, readOrig)
+  local said = false
+  for _, line in ipairs(env.mp._calls.prints) do if line:find('no copy of that ref in phase J', 1, true) then said = true end end
+  check('...and says so once in the log', said)
+  local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local h = src:sub((src:find('handlers.MP_ContainerSeedAsk = function(data)', 1, true)))
+  check('the copy branch runs on the peer only and before the original is resolved',
+    h:find('if data.vphase ~= nil then', 1, true) ~= nil
+    and h:find('if not mp.isSystem() then return end', 1, true) < h:find('if data.vphase ~= nil then', 1, true)
+    and h:find('if data.vphase ~= nil then', 1, true) < h:find('local obj = resolveBody(data)', 1, true))
+  package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.variants'], package.loaded['scripts.mp.world'] = savedObjects, savedVariants, savedWorld
+end
+
 -- OT3-562: an explicit "X"-> read on the sim peer resolves to the copy of X whose fight the
 -- running script's causer is in, and to the original for everyone else (never a stranger's copy).
 print('OT3-562 explicit references read the reader\'s fork')

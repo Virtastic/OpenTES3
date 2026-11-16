@@ -35,7 +35,9 @@
 // cells (`from`/`pose`: a relocated NPC at rest) and escort variants that cross cells (rehome,
 // relocate.ts / escort.ts); P10 (OT3-272) gives a live variant's row
 // the inventory delta its phase's quests made (`inv`), but a dead variant's corpse still cannot
-// be looted: container requests on the original stay phase-checked;
+// be looted: container requests on the original stay phase-checked (OT3-678: except a copy that
+// stands in ANOTHER cell, a relocated NPC: its container row there is seeded from the copy,
+// worldstate.ts foreignVariantFor / seedVariantCorpse);
 // P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
 // subscribe them to the variant's K tag set, see stream.ts).
 import { BASE_PHASE } from './peertags';
@@ -97,6 +99,8 @@ export interface VariantDeath {
   killerId?: number;
   witnesses: number[];
   deathNo: number;
+  /** OT3-678: the original's home cell when the copy stood in another one (a relocated NPC). */
+  from?: string;
 }
 
 const slot = (refKey: string, phase: string): string => `${refKey}|${phase}`;

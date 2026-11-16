@@ -28,6 +28,13 @@
 // variant registry is keyed by (D, R, K), so routing, dialogue holds, hits and orders reach the
 // copy. A quest effect on R reported from D is filed under R's home cell (homeOf), where the
 // phase tables and the fact live.
+//
+// OT3-678: CONTAINERS AND THE DEATH. A K viewer's open of R in D (barter, or the body) asks the
+// holder about the copy (`vphase`), and the copy's read seeds the row (D, R): R's own row lives in
+// its home cell's doc, so the key is unambiguous, and every character loots their own view of it.
+// When the copy at rest dies, the credited characters whose own world held R in D get `dead`
+// under the HOME cell (server.ts relocatedDeath), which ends the arrival: the holder is asked for
+// the corpse first, so the body left on their screens can still be looted.
 import type { CellFacts, Fact } from './facts';
 
 /** One ref moved into a cell from its home. `id`: an escort still walking it (escort.ts). */
