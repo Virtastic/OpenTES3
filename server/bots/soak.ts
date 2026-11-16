@@ -564,13 +564,15 @@ async function main(): Promise<void> {
   // requireGameData seam. NOTE it has no sim peer, so an attached run measures the SERVER
   // under player load — actor authority needs a scenario that stands a peer up itself.
   const dist = join(ROOT, 'dist', 'testhost.mjs');
-  if (!existsSync(dist)) throw new Error('run `npm run build` first (dist/testhost.mjs missing)');
 
   // --attach <port>: drive an ALREADY-RUNNING server instead of spawning one, so the
   // browser scenario harness can put bot load on the same server its real clients are on.
   // The attached server's memory belongs to someone else, so RSS/CPU rows read NaN and the
   // leak/RSS gates below are skipped — this mode measures the CLIENTS, not the host.
   const ATTACH = arg('attach', 0);
+  // Only a spawned server needs the bundle: run-playtest-soak.sh attaches to a container and
+  // needs nothing but `npm ci` (OT3-308: the first real run died here on a fresh checkout).
+  if (!ATTACH && !existsSync(dist)) throw new Error('run `npm run build` first (dist/testhost.mjs missing)');
   // --isolation: the quest table, over every cell a bot can stand in (homes and hop cycles).
   let isoTable: IsoTable | null = null;
   let isoTableDir = '';
