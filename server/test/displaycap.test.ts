@@ -50,13 +50,16 @@ test('100 players in one hub: every client is sent at most the cap, nearest firs
 test('party members are always included, even past the cap and far away', () => {
   const { roster, players } = hub(100);
   const me = players[0]!;
-  const mates = new Set([players[99]!.id, players[98]!.id]);
+  const mates = new Set([players[99]!.accountKey, players[98]!.accountKey]);
+  let asked = 0;
   const b = new MoveBroadcaster(roster, undefined, settings(10),
-    (r, s) => r.id === me.id && mates.has(s.id));
+    (r) => { asked++; return r.id === me.id ? mates : undefined; });
   b.tick();
   const seen = viewOf(b, me.id);
   assert.equal(seen.size, 10);
-  for (const id of mates) assert.ok(seen.has(id), 'a party mate is never cut');
+  for (const id of [players[99]!.id, players[98]!.id]) assert.ok(seen.has(id), 'a party mate is never cut');
+  // OT3-527: the party is looked up once per recipient per tick, never once per pair.
+  assert.equal(asked, 100);
   for (let i = 1; i <= 8; i++) assert.ok(seen.has(players[i]!.id), 'the rest of the slots go to the nearest');
 });
 

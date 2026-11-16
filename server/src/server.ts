@@ -3424,17 +3424,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }
   const address = httpServer.address();
   const port = typeof address === 'object' && address !== null ? address.port : opts.port;
-  // OT3-509: the display cap asks this per (recipient, sender) pair in view, every tick: the party
-  // of each recipient is read once per tick (50 ms stale at most), not once per pair.
-  const tickParty = new Map<string, readonly string[]>();
-  let tickPartyAt = 0;
-  const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest, (recipient, sender) => {
-    const now = Date.now();
-    if (now - tickPartyAt >= 50) { tickParty.clear(); tickPartyAt = now; }
-    let members = tickParty.get(recipient.accountKey);
-    if (!members) tickParty.set(recipient.accountKey, (members = socialStore.partyOf(recipient.accountKey)?.members ?? []));
-    return members.includes(sender.accountKey);
-  });
+  // OT3-509/OT3-525/OT3-527: the display cap reads each recipient's party once per tick (the
+  // broadcaster asks per recipient, only when the cap bites), never once per pair.
+  const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest,
+    (recipient) => { const party = socialStore.partyOf(recipient.accountKey); return party ? new Set(party.members) : undefined; });
   moveBroadcaster.start();
   ctx.relayPose = (p) => { moveBroadcaster.relayNow(p); downed?.onPose(p); }; // OT3-294: revive range
   m7.start(); // clock ticking + cell-reset sweep before plugins register schedules

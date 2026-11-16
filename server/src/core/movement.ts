@@ -286,8 +286,10 @@ export class MoveBroadcaster {
     private readonly roster: Roster,
     private readonly intervalMs = BATCH_INTERVAL_MS,
     settings?: InterestSettings,
-    /** Party mates are never cut by the display cap (OT3-197). */
-    private readonly isPartyMate?: (recipient: Player, sender: Player) => boolean,
+    /** Party mates are never cut by the display cap (OT3-197): the recipient's party, as account
+     *  keys. Asked once per recipient per tick and only when the cap bites (OT3-527: a predicate
+     *  per pair was two SQLite reads per pair per tick, the one-cell wall above 50 players). */
+    private readonly partyOf?: (recipient: Player) => ReadonlySet<string> | undefined,
   ) {
     // No settings = culling off, everything near tier: the M1 behaviour, so a caller that
     // does not opt in cannot silently lose peers.
@@ -451,7 +453,8 @@ export class MoveBroadcaster {
     if (cap > 0 && this.inSet.length > cap) {
       const n = this.inSet.length;
       const order = this.inSet.map((_, i) => i);
-      const mate = (i: number): boolean => this.isPartyMate?.(recipient, this.inSet[i]!) === true;
+      const party = this.partyOf?.(recipient);
+      const mate = (i: number): boolean => party?.has(this.inSet[i]!.accountKey) === true;
       const rank = new Map<number, boolean>();
       for (const i of order) rank.set(i, mate(i));
       order.sort((a, b) => (rank.get(b)! ? 1 : 0) - (rank.get(a)! ? 1 : 0) || this.inD2[a]! - this.inD2[b]!);
