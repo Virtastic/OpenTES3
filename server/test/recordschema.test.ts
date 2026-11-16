@@ -93,3 +93,69 @@ test('a stored record from before the schema reaches engines without its script 
   c.close();
   await c.closed;
 });
+
+// ---------------------------------------------------------------- OT3-581: retail maxima, the enchanting floor
+import { enchantPoints, type MagicCosts } from '../src/core/recordschema';
+
+const MAGIC: MagicCosts = { costs: { firedamage: 5, fortifyattribute: 1, restorehealth: 5 }, fEffectCostMult: 0.5, fEnchantmentConstantDurationMult: 100, fEnchantmentMult: 0.1 };
+const fx = (id: string, mag: number, dur: number, range = 0) => ({ id, magnitudeMin: mag, magnitudeMax: mag, duration: dur, area: 0, range });
+
+test('OT3-581: weapon damage, armour and capacity stop at the retail maxima, not 4x them', () => {
+  const weapon = (dmg: number) => validateRecord('weapon', { name: 'x', slashMaxDamage: dmg });
+  assert.equal(weapon(160), undefined, 'the largest retail weapon (Stendarr\'s hammer) still enchants');
+  assert.equal(weapon(200)?.beyondCaps, true, '4 x 50 was accepted');
+  assert.equal(validateRecord('armor', { name: 'x', baseArmor: 150 })?.beyondCaps, true);
+  assert.equal(validateRecord('armor', { name: 'x', enchantCapacity: 100_000 })?.beyondCaps, true);
+  assert.equal(validateRecord('weapon', { name: 'x', speed: 2.7 }), undefined, 'a retail glass dagger is 2.7');
+});
+
+test('OT3-581: enchant points follow the engine (running sum, target x1.5, constant effect x100)', () => {
+  // ((10+10)*30 + 1) * 5 * 0.5 * 0.05 = 75.125 -> 75; on target x1.5 -> 112
+  assert.equal(enchantPoints([fx('firedamage', 10, 30)], 0, MAGIC), 75);
+  assert.equal(enchantPoints([fx('firedamage', 10, 30, 2)], 0, MAGIC), 112);
+  // constant effect: duration is 100. ((100+100)*100+1)*1*0.025 = 500.025 -> 500
+  assert.equal(enchantPoints([fx('fortifyattribute', 100, 0)], 3, MAGIC), 500);
+  assert.equal(enchantPoints([fx('madeup', 1, 1)], 0, MAGIC), undefined, 'an effect the content does not cost');
+});
+
+test('OT3-581: a forged enchantment is refused: cost under the floor, or more points than the item holds', () => {
+  const limits = { magic: MAGIC };
+  const ench = (cost: number) => validateRecord('enchantment', { name: 'x', type: 2, cost, charge: 100, effects: [fx('firedamage', 10, 30)] }, undefined, limits);
+  assert.equal(ench(75), undefined);
+  assert.equal(ench(0)?.why, 'cost below the enchanting floor', 'a cast that costs nothing');
+  // An 8-effect magnitude-100 constant effect (the god item) needs 8 x ~500 points; a capacity-50 ring holds 50.
+  const godPts = enchantPoints(Array.from({ length: 8 }, () => fx('fortifyattribute', 100, 0)), 3, MAGIC)!;
+  const item = (cap: number) => validateRecord('clothing', { name: 'ring', enchantCapacity: cap, enchant: 'mp_enchantment_1' }, () => true,
+    { magic: MAGIC, enchantPoints: () => godPts });
+  assert.equal(item(50)?.why, "enchantment beyond the item's capacity");
+  assert.equal(validateRecord('clothing', { name: 'ring', enchantCapacity: 120, enchant: 'mp_enchantment_1' }, () => true,
+    { magic: MAGIC, enchantPoints: () => 75 }), undefined, 'an honest fit');
+});
+
+test('OT3-581: book text is bounded per account over the wire; the store keys bodies by a digest', async (t) => {
+  const { BOOK_TEXT_BUDGET } = await import('../src/core/m7');
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Scribe');
+  await c.waitEvent('RecordsSync');
+  const per = 40_000;
+  const fits = Math.floor(BOOK_TEXT_BUDGET / per);
+  for (let i = 0; i < fits; i++) {
+    c.sendEvent('RecordCreate', { tempId: i + 1, kind: 'book', data: { name: `b${i}`, text: `${i}`.padEnd(per, 'x') } });
+    assert.equal(((await c.waitEvent('RecordCreateAck')).value as { tempId: number }).tempId, i + 1);
+  }
+  c.sendEvent('RecordCreate', { tempId: 99, kind: 'book', data: { name: 'over', text: 'y'.repeat(per) } });
+  assert.deepEqual((await c.waitEvent('RecordCreateRefused')).value, { tempId: 99, reason: 'beyond caps' }, '40 KB x 1000 records per account was accepted');
+});
+
+test('OT3-581: the record store keys identical bodies by a digest, not the body', async () => {
+  const store = new RecordStore(tmpDataDir());
+  await store.ready();
+  const body = { name: 'b', text: 'x'.repeat(40_000) };
+  const r = await store.create('book', body, 'acct');
+  assert.equal(store.findByContent('book', JSON.stringify(body))?.recordNetId, r.recordNetId);
+  const keys = [...(store as unknown as { byContent: Map<string, unknown> }).byContent.keys()];
+  assert.ok(keys.every((k) => k.length < 64), 'the content key held the whole body again');
+  await store.close();
+});

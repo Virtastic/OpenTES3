@@ -30,6 +30,7 @@ import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
 import { remapRefKey } from '../proto/ref';
 import { CellWater } from './cellwater';
 import { RegionTable } from './regiontable';
+import type { MagicCosts } from './recordschema';
 import { DoorLinks } from './doorlinks';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
 
@@ -49,6 +50,9 @@ export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; che
   // ot3-fix-worldevents: the generator's quest item list (lowercase record ids).
   { key: 'questItems', impact: 'generated quest items (only the built-in vanilla list / the operator file never deplete)', check: (d) => Array.isArray(d.questItems) && d.questItems.length > 0 },
   { key: 'factions', impact: 'faction rank counts (ranks are not bounded by the faction record)', check: (d) => nonEmpty(d.factions) },
+  // OT3-581 (tools/gen-content-table.mjs): MGEF base costs + the enchanting GMSTs.
+  { key: 'magic', impact: 'the enchanting floor (a custom enchantment\'s cost and its fit in the item\'s capacity are unchecked)',
+    check: (d) => nonEmpty((d.magic as { costs?: unknown } | undefined)?.costs) },
 ];
 const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v).length > 0;
 /** Sections only the generator writes: in a set's own content-table.json they win over an
@@ -57,7 +61,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts']);
+  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -93,6 +97,8 @@ interface ContentTableDoc {
   itemMax?: Record<string, { h?: number; ch?: number }>;
   // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
   factions?: Record<string, number>;
+  // OT3-581: magic effect id (Lua's) -> MGEF base cost, and the enchanting GMSTs.
+  magic?: { costs?: Record<string, number>; fEffectCostMult?: number; fEnchantmentConstantDurationMult?: number; fEnchantmentMult?: number };
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
   // operator override; the game data's own kill stages come from story-kills.json, see
   // StoryKills). A story actor takes no damage from a player unless THAT character's quest
@@ -595,6 +601,14 @@ export class ContentTable {
     const d = this.doc.dialogueEffects;
     if (!d) return undefined;
     return [...(ownOf(d, speaker) ?? []), ...(ownOf(d, '*') ?? [])];
+  }
+  /** OT3-581: what magic costs (recordschema.ts MagicCosts); undefined = no table section. */
+  magicCosts(): MagicCosts | undefined {
+    const m = this.doc.magic;
+    if (!m?.costs || Object.keys(m.costs).length === 0) return undefined;
+    const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+    return { costs: m.costs, fEffectCostMult: num(m.fEffectCostMult, 0.5),
+      fEnchantmentConstantDurationMult: num(m.fEnchantmentConstantDurationMult, 100), fEnchantmentMult: num(m.fEnchantmentMult, 0.1) };
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);

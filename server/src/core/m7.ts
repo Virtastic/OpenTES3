@@ -23,7 +23,7 @@ import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '.
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
-import { validateRecord } from './recordschema';
+import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -159,7 +159,13 @@ interface M7Ctx {
   viewCharOf?(p: Player): string | undefined;
   /** OT3-377: free records nothing references (recordevict.ts) down to `target` records. */
   evictRecords?(target: number): Promise<{ evicted: number; ok: boolean }>;
+  /** OT3-581: what magic costs in this content (content-table.json `magic`); absent = unchecked. */
+  magicCosts?(): MagicCosts | undefined;
 }
+
+/** OT3-581: the book text one account's custom records may hold in all (an honest player
+ *  enchants a scroll or two; each copies its base's text). */
+export const BOOK_TEXT_BUDGET = 256 * 1024;
 
 export class WorldM7 {
   readonly clock: WorldClock;
@@ -401,11 +407,20 @@ export class WorldM7 {
     // OT3-278 (wire F1): the body is checked against the fields an honest client sends for this
     // kind (recordschema.ts): no `mwscript`, `enchant` only a custom enchantment this player made
     // or was given, finite numbers inside the vanilla caps, mesh/icon paths only.
+    const magic = this.ctx.magicCosts?.();
     const verdict = validateRecord(kind, jsData, (id) => {
       const rec = this.ctx.records.get(id);
       return !!rec && rec.kind === 'enchantment' && !rec.quarantined
         && (rec.byAccount === accountKey || !!player.knownRecords?.has(id));
-    });
+    }, magic ? {
+      magic,
+      // OT3-581: the enchantment an item names must fit the item's capacity.
+      enchantPoints: (id) => {
+        const rec = this.ctx.records.get(id);
+        const d = rec?.kind === 'enchantment' ? rec.data as Record<string, unknown> : undefined;
+        return d ? enchantPoints(d['effects'], d['type'], magic) : undefined;
+      },
+    } : undefined) ?? this.bookTextOverBudget(kind, jsData, accountKey);
     if (verdict) {
       metrics.recordsRefused.inc();
       log('warn', 'records.dropped', { from: player.name, account: accountKey, kind, why: verdict.why });
@@ -461,6 +476,18 @@ export class WorldM7 {
         // the record first (deliverRecords), which is when it can matter to them.
       })
       .catch((err) => log('error', 'records.create_failed', { error: String(err) }));
+  }
+
+  /** OT3-581: a book whose text would take its author past BOOK_TEXT_BUDGET. */
+  private bookTextOverBudget(kind: string, data: JsLike, accountKey: string): { why: string; beyondCaps: boolean } | undefined {
+    const text = kind === 'book' ? (data as { text?: unknown })?.text : undefined;
+    if (typeof text !== 'string' || text.length === 0) return undefined;
+    let used = 0;
+    for (const r of this.ctx.records.authoredBy(accountKey)) {
+      const t = r.kind === 'book' ? (r.data as { text?: unknown })?.text : undefined;
+      if (typeof t === 'string') used += t.length;
+    }
+    return used + text.length > BOOK_TEXT_BUDGET ? { why: 'book text budget reached', beyondCaps: true } : undefined;
   }
 
   private lastEvictAt = 0;

@@ -34,6 +34,35 @@ const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 
   'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
   'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand'];
 
+// OT3-581: OpenMW Lua's magic effect ids by ESM index (components/esm3/loadmgef.cpp sMagicEffectIds),
+// so the MGEF base costs can be keyed the way a custom record's effects name them.
+const EFFECT_IDS = [
+  'waterbreathing', 'swiftswim', 'waterwalking', 'shield', 'fireshield', 'lightningshield', 'frostshield',
+  'burden', 'feather', 'jump', 'levitate', 'slowfall', 'lock', 'open', 'firedamage', 'shockdamage',
+  'frostdamage', 'drainattribute', 'drainhealth', 'drainmagicka', 'drainfatigue', 'drainskill',
+  'damageattribute', 'damagehealth', 'damagemagicka', 'damagefatigue', 'damageskill', 'poison',
+  'weaknesstofire', 'weaknesstofrost', 'weaknesstoshock', 'weaknesstomagicka', 'weaknesstocommondisease',
+  'weaknesstoblightdisease', 'weaknesstocorprusdisease', 'weaknesstopoison', 'weaknesstonormalweapons',
+  'disintegrateweapon', 'disintegratearmor', 'invisibility', 'chameleon', 'light', 'sanctuary', 'nighteye',
+  'charm', 'paralyze', 'silence', 'blind', 'sound', 'calmhumanoid', 'calmcreature', 'frenzyhumanoid',
+  'frenzycreature', 'demoralizehumanoid', 'demoralizecreature', 'rallyhumanoid', 'rallycreature', 'dispel',
+  'soultrap', 'telekinesis', 'mark', 'recall', 'divineintervention', 'almsiviintervention', 'detectanimal',
+  'detectenchantment', 'detectkey', 'spellabsorption', 'reflect', 'curecommondisease', 'cureblightdisease',
+  'curecorprusdisease', 'curepoison', 'cureparalyzation', 'restoreattribute', 'restorehealth', 'restoremagicka',
+  'restorefatigue', 'restoreskill', 'fortifyattribute', 'fortifyhealth', 'fortifymagicka', 'fortifyfatigue',
+  'fortifyskill', 'fortifymaximummagicka', 'absorbattribute', 'absorbhealth', 'absorbmagicka', 'absorbfatigue',
+  'absorbskill', 'resistfire', 'resistfrost', 'resistshock', 'resistmagicka', 'resistcommondisease',
+  'resistblightdisease', 'resistcorprusdisease', 'resistpoison', 'resistnormalweapons', 'resistparalysis',
+  'removecurse', 'turnundead', 'summonscamp', 'summonclannfear', 'summondaedroth', 'summondremora',
+  'summonancestralghost', 'summonskeletalminion', 'summonbonewalker', 'summongreaterbonewalker',
+  'summonbonelord', 'summonwingedtwilight', 'summonhunger', 'summongoldensaint', 'summonflameatronach',
+  'summonfrostatronach', 'summonstormatronach', 'fortifyattack', 'commandcreature', 'commandhumanoid',
+  'bounddagger', 'boundlongsword', 'boundmace', 'boundbattleaxe', 'boundspear', 'boundlongbow', 'extraspell',
+  'boundcuirass', 'boundhelm', 'boundboots', 'boundshield', 'boundgloves', 'corprus', 'vampirism',
+  'summoncenturionsphere', 'sundamage', 'stuntedmagicka', 'summonfabricant', 'summonwolf', 'summonbear',
+  'summonbonewolf', 'summoncreature04', 'summoncreature05'
+];
+const magic = { costs: {}, fEffectCostMult: 0.5, fEnchantmentConstantDurationMult: 100, fEnchantmentMult: 0.1 };
 const items = new Set();
 const spells = {};
 // OT3-322: what each id's magic DOES, for the cure check (core/curecheck.ts): id -> its effects as
@@ -122,6 +151,22 @@ function scan(path) {
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
       mergeMagic(dialogueMagic[speaker] ??= { cast: new Set(), remove: new Set() }, m);
+      continue;
+    }
+    if (type === 'MGEF') {
+      // OT3-581: INDX i32; MEDT: school i32, base cost f32, ... (the enchanting floor, recordschema.ts).
+      const i = sub(rec, 'INDX'), d = sub(rec, 'MEDT');
+      const name = i && i.length >= 4 ? EFFECT_IDS[i.readInt32LE(0)] : undefined;
+      if (name && d && d.length >= 8) magic.costs[name] = Math.round(d.readFloatLE(4) * 1e4) / 1e4;
+      n++;
+      continue;
+    }
+    if (type === 'GMST') {
+      const name = zstr(sub(rec, 'NAME'));
+      const fl = sub(rec, 'FLTV');
+      if (fl && fl.length >= 4 && (name === 'fEffectCostMult' || name === 'fEnchantmentConstantDurationMult' || name === 'fEnchantmentMult')) {
+        magic[name] = Math.fround(fl.readFloatLE(0));
+      }
       continue;
     }
     if (type === 'ENCH') {
@@ -229,7 +274,7 @@ const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
-  rewardArtifacts: quest.rewardArtifacts });
+  rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +

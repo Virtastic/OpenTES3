@@ -134,16 +134,16 @@ test('#360 record caps: effects, magnitude, cost floor, armor, charge, speed, re
     { tempId: 2, kind: 'spell', data: { name: 'mag', effects: fx(1, 101) } },
     { tempId: 3, kind: 'spell', data: { name: 'dur', effects: fx(1, 10, 1441) } },
     { tempId: 4, kind: 'spell', data: { name: 'free', cost: 1, effects: fx(1, 100, 1440) } },
-    { tempId: 5, kind: 'armor', data: { name: 'wall', baseArmor: 201 } },
+    { tempId: 5, kind: 'armor', data: { name: 'wall', baseArmor: 101 } }, // OT3-581: retail maximum 100
     { tempId: 6, kind: 'enchantment', data: { name: 'battery', charge: 401, effects: fx(1) } },
-    { tempId: 7, kind: 'weapon', data: { name: 'fast', speed: 2.5 } },
+    { tempId: 7, kind: 'weapon', data: { name: 'fast', speed: 3.5 } }, // OT3-581: retail 2.7
     { tempId: 8, kind: 'weapon', data: { name: 'long', reach: 3 } },
   ];
   for (const r of bad) c.sendEvent('RecordCreate', r);
   const good = [
     { tempId: 11, kind: 'spell', data: { name: 'max', cost: 12000, effects: fx(8, 100, 1440) } }, // floor: 8 x 100 x 1440 / 100
     { tempId: 12, kind: 'spell', data: { name: 'auto', isAutocalc: true, cost: 0, effects: fx(1, 100, 1440) } },
-    { tempId: 13, kind: 'armor', data: { name: 'plate', baseArmor: 200 } },
+    { tempId: 13, kind: 'armor', data: { name: 'plate', baseArmor: 100 } },
     { tempId: 14, kind: 'weapon', data: { name: 'blade', speed: 2, reach: 2, chopMaxDamage: 60 } },
   ];
   for (const r of good) c.sendEvent('RecordCreate', r);

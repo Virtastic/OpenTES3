@@ -22,14 +22,24 @@ const MAX_EFFECT_MAGNITUDE = 100;
 const MAX_EFFECT_DURATION = 1440;
 const MAX_EFFECT_AREA = 50;
 const MAX_EFFECTS = 8;
-const MAX_WEAPON_DAMAGE = 4 * 50;
-const MAX_ARMOR = 200;
+// OT3-581: the RETAIL maxima (Morrowind + Tribunal + Bloodmoon records), not multiples of them.
+// A player-made weapon/armour/clothing/book record is an enchanted copy of a base item, so its
+// numbers are the base's: nothing honest exceeds the largest base. Enchant capacity is in Lua
+// units (the record's mEnchant / 10: types/armor.cpp), which is also its enchant-point limit
+// at the vanilla fEnchantmentMult 0.1.
+const MAX_WEAPON_DAMAGE = 160;     // stendar_hammer_unique_x
+const MAX_WEAPON_HEALTH = 10_000;  // BM_Mace_Aevar_UNI
+const MAX_ARMOR_HEALTH = 3_000;    // lords_cuirass_unique
+const MAX_ARMOR = 100;             // lords_cuirass_unique
+const MAX_ENCHANT_CAPACITY = 3_000; // towershield_eleidon_unique (mEnchant 30000)
 const MAX_CHARGE = 400;
-const MAX_SPEED = 2;
+const MAX_SPEED = 3;               // glass dagger_symmachus_unique 2.7 (2 refused an honest enchant)
 const MAX_REACH = 2;
 const MAX_NAME = 128;
 const MAX_PATH = 256;
-const MAX_TEXT = 32 * 1024;
+// The longest enchantable retail book (bk_RealBarenziah5, ~41 KiB) must still fit; storage is
+// bounded per account instead (m7.ts BOOK_TEXT_BUDGET).
+const MAX_TEXT = 48 * 1024;
 const MAX_ID = 64;
 
 type Rule =
@@ -44,13 +54,13 @@ const ITEM: Record<string, Rule> = {
   name: NAME, model: { t: 'model' }, icon: { t: 'icon' },
   weight: num(0, 1000), value: num(0, 10_000_000),
 };
-const ENCHANTABLE: Record<string, Rule> = { ...ITEM, enchantCapacity: num(0, 100_000), enchant: { t: 'enchant' } };
+const ENCHANTABLE: Record<string, Rule> = { ...ITEM, enchantCapacity: num(0, MAX_ENCHANT_CAPACITY), enchant: { t: 'enchant' } };
 const DMG = num(0, MAX_WEAPON_DAMAGE);
 
 export const RECORD_SCHEMA: Record<string, Record<string, Rule>> = {
-  armor: { ...ENCHANTABLE, type: num(0, 10, true), health: num(0, 100_000), baseArmor: num(0, MAX_ARMOR) },
+  armor: { ...ENCHANTABLE, type: num(0, 10, true), health: num(0, MAX_ARMOR_HEALTH), baseArmor: num(0, MAX_ARMOR) },
   weapon: {
-    ...ENCHANTABLE, type: num(-1, 13, true), health: num(0, 100_000),
+    ...ENCHANTABLE, type: num(-1, 13, true), health: num(0, MAX_WEAPON_HEALTH),
     chopMinDamage: DMG, chopMaxDamage: DMG, slashMinDamage: DMG, slashMaxDamage: DMG,
     thrustMinDamage: DMG, thrustMaxDamage: DMG, speed: num(0, MAX_SPEED), reach: num(0, MAX_REACH),
   },
@@ -142,10 +152,50 @@ function minSpellCost(effects: Record<string, unknown>[]): number {
   return Math.max(1, Math.floor(sum));
 }
 
+/** OT3-581: what the content says magic costs (content-table.json `magic`, from the MGEF records
+ *  and the GMSTs). Absent = the enchanting floor is not checked (as before). */
+export interface MagicCosts {
+  /** effect id (OpenMW Lua's, lowercase) -> MGEF base cost */
+  costs: Record<string, number>;
+  fEffectCostMult: number;
+  fEnchantmentConstantDurationMult: number;
+  fEnchantmentMult: number;
+}
+export interface RecordLimits {
+  magic?: MagicCosts;
+  /** The enchant points of an existing custom enchantment (the store's record), or undefined. */
+  enchantPoints?(id: string): number | undefined;
+}
+const CONSTANT_EFFECT = 3; // ESM::Enchantment::ConstantEffect
+const RANGE_TARGET = 2;
+
+/** OT3-581: the enchant points of an effect list, exactly as the engine's enchanting window
+ *  computes them (mwmechanics/enchanting.cpp getEffectCosts + getEnchantPoints, including its
+ *  running sum). undefined = an effect the content does not cost. */
+export function enchantPoints(effects: unknown, type: unknown, magic: MagicCosts): number | undefined {
+  if (!Array.isArray(effects)) return undefined;
+  let cost = 0, points = 0;
+  for (const e of effects as Record<string, unknown>[]) {
+    const id = typeof e?.['id'] === 'string' ? e['id'].toLowerCase() : undefined;
+    const base = id !== undefined && Object.hasOwn(magic.costs, id) ? magic.costs[id] : undefined;
+    if (base === undefined) return undefined;
+    const n = (k: string) => (typeof e[k] === 'number' ? e[k] as number : 0);
+    const magMin = Math.max(1, n('magnitudeMin')), magMax = Math.max(1, n('magnitudeMax')), area = Math.max(1, n('area'));
+    const duration = type === CONSTANT_EFFECT ? magic.fEnchantmentConstantDurationMult : n('duration');
+    // float32 like the engine, so a boundary rounds the same way.
+    const f = Math.fround;
+    cost = f(cost + f(f(f(f(f(magMin + magMax) * f(duration)) + area) * f(base)) * f(magic.fEffectCostMult) * f(0.05)));
+    cost = Math.max(1, cost);
+    if (n('range') === RANGE_TARGET) cost = f(cost * 1.5);
+    points += Math.floor(cost);
+  }
+  return points;
+}
+
 /** undefined = acceptable; otherwise why the body is refused. `beyondCaps` separates a number
  *  over the vanilla line (the long-standing 'beyond caps' refusal) from a field that has no
  *  business being there. */
-export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantCheck): { why: string; beyondCaps: boolean } | undefined {
+export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantCheck, limits?: RecordLimits): { why: string; beyondCaps: boolean } | undefined {
   const schema = RECORD_SCHEMA[kind];
   if (!schema) return { why: 'unknown kind', beyondCaps: false };
   if (Array.isArray(data) && data.length === 0) data = {}; // an empty LSER table decodes as []
@@ -160,6 +210,23 @@ export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantC
   if (kind === 'spell' && d['isAutocalc'] !== true && Array.isArray(d['effects']) && d['effects'].length > 0
     && typeof d['cost'] === 'number' && d['cost'] < minSpellCost(d['effects'] as Record<string, unknown>[])) {
     return { why: 'cost below the spellmaker floor', beyondCaps: true };
+  }
+  // OT3-581: an enchantment costs what the enchanting window charges; a cast cost under that
+  // (a constant effect has none: the engine stores 0) is a forged record.
+  const magic = limits?.magic;
+  if (kind === 'enchantment' && magic && d['type'] !== CONSTANT_EFFECT && typeof d['cost'] === 'number') {
+    const pts = enchantPoints(d['effects'], d['type'], magic);
+    // One point of slack per effect: the engine's float order is not exactly this one.
+    if (pts !== undefined && d['cost'] < pts - (d['effects'] as unknown[]).length) return { why: 'cost below the enchanting floor', beyondCaps: true };
+  }
+  // ...and it fits the item it is on: enchant points within the item's capacity
+  // (Enchanting::getMaxEnchantValue = mEnchant x fEnchantmentMult = capacity x 10 x the mult).
+  if (typeof d['enchant'] === 'string' && d['enchant'] !== '' && limits?.enchantPoints) {
+    const pts = limits.enchantPoints(d['enchant']);
+    if (pts !== undefined) {
+      const cap = typeof d['enchantCapacity'] === 'number' ? d['enchantCapacity'] * 10 * (magic?.fEnchantmentMult ?? 0.1) : 0;
+      if (pts > cap + 1e-6) return { why: 'enchantment beyond the item\'s capacity', beyondCaps: true };
+    }
   }
   return undefined;
 }

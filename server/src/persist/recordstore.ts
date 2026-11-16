@@ -21,6 +21,7 @@
 // (seq past the last one seen) before answering.
 
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb } from './sqlite';
 import type { JsLike } from '../proto/lser';
@@ -62,7 +63,8 @@ const MIGRATIONS = [
   },
 ];
 
-const contentKey = (kind: string, json: string): string => `${kind}\0${json}`;
+// OT3-581: keyed by a digest, not the whole body (a 48 KiB book text was held twice per record).
+const contentKey = (kind: string, json: string): string => createHash('sha256').update(kind).update('\0').update(json).digest('base64');
 
 export class RecordStore {
   private readonly db: DatabaseSync;

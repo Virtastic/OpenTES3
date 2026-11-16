@@ -582,6 +582,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return { evicted: r.evicted, ok: r.ok };
     },
     isMapShared: () => hooks.shareFamily('map'),
+    magicCosts: () => contentTable.magicCosts(), // OT3-581
     players: playerStore,
     // One world, no owner (OT3-53): 'owner' means the operator's staff, so it keys on rank.
     maySkipTime: (player) => {
