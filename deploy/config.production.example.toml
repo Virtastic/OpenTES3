@@ -1,0 +1,149 @@
+# Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+#
+# OT3-327: config.toml OVERLAY FOR THE PUBLIC RELEASE (play.opentes3.com, open sign-up, one sim
+# peer, no layers, no peer cluster; CDN -> edge Caddy -> engine container -> gateway/peer container).
+# deploy/deploy-compose.sh checks with --config-profile production unless told otherwise.
+#
+# Merge these keys into the config.toml mounted at /data in the peer container (it is merged over
+# server/config.default.toml key by key). Every key a production operator must decide is here,
+# live when the release value differs from the default or must be confirmed, commented with its
+# shipping default otherwise. Replace every <PLACEHOLDER>; the checker refuses one left in. Never
+# commit the filled-in copy: it holds client ids and tokens.
+#
+# Check it (read-only; inside the peer image so the tables are checked too):
+#   docker run --rm -i --entrypoint node <PEER_TAG> dist/tools/check-config.mjs - --profile production < config.toml
+# or let the deploy do it: deploy/deploy-compose.sh ... --config-path <DATA_DIR>/config.toml
+# (OMW_CONFIG_PROFILE=production in the peer container's environment = the boot line's profile.)
+#
+# Secrets stay out of this file: OMW_OIDC_GOOGLE_SECRET / OMW_OIDC_DISCORD_SECRET, OMW_ENGINE_PIN.
+# Placeholders: as deploy/config.playtest.example.toml, plus <APPEAL_CONTACT>.
+# Decisions: Plane OT3-535 (digest) and DECISIONS-V2.md; the key each decision maps to is on OT3-535.
+
+# =============================================================================== MUST SET
+
+[limits]
+# Without it every player is the edge container's address (net/http.ts clientIp). DANGEROUS when wrong.
+trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
+# cdnClientIpHeader / cdnRanges: only with the "alternative" chain in deploy/edge/README.md; both or neither.
+# DECIDE (probation, OT3-535 B). 24 h (default) on an open server: a new account cannot drop items,
+# put them in shared containers or post global chat for a day. 0 only for invited testers.
+probationHours = 24
+# DECIDE (OT3-421 / OT3-535 B "observe until a playtest shows zero false refusals"). No human
+# playtest has run yet, so the two checks that ship "enforce" for movement observe for the release:
+# an honest player snapped back or refused costs more than a cheat getting through.
+positionClaimCheck = "observe"   # ships "enforce": ActorAI position claims with no cause seen
+sameCellJump = "observe"         # ships "enforce": same-cell jumps over 1024 u with nothing to explain them
+msgsBurst = 300                  # = default; 5 s of msgsPerSec so a lag spike's backlog is not a kick
+
+[engine]
+pin = "<ENGINE_HASH>"            # or OMW_ENGINE_PIN; empty = the first client defines the standard
+enforce = "refuse"               # a WRONG pin refuses everyone: check it against the served engine
+
+[auth]
+requireSso = true                # password sign-in reaches only loopback/harness anyway
+
+[auth.google]
+enabled = true
+clientId = "<GOOGLE_CLIENT_ID>"
+redirectUri = "<PUBLIC_ORIGIN>/auth/google/callback"
+
+[auth.discord]
+enabled = true
+clientId = "<DISCORD_CLIENT_ID>"
+redirectUri = "<PUBLIC_ORIGIN>/auth/discord/callback"
+
+[locker]
+hosts = ["<PUBLIC_HOST>"]
+publicBase = "<PUBLIC_ORIGIN>"
+
+[admin]
+allowFrom = ["<OPERATOR_IP>"]    # never a private range
+dashboardToken = ""              # sign in to the dashboard with an account
+
+[server]
+# DECIDE. Nothing with the sim peer is measured (measuredCapacityPerRegion = 0): the cap is a guess.
+# The checker WARNs above 48. Raise only after OT3-308's soak.
+maxPlayers = 40
+
+[notifications]
+webhookUrl = "<WEBHOOK_URL>"     # an outage must reach someone; an events list must hold sim.outage_*
+
+[moderation]
+# OT3-336: appended to the ban message. Empty = "contact the operators" with no way to (WARN).
+appealContact = "<APPEAL_CONTACT>"
+
+# [metrics] enabled = true + token = "<METRICS_TOKEN>" if Prometheus scrapes it (a token is mandatory).
+
+# =============================================================================== DECIDE (OT3-535)
+# The recommended value is set; the digest number is in brackets.
+
+[login]
+allowRegistration = true         # a public release: anyone with a verified Google/Discord account
+
+[rules]
+# [A4] revive. Default false. Rec: true only if s204 and s205 passed in the OT3-407 gate run.
+downed = false
+
+[social]
+# [B5] who may inspect a character (name, level, class, worn gear): off | party | friends | all.
+# Ships "party"; rec "friends" for the beta. "all" is a WARN.
+inspect = "party"
+# [B5] summon a friend: ships false; on only after party travel (s435) is proven, with a fare near
+# the silt strider price. On with summonFare = 0 or an empty summonDenyCells is an ERROR.
+summonFriend = false
+# summonFare = 50  summonCooldownSec = 300  summonDenyCells = (default list: Dagoth Ur, prisons ...)
+
+[presence]
+# [B6] nameplate level: party | friends | all (ships "party"); friend cue on the plate (ships true).
+plateLevel = "party"
+friendCue = true
+
+[economy]
+# [B2] traded/dropped/put-away items declared back: observe (ships) | enforce | off.
+# Enforce for the beta only if the playtest shows no item.redeclared with a basis other than none.
+redeclareCheck = "observe"
+
+[sharing]
+killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outside the party loses the stage
+
+# [limits] coalesceWrites = true  [C1] one socket write per loop iteration (OT3-525); open, ships on.
+
+# =============================================================================== LEAVE
+# Shipping defaults that are right for the release; listed so nobody changes them by accident.
+# The checker reports any of them moved (checks.mode / product.changed / the rule named).
+#
+# Test switches (ERROR when on):
+# [login]  allowHarnessAuth = false   [limits] harness = false   [engine] refuseTestBuilds = true
+# [dev]    bots = 0                   [phases] soakVariantsPerCell = 0
+# Outcome checks (OT3-421; observe = counted, never refused):
+# [limits] cureCheck, pickpocketCheck, factionCheck, castCheck, progressCheck, spellCheck,
+#          reachCheck, doorLinkCheck, peerRecordIdCheck, itemSourceCheck = "observe"
+# [rules]  fineGuardCheck = "observe"
+# [sharing] questEffectCheck = "observe", scriptClasses = false, peerStoryIsolation = true
+# Enforced because they refuse only what cannot be honest:
+# [economy] merchantGoldCheck = "enforce", refuseUnownedPuts = true, containTrade = true
+# Product (decided):
+# [rules]  pvp = false, duels = true      a duel both accepted is the only player damage
+# [rules]  thiefShout = true              a reported theft's witness shouts "Thief!" (OT3-510)
+# [rules]  restSky = "shared"             one sun for everyone
+# [rules]  playerCollision = "off"        strangers do not block doorways
+# [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
+# [economy] merchantPurse = "character"   each character its own merchant purse
+# [economy] handUnlocksShared = false     a lock one player opened stays locked for others (OT3-381)
+# [sharing] ownLocalScripts = ["pub_*"]   publicans' rent scripts filed per character
+# [setup]  singlePlayer = true            the front page offers single player
+# Capacity and hygiene:
+# [limits] maxVisiblePlayers = 50         0 = no cap (WARN)
+# [limits] peerCrashQuarantine = true     a crash-the-peer input is cut off after two crashes
+# [phases] requireMatchingTables = true   refuse players while the tables do not fit the content list
+# [persist] viewIdleDays = 60             idle characters' per-cell copies pruned after 60 days
+# Scale-out, OFF for the release (unproven; the checker WARNs when on):
+# [gateway.layers] enabled = false, hubCells = []   (hubCells without layers is an ERROR)
+# [simPeer.cluster] enabled = false
+# [[simPeer.remotePeers]] none; [simPeer] wsUrl = "" (loopback)
+# Sim peer recovery (README "When the sim peer dies"):
+# [simPeer] recoverRetryMinSec 60 / recoverRetryMaxSec 300 / misconfigRetrySec 900,
+#           refuseJoinsAfterSec 120, outageGraceSec 300, exitAfterUnsimulatedSec 3600,
+#           alertAfterRecoveringSec 600, slowRestart = false
+# [content] enforce = "names"             same content list or no join

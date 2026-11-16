@@ -141,6 +141,18 @@ allowRegistration = true
 killEffectCheck = "observe"
 # [limits] cureCheck and positionClaimCheck are set above, in [limits].
 
+[social]
+# OT3-450 / OT3-535 B5. Inspect: off | party | friends | all (ships "party"; "all" is a WARN).
+inspect = "party"
+# Summon a friend: ships false; on only after party travel (s435) is proven. On with
+# summonFare = 0 or an empty summonDenyCells is an ERROR.
+summonFriend = false
+
+[presence]
+# OT3-504 / OT3-535 B6: nameplate level party | friends | all; friend cue on the plate.
+plateLevel = "party"
+friendCue = true
+
 # =============================================================================== LEAVE
 # Defaults that are right for the playtest; listed so nobody changes them by accident.
 #
@@ -180,3 +192,16 @@ killEffectCheck = "observe"
 # [setup]  singlePlayer = true           only the front-page card
 # [phases] defaults; soakVariantsPerCell = 0 (test only)
 # [dev]    bots = 0
+# Added since the 2026-11-09 build (OT3-327; the checker reports any of them moved):
+# [rules]  thiefShout = true             a reported theft's witness shouts "Thief!" (OT3-510)
+# [economy] handUnlocksShared = false    a lock one player opened stays locked for others (OT3-381)
+# [sharing] ownLocalScripts = ["pub_*"]  publicans' rent scripts filed per character
+# [limits] pickpocketCheck, doorLinkCheck, peerRecordIdCheck, spellCheck, progressCheck = "observe"
+# [limits] maxVisiblePlayers = 50        0 = no cap (WARN)
+# [limits] peerCrashQuarantine = true    a crash-the-peer input is cut off after two crashes
+# [limits] coalesceWrites = true         OT3-525, open decision (OT3-535 C1); ships on
+# [phases] requireMatchingTables = true  refuse players while the tables do not fit the content list
+# [persist] viewIdleDays = 60            idle characters' per-cell copies pruned after 60 days
+# [moderation] appealContact = ""        INFO here; the production profile WARNs when empty
+# [gateway.layers] enabled = false, hubCells = []   unproven; hubCells without layers is an ERROR
+# [simPeer.cluster] enabled = false; no [[simPeer.remotePeers]]; [simPeer] wsUrl = "" (loopback)

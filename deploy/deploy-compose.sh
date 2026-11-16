@@ -31,6 +31,7 @@
 #   CONFIG_PATH   remote host path of the config.toml the peer container mounts (optional; e.g.
 #               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
 #   CONFIG_PROFILE  playtest or production (default production)
+#               (overlays: deploy/config.production.example.toml, deploy/config.playtest.example.toml)
 #
 # Pre-flight, before anything running is touched (OT3-322): the tags about to be shipped get the
 # same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
