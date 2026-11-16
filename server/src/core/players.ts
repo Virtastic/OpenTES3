@@ -7,6 +7,7 @@ import type { DisconnectCode } from '../proto/session';
 import type { JsLike } from '../proto/lser';
 import type { PlayerPose } from '../proto/movement';
 import { log } from '../log';
+import { fanOut } from '../proto/fanout';
 import { Interest } from '../world/interest';
 
 export interface Peer {
@@ -405,7 +406,7 @@ export class Roster {
       player.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
       return false;
     }
-    for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
+    fanOut({ id: player.id, name: player.name }, (b) => { for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', b); });
     return true;
   }
   /** OT3-322 (L4): a moderator mute (Social.isMuted(SERVER_MUTER, acct)), set in server.ts. */
@@ -471,7 +472,7 @@ export class Roster {
     // the join broadcast is suppressed only for the peer's own arrival, and the peer is
     // filtered out of every roster others receive.
     if (!player.system)
-      for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', { id: player.id, name: player.name });
+      fanOut({ id: player.id, name: player.name }, (b) => { for (const p of this.inWorld()) p.peer.sendEvent('PlayerJoinWorld', b); });
     player.peer.sendEvent('PlayerList', {
       players: this.humansInWorld().map((p) => ({ id: p.id, name: p.name })),
     });
@@ -497,6 +498,6 @@ export class Roster {
   }
 
   announceLeave(id: number): void {
-    for (const p of this.inWorld()) p.peer.sendEvent('PlayerLeaveWorld', { id });
+    fanOut({ id }, (b) => { for (const p of this.inWorld()) p.peer.sendEvent('PlayerLeaveWorld', b); });
   }
 }

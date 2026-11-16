@@ -14,6 +14,7 @@ import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
 import { serverWhisper } from './chat';
+import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS } from './itemsource';
@@ -149,9 +150,11 @@ function recordId(v: LValue | undefined): string | undefined {
 // every avatar). Everyone else learns it on entering view (sendLooks, from the cell change).
 // OT3-509: from the interest index (the viewers and the peers), not a walk of the whole roster.
 function relayToViewers(roster: Roster, of: Player, name: string, body: JsLike): void {
-  let self = false;
-  roster.viewersAndPeers(of.cellKey, (p) => { if (p.id === of.id) self = true; p.peer.sendEvent(name, body); });
-  if (!self && of.inWorld) of.peer.sendEvent(name, body);
+  fanOut(body, (b) => { // OT3-452: one encoding for every viewer
+    let self = false;
+    roster.viewersAndPeers(of.cellKey, (p) => { if (p.id === of.id) self = true; p.peer.sendEvent(name, b); });
+    if (!self && of.inWorld) of.peer.sendEvent(name, b);
+  });
 }
 
 /** Hand `to` the stored appearance + equipment of `of` (the two coming into view of each other). */
@@ -2217,8 +2220,10 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-509: ...every other client IN VIEW (MP_AvatarActiveSpells drops an op for a player it
   // has no puppet of), and the peer. It went to the whole world: a potion in Balmora was a
   // message to everyone in Vvardenfell, and a roster walk per diff.
-  const op = { id: player.id, add, remove };
-  ctx.roster.viewersAndPeers(player.cellKey, (other) => { if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', op); });
+  // OT3-452: one body, encoded once for every recipient.
+  fanOut({ id: player.id, add, remove }, (op) => ctx.roster.viewersAndPeers(player.cellKey, (other) => {
+    if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', op);
+  }));
   return true;
 }
 

@@ -20,6 +20,7 @@ import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type 
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
+import { fanOut } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
@@ -1126,21 +1127,21 @@ export class WorldState {
   // holds it -- never a scan of the whole roster.
   private relayCell(cellKey: string, name: string, body: JsLike, skip?: (p: Player) => boolean): void {
     const refKey = this.viewerFacts ? factRelayRef(name, body) : undefined;
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+    fanOut(body, (b) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (skip?.(p)) return; // OT3-272: a door swing a viewer's lock fact rules out
       // OT3-266: a shared change to a ref the viewer holds a fact about must not overwrite the
       // fact on their screen (the doc still records it for everyone else and the base).
       if (refKey !== undefined && factGoverns(this.factsFor(p, cellKey)?.[refKey], name, cellKey)) return;
-      p.peer.sendEvent(name, body);
-    });
+      p.peer.sendEvent(name, b);
+    }));
   }
 
   // Actor relays exclude the sender: the holder simulates locally and doesn't puppet its
   // own actors.
   private relayCellExcept(cellKey: string, exceptId: number, name: string, body: JsLike, actorOnly = false): void {
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      if (p.id !== exceptId && (!actorOnly || actorStreamed(p))) p.peer.sendEvent(name, body);
-    });
+    fanOut(body, (b) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+      if (p.id !== exceptId && (!actorOnly || actorStreamed(p))) p.peer.sendEvent(name, b);
+    }));
   }
 
   // ------------------------------------------------- OT3-267: phases on the actor stream
@@ -1298,10 +1299,10 @@ export class WorldState {
     if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
     // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
     const phased = this.phaseStream.phased(tagCell);
-    this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
+    fanOut(body, (b) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId || !actorStreamed(p) || (phased && !this.refPresentFor(p, tagCell, refKey))) return;
-      p.peer.sendEvent(name, body);
-    });
+      p.peer.sendEvent(name, b);
+    }));
   }
 
   // ------------------------------------------------- OT3-268: phase-only variants (phase/variants.ts)

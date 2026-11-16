@@ -11,6 +11,7 @@
 
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import { lToJs, str } from '../proto/lser';
+import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
 import { WorldClock } from './worldtime';
 import { WeatherRegions } from './weather';
@@ -205,7 +206,7 @@ export class WorldM7 {
   }
 
   private broadcast(name: string, body: JsLike): void {
-    for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent(name, body);
+    fanOut(body, (b) => { for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent(name, b); });
   }
 
   // OT3-112: JAIL IS A SERVER TIMER, NOT A REST. One player's sentence never moves the shared

@@ -28,6 +28,7 @@ import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
 import type { KillEffects } from './killeffects';
 import { metrics } from '../metrics';
+import { fanOut } from '../proto/fanout';
 // OT3-278 (wire audit): bounds for client-declared standing. Vanilla faction reputation stays in
 // the hundreds; a bounty past ten million is no crime spree a player can commit.
 const MAX_FACTION_REP = 100_000;
@@ -331,7 +332,7 @@ export class Quests {
   // Relays exclude the sender: it already applied the change locally, and clients seed
   // their diff caches from applied state (the §M6 echo guard).
   private relayAll(exceptId: number, name: string, body: JsLike): void {
-    for (const p of this.ctx.roster.inWorld()) if (p.id !== exceptId) p.peer.sendEvent(name, body);
+    fanOut(body, (b) => { for (const p of this.ctx.roster.inWorld()) if (p.id !== exceptId) p.peer.sendEvent(name, b); });
   }
 
   // WHO A PEER WRITE BELONGS TO (OT3-19). The peer runs ONE MWScript state for the whole world,
@@ -355,13 +356,15 @@ export class Quests {
   // avatar stands elsewhere, and an NPC's locals written in one of them must reach the
   // engine that runs that NPC's script (backlog 222).
   private relayCell(cellKey: string, exceptId: number, name: string, body: JsLike, skip?: (p: Player) => boolean): void {
-    for (const p of this.ctx.roster.inWorld()) {
-      if (p.id === exceptId) continue;
-      if (skip?.(p) === true) { metrics.memberVarIsolation.inc({ result: 'own_not_overwritten' }); continue; }
-      // (prod 2026-10-26) No script locals into a character still in creation: see memberVar.
-      if (p.inChargen === true) continue;
-      if (cellsVisible(p.cellKey, cellKey) || (p.system === true && this.ctx.holderOf?.(cellKey) === p.id)) p.peer.sendEvent(name, body);
-    }
+    fanOut(body, (b) => {
+      for (const p of this.ctx.roster.inWorld()) {
+        if (p.id === exceptId) continue;
+        if (skip?.(p) === true) { metrics.memberVarIsolation.inc({ result: 'own_not_overwritten' }); continue; }
+        // (prod 2026-10-26) No script locals into a character still in creation: see memberVar.
+        if (p.inChargen === true) continue;
+        if (cellsVisible(p.cellKey, cellKey) || (p.system === true && this.ctx.holderOf?.(cellKey) === p.id)) p.peer.sendEvent(name, b);
+      }
+    });
   }
 
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {

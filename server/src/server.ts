@@ -108,6 +108,7 @@ import { LockerSessionStore, AdminSessionStore } from './auth/identities';
 import { IpConnTracker, IpRateLimiter } from './net/ratelimit';
 import { disconnectMsg } from './proto/session';
 import { log, logHistory } from './log';
+import { fanOut } from './proto/fanout';
 import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
@@ -688,7 +689,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       else roster.get(target)?.peer.sendEvent('ChatMessage', msg);
     },
     sendEvent: (target, name, body) => {
-      if (target === 'all') for (const p of roster.inWorld()) p.peer.sendEvent(name, body);
+      if (target === 'all') fanOut(body, (b) => { for (const p of roster.inWorld()) p.peer.sendEvent(name, b); });
       else roster.get(target)?.peer.sendEvent(name, body);
       // A RESURRECT IS ALSO THE PEER'S BUSINESS. The respawn plugin addresses the player; the
       // peer's avatar body for that player is still DEAD, and its next bar report (hp 0)

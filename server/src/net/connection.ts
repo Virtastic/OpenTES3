@@ -28,9 +28,10 @@ import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
 import { socketRttMs } from './ws';
 import { netDelayFromEnv } from './netdelay';
-import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
+import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
+import { eventPayload } from '../proto/fanout';
 import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
@@ -136,7 +137,7 @@ import type { BanStore } from '../persist/banstore';
 import type { ResumeStore, ResumeTicket } from '../core/resume';
 import type { LoginTicketStore, SessionIndex } from '../auth/identities';
 import type { PlayerStore, PlayerDoc } from '../persist/playerstore';
-import { lserDecode, lserEncode, jsToL, lToJs, LserError, type JsLike, type LValue, type LTable } from '../proto/lser';
+import { lserDecode, lToJs, LserError, type JsLike, type LValue, type LTable } from '../proto/lser';
 import { parseObjRef } from '../proto/ref';
 import {
   parseSessionMessage,
@@ -492,7 +493,8 @@ export class Connection implements Peer {
     if (this.ws.readyState !== this.ws.OPEN) return;
     // OT3-81: a custom record travels once, ahead of the first event that mentions it.
     if (this.player && name !== 'RecordsSync' && name !== 'RecordCreateAck') this.ctx.m7.deliverRecords(this.player, body);
-    this.wsSend(packEvent(++this.outSeq, name, lserEncode(jsToL(body))));
+    // OT3-452: a shared() body is encoded once per fan-out; only the envelope is per recipient.
+    this.wsSend(packEnvelope(MSG_EVENT, ++this.outSeq, eventPayload(name, body)));
   }
 
   // Bytes `ws` is holding for this client because it has not read them yet. Read through a

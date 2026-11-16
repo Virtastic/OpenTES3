@@ -3,6 +3,7 @@
 // ChatSend -> ChatMessage broadcast. The channel is explicit on the wire; a "/" line is plain chat.
 
 import type { LValue } from '../proto/lser';
+import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
 import type { Moderation } from './moderation';
 
@@ -162,11 +163,13 @@ export function broadcastChat(
   isMuted?: (listenerAcct: string, speakerAcct: string) => boolean,
   speakerAcct?: string,
 ): void {
-  for (const p of roster.inWorld()) {
-    if (isMuted && speakerAcct !== undefined && p.accountKey !== speakerAcct
-      && isMuted(p.accountKey, speakerAcct)) continue;
-    p.peer.sendEvent('ChatMessage', msg);
-  }
+  fanOut(msg, (m) => { // OT3-452: one encoding for every listener
+    for (const p of roster.inWorld()) {
+      if (isMuted && speakerAcct !== undefined && p.accountKey !== speakerAcct
+        && isMuted(p.accountKey, speakerAcct)) continue;
+      p.peer.sendEvent('ChatMessage', m);
+    }
+  });
 }
 
 export function serverWhisper(player: Player, text: string): void {
@@ -327,17 +330,21 @@ export function handleChatSend(
     }
     // OT3-124: one pass with a Set; includes() per recipient was O(N^2) on world chat.
     const audience = new Set(members);
-    for (const p of ctx.roster.inWorld()) {
-      if (!audience.has(p.accountKey)) continue;
-      if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
-      p.peer.sendEvent('ChatMessage', msg);
-    }
+    fanOut(msg, (m) => {
+      for (const p of ctx.roster.inWorld()) {
+        if (!audience.has(p.accountKey)) continue;
+        if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
+        p.peer.sendEvent('ChatMessage', m);
+      }
+    });
   } else if (channel === 'novice') {
-    for (const p of ctx.roster.inWorld()) {
-      if (ctx.noviceOk?.(p) !== true) continue;
-      if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
-      p.peer.sendEvent('ChatMessage', msg);
-    }
+    fanOut(msg, (m) => {
+      for (const p of ctx.roster.inWorld()) {
+        if (ctx.noviceOk?.(p) !== true) continue;
+        if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
+        p.peer.sendEvent('ChatMessage', m);
+      }
+    });
   } else if (channel === 'say' && ctx.sayProximity === true) {
     // PROXIMITY say — opt-in per deployment. Shouting across the province is what makes a
     // crowded chat box unreadable. In a private or party world the opposite is
@@ -356,12 +363,14 @@ export function handleChatSend(
 // OT3-509: a proximity line (say, an emote) reaches the speaker and the players in view of them,
 // from the interest index: it walked the whole roster per line.
 function sayNear(ctx: ChatContext, player: Player, msg: ChatMessageBody): void {
-  let self = false;
-  const hear = (p: Player): void => {
-    if (p.id === player.id) self = true;
-    else if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) return;
-    p.peer.sendEvent('ChatMessage', msg);
-  };
-  if (player.cellKey !== undefined) ctx.roster.interest.near(player.cellKey, hear);
-  if (!self && player.inWorld) player.peer.sendEvent('ChatMessage', msg);
+  fanOut(msg, (m) => { // OT3-452: one encoding for every listener
+    let self = false;
+    const hear = (p: Player): void => {
+      if (p.id === player.id) self = true;
+      else if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) return;
+      p.peer.sendEvent('ChatMessage', m);
+    };
+    if (player.cellKey !== undefined) ctx.roster.interest.near(player.cellKey, hear);
+    if (!self && player.inWorld) player.peer.sendEvent('ChatMessage', m);
+  });
 }
