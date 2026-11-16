@@ -907,10 +907,15 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     };
     // A REAL key HELD (W to walk, a strafe, sneak): keyDown, the hold, keyUp -- what a player's
     // finger does. key(def) is a tap; walking needs the key down for the whole stride.
-    handle.keyHold = async (def, ms) => {
+    // opts.until (OT3-604): a predicate polled every 100 ms that lets go EARLY (ms is then the
+    // cap) -- a hold timed off the server, not off a client that may run at 0.3 fps.
+    handle.keyHold = async (def, ms, opts = {}) => {
       const base = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode };
       await bsend('Input.dispatchKeyEvent', { type: 'keyDown', text: def.text ?? def.key, ...base }, sessionId);
-      await new Promise((r) => setTimeout(r, ms));
+      if (typeof opts.until === 'function') {
+        const end = Date.now() + ms;
+        while (Date.now() < end && !(await opts.until())) await new Promise((r) => setTimeout(r, 100));
+      } else await new Promise((r) => setTimeout(r, ms));
       await bsend('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, sessionId);
     };
     // A RAW MOUSE BUTTON on the game canvas, which is how you attack.

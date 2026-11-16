@@ -14,8 +14,12 @@
 //   player.leave_world for B. A was then up, so "held ended, bleed runs" could never come. The
 //   drop is now timed off the SERVER's downed.revive_start, the hold is 15 s (7-13 s of margin
 //   instead of 3 s), and the bleed-out 90 s so the slow clients cannot bleed A out mid-scenario.
+// OT3-604 (sweep 4, 34ad269c): got past the drop, then C was never prompted. C stood 600 u west
+//   of the body; bToBody's face: ran before the snap had landed (0.3 fps), so C faced east and
+//   arrived 70 u EAST of A with A behind it. bToBody now waits for the snap and aims from there.
+//   C holds until the server completes the revive (a fixed hold could end short on its clock).
 import assert from 'node:assert/strict';
-import { DOWNED_RULES, BOOT, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, reviverState } from './_downed.mjs';
+import { DOWNED_RULES, BOOT, SPACE, STEP, twoPlayers, downA, bToBody, downedOf, reviverState, serverEvents } from './_downed.mjs';
 
 const HOLD_SEC = 15;
 export const serverRules = DOWNED_RULES
@@ -73,10 +77,10 @@ export default async function run(ctx) {
 
   // ---- C revives A ---------------------------------------------------------------------
   await bToBody(ctx, { a, b: c, idA });
-  await c.keyHold(SPACE, (HOLD_SEC + 0.6) * 1000);
-  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 8_000, 'A is up: C revived them');
+  await c.keyHold(SPACE, (HOLD_SEC + 15) * 1000, { until: () => serverEvents(ctx, 'downed.revived', idA).length > 0 });
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 15_000, 'A is up: C revived them');
   assert.ok(/downed\.revived[^\n]*"method":"hold"/.test(ctx.serverLogTail(1e9)), 'the server logged the hold revive');
-  await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'A alive');
+  await a.waitFor('Number(window.omw.state.hp||"0") > 0', 15_000, 'A alive');
 
   // ---- one death event per down --------------------------------------------------------
   const deaths = deathsOf(ctx, idA) - deaths0;

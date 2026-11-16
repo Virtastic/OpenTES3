@@ -77,13 +77,49 @@ export async function downA(ctx, { a, b, idA }, opts = {}) {
 }
 
 // B stands right beside the body and looks at it (the prompt must appear).
+// OT3-604: frame-rate tolerant. snapto is a global event and the teleport lands two or more
+// frames later, and face: aims from self.position WHEN THE COMMAND IS READ. The old fixed 1.5 s
+// sleep was shorter than two frames of a 2-lane sweep (0.25-0.5 fps), so the face ran from the
+// pre-snap spot: s221's C came from 600 u west, faced east, landed 70 u EAST of the body with it
+// behind them, and the prompt's facing test could never pass (sweep 4, both attempts). So: wait
+// until the reviver's own pose says it is there, aim at the body where the SERVER put it (what
+// the prompt measures from), and aim again if the prompt is slow (a turn is two frames too).
 export async function bToBody(ctx, { a, b, idA }) {
   const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
-  await b.cmd(`snapto:${Math.round(pa.x + 70)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
-  await ctx.sleep(1_500);
-  await b.cmd(`face:${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z)}`);
-  await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`, 10_000, 'B is prompted to revive A')
-    .catch(async (e) => { throw new Error(`${e.message}\n${await reviverState(b)}`); });
+  const tx = Math.round(pa.x + 70), ty = Math.round(pa.y), tz = Math.round(pa.z + 8);
+  const there = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-${tx},p.y-${ty})<40;})()`;
+  await b.cmd(`snapto:${tx},${ty},${tz}`);
+  await b.waitFor(there, 15_000, 'the reviver stands at the body (snap landed)').catch(async () => {
+    await b.cmd(`snapto:${tx},${ty},${tz}`); // a snap lost to a teleport in flight: once more
+    await b.waitFor(there, 30_000, 'the reviver stands at the body (snap landed)');
+  });
+  // The body where the server said it went down (B's marker), else A's own pose.
+  const mark = ((await downedOf(b)).others || []).find((o) => o.id === idA);
+  const at = mark && (mark.x || mark.y) ? mark : pa;
+  const face = () => b.cmd(`face:${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`);
+  const prompted = `(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`;
+  const fail = async (e) => {
+    const pose = await b.eval('window.omw.state.pose||"null"').catch(() => '?');
+    throw new Error(`${e.message}\n${await reviverState(b)}\nreviver pose=${pose} body=${JSON.stringify({ x: at.x, y: at.y, z: at.z })}`);
+  };
+  await face();
+  await b.waitFor(prompted, 15_000, 'B is prompted to revive A').catch(async () => {
+    await face();
+    await b.waitFor(prompted, 15_000, 'B is prompted to revive A').catch(fail);
+  });
+}
+
+// Server log events as objects (with ts in ms), for timings on the server's clock.
+export function serverEvents(ctx, event, id) {
+  const out = [];
+  for (const line of String(ctx.serverLogTail(1e9)).split('\n')) {
+    if (!line.includes(`"event":"${event}"`)) continue;
+    try {
+      const o = JSON.parse(line);
+      if (o.event === event && (id === undefined || o.id === id)) out.push({ ...o, t: Date.parse(o.ts) });
+    } catch { /* not a JSON line */ }
+  }
+  return out;
 }
 
 // OT3-278: what B's client saw, for a failure message -- the UI mode (no prompt and no hold in
