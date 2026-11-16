@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join as pjoin } from 'node:path';
 import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
-import { ChatLog, ReportStore, type ChatLine, type ReportDoc } from '../src/core/moderation';
+import { ChatLog, ReportStore, LOG_BUDGET_BURST, LOG_BUDGET_PER_HOUR, LOG_ELIDED_ROW_MS, type ChatLine, type ReportDoc } from '../src/core/moderation';
 import { deleteAccount } from '../src/persist/erase';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -151,6 +151,45 @@ test('retention prunes chat lines older than retentionDays', async (t) => {
   // window survives and everything older is gone, with no rounding to whole files.
   const kept = readChatLog(dataDir).map((l) => l.text).sort();
   assert.deepEqual(kept, ['d0', 'd1', 'd3'].sort());
+});
+
+// OT3-583: the durable log took every line at the connection's chat rate: 5 whispers a second of
+// 1024 characters for an hour is 18 MB (430 MB a day), kept for retentionDays. One account's
+// stored bytes are now a budget; what is left out is counted on an 'elided' row.
+test('OT3-583: a whisper flood cannot grow the durable log past the account budget', async (t) => {
+  void t;
+  const dataDir = tmpDataDir();
+  const log = new ChatLog(dataDir, { chatLog: true, retentionDays: 14, contextLines: 5 });
+  const t0 = Date.now() - 3_600_000;
+  const big = 'x'.repeat(1024);
+  const FLOOD = 18_000; // 5 lines/s for an hour
+  for (let i = 0; i < FLOOD; i += 1) {
+    log.record({ ts: new Date(t0 + i * 200).toISOString(), playerId: 1, account: 'spam', name: 'Spam', channel: 'whisper', text: big });
+    // An honest player talking through the same hour: every one of their lines is kept.
+    if (i % 300 === 0) {
+      log.record({ ts: new Date(t0 + i * 200).toISOString(), playerId: 2, account: 'honest', name: 'Honest', channel: 'whisper', text: `hello ${i / 300}` });
+    }
+  }
+  await log.drain();
+  const rows = readChatLog(dataDir);
+  const spam = rows.filter((l) => l.account === 'spam');
+  const stored = spam.reduce((n, l) => n + Buffer.byteLength(l.text), 0);
+  assert.ok(stored <= LOG_BUDGET_BURST + LOG_BUDGET_PER_HOUR + 4096,
+    `the flood stored ${stored} bytes (was ${FLOOD * 1024} before the budget)`);
+  // The first lines are evidence and are kept whole; the rest are counted, not lost silently.
+  const kept = spam.filter((l) => l.channel === 'whisper');
+  assert.ok(kept.length >= 200 && kept.every((l) => l.text === big), `kept ${kept.length} whole lines`);
+  const elided = spam.filter((l) => l.channel === 'elided');
+  assert.ok(elided.length >= 1 && elided.length <= Math.ceil(3_600_000 / LOG_ELIDED_ROW_MS) + 1, `${elided.length} elided rows`);
+  const counted = elided.reduce((n, l) => n + Number(/^\[(\d+) line/.exec(l.text)?.[1] ?? NaN), 0);
+  assert.equal(kept.length + counted, FLOOD, 'every flooded line is either stored or counted');
+  assert.equal(rows.filter((l) => l.account === 'honest' && l.channel === 'whisper').length, 60);
+  // /chatlog shows the moderator the gap.
+  assert.ok((await log.readRecent(120, 'spam')).some((l) => l.channel === 'elided'));
+  // The budget refills: after a quiet day the account's next line is stored again.
+  log.record({ ts: new Date(t0 + 90_000_000).toISOString(), playerId: 1, account: 'spam', name: 'Spam', channel: 'whisper', text: 'sorry' });
+  await log.drain();
+  assert.ok(readChatLog(dataDir).some((l) => l.account === 'spam' && l.text === 'sorry'));
 });
 
 test('readRecent windows by minutes and filters by player', async (t) => {

@@ -77,7 +77,7 @@ export interface ChatLine {
   playerId: number;
   account: string; // lower-cased account key
   name: string; // display casing at the time the line was sent
-  channel: string; // 'say' | 'server' | 'whisper' | 'command'
+  channel: string; // 'say' | 'server' | 'whisper' | 'command' | 'elided' (OT3-583: a count of lines left out)
   text: string;
 }
 
@@ -108,6 +108,19 @@ const DAY_MS = 86_400_000;
 // OT3-497: a quarantine lifts itself after a day unless staff lift it sooner (or it is re-earned).
 export const QUARANTINE_TTL_MS = DAY_MS;
 const RING_DEPTH = 500;
+
+// OT3-583: what one account may add to the DURABLE log. Every line a player types is recorded
+// (whispers, say, party, commands), and the only bound was the connection's chat rate: 5 lines/s
+// of 1024 characters is about 430 MB a day per spammer, kept for retentionDays. Each account
+// now has a byte budget: LOG_BUDGET_BURST bytes at once, refilled at LOG_BUDGET_PER_HOUR (about
+// 1.8 MB a day at most; conversation is a few KB an hour). A line past the budget is counted,
+// not stored: one 'elided' row per LOG_ELIDED_ROW_MS says how many lines and bytes were left
+// out, so a moderator still sees that (and when) the account flooded.
+export const LOG_BUDGET_BURST = 256 * 1024;
+export const LOG_BUDGET_PER_HOUR = 64 * 1024;
+export const LOG_ELIDED_ROW_MS = 10 * 60_000;
+const LOG_ROW_OVERHEAD = 96; // ts, name, channel and the row itself: an empty line is not free
+interface LogBudget { tokens: number; at: number; gap?: { at: number; lines: number; bytes: number; rowId?: number } }
 
 function dayKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -141,6 +154,7 @@ export class ChatLog {
   private readonly db: DatabaseSync;
   private readonly ring: ChatLine[] = [];
   private queue: Promise<void> = Promise.resolve();
+  private readonly budgets = new Map<string, LogBudget>(); // OT3-583, by account
 
   constructor(
     dataDir: string,
@@ -175,7 +189,52 @@ export class ChatLog {
     // when the durable log is off.
     if (this.ring.length > Math.max(this.cfg.contextLines, RING_DEPTH)) this.ring.shift();
     if (!this.cfg.chatLog) return;
+    if (!this.withinBudget(line)) return;
     this.enqueue(async () => this.insert(line));
+  }
+
+  // OT3-583: true when the line fits the account's byte budget. A line that does not is counted
+  // on the account's current 'elided' row (written once, then updated in place: the row does not
+  // grow with the flood). The clock is the line's own ts, as for the row.
+  private withinBudget(line: ChatLine): boolean {
+    const now = Date.parse(line.ts);
+    const cost = Buffer.byteLength(line.text) + LOG_ROW_OVERHEAD;
+    let b = this.budgets.get(line.account);
+    if (!b) {
+      // ponytail: one entry per account that ever typed; drop the refilled ones past 10k.
+      if (this.budgets.size > 10_000) {
+        for (const [k, v] of this.budgets) {
+          if ((now - v.at) * LOG_BUDGET_PER_HOUR / 3_600_000 + v.tokens >= LOG_BUDGET_BURST) this.budgets.delete(k);
+        }
+      }
+      b = { tokens: LOG_BUDGET_BURST, at: now };
+      this.budgets.set(line.account, b);
+    }
+    if (now > b.at) {
+      b.tokens = Math.min(LOG_BUDGET_BURST, b.tokens + (now - b.at) * LOG_BUDGET_PER_HOUR / 3_600_000);
+      b.at = now;
+    }
+    if (b.tokens >= cost) {
+      b.tokens -= cost;
+      return true;
+    }
+    if (!b.gap || now - b.gap.at >= LOG_ELIDED_ROW_MS) b.gap = { at: now, lines: 0, bytes: 0 };
+    const gap = b.gap;
+    gap.lines += 1;
+    gap.bytes += Buffer.byteLength(line.text);
+    const text = `[${gap.lines} line(s), ${gap.bytes} bytes not logged: over this account's log budget]`;
+    this.enqueue(async () => {
+      if (gap.rowId === undefined) {
+        const r = this.db
+          .prepare(`INSERT INTO chat_lines (tsMs, ts, playerId, account, name, channel, text)
+                    VALUES (?, ?, ?, ?, ?, 'elided', ?)`)
+          .run(now, line.ts, line.playerId, line.account, line.name, text);
+        gap.rowId = Number(r.lastInsertRowid);
+      } else {
+        this.db.prepare('UPDATE chat_lines SET text = ? WHERE id = ?').run(text, gap.rowId);
+      }
+    });
+    return false;
   }
 
   // Last N lines seen by THIS process.
