@@ -82,7 +82,7 @@
     fetch('/clientlog', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ session: 'door', lines: ['[preflight] door refused: ' + unsupported + ' ua=' + String(navigator.userAgent).slice(0, 200)] }) }).catch(() => {});
     $('#options').innerHTML = '<div class="note err" role="alert">' + UNSUPPORTED[unsupported] + '</div>'
-      + '<button class="btn" type="button" id="copyLink">Copy this link</button>';
+      + '<button class="btn mw-button" type="button" id="copyLink">Copy this link</button>';
     const copy = $('#copyLink');
     copy.onclick = async () => {
       try { await navigator.clipboard.writeText(location.href); copy.textContent = 'Link copied'; }
@@ -111,9 +111,10 @@
 
   let out = '';
   if (providers.length) {
-    for (const p of providers) {
-      out += `<a class="prov" href="/auth/${esc(p)}/start">${ICONS[p] || ''}<span>Continue with ${NICE[p]}</span></a>`;
-    }
+    // The theme's large buttons, the first (Google, in NICE's order) as the primary one.
+    providers.forEach((p, i) => {
+      out += `<a class="prov mw-button mw-button-large${i ? '' : ' mw-button-primary'}" href="/auth/${esc(p)}/start">${ICONS[p] || ''}<span>Continue with ${NICE[p]}</span></a>`;
+    });
   }
   box.innerHTML = out;
   // Remembered for a refused 'state' (below): the link that was clicked.

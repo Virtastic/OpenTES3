@@ -42,6 +42,8 @@ export const TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  // The sign-in page's theme fonts (web/ui/fonts: OpenMW's OFL Mystic Cards and Demonic Letters).
+  '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json',
   '.json': 'application/json',

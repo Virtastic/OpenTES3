@@ -94,7 +94,7 @@ test('groundcover: modlib\'s tri-state, shown with why ("set by you" / "because 
   assert.deepEqual(J(U.groundcover(modlib, { file: 'Lawn.esp', groundcover: true })), { on: true, why: 'set', text: 'set by you' });
 });
 
-test('the page: keyboard reorder with announcements, labelled controls, no new look', opts, () => {
+test('the page: keyboard reorder with announcements, labelled controls, the shared theme', opts, () => {
   assert.match(html, /aria-live="assertive"/);
   assert.match(html, /'Move ' \+ m\.name \+ ' up'/);
   assert.match(html, /'Move ' \+ m\.name \+ ' down'/);
@@ -106,15 +106,17 @@ test('the page: keyboard reorder with announcements, labelled controls, no new l
   assert.match(html, /M\.movePlugin\(doc, i, j, to\)/);
   assert.match(html, /p\.file \+ ' moved to position ' \+ \(to \+ 1\) \+ ' of ' \+ m\.plugins\.length/);
   assert.match(html, /<label for="pf-sel">/);
-  assert.match(html, /:focus-visible\{outline:2px solid var\(--gold\)/);
   assert.match(html, /@media \(max-width:520px\)/);
-  // The front page's tokens, verbatim.
+  // OT3-692: the shared Morrowind theme (play/ui, OT3-689), not a private copy of the launcher's
+  // tokens: it links the stylesheet, opts in with class="mw" (focus-visible comes from the theme),
+  // and the list and buttons are the theme's.
+  assert.match(html, /<link rel="stylesheet" href="\/ui\/omw-theme\.css">/);
+  assert.match(html, /<body class="mw">/);
+  assert.doesNotMatch(html, /:root\{/, 'colours come from the theme');
+  assert.match(html, /<ol class="mods mw-list mw-well" id="mods"/);
+  assert.match(html, /className: 'mw-button sm'/);
   const L = join(import.meta.dirname, '..', '..', 'play', 'launcher.html');
-  if (existsSync(L)) {
-    const root = (s: string) => /:root\{([\s\S]*?)\}/.exec(s)![1]!.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, '');
-    assert.equal(root(html), root(readFileSync(L, 'utf8')));
-    assert.match(readFileSync(L, 'utf8'), /<a id="sp-mods" class="btn btn-ghost" href="mods\.html">Mods<\/a>/);
-  }
+  if (existsSync(L)) assert.match(readFileSync(L, 'utf8'), /<a id="sp-mods" class="[^"]*" href="mods\.html">Mods<\/a>/);
   // 7z is named as not supported, with the reason.
   assert.match(html, /\.7z or \.rar must be unpacked first/);
   assert.match(html, /Remove all single-player mods and free/);

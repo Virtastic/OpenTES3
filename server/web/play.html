@@ -8,9 +8,9 @@
   options appear is driven by /auth/providers, i.e. by what the operator enabled in setup:
   nothing here needs configuring, and an option that is off simply is not shown.
 
-  Self-contained on purpose: one file, inline styles, no framework. It must render when
-  nothing else on the box works, because "the login page is down" is how every other
-  problem gets reported.
+  Self-contained on purpose: one file, no framework, and everything it loads comes from this
+  gateway (web/ui is its own copy of the page theme). It must render when nothing else on the
+  box works, because "the login page is down" is how every other problem gets reported.
 -->
 <html lang="en">
 <head>
@@ -27,163 +27,113 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="OpenTES3 - one shared Morrowind world, in your browser">
 <meta name="twitter:description" content="One persistent Morrowind world for every player. No install: sign in and play in your browser.">
+<!-- The Morrowind-style page theme (web/ui: a byte-identical copy of play/ui/omw-theme.css and
+     its OFL fonts, so this page looks right on a bare gateway with no engine container in front;
+     test/signin-theme.test.ts keeps the copies equal). -->
+<link rel="stylesheet" href="/admin/static/ui/omw-theme.css">
 <style>
-  /* Verbatim from play/launcher.html, so the page a player sees before the game and the
-     page they see inside it are the same product rather than two near misses. */
-  :root {
-    --ash: #0c0a09; --panel: #16110d; --panel-2: #1e1711; --line: #3a2e20;
-    --ink: #ece0c6; --muted: #a5987e; --faint: #7c705c;
-    --bronze: #8a6838; --bronze-hi: #c69a52; --gold: #d3a84e; --gold-hi: #eecb78;
-    --ember: #c65a2e; --err: #e0836a; --ok: #a9c48a;
-    --serif: "Hoefler Text", "Baskerville", "Palatino Linotype", Palatino, Georgia, serif;
-    --sans: "Optima", "Gill Sans", "Gill Sans MT", -apple-system, "Segoe UI", Roboto, sans-serif;
-  }
-  * { box-sizing: border-box; margin: 0; }
-  body {
-    min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    background-color: var(--ash);
-    color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; padding: 1rem;
-  }
-  /* The card, glyph, kicker, title and provider buttons are launcher.html's sign-in modal
-     (.modal, .mp-modal, .mp-glyph, .m-kicker, .mp-prov), so this door and that one match. */
-  .card {
-    width: 100%; max-width: 440px; text-align: center;
-    background: linear-gradient(160deg, var(--panel-2), var(--panel));
-    border: 1px solid rgba(138,104,56,.5); border-radius: 9px; padding: 36px 38px 32px;
-    box-shadow: 0 30px 90px rgba(0,0,0,.62);
-  }
-  .glyph { width: 44px; height: 44px; margin: 2px auto 14px; color: var(--bronze-hi); }
-  .glyph svg { width: 100%; height: 100%; display: block; }
-  .kicker { font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; font-weight: 600;
-    color: var(--faint); }
-  h1 { margin: 5px 0 0; font-family: var(--serif); font-size: 25px; color: var(--ink); font-weight: 600;
-    letter-spacing: .01em; }
-  #options { margin-top: 22px; }
-  .prov { display: flex; align-items: center; justify-content: center; gap: 11px; width: 100%;
-    padding: 12px 16px; margin-top: 9px; border-radius: 5px; cursor: pointer; text-decoration: none;
-    font: 600 14px/1 "Optima", "Gill Sans", -apple-system, "Segoe UI", sans-serif; letter-spacing: .01em;
-    background: #f6f4ee; color: #20242b; border: 1px solid #d9d3c4;
-    transition: background .14s ease, transform .06s ease; }
-  .prov:first-child { margin-top: 0; }
-  .prov:hover { background: #fff; } .prov:active { transform: translateY(1px); }
-  .prov:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-  .prov svg { width: 19px; height: 19px; flex: none; }
-  .prov.off, .prov.off:hover { opacity: .45; cursor: not-allowed; background: #f6f4ee; transform: none; }
-  .sub { color: var(--muted); font-size: .9rem; margin: .25rem 0 1.5rem; }
-  .btn {
-    display: block; width: 100%; text-align: center; padding: .8rem 1rem; margin-top: .6rem;
-    border-radius: 4px; border: 1px solid var(--bronze); background: transparent;
-    color: var(--gold); text-decoration: none; cursor: pointer;
-    font: 600 12.5px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase;
-    transition: background .12s, border-color .12s;
-  }
-  .btn:hover { background: rgba(211,168,78,.10); border-color: var(--gold); color: var(--gold-hi); }
-  .btn.primary { background: var(--gold);
-    color: #1a1207; border-color: var(--gold-hi); }
-  .btn.primary:hover { background: var(--gold-hi); color: #1a1207; }
-  .btn.disabled { opacity: .5; cursor: default; }
-  .btn.disabled:hover { background: var(--gold); }
-.fld { display: block; text-align: left; margin-bottom: .7rem; }
-  .fld span { display: block; font-size: .78rem; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); margin-bottom: .3rem; }
-  .fld input {
-    width: 100%; padding: .65rem .75rem; border-radius: 4px;
-    background: rgba(0,0,0,.35); border: 1px solid var(--line); color: var(--ink);
-    font: inherit;
-  }
-  .fld input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px rgba(211,168,78,.16); }
-  .note.err { border-left-color: var(--err); background: rgba(224,131,106,.10); }
-  .rule { display: flex; align-items: center; gap: .75rem; margin: 1.1rem 0 .5rem;
-    color: var(--faint); font-size: .72rem; text-transform: uppercase; letter-spacing: .12em; }
-  .rule::before, .rule::after { content: ""; flex: 1; height: 1px;
-    background: linear-gradient(90deg, transparent, var(--bronze) 60%, transparent); }
-  .note {
-    margin-top: 1.25rem; padding: .75rem .9rem; border-radius: .5rem; font-size: .85rem;
-    background: rgba(211,168,78,.07); border-left: 3px solid var(--bronze); color: var(--ink);
-  }
-  .note a { color: var(--gold-hi); }
-  .note code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em;
-    background: rgba(0,0,0,.35); padding: .05rem .3rem; border-radius: 3px; color: var(--bronze-hi); }
-  .foot { margin-top: 1.5rem; text-align: center; font-size: .75rem; color: var(--faint); }
-  .foot a { color: var(--muted); }
-  /* The same three-layer ground as play/launcher.html: ash, Red Mountain glowing from below
-     the viewport, and an ashfall grain over it. Copied rather than approximated. */
-  body::before {
-    content: ''; position: fixed; inset: 0; z-index: -2; pointer-events: none;
-    background:
-      radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.30), rgba(198,90,46,.05) 34%, transparent 60%),
-      radial-gradient(90% 60% at 50% 134%, rgba(233,180,90,.16), transparent 56%);
-    animation: ember 9s ease-in-out infinite;
-  }
-  body::after {
-    content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    opacity: .05; mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-  @keyframes ember { 0%, 100% { opacity: .82 } 50% { opacity: 1 } }
-  @media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
-  /* deliveryModel "esm": the three steps, left-aligned inside the centred card. */
-  .steps { text-align: left; margin: .9rem 0 1.4rem; padding-left: 1.3rem; color: var(--muted); font-size: .88rem; }
-  .steps li + li { margin-top: .55rem; }
-  .steps b { color: var(--ink); }
-  .steps summary { cursor: pointer; color: var(--gold); margin-top: .3rem; }
-  .steps ul { padding-left: 1.1rem; margin-top: .3rem; }
-  .steps code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85em;
-    background: rgba(0,0,0,.35); padding: .05rem .3rem; border-radius: 3px; color: var(--bronze-hi);
-    overflow-wrap: anywhere; }
+  /* Only what this page adds to the theme: one centred window, its type, and the notes
+     play.js writes (class "note", "note err"). Colours come from the theme's variables. */
   [hidden] { display: none !important; }
+  .door-wrap { min-height: 100vh; }
+  .door { width: 100%; max-width: 460px; box-sizing: border-box; text-align: center; }
+  .door .door-kicker { margin: 4px 0 0; font-size: 15px; letter-spacing: 0.12em; color: var(--mw-text-dim); }
+  .door .door-name { font-size: 40px; margin: 0; letter-spacing: 0.06em; text-shadow: 0 2px 8px #000; }
+  .door .door-glyph { margin: 0 0 10px; font-size: 18px; color: var(--mw-text-dim); }
+  .door .door-lede { margin: 0 auto 18px; max-width: 360px; }
+  #options { display: flex; flex-direction: column; gap: 10px; }
+  #options .mw-button { width: 100%; box-sizing: border-box; }
+  #options .mw-button svg { width: 20px; height: 20px; flex: none; }
+  .door .sub { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0; color: var(--mw-text-dim); }
+  .door .note {
+    margin: 12px 0 0; padding: 8px 12px; text-align: left; font-size: 16px;
+    color: var(--mw-text-over); background: var(--mw-fill-sunken);
+    border: 1px solid var(--mw-frame-lo); border-left: 3px solid var(--mw-frame);
+  }
+  #options .note { margin-top: 0; }
+  .door .note.err { color: var(--mw-bad); border-left-color: var(--mw-bad); }
+  .door .note p { margin: 6px 0 0; }
+  .door .note b, .door .note strong { color: var(--mw-text-pressed); font-weight: normal; }
+  .door-more { margin-top: 16px; text-align: left; }
+  .door-more > summary { cursor: pointer; color: var(--mw-text); text-align: center; list-style-position: inside; }
+  .door-more > summary:hover { color: var(--mw-text-over); }
+  .door-more ol { margin: 10px 0 0; padding-left: 22px; font-size: 16px; }
+  .door-more li + li { margin-top: 8px; }
+  .door-more b { color: var(--mw-text-over); font-weight: normal; }
+  .door-more ul { padding-left: 18px; margin: 6px 0 0; }
+  .door-more details > summary { cursor: pointer; color: var(--mw-link); margin-top: 4px; }
+  .door-more code {
+    font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--mw-text-over);
+    background: var(--mw-fill-sunken); padding: 0 4px; overflow-wrap: anywhere;
+  }
+  .door .door-small { margin: 6px 0 0; font-size: 14px; color: var(--mw-text-dim); }
+  .door .door-small a { color: var(--mw-text); }
+  .door .door-small a:hover, .door .door-small a:focus-visible { color: var(--mw-text-over); }
+  @media (max-width: 560px) {
+    .mw .door-wrap { padding: 16px; }
+    .door .door-kicker { margin: 4px 0 0; font-size: 15px; letter-spacing: 0.12em; color: var(--mw-text-dim); }
+  .door .door-name { font-size: 32px; }
+  }
 </style>
 </head>
-<body>
-<main class="card">
-  <!-- Multiplayer's glyph from launcher.html. -->
-  <div class="glyph" id="glyph" aria-hidden="true">
-    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-      <circle cx="18" cy="18" r="6"/><circle cx="32" cy="22" r="5"/>
-      <path d="M8 40c0-6 4.5-10 10-10s10 4 10 10"/><path d="M26 40c0-4.5 3.5-8 8-8s8 3.5 8 8"/>
-    </svg>
-  </div>
-  <div class="kicker" id="name">Morrowind</div>
-  <h1 id="title">Sign in to play together</h1>
-  <!-- Players prove ownership with the three master
-       files and the server hosts the rest. No game name in the branding: that is [server] name. -->
-  <ol class="steps" id="esmSteps">
-    <li><b>Sign in</b> below. A new account is made the first time.</li>
-    <li><b>Add your Morrowind files.</b> You need your own copy of <i>The Elder Scrolls III:
-      Morrowind</i> Game of the Year Edition (it includes Tribunal and Bloodmoon). The first time
-      you play, pick its <b>Data Files</b> folder: only <code>Morrowind.esm</code>,
-      <code>Tribunal.esm</code> and <code>Bloodmoon.esm</code> are read, checked once to confirm
-      you own the game, and not kept. Everything else is hosted here.
-      <details><summary>Where are they?</summary>
-        <ul>
-          <li><b>Steam:</b> Library, right-click Morrowind, Manage, Browse local files, then
-            <b>Data Files</b>. Usually <code>C:\Program Files (x86)\Steam\steamapps\common\Morrowind\Data Files</code></li>
-          <li><b>GOG:</b> in GOG Galaxy, Morrowind, Manage installation, Show folder, then
-            <b>Data Files</b>. Usually <code>C:\GOG Games\Morrowind\Data Files</code></li>
-          <li><b>Disc:</b> the folder you installed to, usually
-            <code>C:\Program Files (x86)\Bethesda Softworks\Morrowind\Data Files</code></li>
-        </ul>
-      </details></li>
-    <li><b>Play.</b> Pick or create a character and join the world.</li>
-  </ol>
+<body class="mw">
+<main class="mw-center door-wrap">
+  <section class="mw-window mw-studs door" aria-labelledby="door-h">
+    <header class="mw-window-title" id="title">Sign in to play together</header>
+    <!-- #name: play.js puts [server] name here (and in the tab title) when it has one. -->
+    <p class="door-kicker" id="name">Morrowind</p>
+    <h1 class="door-name" id="door-h">OpenTES3</h1>
+    <p class="mw-daedric door-glyph" id="glyph" aria-hidden="true">opentes3</p>
+    <p class="door-lede">One shared Morrowind world in your browser. Sign in, show once that you own
+      Morrowind, then play.</p>
 
-  <div id="options"><p class="sub">Checking how this server signs people in…</p></div>
-  <p class="note" id="note" hidden></p>
+    <div id="options"><p class="sub"><span class="mw-spinner" aria-hidden="true"></span><span>Checking how this server signs people in…</span></p></div>
+    <p class="note" id="note" hidden></p>
 
-  <div class="note" id="noclient" hidden>
-    <strong>The player app has not been added to this server yet.</strong>
-    <p style="margin:.5rem 0 0">This is not your Morrowind files, which are uploaded through
-      the dashboard and may well already be here. It is the small web app the browser runs to
-      play them, and it ships separately.</p>
-    <p style="margin:.5rem 0 0">If you run this server: open <a href="/admin">the dashboard</a>,
-      go to Updates and click <b>Install the game client</b>. Nothing else changes, and this
-      notice disappears on its own.</p>
-  </div>
+    <div class="note" id="noclient" hidden>
+      <strong>The player app has not been added to this server yet.</strong>
+      <p>This is not your Morrowind files, which are uploaded through
+        the dashboard and may well already be here. It is the small web app the browser runs to
+        play them, and it ships separately.</p>
+      <p>If you run this server: open <a href="/admin">the dashboard</a>,
+        go to Updates and click <b>Install the game client</b>. Nothing else changes, and this
+        notice disappears on its own.</p>
+    </div>
 
-  <p class="foot">Powered by <a href="https://github.com/Virtastic/openmw-web"
-    rel="noreferrer noopener">OpenMW-Web</a></p>
-  <p class="foot" id="esmLegal">An unofficial fan project, not affiliated with or endorsed by
-    Bethesda Softworks or ZeniMax Media. Morrowind is a trademark of ZeniMax Media Inc.</p>
+    <!-- Players prove ownership with the three master files and the server hosts the rest. No
+         game name in the branding: that is [server] name. -->
+    <details class="door-more">
+      <summary>What you need</summary>
+      <ol id="esmSteps">
+        <li><b>Sign in</b> above. A new account is made the first time.</li>
+        <li><b>Your Morrowind files.</b> You need your own copy of <i>The Elder Scrolls III:
+          Morrowind</i> Game of the Year Edition (it includes Tribunal and Bloodmoon). The first time
+          you play, pick its <b>Data Files</b> folder: only <code>Morrowind.esm</code>,
+          <code>Tribunal.esm</code> and <code>Bloodmoon.esm</code> are read, checked once to confirm
+          you own the game, and not kept. Everything else is hosted here.
+          <details><summary>Where are they?</summary>
+            <ul>
+              <li><b>Steam:</b> Library, right-click Morrowind, Manage, Browse local files, then
+                <b>Data Files</b>. Usually <code>C:\Program Files (x86)\Steam\steamapps\common\Morrowind\Data Files</code></li>
+              <li><b>GOG:</b> in GOG Galaxy, Morrowind, Manage installation, Show folder, then
+                <b>Data Files</b>. Usually <code>C:\GOG Games\Morrowind\Data Files</code></li>
+              <li><b>Disc:</b> the folder you installed to, usually
+                <code>C:\Program Files (x86)\Bethesda Softworks\Morrowind\Data Files</code></li>
+            </ul>
+          </details></li>
+        <li><b>Play.</b> Pick or create a character and join the world.</li>
+      </ol>
+    </details>
+
+    <hr class="mw-rule">
+    <!-- DECISIONS-V2 OT3-425: the minimum age is a stated term (13+), not a gate. -->
+    <p class="door-small" id="age">You must be 13 or older to play.</p>
+    <p class="door-small"><a href="https://github.com/Virtastic/openmw-web/blob/OpenTES3/server/PRIVACY.md"
+      rel="noreferrer noopener">Privacy</a> &middot; Powered by <a href="https://github.com/Virtastic/openmw-web"
+      rel="noreferrer noopener">OpenMW-Web</a></p>
+    <p class="door-small" id="esmLegal">An unofficial fan project, not affiliated with or endorsed by
+      Bethesda Softworks or ZeniMax Media. Morrowind is a trademark of ZeniMax Media Inc.</p>
+  </section>
 </main>
 <script src="/admin/static/providers.js"></script>
 <script src="/admin/static/play.js"></script>

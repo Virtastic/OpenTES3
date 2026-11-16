@@ -187,6 +187,15 @@ body.mw {
 .mw .mw-button-primary { color: var(--mw-text-over); border-color: var(--mw-frame-hi); box-shadow: 0 0 0 1px var(--mw-frame-outer), 0 0 14px rgba(202, 165, 96, 0.18); }
 .mw .mw-button-primary:hover { color: var(--mw-text-pressed); }
 .mw .mw-button-large { min-height: 46px; padding: 8px 26px; font-size: 21px; }
+/* The base rule's element-qualified selectors (.mw a.mw-button, .mw button.mw-button) outweigh a
+ * single-class modifier, so on an <a> or <button> -large and -primary did nothing. Repeated at the
+ * same weight (later wins); :hover/:active/:disabled above still outrank them. */
+.mw a.mw-button-large, .mw button.mw-button-large { min-height: 46px; padding: 8px 26px; font-size: 21px; }
+.mw a.mw-button-primary, .mw button.mw-button-primary { color: var(--mw-text-over); border-color: var(--mw-frame-hi); }
+.mw a.mw-button-primary:hover, .mw button.mw-button-primary:hover { color: var(--mw-text-pressed); }
+/* One height whatever the element: <button> is border-box by default, <a> and <label> were not, so
+ * they came out 10px taller beside it. */
+.mw .mw-button { box-sizing: border-box; }
 /* Plain text "buttons" like the main menu's entries (New, Load, Options, ...). */
 .mw .mw-menu { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .mw .mw-menu-item {

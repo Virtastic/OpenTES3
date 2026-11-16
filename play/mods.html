@@ -2,92 +2,74 @@
 <title>Mods</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<!-- The shared Morrowind-style page theme (play/ui, OT3-689). -->
+<link rel="stylesheet" href="/ui/omw-theme.css">
 <style>
- /* The front page's own look (play/launcher.html): same tokens, same buttons, same panels. */
- :root{
-   --ash:#0c0a09; --panel:#16110d; --panel-2:#1e1711; --line:#3a2e20;
-   --ink:#ece0c6; --muted:#a5987e; --faint:#7c705c;
-   --bronze:#8a6838; --bronze-hi:#c69a52; --gold:#d3a84e; --gold-hi:#eecb78;
-   --ember:#c65a2e; --err:#e0836a; --ok:#a9c48a;
- }
- *{box-sizing:border-box}
- html,body{margin:0; min-height:100%}
- body{background:var(--ash); color:var(--ink);
-   font:16px/1.6 "Optima","Gill Sans","Gill Sans MT",-apple-system,"Segoe UI",Roboto,sans-serif;
-   -webkit-font-smoothing:antialiased; padding:clamp(40px,6vh,72px) 22px 48px; display:flex; justify-content:center}
- body::before{content:''; position:fixed; inset:0; z-index:-2; pointer-events:none;
-   background:radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.30), rgba(198,90,46,.05) 34%, transparent 60%),
-     radial-gradient(90% 60% at 50% 134%, rgba(233,180,90,.16), transparent 56%)}
+ /* Only what this page adds to the theme: one window, its sections, the mod rows. */
  [hidden]{display:none !important}
- main{width:min(760px,100%)}
- .m-kicker{font-size:10.5px; letter-spacing:.22em; text-transform:uppercase; font-weight:600; color:var(--faint)}
- h1{margin:6px 0 0; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-weight:600; font-size:34px; line-height:1.2}
- h2{margin:26px 0 8px; font:600 11px/1 "Optima","Gill Sans",-apple-system,sans-serif; letter-spacing:.17em; text-transform:uppercase; color:var(--gold)}
- p{color:var(--muted); font-size:14px; line-height:1.64; margin:8px 0}
- a{color:var(--gold)} a:hover{color:var(--gold-hi)}
- .panel{margin-top:14px; background:linear-gradient(160deg,var(--panel-2),var(--panel)); border:1px solid rgba(138,104,56,.5);
-   border-radius:9px; padding:18px 20px}
- .btn{display:inline-flex; align-items:center; gap:8px; font:600 12.5px/1 "Optima","Gill Sans",-apple-system,"Segoe UI",sans-serif;
-   letter-spacing:.12em; text-transform:uppercase; padding:12px 20px; border-radius:4px; cursor:pointer;
-   transition:background .16s ease, color .16s ease, border-color .16s ease; border:1px solid}
- .btn-ghost{background:transparent; color:var(--gold); border-color:var(--bronze)}
- .btn-ghost:hover{border-color:var(--gold); color:var(--gold-hi); background:rgba(211,168,78,.10)}
- .btn-primary{background:linear-gradient(180deg,var(--gold),var(--bronze)); color:#1a1207; border-color:var(--gold-hi)}
- .btn-primary:hover{background:linear-gradient(180deg,var(--gold-hi),var(--gold)); color:#140e05}
- .btn.sm{padding:7px 10px; font-size:10.5px}
- .btn[disabled]{opacity:.5; cursor:default}
- .btn:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .mod:focus-visible{outline:2px solid var(--gold); outline-offset:3px}
- .row{display:flex; flex-wrap:wrap; gap:10px; align-items:center}
- select, input[type=text]{padding:9px 11px; border-radius:5px; background:rgba(8,6,3,.6); border:1px solid var(--line); color:var(--ink);
-   font:14px/1.2 -apple-system,"Segoe UI",sans-serif; max-width:100%}
- label{color:var(--muted); font-size:14px}
- input[type=checkbox]{width:18px; height:18px; accent-color:var(--gold); vertical-align:-3px}
- .note{margin-top:6px; font-size:13px; min-height:18px; color:var(--muted)}
- .note.err{color:var(--err)} .note.ok{color:var(--ok)}
- .mods{list-style:none; margin:10px 0 0; padding:0}
- .mod{border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-top:10px;
-   background:linear-gradient(170deg,rgba(26,20,11,.9),rgba(12,9,5,.92))}
- .mod.drag{opacity:.5} .mod.over{border-color:var(--gold)}
- .mod .hd{display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center}
- .mod .nm{flex:1 1 200px; min-width:0; font-family:"Hoefler Text","Baskerville",Georgia,serif; font-size:18px; color:var(--ink); overflow-wrap:anywhere}
- .mod .grip{cursor:grab; color:var(--faint); user-select:none; font-size:18px; padding:0 4px}
- .mod .meta{display:block; font:600 10.5px/1.6 "Optima","Gill Sans",sans-serif; letter-spacing:.09em; text-transform:uppercase; color:var(--faint)}
- .plugins{list-style:none; margin:8px 0 0; padding:0 0 0 26px}
- .plugins li{display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:3px 0; font-size:14px; color:var(--ink)}
- .plugins .gc{color:var(--muted); font-size:13px}
- .warn{color:var(--err); font-size:13px}
- .tag{display:inline-block; padding:1px 6px; border-radius:3px; border:1px solid var(--bronze); color:var(--bronze-hi);
-   font:600 10px/1.5 "Optima","Gill Sans",sans-serif; letter-spacing:.08em; text-transform:uppercase}
- details{margin-top:10px} summary{cursor:pointer; color:var(--gold); font-size:14px}
- .conf{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--muted); overflow-wrap:anywhere; margin:6px 0 0; padding:0; list-style:none}
- progress{width:100%; height:10px; accent-color:var(--gold)}
- .drop{border:1px dashed var(--bronze); border-radius:8px; padding:14px; text-align:center; color:var(--muted); font-size:14px; margin-top:10px}
- .drop.over{border-color:var(--gold); color:var(--ink)}
+ .mm{width:min(820px,100%); margin:0 auto; padding:clamp(24px,5vh,56px) 16px 48px; box-sizing:border-box}
+ .mw h1.mw-window-title{font-size:22px; margin:-14px -16px 10px}
+ .mm-kicker{margin:0; text-align:center; font-size:15px; letter-spacing:.1em; color:var(--mw-text-dim)}
+ .mm-intro{text-align:center; margin:4px 0 6px}
+ .mm-sec{padding-top:2px}
+ .mm-sec + .mm-sec{border-top:1px solid var(--mw-frame-lo); box-shadow:inset 0 1px 0 rgba(163,138,92,.18); margin-top:16px; padding-top:12px}
+ .mw .mm-sec h2{font-size:20px; margin:0 0 8px}
+ .mm p{margin:6px 0}
+ .row{display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center}
+ .mw .mw-button.sm{min-height:28px; padding:2px 10px; font-size:15px}
+ .mw select.mw-input{max-width:100%}
+ label{color:var(--mw-text)}
+ input[type=checkbox]{width:17px; height:17px; accent-color:var(--mw-text); margin:0}
+ .note{margin-top:6px; font-size:15px; min-height:18px; color:var(--mw-text-dim)}
+ .note.err{color:var(--mw-bad)} .note.ok{color:var(--mw-good)}
+ .mods{margin:8px 0 0}
+ .mods:empty{display:none}
+ .mw .mw-list.mods > li{display:block; padding:8px 10px}
+ .mod.drag{opacity:.5} .mod.over{outline:1px solid var(--mw-text-over); outline-offset:-1px}
+ .mod .hd{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center}
+ .mod .nm{flex:1 1 200px; min-width:0; font-size:18px; color:var(--mw-text-over); overflow-wrap:anywhere; cursor:pointer}
+ .mod .grip{cursor:grab; color:var(--mw-text-dim); user-select:none; font-size:17px; padding:0 2px}
+ .mod .meta{display:block; font-size:14px; letter-spacing:.03em; color:var(--mw-text-dim)}
+ .plugins{list-style:none; margin:6px 0 0; padding:0 0 0 34px}
+ .plugins li{display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; padding:3px 0; font-size:16px; color:var(--mw-text)}
+ .plugins .gc{color:var(--mw-text-dim); font-size:15px}
+ .warn{color:var(--mw-bad); font-size:15px}
+ .tag{display:inline-block; padding:0 6px; border:1px solid var(--mw-frame); color:var(--mw-text-dim); font-size:13px; letter-spacing:.06em}
+ details{margin-top:10px} summary{cursor:pointer; color:var(--mw-link)} summary:hover{color:var(--mw-link-over)}
+ .conf{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--mw-text-dim); overflow-wrap:anywhere; margin:6px 0 0; padding:0; list-style:none}
+ progress{-webkit-appearance:none; appearance:none; width:100%; height:14px; background:#000; border:1px solid var(--mw-frame-lo); accent-color:var(--mw-text)}
+ progress::-webkit-progress-bar{background:#000}
+ progress::-webkit-progress-value{background:linear-gradient(var(--mw-text),#7a6236)}
+ progress::-moz-progress-bar{background:linear-gradient(var(--mw-text),#7a6236)}
+ .drop{border:1px dashed var(--mw-frame); padding:14px; text-align:center; color:var(--mw-text-dim); margin-top:10px; background:var(--mw-fill-sunken)}
+ .drop.over{border-color:var(--mw-text-over); color:var(--mw-text-over)}
  .sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap}
- @media (max-width:520px){ h1{font-size:27px} body{padding-left:16px; padding-right:16px} .panel{padding:14px} .plugins{padding-left:6px} }
+ /* Phone: the name takes its own line and the row's buttons wrap together under it. */
+ @media (max-width:520px){ .mm{padding:16px 10px 32px} .plugins{padding-left:6px} .mw .mw-list.mods > li{padding:8px 6px} .mod .nm{flex-basis:calc(100% - 64px)} }
 </style>
 </head>
-<body>
-<main aria-labelledby="mm-title">
-  <div class="m-kicker">Morrowind &middot; single player</div>
-  <h1 id="mm-title">Mods</h1>
-  <p>Your mods stay in this browser and are never uploaded. They apply to single player only, never to Morrowind Online.
+<body class="mw">
+<main class="mm" aria-labelledby="mm-title">
+ <div class="mw-window mw-studs">
+  <h1 class="mw-window-title" id="mm-title">Mods</h1>
+  <p class="mm-kicker">Morrowind &middot; single player</p>
+  <p class="mm-intro">Your mods stay in this browser and are never uploaded. They apply to single player only, never to Morrowind Online.
      <a href="/?play=sp">Back to Morrowind</a></p>
   <p class="note err" id="mm-unsupported" hidden>This browser cannot keep mods (it has no private file storage). Try a current Chrome, Edge or Firefox.</p>
 
-  <section class="panel" aria-labelledby="pf-h">
+  <section class="mm-sec" aria-labelledby="pf-h">
     <h2 id="pf-h" style="margin-top:0">Profile</h2>
     <div class="row">
       <label for="pf-sel">Active profile</label>
-      <select id="pf-sel"></select>
-      <button class="btn btn-ghost sm" id="pf-dup" type="button">Duplicate</button>
-      <button class="btn btn-ghost sm" id="pf-ren" type="button">Rename</button>
-      <button class="btn btn-ghost sm" id="pf-del" type="button">Delete</button>
+      <select class="mw-input" id="pf-sel"></select>
+      <button class="mw-button sm" id="pf-dup" type="button">Duplicate</button>
+      <button class="mw-button sm" id="pf-ren" type="button">Rename</button>
+      <button class="mw-button sm" id="pf-del" type="button">Delete</button>
     </div>
     <p class="note" id="pf-note"></p>
     <div class="row" style="margin-top:6px">
       <label for="game-sel">Check against</label>
-      <select id="game-sel">
+      <select class="mw-input" id="game-sel">
         <option value="goty">Morrowind with Tribunal and Bloodmoon</option>
         <option value="mw">Morrowind only</option>
         <option value="demo">The free demo</option>
@@ -95,11 +77,11 @@
     </div>
   </section>
 
-  <section class="panel" aria-labelledby="add-h">
+  <section class="mm-sec" aria-labelledby="add-h">
     <h2 id="add-h" style="margin-top:0">Add a mod</h2>
     <div class="row">
-      <button class="btn btn-primary" id="add-dir" type="button">Add a folder</button>
-      <label class="btn btn-ghost" for="add-zip-in">Add a .zip</label>
+      <button class="mw-button mw-button-primary" id="add-dir" type="button">Add a folder</button>
+      <label class="mw-button" for="add-zip-in">Add a .zip</label>
       <input type="file" id="add-zip-in" accept=".zip,application/zip" hidden>
       <input type="file" id="add-dir-in" webkitdirectory multiple hidden>
     </div>
@@ -108,29 +90,30 @@
       those with a separate program, a browser cannot.</p>
     <div id="add-prog" hidden>
       <progress id="add-bar" max="1" value="0" aria-labelledby="add-what"></progress>
-      <div class="row"><span class="note" id="add-what"></span><button class="btn btn-ghost sm" id="add-cancel" type="button">Cancel</button></div>
+      <div class="row"><span class="mw-spinner" aria-hidden="true"></span><span class="note" id="add-what"></span><button class="mw-button sm" id="add-cancel" type="button">Cancel</button></div>
     </div>
     <p class="note" id="add-note" role="status" aria-live="polite"></p>
   </section>
 
-  <section class="panel" aria-labelledby="list-h">
+  <section class="mm-sec" aria-labelledby="list-h">
     <h2 id="list-h" style="margin-top:0">Load order</h2>
     <p>Later mods win when two provide the same file. Drag a mod, or use its Up and Down buttons.</p>
     <p class="note" id="op-note" hidden></p>
-    <ol class="mods" id="ops" aria-label="Mods from this server"></ol>
-    <ol class="mods" id="mods" aria-label="Your mods"></ol>
+    <ol class="mods mw-list mw-well" id="ops" aria-label="Mods from this server"></ol>
+    <ol class="mods mw-list mw-well" id="mods" aria-label="Your mods"></ol>
     <p class="note" id="mods-empty" hidden>No mods yet.</p>
     <div id="checks"></div>
     <p class="note" id="fix-note" role="status"></p>
     <p class="sr" id="live" aria-live="assertive"></p>
   </section>
 
-  <section class="panel" aria-labelledby="st-h">
+  <section class="mm-sec" aria-labelledby="st-h">
     <h2 id="st-h" style="margin-top:0">Storage</h2>
     <p class="note" id="st-note"></p>
-    <button class="btn btn-ghost" id="rm-all" type="button">Remove all single-player mods</button>
+    <button class="mw-button" id="rm-all" type="button">Remove all single-player mods</button>
     <p class="note" id="rm-note" role="status" aria-live="polite"></p>
   </section>
+ </div>
 </main>
 <script src="spsaves.js"></script>
 <script src="spmods.js"></script>
@@ -248,9 +231,9 @@
        cb.addEventListener('change', async () => { m.enabled = cb.checked; await save(); live(m.name + (cb.checked ? ' on' : ' off')); });
        const lb = el('label', { htmlFor: id, className: 'nm' }, m.name);
        lb.appendChild(el('span', { className: 'meta' }, m.files + ' files · ' + S.fmtBytes(m.bytes) + (m.archives.length ? ' · ' + m.archives.join(', ') : '')));
-       const up = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || i === 0 }, 'Up');
+       const up = el('button', { type: 'button', className: 'mw-button sm', disabled: vanilla || i === 0 }, 'Up');
        up.setAttribute('aria-label', 'Move ' + m.name + ' up');
-       const dn = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || i === doc.mods.length - 1 }, 'Down');
+       const dn = el('button', { type: 'button', className: 'mw-button sm', disabled: vanilla || i === doc.mods.length - 1 }, 'Down');
        dn.setAttribute('aria-label', 'Move ' + m.name + ' down');
        const move = async (to, btn) => {
          setActiveDoc(M.moveMod(doc, i, to)); await save();
@@ -260,13 +243,13 @@
        };
        up.addEventListener('click', () => move(i - 1, 'Move ' + m.name.replace(/"/g, '') + ' up'));
        dn.addEventListener('click', () => move(i + 1, 'Move ' + m.name.replace(/"/g, '') + ' down'));
-       const ren = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Rename');
+       const ren = el('button', { type: 'button', className: 'mw-button sm' }, 'Rename');
        ren.setAttribute('aria-label', 'Rename ' + m.name);
        ren.addEventListener('click', async () => {
          const n = prompt('New name for ' + m.name, m.name);
          if (n && n.trim()) { await M.renameMod(m.slug, n.trim()); await reload(); live('Renamed to ' + n.trim()); }
        });
-       const rm = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Remove');
+       const rm = el('button', { type: 'button', className: 'mw-button sm' }, 'Remove');
        rm.setAttribute('aria-label', 'Remove ' + m.name);
        rm.addEventListener('click', async () => {
          if (!confirm('Remove ' + m.name + ' from this browser? This frees ' + S.fmtBytes(m.bytes) + ' and takes it out of every profile.')) return;
@@ -287,9 +270,9 @@
          pli.append(pcb, el('label', { htmlFor: pid }, p.file));
          // Order inside the mod: the boot loads this mod's plugins in this order (masters first).
          if (m.plugins.length > 1) {
-           const pup = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || j === 0 }, 'Up');
+           const pup = el('button', { type: 'button', className: 'mw-button sm', disabled: vanilla || j === 0 }, 'Up');
            pup.setAttribute('aria-label', 'Move ' + p.file + ' up');
-           const pdn = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla || j === m.plugins.length - 1 }, 'Down');
+           const pdn = el('button', { type: 'button', className: 'mw-button sm', disabled: vanilla || j === m.plugins.length - 1 }, 'Down');
            pdn.setAttribute('aria-label', 'Move ' + p.file + ' down');
            const pmove = async (to, label) => {
              setActiveDoc(M.movePlugin(doc, i, j, to)); await save();
@@ -309,7 +292,7 @@
            const gl = el('label', { htmlFor: gid, className: 'gc' }, ' groundcover' + (g.text ? ' (' + g.text + ')' : ''));
            pli.append(gcb, gl);
            if (g.why === 'set') {
-             const auto = el('button', { type: 'button', className: 'btn btn-ghost sm', disabled: vanilla }, 'Automatic');
+             const auto = el('button', { type: 'button', className: 'mw-button sm', disabled: vanilla }, 'Automatic');
              auto.setAttribute('aria-label', 'Decide groundcover for ' + p.file + ' from its name');
              auto.addEventListener('click', async () => { delete p.groundcover; await save(); live(p.file + ': groundcover decided by its name again'); });
              pli.append(auto);
@@ -343,7 +326,7 @@
      const box = $('checks'), doc = active().doc; box.innerHTML = '';
      if (chk.report.misordered.length) {
        const p = el('p', { className: 'warn' }, chk.report.misordered.length + ' plugin(s) are listed before a master they need. ');
-       const fix = el('button', { type: 'button', className: 'btn btn-ghost sm' }, 'Fix order');
+       const fix = el('button', { type: 'button', className: 'mw-button sm' }, 'Fix order');
        fix.addEventListener('click', async () => {
          const r = U.fixOrder(modlib, doc, game());
          if (!r.ok) { say('fix-note', r.message, 'err'); live(r.message); return; }
