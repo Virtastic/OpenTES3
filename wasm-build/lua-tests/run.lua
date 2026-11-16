@@ -7726,7 +7726,19 @@ do
   } })
   e.advance(1.0)
   id.equipRetryTick(e.now())
+  -- OT3-613: mp.clearActiveSpells is a DEFERRED engine action that also empties the add queue
+  -- (ActiveSpells::clear): an add in the same update as the purge was wiped by it (s428).
+  check('the saved effects are not re-added in the update that purges the active list', #added == 0, #added .. ' added')
+  local seqAtPurge = #e.calls.seq
+  e.advance(0.016)
+  id.equipRetryTick(e.now())
   check('the restore re-adds every saved effect', #added == 2, #added .. ' added')
+  local firstAdd
+  for i, s in ipairs(e.calls.seq) do if s:find('^activeAdd:') then firstAdd = firstAdd or i end end
+  check('...on the NEXT update, after the purge has landed', firstAdd ~= nil and firstAdd > seqAtPurge,
+    'first add at ' .. tostring(firstAdd) .. ', purge update ended at ' .. seqAtPurge)
+  id.equipRetryTick(e.now())
+  check('...once', #added == 2, #added .. ' added')
   check('...with the time it had already run', added[1] and added[1].elapsed == 12 and added[2].elapsed == 1)
   check('...and its rolled magnitudes keyed by effect index (-1 = engine rolls)',
     added[1] and added[1].magnitudes[0] == 7 and added[2].magnitudes[0] == 3 and added[2].magnitudes[2] == nil)

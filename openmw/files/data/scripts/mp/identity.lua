@@ -74,6 +74,8 @@ local restoring = false -- suppress broadcasts while the rejoin record is being 
 -- and the bars re-derive themselves every tick.
 local baselineReady = false
 local pendingPhase2 = nil -- rejoin record awaiting the post-chargen stats pass
+-- OT3-613: the saved active effects, re-added on the tick AFTER the stats pass (see applyPhase2).
+local pendingActives = nil
 local phase2At = 0
 
 local ATTRIBUTES = { 'strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck' }
@@ -1100,6 +1102,7 @@ function identity.reset()
     wasDead = false
     restoring = false
     pendingPhase2 = nil
+    pendingActives = nil -- OT3-613
     talkedTo = {}
     -- SHUT THE GATE AGAIN. reset() runs every tick while we are not Joined -- a disconnect, a
     -- reconnect, a world hop -- and leaving baselineReady true across that reopens the exact
@@ -1396,12 +1399,13 @@ local function applyPhase2(record)
         end
     end)
     if not ok then print('[mp] restore failed: ' .. tostring(err)) end
-    -- OT3-278 (state F1): the effects that were running at logout. After the purge above; not
-    -- seeded into last.active, so the next diff tick mirrors them onto the new avatar.
-    if type(record.actives) == 'table' and #record.actives > 0 then
-        local okA, n = pcall(restoreActives, record.actives)
-        print('[mp] restore: ' .. tostring(okA and n or 0) .. '/' .. #record.actives .. ' active effect(s) resumed')
-    end
+    -- OT3-278 (state F1): the effects that were running at logout. AFTER the purge above, and
+    -- OT3-613: on a LATER tick, not here. mp.clearActiveSpells is a deferred engine action (it runs
+    -- after this Lua update) and activeSpells:add only queues (ActiveSpells::mQueue), which
+    -- ActiveSpells::clear empties: every effect re-added here was wiped by the purge it was meant
+    -- to follow, so a drunk potion was gone after every relog (s428, sweep 4). Not seeded into
+    -- last.active, so the next diff tick mirrors them onto the new avatar.
+    if type(record.actives) == 'table' and #record.actives > 0 then pendingActives = record.actives end
     -- Form LAST. setWerewolf(true) takes a snapshot of the human attributes/skills and lays
     -- the werewolf modifiers over them; it must run after applyChargen (which rebuilds the
     -- player record and would undo it) AND after the base writes above, or the snapshot is
@@ -1488,6 +1492,13 @@ local phase2Runs = 0
 function identity.phase2Runs() return phase2Runs end
 
 function identity.equipRetryTick(now)
+    -- OT3-613: first, so never in the same update as applyPhase2 below (its purge lands after it).
+    if pendingActives then
+        local list = pendingActives
+        pendingActives = nil
+        local okA, n = pcall(restoreActives, list)
+        print('[mp] restore: ' .. tostring(okA and n or 0) .. '/' .. #list .. ' active effect(s) resumed')
+    end
     if pendingPhase2 and now >= phase2At then
         local record = pendingPhase2
         pendingPhase2 = nil
