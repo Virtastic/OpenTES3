@@ -69,6 +69,18 @@ const stored = async (ctx, mark) => {
   return { stage: pick(d.journal ?? {}, QUEST), pack: (id) => (d.inventory ?? []).filter((i) => String(i.id).toLowerCase() === id).reduce((s, i) => s + Number(i.n || 0), 0), doc: d };
 };
 const inBlades = async (c) => { const f = await factionOf(c, 'blades'); return f !== undefined && f !== null && String(f) !== ''; };
+// THE FACTIONS MIRROR IS A BEAT BEHIND THE JOURNAL'S (OT3-618, bake-9 sweep: 'A did not join the
+// Blades (factions mirror)' twice, at 60 fps, right after journal 14 was seen). One INFO writes
+// both (Journal A1_1_FindSpymaster 14 + PCJoinFaction "Blades"), but quests.lua publishes them
+// on different beats: journalEngine is read from the engine on every mirror (0.5 s), while
+// `factions` is the cache that diffFactions fills once a second (DIFF_INTERVAL, the poll that
+// also sends FactionUpdate). So journal 14 is visible up to a second before the membership.
+// Wait for it, as _contract.mjs joinFaction and s457 do.
+const BLADES_EXPR = '(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f)if(k.toLowerCase()==="blades"&&f[k]!==null&&String(f[k])!=="")return true;return false;})()';
+const joinsBlades = async (c, who) => {
+  try { await c.waitFor(BLADES_EXPR, STEP, `${who} joined the Blades (factions mirror)`); }
+  catch (e) { throw new Error(`${who} did not join the Blades: the factions mirror reads ${await c.eval('window.omw.state.factions||""')} ${STEP / 1000} s after journal 14 (${e.message})`); }
+};
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -127,9 +139,10 @@ export default async function run(ctx) {
   assert.equal(await countOf(a, PACKAGE), 0, 'the package is still in A\'s pack after Caius took it');
   assert.equal(handed.inChoice, true, 'the package hand-over opened no second (join) choice menu');
   assert.deepEqual([...handed.choices].sort(), [3, 4], 'the join choice menu holds other values than 3 and 4');
-  await choose(a, 3);
+  const sworn = await choose(a, 3);
   await a.waitFor(stageExpr(QUEST, 14), STEP, 'A: the join INFO wrote A1_1_FindSpymaster 14');
-  assert.ok(await inBlades(a), 'A did not join the Blades (factions mirror)');
+  await joinsBlades(a, 'A');
+  ctx.log(`A: join INFO ${sworn.info}; factions mirror ${await a.eval('window.omw.state.factions||""')}`);
   await goodbye(a);
   ctx.log('ok: A handed the package over and joined the Blades (journal 14)');
 
@@ -144,6 +157,9 @@ export default async function run(ctx) {
   const sa = await stored(ctx, mark.get(a));
   assert.equal(sa.stage, 14, `A's stored journal reads ${sa.stage}, not 14`);
   assert.equal(sa.pack(PACKAGE), 0, "A's stored pack still holds the package");
+  // The membership reached the server (FactionUpdate, the same one-second poll) and only A's record.
+  assert.ok(pick(sa.doc.factions ?? {}, 'blades') !== undefined, `A's stored record holds no Blades membership (factions: ${JSON.stringify(sa.doc.factions ?? {})})`);
+  assert.ok(pick(sb.doc.factions ?? {}, 'blades') === undefined, `B's stored record holds a Blades membership: ${JSON.stringify(sb.doc.factions ?? {})}`);
 
   // --- 4. B does the same errand, on B's own pack.
   await throughDoor(ctx, b, /^-?\d+,-?\d+$|^seyda neen$/i, 'Seyda Neen outside').catch((e) => { throw new Error(`B could not leave the census office: ${e.message}`); });
@@ -155,7 +171,7 @@ export default async function run(ctx) {
   assert.equal(await countOf(b, PACKAGE), 0, "B's package was not taken");
   await choose(b, 3);
   await b.waitFor(stageExpr(QUEST, 14), STEP, 'B: the join INFO wrote A1_1_FindSpymaster 14');
-  assert.ok(await inBlades(b), 'B did not join the Blades');
+  await joinsBlades(b, 'B');
   assert.equal(await stageOf(a, QUEST), 14, "B's delivery moved A's journal");
   assert.equal(await countOf(a, PACKAGE), 0, 'A holds a package again');
   await goodbye(b);
