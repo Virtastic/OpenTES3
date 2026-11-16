@@ -360,12 +360,15 @@ test('logWindow: a time window and one character across the current file and its
   mkdirSync(join(dir, 'logs'), { recursive: true });
   const line = (ts: string, event: string, f: Record<string, unknown>) => JSON.stringify({ ts, level: 'info', event, ...f });
   writeFileSync(join(dir, 'logs', 'server.log.1'), [
-    line('2026-11-16T18:00:00.000Z', 'phase.fork', { charId: 'ann#1' }),
-    line('2026-11-16T18:05:00.000Z', 'phase.fork', { charId: 'bob#1' }), ''].join('\n'));
-  writeFileSync(join(dir, 'logs', 'server.log'), line('2026-11-16T18:10:00.000Z', 'quest.peer_journal_unattributed', { charId: 'ann#1' }) + '\n');
+    line('2020-01-02T18:00:00.000Z', 'phase.fork', { charId: 'ann#1' }),
+    line('2020-01-02T18:05:00.000Z', 'phase.fork', { charId: 'bob#1' }), ''].join('\n'));
+  writeFileSync(join(dir, 'logs', 'server.log'), line('2020-01-02T18:10:00.000Z', 'quest.peer_journal_unattributed', { charId: 'ann#1' }) + '\n');
+  // Fixed past dates: the line logged below is stamped with the real clock and must fall outside the
+  // window. With today's date in the fixtures this test failed for anyone running it between 17:59
+  // and 18:30 UTC on 2026-11-16 (a production image build did).
   enableFileLog(dir);
   log('info', 'test.after', { charId: 'ann#1' });
-  const win = logWindow({ since: Date.parse('2026-11-16T17:59:00Z'), until: Date.parse('2026-11-16T18:30:00Z'), text: 'ann#1' });
+  const win = logWindow({ since: Date.parse('2020-01-02T17:59:00Z'), until: Date.parse('2020-01-02T18:30:00Z'), text: 'ann#1' });
   assert.deepEqual(win.map((e) => e.event), ['phase.fork', 'quest.peer_journal_unattributed'], 'oldest first, rotations included, the window and the text both apply');
   assert.deepEqual(logWindow({ filter: 'phase.', limit: 1 }).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
 });
