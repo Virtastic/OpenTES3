@@ -167,7 +167,13 @@ COPY server/config.default.toml ./
 COPY server/web ./web
 # test/questscan.test.ts runs tools/scan-quests.mjs.
 COPY server/tools ./tools
-RUN npm run build && npm test
+# The suite's output goes to a file, not the build log: BuildKit clips a step's log at 2 MiB, which
+# hid the name of a failing test for a whole release day (2026-11-16). On failure the step prints
+# every failing test with its diagnostics; on success, the totals.
+RUN npm run build && { npm test > /tmp/npm-test.log 2>&1 \
+    && grep -E "^# (tests|pass|fail|skipped) " /tmp/npm-test.log \
+    || { echo "=== npm test FAILED: failing tests ==="; grep -n -A40 "^not ok" /tmp/npm-test.log | cut -c1-400 | head -300; \
+         echo "=== totals ==="; grep -E "^# (tests|pass|fail|skipped) " /tmp/npm-test.log; exit 1; }; }
 
 FROM runtime AS tier2
 # p7zip-full: mod archives from Nexus (TR, Tamriel_Data) are as often .7z as .zip, and
