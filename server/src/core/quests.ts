@@ -1202,6 +1202,20 @@ export class Quests {
       }
       return;
     }
+    if (player.system !== true && WORLD_GLOBALS.has(lower)) {
+      // OT3-575: the realm's weather, blight and Ghostfence are the world's, written by the
+      // scripts the peer runs (OT3-284). A human's GlobalVarUpdate for one would be stored,
+      // saved and relayed to everyone, so a modified client set them for the whole world. It
+      // is counted and refused; the writer's engine gets the stored value back (none stored:
+      // its local copy stays local). Operator-listed [sharing].worldGlobals keep their rule.
+      metrics.protocolErrors.inc({ kind: 'world_global_client_write' });
+      log('debug', 'quest.world_global_client_refused', { name, from: player.name });
+      const globals = this.ctx.cells.worldShared().globals;
+      const key = name in globals ? name : Object.keys(globals).find((k) => k.toLowerCase() === lower);
+      const stored = key !== undefined ? globals[key] : undefined;
+      if (stored !== undefined && stored.value !== value) player.peer.sendEvent('GlobalVarUpdate', { name, value: stored.value, seq: stored.seq });
+      return;
+    }
     // Phase 4: character-shadowed globals are the DEFAULT, and shadowing is PERSISTENCE,
     // not relaying — so it happens for every character alike. Store on
     // the character (a rejoin or world hop restores the player's own quest state) and

@@ -31,7 +31,7 @@ const L = (o: Record<string, unknown>) => {
   return m as never;
 };
 
-function harness() {
+function harness(opts: { worldGlobals?: string[] } = {}) {
   const players = new Map<number, Player>();
   const docs = new Map<string, Record<string, unknown>>();
   const roster = {
@@ -44,6 +44,7 @@ function harness() {
   const shared = { globals: {} as Record<string, unknown>, scripts: [] as string[] };
   const quests = new Quests({
     roster,
+    ...(opts.worldGlobals ? { worldGlobals: opts.worldGlobals } : {}),
     holderOf: () => 99,
     peerFor: () => peer,
     worldPeer: () => peer,
@@ -191,7 +192,7 @@ test('kill -> attributed effect, and one causerCharId shape for human and peer o
 });
 
 test('OT3-565: a human cannot grow its journal, globals or factions, nor the campaign seed, past the caps; a world-global seq leads by a bounded step', () => {
-  const h = harness();
+  const h = harness({ worldGlobals: ['mp_world_gate'] });
   const a = h.add(1);
   const doc = (): Record<string, Record<string, unknown>> => h.docs.get('char1') as never;
   h.docs.set('char1', {
@@ -217,8 +218,35 @@ test('OT3-565: a human cannot grow its journal, globals or factions, nor the cam
   }
   const shared = (h.quests as unknown as { ctx: { cells: { worldShared(): { campaignGlobals?: Record<string, number> } } } }).ctx.cells.worldShared();
   assert.ok(Object.keys(shared.campaignGlobals ?? {}).length <= MAX_CAMPAIGN_GLOBALS);
-  // seq=1e300 on a world global: stored as at most a bounded lead, so a later honest write is not stale forever.
-  h.quests.handleEvent(b, 'GlobalVarUpdate', L({ name: 'ghostfence', value: 1, seq: 1e300 }));
-  const g = (shared as unknown as { globals: Record<string, { seq: number }> }).globals['ghostfence']!;
+  // seq=1e300 on an operator-listed world global: stored as at most a bounded lead, so a later
+  // honest write is not stale forever. (A built-in one, ghostfence, a human cannot write: OT3-575.)
+  h.quests.handleEvent(b, 'GlobalVarUpdate', L({ name: 'mp_world_gate', value: 1, seq: 1e300 }));
+  const g = (shared as unknown as { globals: Record<string, { seq: number }> }).globals['mp_world_gate']!;
   assert.ok(g.seq <= 1001, `stored seq ${g.seq}`);
+});
+
+test("OT3-575: a human cannot write the realm's weather, blight or Ghostfence; the peer can, and the writer is put back", () => {
+  const h = harness();
+  const a = h.add(1);
+  const b = h.add(2);
+  const shared = (h.quests as unknown as { ctx: { cells: { worldShared(): { globals: Record<string, { value: number; seq: number }> } } } }).ctx.cells.worldShared();
+  const before = metrics.protocolErrors.get({ kind: 'world_global_client_write' }) ?? 0;
+  for (const name of ['ghostfence', 'blightdisease', 'weather', 'nextweather', 'currentweather', 'weatherregion', 'gamehourlast', 'GhostFence']) {
+    h.quests.handleEvent(a, 'GlobalVarUpdate', L({ name, value: 7, seq: 1 }));
+  }
+  assert.deepEqual(Object.keys(shared.globals), [], 'nothing stored for the world');
+  assert.equal(sentOf(b, 'GlobalVarUpdate').length, 0, 'nothing relayed to the other player');
+  assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, 0, 'nor to the peer');
+  assert.equal((metrics.protocolErrors.get({ kind: 'world_global_client_write' }) ?? 0) - before, 8, 'each refusal counted');
+  // The peer's own world-script write is the world's: stored and relayed to the humans.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', L({ name: 'GhostFence', value: 2, seq: 3 }));
+  assert.equal(shared.globals['GhostFence']?.value, 2);
+  assert.ok(sentOf(a, 'GlobalVarUpdate').some((e) => e['name'] === 'GhostFence' && e['value'] === 2));
+  // A human trying to take it down again is answered with the world's value and changes nothing.
+  const n = sentOf(b, 'GlobalVarUpdate').length;
+  h.quests.handleEvent(a, 'GlobalVarUpdate', L({ name: 'ghostfence', value: 0, seq: 99 }));
+  assert.equal(shared.globals['GhostFence']?.value, 2);
+  assert.equal(sentOf(b, 'GlobalVarUpdate').length, n, 'not relayed');
+  const back = sentOf(a, 'GlobalVarUpdate').at(-1)!;
+  assert.deepEqual([back['name'], back['value']], ['ghostfence', 2], "the writer's engine goes back to the world's value");
 });
