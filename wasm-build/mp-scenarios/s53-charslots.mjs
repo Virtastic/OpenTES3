@@ -57,9 +57,9 @@ export default async function run(ctx) {
     // presenting as the same 30-second timeout. publicStage is set by net.switchTo BEFORE its
     // own empty-url check, so it distinguishes 'not called' from 'called with nothing'.
     await ctx.sleep(1500);
-    const stage = String(await a.eval("window.omw.state.publicStage||''"));
-    const swTo = String(await a.eval("window.omw.state.switchTo||''"));
-    const swChar = String(await a.eval("window.omw.state.switchChar||''"));
+    const stage = String(await a.eval("(window.omw && window.omw.state && window.omw.state.publicStage)||''"));
+    const swTo = String(await a.eval("(window.omw && window.omw.state && window.omw.state.switchTo)||''"));
+    const swChar = String(await a.eval("(window.omw && window.omw.state && window.omw.state.switchChar)||''"));
     ctx.log(`  after charswitch: publicStage="${stage}" switchTo="${swTo}" switchChar="${swChar}"`);
     await a.waitFor(`(window.omw.state.characterId||'') === '${alt.id}'`, STEP,
       `reconnect lands on the selected character (publicStage="${stage}" switchChar="${swChar}")`);
