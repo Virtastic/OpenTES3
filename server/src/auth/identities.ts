@@ -216,6 +216,9 @@ const LOCKER_SESSION_MIGRATIONS = [
   },
 ];
 
+/** OT3-572: unspent login tickets kept per account (oldest dropped first). */
+export const MAX_TICKETS_PER_ACCOUNT = 8;
+
 export class LoginTicketStore {
   private readonly tickets = new Map<string, LoginTicket>();
   private readonly timer: NodeJS.Timeout;
@@ -258,6 +261,18 @@ export class LoginTicketStore {
     // LockerSessionStore.mint, which always swept.
     try { this.db?.prepare('DELETE FROM tickets WHERE expiresAt < ?').run(Date.now()); } catch { /* best effort */ }
     for (const [k, v] of this.tickets) { if (v.expiresAt <= Date.now()) this.tickets.delete(k); }
+    // OT3-572: AT MOST A FEW OUTSTANDING PER ACCOUNT. /auth/ticket has no limiter, so a signed-in
+    // client in a loop held thousands of live 15-minute tickets in memory and in the shared db
+    // (and every mint scans the map). An honest launcher needs one; the oldest goes first.
+    const mine = [...this.tickets].filter(([, v]) => v.accountKey === accountKey);
+    for (const [k] of mine.slice(0, Math.max(0, mine.length - (MAX_TICKETS_PER_ACCOUNT - 1)))) {
+      this.tickets.delete(k);
+      try { this.db?.prepare('DELETE FROM tickets WHERE ticket = ?').run(k); } catch { /* best effort */ }
+    }
+    try {
+      this.db?.prepare(`DELETE FROM tickets WHERE accountKey = ? AND ticket NOT IN
+        (SELECT ticket FROM tickets WHERE accountKey = ? ORDER BY expiresAt DESC LIMIT ?)`).run(accountKey, accountKey, MAX_TICKETS_PER_ACCOUNT - 1);
+    } catch { /* best effort */ }
     const ticket = randomBytes(32).toString('base64url'); // 256 bits: unguessable within the TTL
     const rec: LoginTicket = { accountKey, accountName, expiresAt: Date.now() + this.ttlMs };
     this.tickets.set(ticket, rec);

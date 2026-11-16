@@ -10,7 +10,7 @@ import { createServer, type Server } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountStore } from '../src/core/accounts';
-import { LockerSessionStore, LoginTicketStore } from '../src/auth/identities';
+import { LockerSessionStore, LoginTicketStore, MAX_TICKETS_PER_ACCOUNT } from '../src/auth/identities';
 import { ticketRoutes } from '../src/gateway/frontdoor';
 import { tmpDataDir } from './helpers';
 
@@ -75,4 +75,17 @@ test('H2: a ban ends the locker session at once: no locker access, no fresh tick
   assert.equal((await post()).status, 401, 'the ticket route refuses the banned session');
   banned.delete('mallory');
   assert.equal(sessions.resolve(token), undefined, 'and the session is revoked, not just hidden');
+});
+
+test('OT3-572: an account holds at most MAX_TICKETS_PER_ACCOUNT unspent tickets; the oldest go first', async () => {
+  const dir = tmpDataDir();
+  const tickets = new LoginTicketStore(60_000, dir);
+  const minted = Array.from({ length: MAX_TICKETS_PER_ACCOUNT + 20 }, () => tickets.mint('looper', 'Looper'));
+  const other = tickets.mint('someone', 'Someone');
+  const live = minted.filter((t) => { const p = tickets.peek(t); if (p) tickets.restore(t); return p !== undefined; });
+  assert.deepEqual(live, minted.slice(-MAX_TICKETS_PER_ACCOUNT), 'the newest few survive, in memory and in the db');
+  assert.ok(tickets.peek(other), 'another account is untouched');
+  // The db rows too (another process sharing the dir sees only the newest).
+  const fresh = new LoginTicketStore(60_000, dir);
+  assert.equal(minted.filter((t) => fresh.peek(t) !== undefined).length, MAX_TICKETS_PER_ACCOUNT);
 });
