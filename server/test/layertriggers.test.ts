@@ -91,6 +91,42 @@ test('party join across layers: refused at the leader\'s hard cap, else the join
   assert.ok(w0.roster.inWorld().some((x) => x.name === 'Joinor'));
 });
 
+// OT3-632, the whole of s540 on the server: the invite is SENT in the leader's layer (not written
+// into the store by the test), reaches the friend in the other layer on that layer's heartbeat,
+// the accept there forms the party in the shared store and redirects the joiner, and after the
+// rejoin both stand in the leader's layer with a party of two on both screens.
+test('invite across layers -> accept -> the joiner is redirected and plays in the leader\'s layer, party of two', async (t) => {
+  const { sharedDir, w0, w1, leases } = await twoLayers(t, { softCap: 1, hardCap: 4 });
+  const leader = await enter(t, w0, 'Leadrb');
+  const joiner = await enter(t, w1, 'Joinob');
+  const social = new SocialStore(sharedDir);
+  t.after(() => social.close());
+  social.addFriend(leader.p.accountKey, joiner.p.accountKey, Date.now());
+  assert.equal(leases.holder('account', joiner.p.accountKey)?.owner, L1, 'the joiner starts in layer 1');
+
+  leader.c.sendEvent('PartyInvite', { acct: joiner.p.accountKey });
+  assert.equal((await result(leader.c, 'PartyInvite')).ok, true, 'the leader is told the invite went out');
+  // Layer 1's heartbeat (presenceMs 300 here, 10 s live) pushes it to the invitee.
+  const inv = (await joiner.c.waitEvent('PartyInviteReceived')).value as { fromAcct: string; fromName: string };
+  assert.equal(w1.social.acctIn(inv.fromAcct), leader.p.accountKey, 'the invite names the leader by an id layer 1 maps back');
+
+  joiner.c.sendEvent('PartyAccept', { acct: inv.fromAcct }); // what the client sends: the wire id
+  assert.equal((await result(joiner.c, 'PartyAccept')).ok, true);
+  assert.equal((await joiner.c.waitJson('SessionRedirect'))['wsPath'], `/w/${L0}`, 'the joiner is sent to the leader\'s layer');
+  await joiner.c.waitDisconnect('REDIRECT');
+  assert.equal(leases.holder('account', joiner.p.accountKey)?.owner, L0, 'the account lease moved with them');
+
+  const again = await TestClient.connect(w0.port);
+  t.after(() => again.close());
+  await again.joinExisting('Joinob', 'hunter22');
+  await again.waitEvent('PlayerList');
+  assert.ok(w0.roster.inWorld().some((x) => x.name === 'Joinob'), 'the joiner plays in layer 0');
+  assert.ok(!w1.roster.inWorld().some((x) => x.name === 'Joinob'), 'and no longer in layer 1');
+  const two = (v: unknown): boolean => ((v as { members?: unknown[] }).members ?? []).length === 2;
+  await leader.c.waitEvent('PartyState', two);
+  await again.waitEvent('PartyState', two);
+});
+
 test('a party inside one layer moves nobody', async (t) => {
   const { sharedDir, w0 } = await twoLayers(t);
   const a = await enter(t, w0, 'Samea');

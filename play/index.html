@@ -5343,8 +5343,18 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       seen = want;
       var target = want.slice(want.indexOf('|') + 1);
       var u; try { u = new URL(target); } catch (e) { u = null; }
-      if (!u || u.host !== location.host || !/^\/w\/[A-Za-z0-9_-]+$/.test(u.pathname)) {
+      // The same host rule as the boot's ?mp= gate (mpHostOk): this exact origin, or, ON
+      // LOOPBACK ONLY, the same hostname on another port. The harness serves this page from one
+      // local port and each gateway from another, so the exact host:port match refused every
+      // layer move there (OT3-632: s540's B was handed to the leader's layer by the server and
+      // the page sat on "Reconnecting" until Lua's 15 s deadline failed it). Production is never
+      // loopback, so there the rule is unchanged.
+      var loop = /^(127\.0\.0\.1|localhost|\[::1\]|::1)$/;
+      var hostOk = !!u && (u.host === location.host || (u.hostname === location.hostname && loop.test(location.hostname)));
+      if (!u || !hostOk || !/^wss?:$/.test(u.protocol) || !/^\/w\/[A-Za-z0-9_-]+$/.test(u.pathname)) {
         mpLog('[mp] layer redirect to ' + target + ' refused: not a world path on this origin', 'err');
+        // Said on the console too: the page log is not in a harness or a bug report's console dump.
+        try { console.warn('[mp] layer redirect to ' + target + ' refused: this page is ' + location.host); } catch (e) {}
         return;
       }
       var RKEY = 'omw-layer-redirects';
