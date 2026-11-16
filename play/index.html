@@ -69,9 +69,13 @@ window.omw = (function(){
  #hud:hover{background:rgba(20,20,30,.9)}
  /* --- Loading overlay in the Morrowind theme (OT3-691): the dark screen, the title in the game's
     own face, and the status and bar in a small bevelled window like the engine's loading box.
-    Covers the canvas during download/boot, fades out on the engine's first frame. --- */
- #loading{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
-   padding:24px;text-align:center;background:#0a0805;color:var(--mw-text,#caa560);
+    Covers the canvas during download/boot, fades out on the engine's first frame.
+    OT3-702: the same screen as the pages before it. The backdrop (.mw-backdrop), the ash
+    (.mw-ash) and the masthead (.mw-masthead) are the theme's, at the height the chooser, the
+    sign-in page and the door put them, so arriving here changes only what is under the name:
+    the loading box, and a line to read while it fills. --- */
+ #loading{position:fixed;inset:0;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+   padding:var(--mw-page-top,7vh) 16px 14px;text-align:center;background-color:#0a0805;color:var(--mw-text,#caa560);
    font:17px/1.4 var(--mw-font,Georgia,serif);
    transition:opacity .6s ease}
  /* NEVER a click trap. This is a full-viewport z-9000 sheet, and only `.hide` used to make
@@ -79,7 +83,7 @@ window.omw = (function(){
     (z 50) or social (z 60) landed here instead and the game felt dead. The panel itself takes
     pointer events for its own controls; the backdrop does not. */
  #loading{pointer-events:none}
- #loading .ld-inner{pointer-events:auto}
+ #loading .ld-box,#loading .ld-credit{pointer-events:auto} /* OT3-702: not .ld-inner, which is now the full-height column */
  #loading.hide{opacity:0;pointer-events:none}
  /* A DOOR THAT MAY NOT LOAD. Up at activation (a load freezes the page, so the overlay must be on
     screen before it), but transparent: the compositor runs this fade even while the main thread
@@ -87,24 +91,18 @@ window.omw = (function(){
     it ever becomes visible (watchCellLoad). */
  #loading.pending{will-change:opacity;animation:ldPending .5s linear forwards}
  @keyframes ldPending{0%,60%{opacity:0}100%{opacity:1}}
+ /* The ember along the foot of the screen breathes, slowly. */
  #loading::before{content:'';position:absolute;inset:0;pointer-events:none;
-   background:radial-gradient(ellipse at 50% 38%, rgba(70,52,28,.38), transparent 60%),
-     radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.22), rgba(198,90,46,.04) 34%, transparent 60%);
+   background:radial-gradient(150% 60% at 50% 128%, rgba(198,90,46,.16), rgba(198,90,46,.03) 40%, transparent 64%);
    animation:ldEmber 9s ease-in-out infinite}
- @keyframes ldEmber{0%,100%{opacity:.82}50%{opacity:1}}
- #loading .ld-inner{position:relative;width:100%;max-width:460px}
- #loading .ld-glyph{width:52px;height:52px;margin:0 auto 20px;color:var(--mw-frame-hi,#a38a5c);animation:ldSpin 7s linear infinite}
- #loading .ld-glyph svg{width:100%;height:100%;display:block}
- @keyframes ldSpin{to{transform:rotate(360deg)}}
- #loading .ld-title{margin:0 0 18px;font-family:var(--mw-font,Georgia,serif);font-weight:normal;
-   font-size:clamp(30px,6vw,44px);line-height:1.15;letter-spacing:.04em;color:var(--mw-text-over,#dfc99f);
-   text-shadow:0 2px 8px #000,0 0 30px rgba(202,165,96,.12)}
+ @keyframes ldEmber{0%,100%{opacity:.25}50%{opacity:1}}
+ #loading .ld-inner{position:relative;flex:1;display:flex;flex-direction:column;width:100%;max-width:520px}
  /* The engine's loading box: a small window holding the step, the bar and the detail line. */
- #loading .ld-box{margin:0 auto;max-width:420px;padding:12px 16px 10px;text-align:center;
+ #loading .ld-box{box-sizing:border-box;width:100%;margin:0 auto;max-width:420px;padding:12px 16px 10px;text-align:center;
    background:var(--mw-fill,rgba(12,9,6,.86));border:2px solid var(--mw-frame,#6e5a3a);
    border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);
    outline:1px solid var(--mw-frame-outer,#0d0a06);
-   box-shadow:inset 0 0 0 1px var(--mw-frame-outer,#0d0a06),inset 0 0 0 2px rgba(163,138,92,.18),0 10px 40px rgba(0,0,0,.65)}
+   box-shadow:inset 0 0 0 1px var(--mw-frame-outer,#0d0a06),inset 0 0 0 2px rgba(163,138,92,.18),0 0 0 3px rgba(0,0,0,.45)}
  #loading .ld-status{margin:0 0 9px;font-size:18px;letter-spacing:.03em;color:var(--mw-text,#caa560)}
  /* The bar: Morrowind's HUD bar (black well, bevel edge), filled in the UI's tan. */
  #loading .ld-bar{position:relative;height:12px;overflow:hidden;background:#000;
@@ -122,11 +120,17 @@ window.omw = (function(){
  @keyframes ldCreep{from{transform:scaleX(.45)}to{transform:scaleX(.9)}}
  @keyframes ldSlide{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
  #loading .ld-detail{margin-top:7px;min-height:18px;font-size:15px;line-height:1.2;color:var(--mw-text-dim,#8c7a52)}
- #loading .ld-credit{margin-top:22px;font-size:14px;letter-spacing:.04em;color:var(--mw-text-dim,#8c7a52);opacity:.85}
+ /* A line of travellers' advice under the box, changed every few seconds (the script after the
+    markup). Three lines are kept free so a longer one does not move anything. */
+ #loading .ld-tip{margin:20px auto 0;max-width:400px;min-height:4.2em;font-size:17px;line-height:1.4;
+   color:var(--mw-text-disabled,#b3a887);text-shadow:0 1px 3px #000;transition:opacity .45s ease}
+ #loading .ld-tip.out{opacity:0}
+ #loading .ld-credit{margin-top:auto;padding-top:14px;font-size:14px;letter-spacing:.04em;color:var(--mw-text-dim,#8c7a52);opacity:.85}
  #loading .ld-credit a{color:var(--mw-text,#caa560);text-decoration:none;border-bottom:1px solid rgba(202,165,96,.35)}
  #loading .ld-credit a:hover{color:var(--mw-text-over,#dfc99f)}
  @media (prefers-reduced-motion:reduce){
-   #loading::before,#loading .ld-glyph{animation:none}
+   #loading::before{animation:none}
+   #loading .ld-tip{transition:none}
    #loading.indet .ld-fill{animation:none;width:100%}
  }
 
@@ -220,26 +224,81 @@ window.omw = (function(){
 <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
 <div id="hud">☰ starting…</div>
 <div id="log">booting…</div>
-<div id="loading" class="indet">
+<div id="loading" class="indet mw-backdrop">
+  <div class="mw-ash" aria-hidden="true"></div>
   <div class="ld-inner">
-    <div class="ld-glyph" aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-        <circle cx="24" cy="24" r="17"/>
-        <circle cx="24" cy="24" r="2.2" fill="currentColor" stroke="none"/>
-        <path d="M24 7 27 24 24 41 21 24Z"/>
-        <path d="M7 24 24 21 41 24 24 27Z"/>
-      </svg>
-    </div>
-    <div class="ld-title" id="ld-title">Elder Scrolls III: Morrowind</div>
+    <header class="mw-masthead">
+      <div class="mw-masthead-glyph" aria-hidden="true">opentes</div>
+      <div class="mw-masthead-name">OpenTES3</div>
+      <div class="mw-masthead-tag ld-title" id="ld-title">Elder Scrolls III: Morrowind</div>
+    </header>
     <div class="ld-box">
       <div class="ld-status" id="ld-status">Preparing…</div>
       <div class="ld-bar"><div class="ld-fill" id="ld-fill"></div></div>
       <div class="ld-detail" id="ld-detail"></div>
     </div>
+    <div class="ld-tip" id="ld-tip" aria-hidden="true"></div>
     <div class="ld-credit">OpenMW-Web by <a href="https://virtastic.app" target="_blank" rel="noopener">Virtastic</a>
       &middot; GPLv3 &middot; <a href="https://github.com/Virtastic/openmw-web" target="_blank" rel="noopener">Source</a></div>
   </div>
 </div>
+<script>
+ // OT3-702: a line to read while the world loads, as Morrowind's own loading screens gave you
+ // something to look at. All of it written for this page (nothing is copied from the game's
+ // text): how the game works, and a little of the island. A new line every nine seconds while
+ // the screen is up; during the engine's blocking start nothing on the page can change, so the
+ // line simply stays. The screen is reused for doors and reconnects, so the timer is not stopped.
+ (function(){
+   var el = document.getElementById('ld-tip'), box = document.getElementById('loading');
+   if (!el || !box) return;
+   var TIPS = [
+     'Skills grow by use. Run to learn to run. Block to learn to block.',
+     'A winded fighter misses more and bargains worse. Watch your fatigue, and rest before a hard fight.',
+     'Silt striders wait at the edge of the larger towns. The caravaner names the fare before you climb aboard.',
+     'A Mark spell remembers one place. Recall brings you back to it, however far you have wandered.',
+     'Almsivi Intervention carries you to the nearest Temple. Divine Intervention, to the nearest Imperial shrine.',
+     'Guild guides of the Mages Guild send travellers from hall to hall in a blink, for a fee.',
+     'Ash storms blow down from Red Mountain. The blight storms carry worse than ash.',
+     'Cliff racers see you long before you see them. Keep an answer ready for the sky.',
+     'Your journal writes itself. When you lose the thread, read back through it.',
+     'A smith pays best for armour and an alchemist for potions. Sell to those who trade in what you carry.',
+     'A well-liked customer pays less. Mind how people feel about you before you haggle.',
+     'A locked door is a question. A pick, a spell or the right key is an answer.',
+     'Rest when your skills have grown enough, and you wake a level wiser.',
+     'Do not sleep in a bed that is not yours. Its owner will have opinions.',
+     'A torch lights the way, but the hand that holds it cannot hold a shield.',
+     'Ancestral tombs dot the hills. The Dunmer dead keep watch over their own.',
+     'Dwemer halls still hum with machines older than the Empire. Their makers are long gone.',
+     'Daedric shrines stand in the wild places. Not every prince welcomes visitors.',
+     'Guards remember a bounty. Pay it, or keep well clear of the towns.',
+     'The Great Houses do not love one another. Join one and the others will remember it.',
+     'Kwama eggs, saltrice and scrib jelly: the island feeds an alchemist well.',
+     'Read what you find. Some books teach more than their stories.',
+     'Most outlanders first set foot on Vvardenfell at the docks of Seyda Neen.',
+     'Even a mudcrab deserves some caution on your first day.',
+     'In the shared world every traveller keeps their own journal. Your story stays yours on a crowded road.',
+     'A road walked with friends is shorter. Other outlanders are on the island with you.'
+   ];
+   // The line under the name says which game is loading, as the page before this one did, when
+   // the address says so plainly (it is read here before any later script tidies the hash).
+   var title = document.getElementById('ld-title');
+   if (title) {
+     if (/[#&](mp|mpticket)=/.test(location.hash || '')) title.textContent = 'Morrowind Online';
+     else if (/[?&](nomw|src=)/.test(location.search || '')) title.textContent = 'Morrowind';
+   }
+   var i = Math.floor(Math.random() * TIPS.length);
+   function next(){ el.textContent = TIPS[i % TIPS.length]; i++; }
+   next();
+   var still = false;
+   try { still = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+   setInterval(function(){
+     if (box.style.display === 'none' || box.classList.contains('hide')) return; // nobody is looking
+     if (still) { next(); return; }
+     el.classList.add('out');
+     setTimeout(function(){ next(); el.classList.remove('out'); }, 450);
+   }, 9000);
+ })();
+</script>
 
 <!-- First-visit storage-locker upload wizard. Shows which game files the account still needs,
      lets the player pick their Data Files folder once, and checks each off after the server

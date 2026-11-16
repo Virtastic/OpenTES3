@@ -196,6 +196,8 @@ window.__build = (function(){
     $('ld-title').textContent = 'Morrowind Online';
     $('ld-status').textContent = S === 'loading' ? 'Signing in' : 'Connection lost';
     $('ld-detail').textContent = S === 'loading' ? '7205 files ready' : 'Reconnecting…';
+    // The tip line is filled by a script on the real page; scripts are not copied here.
+    $('ld-tip').textContent = 'Silt striders wait at the edge of the larger towns. The caravaner names the fare before you climb aboard.';
   }
   if (S === 'hud'){
     chatLines(false);
