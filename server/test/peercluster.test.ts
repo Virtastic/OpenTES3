@@ -185,7 +185,7 @@ test('on the wire: the owner\'s actor stream for a border cell reaches the other
 });
 
 test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, flagged border', async (t) => {
-  const { p, west, east } = await twoRegions(t, 'peer-secret-border');
+  const { server, p, west, east } = await twoRegions(t, 'peer-secret-border');
   // east drives an avatar of the player but does not own -1,0: it is told so.
   const off = (await east.waitEvent('AvatarCanonical', (v) => ((v as { off: number[] }).off ?? []).includes(p.playerId!), 15_000)).value as { off: number[] };
   assert.deepEqual(off.off, [p.playerId]);
@@ -209,4 +209,21 @@ test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, 
   await new Promise((r) => setTimeout(r, 400));
   assert.ok(!west.inbox.events.some((e) => e.name === 'CombatHit'), 'only the one routed blow landed');
   assert.ok(!east.inbox.events.some((e) => e.name === 'CombatHit'));
+
+  // OT3-552: the peer names the striking player (`by`); the canonical body is told THEY struck,
+  // not the forwarding peer. The victim, the peer itself or an unknown id stay the peer's blow.
+  const q = await TestClient.connect(server.port);
+  t.after(() => q.close());
+  const qId = (await q.joinAsNew('Striker'))['playerId'] as number;
+  const borderHit = async (by: number): Promise<number> => {
+    const n = west.inbox.events.filter((e) => e.name === 'CombatHit').length;
+    east.sendEvent('AvatarBorderHit', { id: p.playerId!, damage: { health: 3 }, strength: 1, sourceType: 'Melee', by });
+    await until('routed', () => west.inbox.events.filter((e) => e.name === 'CombatHit').length > n);
+    const hits = west.inbox.events.filter((e) => e.name === 'CombatHit');
+    return (hits[hits.length - 1]!.value as { attackerId: number }).attackerId;
+  };
+  assert.equal(await borderHit(qId), qId, 'the striking player is the attacker (fails without OT3-552)');
+  assert.equal(await borderHit(p.playerId!), east.playerId, 'the victim never strikes itself');
+  assert.equal(await borderHit(west.playerId!), east.playerId, 'a peer is no striker');
+  assert.equal(await borderHit(60000), east.playerId, 'an unknown id is ignored');
 });

@@ -7381,6 +7381,29 @@ do
   r = relayed()
   check('...a replay or shared ask is not made private', #r == 2 and r[2].private == nil and r[2].phase == nil)
 end
+-- OT3-552: a blow on a non-canonical avatar keeps WHO struck across both hops (avatar.lua ->
+-- avatars.lua mpAvatarBorderHit -> AvatarBorderHit), or the canonical body took it unattributed.
+print('avatar.lua / avatars.lua -- a border blow names the striking player (OT3-552)')
+do
+  local av1 = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local send = av1:match("core%.sendGlobalEvent%('mpAvatarBorderHit', (.-)%)\n") or ''
+  check('avatar.lua sends the striker', send:find('by = tonumber(pvp.ownerOf(attack.attacker))', 1, true) ~= nil)
+  fresh()
+  package.loaded['scripts.mp.avatars'] = nil
+  local env = stubs.install({ system = true })
+  local ok, avs = pcall(require, 'scripts.mp.avatars')
+  local h = ok and type(avs) == 'table' and (avs.eventHandlers or avs.handlers or {}).mpAvatarBorderHit
+  if h then
+    h({ id = 3, damage = { health = 7 }, strength = 1, sourceType = 'Melee', by = 9 })
+    local got
+    for _, c in ipairs(env.calls.events) do if c.name == 'AvatarBorderHit' then got = c.body end end
+    check('avatars.lua forwards `by` on AvatarBorderHit', got ~= nil and got.by == 9 and got.id == 3)
+  else
+    local av2 = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local fwd = av2:match('mpAvatarBorderHit = function%(d%)(.-)\n    end,') or ''
+    check('avatars.lua forwards `by` on AvatarBorderHit', fwd:find("if type(d.by) == 'number' then body.by = d.by end", 1, true) ~= nil)
+  end
+end
 -- OT3-278: the client's clock applies only the `sky` part of a personal rest offset.
 print('world.lua -- a rest offset reaches the sky only as the server says (OT3-278)')
 do

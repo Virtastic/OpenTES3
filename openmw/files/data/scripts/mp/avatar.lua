@@ -305,7 +305,11 @@ local function registerHitVeto()
                 local hp = attack.hitPos
                 core.sendGlobalEvent('mpAvatarBorderHit', { id = pvp.me, damage = attack.damage,
                     strength = attack.strength, sourceType = attack.sourceType, ammo = attack.ammo,
-                    hitPos = hp and { x = hp.x, y = hp.y, z = hp.z } or nil })
+                    hitPos = hp and { x = hp.x, y = hp.y, z = hp.z } or nil,
+                    -- OT3-552: WHO struck, or the canonical body takes an unattributed blow (the
+                    -- server stamped the forwarding peer as the attacker): a player's avatar or
+                    -- summon names that player; the world's actors name nobody.
+                    by = tonumber(pvp.ownerOf(attack.attacker)) })
             end
             return false
         end

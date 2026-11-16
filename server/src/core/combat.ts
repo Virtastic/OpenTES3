@@ -585,10 +585,17 @@ export class Combat {
     }
     const hitPos = body.get('hitPos') === undefined ? undefined : vec3(body.get('hitPos'));
     const ammoId = str(body.get('ammoId'));
+    // OT3-552: the striking player, when the non-canonical peer names one (an avatar or a summon
+    // of theirs). Without it the canonical body was told the forwarding PEER struck it: no
+    // attacker resolved there (puppetObjOf), so no kill credit, no combat response, no PvP check.
+    // Only a player in the world who is not the victim; anything else stays the peer's blow.
+    const byRaw = finite(body.get('by'));
+    const striker = byRaw === undefined ? undefined : this.ctx.roster.get(byRaw);
+    const attackerId = striker && striker.inWorld && striker.system !== true && striker.id !== victim.id ? striker.id : sender.id;
     metrics.combatBorderRouted.inc({});
     canonical.peer.sendEvent('CombatHit', {
       target: { playerId: victim.id }, damage: out, strength, sourceType, successful: true, border: true,
-      attackerId: sender.id, ...(hitPos ? { hitPos } : {}), ...(ammoId ? { ammoId } : {}),
+      attackerId, ...(hitPos ? { hitPos } : {}), ...(ammoId ? { ammoId } : {}),
     });
   }
 

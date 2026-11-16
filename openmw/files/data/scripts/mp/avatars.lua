@@ -1355,6 +1355,7 @@ M.handlers = {
             sourceType = type(d.sourceType) == 'string' and d.sourceType or 'Unspecified' }
         if type(d.hitPos) == 'table' then body.hitPos = d.hitPos end
         if type(d.ammo) == 'string' then body.ammoId = d.ammo end
+        if type(d.by) == 'number' then body.by = d.by end -- OT3-552: the striking player
         mp.sendEvent('AvatarBorderHit', body)
     end,
     MP_PlayerDowned = function(data)
