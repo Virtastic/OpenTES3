@@ -25,9 +25,13 @@ const condOf = (s) => Number(String(s).split('/')[0]);
 
 export default async function run(ctx) {
   const [a, b] = await Promise.all([ctx.launchClient('bot-a', '', BOOT), ctx.launchClient('bot-b', '', BOOT)]);
-  await a.cmd(`give:${ITEM}`);
+  // GRANTED ALREADY WORN (givecond:, ab7595b1), not give: then setcond:. Once the server holds a
+  // stack's state, a client LOWERING of its condition is ignored (Phase 4D one-writer rule: wear is
+  // the peer's; only a repair raises it) and the avatar's pristine report resets A's copy within
+  // ~1 s (s428), so the drop carried 100 only if it beat that report. givecond: makes the stack's
+  // first state the client's, as for a looted or picked-up worn item.
+  await a.cmd(`givecond:${ITEM}:${WORN}`);
   await ctx.sleep(500);
-  await a.cmd(`setcond:${ITEM}:${WORN}`);
   const worn = await stateOf(a, ITEM);
   ctx.log(`A's cuirass before the drop: ${worn}`);
   assert.equal(condOf(worn), WORN, `the wear did not take on A (${worn})`);
@@ -40,6 +44,10 @@ export default async function run(ctx) {
   // of game frames (identity.lua): give it a frame past the state read above to queue the credit.
   await ctx.sleep(1_500);
   await a.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, "the server acknowledged A's cuirass");
+  // ...and the wear held through an avatar report (the reset s428 hit came within ~1 s).
+  await ctx.sleep(2_000);
+  const held = await stateOf(a, ITEM);
+  assert.equal(condOf(held), WORN, `A's cuirass went back to ${held} before the drop: the server or the avatar overwrote the wear`);
   const before = Object.keys(await netObjs(a));
   await a.cmd(`drop:${ITEM}`);
   await a.waitFor(`Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > ${before.length}`, STEP, 'the drop is netted on A');
