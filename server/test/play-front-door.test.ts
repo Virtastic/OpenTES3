@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import vm from 'node:vm';
 
 const play = readFileSync(join(process.cwd(), 'web', 'play.js'), 'utf8');
 
@@ -80,6 +81,44 @@ test('the F5 fragment keeps mpnew until chargen is done, then drops it', clientO
   assert.ok(dropped.includes('mpticket'), 'the ticket must not');
   assert.match(index, /if \(ready\) try \{[\s\S]*?filter\(function\(kv\)\{ return !\/\^mpnew=\/\.test\(kv\); \}\)/,
     'chargenDone must strip mpnew from the stash');
+});
+
+test('chargenDone drops mpnew from the address bar too: the ownership reboot leaves it there (OT3-688)', clientOpts, () => {
+  // A new player's page is the one the ESM ownership gate rebooted with replaceState(.. + '#' + hf):
+  // no ticket in that fragment, so nothing scrubs it, and it carries mpnew=1. The boot arguments
+  // read mpnew from the LIVE fragment, so dropping it from sessionStorage alone left F5 after
+  // creation booting --skip-menu --new-game on a finished character.
+  assert.match(index, /hf\.push\('mplocker=' \+ encodeURIComponent\(TOKEN\), 'mwdata=1'\);[\s\S]{0,400}?history\.replaceState\(null, '', location\.pathname \+ location\.search \+ '#' \+ hf\);\s*location\.reload\(\);/,
+    'the ownership reboot no longer leaves its fragment in the address bar: this guard may be moot');
+  assert.match(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{ window\.__omwNewGame = true; return \['--skip-menu', '--new-game'\]; \}/,
+    'the boot arguments no longer read mpnew from location.hash');
+  const m = /OT3-688 MPNEW-HASH: BEGIN([\s\S]*?)OT3-688 MPNEW-HASH: END/.exec(index);
+  assert.ok(m, 'one delimited block');
+  const win: { __omwDropMpnewFromHash?: (loc: object, hist: object) => boolean } = {};
+  vm.runInNewContext(m![1]!, { window: win });
+  const drop = win.__omwDropMpnewFromHash!;
+  const run = (hash: string, search = '') => {
+    const calls: string[] = [];
+    const changed = drop({ hash, search, pathname: '/index.html' }, { replaceState: (_s: unknown, _t: string, url: string) => { calls.push(url); } });
+    return { changed, calls };
+  };
+  // The page after the ownership reboot, creation finished.
+  const after = run('#mphome=ws%3A%2F%2Fh%2Fw%2Fv&mp=ws%3A%2F%2Fh%2Fw%2Fv&mpchar=c1&mpcharname=Nels&mpnew=1&mplocker=L&mwdata=1');
+  assert.equal(after.changed, true);
+  assert.deepEqual(after.calls, ['/index.html#mphome=ws%3A%2F%2Fh%2Fw%2Fv&mp=ws%3A%2F%2Fh%2Fw%2Fv&mpchar=c1&mpcharname=Nels&mplocker=L&mwdata=1']);
+  assert.doesNotMatch(after.calls[0]!, /[#&]mpnew=1/, 'what the next boot tests for --new-game');
+  // Wherever it sits, and the query is kept.
+  assert.deepEqual(run('#mpnew=1&mp=x', '?novid').calls, ['/index.html?novid#mp=x']);
+  assert.deepEqual(run('#mp=x&mpnew=1').calls, ['/index.html#mp=x']);
+  // Nothing to drop: the address bar is not touched (a scrubbed fragment, a returning character,
+  // a key that only looks like it).
+  for (const h of ['', '#', '#mp=x&mpchar=c1&mwdata=1', '#mp=x&xmpnew=1']) {
+    const r = run(h);
+    assert.equal(r.changed, false, h);
+    assert.equal(r.calls.length, 0, h);
+  }
+  // Called where creation ends, after the stash is cleaned, and only then.
+  assert.match(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('omwmp:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
 });
 
 test('a rescue reboot mid-creation keeps mpnew, a character switch still drops it', clientOpts, () => {

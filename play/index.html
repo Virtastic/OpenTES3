@@ -7383,6 +7383,23 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var suppressUntil = 0;
   var settleStarted = false;
   function suppressSignals(){ suppressUntil = Date.now() + 800; }
+  // OT3-688 MPNEW-HASH: BEGIN
+  // CREATION IS OVER IN THE ADDRESS BAR TOO. A reload reads mpnew from the LIVE fragment when
+  // there is one (the boot arguments test location.hash), and the saved fragment only when the
+  // URL is bare. A new player's page has a live one: the ESM ownership gate reboots onto the
+  // server's copy with history.replaceState(.. + '#' + hf), that fragment carries no ticket, so
+  // nothing scrubs it, and it keeps mpnew=1 because that page is the one that runs creation.
+  // Dropping mpnew from sessionStorage alone (405) left it in the address bar for the rest of
+  // the session: F5 after creation booted --skip-menu --new-game on a finished character.
+  // Same path and query; replaceState fires no hashchange. True when it changed anything.
+  window.__omwDropMpnewFromHash = function(loc, hist){
+    var frag = String(loc.hash || '').replace(/^#/, '');
+    if (!/(^|&)mpnew=/.test(frag)) return false;
+    hist.replaceState(null, '', loc.pathname + loc.search + '#'
+      + frag.split('&').filter(function(kv){ return kv && !/^mpnew=/.test(kv); }).join('&'));
+    return true;
+  };
+  // OT3-688 MPNEW-HASH: END
   setInterval(function(){
     var m = mpState();
     // Chargen gate: no chat feed, no hotkeys, no panels until the character exists — there is
@@ -7396,6 +7413,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         var bf = sessionStorage.getItem('omwmp:bootfrag');
         if (bf && /(^|&)mpnew=/.test(bf)) sessionStorage.setItem('omwmp:bootfrag', bf.split('&').filter(function(kv){ return !/^mpnew=/.test(kv); }).join('&'));
       } catch (e) {}
+      // ...and in the address bar, where the ownership reboot left it (OT3-688, above).
+      if (ready) try { window.__omwDropMpnewFromHash(location, history); } catch (e) {}
       // Through the shared applier: the player's own hide-chat preference has to win over
       // "chargen finished", or unlocking multiplayer would silently turn chat back on.
       chatReady = ready;
