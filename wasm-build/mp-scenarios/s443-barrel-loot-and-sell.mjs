@@ -8,9 +8,11 @@
 // unchecked elsewhere (OT3-371) and a refused put used to destroy the item (OT3-367).
 //
 // What it proves, for A first and then B (each their own barrel copy, their own item):
-//   1. `loot:barrel_01:*` (the existing hook: the barrel is activated, the first item moves into
-//      the pack and the container diff reports it) leaves the item in the pack 8 s later, with
-//      no refused take.
+//   1. Beside the census courtyard barrel, `loot:<barrel>:*` (the existing hook: the barrel is
+//      activated, the first item moves into the pack and the container diff reports it) leaves
+//      the item in the pack 8 s later, with no refused take. The barrel holds Fargoth's ring
+//      (a quest item worth 15820, more than Arrille's purse) and two random_pos rolls (misc
+//      goods); the ring and a gold roll are kept and the hook is asked again for the next item.
 //   2. Both walk into Arrille's Tradehouse and talk to him; A clicks the Barter row, puts the
 //      looted item into the offer (the quest bot, _dialogue.mjs: the trade window's own click
 //      handler) and presses Offer. The window's shown price is what A is paid, to the gold.
@@ -21,11 +23,20 @@
 //      into the offer ("no-item" would mean the sale never reached the shared stock). B then
 //      sells its own barrel item the same way and the same checks hold.
 // If the item a barrel gave has no value, or is one the server will not take (quest or bound),
-// the scenario says so and fails: barrel_01's contents are a leveled seed, not a fixed item.
+// the scenario says so and fails: random_pos is a leveled seed, not a fixed item.
+//
+// OT3-621: the scenario used to loot `barrel_01`, but Morrowind.esm places NO barrel_01 in
+// Seyda Neen's exterior cell (-2,-9) or any of its eight neighbours (sweep 4: "no barrel_01
+// within reach in -2,-9"; s320 SKIPs for the same reason). The hook searches the player's whole
+// cell, so this was never a reach or load problem. The only non-flora containers there are the
+// chargen ones: `chargen barrel fatigue` at (-10781,-71863,185), the census courtyard barrel
+// s429/s433 already use, and the chargen crates, which CharGenClassNPC disables. Each character
+// snaps beside the barrel (the server reach-checks the container ops), loots, and snaps back to
+// where it started, so the nearest door is still the one s442 asserts is Arrille's.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - barrel_01 stands within reach of the start (s320 uses the same record and start).
-//   - the nearest load door from the barrel is Arrille's Tradehouse (s442 asserts the same).
+//   - the nearest load door from the start pose is Arrille's Tradehouse (s442 asserts the same).
+//   - a random_pos roll sells for at least 1 gold (most rolls are worth 1-14).
 //   - Arrille's barter gold covers the item's price (his services mask 0x3fff takes everything).
 //   - everything s442 lists under "What the first real run must confirm" in QUESTBOT.md.
 // DEPENDS ON ot3-404 (_dialogue.mjs, the questbot engine binding): not in this branch's base.
@@ -39,7 +50,11 @@ export const managedPeer = true;
 export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
-const BARREL = process.env.S443_BARREL || 'barrel_01';
+const BARREL = process.env.S443_BARREL || 'chargen barrel fatigue';
+const BARREL_AT = process.env.S443_BARREL_AT || '-10700,-71800,200'; // beside it (s433's spot), in -2,-9
+const SKIP_ITEMS = new Set(['ring_keley']); // a quest item worth more than Arrille's purse
+const poseOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"')));
+const nearExpr = (x, y, r) => `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${x}),p.y-(${y}))<${r};})()`;
 const MERCHANT = 'arrille';
 const SHOP = "seyda neen, arrille's tradehouse";
 const MARK = 'FreedSlavesCounter'; // a marker global to find each character's stored record
@@ -55,19 +70,45 @@ async function storedCount(ctx, mark, item) {
   return { doc, n };
 }
 
-/** One character takes the first item out of its own copy of the barrel and keeps it. */
+/** One loot: call; 'no-corpse' is retried while the cell's objects load (a lane can run at 0.3 fps). */
+async function lootOnce(ctx, c) {
+  for (let tries = 0; ; tries++) {
+    await c.eval('window.omw.state.lootTest = ""; window.omw.state.lootItem = ""; 1');
+    await c.cmd(`loot:${BARREL}:*`);
+    await c.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, `${c.name}: the loot: hook never answered for ${BARREL}`);
+    const res = String(await c.eval('window.omw.state.lootTest'));
+    if (res !== 'no-corpse' || tries >= 5) return res;
+    await ctx.sleep(8_000);
+  }
+}
+
+/** One character takes items out of its own copy of the barrel until it holds one to sell, and keeps it. */
 async function lootBarrel(ctx, c) {
-  await c.eval('window.omw.state.lootTest = ""; window.omw.state.lootItem = ""; 1');
-  await c.cmd(`loot:${BARREL}:*`);
-  await c.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, `${c.name}: the loot: hook never answered for ${BARREL}`);
-  const res = String(await c.eval('window.omw.state.lootTest'));
-  assert.notEqual(res, 'no-corpse', `${c.name}: there is no ${BARREL} within reach in "${await cellOf(c)}" (set S443_BARREL)`);
-  assert.equal(res, 'moved:1', `${c.name}: the barrel gave nothing (loot: answered "${res}")`);
-  const item = String(await c.eval('window.omw.state.lootItem||""')).toLowerCase();
-  assert.ok(item && !item.startsWith('gold_'), `${c.name}: the barrel's first item is "${item}": nothing to sell`);
+  const start = await poseOf(c);
+  assert.ok(start, `${c.name}: no pose mirror to come back to`);
+  const [bx, by, bz] = BARREL_AT.split(',').map(Number);
+  await c.cmd(`snapto:${bx},${by},${bz}`);
+  await c.waitFor(nearExpr(bx, by, 150), STEP, `${c.name}: did not arrive beside ${BARREL} after snapto:${BARREL_AT}`);
+  await ctx.sleep(2_000);
+  let item = '';
+  const kept = [];
+  for (let i = 0; i < 4 && !item; i++) {
+    const res = await lootOnce(ctx, c);
+    assert.notEqual(res, 'no-corpse', `${c.name}: there is no ${BARREL} in "${await cellOf(c)}" (set S443_BARREL and S443_BARREL_AT)`);
+    assert.equal(res, 'moved:1', `${c.name}: the barrel gave nothing more (loot: answered "${res}"; taken so far: ${kept.join(', ') || 'none'})`);
+    const got = String(await c.eval('window.omw.state.lootItem||""')).toLowerCase();
+    assert.ok(got, `${c.name}: the loot: hook moved an item but did not name it`);
+    kept.push(got);
+    if (!got.startsWith('gold_') && !SKIP_ITEMS.has(got)) item = got;
+  }
+  assert.ok(item, `${c.name}: the barrel held nothing to sell (${kept.join(', ')})`);
   await ctx.sleep(8_000); // the server's answer and any undo
   assert.ok(await countOf(c, item) >= 1, `${c.name}: the ${item} looted from the barrel was taken back`);
   assert.deepEqual(refused(c), [], `${c.name}: the take from the barrel was refused: ${refused(c).slice(-2).join(' | ')}`);
+  // back to the start, so the nearest door is the one s442 asserts is Arrille's
+  await c.cmd(`snapto:${Math.round(start.x)},${Math.round(start.y)},${Math.round(start.z) + 20}`);
+  await c.waitFor(nearExpr(start.x, start.y, 150), STEP, `${c.name}: did not get back to the start pose`);
+  await ctx.sleep(2_000);
   return item;
 }
 
