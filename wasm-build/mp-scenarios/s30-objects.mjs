@@ -24,6 +24,18 @@ export default async function run(ctx) {
   const equipped = await a.eval('window.omw.state.equippedIds');
   const itemId = equipped.split(',')[0];
   assert.ok(itemId, 'test item id');
+  // THE SERVER MUST KNOW A HOLDS IT before the drop ([economy] refuseUnownedDrops, on by
+  // default since 10f88064, refuses a drop of what the server never saw arrive:
+  // object.unowned_drop_refused held=0). equiptest mints a `Generated:` record, so the drop
+  // names the item by its SERVER id only once A's RecordCreate is acked (objects.lua
+  // requestSpawn -> worldmp.toNet); a drop before that carries the local id the server has
+  // never heard of. The credit for the grant is queued at that ack (world.lua
+  // creditOnRegister -> PlayerItemAcquired, a one-shot through the outbox, OT3-522), so: the
+  // record has its server id (netRecords), then the outbox is empty (the credit was acked).
+  await a.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(itemId)})`,
+    STEP_TIMEOUT, 'the minted item is registered with the server (netRecords)');
+  await a.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"',
+    STEP_TIMEOUT, "the server acknowledged A's acquisition");
   await a.eval(`window.omw.send('drop:${itemId}')`);
 
   await a.waitFor(`${netCount} === 1`, STEP_TIMEOUT, 'A tracks its own drop as net object');
