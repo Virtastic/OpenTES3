@@ -105,8 +105,10 @@
 	# Pages (index.html, launcher.html, mods.html) and every stable-named script revalidate on
 	# each load (they are small; the ETag makes it a 304). The header block at the top gives all
 	# of them COOP/COEP/CORP.
+	# /ui/* is the shared page theme (omw-theme.css and its fonts): stable names, so it revalidates
+	# like the pages that link it; a theme change must not wait out a browser cache.
 	@html {
-		path / /join *.html *.js *.mjs
+		path / /join *.html *.js *.mjs /ui/*
 		not path /e/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"

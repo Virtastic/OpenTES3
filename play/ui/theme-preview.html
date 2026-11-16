@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenTES3 theme</title>
+<link rel="stylesheet" href="omw-theme.css">
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 22px; max-width: 1180px; margin: 0 auto; padding: 28px 16px 60px; }
+  .hero { text-align: center; padding: 48px 16px 8px; }
+  .hero .mw-daedric { font-size: 22px; color: var(--mw-text-dim); }
+</style>
+</head>
+<body class="mw">
+  <div class="hero">
+    <div class="mw-daedric">opentes3</div>
+    <h1>OpenTES3</h1>
+    <p class="mw-dim">The reference for every page around the game: one theme, Morrowind's own menu look.</p>
+    <nav class="mw-menu" aria-label="Main menu sample">
+      <button class="mw-menu-item">Morrowind Online</button>
+      <button class="mw-menu-item">Single Player</button>
+      <button class="mw-menu-item">Options</button>
+    </nav>
+  </div>
+  <main class="grid">
+    <section class="mw-window mw-studs">
+      <header class="mw-window-title">Sign In</header>
+      <div class="mw-stack">
+        <p>Choose how to sign in. Your Morrowind files are checked once, then your characters live on the server.</p>
+        <button class="mw-button mw-button-primary mw-button-large">Sign in with Discord</button>
+        <button class="mw-button mw-button-large">Sign in with Google</button>
+        <div class="mw-steps"><span class="mw-done">Sign in</span>·<span aria-current="step">Game files</span>·<span>Name</span>·<span>Character</span></div>
+      </div>
+    </section>
+    <section class="mw-window">
+      <header class="mw-window-title">Characters</header>
+      <ul class="mw-list mw-well" role="listbox">
+        <li class="mw-pick" role="option" aria-selected="true">Vivia <span class="mw-row-aside">Argonian Acrobat · 3</span></li>
+        <li class="mw-pick" role="option">Palla <span class="mw-row-aside">Breton Battlemage · 12</span></li>
+        <li class="mw-pick" role="option">New character…</li>
+      </ul>
+      <div class="mw-row-flex" style="margin-top:12px"><span class="mw-spacer"></span><button class="mw-button">Delete</button><button class="mw-button mw-button-primary">Play</button></div>
+    </section>
+    <section class="mw-window">
+      <header class="mw-window-title">Your Name</header>
+      <div class="mw-field"><label for="h">Handle other players see</label><input id="h" class="mw-input" placeholder="e.g. Nerevar"></div>
+      <label class="mw-check"><input type="checkbox" checked> Show my name over my head</label>
+      <p class="mw-error" style="margin-top:10px">That name is taken.</p>
+      <div class="mw-tabs" role="tablist"><button class="mw-tab" role="tab" aria-selected="true">Friends</button><button class="mw-tab" role="tab">Party</button><button class="mw-tab" role="tab">Invites</button></div>
+      <div class="mw-row mw-pick">Fargoth <span class="mw-row-aside">Seyda Neen</span></div>
+      <div class="mw-row mw-pick">Caius Cosades <span class="mw-row-aside">Balmora</span></div>
+    </section>
+    <section class="mw-window">
+      <header class="mw-window-title">Loading</header>
+      <div class="mw-stack">
+        <div class="mw-row-flex"><div class="mw-spinner"></div><span>Streaming Morrowind.esm…</span></div>
+        <div class="mw-bar mw-bar-progress"><span style="width:62%"></span><b>62%</b></div>
+        <div class="mw-bar mw-bar-health"><span style="width:80%"></span><b>58/72</b></div>
+        <div class="mw-bar mw-bar-magicka"><span style="width:40%"></span><b>40/100</b></div>
+        <div class="mw-bar mw-bar-fatigue"><span style="width:95%"></span><b>190/200</b></div>
+      </div>
+    </section>
+    <section class="mw-window mw-msgbox">
+      <p>Caius Cosades has invited you to his party.</p>
+      <div class="mw-msgbox-buttons"><button class="mw-button">Accept</button><button class="mw-button">Decline</button></div>
+    </section>
+    <section class="mw-parchment">
+      <h2>A Notice to Travellers</h2>
+      <p>By order of the Duke, all who arrive in Vvardenfell shall present their papers at the Census and Excise Office in Seyda Neen.</p>
+      <p><a href="#">Read the full notice</a></p>
+    </section>
+  </main>
+</body>
+</html>
