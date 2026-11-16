@@ -17,9 +17,10 @@
 //         placed back in the council entrance.
 //   hand: Neminda "hostile mudcrabs" (mudcrab_hrmudcrabnest dead > 1) = INFO
 //         2892831394170643924 Journal HR_MudcrabNest 100.
-// B finishes after A: whether B's crabs still stand for B is the product question (OT3-278
-// facts; s242 kills privately); hitn: on an already dead crab never moves B's tally, so a
-// shared death fails step 6 naming the tally.
+// B finishes after A. OT3-511: the crabs are a quest's kill target (story-kills.json), so A's
+// kill is A's own `dead` and the shared bodies stand again for B after 2 game hours (B waits for
+// that before going out); before the fix they were open-world mobs and stayed dead for 72 h, so
+// hitn: found no live crab and step 6 failed naming the empty tally.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank requirements (else faction: hook, WARN);
 // Position from an interior moves the player to the exterior cell at the coordinates (engine
 // OpPosition, player only); hitn: reaches the second crab after the first died (the player is
@@ -27,7 +28,7 @@
 // killer's client.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, hitn:, snapto:). Unrun at commit time.
 import assert from 'node:assert/strict';
-import { hitUntil } from './_phase.mjs';
+import { hitUntil, rowOf } from './_phase.mjs';
 import { STEP, countOf, toughen } from './_journey.mjs';
 import { tallyExpr } from './_dayone.mjs';
 import { stageExpr } from './_dialogue.mjs';
@@ -39,7 +40,24 @@ export const timeoutMs = 40 * 60_000;
 const QUEST = 'hr_mudcrabnest', NEMINDA = 'neminda', DRULENE = 'drulene falen', CRAB = 'mudcrab_hrmudcrabnest';
 const CRABS = [{ x: -58880, y: 40496, z: 304 }, { x: -58976, y: 39568, z: 336 }];
 
-async function nest(ctx, c) {
+// OT3-511: the nest crabs are no script's ref, but the hand-in needs them dead (story-kills.json),
+// so A's kill is A's `dead` fact and the shared bodies stand again for everyone else 2 game hours
+// later (worldstate.ts UNIQUE_RESET_HOURS; about 4 real minutes at scale 30). The server says who
+// is dead when a cell is entered, so B leaves the council entrance only once that has passed.
+const RESET_HOURS = 2;
+const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
+let nestClearedAtH = NaN;
+
+async function nest(ctx, c, h) {
+  if (h?.who === 'b' && Number.isFinite(nestClearedAtH)) {
+    const due = nestClearedAtH + RESET_HOURS + 0.25;
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until;) {
+      const now = await gameHours(c);
+      if (Number.isFinite(now) && now >= due) break;
+      await ctx.sleep(5_000);
+    }
+    ctx.log(`  ${c.name}: game hour ${await gameHours(c)} (A cleared the nest at ${nestClearedAtH}; the shared crabs reset after ${RESET_HOURS} h)`);
+  }
   await converse(ctx, c, NEMINDA, [{ topic: 'drulene falen', expectInfo: '107193086989225800' }]);
   await c.waitFor(stageExpr(QUEST, 20), STEP, `${c.name}: ${QUEST} 20`);
   await toughen(ctx, c, 2);
@@ -51,8 +69,10 @@ async function nest(ctx, c) {
     await c.waitFor('String(window.omw.state.cell||"") === "-8,4"', 60_000, `${c.name} beside mudcrab ${i + 1} in -8,4`);
     await ctx.sleep(3_000);
     const n = await hitUntil(ctx, c, CRAB, tallyExpr(CRAB, i + 1), { dmg: 40, budgetMs: 120_000 });
-    assert.ok(n >= 0, `${c.name}: mudcrab ${i + 1} of the nest never counted on ${c.name}'s kill tally (killCountOf "${await c.eval('String(window.omw.state.killCountOf||"")')}")`);
+    assert.ok(n >= 0, `${c.name}: mudcrab ${i + 1} of the nest never counted on ${c.name}'s kill tally (killCountOf "${await c.eval('String(window.omw.state.killCountOf||"")')}"; `
+      + `probe ${JSON.stringify(await rowOf(c, CRAB))}: none standing = still the other player's dead body, see OT3-511)`);
   }
+  if (h?.who === 'a') nestClearedAtH = await gameHours(c);
   const leaves = await countOf(c, 'ingred_hackle-lo_leaf_01');
   await scriptMove(ctx, c, CRAB, 'Player->Position -51800 51150 1500 0', /^-7,6$/, 'back beside Drulene Falen');
   await converse(ctx, c, DRULENE, [{ topic: 'hostile mudcrabs' }, { choice: 1, expectInfo: '154832607376713391' }]);

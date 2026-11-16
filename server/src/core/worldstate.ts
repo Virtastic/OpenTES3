@@ -193,7 +193,8 @@ const CORPSE_RESPAWN_HOURS = 72;
 // OT3-270: WHEN A UNIQUE ACTOR (a content ref without the Respawn flag) DIES IN THE SHARED WORLD
 // -- a hostile-by-default fight, or any death no fork held (a guard, a fall) -- one of two delays:
 //   UNIQUE_RESET_HOURS (2): the ref matters to a story -- it is phase-relevant (phase-refs.json:
-//     some quest references or changes it) or a story actor. The credited witnesses keep it dead
+//     some quest references or changes it), a story actor, or a quest's kill target (OT3-511:
+//     story-kills.json, a stage needs it dead). The credited witnesses keep it dead
 //     through their own `dead` fact (phase/fork.ts sharedDeath); for everyone else the body is
 //     back soon (about four real minutes at the default timescale), so nobody's quest waits on it.
 //   UNIQUE_OPEN_WORLD_HOURS (72 = CORPSE_RESPAWN_HOURS): it matters to no quest (a cave bandit, a

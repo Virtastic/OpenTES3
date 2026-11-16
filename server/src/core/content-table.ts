@@ -488,6 +488,13 @@ export class ContentTable {
         .map((k) => ({ quest: k.quest.toLowerCase(), index: k.index }))]));
   }
 
+  /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
+   *  GetDeadCount gate or an OnDeath block that sets a stage)? Such an actor matters to a story
+   *  even when no script references its ref (HR_MudcrabNest's mudcrab_hrmudcrabnest). */
+  hasKillStage(actor: string): boolean {
+    return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0;
+  }
+
   /** OT3-292: is stage `quest:index` one the game data reaches through `actor`'s death? */
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();

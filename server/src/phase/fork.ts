@@ -56,7 +56,8 @@
 //   - hostile by default (Fight >= 80: the bandit in a quest cave, most creatures): they aggro
 //     on sight, and forking on aggro would copy a whole cave once per player and exhaust the
 //     phase budget, so they fight in the SHARED world. At death (worldstate.ts actorDeath):
-//       - phase-relevant (phase-refs.json) or a story actor: every credited human (the killer and
+//       - phase-relevant (phase-refs.json), a story actor or a quest's kill target (story-kills.json,
+//         OT3-511): every credited human (the killer and
 //         everyone in phase who saw it, the set whose GetDeadCount it bumped) gets `dead`
 //         (sharedDeath); the shared body is `reset` and stands again for others after 2 h;
 //       - any other (no quest needs it; with no tables, every non-story one): an open-world mob.

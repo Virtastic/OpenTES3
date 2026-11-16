@@ -241,11 +241,13 @@ const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
-async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>) {
+async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>,
+  storyKills?: Record<string, { quest: string; index: number }[]>) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
   const savedTables = process.env.OMW_PHASE_TABLES;
-  if (phaseRefs) {
-    writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs));
+  if (phaseRefs || storyKills) {
+    writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs ?? {}));
+    if (storyKills) writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify(storyKills));
     process.env.OMW_PHASE_TABLES = dataDir;
   } else process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
   const server = await startServer({
@@ -497,6 +499,30 @@ test('OT3-270 wired: a hostile unique actor a quest references: dead for the cre
   assert.equal(vb.deaths.includes(QB) || vb.disabled.includes(QB), false, 'past 2 h it stands again for everyone else');
   assert.equal(vb.deaths.includes('c:64:1'), true, 'the open-world one waits its 72 h');
   assert.equal((await viewOf(a)).disabled.includes(QB), true, 'but stays gone for the witness');
+});
+
+// OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
+// INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
+// for 72 h and every other Redoran's contract was stranded behind it.
+test('OT3-511 wired: a hostile actor a quest stage needs dead (story-kills, no phase ref) resets after 2 h for the others', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined,
+    { mudcrab_hrmudcrabnest: [{ quest: 'hr_mudcrabnest', index: 100 }] });
+  const a = await join('Avis');
+  const NEST = 'c:65:1';
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest' });
+  peer.sendEvent('ActorDeath', { ref: R(66), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab' });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(300);
+  const d = await deathDoc(server);
+  assert.equal(d[NEST]!.reset, true, 'a quest kill target: the resetting death');
+  assert.equal(d[NEST]!.openWorld, undefined);
+  assert.equal(d['c:66:1']!.openWorld, true, 'an ordinary mudcrab beside it: open world');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the killer holds dead:mudcrab_hrmudcrabnest');
+  server.api.world.advanceTime(2.5);
+  const b = await join('Brannoc');
+  const vb = await viewOf(b);
+  assert.equal(vb.deaths.includes(NEST) || vb.disabled.includes(NEST), false, 'past 2 h the nest crab stands again for B');
+  assert.equal((await viewOf(a)).disabled.includes(NEST), true, 'but stays gone for its killer');
 });
 
 test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
