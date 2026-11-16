@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb, tx } from './sqlite';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
+import type { CellGate } from '../core/hubcells';
 
 const CELL_MIGRATIONS = [
   {
@@ -657,11 +658,19 @@ export class CellStore {
   private charIdle?: (charId: string) => boolean;
   setCharacterIdle(fn: ((charId: string) => boolean) | undefined): void { this.charIdle = fn; }
 
+  /** OT3-503 slice 7 (core/hubcells.ts): with hub overflow on, a hub cell loads from the shared
+   *  doc, a COPY of it is never written, and the ORIGIN's writes are published. Unset (the
+   *  default): every cell is this world's own, as before. */
+  private gate?: CellGate;
+  setCellGate(gate: CellGate | undefined): void { this.gate = gate; }
+
   async get(cellKey: string): Promise<CellDoc> {
     const cached = this.cache.get(cellKey);
     if (cached) return cached;
-    const row = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as
+    const own = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as
       { doc: string } | undefined;
+    const json = this.gate ? this.gate.load(cellKey, own?.doc) : own?.doc;
+    const row = json !== undefined ? { doc: json } : undefined;
     const doc = row ? (JSON.parse(row.doc) as CellDoc) : emptyCellDoc();
     if (row) {
       // OT3-508: the pickups live in their own rows; fold them back in. An inline copy (an older
@@ -689,6 +698,8 @@ export class CellStore {
       log('info', 'world.cell_pruned_same_views', { cellKey, views: same });
       this.markDirty(cellKey);
     }
+    // OT3-503 slice 7: a hub cell's new origin publishes what it loaded, so a copy has a base.
+    if (this.gate?.mayWrite(cellKey)) this.gate.wrote(cellKey, () => JSON.stringify(doc));
     return doc;
   }
 
@@ -747,7 +758,9 @@ export class CellStore {
     if (this.dirty.has(cellKey)) return false;
     this.savedTaken.delete(cellKey);
     this.gens.delete(cellKey); // the next get() is a new doc object
-    return this.cache.delete(cellKey);
+    const gone = this.cache.delete(cellKey);
+    if (gone) this.gate?.evicted(cellKey); // OT3-503 slice 7: an origin hands the hub cell's lease back
+    return gone;
   }
 
   /** OT3-98: what a cell looked like before an op, so a throwing op can be undone. Cheap for a
@@ -774,6 +787,10 @@ export class CellStore {
     if (!this.dirty.delete(cellKey)) return;
     const doc = this.cache.get(cellKey);
     if (!doc) return;
+    // OT3-503 slice 7: a hub cell this layer serves as a COPY is never written (not the shared
+    // doc, not this world's row). Its changes stay in memory until the cell unloads; clean, so it
+    // can unload and reload the origin's state.
+    if (this.gate && !this.gate.mayWrite(cellKey)) return;
     // OT3-508: the doc and its pickup rows land together (a savepoint nests in a caller's tx).
     this.db.exec('SAVEPOINT cell_write');
     try {
@@ -783,6 +800,7 @@ export class CellStore {
       const rows = this.syncTaken(cellKey, doc);
       this.db.exec('RELEASE cell_write');
       metrics.persistRows.inc({ store: 'cells' }, 1 + rows);
+      this.gate?.wrote(cellKey, () => JSON.stringify(doc)); // OT3-503 slice 7: the origin publishes
     } catch (err) {
       try { this.db.exec('ROLLBACK TO cell_write'); this.db.exec('RELEASE cell_write'); } catch { /* the tx is gone already */ }
       this.savedTaken.delete(cellKey); // not known any more: re-read at the next write

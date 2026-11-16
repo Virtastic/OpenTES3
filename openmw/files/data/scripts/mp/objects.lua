@@ -1337,6 +1337,7 @@ handlers.MP_ObjectSpawnRefused = function(data)
             cell_full = 'This place is too cluttered to drop anything more here.',
             bound = 'That item is bound to you and cannot be dropped.',
             trade_locked = 'That is on the table in your trade: take it off the offer first.',
+            hub_copy = 'The town is crowded and this is an overflow copy of it: nothing dropped here would stay.', -- OT3-503
             -- #399: a human ObjectSpawnRequest{actor} (a PlaceAtPC the engine declined) has tempId 0
             -- and no drop behind it; reach/rate are its refusals, not a drop's.
             reach = 'That summons was refused: too far away, or too many at once.',
@@ -1451,6 +1452,7 @@ handlers.MP_ObjectTakeResult = function(data)
                 unreachable = 'You cannot reach that.',
                 cell_full = 'This place has seen too much taken; it cannot be picked up here.',
                 guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
+                hub_copy = 'The town is crowded and this is an overflow copy of it: nothing here can change hands.', -- OT3-503
                 absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
             }
             deps.noticeFn(why[tostring(data.reason or '')] or 'You cannot take that right now.')
@@ -1738,6 +1740,7 @@ handlers.MP_ContainerOpResult = function(data)
             bound = 'That item is bound to its owner and cannot be moved.',
             nostate = 'That container is still opening — try again.',
             guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
+            hub_copy = 'The town is crowded and this is an overflow copy of it: nothing here can change hands.', -- OT3-503
             locked = 'It is locked.', -- OT3-272: locked in your world by your quest
             absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
             unowned = 'That was refused: the world does not think you are carrying it.',

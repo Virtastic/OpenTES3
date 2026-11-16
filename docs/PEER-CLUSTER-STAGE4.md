@@ -1,7 +1,6 @@
 # Peer cluster Stage 4: several world processes on one shared store (OT3-503)
 
-Status: **slices 1-6 coded, OFF by default** (section 8; open: hub overflow copies with cell
-leases, Postgres/Redis). DECISIONS-V2 OT3-423 stands: one world process
+Status: **slices 1-7 coded, OFF by default** (section 8; open by design: Postgres/Redis, section 9). DECISIONS-V2 OT3-423 stands: one world process
 for the beta and 2.0, layers only once measured load says so. Nothing here changes the default
 path; `[gateway.layers] enabled = false` is the shipped value.
 
@@ -40,7 +39,7 @@ The F3 gateway was built for several world processes and most of the sharing exi
 | `trades.db` ledger | shared dir | yes | append-only |
 | `world/world.db` (cell docs: containers, actor deaths, locks, world scripts) | `worlds/<id>/` | **per layer** | each layer is its own copy of the world |
 | phase tables, gamedata, config.toml | shared dir | read-only | |
-| `leases.db` (new, this slice) | shared dir | yes | account and cell leases with fencing epochs |
+| `leases.db` (new, this slice) | shared dir | yes | account and cell leases with fencing epochs; slice 7: `hub_cells` (the shared doc of each hub cell) and `hub_load` (players per layer per hub cell) |
 
 So the per-character half of the game (journal, facts, inventory, stats, bounty: module 18) is
 already layer-independent, and the per-world half (who killed which NPC, what is in a barrel)
@@ -121,6 +120,8 @@ softCap = 150     # no new placements past this unless with party/friends
 hardCap = 200     # nobody past this, not even a party (a held account still returns)
 leaseSec = 900
 relayPollMs = 500 # cross-layer whisper/party mail poll (slice 4)
+hubCells = []     # slice 7: hub cell keys ("-3,-2", "vivec, foreign quarter plaza"); empty = no hub overflow
+hubSoftCap = 40   # slice 7: players in one hub cell of one layer before newcomers go to the next layer's copy
 ```
 
 ## 6. The hard parts (remaining slices)
@@ -152,7 +153,8 @@ world fact, so it reads the same in every layer. The exceptions are world-scope 
 owner (shared disposition, `sharedDispositionOf`); those are written per layer and are documented
 in KNOWN-LIMITS when this ships.
 
-**Hub overflow copies.** A copy of one hub cell (not a whole layer) for when one cell, not the
+**Hub overflow copies.** (Built in slice 7; what was built and where it deviates from this
+sketch is in section 8.) A copy of one hub cell (not a whole layer) for when one cell, not the
 world, is the hot spot. Shape: an extra world process that only accepts placements into the hub's
 cells, whose cell rows are **shared** with its origin layer; the origin keeps the `cell` lease (the
 only writer of the shared cell doc); the copy simulates its own NPC instances read-only for the
@@ -261,5 +263,55 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    a party accept that moves the joiner to the leader's layer. s541: the dashboard's layer rows
    and an operator drain of layer 1 into layer 0, audited under the operator. s542: a party split
    across layers by an operator move still hears party chat and whispers both ways.
-7. Hub overflow copies with the `cell` lease (only if section 1 measures a hub-specific overload).
-8. Postgres/Redis behind the same lease and store interfaces (only when layers leave one box).
+7. **Done: hub overflow copies with the `cell` lease** (`server/src/core/hubcells.ts`; on only
+   with layers on AND `hubCells` non-empty; turn it on only if section 1 measures a hub-specific
+   overload). A hub cell is ONE doc shared by every layer instead of one per layer:
+   - **Cell lease, one writer.** The first layer to load a hub cell takes its `cell` lease
+     (key: the cell key, lower case) and is its ORIGIN: the only writer. Every write of the
+     cell (CellStore.writeKey, which the sweep, the atomic intent path and resets all use) also
+     publishes the full doc, pickups included, to `leases.db hub_cells`, FENCED on the lease
+     epoch in the same transaction (`LeaseStore.publishCell`). It loads the shared doc when one
+     exists (the previous origin's) and publishes on load, so a copy always has a base. It
+     renews on the presence beat (a third of `leaseSec`) and releases the lease when the cell
+     leaves its cache or the world stops. An origin that stalled past the lease is fenced at its
+     next publish or renew and becomes a copy (`hubs.write_fenced`, `hubs.lease_lost`).
+   - **Copies, read-mostly.** Any other layer with the cell loaded while the lease is held
+     serves a COPY: it loads the shared doc and writes NOTHING (not the shared doc, not its own
+     world.db; CellStore discards the copy's dirty mark, so the cell can unload). A copy is never
+     promoted in place (its memory holds unwritten deltas); it becomes the origin at its next
+     load if the lease is free.
+   - **Cell state across copies (the conservative choice).** NPC deaths, doors, locks, moves,
+     script enables in a copy live in that copy's memory and are replaced by the origin's state
+     when the cell reloads: "dead in the copy, alive in the origin", as between layers. A
+     human's VALUE MOVE in a copy is REFUSED, reason `hub_copy` (worldstate.ts `cellCopy`:
+     container take/put and merchant purse, a pickup, a drop from the pack; the client words it,
+     objects.lua): a take that is never written would be an item faucet on every reload, and a
+     take written per copy would split the shared doc. Nothing is forwarded to the origin. The
+     peer's own ops in a copy are not refused (they move nothing to a character) and are not
+     written either. Kill tallies and world globals stay per layer, as before.
+   - **Placement.** Each layer reports its players per hub cell on the presence beat
+     (`hub_load`). `POST /worlds` reads where the account's most recently played character
+     stands (players.db, read-only); in a hub cell, a layer with `hubSoftCap` players in that
+     cell is skipped at the pack step, so the newcomer goes to the next running layer with room
+     or opens one, which then serves the overflow copy (`layers.placed reason=hub`). Held,
+     party and friends still come first; every copy full falls back to the least loaded layer.
+   - **Deviations from the sketch in section 6.** The copy is served by an ordinary layer, not
+     a process that only accepts the hub's cells (layers are already supervised, routed and
+     handed off; a hub-only process would need a handoff at every hub cell border). Only a
+     NEWCOMER is routed by the hub count: a player who walks into a full hub in their own layer
+     stays there (no mid-walk loading screen). A copy sees the origin's changes when the cell
+     reloads, not live.
+   - **Residual windows.** The publish runs inside the world.db write, before its transaction
+     commits: a crash between the two leaves the shared doc ahead of the world's own row and of
+     the intent, so a take can be LOST (the item gone from both) but never duplicated. A
+     publish refused by SQLITE_BUSY is retried on the beat; a crash before the retry leaves the
+     shared doc one write behind the origin's own row.
+   Tests: `server/test/hubcells.test.ts` (lease and fencing, CellStore with and without the
+   gate, placement, the router, two in-process layers on one shared dir: the copy layer refuses
+   a put and a pickup in the hub cell with `hub_copy`, trades elsewhere, never writes the hub
+   cell; layers on without `hubCells` builds no guard); `wasm-build/lua-tests/run.lua` (the
+   wording scan covers `hub_copy`). Harness scenarios s557-s558 are not written: a hub copy needs
+   two layers and a hub cell in the harness config, which `_layers.mjs` can carry; left for the
+   sweep that measures the trigger.
+8. Postgres/Redis behind the same lease and store interfaces (only when layers leave one box):
+   not built, by design; the migration path is section 9.

@@ -31,9 +31,18 @@ export interface LayerSettings {
   leaseSec: number;
   /** How often a layer takes its cross-layer whisper/party mail (persist/layerrelay.ts). */
   relayPollMs: number;
+  /** OT3-503 slice 7: HUB cells (cell keys, case-insensitive: "-3,-2" for an exterior, "vivec,
+   *  foreign quarter plaza" for an interior). Each is one doc shared by every layer: the layer
+   *  holding its 'cell' lease writes it, others serve read-mostly overflow copies
+   *  (core/hubcells.ts). Empty (the default) = no hub overflow at all. */
+  hubCells: readonly string[];
+  /** A newcomer whose character stands in a hub cell is not packed into a layer with this many
+   *  players already in that cell (the next layer serves an overflow copy of it). */
+  hubSoftCap: number;
 }
 
-export const LAYER_DEFAULTS: LayerSettings = { enabled: false, maxLayers: 2, softCap: 150, hardCap: 200, leaseSec: 900, relayPollMs: 500 };
+export const LAYER_DEFAULTS: LayerSettings = { enabled: false, maxLayers: 2, softCap: 150, hardCap: 200, leaseSec: 900, relayPollMs: 500,
+  hubCells: Object.freeze([]) as readonly string[], hubSoftCap: 40 };
 
 export function parseLayerSettings(raw: unknown): LayerSettings {
   if (raw === undefined || raw === null) return { ...LAYER_DEFAULTS };
@@ -46,7 +55,7 @@ export function parseLayerSettings(raw: unknown): LayerSettings {
     if (typeof o.enabled !== 'boolean') throw new Error('[gateway.layers] enabled must be true or false');
     out.enabled = o.enabled;
   }
-  const int = (k: 'maxLayers' | 'softCap' | 'hardCap' | 'leaseSec' | 'relayPollMs', lo: number, hi: number): void => {
+  const int = (k: 'maxLayers' | 'softCap' | 'hardCap' | 'leaseSec' | 'relayPollMs' | 'hubSoftCap', lo: number, hi: number): void => {
     const v = o[k];
     if (v === undefined) return;
     if (!Number.isInteger(v) || (v as number) < lo || (v as number) > hi) throw new Error(`[gateway.layers] ${k} must be an integer ${lo}..${hi}`);
@@ -57,6 +66,14 @@ export function parseLayerSettings(raw: unknown): LayerSettings {
   int('hardCap', 1, 10_000);
   int('leaseSec', 10, 86_400);
   int('relayPollMs', 50, 10_000);
+  int('hubSoftCap', 1, 10_000);
+  if (o.hubCells !== undefined) {
+    const v = o.hubCells;
+    if (!Array.isArray(v) || v.length > 64 || !v.every((c) => typeof c === 'string' && c.trim() !== '' && c.length <= 128)) {
+      throw new Error('[gateway.layers] hubCells must be a list of up to 64 cell keys');
+    }
+    out.hubCells = [...new Set(v.map((c: string) => c.trim().toLowerCase()))];
+  }
   if (out.hardCap < out.softCap) throw new Error('[gateway.layers] hardCap must be >= softCap');
   return out;
 }
@@ -71,7 +88,7 @@ export function layerIndex(id: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-export type PlaceReason = 'held' | 'party' | 'friends' | 'pack' | 'open' | 'overflow';
+export type PlaceReason = 'held' | 'party' | 'friends' | 'pack' | 'hub' | 'open' | 'overflow';
 
 export interface PlaceInput {
   /** The layer this account is held in (live lease or live presence), if any. */
@@ -83,6 +100,9 @@ export interface PlaceInput {
   /** Players per running layer. A layer absent here is not running. */
   loads: Readonly<Record<string, number>>;
   settings: LayerSettings;
+  /** OT3-503 slice 7: the players per layer in the hub cell this account's character stands in
+   *  (absent = not in a hub cell, or hub overflow off). */
+  hub?: Readonly<Record<string, number>>;
 }
 
 /** Most frequent layer in `ids` that passes `ok`, ties to the lower layer index. */
@@ -106,11 +126,17 @@ export function placeLayer(input: PlaceInput): { layer: string; reason: PlaceRea
   if (party) return { layer: party, reason: 'party' };
   const friends = mostCommon(input.friends, (id) => inRange(id) && load(id) < s.softCap);
   if (friends) return { layer: friends, reason: 'friends' };
+  // OT3-503 slice 7: a layer whose copy of the newcomer's hub cell is at hubSoftCap is skipped
+  // for packing; the next layer (running or opened) serves an overflow copy of that cell.
+  const hubFull = (id: string): boolean => input.hub !== undefined && (input.hub[id] ?? 0) >= s.hubSoftCap;
+  let skipped = false;
   for (let i = 0; i < s.maxLayers; i++) {
     const id = layerId(i);
-    if ((i === 0 || id in input.loads) && load(id) < s.softCap) return { layer: id, reason: 'pack' };
+    if (!((i === 0 || id in input.loads) && load(id) < s.softCap)) continue;
+    if (hubFull(id)) { skipped = true; continue; }
+    return { layer: id, reason: skipped ? 'hub' : 'pack' };
   }
-  for (let i = 1; i < s.maxLayers; i++) if (!(layerId(i) in input.loads)) return { layer: layerId(i), reason: 'open' };
+  for (let i = 1; i < s.maxLayers; i++) if (!(layerId(i) in input.loads)) return { layer: layerId(i), reason: skipped ? 'hub' : 'open' };
   let best = WORLD_ID;
   for (let i = 1; i < s.maxLayers; i++) if (load(layerId(i)) < load(best)) best = layerId(i);
   return { layer: best, reason: 'overflow' };
@@ -125,6 +151,11 @@ export interface LayerRouterDeps {
   presentIn?: (account: string) => string | undefined;
   partyLayers?: (account: string) => string[];
   friendLayers?: (account: string) => string[];
+  /** OT3-503 slice 7: the cell the account's most recent character stands in (undefined =
+   *  unknown, or a new account). Only read when hubCells is set. */
+  startCell?: (account: string) => string | undefined;
+  /** OT3-503 slice 7: each layer's players per hub cell (LeaseStore.hubLoads). */
+  hubLoads?: () => Record<string, Record<string, number>>;
 }
 
 /** The gateway side: place an account and hold it there with an 'account' lease. */
@@ -142,8 +173,10 @@ export class LayerRouter {
     const present = this.d.presentIn?.(account);
     const held = [leased, present].find((id) => id !== undefined && this.isLayer(id));
     const loads = this.d.loads();
+    const hub = held === undefined ? this.hubOf(account) : undefined;
     const { layer, reason } = placeLayer({
       ...(held !== undefined ? { held } : {}),
+      ...(hub ? { hub: hub.loads } : {}),
       party: this.d.partyLayers?.(account) ?? [],
       friends: this.d.friendLayers?.(account) ?? [],
       loads, settings: s,
@@ -156,8 +189,27 @@ export class LayerRouter {
       // Held by a layer this config no longer runs (maxLayers lowered): it expires on its own.
       return layer;
     }
-    log('info', 'layers.placed', { account, layer, reason, load: loads[layer] ?? 0 });
+    log('info', 'layers.placed', { account, layer, reason, load: loads[layer] ?? 0, ...(hub ? { hubCell: hub.cell, hubLoad: hub.loads[layer] ?? 0 } : {}) });
     return layer;
+  }
+
+  /** The hub cell the account's character stands in and its players per layer; undefined when
+   *  hub overflow is off or the character is elsewhere. A read failure is no hub (pack as before). */
+  private hubOf(account: string): { cell: string; loads: Record<string, number> } | undefined {
+    const s = this.d.settings;
+    if (s.hubCells.length === 0 || !this.d.startCell || !this.d.hubLoads) return undefined;
+    try {
+      const raw = this.d.startCell(account);
+      const cell = raw?.trim().toLowerCase();
+      if (cell === undefined || !s.hubCells.includes(cell)) return undefined;
+      const all = this.d.hubLoads();
+      const loads: Record<string, number> = {};
+      for (const [layer, cells] of Object.entries(all)) if (cells[cell] !== undefined) loads[layer] = cells[cell]!;
+      return { cell, loads };
+    } catch (err) {
+      log('warn', 'layers.hub_read_failed', { account, error: String(err) });
+      return undefined;
+    }
   }
 }
 
@@ -176,7 +228,8 @@ const PRESENCE_TTL_MS = 30_000;
 /** The production wiring: presence, party and friends from the shared social store, loads
  *  from the supervisor's roster counts. */
 export function layerRouterFrom(settings: LayerSettings, leases: LeaseStore, social: LayerSocialSource,
-  loads: () => Record<string, number>, now: () => number = Date.now): LayerRouter {
+  loads: () => Record<string, number>, now: () => number = Date.now,
+  startCell?: (account: string) => string | undefined): LayerRouter {
   const where = (acct: string): string | undefined => {
     const p = social.presenceOf(acct);
     return p && !p.offline && now() - p.updatedAt < PRESENCE_TTL_MS ? p.world : undefined;
@@ -187,6 +240,8 @@ export function layerRouterFrom(settings: LayerSettings, leases: LeaseStore, soc
     presentIn: where,
     partyLayers: (acct) => layersOf((social.partyOf(acct)?.members ?? []).filter((m) => m !== acct)),
     friendLayers: (acct) => layersOf(social.friendsOf(acct).map((f) => f.account)),
+    // OT3-503 slice 7: a layer reports its hub counts on its 10 s presence beat.
+    ...(settings.hubCells.length > 0 && startCell ? { startCell, hubLoads: () => leases.hubLoads(PRESENCE_TTL_MS) } : {}),
   });
 }
 

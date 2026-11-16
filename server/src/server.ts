@@ -33,6 +33,7 @@ import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
 import { LayerGuard } from './core/layerguard';
+import { HubCellGuard } from './core/hubcells';
 import { LayerRelay, type RelayMail } from './persist/layerrelay';
 import { layerIndex, layerId, layerCores } from './gateway/layers';
 
@@ -212,6 +213,8 @@ export interface RunningServer {
   playerStore: PlayerStore;
   /** OT3-503: this world's layer lease guard; undefined unless [gateway.layers] is on. */
   layerGuard?: LayerGuard;
+  /** OT3-503 slice 7: this layer's hub cell guard; undefined unless layers are on with hubCells. */
+  hubGuard?: HubCellGuard;
   /** OT3-503 slice 3: move an account's sessions to another layer (flush, move the lease,
    *  SessionRedirect). False (nothing done) with layers off, an unrouted target, nobody here,
    *  a character in creation, or a flush that did not land. */
@@ -310,6 +313,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     log('info', 'layers.world_guard', { layer: worldId, leaseSec: config.gateway.layers!.leaseSec });
   }
   const cellStore = new CellStore(opts.dataDir, true);
+  // OT3-503 slice 7: hub overflow copies. Only with layers on AND [gateway.layers] hubCells set:
+  // each hub cell is one shared doc, written by the layer holding its 'cell' lease; this layer
+  // serves the others as read-mostly copies. Off: no gate, every cell is this world's own.
+  const hubGuard = layerLeases && config.gateway.layers!.hubCells.length > 0 ? new HubCellGuard({
+    leases: layerLeases, layer: worldId, hubCells: config.gateway.layers!.hubCells,
+    ttlMs: config.gateway.layers!.leaseSec * 1000,
+  }) : undefined;
+  if (hubGuard) {
+    cellStore.setCellGate(hubGuard);
+    log('info', 'hubs.on', { layer: worldId, cells: config.gateway.layers!.hubCells.length, softCap: config.gateway.layers!.hubSoftCap });
+  }
   cellStore.setCharacterIdle(config.persist.viewIdleDays > 0 ? (charId) => playerStore.idleSince(charId, config.persist.viewIdleDays) : undefined); // OT3-399
   cellStore.setCharacterGone((charId) => playerStore.isErased(charId)); // OT3-278: an erased character's pickups and copies go
   // OT3-278: cell + character writes that must land together; a crash's leftovers replay first.
@@ -350,6 +364,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   { const n = resume.load(resumeFile); if (n > 0) log('info', 'resume.restored', { tickets: n }); }
   const interest = interestFromLimits(config.limits);
   const world = new WorldState(roster, cellStore, interest);
+  if (hubGuard) world.cellCopy = (cellKey) => hubGuard.isCopy(cellKey); // OT3-503 slice 7
   // Phase 4: scripted-spawn replay + the unstick tool. Built early because both the admin
   // command surface and the connection's cell-entry path need it.
   const questRepair = new QuestRepair({ roster, players: playerStore });
@@ -3661,6 +3676,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         const humans = roster.inWorld().filter((p) => !p.system && !p.bot);
         const lost = new Set(layerGuard.renew(humans.map((p) => p.accountKey)));
         for (const p of humans) if (lost.has(p.accountKey)) p.peer.disconnect('SUPERSEDED', 'this character is playing in another layer of the world');
+        // OT3-503 slice 7: renew the hub cells this layer writes, report its hub counts.
+        hubGuard?.beat(humans.map((p) => p.cellKey));
       }
       social.refreshPresenceViews();
       // Expired friend requests and invites. Swept here rather than on their own timer:
@@ -3765,6 +3782,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     accounts,
     playerStore,
     ...(layerGuard ? { layerGuard } : {}),
+    ...(hubGuard ? { hubGuard } : {}),
     layerHandoff,
     layerDrain,
     admin,
@@ -3871,6 +3889,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       await accounts.close();
       await playerStore.close();
       await cellStore.close();
+      hubGuard?.close(); // OT3-503 slice 7: the hub cells' leases, after their last write
       await recordStore.close();
       layerLeases?.close(); // OT3-503: after the last fenced write (playerStore.close above)
       layerRelay?.close();

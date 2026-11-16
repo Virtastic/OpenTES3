@@ -50,7 +50,33 @@ const MIGRATIONS = [
       db.exec('CREATE INDEX leases_expiry ON leases (expiresAt)');
     },
   },
+  {
+    // OT3-503 slice 7 (hub overflow copies, OFF by default): the SHARED copy of each hub cell's
+    // doc, written only by the holder of its 'cell' lease and fenced in the same transaction
+    // (publishCell), and each layer's player count per hub cell (the gateway's placement input).
+    // In this file, next to the leases, so the fence and the write are one commit.
+    name: '002-hub-cells',
+    up: (db: DatabaseSync) => {
+      db.exec(`CREATE TABLE hub_cells (
+        cellKey TEXT PRIMARY KEY,
+        owner   TEXT NOT NULL,
+        epoch   INTEGER NOT NULL,
+        doc     TEXT NOT NULL,
+        at      INTEGER NOT NULL
+      )`);
+      db.exec(`CREATE TABLE hub_load (
+        layer   TEXT NOT NULL,
+        cellKey TEXT NOT NULL,
+        n       INTEGER NOT NULL,
+        at      INTEGER NOT NULL,
+        PRIMARY KEY (layer, cellKey)
+      )`);
+    },
+  },
 ];
+
+/** A hub cell's shared doc as its last lease holder published it (hub_cells). */
+export interface SharedCell { cellKey: string; owner: string; epoch: number; doc: string; at: number }
 
 type Row = { scope: string; key: string; owner: string; epoch: number; expiresAt: number };
 const toLease = (r: Row): Lease => ({ scope: r.scope as LeaseScope, key: r.key, owner: r.owner, epoch: Number(r.epoch), expiresAt: Number(r.expiresAt) });
@@ -145,6 +171,46 @@ export class LeaseStore {
   heldBy(scope: LeaseScope, owner: string): Lease[] {
     return (this.db.prepare('SELECT scope, key, owner, epoch, expiresAt FROM leases WHERE scope = ? AND owner = ? AND expiresAt > ?')
       .all(scope, owner, this.now()) as Row[]).map(toLease);
+  }
+
+  /** OT3-503 slice 7: write a hub cell's shared doc, FENCED in the same transaction: lands only
+   *  while the 'cell' lease row still names `owner` at `epoch` (live or expired-untaken, as
+   *  `owns`). False = the lease moved: the caller is no longer the cell's writer. */
+  publishCell(cellKey: string, owner: string, epoch: number, doc: string): boolean {
+    return this.immediate(() => {
+      const r = this.row('cell', cellKey);
+      if (!r || r.owner !== owner || Number(r.epoch) !== epoch) return false;
+      this.db.prepare(`INSERT INTO hub_cells (cellKey, owner, epoch, doc, at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (cellKey) DO UPDATE SET owner = excluded.owner, epoch = excluded.epoch, doc = excluded.doc, at = excluded.at`)
+        .run(cellKey, owner, epoch, doc, this.now());
+      return true;
+    });
+  }
+
+  /** The shared doc of a hub cell, undefined when no holder ever published one. */
+  sharedCell(cellKey: string): SharedCell | undefined {
+    const r = this.db.prepare('SELECT cellKey, owner, epoch, doc, at FROM hub_cells WHERE cellKey = ?').get(cellKey) as
+      { cellKey: string; owner: string; epoch: number; doc: string; at: number } | undefined;
+    return r ? { cellKey: r.cellKey, owner: r.owner, epoch: Number(r.epoch), doc: r.doc, at: Number(r.at) } : undefined;
+  }
+
+  /** A layer's player count per hub cell, replacing its previous report (one transaction). */
+  reportHubLoad(layer: string, counts: Readonly<Record<string, number>>): void {
+    this.immediate(() => {
+      this.db.prepare('DELETE FROM hub_load WHERE layer = ?').run(layer);
+      const ins = this.db.prepare('INSERT INTO hub_load (layer, cellKey, n, at) VALUES (?, ?, ?, ?)');
+      const now = this.now();
+      for (const [cellKey, n] of Object.entries(counts)) ins.run(layer, cellKey, n, now);
+    });
+  }
+
+  /** Every layer's hub counts reported within `freshMs`: layer -> cellKey -> players. A layer
+   *  that stopped reporting (stopped, crashed) counts as empty. */
+  hubLoads(freshMs: number): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = {};
+    for (const r of this.db.prepare('SELECT layer, cellKey, n FROM hub_load WHERE at > ?').all(this.now() - freshMs) as
+      { layer: string; cellKey: string; n: number }[]) (out[r.layer] ??= {})[r.cellKey] = Number(r.n);
+    return out;
   }
 
   /** Drop rows expired for longer than `keepMs` (default a day). Never needed for correctness

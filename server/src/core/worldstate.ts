@@ -892,6 +892,10 @@ export class WorldState {
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** OT3-503 slice 7 (core/hubcells.ts): a hub cell this layer serves as an overflow COPY of
+   *  another layer's. Nothing there is written back, so a human's value move (take, put, purse,
+   *  pickup, drop) is refused 'hub_copy'. Unset (the default) = no copies. */
+  cellCopy?: (cellKey: string) => boolean;
   /** OT3-273: the party anchor's character while `player` follows them and can see the cell
    *  (phase/partyphase.ts partyWorldOf). Checked after viewAs: a stronghold view wins. */
   partyWorld?: (player: Player, cellKey: string) => string | undefined;
@@ -2960,6 +2964,8 @@ export class WorldState {
     // so the Lua suite discovers these reasons and holds the client to wording each of them.
     const reply = (ok: boolean, reason: string) =>
       player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok, reason });
+    // OT3-503 slice 7: a drop into an overflow copy of a hub cell would never be written.
+    if (fromInventory && !player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; }
     // The world peer owns nothing and drops nothing: what it places is the world's (a missed
     // arrow, a creature's death drop, a scripted item, a named runtime actor). Never judged.
     const held = actor || player.system === true ? undefined : this.heldCount?.(player, recordId);
@@ -3261,6 +3267,7 @@ export class WorldState {
     }
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ObjectTakeRequest', cellKey, ref.key)) { reply(false, PHASE_REFUSED); return; } // OT3-267
+    if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; } // OT3-503: an overflow copy
     // A spawned object's truth is doc.placed (backlog 318): gone from there = gone, no
     // tombstone needed or written. Content refs are tombstoned, and when the cell cannot
     // hold another the take is REFUSED rather than answered ok and forgotten on reload --
@@ -4245,6 +4252,8 @@ export class WorldState {
     const cont = doc.containers[ref.key];
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) =>
       player.peer.sendEvent('ContainerOpResult', { opId, ok, ...(reason ? { reason } : {}), stateSeq });
+    // OT3-503 slice 7: an overflow copy of a hub cell writes nothing back, so nothing changes hands.
+    if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy', cont?.stateSeq ?? 0); return; }
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
     const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);

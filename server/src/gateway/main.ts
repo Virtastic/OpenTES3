@@ -16,6 +16,7 @@ import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
 import { startDirectory } from './directory';
 import { layerRouterFrom, releaseCrashedLayer } from './layers';
 import { LeaseStore } from '../persist/leasestore';
+import { readCharacterCards } from '../persist/playerstore';
 import { SocialStore } from '../core/socialstore';
 import { buildFrontDoor } from './frontdoor';
 import { gatewayAdminRoutes, platformMaintenance, relayHandleChange } from './admin';
@@ -169,7 +170,15 @@ const layerSettings = config.gateway.layers;
 const layerLeases = layerSettings?.enabled ? new LeaseStore(sharedDir) : undefined;
 const layers = layerSettings && layerLeases
   ? layerRouterFrom(layerSettings, layerLeases, new SocialStore(sharedDir),
-      () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])))
+      () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])),
+      Date.now,
+      // OT3-503 slice 7 (hubCells set only): where the account's most recently played character
+      // stands, read straight off players.db (never through a PlayerStore: the worlds write it).
+      (account) => {
+        const last = [...(frontDoor.accounts.cachedByKey(account)?.characters ?? [])]
+          .sort((a, b) => (b.lastPlayedAt ?? '').localeCompare(a.lastPlayedAt ?? ''))[0];
+        return last ? readCharacterCards(sharedDir, [last.id]).get(last.id)?.cell : undefined;
+      })
   : undefined;
 if (layers) log('info', 'gateway.layers_on', { ...layerSettings });
 // OT3-503 slice 2: a crashed layer's players are not held out of the others until expiry.
