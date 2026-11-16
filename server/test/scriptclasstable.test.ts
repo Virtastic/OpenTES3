@@ -162,3 +162,32 @@ test('a character doc written before the table never sends its world-class ids; 
   assert.deepEqual(sent.find((s) => s.to === 'c1')!.body.running, ['sleepers']);
   assert.deepEqual([...sent.find((s) => s.to === 'c2')!.body.running].sort(), ['doorlock', 'sleepers']);
 });
+
+// OT3-153: with the switch off a human gets no table, so it cannot tell which scripts are its own;
+// [sharing] ownLocalScripts (default pub_*, the inn publicans) names the client-class ones whose
+// NPC locals it files outside a conversation. Never to the peer, never a world-class id, and not
+// with the switch on (the table's client list does it).
+test('switch off: a human is told its own rent scripts (OwnScripts); the peer is not', async (t) => {
+  const table = { ...SCAN, Pub_Balmora_Eight: { run: 'client', why: ['story-global'] }, pub_worldish: { run: 'world', why: [] } };
+  const server = await boot(t, false, phaseDir(table));
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Alice');
+  const own = (await a.waitEvent('OwnScripts', undefined, 5000)).value as { ids: unknown };
+  assert.deepEqual(list(own.ids), ['pub_balmora_eight']);
+  await a.waitEvent('JournalSync');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'OwnScripts').length, 0);
+});
+
+test('switch on: no OwnScripts, the class table carries the client list', async (t) => {
+  const server = await boot(t, true, phaseDir({ ...SCAN, pub_balmora_eight: { run: 'client', why: [] } }));
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Alice');
+  await a.waitEvent('JournalSync');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(a.inbox.events.filter((e) => e.name === 'OwnScripts').length, 0);
+});

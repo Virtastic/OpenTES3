@@ -187,6 +187,9 @@ export interface QuestCtx {
   scriptClasses?(): ScriptClassLists | undefined;
   /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
   peerScriptClasses?(): ScriptClassLists | undefined;
+  /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
+   *  a conversation ([sharing] ownLocalScripts, ownLocalScriptIds); empty/undefined = none. */
+  ownLocalScripts?(): readonly string[] | undefined;
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
@@ -618,7 +621,13 @@ export class Quests {
   // collects parts 1..parts and applies the whole table once, on the last.
   sendScriptClasses(player: Player): void {
     const table = this.ctx.scriptClasses?.() ?? (player.system === true ? this.ctx.peerScriptClasses?.() : undefined);
-    if (!table) return;
+    if (!table) {
+      // OT3-153: no table for this engine, so it runs every script and cannot tell its own; name
+      // the ones whose locals it files outside a conversation (a publican's rental).
+      const own = player.system === true ? undefined : this.ctx.ownLocalScripts?.();
+      if (own && own.length > 0) player.peer.sendEvent('OwnScripts', { ids: own.slice(0, SCRIPT_CLASSES_PER_FRAME) });
+      return;
+    }
     // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
     const all: [keyof ScriptClassLists, string][] = [];
     for (const k of ['world', 'client', 'both', 'worldOnActivate'] as const) for (const id of table[k] ?? []) all.push([k, id]);

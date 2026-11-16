@@ -1,0 +1,123 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s472: AN INN ROOM LASTS ONE PERSONAL DAY (OT3-153). Vanilla rents a room through the publican's
+// "Beds" topic: the result runs `set rent to 1` on the publican, and its local script
+// (Pub_Balmora_Eight for Dulnea Ralaal, Balmora's Eight Plates) stamps Day and Month into its own
+// locals, sets the per-character global Rent_Balmora_Eight (the bed's ownership flag, OT3-56) and,
+// on the first cell change after Day differs, ends the rental (rent, setup -> 0, the global -> 0).
+// The script is client class (it writes a story global); the client's Day carries the character's
+// rest offset (OT3-108, world.lua MP_TimeOffset; whole days under the default shared sky), so a
+// rest of a day ends the rester's rental and nobody else's.
+//
+// What it proves, in order:
+//   1. A and B, both in the Eight Plates, rent from Dulnea through real dialogue (choice 1). Each
+//      engine's Rent_Balmora_Eight reads 1.
+//   2. A rests 24 h (personal). A's calendar day moves on; B's does not.
+//   3. A leaves and comes back (the script waits for CellChanged): A's Rent_Balmora_Eight is 0.
+//      B leaves and comes back too: B's is still 1 (unless the SHARED day turned meanwhile: then
+//      B's rental ended by the shared clock, which is correct, and the scenario says so and skips
+//      that one assertion).
+//   4. THE INN RENTS AGAIN (the OT3-153 fix): A leaves and comes back once more, so the server
+//      replays A's stored publican locals at the entry, then asks Dulnea about beds. Before the
+//      fix the end of the rental (written by the script with nobody talking) was never filed,
+//      every entry replayed rent = 1, and Dulnea answered "I hope everything is adequate" (INFO
+//      792795413069525055) for good. Now the topic opens the yes/no choice again and choice 1
+//      rents the room (Rent_Balmora_Eight 1).
+//
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
+//   - a start in "Balmora, Eight Plates" lands near Dulnea and the cell has a load door
+//     (changeCellAndBack goes out through the nearest one and back);
+//   - "beds" is offered to a fresh character (a publican's greeting adds it); if not, it is taught
+//     with learntopic: and logged;
+//   - give:gold_001 hands one drake per command (the rent filter wants 10 in the pack);
+//   - rest:24 is the clock-only personal rest (s135) and the day turns on A's engine within the
+//     slew (~12 s).
+// Default config ([sharing] scriptClasses off): the server names the rent scripts to the client
+// with OwnScripts ([sharing] ownLocalScripts = ["pub_*"]). RETAIL DATA + managed peer + an engine
+// baked with TEST_HOOKS=1. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { BOOT, RETAIL } from './_phase.mjs';
+import { STEP, give, globalOf } from './_journey.mjs';
+import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, topicsOf } from './_dialogue.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 30 * 60_000;
+const INN = 'Balmora, Eight Plates', PUBLICAN = 'dulnea ralaal', TOPIC = 'beds', RENT = 'Rent_Balmora_Eight';
+const INFO = { rented: '21432111501574114700', adequate: '792795413069525055' };
+const timeOf = async (c) => JSON.parse(await c.eval('window.omw.state.gameTime||"{}"'));
+const rentOf = async (c) => Number((await globalOf(c, RENT)) ?? 0);
+
+async function rentWaits(ctx, c, want, what) {
+  for (const until = Date.now() + STEP; Date.now() < until && (await rentOf(c)) !== want;) await ctx.sleep(500);
+  assert.equal(await rentOf(c), want, `${c.name}: ${RENT} reads ${await rentOf(c)}, not ${want}: ${what}`);
+}
+
+async function rent(ctx, c, side) {
+  await talkTo(ctx, c, PUBLICAN, { side });
+  if (!(await topicsOf(c)).includes(TOPIC)) {
+    ctx.log(`  (${c.name}: "${TOPIC}" not offered; teaching it with learntopic:)`);
+    await c.cmd(`learntopic:${TOPIC}`);
+  }
+  const ask = await pickTopic(c, TOPIC);
+  assert.notEqual(String(ask.info), INFO.adequate,
+    `${c.name}: Dulnea answered "${TOPIC}" as if a room were still rented (INFO ${ask.info}): the end of the last rental was not filed, so the inn cannot be rented again`);
+  assert.ok(ask.inChoice || (ask.choices ?? []).length > 0, `${c.name}: asking about ${TOPIC} opened no yes/no choice (INFO ${ask.info})`);
+  await choose(c, 1, { expectInfo: INFO.rented });
+  await goodbye(c);
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const boot = { ...BOOT, startCell: INN };
+  const a = await ctx.launchClient('rent-a', '', boot);
+  const b = await ctx.launchClient('rent-b', '', boot);
+  for (const c of [a, b]) {
+    await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
+    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(PUBLICAN)}]`, 180_000, `${c.name} sees ${PUBLICAN} in "${INN}"`);
+    assert.equal(await rentOf(c), 0, `${c.name} starts with a room rented`);
+    await give(ctx, c, 'gold_001', 12);
+  }
+  const own = a.logMatches(/\[mp\] own scripts: \d+/);
+  ctx.log(own.length ? `ok: ${own[own.length - 1].trim()}` : 'WARN: no "[mp] own scripts" line: is [sharing] scriptClasses on (then the class table names them) or are the tables missing?');
+
+  // --- 1. both rent.
+  await rent(ctx, a, 0);
+  await rent(ctx, b, Math.PI);
+  await rentWaits(ctx, a, 1, 'A rented');
+  await rentWaits(ctx, b, 1, 'B rented');
+  ctx.log('ok: A and B each rented a bed at the Eight Plates');
+
+  // --- 2. A rests a day.
+  const [a0, b0] = [await timeOf(a), await timeOf(b)];
+  await a.cmd('rest:24');
+  await a.waitFor('Number(window.omw.state.timeRequests||"0") >= 1', STEP, "A's rest became a WorldTimeRequest");
+  await ctx.sleep(12_000);
+  const [a1, b1] = [await timeOf(a), await timeOf(b)];
+  assert.ok(a1.abs - a0.abs > 23, `A's clock moved ${(a1.abs - a0.abs).toFixed(2)} h on a 24 h rest`);
+  assert.ok(b1.abs - b0.abs < 2, `B's clock moved ${(b1.abs - b0.abs).toFixed(2)} h on A's rest`);
+  assert.notEqual(`${a1.month}/${a1.day}`, `${a0.month}/${a0.day}`, "A's calendar day did not turn on a whole day of rest");
+  ctx.log(`ok: A's day ${a0.month}/${a0.day} -> ${a1.month}/${a1.day}; B's stays ${b1.month}/${b1.day}`);
+
+  // --- 3. the script ends A's rental on the next cell change, and only A's.
+  await changeCellAndBack(ctx, a);
+  await rentWaits(ctx, a, 0, "A's rental did not end after a personal day and a cell change");
+  await changeCellAndBack(ctx, b);
+  const b2 = await timeOf(b);
+  if (`${b2.month}/${b2.day}` !== `${b0.month}/${b0.day}`) {
+    ctx.log(`NOTE: the shared day turned during the run (${b0.month}/${b0.day} -> ${b2.month}/${b2.day}); B's rental may end by the shared clock, not asserted`);
+  } else {
+    await ctx.sleep(3_000);
+    assert.equal(await rentOf(b), 1, "B's rental ended with A's personal day");
+  }
+  ctx.log("ok: A's rest ended A's rental; B's is B's own");
+
+  // --- 4. the inn rents again after an entry replay.
+  await changeCellAndBack(ctx, a);
+  await rent(ctx, a, 0);
+  await rentWaits(ctx, a, 1, 'A rented again');
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  ctx.log("PASS: a rented room lasts one personal day; the renter's rest ends it, nobody else's, and the inn rents again");
+}

@@ -5735,6 +5735,84 @@ do
   check("the update names the object's own cell", upd ~= nil and upd.cellKey == '0,1', upd and tostring(upd.cellKey))
 end
 
+print("OT3-153 quests.lua -- a client-class script's own locals are filed outside a conversation; a replay never undoes them")
+do
+  local e, q = questEnv()
+  local cell = { isExterior = false, name = 'Balmora, Eight Plates' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Balmora, Eight Plates' end })
+  local pub = { id = 'pub', recordId = 'dulnea ralaal', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  local guard = { id = 'guard', recordId = 'guard', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { pub, guard } end
+  local vars = { rent = 0, setup = 0, rentday = 0 }
+  local scripts = { pub = { recordId = 'Pub_Balmora_Eight', variables = vars },
+    guard = { recordId = 'guardscript', variables = { state = 0 } } }
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  q.handlers.MP_ScriptClasses({ world = { 'guardscript' }, client = { 'pub_balmora_eight' }, both = {} })
+  local function sent(name)
+    local out
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
+    return out
+  end
+  -- Relog inside the inn: the first replay of the session restores the rental.
+  for k, v in pairs({ rent = 1, setup = 1, rentday = 5 }) do q.handlers.MP_MemberVarUpdate({ ref = pub, name = k, value = v, replay = true }) end
+  check('the first replay of a session restores the rental', vars.rent == 1 and vars.setup == 1 and vars.rentday == 5)
+  q.tick(e.now())
+  check('the restore itself is not echoed back', sent('rent') == nil)
+  -- The day turned and the player changed cell: the script ends the rental by itself, nobody talking.
+  vars.rent, vars.setup, vars.rentday = 0, 0, 0
+  e.advance(6); q.tick(e.now())
+  local r = sent('rent')
+  check("the script's own end of rental is filed without a conversation", r ~= nil and r.value == 0, r and tostring(r.value) or 'nothing sent')
+  check('it names the object cell', r ~= nil and r.cellKey == 'balmora, eight plates', r and tostring(r.cellKey))
+  check("a world-class script's locals are not this client's to file", (function()
+    scripts.guard.variables.state = 3; e.advance(6); q.tick(e.now()); return sent('state') == nil end)())
+  -- Entering again: the server's replay (sent at entry, from before our update) must not undo it.
+  q.handlers.MP_MemberVarUpdate({ ref = pub, name = 'rent', value = 1, replay = true })
+  check('a later replay of a held client-class local is skipped', vars.rent == 0, tostring(vars.rent))
+  -- Renting again in conversation, then leaving and re-entering: what the entry frame did is filed
+  -- even though the scan only arms after it.
+  vars.rent, vars.setup, vars.rentday = 1, 1, 9
+  e.advance(1); q.tick(e.now())
+  check('a new rental is filed', sent('rentday') ~= nil and sent('rentday').value == 9)
+  e.advance(30); q.tick(e.now()) -- out of the cell long enough for the watch to lapse
+  vars.rent, vars.setup = 0, 0 -- the entry frame's cleanup, before any scan
+  e.advance(5); q.tick(e.now())
+  check('the entry-frame cleanup is diffed against what the server holds', sent('setup') ~= nil and sent('setup').value == 0)
+  q.reset()
+  q.handlers.MP_ScriptClasses({ world = { 'guardscript' }, client = { 'pub_balmora_eight' }, both = {} })
+  q.handlers.MP_MemberVarUpdate({ ref = pub, name = 'rent', value = 1, replay = true })
+  check('after a reset (relog) the replay restores again', vars.rent == 1)
+end
+
+print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
+do
+  local e, q = questEnv()
+  local cell = { isExterior = false, name = 'Balmora, Eight Plates' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'balmora, eight plates' end })
+  local pub = { id = 'pub', recordId = 'dulnea ralaal', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  local npc = { id = 'npc', recordId = 'patron', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { pub, npc } end
+  local scripts = { pub = { recordId = 'Pub_Balmora_Eight', variables = { rent = 1 } },
+    npc = { recordId = 'lookoutScript', variables = { state = 0 } } }
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  local function sent(name)
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then return c.body end end
+  end
+  q.tick(e.now())
+  scripts.pub.variables.rent = 0
+  e.advance(6); q.tick(e.now())
+  check('no table and no OwnScripts: nothing is watched outside a conversation (as before)', sent('rent') == nil)
+  q.handlers.MP_OwnScripts({ ids = { 'pub_balmora_eight' } })
+  e.advance(6); q.tick(e.now())
+  scripts.pub.variables.rent = 1
+  scripts.npc.variables.state = 2
+  e.advance(2); q.tick(e.now())
+  check('a named own script is filed outside a conversation', sent('rent') ~= nil and sent('rent').value == 1)
+  check('an unnamed script is not', sent('state') == nil)
+end
+
 print('1.7.1 quests.lua -- a granted lock whose window never opens is released after about a second')
 do
   local function run(opens)

@@ -37,10 +37,23 @@ local quests = {}
 -- with the one built from the game data (MP_ScriptClasses below).
 -- OT3-285: worldScripts mirrors the table's world ids, so a client never reports one as its own.
 local worldScripts = {}
+-- OT3-153: the client-class ids, so this client keeps its own scripts' locals filed
+-- (armOwnCellWatches). With the class table off the server names some anyway (OwnScripts).
+local clientScripts = {}
+local namedOwnScripts = {}
+local function isOwnScript(rid)
+    if type(rid) ~= 'string' then return false end
+    local id = string.lower(rid)
+    return clientScripts[id] == true or namedOwnScripts[id] == true
+end
 local function applyScriptClasses(classes)
     worldScripts = {}
+    clientScripts = {}
     for _, id in ipairs(type(classes.world) == 'table' and classes.world or {}) do
         if type(id) == 'string' then worldScripts[string.lower(id)] = true end
+    end
+    for _, id in ipairs(type(classes.client) == 'table' and classes.client or {}) do
+        if type(id) == 'string' then clientScripts[string.lower(id)] = true end
     end
     if mp.setScriptClasses then
         local ok, err = pcall(mp.setScriptClasses, classes)
@@ -155,6 +168,11 @@ function quests.forgetAvatarBounty(id) avatarBounty.byId[id] = nil end
 
 local memberWatch = {} -- obj.id -> {obj=, script=, last={name->value}, nextPoll=, until_=}
 local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate mirror)
+-- OT3-153: obj.id -> {name->value} the server holds for a CLIENT-class script's object, as this
+-- session last sent or applied it. Kept past the watch (its baseline when the cell is entered
+-- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
+local ownKnown = {}
+local ownReplayed = {}
 
 -- Dialogue lock (PROTOCOL.md §M6 DialogueLock/DialogueLockResult).
 local lockPending = nil -- GameObject we asked for and have not heard back about
@@ -697,6 +715,7 @@ local function flushMemberVars(watch)
     for name, value in pairs(snap) do
         if watch.last[name] ~= value then
             watch.last[name] = value
+            if watch.own then watch.own[name] = value end
             -- The OBJECT's cell (1.7.1), which the server validates against our reach: inferred
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
             local okk, key = pcall(function() return cellKeyOf(watch.obj.cell) end)
@@ -744,11 +763,61 @@ local function armHeldWatches(now)
     for _, cell in ipairs(deps.heldCellsFn()) do armCellWatches(cell, now, HELD_WATCH_POLL) end
 end
 
+-- OT3-153: A CLIENT-CLASS SCRIPT'S LOCALS ARE THIS CHARACTER'S, AND THEY MOVE ON THEIR OWN. Only
+-- this client runs such a script (the peer skips it), and the server files a human's NPC locals
+-- on the character (OT3-113) and replays them at every cell entry. They travelled only inside an
+-- interaction window, so what the script did by itself later was never filed: a publican's
+-- Pub_* script ends the rental on the first cell change after the day turns (rent, setup ->
+-- 0), unwatched, and every later entry replayed rent = 1 -- the publican said "I hope everything
+-- is adequate" for good and the inn could never be rented again. Every client-class scripted
+-- object in our cell gets a slow watch, its baseline what the server holds (ownKnown), so a
+-- change made on the entry frame, before the scan, still goes out.
+local OWN_WATCH_MAX = 32
+local ownScanAt = 0
+local function armOwnCellWatches(now)
+    if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
+    ownScanAt = now + SCRIPTED_SCAN_INTERVAL
+    local player = playerObj()
+    local okp, cell = pcall(function() return player and player.cell end)
+    if not (okp and cell) then return end
+    local cellKey = cellKeyOf(cell)
+    local okc, list = pcall(function() return cell:getAll() end)
+    local armed = 0
+    for _, obj in ipairs(okc and list or {}) do
+        if armed >= OWN_WATCH_MAX then break end
+        local oks, script = pcall(world.mwscript.getLocalScript, obj)
+        local okr, rid = pcall(function() return script and script.recordId end)
+        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) then
+            armed = armed + 1
+            local watch = memberWatch[obj.id]
+            local own = ownKnown[obj.id]
+            if not own then
+                own = safeSnapshot(script)
+                ownKnown[obj.id] = own
+            end
+            if not watch then
+                local last = {}
+                for k, v in pairs(own) do last[k] = v end
+                memberWatch[obj.id] = {
+                    obj = obj, script = script, last = last, cellKey = cellKey, own = own,
+                    nextPoll = now, poll = HELD_WATCH_POLL, until_ = now + 2 * SCRIPTED_SCAN_INTERVAL,
+                }
+            else
+                watch.own = own
+                if watch.until_ ~= math.huge then
+                    watch.until_ = math.max(watch.until_, now + 2 * SCRIPTED_SCAN_INTERVAL)
+                end
+            end
+        end
+    end
+end
+
 -- OT3-278: each watch isolated. A flush that threw (script.variables is userdata that throws,
 -- watch.obj a handle gone stale) starved every later watch and mirror() for good; that watch
 -- is dropped now, said once per 5 s.
 local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
+    guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
     for id, watch in pairs(memberWatch) do
         local okV, valid = pcall(function() return watch.obj:isValid() end)
         if now > watch.until_ or not (okV and valid) then
@@ -1245,6 +1314,20 @@ local function diffGlobalScripts()
     diffScriptVars(now) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
+-- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
+-- publicans' rent scripts, [sharing] ownLocalScripts) are still filed outside a conversation.
+handlers.MP_OwnScripts = function(data)
+    namedOwnScripts = {}
+    local n = 0
+    for _, id in ipairs(type(data.ids) == 'table' and data.ids or {}) do
+        if type(id) == 'string' and id ~= '' then
+            namedOwnScripts[string.lower(id)] = true
+            n = n + 1
+        end
+    end
+    print('[mp] own scripts: ' .. n .. ' client-class ids filed outside a conversation')
+end
+
 -- OT3-282: the server's script-class table, sent first at join in parts 1..parts. Collected and
 -- applied once, whole, on the last part (mp.setScriptClasses replaces the table).
 local pendingClasses = nil
@@ -1295,6 +1378,29 @@ handlers.MP_MemberVarUpdate = function(data)
         print('[mp] memberVar: no local script on ' .. tostring(obj.recordId))
         return
     end
+    -- OT3-153: a cell-state REPLAY of a client-class script's local this session already holds
+    -- is older than the engine's copy: only this client runs the script, the engine keeps a cell's
+    -- locals for the whole session, and the server holds only what this client sent. Applied, it
+    -- undid what the script did on the entry frame (a publican's end of rental). The first replay
+    -- of a session (after a relog) still restores.
+    local own = ownKnown[obj.id]
+    if data.replay then
+        local okr, rid = pcall(function() return script.recordId end)
+        if okr and isOwnScript(rid) then
+            -- per variable: a replay is one call per local
+            local seen = ownReplayed[obj.id]
+            if seen and seen[data.name] then return end
+            if not seen then
+                seen = {}
+                ownReplayed[obj.id] = seen
+            end
+            seen[data.name] = true
+            if not own then
+                own = {}
+                ownKnown[obj.id] = own
+            end
+        end
+    end
     local watch = memberWatch[obj.id]
     if watch then watch.last[data.name] = data.value end -- never re-diff a network apply
     local ok, err = pcall(function() script.variables[data.name] = data.value end)
@@ -1302,6 +1408,7 @@ handlers.MP_MemberVarUpdate = function(data)
         print('[mp] memberVar "' .. data.name .. '" not settable: ' .. tostring(err))
         return
     end
+    if own then own[data.name] = data.value end
     memberApplied[obj.recordId .. '.' .. data.name] = data.value
 end
 
@@ -1803,6 +1910,10 @@ function quests.reset()
     bounty = nil
     memberWatch = {}
     memberApplied = {}
+    ownKnown = {}
+    ownReplayed = {}
+    namedOwnScripts = {}
+    ownScanAt = 0
     lockPending = nil
     lockHeld = nil
     lockAllowOnce = nil

@@ -196,6 +196,16 @@ export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patte
   return client.length > 0 ? { world: [], client, both } : undefined;
 }
 
+/** OT3-153: with the class table off, the client-class ids matching `patterns` (a trailing * matches
+ *  a prefix): scripts whose locals a client keeps filed on its character while it stands near the
+ *  object, not only inside a conversation (scripts/mp/quests.lua armOwnCellWatches). */
+export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns: readonly string[]): string[] {
+  if (!table || patterns.length === 0) return [];
+  const pats = patterns.map((p) => p.toLowerCase());
+  const hit = (id: string) => pats.some((p) => (p.endsWith('*') ? id.startsWith(p.slice(0, -1)) : id === p));
+  return table.client.filter((id) => hit(id.toLowerCase()));
+}
+
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
 export class ContentTable {

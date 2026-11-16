@@ -201,6 +201,11 @@ export interface Config {
      *  still never runs: they go to the peer alone as 'client' in an otherwise all-'both' table.
      *  Default the Great House stronghold stage scripts. World-class ids are never moved. */
     peerClientScripts: string[];
+    /** OT3-153: with scriptClasses off, client-class script ids (a trailing * matches a prefix)
+     *  whose NPC locals a client files on its character whenever it stands in the object's cell,
+     *  not only inside a conversation. Default the inn publicans' rent scripts. With scriptClasses
+     *  on every client-class script is watched this way and the list is not used. */
+    ownLocalScripts: string[];
     /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
      *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
     peerJournalFallback: 'drop' | 'holders';
@@ -980,6 +985,7 @@ function validate(t: Tree): Config {
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', ['strong*']),
+      ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       privateScriptSpawns: optBool(t, 'sharing', 'privateScriptSpawns', true),

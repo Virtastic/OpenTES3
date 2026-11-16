@@ -1996,7 +1996,7 @@ handlers.MP_WorldCellState = function(data)
             guard.entry('WorldCellState.memberVars', function()
                 local obj = resolveRefKey(refKey)
                 if obj then
-                    for name, value in pairs(vars) do deps.memberVarFn({ ref = obj, name = name, value = value }) end
+                    for name, value in pairs(vars) do deps.memberVarFn({ ref = obj, name = name, value = value, replay = true }) end
                 end
             end)
         end

@@ -12,7 +12,7 @@ import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
 import { logProfileCheck } from './configcheck';
 import { AccountStore, setReservedNpcNames } from './core/accounts';
-import { ContentTable, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
+import { ContentTable, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
@@ -1139,6 +1139,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (!peerClassesOf || peerClassesOf.table !== table) peerClassesOf = { table, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts) };
     return peerClassesOf.out;
   };
+  // OT3-153: likewise, the client-class ids [sharing] ownLocalScripts names (class table off only).
+  let ownLocalOf: { table: ScriptClassLists | undefined; out: string[] } | undefined;
+  const ownLocalScripts = (): string[] | undefined => {
+    if (config.sharing.scriptClasses) return undefined;
+    const table = contentTable.scriptClasses;
+    if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, config.sharing.ownLocalScripts) };
+    return ownLocalOf.out;
+  };
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
@@ -1167,6 +1175,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busyOf: (p) => busy.inWindow(p.id), // OT3-105: a member in a menu still earns party credit (not hidden/AFK: OT3-278)
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
+    ownLocalScripts: () => ownLocalScripts(), // OT3-153
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
     factionCheck: config.limits.factionCheck,

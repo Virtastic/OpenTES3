@@ -40,7 +40,7 @@ Use 4 testers with deliberately different progress, e.g. A = fresh level 1 (just
 - [ ] Bound quest items cannot be traded, dropped or moved by any path, and the player is told why ("bound") [OT3-178].
 - [ ] Personal stash in a rented-room chest / guild strongbox keeps items across logout [OT3-179].
 - [ ] A cell reset does not wipe your deposits; take-and-return nets to zero [OT3-126].
-- [ ] Rent expires after one **personal** day: a rested player's rent runs out later than a non-resting player's [OT3-153 (needs this manual check)].
+- [ ] Rent expires after one **personal** day: a player who rests a whole day finds the rental over on the next cell change while a non-resting player's still holds; after it ends the publican rents again (does not answer "I hope everything is adequate") [OT3-153, scenario s472]. Under the default shared sky only whole rested days move the calendar.
 
 ## 4. Griefing and PvP (try to break it)
 

@@ -297,6 +297,13 @@ peerWorldSeedOnly = false
 # class as world-class is never moved. Needs the tables (script-classes.json); [] = off. Ignored
 # when scriptClasses is on (the full table already says where each script runs).
 peerClientScripts = ["strong*"]
+# OT3-153: with scriptClasses off, client-class script ids (a trailing * matches a prefix) whose
+# NPC locals a client files on its character whenever it stands in the object's cell, not only
+# inside a conversation. An inn's publican script (Pub_*) ends a rental by itself on the first
+# cell change after the renter's own day turns; unfiled, every later visit replayed the rental
+# and the inn could never be rented again. Needs the tables (script-classes.json); [] = off.
+# With scriptClasses on every client-class script is watched this way and this is not used.
+ownLocalScripts = ["pub_*"]
 # OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
 # the Mournhold weather machine). "character" (default): the running character's own, kept on
 # their doc, applied on their engine and their party followers' over the shared weather; the
