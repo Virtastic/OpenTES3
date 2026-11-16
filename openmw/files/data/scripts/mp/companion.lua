@@ -254,12 +254,19 @@ return guard.script({
                 if not targets or #targets == 0 then return end
                 local section = require('openmw.storage').globalSection('mpStory')
                 local avatars = section:get('avatars') or {}
-                local keep = require('scripts.mp.shared').dummyCombatRetarget(targets,
+                local shared = require('scripts.mp.shared')
+                -- OT3-541: only a player this actor can see: an avatar of another phase never
+                -- saw the scene (a fork's fight, a quest stage it has not reached).
+                local mpapi = require('openmw.mp')
+                local okMine, mine = pcall(mpapi.refPhases, self.object)
+                local keep = shared.dummyCombatRetarget(targets,
                     function(t) return t ~= nil and types.Player.objectIsInstance(t) end,
                     function()
                         local best, bestD = nil, 8192
                         for _, a in ipairs(require('openmw.nearby').actors) do
-                            if avatars[a.id] and not types.Actor.isDead(a) then
+                            local okTheirs, theirs = pcall(mpapi.refPhases, a)
+                            if avatars[a.id] and not types.Actor.isDead(a)
+                                and shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil) then
                                 local d = (a.position - self.position):length()
                                 if d < bestD then best, bestD = a, d end
                             end

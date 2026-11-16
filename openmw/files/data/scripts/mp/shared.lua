@@ -108,6 +108,19 @@ function shared.dummyCombatRetarget(targets, isDummy, nearest)
     return keep
 end
 
+-- OT3-541: do two refs see each other (mwmp/phases.hpp phasesMeet)? `a`/`b` are mp.refPhases
+-- lists: empty (or nil, an engine without the binding) is untagged and meets everything; two
+-- tagged refs meet when they share a key.
+function shared.phasesMeet(a, b)
+    if type(a) ~= 'table' or type(b) ~= 'table' or #a == 0 or #b == 0 then return true end
+    for _, ka in ipairs(a) do
+        for _, kb in ipairs(b) do
+            if ka == kb then return true end
+        end
+    end
+    return false
+end
+
 -- OT3-349: the script that explains a same-cell jump the player is declaring, or nil. `move` is
 -- the last mp.takeSelfScriptMove (with `at` = when it was taken): it explains the jump when it is
 -- recent (SCRIPT_MOVE_S), in the same cell and put the player within SNAP of where they now are.

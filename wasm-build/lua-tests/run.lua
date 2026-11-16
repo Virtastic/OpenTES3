@@ -7853,8 +7853,14 @@ do
   k = sh.dummyCombatRetarget({ dummy }, isD, function() return nil end)
   check('dummy alone, nobody near: the fight is dropped', k and #k == 0)
   local cs = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
-  check('companion.lua applies it on the peer', cs:find("require('scripts.mp.shared').dummyCombatRetarget(targets,", 1, true) ~= nil
+  check('companion.lua applies it on the peer', cs:find("shared.dummyCombatRetarget(targets,", 1, true) ~= nil
     and cs:find("I.AI.removePackages('Combat')", 1, true) ~= nil)
+  -- OT3-541: and only an avatar the actor can see (phases meet).
+  check('untagged meets everything', sh.phasesMeet({}, { 'fork1' }) and sh.phasesMeet({ 'base' }, {}) and sh.phasesMeet(nil, { 'x' }))
+  check('a shared key meets', sh.phasesMeet({ 'base', 'fork1' }, { 'fork1' }))
+  check('a fork\'s actor does not see an avatar of another phase', not sh.phasesMeet({ 'fork1' }, { 'base' }))
+  check('companion.lua picks the nearest avatar only among those whose phases meet',
+    cs:find('shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil)', 1, true) ~= nil)
 end
 
 print('OT3-164 story licence: an unmapped PLAYER is refused, a non-player source is not')

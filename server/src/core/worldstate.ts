@@ -510,6 +510,9 @@ function factRelayRef(name: string, body: JsLike): string | undefined {
   return typeof b['net'] === 'number' ? netRefKey(b['net']) : undefined;
 }
 
+/** OT3-541: an ObjectEnabled the engine made while running vanilla Startup. */
+export const isStartupWrite = (script: unknown): boolean => typeof script === 'string' && script.toLowerCase() === 'startup';
+
 const disabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === false);
 const enabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === true);
 
@@ -3615,6 +3618,16 @@ export class WorldState {
     const on = body.get('enabled');
     if (typeof on !== 'boolean') {
       this.invalid(player, 'ObjectEnabled');
+      return;
+    }
+    // OT3-541: vanilla Startup (the world's new-game state, quests.ts sendWorldStartup) only sets a
+    // DEFAULT. A ref the world already holds a row for keeps it -- a later run (a chargen client's,
+    // forwarded to the peer) must not undo what play has since revealed -- and the peer, which
+    // applied the toggle to its one copy, is put back to that row.
+    if (player.system === true && isStartupWrite(body.get('script')) && doc.enabled?.[ref.key] !== undefined) {
+      const row = doc.enabled[ref.key]!;
+      if (row !== on) player.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: row, byId: 0 });
+      log('debug', 'world.startup_kept_row', { cellKey, key: ref.key, enabled: row });
       return;
     }
     // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed

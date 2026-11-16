@@ -138,6 +138,8 @@ export const QUEST_EVENTS = new Set([
 ]);
 // OT3-451: one PeerScriptRuns report names at most this many ids (the engine keeps 2048 in all).
 const MAX_SCRIPT_RUN_IDS = 512;
+/** OT3-541: vanilla's new-game script (Main starts it at CharGenState 1); the world runs it once. */
+export const WORLD_STARTUP_SCRIPT = 'startup';
 // ...and an id there may carry a hyphen (vanilla BILL_TT_Bulfim_gra-Shugharz).
 const CENSUS_SCRIPT_ID = /^[A-Za-z0-9_ '-]{1,64}$/;
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
@@ -802,6 +804,7 @@ export class Quests {
   }
 
   sendScriptsSync(player: Player): void {
+    if (player.system === true) this.sendWorldStartup(player);
     // A human gets exactly their character's scripts. The peer, which runs the world's copy for
     // everyone online, gets its own list plus the online characters' (bounded), so a script
     // nobody online needs is not started.
@@ -824,6 +827,24 @@ export class Quests {
     const vars: Record<string, Record<string, number>> = {};
     for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}) });
+  }
+
+  // OT3-541: THE WORLD'S NEW GAME. Vanilla's Startup disables ~100 quest refs before anyone plays
+  // (the Sarethi Manor assassins, Dagoth Gares, the Ald-ruhn centurions ...): a new game's base
+  // state, the same for every character. Only Main starts it, at CharGenState 1. The sim peer
+  // boots with --skip-menu (bypass, CharGenState -1), so it never did; a chargen client's run
+  // reached the peer as THAT player's (ScriptStart by=), and its disables of phase-relevant refs
+  // became one character's facts. The base world kept every one of those refs enabled, and a
+  // hostile one (Fight 90, untagged, meeting every phase) attacked any avatar it saw. So the
+  // first peer to join a world runs it once, for nobody: its disables are the shared doc's rows
+  // (worldstate: a Startup write never overrides a row the world already has).
+  private sendWorldStartup(peer: Player): void {
+    const shared = this.ctx.cells.worldShared();
+    if (shared.startupRan === true) return;
+    shared.startupRan = true;
+    this.ctx.cells.saveShared();
+    log('info', 'quest.world_startup', { peer: peer.name });
+    peer.peer.sendEvent('ScriptStart', { script: WORLD_STARTUP_SCRIPT });
   }
 
   // ---------------------------------------------------------------- journal

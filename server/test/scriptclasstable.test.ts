@@ -154,7 +154,7 @@ test('a character doc written before the table never sends its world-class ids; 
   const q = new Quests({
     scriptClasses: () => ({ world: ['doorlock'], client: ['sleepers'], both: [] }),
     players: { getCached: (id: string) => docs[id] },
-    cells: { worldShared: () => ({ scripts: ['doorlock'] }) },
+    cells: { worldShared: () => ({ scripts: ['doorlock'], startupRan: true }) }, // OT3-541: this world already ran Startup
     roster: { humansInWorld: () => [human] },
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   q.sendScriptsSync(human);
