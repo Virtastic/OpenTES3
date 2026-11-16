@@ -33,7 +33,10 @@ import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
 import { LayerGuard } from './core/layerguard';
-import { layerIndex } from './gateway/layers';
+import { layerIndex, layerId } from './gateway/layers';
+
+/** OT3-503: what started a layer handoff (log field; the metrics label in slice 6). */
+export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
@@ -211,9 +214,9 @@ export interface RunningServer {
   /** OT3-503 slice 3: move an account's sessions to another layer (flush, move the lease,
    *  SessionRedirect). False (nothing done) with layers off, an unrouted target, nobody here,
    *  a character in creation, or a flush that did not land. */
-  layerHandoff(accountKey: string, target: string, reason?: string): boolean;
+  layerHandoff(accountKey: string, target: string, reason?: string, trigger?: LayerTrigger): boolean;
   /** OT3-503 slice 3: hand every player here to `target` (an operator drain); how many moved. */
-  layerDrain(target: string): number;
+  layerDrain(target: string, reason?: string): number;
   /** The operator command gate and the roster it acts on. The dashboard is the only door in
    *  production; the test suite goes through the gate directly, as the dashboard does. */
   admin: Admin;
@@ -284,6 +287,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const isRoutedLayer = (id: string): boolean => {
     const i = layerIndex(id);
     return i !== undefined && i < (config.gateway.layers?.maxLayers ?? 1);
+  };
+  const routedLayers = (): string[] => Array.from({ length: config.gateway.layers?.maxLayers ?? 1 }, (_, i) => layerId(i));
+  /** OT3-503 slice 4: the layer an account's live lease names, when it is another routed one. */
+  const otherLayerOf = (accountKey: string): string | undefined => {
+    const l = layerLeases?.holder('account', accountKey)?.owner;
+    return l !== undefined && l !== worldId && isRoutedLayer(l) ? l : undefined;
   };
   const layerGuard = layerLeases ? new LayerGuard({
     leases: layerLeases, layer: worldId, ttlMs: config.gateway.layers!.leaseSec * 1000,
@@ -458,6 +467,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     refs: world,
     liveConfig: config,
     partyOf: (id) => api.partyOnline?.(id) ?? [],
+    // OT3-503 slice 4: /layer (status, where, move, drain). Only with [gateway.layers] on.
+    ...(layerGuard && layerLeases ? { layers: {
+      layer: worldId,
+      routed: routedLayers,
+      whereIs: (accountKey: string) => layerLeases.holder('account', accountKey)?.owner,
+      held: () => layerGuard.heldAccounts().length,
+      handoff: (accountKey: string, target: string, reason: string, trigger: string) => layerHandoff(accountKey, target, reason, trigger as LayerTrigger),
+      drain: (target: string, reason: string) => layerDrain(target, reason),
+    } } : {}),
     pvp: { staffEnd: (p) => pvpConsent.staffEnd(p) },
     itemSourceOf: (charKey) => itemSources.tally(charKey),
     respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
@@ -1370,6 +1388,23 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     levelOf,
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},
     partyChanged: () => refreshParty(), // OT3-273: the party's shared world follows at once
+    // OT3-503 slice 4 (layers on only): a party plays in its leader's layer. A join into a layer
+    // at its hard cap is refused; otherwise the joiner is handed to the leader's layer once the
+    // accept's answer has gone out (one loading screen; the party frame is there on arrival).
+    ...(layerGuard ? {
+      partyLayerRefusal: (_acct: string, leader: string) => {
+        const l = otherLayerOf(leader);
+        if (l === undefined) return undefined;
+        const load = socialStore.presentEverywhere(Date.now(), 30_000).filter((r) => r.world === l && !r.isBot).length;
+        if (load < config.gateway.layers!.hardCap) return undefined;
+        log('info', 'layers.party_refused_full', { leader, layer: l, load });
+        return 'layer_full' as const;
+      },
+      partyJoined: (acct: string, leader: string) => {
+        const l = otherLayerOf(leader);
+        if (l !== undefined) setImmediate(() => { layerHandoff(acct, l, 'joining your party in its part of the world', 'party'); });
+      },
+    } : {}),
     busyOf: (p) => busy.isBusy(p.id),
     // OT3-450: inspect shows what a player beside them already sees: race, class, level and the
     // gear on the body (doc.equipment, the same list their puppet is dressed from).
@@ -1780,6 +1815,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           log('info', 'player.handle_relayed', { account: key, username: account.username, sessions: live.size, announced });
           return { ok: true, message: `${account.username} applied to ${live.size} live session(s)`, live: true };
         }
+        // OT3-503 slice 4: the gateway (or a dashboard form) asks this layer to hand one account,
+        // or everyone, to another layer. Through the /layer command, so the operator's rank, the
+        // outrank rule and admin_audit apply exactly as for a typed /layer.
+        case 'layerHandoff':
+          if (!online) return { ok: false, message: `${target} is not online in this layer` };
+          return asStaff('layer', ['move', online.name, detail, '--', `requested by ${by || 'the gateway'}`], /^Moved /);
+        case 'layerDrain':
+          return asStaff('layer', ['drain', target, '--', detail || `requested by ${by || 'the gateway'}`], /^Draining /);
         case 'broadcast':
           if (detail === '') return { ok: false, message: 'nothing to say' };
           broadcastChat(roster, { channel: 'server', text: detail });
@@ -3596,7 +3639,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // there (SessionRedirect), which the page does with a fresh ticket. The target admits it as
   // the lease's holder, and reads the doc this flush wrote: its position carries (one stamped
   // positions entry). Refused for a character in creation, which is never written (suppressSaves).
-  const layerHandoff = (accountKey: string, target: string, reason = 'moving you to another layer of the world'): boolean => {
+  const layerHandoff = (accountKey: string, target: string, reason = 'moving you to another layer of the world', trigger: LayerTrigger = 'api'): boolean => {
     if (!layerGuard || target === worldId || !isRoutedLayer(target)) return false;
     const here = roster.inWorld().filter((p) => p.accountKey === accountKey && !p.system && !p.bot);
     if (here.length === 0 || here.some((p) => p.inChargen)) return false;
@@ -3607,11 +3650,21 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return false; // the write did not land: keep the player here rather than lose it
     }
     if (!layerGuard.handOff(accountKey, target)) return false;
+    log('info', 'layers.handoff_done', { account: accountKey, from: worldId, to: target, trigger });
     for (const p of here) {
       if (p.peer.redirect) p.peer.redirect(`/w/${target}`, reason);
       else p.peer.disconnect('SUPERSEDED', reason);
     }
     return true;
+  };
+
+  // OT3-503: the operator drain (/layer drain, the gateway's /admin/api/layers/drain).
+  const layerDrain = (target: string, reason = 'this layer is closing'): number => {
+    const accts = new Set(roster.inWorld().filter((p) => !p.system && !p.bot).map((p) => p.accountKey));
+    let n = 0;
+    for (const a of accts) if (layerHandoff(a, target, `${reason}; moving you to another layer of the world`, 'drain')) n++;
+    if (layerGuard) log('warn', 'layers.drained', { from: worldId, to: target, moved: n, of: accts.size });
+    return n;
   };
 
   let closed = false;
@@ -3623,12 +3676,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     playerStore,
     ...(layerGuard ? { layerGuard } : {}),
     layerHandoff,
-    layerDrain: (target) => {
-      const accts = new Set(roster.inWorld().filter((p) => !p.system && !p.bot).map((p) => p.accountKey));
-      let n = 0;
-      for (const a of accts) if (layerHandoff(a, target, 'this layer is closing; moving you to another')) n++;
-      return n;
-    },
+    layerDrain,
     admin,
     roster,
     resume,

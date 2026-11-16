@@ -60,6 +60,9 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
       quarantine: { lift: (k: string) => { fx.cleared.push(`quarantine:${k}`); return true; }, get: () => undefined, list: () => [] } },
     setMuted: (k: string) => fx.mutes.push(k),
     setMentor: () => 'ok',
+    // OT3-503: /layer move hands ONE player to another layer (an effect on the target).
+    layers: { layer: 'vvardenfell', routed: () => ['vvardenfell', 'vvardenfell-l1'], whereIs: () => undefined, held: () => 0,
+      handoff: (k: string) => { fx.disconnects.push(`layer:${k}`); return true; }, drain: () => 0 },
     handles: { lockMs: 1000, set: async (k: string) => { fx.renames.push(`handle:${k}`); return { ok: true, announced: 0, sessions: 0 }; } },
     ledger: () => {},
     restore: (k: string) => { fx.restores.push(k); return 1_700_000_000_000; },
@@ -117,6 +120,7 @@ const CASES: Case[] = [
   { cmd: 'facts', args: (w) => [w, 'clearall', '--', 'reset'], offline: true, target: 'char' },
   { cmd: 'flags', args: (w) => [w, 'clear'], offline: true, target: 'account' }, // OT3-278: clears flags, lifts a quarantine
   { cmd: 'quarantine', args: (w) => ['lift', w], offline: true, target: 'account' }, // OT3-497
+  { cmd: 'layer', args: (w) => ['move', w, 'vvardenfell-l1', '--', 'rebalance'], offline: false, target: 'char' }, // OT3-503
 ];
 // Exempt on purpose (and why): tpto moves only the actor; setrank is owner-only and an owner must
 // be able to take back a rank 3; unban takes nothing from the target; chatlog, logins, inventory and the

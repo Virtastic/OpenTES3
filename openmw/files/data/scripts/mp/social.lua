@@ -119,6 +119,7 @@ local SOCIAL_FAIL = {
     cannot_afford     = 'You cannot afford that.',
     disabled          = 'That is turned off on this server.',
     not_allowed       = 'You cannot do that with this player.',
+    layer_full        = 'Their part of the world is full right now; try again shortly.',
 }
 
 local SOCIAL_FAIL_BY_OP = {

@@ -208,11 +208,29 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    only, three moves per two minutes); the REDIRECT close is not a failure and nothing redials;
    a page that never reboots it fails visibly after 15 s. Residual: one-shots still in the
    client's outbox and not yet acked when the redirect lands die with the reload (as on any
-   character switch). Still open from this slice: the TRIGGERS (party join across layers:
-   invitee to the leader's layer, refused at the leader's `hardCap`; an operator drain from the
-   dashboard; a world-to-world call so the gateway can ask a layer to hand off). Tests:
+   character switch). The triggers are 3b. Tests:
    `server/test/layerguard.test.ts` (handoff, redirect at admission, no-op with layers off),
    `wasm-build/lua-tests/run.lua` (SessionRedirect).
+3b. **Done (the triggers):**
+   - **Party join across layers.** `Social.partyAccept` asks `partyLayerRefusal` first: a
+     leader whose live account lease names another routed layer, with that layer's fresh
+     presence count at `hardCap`, refuses the join (`layer_full`, shown to the player as "their
+     part of the world is full"; nothing is formed). Otherwise the party forms and
+     `partyJoined` hands the joiner to the leader's layer once the accept's answer has gone out.
+     A party inside one layer moves nobody. The party's layer is its LEADER's.
+   - **Staff: `/layer`** (core/admin.ts). `status` and `where <account>` read (rank 1);
+     `move <player|account> <layer> -- <reason>` hands one player (rank 1, the outrank rule,
+     a reason); `drain <layer> -- <reason>` hands everyone here (rank 2). Every use is an
+     `admin_audit` row. Off: "Layers are off".
+   - **Dashboard (gateway, layers on only):** `/admin/api/layer/<id>/*` proxies to that layer
+     as `/admin/api/world/*` does to layer 0; `POST /admin/api/layers/drain {from, to, reason}`
+     and `POST /admin/api/layers/move {account, to, reason}` (the gateway finds the layer from
+     the account lease) run `/layer` in the source layer under the OPERATOR's identity, so the
+     world's rank gate, outrank rule and audit decide, not the gateway.
+   - **The gateway's own request** (`layerRequests` in gateway/admin.ts): `{kind: layerHandoff |
+     layerDrain}` on the platform channel (`/admin/api/action`, serverToken, loopback), run as
+     `/layer` by the actor `(platform)` and audited as such.
+   Tests: `server/test/layertriggers.test.ts`, `staff-outrank.test.ts` (`/layer move`).
 4. Cross-layer whisper and party chat through the gateway relay.
 5. Layer-aware staff tools and dashboard; per-layer `cpuCores`; per-layer metrics labels.
 6. A harness scenario with two layers (layer 0 at a tiny `softCap`).

@@ -89,7 +89,9 @@ type SocialFailure =
   | 'cooldown'
   | 'in_combat'
   | 'jailed'
-  | 'no_teleport';
+  | 'no_teleport'
+  // OT3-503 (layers): the party plays in a layer that is at its hard cap.
+  | 'layer_full';
 
 /** OT3-450: [social] inspect. */
 export type InspectMode = 'off' | 'party' | 'friends' | 'all';
@@ -141,6 +143,11 @@ interface SocialDeps {
   journalOf?(player: Player): Record<string, number>;
   // OT3-273: a party, its leader or its phase anchor changed (phase/partyphase.ts refresh).
   partyChanged?(): void;
+  // OT3-503 (layers, off by default): a party plays in ONE layer, its leader's. Refuse a join
+  // into a leader's layer at its hard cap; after a join, move the joiner there (a handoff).
+  // Absent (layers off, one world) = a party never spans processes and nothing moves.
+  partyLayerRefusal?(acct: AccountKey, leader: AccountKey): 'layer_full' | undefined;
+  partyJoined?(acct: AccountKey, leader: AccountKey): void;
   // OT3-114: the character's current/base health, magicka and fatigue, for the party frame.
   busyOf?(player: Player): boolean; // OT3-105
   vitalsOf?(player: Player): { hp: [number, number]; mp: [number, number]; ft: [number, number] } | undefined;
@@ -1048,12 +1055,16 @@ export class Social {
     const party = this.d.store.partyOf(fromAcct);
     // The inviter's party filled up while the invite was pending.
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
+    const leader = party?.leader ?? fromAcct;
+    const layerFull = this.d.partyLayerRefusal?.(me, leader);
+    if (layerFull) return layerFull;
     const id = party?.id ?? this.d.store.createParty(fromAcct, now);
     this.d.store.addPartyMember(id, me, now);
     this.d.store.setLfg(me, false, now); // found one
     if (this.d.store.partyOf(fromAcct)!.members.length >= PARTY_MAX) this.d.store.setLfg(fromAcct, false, now);
     this.d.store.removePartyInvite(fromAcct, me);
     this.pushParty(me);
+    this.d.partyJoined?.(me, leader);
     return 'ok';
   }
 

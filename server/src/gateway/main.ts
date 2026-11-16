@@ -163,6 +163,20 @@ function requestRoll(): Promise<{ restarted: string[]; failed: string[] }> | 'bu
     .finally(() => { rolling = false; });
 }
 
+// OT3-503: layers (several world processes on the one shared store). OFF unless
+// [gateway.layers] enabled = true; absent, every account plays in the one world as before.
+const layerSettings = config.gateway.layers;
+const layerLeases = layerSettings?.enabled ? new LeaseStore(sharedDir) : undefined;
+const layers = layerSettings && layerLeases
+  ? layerRouterFrom(layerSettings, layerLeases, new SocialStore(sharedDir),
+      () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])))
+  : undefined;
+if (layers) log('info', 'gateway.layers_on', { ...layerSettings });
+// OT3-503 slice 2: a crashed layer's players are not held out of the others until expiry.
+if (layers && layerLeases) {
+  worlds.onWorldExit = (id, how) => { if (how === 'crashed' && layers.isLayer(id)) releaseCrashedLayer(layerLeases, id); };
+}
+
 // THE DASHBOARD RUNS HERE TOO. It used to be a game's alone, which meant choosing multiplayer
 // in the wizard switched the container to a program with no /admin — the operator was signed
 // out of the thing they had just used, and the way back was a marker file over a shell.
@@ -192,6 +206,8 @@ const adminRoute = gatewayAdminRoutes({
     process.kill(process.pid, 'SIGTERM');
   },
   maintenance,
+  // OT3-503 slice 4: the layer routes (proxy to one layer, drain, move).
+  ...(layers && layerLeases ? { layers: { isLayer: (id: string) => layers.isLayer(id), leases: layerLeases } } : {}),
 });
 // THE REVERSE PROXY'S CONFIG, regenerated from the current answers on every boot — the same
 // thing server.ts does, and for the same reasons it gives: a data directory restored from a
@@ -206,20 +222,6 @@ writeCaddyfile(sharedDir, {
   internal: config.setup.hosting === 'internal',
   port: config.setup.httpPort,
 });
-
-// OT3-503: layers (several world processes on the one shared store). OFF unless
-// [gateway.layers] enabled = true; absent, every account plays in the one world as before.
-const layerSettings = config.gateway.layers;
-const layerLeases = layerSettings?.enabled ? new LeaseStore(sharedDir) : undefined;
-const layers = layerSettings && layerLeases
-  ? layerRouterFrom(layerSettings, layerLeases, new SocialStore(sharedDir),
-      () => Object.fromEntries(worlds.list().filter((w) => w.up).map((w) => [w.id, w.playerCount])))
-  : undefined;
-if (layers) log('info', 'gateway.layers_on', { ...layerSettings });
-// OT3-503 slice 2: a crashed layer's players are not held out of the others until expiry.
-if (layers && layerLeases) {
-  worlds.onWorldExit = (id, how) => { if (how === 'crashed' && layers.isLayer(id)) releaseCrashedLayer(layerLeases, id); };
-}
 
 const directory = await startDirectory({
   worlds, host: '0.0.0.0', port,

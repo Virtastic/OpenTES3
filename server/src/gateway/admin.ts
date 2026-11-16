@@ -46,6 +46,7 @@ import { createSysInfo } from '../net/admin/sysinfo';
 import { exportDataDir, summariseMetrics } from '../net/admin/ops';
 import { passwordReset } from '../net/admin/reset';
 import type { WorldSupervisor, WorldInfo } from './worlds';
+import type { LeaseStore } from '../persist/leasestore';
 
 interface GatewayAdminDeps {
   worlds: WorldSupervisor;
@@ -62,6 +63,8 @@ interface GatewayAdminDeps {
   maintenance: AdminDeps['maintenance'];
   /** OT3-293: "/" as the chooser when this gateway holds the player app (AdminDeps.chooser). */
   chooser?: AdminDeps['chooser'];
+  /** OT3-503: [gateway.layers] on. Absent (the default) = one world, no layer routes. */
+  layers?: { isLayer(id: string): boolean; leases: LeaseStore };
 }
 
 /** The one world, as the dashboard's World health card shows it (OT3-34). */
@@ -220,6 +223,50 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     const path = url.pathname;
 
+    // OT3-503 slice 4 (layers on only): the operator's layer tools. Every one of them lands in a
+    // layer as the /layer command under the operator's own identity (the world's rank gate,
+    // outrank rule and admin_audit apply; the gateway decides nothing about who may move whom).
+    //   /admin/api/layer/<id>/<anything>   the proxy, as /admin/api/world/ but to that layer
+    //   POST /admin/api/layers/drain       {from, to, reason}: hand everyone in `from` to `to`
+    //   POST /admin/api/layers/move        {account, to, reason}: the layer holding the account
+    //                                      hands it to `to`
+    const L = deps.layers;
+    if (L && path.startsWith('/admin/api/layer/')) {
+      const ctx = await gate(req, res, auth, 'viewer');
+      if (!ctx) return true;
+      const rest = path.slice('/admin/api/layer/'.length);
+      const id = rest.split('/')[0] ?? '';
+      const world = L.isLayer(id) ? deps.worlds.list().find((w) => w.id === id) : undefined;
+      if (!world || !world.up) { json(res, 502, { error: `Layer ${id} is not running.` }); return true; }
+      proxy(req, res, world.port, `/admin/api/${rest.slice(id.length + 1)}${url.search}`, ctx, token());
+      return true;
+    }
+    if (L && req.method === 'POST' && (path === '/admin/api/layers/drain' || path === '/admin/api/layers/move')) {
+      const ctx = await gate(req, res, auth, 'moderator');
+      if (!ctx) return true;
+      const body = await readBody(req, 8192);
+      const str = (k: string): string => (body && typeof body[k] === 'string' ? (body[k] as string).trim() : '');
+      const to = str('to');
+      const reason = str('reason');
+      if (!L.isLayer(to) || reason === '') { json(res, 400, { ok: false, message: 'to must be a routed layer and reason is required' }); return true; }
+      let from: string;
+      let args: string[];
+      if (path.endsWith('/drain')) {
+        from = str('from');
+        if (!L.isLayer(from)) { json(res, 400, { ok: false, message: 'from must be a routed layer' }); return true; }
+        args = ['drain', to, '--', reason];
+      } else {
+        const account = str('account').toLowerCase();
+        const held = account === '' ? undefined : L.leases.holder('account', account)?.owner;
+        if (held === undefined || !L.isLayer(held)) { json(res, 404, { ok: false, message: `${account || 'that account'} is not playing in any layer` }); return true; }
+        from = held;
+        args = ['move', account, to, '--', reason];
+      }
+      const r = await layerCommand(deps.worlds, from, token(), ctx, args);
+      json(res, r.status, r.body);
+      return true;
+    }
+
     if (path === '/admin/api/world' || path.startsWith('/admin/api/world/')) {
       // The world's own API. The role check is viewer HERE (is this a signed-in operator at
       // all); the world applies its own per-route role to the one forwarded in the headers.
@@ -359,5 +406,84 @@ export function platformMaintenance(deps: {
         }
       }
     },
+  };
+}
+
+/** A small JSON body (the layer routes), or undefined when it is not one. */
+async function readBody(req: IncomingMessage, max: number): Promise<Record<string, unknown> | undefined> {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    n += (c as Buffer).length;
+    if (n > max) return undefined;
+    chunks.push(c as Buffer);
+  }
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
+  } catch { return undefined; }
+}
+
+/** OT3-503: run `/layer <args>` in one layer as `actor` (exported for the tests) (the world's command route, structured
+ *  args so a name with a space is one argument). The world's answer is returned as it came. */
+export async function layerCommand(worlds: Pick<WorldSupervisor, 'list'>, layer: string, serverToken: string,
+  actor: { accountKey: string; accountName: string; role: string }, args: string[]): Promise<{ status: number; body: unknown }> {
+  const world = worlds.list().find((w) => w.id === layer && w.up);
+  if (!world) return { status: 502, body: { ok: false, message: `Layer ${layer} is not running.` } };
+  const h = GATEWAY_ACTOR_HEADERS;
+  try {
+    const r = await fetch(`http://127.0.0.1:${world.port}/admin/api/command`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${serverToken}`,
+        [h.key]: actor.accountKey, [h.name]: actor.accountName, [h.role]: actor.role,
+      },
+      body: JSON.stringify({ cmd: 'layer', args }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return { status: r.status, body: await r.json() };
+  } catch (err) {
+    log('warn', 'gateway.layer_command_failed', { layer, error: String(err) });
+    return { status: 502, body: { ok: false, message: `Layer ${layer} did not answer.` } };
+  }
+}
+
+/**
+ * OT3-503 slice 4: THE GATEWAY ASKS A LAYER TO HAND OFF. The same platform-principal channel the
+ * erase kick and the handle relay use ({kind}, POST /admin/api/action, serverToken, loopback):
+ * the layer runs it as /layer move|drain (audited, actor "(platform)"), flushes, moves the lease
+ * and redirects. For the gateway's own decisions (a layer being retired, a rebalance); an
+ * operator's request goes through /admin/api/layers/* under the operator's name instead.
+ */
+export function layerRequests(deps: { worlds: Pick<WorldSupervisor, 'list'>; token: () => string }): {
+  handoff(from: string, account: string, to: string): Promise<{ ok: boolean; message: string }>;
+  drain(from: string, to: string, reason: string): Promise<{ ok: boolean; message: string }>;
+} {
+  const post = async (layer: string, body: Record<string, string>): Promise<{ ok: boolean; message: string }> => {
+    const world = deps.worlds.list().find((w) => w.id === layer && w.up);
+    if (!world) return { ok: false, message: `layer ${layer} is not running` };
+    const h = GATEWAY_ACTOR_HEADERS;
+    try {
+      const r = await fetch(`http://127.0.0.1:${world.port}/admin/api/action`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${deps.token()}`,
+          [h.key]: PLATFORM_ACTOR, [h.name]: PLATFORM_ACTOR, [h.role]: 'owner',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+      const j = (await r.json()) as { ok?: boolean; message?: string };
+      return { ok: j.ok === true, message: String(j.message ?? '') };
+    } catch (err) {
+      log('warn', 'gateway.layer_request_failed', { layer, error: String(err) });
+      return { ok: false, message: `layer ${layer} did not answer` };
+    }
+  };
+  return {
+    handoff: (from, account, to) => post(from, { kind: 'layerHandoff', target: account, detail: to }),
+    drain: (from, to, reason) => post(from, { kind: 'layerDrain', target: to, detail: reason }),
   };
 }

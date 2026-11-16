@@ -62,6 +62,7 @@ const BAN_USAGE = '/ban <account> [30m|12h|7d|perm] <reason>';
 const IPBAN_USAGE = '/ipban <player|ip> [30m|12h|7d|perm] <reason>';
 const HANDLE_USAGE = '/handle <player|account> <newHandle|@reset> -- <reason>';
 const RESTART_USAGE = '/restart <minutes 0.5-120> -- <reason> | /restart cancel | /restart status';
+const LAYER_USAGE = '/layer [status] | /layer where <account> | /layer move <player> <layer> -- <reason> | /layer drain <layer> -- <reason>';
 const SCHEDULE_USAGE = '/schedule <10m|2h|1d> [motd] <text> | /schedule list | /schedule cancel <id>';
 const MAX_SCHEDULE_MS = 30 * 86_400_000;
 const SPAN_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -173,6 +174,22 @@ interface AdminCtx {
     all(): { id: string; cellKey: string; phase: string; members: string[]; attacker: number; since: number;
       actors: Map<string, { refKey: string; recordId?: string; state: string }> }[];
     staffEnd(id: string, by: string): { cellKey: string; members: number; released: number; dead: number } | undefined;
+  };
+  // OT3-503 (layers, off by default): this world is one layer of several. Absent = one world:
+  // /layer says so and does nothing.
+  layers?: {
+    /** This world's layer id. */
+    layer: string;
+    /** The routed layer ids (layer 0 first). */
+    routed(): string[];
+    /** The layer an account plays in (its live lease), if any. */
+    whereIs(accountKey: string): string | undefined;
+    /** Accounts this layer holds the lease of. */
+    held(): number;
+    /** Move one account's sessions here to `target` (flush, lease, redirect). */
+    handoff(accountKey: string, target: string, reason: string, trigger: string): boolean;
+    /** Move everyone here to `target`; how many moved. */
+    drain(target: string, reason: string): number;
   };
 }
 
@@ -1481,6 +1498,72 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       audit(rec, actor, 'restart', { minutes, at: new Date(Date.now() + ms).toISOString(), reason });
       return `Restart in ${minutes} min (${when(Date.now() + ms)} UTC). Broadcast now and at 10/5/3/2/1 min, 30 s, 10 s; joins refused (retryable) in the last 30 s; `
         + 'then the graceful path: players keep their place (resume tickets, downs saved) and redial automatically.';
+    },
+  },
+  // OT3-503 (layers, off by default): the operator side of the layer handoff. /layer reads
+  // (where am I, who is where); move and drain hand players to another layer the way a party
+  // join does (flush, move the lease, redirect: one loading screen, nothing lost). move acts on
+  // ONE person, so the outrank rule applies; drain empties the whole layer (a rolling restart,
+  // a layer being retired), so it is an admin's (rank 2) and names no one. Both need a reason.
+  layer: {
+    minRank: 1,
+    usage: LAYER_USAGE,
+    help: 'layers: where a player plays, or move a player / drain this layer to another layer (drain: rank 2)',
+    async run(ctx, actor, args, rec) {
+      const L = ctx.layers;
+      if (!L) return rec.no('unavailable', 'Layers are off: this server runs one world process ([gateway.layers] enabled = false).');
+      const sub = args[0] ?? 'status';
+      const sep = args.indexOf('--');
+      const reason = sep >= 0 ? args.slice(sep + 1).join(' ').trim().slice(0, MAX_ARG) : '';
+      const target = (i: number): string | undefined => {
+        const t = arg(args, i);
+        return t !== undefined && L.routed().includes(t) ? t : undefined;
+      };
+      if (sub === 'status') {
+        return `This is layer ${L.layer}; it holds ${L.held()} account lease(s). Routed layers: ${L.routed().join(', ')}.`;
+      }
+      if (sub === 'where') {
+        const who = arg(args, 1);
+        if (!who) return usage(rec, LAYER_USAGE);
+        const t = await resolveTarget(ctx, actor, who, 'account', { outrank: false });
+        if (refused(t)) return rec.miss(who, t);
+        rec.on(t);
+        const at = t.accountKey ? L.whereIs(t.accountKey) : undefined;
+        return at ? `${t.name} plays in layer ${at}${at === L.layer ? ' (this one)' : ''}.` : `${t.name} is not held in any layer.`;
+      }
+      if (sub === 'move') {
+        const who = arg(args, 1);
+        const to = target(2);
+        if (!who || sep !== 3 || !reason) return usage(rec, LAYER_USAGE);
+        if (!to) return rec.no('invalid', `${args[2]} is not a layer this server routes (${L.routed().join(', ')}).`);
+        rec.reason = reason;
+        // A character name (the dashboard's player row) or an account key (the gateway's move
+        // route, which finds the layer by the account's lease); either way someone playing HERE.
+        let t = await resolveTarget(ctx, actor, who, 'online');
+        if (refused(t) && t.refuse === 'notfound') t = await resolveTarget(ctx, actor, who, 'account');
+        if (refused(t)) return rec.miss(who, t);
+        rec.on(t);
+        if (!t.online || !t.accountKey) return rec.no('notfound', `${t.name} is not playing in this layer (${L.layer}).`);
+        if (to === L.layer) return rec.no('invalid', `${t.name} is already in layer ${to}.`);
+        if (!L.handoff(t.accountKey!, to, `moved to another layer by staff: ${reason}`, 'operator')) {
+          return rec.no('invalid', `${t.name} could not be moved now (still creating a character, or the save did not land); try again.`);
+        }
+        audit(rec, actor, 'layer', { op: 'move', from: L.layer, to, reason });
+        return `Moved ${t.name} from layer ${L.layer} to ${to}.`;
+      }
+      if (sub === 'drain') {
+        if (actor.rank < 2) return rec.no('minrank', refusal('layer drain', 2, actor.rank));
+        const to = target(1);
+        if (sep !== 2 || !reason) return usage(rec, LAYER_USAGE);
+        if (!to) return rec.no('invalid', `${args[1]} is not a layer this server routes (${L.routed().join(', ')}).`);
+        if (to === L.layer) return rec.no('invalid', 'Drain to another layer, not this one.');
+        rec.reason = reason;
+        rec.targetKey = `layer:${L.layer}`;
+        const n = L.drain(to, reason);
+        audit(rec, actor, 'layer', { op: 'drain', from: L.layer, to, moved: n, reason });
+        return `Draining layer ${L.layer} into ${to}: ${n} player(s) moved.`;
+      }
+      return usage(rec, LAYER_USAGE);
     },
   },
   setrank: {

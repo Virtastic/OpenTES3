@@ -227,6 +227,10 @@ const ACTION_ROLE: Record<string, DashboardRole> = {
   // OT3-297: the gateway relays a front-door handle change. Only the platform principal
   // (gateway.serverToken, loopback, owner role) sends it; it renames from the account store.
   handleChanged: 'owner',
+  // OT3-503: move players between layers. The /layer command applies the rank (move 1, drain 2)
+  // and the outrank rule on top, from the operator's account.
+  layerHandoff: 'moderator',
+  layerDrain: 'moderator',
 };
 
 export function adminRoutes(deps: AdminDeps) {
