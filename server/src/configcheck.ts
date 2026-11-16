@@ -263,6 +263,14 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'players in the world are disconnected before new joiners are refused');
   if (sp.slowRestart) add('simpeer.slow', '[simPeer] slowRestart', 'WARN',
     'on: thresholds are a server-side proxy not checked against this box (core/slowpeer.ts); a false trip restarts the peer under players', 'leave false for the playtest');
+  // OT3-308 / DECISIONS-V2 OT3-535 decision 9: the admission valve ships on. Without it a peer past
+  // its measured ~72 held cells keeps taking new areas and slows every NPC in the world.
+  const admitCells = sp.admitHeldCellsPerPeer ?? 0, admitSim = sp.admitMinSimReal ?? 0;
+  if (admitCells === 0 && admitSim === 0) add('simpeer.admit', '[simPeer] admitHeldCellsPerPeer / admitMinSimReal', 'WARN',
+    'both 0: the admission valve is off, so a peer past its cell budget still loads new areas and the whole world slows (docs/CAPACITY-2026-11-16.md)',
+    'admitHeldCellsPerPeer = 72 and admitMinSimReal = 0.9');
+  else add('simpeer.admit', '[simPeer] admitHeldCellsPerPeer / admitMinSimReal', 'OK',
+    `valve on: ${admitCells || 'no'} held-cell budget, sim/real floor ${admitSim || 'none'}`);
 
   // ---- notifications (server.ts:966, gateway/main.ts:85) ---------------------------------------
   const notifyOn = cfg.notifications.smtpHost !== '' || cfg.notifications.webhookUrl !== '';

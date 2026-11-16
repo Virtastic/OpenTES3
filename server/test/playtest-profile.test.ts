@@ -197,6 +197,17 @@ test('decided: engine pinned and a foreign build refused; an empty pin or "warn"
   assert.deepEqual(sev(setLine(filled(), 'enforce', '"warn"'), 'engine.enforce'), ['WARN']);
 });
 
+test('decided: 30 players, the admission valve on, one peer (OT3-308, OT3-535 decision 9)', { skip }, () => {
+  const cfg = load(filled());
+  assert.equal(cfg.server.maxPlayers, 30);
+  assert.equal(cfg.simPeer.admitHeldCellsPerPeer, 72);
+  assert.equal(cfg.simPeer.admitMinSimReal, 0.9);
+  assert.equal(cfg.simPeer.cluster?.enabled ?? false, false);
+  const sev = (rule: string) => check(filled()).findings.filter((f) => f.rule === rule).map((f) => f.severity);
+  assert.deepEqual(sev('simpeer.admit'), ['OK']);
+  assert.deepEqual(sev('simpeer.cluster'), []);
+});
+
 test('decided: SSO only', { skip }, () => {
   const cfg = load(filled());
   assert.equal(cfg.auth.requireSso, true);

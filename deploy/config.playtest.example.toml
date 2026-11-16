@@ -103,9 +103,16 @@ allowFrom = ["<OPERATOR_IP>"]
 dashboardToken = ""
 
 [server]
-# The fallback cap; nothing with the sim peer has been measured (server/README.md "Measured
-# capacity": 24 protocol bots, no peer). Cap at the invite list so a leaked link cannot crowd it.
+# OT3-308 (docs/CAPACITY-2026-11-16.md; DECISIONS-V2 OT3-535 decision 9): 30 is the largest
+# population measured with the sim peer. Cap at the invite list so a leaked link cannot crowd it.
 maxPlayers = 30
+
+[simPeer]
+# OT3-308 admission valve (decision 9): a peer at 72 held cells or under 0.9 sim/real takes no NEW
+# area; such an entry waits in the client's SERVER_FULL redial loop, entries into held cells and
+# reconnects always get in. One peer, no cluster (below).
+admitHeldCellsPerPeer = 72
+admitMinSimReal = 0.9
 
 [notifications]
 # Somebody must hear about an outage while testers play. A webhook is the least setup.

@@ -50,6 +50,9 @@ enabled = true
 clientId = "placeholder"
 clientSecret = "placeholder"
 redirectUri = "https://play.example.org/auth/google/callback"
+[simPeer]
+admitHeldCellsPerPeer = 72
+admitMinSimReal = 0.9
 `;
 
 /** Overlay `extra` onto CLEAN: a later [section] header re-opening a table is a TOML error, so
@@ -162,6 +165,13 @@ test('notifications configured without the two outage events: WARN', () => {
   const f = r.findings.find((x) => x.rule === 'notify.outage')!;
   assert.equal(f.severity, 'WARN');
   assert.match(f.reason, /sim\.outage_alert and sim\.outage_recovered/);
+});
+
+test('OT3-308: the admission valve off is a WARN; either knob on is OK (release decision 9)', () => {
+  assert.deepEqual(sev(run().findings, 'simpeer.admit'), ['OK']);
+  assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0', admitMinSimReal: '0' } }).findings, 'simpeer.admit'), ['WARN']);
+  assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0', admitMinSimReal: '0' } }, 'production').findings, 'simpeer.admit'), ['WARN']);
+  assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0' } }).findings, 'simpeer.admit'), ['OK']);
 });
 
 test('maxPlayers far above the soak-tested number: WARN', () => {
