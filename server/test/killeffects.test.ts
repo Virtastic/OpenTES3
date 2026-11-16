@@ -43,6 +43,8 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   players.set(99, peer);
   const partyOf = (acct: string) => party.find((g) => g.includes(acct)) ?? [];
   const talking = new Set<number>();
+  // OT3-616: the content's value of a global (global-defaults.json); empty = an older table set.
+  const defaults: Record<string, number> = {};
   let quests: Quests;
   const kills = new KillEffects({
     mode: () => mode,
@@ -68,6 +70,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     allPeers: () => [peer],
     partyMembers: (acct: string) => partyOf(acct),
     killEffects: kills,
+    globalDefault: (name: string) => defaults[name],
   } as unknown as ConstructorParameters<typeof Quests>[0]);
   const add = (id: number, cellKey = '0,0') => {
     const p = fake(id, false, cellKey);
@@ -86,7 +89,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     players.set(id, p);
     return p;
   };
-  return { quests, kills, peer, add, docs, relog, talking };
+  return { quests, kills, peer, add, docs, relog, talking, defaults };
 }
 
 // Both clients' engines ran the bandit's OnDeath: each reports the stage and the global.
@@ -297,4 +300,137 @@ test('a replayed death: a dialogue result is the reporter\'s; far away, an unfou
   old.kills.noteKill(kill([la.id]), Date.now() - KillEffects.REPLAY_MS - 1000);
   bothReport(old, lb);
   assert.equal(old.docs.get('c2')?.journal?.[QUEST], 20);
+});
+
+// OT3-616 (s223, bake 9): THE BYSTANDER'S ENGINE KEEPS NO COUNT. A killed four Underworks rats
+// with B beside them, both on EB_Pest 20, no party. With the class table off B's engine ran each
+// rat's OnDeath ("set RatsKilled to RatsKilled + 1") and reported 1, 2, 3, 4; the server refused
+// all four (quest.kill_effect_bystander, mode enforce) and stored nothing. But B's character had
+// no stored RatsKilled, the refusal only answered with a STORED value, and B's engine stayed at 4
+// ("B's ratskilled moved for A's kill (0 -> 4)"). The next rat B killed itself reported 5, and
+// that write was B's own: five rats on B's record for one. A character's value of a global it
+// never stored is the content's (global-defaults.json), and the refusal now answers with it.
+const COUNTER = 'RatsKilled';
+/** A client's engine for one counter global: its copy of the OnDeath script adds one and reports
+ *  the new value; a GlobalVarUpdate from the server overwrites it (quests.lua MP_GlobalVarUpdate). */
+function counterEngine(h: ReturnType<typeof harness>, p: Player, start = 0) {
+  let value = start, seen = 0;
+  const take = () => {
+    const got = sentOf(p, 'GlobalVarUpdate').filter((b) => b.name === COUNTER);
+    if (got.length > seen) value = got[got.length - 1]!.value as number;
+    seen = got.length;
+  };
+  return {
+    get value() { take(); return value; },
+    onDeath() {
+      take();
+      value += 1;
+      h.quests.handleEvent(p, 'GlobalVarUpdate', ev({ name: COUNTER, value }));
+      take();
+    },
+  };
+}
+function ratScene(mode: KillEffectMode) {
+  const players = new Map<number, Player>();
+  const docs = new Map<string, { globals?: Record<string, number> }>();
+  const defaults: Record<string, number> = {};
+  const peer = fake(99, true);
+  players.set(99, peer);
+  const kills = new KillEffects({
+    mode: () => mode, isKillStage: () => false, isKillGlobal: (a, n) => a === 'rat_telvanni_unique' && n === 'ratskilled',
+    playerOf: (id) => players.get(id), sharesKill: () => false, isHuman: (id) => id !== 99,
+  });
+  const quests = new Quests({
+    roster: { get: (id: number) => players.get(id), inWorld: () => [...players.values()], humansInWorld: () => [...players.values()].filter((p) => !p.system) },
+    cells: { worldShared: () => ({ globals: {} }), saveShared: () => {}, worldM7: () => ({ time: { daysPassed: 0, hour: 9 } }) },
+    players: {
+      getCached: (id: string) => docs.get(id),
+      update: (id: string, fn: (d: object) => void) => { const d = docs.get(id) ?? {}; fn(d); docs.set(id, d); },
+    },
+    regressAllowed: () => false, worldGlobals: [], worldPeer: () => peer, allPeers: () => [peer], partyMembers: () => [],
+    killEffects: kills,
+    globalDefault: (name: string) => defaults[name],
+  } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const add = (id: number) => { const p = fake(id, false, 'vivec, telvanni underworks'); players.set(id, p); docs.set(p.charId, {}); return p; };
+  // ActorDeath names the holder (the peer); the peer's `hitters` name who landed the blows.
+  const rat = (n: number, hitter: Player, witnesses: Player[], now = Date.now()) =>
+    kills.noteKill({ recordId: 'rat_telvanni_unique', cellKey: 'vivec, telvanni underworks', killerId: 99, refKey: `c:44050${n}:1`,
+      hitters: [hitter.id], witnesses: witnesses.map((w) => w.id) }, now);
+  return { quests, kills, docs, defaults, add, rat };
+}
+
+test('enforce: a bystander with no stored value goes back to the content\'s, and its own next kill counts one (s223)', () => {
+  const h = ratScene('enforce');
+  h.defaults['ratskilled'] = 0;
+  const a = h.add(2), b = h.add(3);
+  const ea = counterEngine(h as never, a), eb = counterEngine(h as never, b);
+  const t0 = Date.now() - 120_000;
+  for (let n = 0; n < 4; n++) {
+    h.rat(n, a, [a, b], t0 + n * 1500);
+    ea.onDeath();
+    eb.onDeath();
+    assert.equal(eb.value, 0, `rat ${n + 1}: B's engine is sent back to the content's value`);
+  }
+  assert.equal(ea.value, 4, 'the killer keeps the count');
+  assert.equal(h.docs.get('c2')?.globals?.[COUNTER], 4);
+  assert.equal(h.docs.get('c3')?.globals?.[COUNTER], undefined, 'nothing was stored for the bystander');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), Array.from({ length: 4 }, () => ({ name: COUNTER, value: 0 })));
+  assert.equal(sentOf(a, 'GlobalVarUpdate').length, 0, 'the killer is never corrected');
+  // Two minutes later B kills one rat itself: one, not five.
+  h.rat(4, b, [a, b]);
+  eb.onDeath();
+  assert.equal(h.docs.get('c3')?.globals?.[COUNTER], 1, 'B\'s record holds B\'s one rat');
+  assert.equal(eb.value, 1);
+  // ...and A, standing by this time, is the bystander: back to A's STORED four.
+  ea.onDeath();
+  assert.equal(ea.value, 4);
+  assert.equal(h.docs.get('c2')?.globals?.[COUNTER], 4);
+});
+
+test('enforce: a stored value in another case, and a non-zero content value, are what the bystander goes back to', () => {
+  const h = ratScene('enforce');
+  h.defaults['ratskilled'] = 7; // a countdown that starts at seven
+  const a = h.add(2), b = h.add(3), c = h.add(4);
+  h.docs.set('c4', { globals: { ratskilled: 2 } }); // stored as the peer's lowercase write named it
+  const eb = counterEngine(h as never, b, 7), ec = counterEngine(h as never, c, 2);
+  h.rat(0, a, [a, b, c]);
+  eb.onDeath();
+  ec.onDeath();
+  assert.equal(eb.value, 7);
+  assert.equal(ec.value, 2, 'the stored value wins over the content\'s, whatever its case');
+  assert.equal(h.docs.get('c3')?.globals, undefined);
+  assert.deepEqual(h.docs.get('c4')?.globals, { ratskilled: 2 });
+});
+
+test('no global-defaults table (an older set): a refused write is still not stored, the engine is not corrected; observe applies it', () => {
+  const h = ratScene('enforce');
+  const a = h.add(2), b = h.add(3);
+  const eb = counterEngine(h as never, b);
+  h.rat(0, a, [a, b]);
+  eb.onDeath();
+  assert.equal(h.docs.get('c3')?.globals?.[COUNTER], undefined);
+  assert.equal(sentOf(b, 'GlobalVarUpdate').length, 0);
+  assert.equal(eb.value, 1, 'known limit without the table: the engine keeps it until relog');
+  // observe (what production runs): counted, and the bystander's count IS stored.
+  const o = ratScene('observe');
+  o.defaults['ratskilled'] = 0;
+  const oa = o.add(2), ob = o.add(3);
+  const eo = counterEngine(o as never, ob);
+  o.rat(0, oa, [oa, ob]);
+  eo.onDeath();
+  assert.equal(o.docs.get('c3')?.globals?.[COUNTER], 1, 'observe: the bystander is credited');
+  assert.equal(sentOf(ob, 'GlobalVarUpdate').length, 0);
+});
+
+test('content table: global-defaults.json is read when the table set has it', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'gd-'));
+  writeFileSync(join(dir, 'global-defaults.json'), JSON.stringify({ RatsKilled: 0, countdown: 7, broken: 'x' }));
+  const ct = await ContentTable.load(tmpDataDir(), dir);
+  assert.equal(ct.globalDefaults?.get('ratskilled'), 0);
+  assert.equal(ct.globalDefaults?.get('countdown'), 7);
+  assert.equal(ct.globalDefaults?.has('broken'), false);
+  assert.equal((await ContentTable.load(tmpDataDir(), mkdtempSync(join(tmpdir(), 'gd-')))).globalDefaults, undefined, 'no file: no table');
 });

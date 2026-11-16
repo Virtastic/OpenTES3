@@ -80,6 +80,7 @@ export default async function run(ctx) {
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(RAT)}]`, 60_000, `A sees a ${RAT}`);
   await b.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(RAT)}]`, 60_000, `B sees a ${RAT}`);
   const bBefore = await globalOf(b);
+  const aBefore = await globalOf(a);
   const tallyBefore = { a: await tallyOf(a), b: await tallyOf(b) }; // OT3-319
   const k0 = kills(ctx).length;
 
@@ -103,7 +104,15 @@ export default async function run(ctx) {
     ctx.log(`not reproduced: B's engine reported nothing kill-reached for ${RAT} (B's ${GLOBAL} ${bBefore} -> ${await globalOf(b)})`);
     return;
   }
+  // OT3-616 (bake 9: "B's ratskilled moved for A's kill (0 -> 4)"): every one of B's reports was
+  // refused, but B's character had no stored value and the refusal answered only with a stored
+  // one, so B's engine kept counting. The server now answers with the content's value
+  // (global-defaults.json, written by the scanner: needs the tables this checkout builds).
   const bAfter = await globalOf(b);
   if (Number.isFinite(bBefore)) assert.equal(bAfter, bBefore, `B's ${GLOBAL} moved for A's kill (${bBefore} -> ${bAfter})`);
+  // Reported, not asserted yet: the killer's own count against the rats the server saw die. Two
+  // engines add to it for A (A's client and the peer's copy of the script, credited to A).
+  const aAfter = await globalOf(a);
+  ctx.log(`A's ${GLOBAL}: ${aBefore} -> ${aAfter} for ${kills(ctx).length - k0} rat(s) the server logged`);
   ctx.log(`PASS: ${flagged.length} bystander report(s) from B refused; A's kept`);
 }

@@ -1321,6 +1321,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return out;
     },
     killEffects,
+    globalDefault: (name) => contentTable.globalDefaults?.get(name), // OT3-616
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
   });

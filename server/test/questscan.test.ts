@@ -68,7 +68,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json') };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number> };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -258,6 +258,21 @@ test('run classes: a declared local shadows the GLOB of the same name; comments 
   assert.deepEqual(c.shadow.analysis.globalsRead, []);
   assert.deepEqual(c.shadow.analysis.globalsWritten, []);
   assert.deepEqual(c.shadow.analysis.readsPlayer, []);
+});
+
+// OT3-616: what an engine holds for a global nobody wrote (the server corrects a refused write to it).
+test('global-defaults.json: every GLOB with its content value, lowercased; a later file overrides', () => {
+  const one = run([[glob('RatsKilled'), glob('Countdown', 7), glob('GameHour', 9)]]);
+  assert.deepEqual(one.globalDefaults, { countdown: 7, gamehour: 9, ratskilled: 0 });
+  assert.equal(one.report.globalDefaults, 3);
+  const two = run([[glob('Countdown', 7)], [glob('countdown', 3), glob('extra', 1)]]);
+  assert.deepEqual(two.globalDefaults, { countdown: 3, extra: 1 });
+  // As the engine loads them (variantimp.cpp): the retail files hold junk floats for many shorts
+  // and longs (RatsKilled is a NaN), and a short or long is that float truncated.
+  const typed = (id: string, type: string, f: number) => record('GLOB', [['NAME', z(id)], ['FNAM', raw(type)], ['FLTV', Buffer.from(new Float32Array([f]).buffer)]]);
+  const junk = run([[typed('nanshort', 's', NaN), typed('tiny', 's', 4.26e-39), typed('huge', 's', 7.7e34), typed('frac', 's', 3.9), typed('neg', 'l', -2.5),
+    typed('nanlong', 'l', NaN), typed('wrap', 's', 70000), typed('fl', 'f', 0.5)]]).globalDefaults;
+  assert.deepEqual(junk, { fl: 0.5, frac: 3, huge: 0, nanlong: -2147483648, nanshort: 0, neg: -2, tiny: 0, wrap: 4464 });
 });
 
 test('run classes: a script nothing attaches or starts runs on both', () => {

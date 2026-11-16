@@ -306,7 +306,9 @@ questEffectAllow = []
 # is the reporter's when the death names no killer, they are the killer, or a party member the
 # party-credit rule credits; anyone else is a bystander. "observe" counts it in
 # omwmp_kill_effect_bystander_total and logs quest.kill_effect_bystander, then applies it;
-# "enforce" does not apply it (the client keeps its local entry until relog); "off" checks nothing.
+# "enforce" does not apply it (the client keeps its local journal entry until relog; OT3-616: a
+# refused global is sent back to the character's value at once, the stored one or, when the
+# character never wrote it, the content's from global-defaults.json); "off" checks nothing.
 # OT3-319: the same check covers a faction change, a topic and a script item grant that a dead
 # NPC's OnDeath script gives (not while the reporter is talking). Enforce does not store the
 # faction change or topic; an item is only ever counted (it is already in the pack).

@@ -241,6 +241,9 @@ export interface QuestCtx {
   storyFighters?(lowerGlobal: string): Player[];
   // OT3-292: kill-reached effects from bystanders ([sharing] killEffectCheck, core/killeffects.ts).
   killEffects?: KillEffects;
+  /** OT3-616: the content's value of a global (lowercased id; global-defaults.json): what the
+   *  engine of a character with no stored value holds. Unset / undefined = not known. */
+  globalDefault?(name: string): number | undefined;
   // OT3-319: a sim-peer journal entry naming no causer, at a stage no recent death reaches.
   // 'drop' (default): counted and dropped -- with script classes off every client runs the same
   // local scripts in its active cells and its own character's globals, so the character the
@@ -1193,6 +1196,16 @@ export class Quests {
     return true;
   }
 
+  /** The character's stored value of a global, whatever case it was first written in. */
+  private storedGlobal(charId: string, name: string): number | undefined {
+    const g = this.ctx.players.getCached(charId)?.globals;
+    if (!g) return undefined;
+    if (g[name] !== undefined) return g[name];
+    const lower = name.toLowerCase();
+    for (const k of Object.keys(g)) if (k.toLowerCase() === lower) return g[k];
+    return undefined;
+  }
+
   private globalVar(player: Player, body: LTable): void {
     const name = str(body.get('name'));
     const value = finite(body.get('value'));
@@ -1270,8 +1283,13 @@ export class Quests {
     if (!this.isWorldGlobal(lower) && player.system !== true && this.ctx.killEffects && !this.ctx.killEffects.allowGlobal(player, lower)) {
       // OT3-292 enforce: a bystander's OnDeath write is not theirs. Their engine goes back to
       // their character's value (the same answer the peer-owned refusal above gives).
-      const mine = this.ctx.players.getCached(player.charId)?.globals?.[name];
+      // OT3-616: also when the character never stored one: its value is then the content's
+      // (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
+      // ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
+      // theirs carried it into their record: one rat of their own stored 5.
+      const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
       if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
+      else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
       return;
     }
     if (!this.isWorldGlobal(lower)) {

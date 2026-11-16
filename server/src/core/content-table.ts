@@ -477,6 +477,15 @@ export class ContentTable {
   }
   get refPositionCells(): number { return Object.keys(this.refPositions).length; }
 
+  /** OT3-616: global-defaults.json -- lowercased GLOB id -> its value in the content: what an
+   *  engine holds for a global its character never wrote. Undefined = no table (an older set). */
+  globalDefaults: ReadonlyMap<string, number> | undefined = undefined;
+  setGlobalDefaults(table: Record<string, unknown>): void {
+    const out = new Map<string, number>();
+    for (const [k, v] of Object.entries(table ?? {})) if (typeof v === 'number' && Number.isFinite(v)) out.set(k.toLowerCase(), v);
+    this.globalDefaults = out;
+  }
+
   /** OT3-574: evidence-chests.json -- cellKey -> refKey -> 1 for every placed `stolen_goods`
    *  container (where an arrest files confiscated goods), in the world's key space. Unset = no
    *  table: isEvidenceChest answers undefined and no confiscation is filed. */
@@ -787,6 +796,14 @@ export class ContentTable {
         log('info', 'content_table.evidence_chests', { refs: table.evidenceChestCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_evidence_chests', { error: String(err) });
+      }
+      // OT3-616: the content's value of every global. Missing = none: a refused write of a global
+      // the character never stored is not corrected on the client, as before.
+      try {
+        table.setGlobalDefaults(JSON.parse(await readFile(join(phaseDir, 'global-defaults.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.global_defaults', { globals: table.globalDefaults?.size ?? 0 });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_global_defaults', { error: String(err) });
       }
       // OT3-287: every quest effect the scan found, by stage (and the quests' stage lists, for "one step from").
       try {

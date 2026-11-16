@@ -204,6 +204,17 @@ export function isAmbient(a, onActor) {
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
+/** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
+ *  FLTV is always a float; a short ('s') or long ('l') is that float truncated, and the retail
+ *  files hold junk there for many of them (denormals, NaN, 7.7e34). A NaN or a value outside
+ *  int32 reads as INT32_MIN, of which a short keeps the low 16 bits (0). */
+export function globValue(type, f) {
+  const t = String(type || 'f').toLowerCase()[0];
+  if (t !== 's' && t !== 'l') return f;
+  const i = Number.isNaN(f) || f < -2147483648 || f > 2147483647 ? -2147483648 : Math.trunc(f);
+  return t === 's' ? (i << 16) >> 16 : i;
+}
+
 export const isStoryGlobal = (g) => !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g);
 
 /** OT3-278 (tables): the first 16 hex of the sha256 of a script's text (as decoded). */
@@ -406,7 +417,7 @@ export function load(files) {
       } else if (t === 'GLOB') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         const v = sub(rec, 'FLTV');
-        if (id) globals.set(id, v && v.length >= 4 ? v.readFloatLE(0) : 0);
+        if (id) globals.set(id, globValue(zstr(sub(rec, 'FNAM') ?? Buffer.alloc(0)), v && v.length >= 4 ? v.readFloatLE(0) : 0));
       } else if (t === 'DIAL') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         const d = sub(rec, 'DATA');
@@ -937,7 +948,12 @@ export function scan(files, opts = {}) {
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, report };
+  // OT3-616: every GLOB's value in the content (lowercased id -> number, the last file's wins): what
+  // an engine holds for a global its character never wrote. The server sends a client back to it
+  // when it refuses a write of a global the character has no stored value for (core/quests.ts).
+  const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  report.globalDefaults = Object.keys(globalDefaults).length;
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, globalDefaults, report };
 }
 
 /*
@@ -1205,6 +1221,7 @@ export function writeTables(outDir, t) {
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
+  if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
   // tables into the world's content list (which also counts builtin.omwscripts).
   if (t.loadOrder) w('phase-load-order.json', t.loadOrder);
