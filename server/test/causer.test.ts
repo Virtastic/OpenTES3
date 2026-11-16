@@ -7,7 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Quests } from '../src/core/quests';
+import { Quests, MAX_DOC_QUESTS, MAX_DOC_GLOBALS, MAX_DOC_FACTIONS, MAX_CAMPAIGN_GLOBALS } from '../src/core/quests';
 import { causerOf } from '../src/core/causer';
 import { metrics } from '../src/metrics';
 import { startServer } from '../src/server';
@@ -188,4 +188,37 @@ test('kill -> attributed effect, and one causerCharId shape for human and peer o
   await until(() => effects.length === 3 && objects.length === 2, 'the human events');
   assert.equal(effects[2]?.causerCharId, aliceChar);
   assert.equal(objects[1]?.causerCharId, aliceChar);
+});
+
+test('OT3-565: a human cannot grow its journal, globals or factions, nor the campaign seed, past the caps; a world-global seq leads by a bounded step', () => {
+  const h = harness();
+  const a = h.add(1);
+  const doc = (): Record<string, Record<string, unknown>> => h.docs.get('char1') as never;
+  h.docs.set('char1', {
+    journal: Object.fromEntries(Array.from({ length: MAX_DOC_QUESTS }, (_, i) => [`q${i}`, 10])),
+    globals: Object.fromEntries(Array.from({ length: MAX_DOC_GLOBALS }, (_, i) => [`g${i}`, 1])),
+    factions: Object.fromEntries(Array.from({ length: MAX_DOC_FACTIONS }, (_, i) => [`f${i}`, { rank: 1 }])),
+  });
+  h.quests.handleEvent(a, 'JournalEntry', L({ questId: 'brand_new_quest', index: 10 }));
+  h.quests.handleEvent(a, 'GlobalVarUpdate', L({ name: 'brandnewglobal', value: 1 }));
+  h.quests.handleEvent(a, 'FactionUpdate', L({ factionId: 'brandnewfaction', rank: 1 }));
+  assert.equal(doc().journal!['brand_new_quest'], undefined);
+  assert.equal(doc().globals!['brandnewglobal'], undefined);
+  assert.equal(doc().factions!['brandnewfaction'], undefined);
+  assert.equal(Object.keys(doc().journal!).length, MAX_DOC_QUESTS);
+  // An id already there still updates.
+  h.quests.handleEvent(a, 'JournalEntry', L({ questId: 'q1', index: 20 }));
+  assert.equal(doc().journal!['q1'], 20);
+  // The shared seed every peer boots from (written by a human's non-story global).
+  const b = h.add(2);
+  for (let p = 0; p < 3; p++) {
+    const w = p === 0 ? b : h.add(3 + p);
+    for (let i = 0; i < MAX_DOC_GLOBALS; i++) h.quests.handleEvent(w, 'GlobalVarUpdate', L({ name: `c${p}_${i}`, value: 1 }));
+  }
+  const shared = (h.quests as unknown as { ctx: { cells: { worldShared(): { campaignGlobals?: Record<string, number> } } } }).ctx.cells.worldShared();
+  assert.ok(Object.keys(shared.campaignGlobals ?? {}).length <= MAX_CAMPAIGN_GLOBALS);
+  // seq=1e300 on a world global: stored as at most a bounded lead, so a later honest write is not stale forever.
+  h.quests.handleEvent(b, 'GlobalVarUpdate', L({ name: 'ghostfence', value: 1, seq: 1e300 }));
+  const g = (shared as unknown as { globals: Record<string, { seq: number }> }).globals['ghostfence']!;
+  assert.ok(g.seq <= 1001, `stored seq ${g.seq}`);
 });

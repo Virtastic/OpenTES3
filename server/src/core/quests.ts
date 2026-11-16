@@ -105,6 +105,17 @@ const WORLD_GLOBALS = new Set([
 // A dialogue topic id is a record id; the cap on how many can arrive at once is generous
 // because a single conversation can turn on several, and mean because TES3MP's version of
 // this feature is remembered for packet storms.
+// OT3-565: how many distinct ids a HUMAN may put in a character's journal, globals and factions.
+// Morrowind + Tribunal + Bloodmoon have ~700 journal ids, ~300 globals and 30 factions; mods
+// add some. Past these a new id is refused (an existing one still updates): without them a
+// client grew its doc, and the shared campaign seed every peer boots from, one id per message.
+export const MAX_DOC_QUESTS = 4096;
+export const MAX_DOC_GLOBALS = 2048;
+export const MAX_DOC_FACTIONS = 256;
+export const MAX_CAMPAIGN_GLOBALS = 4096;
+// A client's seq for a world global may lead the stored one by at most this much: seq=1e300
+// otherwise refused every later write as stale, for everyone, forever.
+const MAX_WORLD_GLOBAL_SEQ_LEAD = 1000;
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
@@ -895,6 +906,7 @@ export class Quests {
       this.drop(player, 'JournalEntry', 'invalid shape');
       return;
     }
+    if (this.newKeyOverCap(player, 'journal', questId, MAX_DOC_QUESTS, 'JournalEntry')) return;
     // ONE WORLD, ONE LOG PER CHARACTER (OT3-31/51): there is no world owner, host or guest, so
     // a journal entry is the character's own and writes to their charId.
     //
@@ -1146,6 +1158,15 @@ export class Quests {
     return this.ctx.players.getCached(charId)?.memberVars?.[cellKey]?.[refKey]?.[name];
   }
 
+  /** OT3-565: a human adding a NEW id to a capped per-character map (journal/globals/factions). */
+  private newKeyOverCap(player: Player, field: 'journal' | 'globals' | 'factions', key: string, cap: number, event: string): boolean {
+    if (player.system === true || !player.charId) return false;
+    const map = this.ctx.players.getCached(player.charId)?.[field] as Record<string, unknown> | undefined;
+    if (!map || map[key] !== undefined || Object.keys(map).length < cap) return false;
+    this.drop(player, event, `${field} full`);
+    return true;
+  }
+
   private globalVar(player: Player, body: LTable): void {
     const name = str(body.get('name'));
     const value = finite(body.get('value'));
@@ -1156,6 +1177,7 @@ export class Quests {
       return;
     }
     const lower = name.toLowerCase();
+    if (!this.isWorldGlobal(lower) && this.newKeyOverCap(player, 'globals', name, MAX_DOC_GLOBALS, 'GlobalVarUpdate')) return;
     if (TIME_GLOBALS.has(lower)) {
       // M7 owns the clock; accepting these here would fight WorldTime.
       log('debug', 'quest.time_global_dropped', { name, from: player.name });
@@ -1263,7 +1285,9 @@ export class Quests {
       return;
     }
     // Absent seq = plain last-write-wins; keep the stored seq monotonic regardless.
-    const nextSeq = seq ?? (prev ? prev.seq + 1 : 1);
+    // OT3-565: a human's seq leads the stored one by a bounded step.
+    const lead = (prev?.seq ?? 0) + MAX_WORLD_GLOBAL_SEQ_LEAD;
+    const nextSeq = seq !== undefined ? (player.system === true ? seq : Math.min(seq, lead)) : (prev ? prev.seq + 1 : 1);
     shared.globals[name] = { value, seq: nextSeq };
     this.ctx.cells.saveShared();
     this.relayAll(player.id, 'GlobalVarUpdate', { name, value, seq: nextSeq });
@@ -1293,7 +1317,12 @@ export class Quests {
   // what the peer, which simulates that one shared world, is seeded with (sendGlobalSync).
   private noteCampaignGlobal(name: string, value: number): void {
     const shared = this.ctx.cells.worldShared();
-    (shared.campaignGlobals ??= {})[name] = value;
+    const seed = (shared.campaignGlobals ??= {});
+    if (seed[name] === undefined && Object.keys(seed).length >= MAX_CAMPAIGN_GLOBALS) { // OT3-565
+      metrics.protocolErrors.inc({ kind: 'campaign_globals_full' });
+      return;
+    }
+    seed[name] = value;
     this.ctx.cells.saveShared();
   }
 
@@ -1534,6 +1563,7 @@ export class Quests {
       this.drop(player, 'FactionUpdate', 'invalid shape');
       return;
     }
+    if (this.newKeyOverCap(player, 'factions', factionId, MAX_DOC_FACTIONS, 'FactionUpdate')) return;
     // OT3-319: a bystander's engine ran the dead NPC's PCRaiseRank too: not their standing.
     if (this.ctx.killEffects && !this.ctx.killEffects.allowEffect(player, 'faction', factionId)) return;
     // OT3-278: PLAUSIBILITY. The rank is client-declared; a modified client could claim any rank
@@ -1833,7 +1863,7 @@ export class Quests {
         // A dialogue's consequences land AFTER the window closes -- a taunted NPC or a guard
         // whose arrest was resisted starts combat on "Goodbye" -- and the client's report of
         // that state polls at 1 Hz. Keep "who was just talking to it" for a moment.
-        this.recentlyHeld.set(recentKey(ref.key, player.id), { at: Date.now() });
+        this.noteRecent(recentKey(ref.key, player.id), { at: Date.now() });
       }
       // OT3-352 (s340): marked as the answer to a RELEASE. Unmarked, a client that let go and
       // at once asked again (a 'noopen' release, then the re-run activation landing late at
@@ -1947,7 +1977,7 @@ export class Quests {
       this.endTalk(key, playerId);
       // A CELL CHANGE gets the same grace as a Goodbye: a travel service moves the player (this
       // release) and its fare lands a frame later (worldstate.ts merchantGold isDialogueHolder).
-      if (grace) this.recentlyHeld.set(recentKey(key, playerId), { at: Date.now() });
+      if (grace) this.noteRecent(recentKey(key, playerId), { at: Date.now() });
     }
   }
 
@@ -1983,7 +2013,7 @@ export class Quests {
         // conversation agreed (disposition, follow, travel); the grace below admits it.
         const p = this.ctx.roster.get(playerId);
         this.endTalk(key, playerId);
-        this.recentlyHeld.set(recentKey(key, playerId), { at: now, ttl: Quests.IDLE_COMMIT_MS });
+        this.noteRecent(recentKey(key, playerId), { at: now, ttl: Quests.IDLE_COMMIT_MS });
         p?.peer.sendEvent('DialogueLockResult', { ref: refBody(t.ref), granted: false, reason: 'idle' });
       }
       // OT3-278 (dialogue F6): the park ends at the cap, or once the NPC is busy with another
@@ -2021,6 +2051,15 @@ export class Quests {
 
   // recentKey(refKey, playerId) -> when that player stopped talking to it (or was forced to).
   private readonly recentlyHeld = new Map<string, { at: number; ttl?: number }>();
+  // OT3-565: entries were deleted only by a lookup of that exact key, so lock/unlock pairs on
+  // client-chosen refs grew this for the life of the process (and every check scans it).
+  private noteRecent(k: string, v: { at: number; ttl?: number }): void {
+    if (this.recentlyHeld.size >= 4096) {
+      for (const [kk, r] of this.recentlyHeld) if (v.at - r.at > (r.ttl ?? Quests.RECENT_LOCK_MS)) this.recentlyHeld.delete(kk);
+      if (this.recentlyHeld.size >= 8192) this.recentlyHeld.delete(this.recentlyHeld.keys().next().value as string);
+    }
+    this.recentlyHeld.set(k, v);
+  }
   private static readonly RECENT_LOCK_MS = 5_000;
   private static readonly FORCED_DIALOGUE_MS = 120_000;
   // OT3-278: after an idle release, the window the client has to send what was agreed.
@@ -2043,7 +2082,7 @@ export class Quests {
   }
 
   noteForcedDialogue(refKey: string, playerId: number): void {
-    this.recentlyHeld.set(recentKey(refKey, playerId), { at: Date.now(), ttl: Quests.FORCED_DIALOGUE_MS });
+    this.noteRecent(recentKey(refKey, playerId), { at: Date.now(), ttl: Quests.FORCED_DIALOGUE_MS });
   }
   /** Is (or was, a moment ago) this player talking to this NPC? */
   /** OT3-357: does a player other than `playerId` hold a conversation with the ref right now? */
