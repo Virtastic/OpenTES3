@@ -285,6 +285,29 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
   w.stop(); w.store.close();
 });
 
+test('summon and inspect by a party row\'s acct: an OFFLINE member is answered not_online, not no_such_player (OT3-450)', () => {
+  const w = world(new SocialStore(':memory:'), {
+    summon: { enabled: true, fareGold: 0, cooldownMs: 0, denyCells: [] },
+    inspect: 'party',
+  });
+  const a = w.add('a'); const b = w.add('b');
+  join(w, a, b);
+  (a as { pose: unknown }).pose = { x: 1, y: 2, z: 3 };
+  const bWire = w.social.wireId('b');
+  (b as { inWorld: boolean }).inWorld = false; // b logged off; the party row (and its acct) stays
+  const last = (op: string) => (w.sent.get('a') ?? []).filter((e) => e.name === 'SocialResult' && e.body.op === op).at(-1)?.body;
+  for (const field of ['acct', 'name']) {
+    w.social.handleEvent(a, 'SummonRequest', new Map([[field, bWire]]));
+    assert.deepEqual(last('SummonRequest'), { op: 'SummonRequest', ok: false, detail: 'not_online' }, `summon by ${field}`);
+    w.social.handleEvent(a, 'InspectPlayer', new Map([[field, bWire]]));
+    assert.deepEqual(last('InspectPlayer'), { op: 'InspectPlayer', ok: false, detail: 'not_online' }, `inspect by ${field}`);
+  }
+  // A wire id this world never handed out names no member of the party.
+  w.social.handleEvent(a, 'SummonRequest', new Map([['acct', 'p0000000000000000000']]));
+  assert.deepEqual(last('SummonRequest'), { op: 'SummonRequest', ok: false, detail: 'not_in_party' });
+  w.stop(); w.store.close();
+});
+
 test('party phase: lined up on the leader; out-of-phase members get a hint; sync moves everyone (OT3-84)', () => {
   const w = world();
   const a = w.add('a'); const b = w.add('b'); const c = w.add('c');
