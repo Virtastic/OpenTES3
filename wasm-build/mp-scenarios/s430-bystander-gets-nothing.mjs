@@ -28,7 +28,8 @@
 //   5. 12 s later B's stored record: the writ still at 10, every global as before, no kill of
 //      her. B's client tally mirror did not rise. Every quest.kill_effect_bystander line names
 //      B (never A) with mode enforce.
-//   6. B relogs fresh: B's engine journal reads 10.
+//   6. B relogs fresh, beside the corpse: once the body lies dead on B's screen, B's engine
+//      journal and B's stored record still read 10 (OT3-616: the replayed death is not an OnDeath).
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - the quest: hook can set MT_WritYasalmibaal to 10 (any index is accepted, as s198 does
@@ -134,8 +135,18 @@ export default async function run(ctx) {
   assert.ok(flagged.every((x) => x.mode === 'enforce'), `a bystander report was not enforced: ${JSON.stringify(flagged)}`);
 
   // --- 6. B's own engine after a fresh login.
+  // OT3-616: B logs in beside the corpse. Its fresh engine kills the puppet to match the cell's
+  // record; that replayed death must not read as OnDeath to her script (release sweep 5: B's
+  // journal read 90 here, written by B's own engine a minute after the kill). Wait for the body
+  // and its death animation before reading, so a late replay cannot pass unseen.
   b = await relogFresh(ctx, b, 'by-b', BOOT);
+  let sawCorpse = true;
+  try { await b.waitFor(deadExpr(NPC), 60_000, `B does not see ${NPC}'s corpse after the relog`); } catch { sawCorpse = false; }
+  await ctx.sleep(10_000); // the death animation, her script's next run, the report, the progress flush
+  ctx.log(`after the relog: B ${sawCorpse ? 'sees' : 'does NOT see'} the corpse; B's engine journal reads ${await stageOf(b, QUEST)}`);
   assert.equal(await stageOf(b, QUEST), WRIT, `after a relog B's journal reads ${QUEST} ${await stageOf(b, QUEST)}, not the writ stage ${WRIT}`);
+  const b2 = view(await docByGlobal(ctx, MARK, MARK_B));
+  assert.equal(b2.stage, WRIT, `after the relog the server gave B the kill's stage: B's stored ${QUEST} went ${b1.stage} -> ${b2.stage} (a replayed OnDeath was applied)`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log(`PASS: the killer got the stage and the kill; the bystander's journal, globals and tally did not move (${flagged.length} report(s) refused)`);

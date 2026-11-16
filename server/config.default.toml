@@ -310,6 +310,10 @@ questEffectAllow = []
 # OT3-319: the same check covers a faction change, a topic and a script item grant that a dead
 # NPC's OnDeath script gives (not while the reporter is talking). Enforce does not store the
 # faction change or topic; an item is only ever counted (it is already in the pack).
+# OT3-616: a death a human fought is remembered with the characters it belongs to for 6 h. A
+# stage or global it reaches, reported after the 15 s by another character from a cell that sees
+# the body (an older client replays OnDeath when it enters the cell or relogs beside the corpse),
+# is judged the same way and logged with replay=true. Not across a server restart.
 killEffectCheck = "observe"
 # OT3-319: WHO KILLED IT. ActorDeath names the holder that reported it (the sim peer, for every NPC
 # it simulates), and the server never sees a melee blow (the peer's avatar swings). So the "killer"

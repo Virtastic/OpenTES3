@@ -1256,6 +1256,14 @@ namespace MWScript
                                 Log(Debug::Info) << "[mp] OnDeath taken: " << ptr.getCellRef().getRefId()
                                                  << " script " << script;
                         }
+                        // OT3-616: a death this client only replayed from the cell's record (it
+                        // arrived at a corpse, or relogged beside one) is not a death it saw:
+                        // OnDeath reads 0 and the died flag the replay's animation set is dropped.
+                        else if ((value || stats.isDead()) && MWMP::onDeathMuted(ptr.getCellRef().getRefNum()))
+                        {
+                            stats.clearHasDied();
+                            value = 0;
+                        }
                     }
                     if (traceFirst || traceDead)
                         Log(Debug::Info) << "[mp] OnDeath trace: " << (traceDead ? "dead read" : "first read") << ": "

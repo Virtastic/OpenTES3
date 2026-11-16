@@ -42,11 +42,14 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   const peer = fake(99, true);
   players.set(99, peer);
   const partyOf = (acct: string) => party.find((g) => g.includes(acct)) ?? [];
+  const talking = new Set<number>();
   let quests: Quests;
   const kills = new KillEffects({
     mode: () => mode,
     isKillStage: (a, q, i) => a === ACTOR && q === QUEST && i === 20,
     isKillGlobal: (a, n) => a === ACTOR && n === GLOBAL,
+    playerOf: (id) => players.get(id),
+    talking: (p) => talking.has(p.id),
     sharesKill: (killerId, m) => {
       const k = players.get(killerId);
       return !!k && partyOf(k.accountKey).includes(m.accountKey) && quests.creditEligible(k, m);
@@ -73,7 +76,17 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     docs.set(p.charId, { journal: { [QUEST]: 10 }, globals: { [GLOBAL]: 0 } });
     return p;
   };
-  return { quests, kills, peer, add, docs };
+  // The same character on a new connection: a new player id, the same charId and account.
+  const relog = (old: Player, id: number) => {
+    players.delete(old.id);
+    const p = fake(id, false, old.cellKey);
+    (p as { charId: string }).charId = old.charId;
+    (p as { accountKey: string }).accountKey = old.accountKey;
+    (p as { lastInputAt?: number }).lastInputAt = Date.now();
+    players.set(id, p);
+    return p;
+  };
+  return { quests, kills, peer, add, docs, relog, talking };
 }
 
 // Both clients' engines ran the bandit's OnDeath: each reports the stage and the global.
@@ -123,13 +136,13 @@ test('enforce: a death with no killer named is every witness\'s (the guard / fal
   assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20);
 });
 
-test('enforce: an unrelated stage, an old death, a far cell, mode off: untouched', () => {
+test('enforce: an unrelated stage, a far cell, mode off: untouched; an old fought death is still its killer\'s', () => {
   const h = harness('enforce');
   const a = h.add(1), b = h.add(2), far = h.add(3, '30,30');
   const t0 = Date.now() - KillEffects.WINDOW_MS - 1;
   h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id }, t0);
   bothReport(h, b);
-  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20, 'outside the window it is not the death\'s');
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 10, 'outside the window it is a replay of A\'s kill (OT3-616): still not B\'s');
   h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
   bothReport(h, far);
   assert.equal(h.docs.get('c3')?.journal?.[QUEST], 20, 'a reporter who cannot see the death is not its bystander');
@@ -214,4 +227,74 @@ test('no blow known (a peer without hitters): the humans it targeted are its fig
   assert.deepEqual(k.fightersOf({ recordId: 'x', cellKey: '0,0', refKey: 'c:9', foe: 3 }).sort(), [2, 3]);
   k.noteFight('c:9', 4);
   assert.deepEqual(k.fightersOf({ recordId: 'x', cellKey: '0,0', refKey: 'c:9', foe: 3 }), [4]);
+});
+
+// OT3-616 (s430, release sweep): refused inside the window, B relogged beside the corpse; its
+// fresh engine killed the puppet to match the cell's record, the corpse's script read OnDeath
+// again and B reported the stage a minute later, when no death was recent and everything was
+// applied. B's stored journal, and the JournalSync its next login restores from, stay at 10.
+test('enforce: a bystander who relogs beside the corpse and replays its OnDeath later still gets nothing (s430)', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  const t0 = Date.now() - 60_000; // the kill, a minute ago: far outside the 15 s window
+  h.kills.noteTarget('c:9', b.id, t0);
+  const kill = { recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: b.id, hitters: [a.id], witnesses: [a.id, b.id] };
+  h.kills.noteKill(kill, t0);
+  h.docs.get('c1')!.journal![QUEST] = 20; // the killer's own report was applied then
+  const b2 = h.relog(b, 5);
+  h.quests.sendJournalSync(b2);
+  assert.equal((sentOf(b2, 'JournalSync')[0]!.quests as Record<string, number>)[QUEST], 10, 'the relog restores the writ stage');
+  bothReport(h, b2); // the replayed OnDeath on B's fresh engine
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 10, 'B\'s stored journal after the replay');
+  assert.equal(h.docs.get('c2')?.globals?.[GLOBAL], 0, 'B\'s stored global after the replay');
+  const b3 = h.relog(b2, 6);
+  h.quests.sendJournalSync(b3);
+  assert.equal((sentOf(b3, 'JournalSync')[0]!.quests as Record<string, number>)[QUEST], 10, 'and the next login still restores 10');
+  // A stranger on the quest who walks in later is no owner either.
+  const c = h.add(3);
+  bothReport(h, c);
+  assert.equal(h.docs.get('c3')?.journal?.[QUEST], 10, 'a late arrival at the corpse');
+  // The killer's own relog replays it too: its character owns the death.
+  h.docs.get('c1')!.journal![QUEST] = 10;
+  const a2 = h.relog(a, 7);
+  bothReport(h, a2);
+  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20, 'the killer, on a new connection, keeps the stage');
+  assert.equal(h.docs.get('c1')?.globals?.[GLOBAL], 1);
+});
+
+test('a replayed death: a dialogue result is the reporter\'s; far away, an unfought death and observe refuse nothing; it is forgotten after REPLAY_MS', () => {
+  const t0 = Date.now() - 60_000;
+  const kill = (hitters: number[]) => ({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', witnesses: [1, 2], ...(hitters.length ? { hitters } : {}) });
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2), far = h.add(3, '30,30');
+  h.kills.noteKill(kill([a.id]), t0);
+  h.talking.add(b.id);
+  bothReport(h, b, far);
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20, 'talking: a dialogue result');
+  assert.equal(h.docs.get('c3')?.journal?.[QUEST], 20, 'cannot see the corpse: not its replay');
+  // Nobody fought it (a guard, a fall): every arrival's, as before.
+  const u = harness('enforce');
+  u.add(1); const ub = u.add(2);
+  u.kills.noteKill(kill([]), t0);
+  bothReport(u, ub);
+  assert.equal(u.docs.get('c2')?.journal?.[QUEST], 20);
+  // ...and such a death after a fought one of the same record here supersedes it.
+  const s = harness('enforce');
+  const sa = s.add(1), sb = s.add(2);
+  s.kills.noteKill(kill([sa.id]), t0 - 60_000);
+  s.kills.noteKill(kill([]), t0);
+  bothReport(s, sb);
+  assert.equal(s.docs.get('c2')?.journal?.[QUEST], 20, 'the newest death of the record is nobody\'s in particular');
+  // Observe: counted, applied.
+  const o = harness('observe');
+  const oa = o.add(1), ob = o.add(2);
+  o.kills.noteKill(kill([oa.id]), t0);
+  bothReport(o, ob);
+  assert.equal(o.docs.get('c2')?.journal?.[QUEST], 20);
+  // Forgotten after REPLAY_MS.
+  const old = harness('enforce');
+  const la = old.add(1), lb = old.add(2);
+  old.kills.noteKill(kill([la.id]), Date.now() - KillEffects.REPLAY_MS - 1000);
+  bothReport(old, lb);
+  assert.equal(old.docs.get('c2')?.journal?.[QUEST], 20);
 });

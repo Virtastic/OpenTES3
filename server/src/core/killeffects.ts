@@ -36,6 +36,19 @@
 // OnDeath grant. The blows are now known (the peer's `hitters`, relayed hits), so a target counts
 // only when NO human is known to have landed one (degraded attribution: a peer without
 // `hitters`); next to a known hitter it is a bystander like any other witness.
+//
+// OT3-616: A REPLAYED DEATH IS STILL THE KILLER'S. The death stays on the cell's record, and a
+// client that enters the cell (or relogs in it) kills its puppet to match: with the class table
+// off the corpse's script read OnDeath again on that engine, so s430's B, refused inside the
+// window, relogged beside the body and reported the writ's stage 90 a minute later, when no death
+// was "recent" any more and every report was applied. New clients no longer replay OnDeath for a
+// recorded death (actors.lua, mp.muteOnDeath); for the ones that do, a death a human fought is
+// remembered with the CHARACTERS it belongs to (the fighters and the party sharing it at that
+// moment: a relog changes the player id, not the character) for REPLAY_MS, and a stage or global
+// it reaches, reported later from a cell that sees it by a character it does not belong to, is
+// judged like a bystander's (not while they are talking: a dialogue result is theirs). A death
+// nobody fought stays every arrival's, as before; the coarse effect kinds (item, faction, topic)
+// are judged in the 15 s window only.
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { cellsVisible } from './movement';
@@ -57,22 +70,33 @@ export interface KillEffectsCtx {
    *  killerPlayerId is the reporting HOLDER (actors.lua ownIdFn), so a peer-held NPC's death
    *  names the peer: that is no killer at all. Unset (tests) = every id is a human. */
   isHuman?(id: number): boolean;
+  /** OT3-616: the online player with this id (a death's owners are kept by character). Unset
+   *  (tests) = owners are known by player id only, and no death is remembered past the window. */
+  playerOf?(id: number): Player | undefined;
 }
 
 /** A death as noteKill / tallyCredit hear it (worldstate.ts actorDeath / variantDeath). */
-export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }
+export interface KillInfo { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[];
+  /** OT3-616: the humans who saw it die (worldstate onKill): the party sharing it is among them. */
+  witnesses?: number[] }
 // `fighters`: the humans who fought it (OT3-319): a human killerId, the actor's last combat
 // target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
-interface Death { recordId: string; cellKey: string; fighters: number[]; at: number }
+// `owners` (OT3-616): the charIds it belongs to, when a human fought it and they could be resolved.
+interface Death { recordId: string; cellKey: string; fighters: number[]; at: number; owners?: Set<string>; replay?: true }
 type Recent = Map<string, Map<number, number>>;
 
 export class KillEffects {
   static WINDOW_MS = 15_000;
   /** OT3-319: a hit on (or being the target of) an actor this long before its death is an assist. */
   static ASSIST_MS = 30_000;
+  /** OT3-616: how long a fought death is remembered with its owners, against a replayed OnDeath. */
+  static REPLAY_MS = 6 * 3600_000;
   private static readonly MAX = 256;
+  private static readonly MAX_SETTLED = 1024;
   private deaths: Death[] = [];
+  // OT3-616: the fought deaths of the last REPLAY_MS, oldest first (the window's are in `deaths` too).
+  private settled: Death[] = [];
   // refKey -> human id -> when they last landed a relayed hit on it (combat.ts).
   private fights: Recent = new Map();
   // OT3-616: refKey -> human id -> when it last targeted them (ActorAI combat). Weak evidence.
@@ -136,33 +160,72 @@ export class KillEffects {
   noteKill(kill: KillInfo, now = Date.now()): void {
     if (this.ctx.mode() === 'off') return;
     this.prune(now);
-    this.deaths.push({ recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters: this.fightersOf(kill, now), at: now });
+    const fighters = this.fightersOf(kill, now);
+    const owners = this.ownersOf(fighters, kill.witnesses ?? []);
+    const d: Death = { recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters, at: now, ...(owners ? { owners } : {}) };
+    this.deaths.push(d);
+    if (owners) {
+      this.settled.push({ ...d, replay: true });
+      if (this.settled.length > KillEffects.MAX_SETTLED) this.settled.splice(0, this.settled.length - KillEffects.MAX_SETTLED);
+    } else if (this.settled.length > 0) {
+      // The newest death of this record here is nobody's in particular (a guard, a fall): a
+      // late report of it must not be judged against an older, fought one.
+      this.settled = this.settled.filter((o) => o.recordId !== d.recordId || o.cellKey !== d.cellKey);
+    }
     if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); }
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 
-  /** The recent death this kill-linked report belongs to, attributed to someone else; undefined = the reporter's own. */
-  private foreignKill(reporter: Player, linked: (actor: string) => boolean, now: number): Death | undefined {
+  /** OT3-616: the characters a fought death belongs to: its fighters and the witnesses sharing
+   *  their kill now. undefined = nobody fought it, or the players cannot be resolved. */
+  private ownersOf(fighters: number[], witnesses: number[]): Set<string> | undefined {
+    const playerOf = this.ctx.playerOf;
+    if (fighters.length === 0 || !playerOf) return undefined;
+    const out = new Set<string>();
+    for (const id of new Set([...fighters, ...witnesses])) {
+      const p = playerOf(id);
+      if (p && p.system !== true && this.owns(fighters, p)) out.add(p.charId);
+    }
+    return out.size > 0 ? out : undefined;
+  }
+
+  /** The recent death this kill-linked report belongs to, attributed to someone else; undefined = the reporter's own.
+   *  `replays` (OT3-616, exact links only: a stage, a global): with no death in the window, also
+   *  an older fought death still remembered, whose OnDeath the reporter's engine replayed. */
+  private foreignKill(reporter: Player, linked: (actor: string) => boolean, now: number, replays = false): Death | undefined {
     this.prune(now);
     let own = false, foreign: Death | undefined;
     for (const d of this.deaths) {
       if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
-      if (this.owns(d.fighters, reporter)) own = true;
+      // By character too: the killer who relogged inside the window has a new player id.
+      if (this.owns(d.fighters, reporter) || d.owners?.has(reporter.charId) === true) own = true;
       else foreign ??= d;
     }
-    return own ? undefined : foreign;
+    if (own || foreign || !replays || this.settled.length === 0) return own ? undefined : foreign;
+    if (this.ctx.talking?.(reporter) === true) return undefined;
+    for (const d of this.settled) {
+      if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
+      if (d.owners?.has(reporter.charId) === true) return undefined;
+      foreign ??= d;
+    }
+    return foreign;
+  }
+
+  /** Nothing to judge a report against: no death in the window, none remembered. */
+  private idle(): boolean {
+    return this.deaths.length === 0 && this.settled.length === 0;
   }
 
   /** true = apply the report; false = enforce refused it. Humans only (the peer has its own rule). */
   allowJournal(reporter: Player, quest: string, index: number, now = Date.now()): boolean {
-    if (reporter.system === true || this.ctx.mode() === 'off' || this.deaths.length === 0) return true;
-    const d = this.foreignKill(reporter, (a) => this.ctx.isKillStage(a, quest, index), now);
+    if (reporter.system === true || this.ctx.mode() === 'off' || this.idle()) return true;
+    const d = this.foreignKill(reporter, (a) => this.ctx.isKillStage(a, quest, index), now, true);
     return d === undefined || this.flag(reporter, 'journal', `${quest}:${index}`, d);
   }
 
   allowGlobal(reporter: Player, name: string, now = Date.now()): boolean {
-    if (reporter.system === true || this.ctx.mode() === 'off' || this.deaths.length === 0) return true;
-    const d = this.foreignKill(reporter, (a) => this.ctx.isKillGlobal(a, name), now);
+    if (reporter.system === true || this.ctx.mode() === 'off' || this.idle()) return true;
+    const d = this.foreignKill(reporter, (a) => this.ctx.isKillGlobal(a, name), now, true);
     return d === undefined || this.flag(reporter, 'global', name, d);
   }
 
@@ -214,7 +277,8 @@ export class KillEffects {
   private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic' | 'tally', what: string, d: Death): boolean {
     const mode = this.ctx.mode();
     metrics.killEffectBystander.inc({ kind, mode });
-    log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, fighters: d.fighters, mode });
+    log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, fighters: d.fighters, mode,
+      ...(d.replay ? { replay: true } : {}) });
     return mode !== 'enforce';
   }
 
@@ -222,5 +286,8 @@ export class KillEffects {
     let i = 0;
     while (i < this.deaths.length && now - this.deaths[i]!.at > KillEffects.WINDOW_MS) i++;
     if (i > 0) this.deaths.splice(0, i);
+    let j = 0;
+    while (j < this.settled.length && now - this.settled[j]!.at > KillEffects.REPLAY_MS) j++;
+    if (j > 0) this.settled.splice(0, j);
   }
 }

@@ -554,6 +554,15 @@ namespace MWMP
      *  a client without a grant reads OnDeath as 0. */
     void grantOnDeath(ESM::RefNum ref);
     bool takeOnDeathGrant(ESM::RefNum ref);
+    /** OT3-616: A RECORDED DEATH IS NOT A DEATH SEEN. A client that enters a cell (or logs in
+     *  there) is told which actors are already dead and kills its puppets to match; the death
+     *  animation sets the engine's died flag, so the corpse's script read OnDeath == 1 on every
+     *  arrival: a character who was not there when it died (or a bystander who relogged) ran the
+     *  kill's consequences (s430: the writ's stage 90). The client mutes the ref before it
+     *  applies a recorded death (actors.lua) and OnDeath reads 0 on it, in every script class;
+     *  a death shown live (ActorDeath) or a resurrection unmutes it. Bounded, oldest first. */
+    void muteOnDeath(ESM::RefNum ref, bool mute);
+    bool onDeathMuted(ESM::RefNum ref);
     /** OT3-451: ONMURDER FOR THE MURDERER. The murder is committed on the peer, so a client's
      *  copy of the victim never has the murdered flag; the server grants it to the murderer's
      *  client only (ActorOnMurder). Like the flag it stands for, the grant waits until a script

@@ -1492,6 +1492,14 @@ namespace MWMP
                 return;
             grantOnDeath(obj.as<MWLua::Object>().id());
         };
+        // OT3-616: `obj` is about to be killed here to match a death the server RECORDED (the
+        // cell state's list, not a death shown live): its script must not read OnDeath for it
+        // (statsextensions.cpp OpOnDeath). false: a live death or a resurrection lifts it.
+        api["muteOnDeath"] = [](const sol::object& obj, bool on) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            muteOnDeath(obj.as<MWLua::Object>().id(), on);
+        };
         // OT3-451: the server granted this character OnMurder on `obj` (ActorOnMurder): the
         // murderer's client reads OnMurder once on its copy (statsextensions.cpp OpOnMurder).
         api["grantOnMurder"] = [](const sol::object& obj) {

@@ -11621,6 +11621,70 @@ do
       check('a client grants OnMurder on the loaded victim only', okM and #granted == 1 and granted[1] == victim, tostring(errM))
     end
   end
+  -- OT3-616 (s430): a death the cell's RECORD names (an arrival, a relog beside the corpse) is
+  -- muted before the puppet is killed, so the corpse's script never reads OnDeath for it; a
+  -- death shown live is never muted, even when the record repeats it before the body reads dead.
+  do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local envD = stubs.install({ system = false })
+    local muted, kills = {}, {}
+    envD.mp.muteOnDeath = function(o, on) muted[#muted + 1] = { o = o, on = on } end
+    local deadHere = {}
+    package.loaded['openmw.types'].Actor.isDead = function(o) return deadHere[o] == true end
+    local actorsD = require('scripts.mp.actors')
+    actorsD.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return '0,0' end })
+    local function body(id)
+      local b
+      b = { id = id, recordId = 'odaishah yasalmibaal', isValid = function() return true end,
+        sendEvent = function(_, name) kills[#kills + 1] = { o = b, name = name } end }
+      return b
+    end
+    local function mutes(o, on)
+      local n = 0
+      for _, m in ipairs(muted) do if m.o == o and m.on == on then n = n + 1 end end
+      return n
+    end
+    -- B arrives (or relogs) at the corpse: alive here, never shown dying.
+    local corpse = body('0x1043121')
+    actorsD._killRecorded1(corpse, 'o:0x1043121')
+    check('a recorded death is muted before its puppet is killed (no OnDeath for an arrival)',
+      mutes(corpse, true) == 1 and #kills == 1 and kills[1].name == 'MP_Kill' and muted[1].on == true, tostring(#muted) .. '/' .. tostring(#kills))
+    -- The record repeated while the body already reads dead here: nothing new is muted.
+    deadHere[corpse] = true
+    actorsD._killRecorded1(corpse, 'o:0x1043121')
+    check('a record that repeats a body already dead here mutes nothing', mutes(corpse, true) == 1)
+    -- A witness: the death was shown live; the record names it before the body reads dead.
+    local seen = body('0x1043122')
+    local okL = pcall(actorsD.handlers.MP_ActorDeath, { ref = seen, cellKey = '0,0' })
+    check('a live death lifts any mute on the body', okL and mutes(seen, false) == 1 and mutes(seen, true) == 0)
+    -- The key refKeyOf gives the body (the puppet table's), as noteCellDeaths passes it.
+    actorsD._killRecorded1(seen, 'o:0x1043122')
+    check('a death shown live is never muted by the record that repeats it (the witness keeps OnDeath)', mutes(seen, true) == 0)
+    -- Resurrected, then recorded dead again while we were away: a death we were not shown.
+    envD.mp.resurrect = function() end
+    pcall(actorsD.handlers.MP_ActorRevive, { ref = seen, cellKey = '0,0' })
+    actorsD._killRecorded1(seen, 'o:0x1043122')
+    check('after a resurrection the next recorded death is muted again', mutes(seen, true) == 1)
+    -- An older engine without the binding: the kill still lands.
+    envD.mp.muteOnDeath = nil
+    local n0 = #kills
+    local okO = pcall(actorsD._killRecorded1, body('0x1043123'), 'o:0x1043123')
+    check('an engine without mp.muteOnDeath still kills the recorded body', okO and #kills == n0 + 1)
+    local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''
+    check('noteCellDeaths kills a puppet through the muted path', ncd:find('killRecorded1(obj, key)', 1, true) ~= nil
+      and ncd:find("obj:sendEvent('MP_Kill'", 1, true) == nil)
+    local att = ac:match('local function attachActorPuppets%(cellKey%)(.-)\nend') or ''
+    check('a body puppeted after the record (pendingDeaths) dies through the muted path too',
+      att:find('killRecorded1(obj, key)', 1, true) ~= nil and att:find("obj:sendEvent('MP_Kill'", 1, true) == nil)
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
+    check('mp.muteOnDeath exists and OpOnDeath reads it on a client', lb:find('api["muteOnDeath"]', 1, true) ~= nil
+      and se:find('MWMP::onDeathMuted(ptr.getCellRef().getRefNum())', 1, true) ~= nil)
+    package.loaded['scripts.mp.actors'] = nil
+  end
   -- OT3-451: OnKnockout. A client grants it on the loaded actor; the peer forwards each
   -- knockout with its hitters, never a client.
   for _, system in ipairs({ false, true }) do

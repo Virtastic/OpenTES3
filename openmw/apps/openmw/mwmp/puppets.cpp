@@ -1373,6 +1373,32 @@ namespace MWMP
             static std::vector<ESM::RefNum> v;
             return v;
         }
+        constexpr std::size_t sMaxMutedDeaths = 1024;
+        std::vector<ESM::RefNum>& mutedDeaths()
+        {
+            static std::vector<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void muteOnDeath(ESM::RefNum ref, bool mute)
+    {
+        if (!ref.isSet())
+            return;
+        auto& v = mutedDeaths();
+        v.erase(std::remove(v.begin(), v.end(), ref), v.end());
+        if (!mute)
+            return;
+        if (v.size() >= sMaxMutedDeaths)
+            v.erase(v.begin());
+        v.push_back(ref);
+        Log(Debug::Info) << "[mp] OnDeath muted (a recorded death): " << ref.toString();
+    }
+
+    bool onDeathMuted(ESM::RefNum ref)
+    {
+        const auto& v = mutedDeaths();
+        return std::find(v.begin(), v.end(), ref) != v.end();
     }
 
     void grantOnMurder(ESM::RefNum ref)

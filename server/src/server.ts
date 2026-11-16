@@ -832,6 +832,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
+    playerOf: (id) => roster.get(id), // OT3-616: a death's owners are kept by character
     sharesKill: (killerId, m): boolean => {
       const killer = roster.get(killerId);
       if (!killer || killer.system || m.system) return false;

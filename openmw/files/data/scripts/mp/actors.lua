@@ -176,6 +176,22 @@ end
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
+-- OT3-616: A RECORDED DEATH IS NOT A DEATH SEEN. The cell state lists the actors already dead
+-- and their puppets are killed to match; that kill's death animation set the engine's died flag,
+-- so the corpse's script read OnDeath == 1 on EVERY arrival: a character who walked in later, or
+-- a bystander who relogged beside the body, ran the kill's consequences on its own engine (s430:
+-- B's journal took the writ's stage 90 after the relog, long after the server's 15 s bystander
+-- window). A body that is alive here when the record kills it is muted first (mp.muteOnDeath:
+-- OnDeath reads 0 on it); one this engine was shown dying (MP_ActorDeath, `sawDie`) never is,
+-- so a list that repeats a death in the frames before its animation ends takes nothing from
+-- the witnesses.
+local sawDie = {} -- refKey -> true: its death was shown live here this session
+local function killRecorded1(obj, key)
+    local okD, dead = pcall(types.Actor.isDead, obj)
+    if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+    pcall(function() obj:sendEvent('MP_Kill', {}) end)
+end
+actors._killRecorded1 = killRecorded1
 local onDeathWatch = {} -- s214 diagnostics: granted bodies watched for a few seconds (MP_ActorOnDeath)
 local function actorOf(data)
     -- OT3-268: the original's ref plus `vphase` means the variant in that phase -- never the original.
@@ -765,7 +781,7 @@ local function attachActorPuppets(cellKey)
                 -- Died before we got here: the world says so; the body must agree.
                 if pendingDeaths[key] then
                     pendingDeaths[key] = nil
-                    pcall(function() obj:sendEvent('MP_Kill', {}) end)
+                    killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
                 end
             end
         end
@@ -1863,6 +1879,11 @@ end
 
 actors.handlers.MP_ActorDeath = function(data)
     local obj = actorOf(data)
+    -- OT3-616: shown live: this engine is a witness (a mute left by an older record is lifted).
+    if obj then
+        sawDie[refKeyOf(obj)] = true
+        if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
+    end
     if obj and puppetActors[refKeyOf(obj)] then
         pcall(function() obj:sendEvent('MP_Kill', {}) end)
     end
@@ -1960,6 +1981,8 @@ actors.handlers.MP_ActorRevive = function(data)
     local obj = actorOf(data)
     if not obj then return end
     pcall(mp.resurrect, obj)
+    sawDie[refKeyOf(obj)] = nil -- OT3-616: alive again: its next death is a new one
+    if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
     if puppetActors[refKeyOf(obj)] then pcall(function() obj:sendEvent('MP_Revive', {}) end) end
 end
 
@@ -2048,7 +2071,7 @@ function actors.noteCellDeaths(cellKey, keys)
                 -- (dynamic stats are Self-gated; selfkill.lua is exactly that one write).
                 if not types.Actor.isDead(obj) then pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end) end
             elseif puppetActors[key] then
-                pcall(function() obj:sendEvent('MP_Kill', {}) end)
+                killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
             else
                 pendingDeaths[key] = true
             end
@@ -2369,6 +2392,7 @@ function actors.reset()
     netPending = {}
     movedTo = {}
     pendingDeaths = {}
+    sawDie = {}
 end
 
 function actors.init(d)
