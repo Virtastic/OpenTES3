@@ -22,7 +22,6 @@ import { startDirectory } from '../src/gateway/directory';
 import { gatewayAdminRoutes, platformMaintenance } from '../src/gateway/admin';
 import { gatewayPrincipal, GATEWAY_ACTOR_HEADERS } from '../src/net/admin/auth';
 import { GATEWAY_ONLY, SECTION_GROUPS, settingsView } from '../src/net/admin/api-settings';
-import { MODE_FILE } from '../src/net/admin/routes';
 import { AccountStore } from '../src/core/accounts';
 import { BanStore } from '../src/persist/banstore';
 import { AdminSessionStore } from '../src/auth/identities';
@@ -137,7 +136,7 @@ test('a game honours the principal from loopback, at the forwarded role', async 
 
 // --- the wizard starts the server you chose ---------------------------------------------------
 
-test('finishing the wizard writes the mode marker the entrypoint reads', async (t) => {
+test('finishing the wizard writes no mode marker: the container only runs the gateway (OT3-299)', async (t) => {
   const dataDir = tmpDataDir();
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
   t.after(() => server.close());
@@ -150,15 +149,14 @@ test('finishing the wizard writes the mode marker the entrypoint reads', async (
   const owner = await post('/setup/owner', OWNER);
   assert.equal(owner.status, 200);
   const token = (await owner.json() as { token: string }).token;
-  const marker = () => (existsSync(join(dataDir, MODE_FILE)) ? readFileSync(join(dataDir, MODE_FILE), 'utf8').trim() : null);
+  const marker = () => (existsSync(join(dataDir, '.mode')) ? readFileSync(join(dataDir, '.mode'), 'utf8').trim() : null);
 
   // No environment flag: the answer is simply accepted.
   assert.equal((await post('/setup', { deploymentMode: 'multiplayer', completed: true }, token)).status, 200);
-  assert.equal(marker(), 'gateway', 'multiplayer starts the multiplayer server');
-  // A half-finished run must not flip the process.
-  // Single player is gone (OT3-228, follows CL6): the wizard refuses it and the marker stays.
+  assert.equal(marker(), null, 'no .mode marker: the entrypoint has no mode to pick');
+  // Single player is gone (OT3-228, follows CL6): the wizard refuses it.
   assert.equal((await post('/setup', { deploymentMode: 'single', completed: true }, token)).status, 400);
-  assert.equal(marker(), 'gateway', 'a refused answer writes nothing');
+  assert.equal(marker(), null, 'a refused answer writes nothing');
 
   const state = await (await fetch(`${base}/state`)).json() as Record<string, unknown>;
   assert.equal(state.platform, false, 'a game says it is a game');

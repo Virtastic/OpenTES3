@@ -86,6 +86,6 @@ EXPOSE 8080
 # busybox wget ships with alpine; /healthz is served on the same port as the WS endpoint.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
-# The entrypoint picks single-world or gateway mode from <data>/.mode, so the dashboard can
-# switch a deployment between them with nothing more than a restart.
+# The entrypoint starts the multiplayer server (dist/gateway.mjs), the only program this
+# image runs (OT3-299: no single mode, no .mode marker).
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

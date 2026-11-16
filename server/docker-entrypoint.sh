@@ -2,16 +2,16 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 # SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 #
-# Picks which server this container runs, from a marker the setup wizard writes.
+# Starts the multiplayer server: dist/gateway.mjs, which starts and supervises the one world
+# (vvardenfell) inside THIS container. That is the only program this image runs (OT3-299).
 #
-#   single  (default) one game, dist/server.mjs
-#   gateway           the multiplayer server, dist/gateway.mjs, which runs one game process
-#                     per player inside THIS container — no extra orchestration needed
-#
-# The wizard writes the marker when the operator chooses single player or multiplayer (the
-# setup route in net/admin/routes.ts) and asks for a restart; the container comes back on the
-# other entry point. Both programs serve the dashboard at /admin, so the switch is a button
-# on the same page in both directions. That is the whole mechanism.
+# There used to be a second, "single" start mode (dist/server.mjs alone, without the gateway),
+# picked by OMW_DEFAULT_MODE or a <data>/.mode marker the v1 setup wizard wrote. It is gone: a
+# stale .mode file is ignored (and logged), and OMW_DEFAULT_MODE is no longer read. Something
+# that genuinely needs a world server on its own (the capacity/isolation soak, the restore
+# drill) passes the command explicitly, e.g.
+#   docker run <image> node dist/server.mjs --data /data --port 8080
+# which the "command" rule below runs verbatim, after the ownership repair and privilege drop.
 set -e
 
 # A COMMAND PASSED TO `docker run` RUNS INSTEAD OF THE SERVER.
@@ -24,7 +24,7 @@ set -e
 # Caught by that check on a real production deploy; the server itself was up and serving.
 #
 # The ordinary docker idiom: anything that is not a flag is a command to exec verbatim. Flags
-# (and no arguments at all) fall through to the mode selection and are forwarded to the server,
+# (and no arguments at all) fall through and are forwarded to the gateway,
 # which is what the compose files rely on.
 DATA="${OMW_DATA:-/data}"
 
@@ -80,7 +80,7 @@ if [ -n "$RUN_AS" ] && [ "$(id -u)" = "0" ]; then
       chown -R "$WANT_UID:$WANT_GID" "$d" 2>/dev/null || echo "{\"event\":\"entrypoint.chown_failed\",\"dir\":\"$d\"}"
     done
     # Re-enter this script as the runtime user. The second pass sees a non-root id and falls
-    # straight through to the mode selection below.
+    # straight through to the gateway start below.
     if command -v su-exec >/dev/null 2>&1; then
       exec su-exec "$WANT_UID:$WANT_GID" "$0" "$@"
     elif command -v setpriv >/dev/null 2>&1; then
@@ -99,45 +99,21 @@ case "${1:-}" in
   '' | -*) ;;
   *) exec "$@" ;;
 esac
-# WHAT THIS IMAGE RUNS WHEN NOBODY HAS CHOSEN. The self-hosted image ships 'single' (one
-# person, one game, the common case); the hosted platform image ships 'gateway' in its
-# Dockerfile, because that is what it has always run and a deploy must not silently move a
-# live platform onto a different program. The MARKER still wins over both, which is what
-# makes the setup wizard's answer mean something on either image.
-MODE="${OMW_DEFAULT_MODE:-single}"
+# OT3-299: the single mode is gone. A marker left by an older image says nothing any more;
+# say so once rather than silently ignoring a file an operator may think still matters.
 if [ -f "$DATA/.mode" ]; then
-  MODE="$(tr -d '[:space:]' < "$DATA/.mode")"
+  echo "{\"event\":\"entrypoint.mode_marker_ignored\",\"file\":\"$DATA/.mode\",\"note\":\"the container always runs the gateway; the file can be deleted\"}"
 fi
 
 # Heap cap well under the compose mem_limit so the process degrades (GC pressure) rather
 # than getting OOM-killed mid-flush.
 HEAP="${OMW_HEAP_MB:-256}"
 
-case "$MODE" in
-  gateway)
-    # DIFFERENT ARGUMENTS, not just a different entry point. The gateway supervises many
-    # world processes, so it takes --worlds (where their data dirs go), --shared (the one
-    # dir holding accounts and config that every world reads) and --base-port (the range it
-    # allocates world ports from). It has no --data at all, and passing one makes it exit on
-    # an unknown option — which is exactly what the first version of this script did.
-    # SERVER_PORT is the port a hosting panel allocates (the Pterodactyl egg is gone with CL12): there the
-    # container must listen on the allocated port itself, and the panel sets nothing else.
-    echo "{\"event\":\"entrypoint.mode\",\"mode\":\"gateway\"}"
-    exec node --max-old-space-size="$HEAP" dist/gateway.mjs \
-      --worlds "$DATA/worlds" --shared "$DATA" \
-      --port "${OMW_PORT:-${SERVER_PORT:-8080}}" --base-port "${OMW_BASE_PORT:-9000}" "$@"
-    ;;
-  *)
-    # Anything unrecognised falls through to single-world rather than refusing to start: a
-    # typo in a marker file must never be the reason a server does not come up.
-    if [ "$MODE" != "single" ]; then
-      echo "{\"event\":\"entrypoint.unknown_mode\",\"mode\":\"$MODE\",\"using\":\"single\"}"
-    fi
-    # SAY WHICH PROGRAM THIS CONTAINER IS, in both branches. Only the gateway one announced
-    # itself, so 'which mode did this start in?' was answerable from the log for one of the two
-    # answers and had to be inferred for the other.
-    echo "{\"event\":\"entrypoint.mode\",\"mode\":\"single\"}"
-    exec node --max-old-space-size="$HEAP" dist/server.mjs --data "$DATA" \
-      --port "${OMW_PORT:-${SERVER_PORT:-8080}}" "$@"
-    ;;
-esac
+# The gateway supervises the world process, so it takes --worlds (where world data dirs go),
+# --shared (the one dir holding accounts and config that every world reads) and --base-port
+# (the range it allocates world ports from). It has no --data at all; passing one makes it exit
+# on an unknown option. SERVER_PORT is the port a hosting panel allocates.
+echo "{\"event\":\"entrypoint.mode\",\"mode\":\"gateway\"}"
+exec node --max-old-space-size="$HEAP" dist/gateway.mjs \
+  --worlds "$DATA/worlds" --shared "$DATA" \
+  --port "${OMW_PORT:-${SERVER_PORT:-8080}}" --base-port "${OMW_BASE_PORT:-9000}" "$@"

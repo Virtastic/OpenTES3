@@ -213,7 +213,7 @@ TEST_ONLY_ENV=(
   OMW_DEV_BOTS            # config.ts: fake players holding real roster/friend/party rows
   OMW_TRIAGE_DIAG         # core/triage.ts: harness-only per-swing diagnostic log lines
 )
-# docker-entrypoint.sh reads only OMW_DATA/CLIENT/RUN_AS/DEFAULT_MODE/HEAP_MB/PORT/BASE_PORT,
+# docker-entrypoint.sh reads only OMW_DATA/CLIENT/RUN_AS/HEAP_MB/PORT/BASE_PORT,
 # none of which disables a check.
 
 say() { echo "==> $*"; }

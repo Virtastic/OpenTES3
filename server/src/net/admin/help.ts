@@ -45,7 +45,7 @@ export const SECTION_HELP: Record<string, string> = {
   dev: 'Development and testing aids. Should be off on anything real.',
   notifications: 'Outgoing email and webhook alerts. Entirely optional, with no SMTP host set nothing is sent, and password recovery is simply not offered.',
   simPeer: 'The headless OpenMW the server runs itself to simulate NPCs.',
-  gateway: 'How this game finds the multiplayer server, and the credential it proves itself with. A single self-hosted game leaves the address empty.',
+  gateway: 'How this game finds the multiplayer server, and the credential it proves itself with. The multiplayer server fills it in for the world it starts.',
   worlds: 'How many games the multiplayer server may run at once, and the memory it may commit to them. Read by the multiplayer server only.',
 };
 
@@ -229,7 +229,7 @@ export const HELP: Record<string, FieldHelp> = {
   'simPeer.startCell': { text: 'Cell the sim peer loads into first.' },
   'simPeer.maxPeers': { text: 'Most sim peers to run at once. Each is a full OpenMW process, so this is a memory ceiling as much as a count.' },
   'simPeer.idleReapMs': { text: 'Shut down a sim peer whose area has had no players for this long.' },
-  'gateway.url': { text: 'Where this game finds the multiplayer server. Empty means there is none: a single self-hosted game is a complete setup and does not need one.' },
+  'gateway.url': { text: 'Where this game finds the multiplayer server. The multiplayer server sets it for the world it starts; it is empty only when a world server runs alone (tests, the capacity soak).' },
   'gateway.serverToken': {
     text: 'Shared secret proving a world process belongs to this platform. Generated automatically; you should not normally set it by hand.',
     danger: 'Changing this breaks the trust between the gateway and every world it runs until they all agree again.',

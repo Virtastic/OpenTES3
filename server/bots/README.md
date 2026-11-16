@@ -93,7 +93,8 @@ the one reported). The region cuts are placeholders: set `STAGE1_REGIONS2` / `ST
 
 ### Against a real peer (`--attach`)
 
-Run a world from the tier2 image in single mode and attach. In `<datadir>/config.toml` raise
+Run the world server alone from the tier2 image (`dist/server.mjs` passed as the command: the
+image itself only starts the gateway, OT3-299) and attach. In `<datadir>/config.toml` raise
 what a fleet from one IP trips: `[server] maxPlayers = 256`;
 `[limits] maxConnsPerIp = 1000`, `loginPerMinPerIp = 100000`; `[metrics] enabled = true`,
 `token = "cap-scrape"`. (No `[server] password`: it is only the peer's credential, generated on
@@ -101,8 +102,9 @@ first start. With `--network host` the bots are loopback, so password login need
 auth; through `-p` port publishing it needs `[login] allowHarnessAuth = true`.)
 
 ```sh
-docker run -d --name omw-cap --network host -e OMW_DEFAULT_MODE=single -e OMW_PORT=18737 \
-  -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2
+docker run -d --name omw-cap --network host \
+  -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2 \
+  node --max-old-space-size=512 dist/server.mjs --data /data --port 18737
 A="--attach 18737 --metrics-token cap-scrape --container omw-cap \
   --content builtin.omwscripts,morrowind.esm,tribunal.esm,bloodmoon.esm,mp.omwscripts"
 npx tsx bots/soak.ts $A --cellkeys spread20 --layout spread --bots 100 --minutes 10 --prefix sp_ --json cap.jsonl  # spread

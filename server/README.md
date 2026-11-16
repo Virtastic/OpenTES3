@@ -402,8 +402,9 @@ read the peer series from /metrics and the peer's RSS/CPU from the container:
 ```sh
 # config.toml in <datadir>: [server] maxPlayers = 256; [limits] maxConnsPerIp = 1000,
 # loginPerMinPerIp = 100000; [metrics] enabled = true, token = "cap-scrape"
-docker run -d --name omw-cap --network host -e OMW_DEFAULT_MODE=single -e OMW_PORT=18737 \
-  -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2
+docker run -d --name omw-cap --network host \
+  -v "$PWD/play/mwdata:/data/gamedata:ro" -v <datadir>:/data openmw-mp:tier2 \
+  node --max-old-space-size=512 dist/server.mjs --data /data --port 18737
 npx tsx bots/soak.ts --attach 18737 --metrics-token cap-scrape --container omw-cap \
   --content builtin.omwscripts,morrowind.esm,tribunal.esm,bloodmoon.esm,mp.omwscripts \
   --cellkeys spread20 --layout spread --bots 100 --minutes 10 --prefix p100_ --json cap.jsonl
@@ -460,7 +461,8 @@ are the `default` profile.
 - **Preflight:** refuses while `/tmp/omw-build.lock` is held (and holds it for the whole run, so
   no build or sweep starts mid-soak), refuses under 10 GB available (`MIN_FREE_GB`), warns that
   results are not a capacity when load average > 8, refuses a busy port (default 18737).
-- **Per step:** a fresh container from `--image` in single mode on a throwaway docker volume
+- **Per step:** a fresh container from `--image` running the world server alone (`dist/server.mjs` as an
+  explicit command; the image itself only starts the gateway, OT3-299) on a throwaway docker volume
   (removed after, also on Ctrl-C), retail data from `MWDATA_DIR` mounted read-only, published on
   127.0.0.1 only, capped at `SOAK_MEM` (3g). Config: `[login] allowHarnessAuth` (the bots arrive
   through docker NAT, not loopback, so password login needs it), raised per-IP caps,

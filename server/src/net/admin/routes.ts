@@ -85,31 +85,6 @@ import { engineStatus, resolveLatestRelease, startEngineUpdate } from './update-
 import { listSaves, saveDownload, saveUploadUrl, saveUploaded, type SavesDeps } from './api-saves';
 import type { LogEntry } from '../../log';
 import { readCharacterCards } from '../../persist/playerstore';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-/**
- * WHICH SERVER THIS CONTAINER RUNS. docker-entrypoint.sh reads `<data>/.mode` at boot and
- * starts one game (dist/server.mjs) or the multiplayer server (dist/gateway.mjs). The setup
- * wizard is what writes it — the operator's single player / multiplayer answer used to be
- * recorded as a setting and re-curate the settings pages, and nothing ever started the
- * program the answer named. Not fatal on a read-only data dir: the settings still saved, and
- * the log line says what to do by hand.
- */
-export const MODE_FILE = '.mode';
-export function writeModeMarker(dir: string, _mode: 'multiplayer'): void {
-  // Multiplayer only (OT3-228, follows CL6): applyWizard refuses any other mode.
-  const marker = 'gateway';
-  try {
-    writeFileSync(join(dir, MODE_FILE), `${marker}\n`);
-    log('info', 'admin.mode_written', { mode: marker });
-  } catch (err) {
-    log('error', 'admin.mode_write_failed', {
-      mode: marker, error: String(err),
-      note: `could not write ${MODE_FILE}; write "${marker}" into it by hand and restart`,
-    });
-  }
-}
 
 export interface AdminDeps {
   dataDir: string;
@@ -866,13 +841,8 @@ export function adminRoutes(deps: AdminDeps) {
       // 'esm' when sent and drops any other value, so a request cannot store 'serve'.
       const result = applyWizard(deps.dataDir, body, deps.sharedDir);
       if (!result.ok) { json(res, 400, { error: result.error }); return true; }
-      // THE CHOICE STARTS THE SERVER IT NAMES. Written only when the wizard is FINISHED, so a
-      // half-answered run cannot flip the process, and at the shared dir, which is the
-      // entrypoint's $DATA in both modes. The restart the page asks for next re-enters the
-      // entrypoint and comes back on the other program — both of which serve this dashboard.
-      if (body.completed === true && body.deploymentMode === 'multiplayer') {
-        writeModeMarker(deps.sharedDir ?? deps.dataDir, body.deploymentMode);
-      }
+      // No .mode marker any more (OT3-299): the container only ever runs the gateway, so the
+      // wizard's multiplayer answer has no program to choose.
       // Apply the hosting answer to the proxy immediately. Caddy watches this file, so the
       // certificate is requested within seconds — the wizard sets up HTTPS itself instead of
       // printing a line for the operator to paste into a file it cannot reach.

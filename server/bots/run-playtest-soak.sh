@@ -4,8 +4,8 @@
 #
 # OT3-308 / OT3-306 / OT3-209 / OT3-139: "can this box hold the playtest", and the isolation soak,
 # each as ONE command that is safe on a shared laptop. Every step gets a FRESH server+peer
-# container (tier2 image, single mode) on a throwaway docker volume; bots run on the host with
-# soak.ts --attach; results land in --out; bots/soak-verdict.ts judges them and sets the exit code.
+# container (tier2 image, dist/server.mjs as an explicit command, no gateway) on a throwaway
+# docker volume; bots run on the host with soak.ts --attach; results land in --out; bots/soak-verdict.ts judges them and sets the exit code.
 #
 #   MWDATA_DIR=<retail Data Files> bots/run-playtest-soak.sh --image openmw-mp:tier2 --out <dir> [--profile NAME] [--capacity|--isolation|--stage1|--stage2]
 #
@@ -342,9 +342,14 @@ for s in "${STEPS[@]}"; do
   PT=()
   if [ -n "${PHASE_TABLES:-}" ]; then PT=(-v "$PHASE_TABLES:/phase-tables:ro" -e OMW_PHASE_TABLES=/phase-tables); fi
   CUR_V="$V"; run docker volume create "$V" >/dev/null
+  # The world server alone (dist/server.mjs, no gateway): the bots attach to its port and scrape
+  # its /metrics directly. Passed as an explicit command, which the entrypoint runs verbatim after
+  # its ownership repair and privilege drop; the image's own start is the gateway only (OT3-299).
+  # Same program, arguments and heap as the removed "single" mode ran.
   CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" \
-    -e OMW_DEFAULT_MODE=single "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
-    -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" >/dev/null
+    "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
+    -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" \
+    sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
   if [ "$DRY" = 1 ]; then echo "+ wait <= ${READY_TIMEOUT}s: log sim.state -> up, content.authoritative, omwmp_world_simulated 1"

@@ -4,7 +4,7 @@
 // the container's own entrypoint brings the multiplayer server up with nothing in /data, the
 // operator claims it and finishes the setup wizard through the routes the dashboard page
 // calls (owner, game files, a friend's account, the answers, the restart), the server comes
-// back through the entrypoint on the marker the wizard wrote, and then two people play a
+// back through the entrypoint (always the gateway: no .mode marker, OT3-299), and then two people play a
 // session through the LAUNCHER -- password sign-in, the onboarding handle, the character
 // tiles -- not the harness's ?mp= shortcut. Everything the other
 // scenarios get pre-seeded (config.toml, harness auth, a locker session minted by hand) is
@@ -166,12 +166,12 @@ async function waitHttp(url, timeoutMs) {
 }
 
 /** THE IMAGE'S OWN ENTRYPOINT, on this tree's dist/: the same script docker runs as PID 1,
- *  with the tier2 image's environment (OMW_DEFAULT_MODE=gateway). A restart is what docker's
- *  restart policy does -- run it again -- and it re-reads <data>/.mode like the real thing. */
+ *  with the tier2 image's environment. A restart is what docker's restart policy does -- run it
+ *  again. It always starts the gateway (OT3-299: no single mode, no <data>/.mode). */
 function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
-    env: { ...process.env, OMW_DATA: dataDir, OMW_DEFAULT_MODE: 'gateway',
+    env: { ...process.env, OMW_DATA: dataDir,
       OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000),
       // OT3-302: the harness engine is a TEST_HOOKS=1 bake, and this world is not a harness world.
       OMW_ALLOW_TEST_BUILDS: '1' },
@@ -341,16 +341,16 @@ export default async function run(ctx) {
   const applied = await api.post('/setup', answers);
   assert.equal(applied.status, 200, `the wizard answers are applied (${applied.status}: ${JSON.stringify(applied.body)})`);
   assert.equal(applied.body.restartRequired, true, 'the wizard says a restart is needed');
-  assert.equal(readFileSync(join(dataDir, '.mode'), 'utf8').trim(), 'gateway', 'the wizard wrote the entrypoint marker for multiplayer');
+  assert.equal(existsSync(join(dataDir, '.mode')), false, 'the wizard writes no .mode marker (OT3-299: the container only runs the gateway)');
   state = (await api.get('/state')).body;
   assert.equal(state.setupCompleted, true, 'the page unlocks before the restart lands');
   assert.equal(state.setup.deploymentMode, 'multiplayer');
   assert.equal(state.setup.contentProfile, profile);
   assert.ok(existsSync(join(dataDir, 'caddy', 'Caddyfile')), 'the proxy config was written next to the data');
-  ctx.log('ok: owner, files, a friend, the answers; .mode=gateway written');
+  ctx.log('ok: owner, files, a friend, the answers; no .mode marker');
 
   // ===================================================================== 3. THE RESTART
-  phase(3, 'the restart the wizard asks for: the entrypoint re-reads the marker');
+  phase(3, 'the restart the wizard asks for: the entrypoint starts the gateway again');
   const exited = new Promise((res) => gw.once('exit', res));
   const restart = await api.post('/restart');
   assert.equal(restart.status, 200);
@@ -359,7 +359,7 @@ export default async function run(ctx) {
   assert.match(gwLog(), /gateway\.restart_requested/, 'the restart is in the log');
   gw = bootGateway(ctx, dataDir);
   assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway comes back');
-  assert.equal((gwLog().match(/"event":"entrypoint.mode","mode":"gateway"/g) || []).length, 2, 'the second boot took the gateway branch (from the marker)');
+  assert.equal((gwLog().match(/"event":"entrypoint.mode","mode":"gateway"/g) || []).length, 2, 'the second boot started the gateway again');
   assert.doesNotMatch(gwLog(), /FIRST-TIME SETUP[\s\S]*FIRST-TIME SETUP/, 'the setup banner is not printed twice');
   state = (await api.get('/state')).body;
   assert.equal(state.firstRun, false, 'setup does not reopen after the restart');

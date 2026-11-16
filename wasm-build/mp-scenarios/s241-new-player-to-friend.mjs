@@ -25,7 +25,7 @@
 // #mwdata=1 and skip the locker gate a real newcomer meets. The launcher's HEAD probe is answered
 // 404 here; index.html then runs the ownership upload and reboots onto mwdata=1 by itself.
 //
-// STANDALONE: like s170 it brings its own gateway (the image's entrypoint, gateway mode) and needs
+// STANDALONE: like s170 it brings its own gateway (the image's entrypoint) and needs
 // the play server proxied at it: run it through ci/jenkins/run-fresh-install.sh with
 // FRESH_SCENARIO=s241 (same port, 18700, and OPENMW_MP_UPSTREAM). Written without a run.
 import assert from 'node:assert/strict';
@@ -140,7 +140,7 @@ async function waitHttp(url, timeoutMs) {
 function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
-    env: { ...process.env, OMW_DATA: dataDir, OMW_DEFAULT_MODE: 'gateway',
+    env: { ...process.env, OMW_DATA: dataDir,
       OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000), OMW_ALLOW_TEST_BUILDS: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,

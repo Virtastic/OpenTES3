@@ -9,7 +9,7 @@
 #
 # Two things s170 needs that the suite does not, both passed as environment:
 #   OMW_FRESH_DATA      the empty data dir, under /repo so the host daemon can see it and the
-#                       run's artefacts (setup-token, .mode, gamedata/, logs/) survive for a
+#                       run's artefacts (setup-token, gamedata/, logs/) survive for a
 #                       look afterwards; wiped before the run so it is genuinely empty.
 #   OPENMW_MP_UPSTREAM  play/server.py proxies the launcher's same-origin /auth, /worlds and
 #                       /w/ paths to this address -- the job Caddy does in front of a real
