@@ -190,3 +190,25 @@ process": a client can now link one account across sessions, deploys and name ch
 the id still never reveals the account key (half a password credential), and a per-process id
 broke parties and invites across every deploy (s426). Rotating the secret (deleting the file)
 gives every account a new id at the cost of the stale-row breakage.
+
+## OT3-535 Release decisions (2026-11-16, delegated to the agent by the maintainer)
+
+The maintainer delegated the open product calls for the 2026-11-17 release ("you make decisions for
+me"). Each was decided for vanilla fidelity and for the safety of a live shared economy. Deploying and
+pushing are not product decisions and still need the maintainer's explicit go-ahead.
+
+| # | Question | Decision | Why |
+|---|---|---|---|
+| 1 | `/admin` reachable from the internet (deploy/Caddyfile) or not | **Stays reachable**, behind its own owner login; the docs that say otherwise are corrected. TOTP for `/admin` is a follow-up ticket (high). | The operator runs the box remotely; there is no VPN. Its routes already need an owner session and are rate-limited. |
+| 2 | OT3-576: a client's unlock without the `hand` flag | **Never shared.** It becomes the sender's own per-character fact; the shared lock changes only by a peer/world script or a hand-pick the server saw. | One player's script must not open a door for everyone (the per-character world, module 18). |
+| 3 | `[sharing].worldGlobals` written by clients | **Peer-only**, like the built-in weather/blight/ghostfence globals (OT3-575). A client write is counted and refused. | A shared global is a world-wide effect; only the authority writes it. |
+| 4 | "busy" and NPC attacks | **Busy is social only.** It shields from player requests (trade, invite, duel) and PvP initiation, never from NPCs. `[presence] maxBusyMin` = 10. | A menu must not be an invulnerability window in a shared world (OT3-580). |
+| 5 | Base skill/attribute ceiling | **110** (OT3-589). | Retail script rewards raise a base past 100; the per-skill raise budget still paces any climb. |
+| 6 | Peer ignores a phase-tagged ref's own Enable/Disable (OT3-607) | **Accepted.** | The server's phase view decides who sees the ref; a self-toggle against the peer's dummy journal hid quest creatures. |
+| 7 | Levelled loot level (OT3-599) | **Lowest level among the avatars present**, the same rule as creatures (OT3-598). Per-opener level for per-character containers is a possible later refinement. | Consistent with creature spawns; no high-level player inflates a newcomer's loot. |
+| 8 | Soak gate "peer frame p99 < 50 ms" (OT3-587) | **100 ms.** | The peer is paced at exactly 50 ms a frame, so 50 ms can never pass; 100 ms still catches a struggling peer. |
+| 9 | `maxPlayers` and the capacity valve (OT3-308) | **30**, with `admitHeldCellsPerPeer = 72` and `admitMinSimReal = 0.9` **on**. One peer, cluster off. | Measured: one peer core holds about 72 cells; the valve queues new areas instead of slowing the world. |
+| 10 | Keep the setup-wizard step in the first-run gate (s170/s241) | **Keep.** | An empty data dir still needs the operator's first setup; the gate proves it. |
+| 11 | Ally aid on a fork (OT3-553) / a forked companion's follow (OT3-563) | **Vanilla ally aid on** (`[phases] forkAllies = true`); an abandoned fight does **not** restore the follow. | Vanilla behaviour in both cases. |
+| 12 | Phase tables in harness sweeps | **On for triage and for the formal gate** (`HARNESS_PHASE_TABLES=auto`). | Production always runs with tables; sweeps without them tested a different world (s472, s486). |
+| 13 | `[rules] fineGuardCheck` | **Stays observe.** | Enforce would refuse Thieves Guild fines and Karrod's jail (OT3-593). |
