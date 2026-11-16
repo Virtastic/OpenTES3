@@ -1064,7 +1064,7 @@ namespace MWMP
             if (v.isEmpty() || a.isEmpty() || !v.getClass().isActor() || !isAvatar(a.getCellRef().getRefNum()))
                 return false;
             auto* mechanics
-                = dynamic_cast<MWMechanics::MechanicsManager*>(MWBase::Environment::get().getMechanicsManager());
+                = dynamic_cast<MWMechanics::MechanicsManager*>(&*MWBase::Environment::get().getMechanicsManager());
             if (mechanics == nullptr || !mechanics->canCommitCrimeAgainst(v, a))
                 return false;
             noteForkAssault(v.getCellRef().getRefNum(), a.getCellRef().getRefNum());
