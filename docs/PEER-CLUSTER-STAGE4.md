@@ -1,6 +1,7 @@
 # Peer cluster Stage 4: several world processes on one shared store (OT3-503)
 
-Status: **design + first slice, OFF by default.** DECISIONS-V2 OT3-423 stands: one world process
+Status: **slices 1-6 coded, OFF by default** (section 8; open: hub overflow copies with cell
+leases, Postgres/Redis). DECISIONS-V2 OT3-423 stands: one world process
 for the beta and 2.0, layers only once measured load says so. Nothing here changes the default
 path; `[gateway.layers] enabled = false` is the shipped value.
 
@@ -254,6 +255,11 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    `omwmp_layer_handoffs_total{from,trigger}`, `omwmp_layer_relay_total{kind,dir}`. `[simPeer]
    cpuCores` is split per layer (`layerCores`: contiguous, even; one shared core each when there
    are fewer cores than layers). Tests: `server/test/layertriggers.test.ts`.
-6. A harness scenario with two layers (layer 0 at a tiny `softCap`).
+6. **Written, unrun (needs a tier2 + engine bake):** two-layer harness scenarios,
+   `wasm-build/mp-scenarios/s540-s542` with `_layers.mjs` (`[gateway.layers]` on at
+   `softCap = 1`, so the second player opens layer 1). s540: placement, a whisper across layers,
+   a party accept that moves the joiner to the leader's layer. s541: the dashboard's layer rows
+   and an operator drain of layer 1 into layer 0, audited under the operator. s542: a party split
+   across layers by an operator move still hears party chat and whispers both ways.
 7. Hub overflow copies with the `cell` lease (only if section 1 measures a hub-specific overload).
 8. Postgres/Redis behind the same lease and store interfaces (only when layers leave one box).
