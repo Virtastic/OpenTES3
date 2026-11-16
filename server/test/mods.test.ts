@@ -225,12 +225,28 @@ test('saving a base load order does not delete the installed mods', () => {
 
 test('the server actually hands the mod stack to the peer config', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  const call = /buildPeerCfg\([\s\S]{0,200}?\);/.exec(src);
-  assert.ok(call, 'buildPeerCfg is not called from server.ts');
-  assert.match(call[0], /resolveMods\(/,
+  // The whole argument list of the call (balanced parentheses), not a fixed window after it: a
+  // window broke when the encoding= line (OT3-278) was appended after the call.
+  const at = src.search(/buildPeerCfg\(/);
+  assert.ok(at >= 0, 'buildPeerCfg is not called from server.ts');
+  let depth = 0;
+  let end = at + 'buildPeerCfg'.length;
+  for (; end < src.length; end++) {
+    if (src[end] === '(') depth++;
+    else if (src[end] === ')' && --depth === 0) break;
+  }
+  const call = src.slice(at, end + 1);
+  assert.match(call, /resolveMods\(/,
     'the peer must load the same mods the players do, or the content gate refuses everyone');
-  assert.match(call[0], /presentMods\(/,
+  assert.match(call, /presentMods\(/,
     'and must not name a plugin whose folder has gone, which aborts the engine at startup');
+  // It is written to the ONE peer config dir, and every local peer the supervisor spawns (a slot,
+  // a spare, any region) starts from that dir; a remote peer (OT3-502) is admitted only when its
+  // content list matches the pinned one (remotepeer.ts).
+  assert.match(src.slice(src.lastIndexOf('writeFileSync(', at), at), /join\(cfgDir, 'openmw\.cfg'\)/);
+  assert.match(src, /config\.simPeer\.configDir = cfgDir;/);
+  const sup = readFileSync(join(process.cwd(), 'src', 'core', 'simpeer.ts'), 'utf8');
+  assert.match(sup, /'--config', s\.configDir,/, 'every spawned peer reads the generated openmw.cfg');
 });
 
 test('the browser is handed the mod stack too', () => {
