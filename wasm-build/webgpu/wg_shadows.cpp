@@ -18,6 +18,7 @@
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
 
+#include "wg_api.hpp"
 #include "wg_conventions.hpp"
 #include "wg_device.hpp"
 #include "wg_shadows.hpp"
@@ -49,15 +50,6 @@ namespace omw::wg::shadows
     {
         return toWgpu(depthFormatFor(glInternalFormat, hasFeature(WGPUFeatureName_Depth32FloatStencil8)));
     }
-
-    struct ShadowMap
-    {
-        WGPUTexture texture = nullptr;
-        WGPUTextureView arrayView = nullptr; // texture_depth_2d_array binding
-        WGPUTextureView layerViews[8] = {};  // render attachment per cascade, or texture_depth_2d binding
-        int layers = 0;
-        int resolution = 0;
-    };
 
     // One per shadowed view (main, water reflection, local map), as OSG's ViewDependentData.
     // Returns false (and an empty map) when the device is not up or the request is out of range.
@@ -185,8 +177,8 @@ namespace omw::wg::shadows
     // texture_depth_2d each, ShadowMap::layerViews) and the array form (ShadowMap::arrayView).
     // textureSampleCompareLevel: no derivatives, so it is legal in non-uniform control flow (the
     // GLSL loops over cascades with a branch).
-    extern const char* const kShadowSampleWgslName = "omw/shadows/sample";
-    extern const char* const kShadowSampleWgsl = R"wgsl(
+    const char* const kShadowSampleWgslName = "omw/shadows/sample";
+    const char* const kShadowSampleWgsl = R"wgsl(
 fn omw_shadow_in_range(c: vec3f) -> bool {
     return all(c.xy >= vec2f(0.0)) && all(c.xy <= vec2f(1.0)) && c.z <= 1.0;
 }

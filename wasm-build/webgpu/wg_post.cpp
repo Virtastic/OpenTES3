@@ -19,6 +19,7 @@
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
 
+#include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_post.hpp"
 
@@ -27,20 +28,6 @@
 
 namespace omw::wg::post
 {
-    struct PostTargets
-    {
-        int width = 0, height = 0; // scene size (render scale applied)
-        MsaaPlan plan{ 1, false, DepthResolve::None, false };
-        WGPUTextureFormat colourFormat = WGPUTextureFormat_RGBA8Unorm;
-        WGPUTexture sceneColour = nullptr;    // single-sample, sampled by the first pass
-        WGPUTexture sceneColourMs = nullptr;  // multisampled attachment (null when samples == 1)
-        WGPUTexture depthMs = nullptr;        // multisampled depth (null when samples == 1)
-        WGPUTexture depth = nullptr;          // single-sample depth, sampled as omw_SamplerDepth
-        WGPUTexture normals = nullptr;        // omw_SamplerNormals (null unless plan.normalsTarget)
-        WGPUTexture normalsMs = nullptr;
-        WGPUTexture pingPong[3] = {};
-    };
-
     namespace
     {
         WGPUTexture makeTexture(const char* label, int w, int h, WGPUTextureFormat fmt, std::uint32_t samples,

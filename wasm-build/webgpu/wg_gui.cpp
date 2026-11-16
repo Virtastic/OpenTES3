@@ -18,6 +18,7 @@
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
 
+#include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_gui.hpp"
 
@@ -26,71 +27,6 @@
 
 namespace omw::wg::gui
 {
-    class GuiRing
-    {
-    public:
-        // 1 MiB to start: a busy inventory/dialogue frame is a few thousand vertices (~100-200 KB).
-        GuiRing()
-            : mRing(1u << 20)
-        {
-        }
-
-        ~GuiRing() { drop(); }
-
-        void beginFrame()
-        {
-            if (!mRing.beginFrame())
-                return;
-            drop();
-            WGPUBufferDescriptor bd = {};
-            bd.label = WGPUStringView{ "omw-gui-ring", WGPU_STRLEN };
-            bd.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-            bd.size = mRing.capacity();
-            bd.mappedAtCreation = false;
-            mBuffer = wgpuDeviceCreateBuffer(device(), &bd);
-            if (mRing.lateCreations() > mLoggedLate)
-            {
-                mLoggedLate = mRing.lateCreations();
-                std::printf("[gpu] gui ring buffer grown after warm-up to %llu bytes (late creations: %llu)\n",
-                    static_cast<unsigned long long>(mRing.capacity()), static_cast<unsigned long long>(mLoggedLate));
-            }
-            else
-                std::printf("[gpu] gui ring buffer %llu bytes\n", static_cast<unsigned long long>(mRing.capacity()));
-        }
-
-        // Copies one batch's vertices; returns its offset, or FrameRing::kNoSpace (batch skipped
-        // this frame, the next frame's buffer is big enough).
-        std::uint64_t upload(const void* vertices, std::uint64_t bytes)
-        {
-            if (mBuffer == nullptr || bytes == 0)
-                return FrameRing::kNoSpace;
-            const std::uint64_t off = mRing.alloc(bytes, 4);
-            if (off == FrameRing::kNoSpace)
-                return off;
-            // writeBuffer needs size % 4 == 0; MyGUI vertices are 24 bytes each.
-            wgpuQueueWriteBuffer(queue(), mBuffer, off, vertices, bytes);
-            return off;
-        }
-
-        WGPUBuffer buffer() const { return mBuffer; }
-        const FrameRing& ring() const { return mRing; }
-
-    private:
-        void drop()
-        {
-            if (mBuffer)
-            {
-                wgpuBufferDestroy(mBuffer);
-                wgpuBufferRelease(mBuffer);
-                mBuffer = nullptr;
-            }
-        }
-
-        FrameRing mRing;
-        WGPUBuffer mBuffer = nullptr;
-        std::uint64_t mLoggedLate = 0;
-    };
-
     // The GUI pipeline for a target format, from the WG5 module of gui.vert/gui.frag (entry points
     // as the WG5 bake names them). One per target format, made at warm-up.
     WGPURenderPipeline createGuiPipeline(WGPUShaderModule module, const char* vsEntry, const char* fsEntry,

@@ -23,6 +23,7 @@
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
 
+#include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_readback.hpp"
 
@@ -32,11 +33,6 @@
 
 namespace omw::wg::readback
 {
-    using Callback = void (*)(void* user, const std::uint8_t* pixels, int w, int h, int channels, bool ok);
-
-    void encodeAt(WGPUCommandEncoder enc, WGPUTexture texture, int texW, int texH, WGPUTextureFormat format,
-        Surface surface);
-
     namespace
     {
         constexpr std::size_t kSlots = 2;
