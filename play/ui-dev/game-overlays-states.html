@@ -5,10 +5,11 @@
      engine and a server to reach most of its states, so this page loads the REAL page's CSS and
      the REAL overlay markup (fetched from ../index.html at load) and fills them in by hand, the
      way the page's own JS does, over a painted stand-in for the canvas.
-       ui/game-overlays-states.html?s=loading | reconnect | hud | chat | social | ask | tour |
-                                     uname | downed | error | notices | wizard
-     Serve play/ statically (python3 -m http.server) and open it from there. Not linked from
-     anywhere; it ships with play/ui only because it lives beside the theme it previews. -->
+       ui-dev/game-overlays-states.html?s=loading | reconnect | hud | chat | social | ask | tour |
+                                        uname | downed | error | notices | wizard
+     Serve play/ statically (python3 -m http.server) and open it from there. Developer page:
+     play/ui-dev is NOT copied into the engine image (the Dockerfile copies play/ui only), so
+     this is never served to players (OT3-703). -->
 <style>#ph-err{position:fixed;left:8px;top:8px;z-index:99999;color:#f88;font:12px monospace}</style>
 </head><body>
 <canvas id="canvas"></canvas>

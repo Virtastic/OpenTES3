@@ -102,6 +102,7 @@ FROM caddy:2-alpine AS runtime
 # Static web files straight from the build context.
 COPY play/index.html play/launcher.html play/streamfs.js play/waitoverlay.js play/spsaves.js play/spmods.js play/mods.html /srv/
 # The shared page theme (play/ui/omw-theme.css + OpenMW's OFL fonts): every page links /ui/omw-theme.css.
+# play/ui-dev (the theme preview and the overlay-states screenshot page) is deliberately not copied.
 COPY play/ui /srv/ui
 # The single-player mod manager's rules, from the modlib stage above (OT3-293).
 COPY --from=modlib /m/modlib.mjs /srv/
