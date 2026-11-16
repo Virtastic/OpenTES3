@@ -121,6 +121,21 @@ export function clampRecordValue(data: unknown, kind?: string): void {
 
 // OT3-108: one personal rest/wait; the engine's own wait dialog tops out at 24 h, travel ~a day.
 const MAX_PERSONAL_HOURS = 30 * 24;
+// OT3-658: THE ENGINE RESTS IN WHOLE HOURS; THE CLIENT ONLY MEASURES THEM. The wait dialog,
+// travel, training and jail all advance the engine clock by whole hours, but the hours on the
+// wire are world.lua tickClock's measurement: the clock's jump minus the free-run it expected
+// over the same real time. That estimate is never exact, so a 24 h rest arrives as 23.99998
+// (release sweep, s175) and an 8 h one as 7.98-7.999, always a hair short. Under the shared sky
+// only whole days of the offset reach the rester's clock (offsetBody), so a whole-day wait moved
+// the calendar by nothing, and three 8 h rests never added up to a day. A request within the
+// detector's own noise floor (world.lua LOCAL_JUMP_HOURS) of a whole hour is that whole hour;
+// anything else (a script that set the clock to a fraction) is taken as measured.
+const REST_SNAP_HOURS = 0.05;
+export function wholeRestHours<T>(hours: T): T | number {
+  if (typeof hours !== 'number' || !Number.isFinite(hours)) return hours;
+  const whole = Math.round(hours);
+  return whole >= 1 && Math.abs(hours - whole) <= REST_SNAP_HOURS ? whole : hours;
+}
 const M7_EVENTS = new Set([
   'WorldTimeRequest',
   'WorldRegionChange',
@@ -268,10 +283,11 @@ export class WorldM7 {
         // timeSkip="off" still refuses outright (restsPersonal false: no rest in that world).
         const reason = body.get('reason');
         // OT3-322: a rest of an hour or more heals attribute damage on the engine: a cure cause.
-        const hrs = body.get('advanceHours');
+        // OT3-658: as the engine rested them (a 1 h rest measured 0.9999 is still an hour's rest).
+        const hrs = wholeRestHours(body.get('advanceHours'));
         if (reason === 'rest' && typeof hrs === 'number' && hrs >= 1) cureCheck.noteCause(player, 'rest');
         if ((reason === 'rest' || reason === 'wait') && this.ctx.restsPersonal?.()) {
-          this.personalRest(player, body.get('advanceHours'));
+          this.personalRest(player, hrs);
           break;
         }
         const verdict = this.ctx.maySkipTime?.(player) ?? { may: true, why: '' };
@@ -341,7 +357,8 @@ export class WorldM7 {
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
-  private personalRest(player: Player, hours: unknown): void {
+  private personalRest(player: Player, measured: unknown): void {
+    const hours = wholeRestHours(measured); // OT3-658 (a jail sentence comes straight here)
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > MAX_PERSONAL_HOURS) {
       log('warn', 'time.request_dropped', { from: player.name, hours: String(hours) });
       return;

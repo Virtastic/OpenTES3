@@ -349,6 +349,36 @@ test('a personal rest moves the rester\'s calendar by whole days only, never the
   await a.closed;
 });
 
+// OT3-658: the hours on the wire are the client's MEASUREMENT of a whole-hour engine rest
+// (world.lua tickClock: the clock's jump minus the free-run it expected), always a hair off.
+// The release sweep's s175 rested 24 h, the server filed 23.999989253282546, and the shared
+// sky's whole-day floor gave the rester's clock nothing.
+test('a rest measured a hair under its whole hours still counts as those hours (a 24 h wait is a day)', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner' } });
+  const offset = async (c: TestClient, hours: number, reason: string, total: number) => {
+    c.sendEvent('WorldTimeRequest', { advanceHours: hours, reason });
+    return (await c.waitEvent('TimeOffset', (v) => Math.abs((v as { hours: number }).hours - total) < 0.5)).value;
+  };
+  const { c: a } = await join(server, 'DayWaiter');
+  await a.waitEvent('WorldTime');
+  assert.deepEqual(await offset(a, 23.999989253282546, 'rest', 24), { hours: 24, sky: 24 }, 'the value s175 measured for its 24 h rest');
+  // Three nights' sleep as the sweeps measured them (s150, s453): a day, not 23.97 h.
+  const { c: b } = await join(server, 'NightSleeper');
+  await b.waitEvent('WorldTime');
+  assert.deepEqual(await offset(b, 7.980071433043729, 'rest', 8), { hours: 8, sky: 0 });
+  assert.deepEqual(await offset(b, 7.991838754341006, 'rest', 16), { hours: 16, sky: 0 });
+  assert.deepEqual(await offset(b, 7.997379607986659, 'wait', 24), { hours: 24, sky: 24 });
+  // A hair over is the same whole hour; a jump that is not near one (a script set the clock,
+  // s184's 13.38 h) is taken as measured, and so is anything under the first hour.
+  const { c: f } = await join(server, 'ClockSetter');
+  await f.waitEvent('WorldTime');
+  assert.deepEqual(await offset(f, 1.00002, 'wait', 1), { hours: 1, sky: 0 });
+  assert.deepEqual(await offset(f, 13.381485143179695, 'rest', 14.381485143179695), { hours: 14.381485143179695, sky: 0 });
+  assert.deepEqual(await offset(f, 0.4, 'wait', 14.781485143179695), { hours: 14.781485143179695, sky: 0 });
+  assert.deepEqual(await offset(f, 8.06, 'wait', 22.841485143179695), { hours: 14.781485143179695 + 8.06, sky: 0 });
+  for (const c of [a, b, f]) { c.close(); await c.closed; }
+});
+
 test('restSky = personal keeps the OT3-108 sky', async (t) => {
   const { server } = await boot(t, { rules: { timeSkip: 'owner', restSky: 'personal' } });
   const { c: a } = await join(server, 'Sleeper');

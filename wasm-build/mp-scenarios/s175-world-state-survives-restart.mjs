@@ -134,7 +134,14 @@ export default async function run(ctx) {
     // clock moves (and the offset is the character's, so it must survive the restart too).
     const clock0 = JSON.parse(await G.eval(`JSON.stringify(${J('gameTime')})`)).abs;
     await H.cmd(`rest:${REST_HOURS}`);
-    await H.waitFor(`(${J("gameTime")}).abs >= ${clock0 + REST_HOURS - 0.5}`, 180_000, "the host's clock took its own rest");
+    // OT3-658: the client MEASURES its rest (23.999989 h here in the release sweep) and the shared
+    // sky keeps whole days only; the server now takes a near-whole measurement as the whole hours.
+    // A failure says what the host's clock and the server made of the rest.
+    await H.waitFor(`(${J("gameTime")}).abs >= ${clock0 + REST_HOURS - 0.5}`, 180_000, "the host's clock took its own rest").catch(async (e) => {
+      const seen = await H.eval('JSON.stringify({ gameTime: window.omw.state.gameTime, timeRequests: window.omw.state.timeRequests })').catch(() => '(unreadable)');
+      const filed = ctx.childLogTail('gateway').split('\n').filter((l) => /time\.(personal|request_dropped|skip_refused)/.test(l)).slice(-3).join(' | ');
+      throw new Error(`${e.message.split('\n')[0]}\n  clock before the rest: ${clock0}; host: ${seen}\n  server: ${filed || '(no time.personal line: the rest never reached the server)'}`);
+    });
     await ctx.sleep(8_000);
     const clockG = JSON.parse(await G.eval(`JSON.stringify(${J('gameTime')})`)).abs;
     assert.ok(Math.abs(clockG - clock0) < 1, `the guest's clock followed the host's personal rest (${clock0} -> ${clockG})`);
