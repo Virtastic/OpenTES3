@@ -968,3 +968,74 @@ test('sameCellJump = observe counts an unexplained jump and lets it through', as
   await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === a.playerId && (v as { x?: number }).x === 3000);
   assert.equal((await anomaliesOf(server.port, TOKEN, 'observed')).cell_jump ?? 0, 0);
 });
+
+// OT3-510: "Thief!" for the bystanders, with no new claim. Only a bounty RAISE this player's own
+// CrimeUpdate made, tagged 'theft' (with the raise or on a same-figure re-send within 3 s), asks
+// the cell's peer for a witness shout; one per raise, one per 3 s. The relayed line names the
+// thief (`about`, an integer only) so the thief's own client, which already heard it, skips it.
+test('OT3-510 a tagged theft raise asks the peer for one witness shout; nothing else does', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  const { c: a } = await join(t, server, 'Thief');
+  const { c: b } = await join(t, server, 'Sneak');
+  const { c: w } = await join(t, server, 'Watcher');
+  const shouts = () => peer.inbox.events.filter((e) => e.name === 'CrimeShout').map((e) => e.value as { byId: number; cellKey: string; kind: string });
+  peer.inbox.events.length = 0;
+
+  a.sendEvent('CrimeUpdate', { bounty: 0, kind: 'theft' }); // a tag with no raise behind it
+  await fence(a, w);
+  await settle();
+  assert.equal(shouts().length, 0, 'a tag alone made a witness shout');
+
+  a.sendEvent('CrimeUpdate', { bounty: 40, kind: 'theft' });
+  await fence(a, w);
+  await settle();
+  assert.deepEqual(shouts(), [{ byId: a.playerId, cellKey: '0,0', kind: 'theft' }]);
+  a.sendEvent('CrimeUpdate', { bounty: 40, base: 40, kind: 'theft' }); // the same raise again
+  a.sendEvent('CrimeUpdate', { bounty: 80, kind: 'theft' }); // a new raise inside the 3 s gap
+  await fence(a, w);
+  await settle();
+  assert.equal(shouts().length, 1, 'one shout per raise and per 3 s');
+
+  // The late tag: the raise went untagged, the client's witness shouted a frame later.
+  b.sendEvent('CrimeUpdate', { bounty: 25 });
+  await fence(b, w);
+  await settle();
+  assert.equal(shouts().length, 1, 'an untagged raise made a witness shout');
+  b.sendEvent('CrimeUpdate', { bounty: 25, base: 25, kind: 'theft' });
+  await fence(b, w);
+  await settle();
+  assert.equal(shouts()[1]?.byId, b.playerId, 'the late tag made no shout');
+  const echoes = b.inbox.events.filter((e) => e.name === 'CrimeUpdate').length;
+  b.sendEvent('CrimeUpdate', { bounty: 25, base: 25, kind: 'theft' });
+  await fence(b, w);
+  await settle();
+  assert.equal(shouts().length, 2, 'a re-tag of the same raise shouted twice');
+  assert.equal(b.inbox.events.filter((e) => e.name === 'CrimeUpdate').length, echoes, 'the re-send changed the record');
+
+  // The peer's line reaches viewers with the thief named, as an integer only.
+  w.inbox.events.length = 0;
+  peer.sendEvent('ActorSay', { ref: NPC_REF, cellKey: '0,0', epoch, file: 'vo/thief.mp3', text: 'Thief!', voice: true, about: a.playerId });
+  peer.sendEvent('ActorSay', { ref: NPC_REF, cellKey: '0,0', epoch, file: 'vo/thief.mp3', text: 'Thief!', voice: true, about: 'x' });
+  await fence(a, w);
+  const about = w.inbox.events.filter((e) => e.name === 'ActorSay').map((e) => (e.value as { about?: unknown }).about);
+  assert.deepEqual(about, [a.playerId, undefined]);
+});
+
+test('OT3-510 rules.thiefShout = false: no witness shout', async (t) => {
+  const { server } = await boot(t, {}, { rules: { thiefShout: false } });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  const { c: a } = await join(t, server, 'Thief');
+  const { c: w } = await join(t, server, 'Watcher');
+  a.sendEvent('CrimeUpdate', { bounty: 40, kind: 'theft' });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40);
+  await fence(a, w);
+  await settle();
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'CrimeShout').length, 0);
+});

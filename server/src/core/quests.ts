@@ -1599,6 +1599,41 @@ export class Quests {
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
     if (before > 0 && bounty === 0 && player.system !== true) this.crimeCleared(player);
     if (bounty !== claimed) player.peer.sendEvent('CrimeUpdate', { bounty }); // converge the client
+    if (player.system !== true) this.thiefShout(player, bounty > before, kind);
+  }
+
+  // OT3-510: "THIEF!" FOR EVERYONE IN EARSHOT. Theft is judged on the thief's own client, whose
+  // witness shouts there and nowhere else. No new claim: the shout rides a bounty RAISE this
+  // player's own CrimeUpdate already made (the cost of asking is a real bounty), tagged
+  // kind 'theft' by the client that heard its own witness shout (the tag may come with the raise
+  // or on a re-send of the same figure up to THIEF_SHOUT_WINDOW_MS after it). One shout per
+  // raise, at most one per THIEF_SHOUT_GAP_MS per player. The PEER picks the witness (an NPC
+  // it simulates near this player's avatar) and its engine picks the line; the line comes back
+  // as an ordinary peer ActorSay, so every viewer hears the same shout.
+  static readonly THIEF_SHOUT_WINDOW_MS = 3000;
+  static readonly THIEF_SHOUT_GAP_MS = 3000;
+  private readonly thiefRaise = new Map<number, { at: number; shouted: boolean }>();
+  private readonly thiefShoutAt = new Map<number, number>();
+  private thiefShoutOn = true;
+  setThiefShout(on: boolean): void { this.thiefShoutOn = on; }
+  private thiefShout(player: Player, raised: boolean, kind: LValue | undefined): void {
+    const now = Date.now();
+    if (raised) {
+      if (this.thiefRaise.size >= 10_000) this.thiefRaise.clear(); // bounded
+      this.thiefRaise.set(player.id, { at: now, shouted: false });
+    }
+    if (!this.thiefShoutOn || (kind !== 'theft' && kind !== 'pickpocket')) return;
+    const r = this.thiefRaise.get(player.id);
+    if (!r || r.shouted || now - r.at > Quests.THIEF_SHOUT_WINDOW_MS) return;
+    const last = this.thiefShoutAt.get(player.id);
+    if (last !== undefined && now - last < Quests.THIEF_SHOUT_GAP_MS) return;
+    r.shouted = true;
+    if (this.thiefShoutAt.size >= 10_000) this.thiefShoutAt.clear();
+    this.thiefShoutAt.set(player.id, now);
+    const pr = this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.();
+    if (!pr || !player.cellKey) return;
+    pr.peer.sendEvent('CrimeShout', { byId: player.id, cellKey: player.cellKey, kind });
+    log('info', 'quest.thief_shout', { from: player.name, cellKey: player.cellKey, kind });
   }
 
   // Dialogue topics: the character's own knowledge, persisted with its journal (OT3-51).

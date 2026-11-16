@@ -109,6 +109,10 @@ refuseTestBuilds = true
 # `guards`): "enforce" refuses a drop from talking to anyone else, "observe" (default: the
 # server cannot yet name every guard) only counts it (omwmp crime_drop_nonguard log).
 fineGuardCheck = "observe"
+# OT3-510: a theft the thief's own client reported (its bounty raise, tagged 'theft' because its
+# witness shouted) makes the sim peer's witness shout "Thief!" for every player near it. Costs
+# the thief real bounty; one shout per raise, one per 3 s. false = only the thief hears it.
+thiefShout = true
 # A fixed respawn point for the respawn plugin (src/plugins/builtin/respawn.ts). Order a dead
 # player comes back in: the last town with a temple or chapel they entered a building of
 # (outside that door; this beats the point below), then this point if set, then the nearest

@@ -2310,9 +2310,10 @@ do
   local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('combat voices: the viewer roll stays, gated; the peer relays the line its AI picked as ActorSay (voice = true)',
     ac:find("actors.mayRollVoice(obj, core.getRealTime()) then", 1, true) ~= nil and ac:find("mp.say(obj, 'attack')", 1, true) ~= nil
-    and ac:find("voice = true }, obj)", 1, true) ~= nil and ac:find('function actors.noteVoice(d)', 1, true) ~= nil
+    and ac:find("voice = true, about = about }, obj)", 1, true) ~= nil and ac:find('function actors.noteVoice(d)', 1, true) ~= nil
     and ac:find("if body then mp.sendEvent('ActorSay', body) end", 1, true) ~= nil
-    and plsrc:find("if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end", 1, true) ~= nil
+    and plsrc:find("if not (type(data) == 'table' and data.type == 'voice') then return end", 1, true) ~= nil
+    and plsrc:find("if not mp.isSystem() then return end", 1, true) ~= nil
     and plsrc:find("core.sendGlobalEvent('mpVoiceNote'", 1, true) ~= nil)
   -- #385: the chargen sanctuary is the two vanilla cells by exact name, not any 'census'.
   do -- OT3-237: one copy of the shared helpers, in scripts/mp/shared.lua
@@ -5581,7 +5582,7 @@ do
     check('MP_PlayerCrime with a total sets max(own, total), never adds it on top',
       gl:find("types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))", 1, true) ~= nil)
     check('the client CrimeUpdate carries the server base it last applied',
-      ql:find("outbox.send('CrimeUpdate', { bounty = level, base = serverBounty })", 1, true) ~= nil)
+      ql:find("outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })", 1, true) ~= nil)
   end
   check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
     mm:find('if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)', 1, true) ~= nil)
@@ -13368,6 +13369,118 @@ do
     src:find("if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then", 1, true) ~= nil)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
+end
+
+-- OT3-510: "Thief!" for the bystanders. The thief's client tags the raise its witness shouted
+-- at (either order), the peer's nearest NPC says 'thief', the line is relayed with `about`, and
+-- the thief's own client skips it (its engine already played its witness's line).
+print('OT3-510 quests.lua / actors.lua: a theft shout is tagged, picked by the peer, relayed to bystanders')
+do
+  local e, q = questEnv()
+  local level = 0
+  e.types.Player.getCrimeLevel = function() return level end
+  local function crimes()
+    local out = {}
+    for _, c in ipairs(e.calls.events) do if c.name == 'CrimeUpdate' then out[#out + 1] = c.body end end
+    return out
+  end
+  local t = 0
+  local function tick() t = t + 1.1; e.advance(1.1); q.tick(t) end
+  tick() -- seeds the level
+  e.calls.events = {}
+  -- shout first, raise second
+  q.noteThiefShout(e.now())
+  level = 25; tick()
+  local c = crimes()
+  check('a raise right after our witness shouted is tagged theft', #c == 1 and c[1].bounty == 25 and c[1].kind == 'theft', tostring(#c))
+  -- raise first (untagged), shout second: re-sent tagged at the same figure, base = that figure
+  e.calls.events = {}
+  e.advance(5); t = t + 5
+  level = 60; tick()
+  c = crimes()
+  check('a raise with no shout yet goes untagged', #c == 1 and c[1].bounty == 60 and c[1].kind == nil)
+  q.noteThiefShout(e.now())
+  c = crimes()
+  check('the late shout re-sends the same figure, tagged, read as no change',
+    #c == 2 and c[2].bounty == 60 and c[2].base == 60 and c[2].kind == 'theft')
+  q.noteThiefShout(e.now())
+  check('...once per raise', #crimes() == 2)
+  -- a drop (a paid fine) is never tagged; a stale shout does not tag a later raise
+  e.advance(10); t = t + 10
+  level = 0; tick()
+  e.advance(10); t = t + 10
+  level = 5; tick()
+  c = crimes()
+  check('a stale shout tags nothing', c[#c].bounty == 5 and c[#c].kind == nil)
+  package.loaded['scripts.mp.quests'] = nil
+
+  -- the peer: MP_CrimeShout -> the nearest live NPC near the avatar says 'thief'
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.core.getGMST = function(k) if k == 'fAlarmRadius' then return 2000 end return 0 end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local function vec(x, y, z)
+    local v = { x = x, y = y, z = z }
+    return setmetatable(v, { __sub = function(a, b)
+      local d = { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }
+      d.length = function(self) return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
+      return d
+    end })
+  end
+  local function actor(id, x, isNpc)
+    local o = { id = id, recordId = id, contentFile = 'morrowind.esm', count = 1, isNpc = isNpc,
+      cell = { isExterior = true, gridX = 3, gridY = 4 }, position = vec(x, 0, 0),
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    return o
+  end
+  env.types.NPC.objectIsInstance = function(o) return o.isNpc == true end
+  local avatar = actor('avatar', 0, true)
+  local far, near, rat = actor('far', 1500, true), actor('near', 300, true), actor('rat', 50, false)
+  package.loaded['openmw.world'].activeActors = { far, near, rat }
+  local said = {}
+  env.mp.say = function(obj, topic) said[#said + 1] = { obj, topic } end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return nil end, netIdOf = function() return nil end,
+    playerIdOf = function(o) return o == avatar and 9 or nil end, playerObjOf = function(id) return id == 9 and avatar or nil end,
+    isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '3,4' end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '3,4', epoch = 5 })
+  actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  check('the peer has the nearest NPC (not a creature) say thief', #said == 1 and said[1][1] == near and said[1][2] == 'thief',
+    tostring(#said) .. ' ' .. tostring(said[1] and said[1][1].id))
+  local function says()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorSay' then out[#out + 1] = c.body end end
+    return out
+  end
+  env.calls.events = {}
+  actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
+  local s1 = says()
+  check('the line the engine picked is relayed, about the thief', #s1 == 1 and s1[1].about == 9 and s1[1].voice == true and s1[1].file == 'vo/thief.mp3')
+  env.advance(5)
+  actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
+  check('a thief line nobody asked for is not relayed', #says() == 1)
+  actors.handlers.MP_CrimeShout({ byId = 4, cellKey = '3,4', kind = 'theft' })
+  check('no avatar here for that player: nobody shouts', #said == 1)
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('the thief\'s own client skips a relayed shout about itself',
+    src:find('local own = deps and deps.ownIdFn and data.about == deps.ownIdFn()', 1, true) ~= nil
+    and src:find('if own then return end', 1, true) ~= nil)
+  check('the client hears its own witness shout and tells quests.lua',
+    plsrc:find("if rec == 'thief' and not mp.isSystem() then", 1, true) ~= nil
+    and plsrc:find("core.sendGlobalEvent('mpThiefShout', {})", 1, true) ~= nil
+    and gl:find('pcall(quests.noteThiefShout, core.getRealTime())', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

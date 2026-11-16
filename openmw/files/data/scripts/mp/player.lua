@@ -1891,14 +1891,23 @@ local script = {
             -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
             pcall(questbot.onResponse, data) -- OT3-404: which INFO answered the bot's click
             -- @testhook end
-            if not (mp.isSystem() and type(data) == 'table' and data.type == 'voice') then return end
+            if not (type(data) == 'table' and data.type == 'voice') then return end
             local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
-            if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' then return end
+            -- OT3-510: OUR witness shouted "Thief!" (commitCrime, theft or pickpocket: judged
+            -- here). quests.lua tags the bounty raise it comes with, and the server has the
+            -- peer's copy of a witness shout it for everyone else near.
+            if rec == 'thief' and not mp.isSystem() then
+                core.sendGlobalEvent('mpThiefShout', {})
+                return
+            end
+            if not mp.isSystem() then return end
+            -- 'thief': a witness the peer told to shout at an avatar (actors.lua MP_CrimeShout)
+            if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' and rec ~= 'thief' then return end
             pcall(function()
                 for _, info in ipairs(core.dialogue.voice.records[rec].infos) do
                     if info.id == data.infoId then
                         if info.sound then
-                            core.sendGlobalEvent('mpVoiceNote', { actor = data.actor, file = info.sound, text = info.text })
+                            core.sendGlobalEvent('mpVoiceNote', { actor = data.actor, file = info.sound, text = info.text, rec = rec })
                         end
                         return
                     end

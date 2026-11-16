@@ -418,18 +418,44 @@ local function diffFactions()
     factionsSeeded = true
 end
 
+-- OT3-510: "THIEF!" OUT LOUD. Our engine's witness shouted at our theft (player.lua
+-- DialogueResponse 'thief'); the raise that theft made is tagged kind 'theft', and the server has
+-- the peer's copy of a witness shout it for everyone else near. The shout and the raise land in
+-- either order (the voice event reaches this global script a frame or two after the engine
+-- raised the bounty, and the raise is polled once a second), so whichever comes second does it:
+-- a raise sent untagged is re-sent at the same figure with the tag (base = that figure, so the
+-- server reads no change). The server shouts once per raise and only with one behind it.
+local THIEF_TAG_S = 2
+local thiefHeardAt = nil -- a shout not yet matched with a raise
+local lastRaise = nil -- { at, level, tagged }: the newest raise we sent
+
 local function diffCrime()
     local player = playerObj()
     if not player then return end
     local level = types.Player.getCrimeLevel(player)
     if level == bounty then return end
     local first = bounty == nil
+    local raised = not first and level > bounty
     bounty = level
     if not first then
+        local now = core.getRealTime()
+        local kind = nil
+        if raised and thiefHeardAt and now - thiefHeardAt <= THIEF_TAG_S then kind = 'theft' end
+        if raised then thiefHeardAt = nil; lastRaise = { at = now, level = level, tagged = kind ~= nil } end
         -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
         -- peer-reported raise in flight is read relative to it, not as a drop.
-        outbox.send('CrimeUpdate', { bounty = level, base = serverBounty })
+        outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })
     end
+end
+
+function quests.noteThiefShout(now)
+    local r = lastRaise
+    if r and not r.tagged and now - r.at <= THIEF_TAG_S and bounty == r.level then
+        r.tagged = true
+        outbox.send('CrimeUpdate', { bounty = r.level, base = r.level, kind = 'theft' })
+        return
+    end
+    thiefHeardAt = now
 end
 -- The newest server statement of our own bounty (echo, restore, PlayerCrime total).
 function quests.noteServerBounty(n)

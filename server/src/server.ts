@@ -1197,6 +1197,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
+  quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
   world.talkedBeforeDrop = (refKey, player) => quests.takeDroppedTalk(refKey, player.charId); // OT3-278 outbox
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   world.onDeathCredit = (ck, ref, witnesses, kill) => {

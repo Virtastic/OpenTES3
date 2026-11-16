@@ -1609,6 +1609,8 @@ local eventHandlers = {
     MP_PhaseShift = function(data) toPlayer('MP_PhaseShift', data) end,
     MP_PartyUpdate = function(data) toPlayer('MP_PartyUpdate', data) end, -- OT3-114
     mpVoiceNote = function(data) pcall(actors.noteVoice, data) end, -- OT3-278 (peer only)
+    -- OT3-510: our own witness shouted "Thief!"; quests.lua tags the bounty raise with it.
+    mpThiefShout = function() if not mp.isSystem() then pcall(quests.noteThiefShout, core.getRealTime()) end end,
     -- OT3-278: each player puppet's 10 s drift summary; merged into one key for the page's
     -- telemetry line (drift.lua). Kept per id until the next merge, at most once a window.
     mpPuppetDrift = function(data)

@@ -2501,6 +2501,10 @@ export class WorldState {
       // OT3-278: a combat voice the peer's own AI picked (not a scripted Say); viewers seeing
       // one stop rolling their own (actors.lua mayRollVoice). Only ever true or absent.
       if (body.get('voice') === true) out['voice'] = true; else delete out['voice'];
+      // OT3-510: the player a "Thief!" is about; their own engine already played its witness's
+      // shout, so their client skips this one. A player id only.
+      const about = body.get('about');
+      if (typeof about === 'number' && Number.isInteger(about) && about > 0) out['about'] = about; else delete out['about'];
     }
     this.relayActor(cellKey, player.id, name, out, ref.key);
   }

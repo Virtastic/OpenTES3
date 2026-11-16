@@ -295,6 +295,9 @@ export interface Config {
      *  KNOWN guard (one that arrested someone, or listed in content-table `guards`). enforce
      *  refuses the rest; observe (default) counts and logs them. */
     fineGuardCheck: 'enforce' | 'observe';
+    /** OT3-510: a theft the thief's own client reported (a bounty raise tagged 'theft') makes the
+     *  peer's witness shout "Thief!" for everyone near (core/quests.ts thiefShout). Default on. */
+    thiefShout?: boolean;
     respawnCellKey: string;
     respawnX: number;
     respawnY: number;
@@ -1035,6 +1038,7 @@ function validate(t: Tree): Config {
     },
     rules: {
       fineGuardCheck: optEnum(t, 'rules', 'fineGuardCheck', ['enforce', 'observe'] as const, 'observe'),
+      thiefShout: optBool(t, 'rules', 'thiefShout', true),
       respawnCellKey: reqStr(t, 'rules', 'respawnCellKey'),
       respawnX: reqSignedNum(t, 'rules', 'respawnX'),
       respawnY: reqSignedNum(t, 'rules', 'respawnY'),

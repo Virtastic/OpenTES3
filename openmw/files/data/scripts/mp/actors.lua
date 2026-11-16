@@ -1462,6 +1462,11 @@ end
 -- cannot flood the cell. Never a player's avatar (their own engine voices them).
 local VOICE_GAP_S = 2
 local voiceAt = {}
+-- OT3-510: refKey -> { about = playerId, at }: a witness told to shout "Thief!" (MP_CrimeShout)
+-- whose line has not come back from the engine yet.
+local THIEF_PENDING_S = 2
+local thiefSeen = { 0, 0 } -- viewer: { relayed thief lines played, ones about ourselves skipped }
+local pendingThief = {}
 function actors.noteVoice(d)
     local obj = type(d) == 'table' and d.actor or nil
     if not (mp.isSystem() and obj and obj:isValid() and type(d.file) == 'string') then return end
@@ -1470,11 +1475,47 @@ function actors.noteVoice(d)
     if not (cellKey and held[cellKey]) then return end
     local now = core.getRealTime()
     local key = refKeyOf(obj)
+    local about = nil
+    if d.rec == 'thief' then
+        -- Only the shout the server asked for (and whose thief already heard their own).
+        local p = pendingThief[key]
+        pendingThief[key] = nil
+        if not (p and now - p.at <= THIEF_PENDING_S) then return end
+        about = p.about
+    end
     if voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
     voiceAt[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
-        text = type(d.text) == 'string' and d.text or nil, voice = true }, obj)
+        text = type(d.text) == 'string' and d.text or nil, voice = true, about = about }, obj)
     if body then mp.sendEvent('ActorSay', body) end
+end
+
+-- OT3-510: "THIEF!" FOR THE BYSTANDERS. A theft is judged on the thief's own client, where its
+-- witness shouted to that player alone. The server, seeing the theft's bounty raise, asks the
+-- peer: the NPC nearest that player's avatar here (within fAlarmRadius, alive, not a player's
+-- body) says 'thief', its engine picks the line (DialogueManager::say), and the line comes back
+-- through player.lua DialogueResponse -> noteVoice as an ordinary ActorSay for every viewer.
+actors.handlers.MP_CrimeShout = function(data)
+    if not (mp.isSystem() and type(data) == 'table' and type(data.byId) == 'number') then return end
+    local thief = deps and deps.playerObjOf and deps.playerObjOf(data.byId) or nil
+    if not (thief and thief:isValid()) then return end
+    local cellKey = actors.cellKeyOfObj(thief)
+    if not (cellKey and held[cellKey]) then return end
+    local now = core.getRealTime()
+    for k, p in pairs(pendingThief) do if now - p.at > THIEF_PENDING_S then pendingThief[k] = nil end end
+    local radius = tonumber(core.getGMST('fAlarmRadius')) or 2000
+    local best, bestD = nil, nil
+    for _, obj in ipairs(cellActors(cellKey)) do
+        local ok, d = pcall(function()
+            if not types.NPC.objectIsInstance(obj) or types.Actor.isDead(obj) then return nil end
+            if deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return nil end
+            return (obj.position - thief.position):length()
+        end)
+        if ok and d and d <= radius and (not bestD or d < bestD) then best, bestD = obj, d end
+    end
+    if not best then return end
+    pendingThief[refKeyOf(best)] = { about = data.byId, at = now }
+    pcall(mp.say, best, 'thief')
 end
 
 -- Viewer side of the gate above: relayed combat voices seen (session) and per NPC (last time).
@@ -1494,6 +1535,14 @@ end
 actors.handlers.MP_ActorSay = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] or type(data.file) ~= 'string' then return end
+    -- OT3-510: a "Thief!" about us: our own engine's witness already shouted it at our theft.
+    -- Counted for the scenarios (s525): thiefSays heard here, thiefOwnSkipped about ourselves.
+    if data.about ~= nil then
+        local own = deps and deps.ownIdFn and data.about == deps.ownIdFn()
+        thiefSeen[own and 2 or 1] = thiefSeen[own and 2 or 1] + 1
+        pcall(mp.set, own and 'thiefOwnSkipped' or 'thiefSays', tostring(thiefSeen[own and 2 or 1]))
+        if own then return end
+    end
     if data.voice == true then actors.noteRelayedVoice(obj, core.getRealTime()) end
     pcall(core.sound.say, data.file, obj, (type(data.text) == 'string' and data.text ~= '') and data.text or nil)
 end
