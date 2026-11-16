@@ -65,6 +65,8 @@ local tempCounter = 0
 local opCounter = 0
 local pendingOps = {} -- opId -> {op=, itemId=, n=, key=, obj=}
 local pendingTakes = {} -- opId -> {obj=, at=}: pickups awaiting the server's answer
+local bookReads = {} -- obj.id -> {obj=, ck=, addr=, rec=, before=, at=}: a placed book open to read (OT3-600)
+local BOOK_READ_WATCH_S = 600 -- how long an open book is watched for its window's Take
 local recentPickups = {} -- obj.id -> time (belt+braces beside the byId echo skip)
 local doorPending = {} -- obj.id -> {obj=, at=}
 local containerOpenPending = {} -- obj.id -> {obj=, at=}: deferred first read, see above
@@ -620,11 +622,50 @@ local function onItemActivate(object, actor)
         -- and unreported -- the same outcome the old announce path had for it.
         return nil
     end
+    -- OT3-600: ACTIVATING A BOOK READS IT; IT IS NOT A TAKE. Book::activate is ActionRead: the
+    -- book or scroll window opens, and the item moves only if the player presses the window's
+    -- Take (a native ActionTake that no Lua handler sees). Asking the server here made READING a
+    -- take: a content book was recorded taken for the character and gone on the next cell load
+    -- though it never reached the pack, and a dropped (net) book vanished for everyone. So the
+    -- read runs natively, and objects.pollBookReads asks for the take once the book has left
+    -- the world into our pack.
+    local okB, isBook = pcall(function() return types.Book ~= nil and types.Book.objectIsInstance(object) end)
+    if okB and isBook then
+        bookReads[object.id] = { obj = object, ck = ck, addr = addr, rec = object.recordId,
+            before = packSnapshot()[object.recordId] or 0, at = core.getRealTime() }
+        return nil
+    end
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = object, at = core.getRealTime() }
     local body = objects.takeBody(object, opCounter, ck, addr)
     mp.sendEvent('ObjectTakeRequest', body)
     return false -- hold the native take until the server answers
+end
+
+-- OT3-600: the half of a book read that ends in its window's Take. The book is gone from the
+-- world (deleted: count 0, or no longer valid) and our pack holds more of it than when it was
+-- opened: that was our take, already made natively, so the server is asked now. A refusal
+-- removes the copy again (MP_ObjectTakeResult). Gone with no gain in the pack: someone else
+-- took it, or a script removed it, and there is nothing of ours to report.
+function objects.pollBookReads(now)
+    for id, r in pairs(bookReads) do
+        local okC, c = pcall(function() return r.obj:isValid() and r.obj.count or 0 end)
+        if not okC or c == 0 then
+            bookReads[id] = nil
+            local gained = (packSnapshot()[r.rec] or 0) - r.before
+            if gained > 0 then
+                opCounter = opCounter + 1
+                pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained } }
+                local body = { opId = opCounter, cellKey = r.ck }
+                for k, v in pairs(r.addr) do body[k] = v end
+                body.itemId = worldmp.toNet(r.rec)
+                body.n = math.floor(gained)
+                mp.sendEvent('ObjectTakeRequest', body)
+            end
+        elseif now - r.at > BOOK_READ_WATCH_S then
+            bookReads[id] = nil -- read and put down, long ago
+        end
+    end
 end
 
 
@@ -1459,10 +1500,31 @@ handlers.MP_ObjectTakeResult = function(data)
             deps.noticeFn(why[tostring(data.reason or '')] or 'You cannot take that right now.')
         end
         if data.reason == 'absent_in_phase' then phaseRefused(op.obj) end
+        -- OT3-600: a book's take was made natively before the ask: the copy goes back out of
+        -- the pack (the world copy returns with the cell's next load; a net one was someone else's).
+        if op.taken then
+            local player = deps.playerFn()
+            local okR, err = pcall(function()
+                local item = types.Actor.inventory(player):find(op.taken.rec)
+                if item then item:remove(math.min(op.taken.n, item.count)) end
+            end)
+            print(string.format('[mp] book take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
+                guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
+        end
         return -- the relayed ObjectDelete tidies the view if somebody else took it
     end
     local player = deps.playerFn()
     local obj = op.obj
+    if op.taken then
+        -- OT3-600: the window's Take already ran; only the net bookkeeping is left.
+        local netId = obj and objIdToNet[obj.id]
+        if netId then
+            recentTakes[netId] = core.getRealTime()
+            netToObj[netId] = nil
+            objIdToNet[obj.id] = nil
+        end
+        return
+    end
     if not player or not obj or not obj:isValid() then return end
     recentPickups[obj.id] = core.getRealTime() -- the cell frame's deleted list must not remove it twice
     local netId = objIdToNet[obj.id]
@@ -2488,6 +2550,7 @@ function objects.tick(now)
     for opId, op in pairs(pendingTakes) do
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
     end
+    guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
     -- OT3-278: a spawn whose answer never came and whose object is gone: the ack and the refusal
     -- both do nothing for an invalid object, and the row was kept for the life of the session.
     for tempId, obj in pairs(pendingSpawns) do
@@ -2626,6 +2689,7 @@ function objects.reset()
     pendingOps = {}
     recentPickups = {}
     pendingTakes = {}
+    bookReads = {} -- OT3-600
     doorPending = {}
     containerOpenPending = {}
     scriptItemOps = {}

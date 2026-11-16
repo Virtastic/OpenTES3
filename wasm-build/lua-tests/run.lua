@@ -11472,6 +11472,112 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-600: activating a book READS it (ActionRead opens the window); only the window's Take
+-- moves it. Asking the server on the activation made reading a take: the book was gone for the
+-- character on the next cell load (a dropped one for everybody) though it never reached the pack.
+print('objects.lua -- reading a placed book is not a take; its window\'s Take is (OT3-600)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.isCarriable = function() return true end
+  ty.Book = { objectIsInstance = function(o) return o.book == true end }
+  ty.Miscellaneous = { objectIsInstance = function(o) return o.book ~= true end }
+  local pack = {}
+  local removed = {}
+  ty.Actor.inventory = function()
+    return {
+      getAll = function() return pack end,
+      find = function(_, rec)
+        for _, it in ipairs(pack) do
+          if it.recordId == rec then
+            return { count = it.count, remove = function(_, n) removed[#removed + 1] = rec .. 'x' .. n; it.count = it.count - n end }
+          end
+        end
+      end,
+    }
+  end
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(t, fn) handlers[#handlers + 1] = fn end }
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return 'seyda neen, census and excise warehouse' end, noticeFn = function() end })
+  check('the pickup veto is armed', #handlers > 0)
+  local activate = handlers[1]
+  local function takes()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectTakeRequest' then out[#out + 1] = e.body end end
+    return out
+  end
+  local function mk(id, rec, book)
+    local o = { id = id, recordId = rec, count = 1, contentFile = 'morrowind.esm', book = book }
+    o.isValid = function() return true end
+    return o
+  end
+
+  -- an ordinary item is still a request, held until the answer
+  local bucket = mk('b1', 'misc_com_bucket_01', false)
+  check('a misc item: the native take is held', activate(bucket, me) == false)
+  check('...and asked for', #takes() == 1 and takes()[1].itemId == 'misc_com_bucket_01')
+
+  -- a book: read natively, nothing asked
+  local log = mk('k1', 'bk_warehouse_log', true)
+  check('a book: the activation runs natively (the read window)', activate(log, me) == nil)
+  check('...and reading asks the server for nothing', #takes() == 1)
+  objects.pollBookReads(1)
+  check('still open, still in the world: nothing asked', #takes() == 1)
+  -- closed without taking, long after: the watch lets go and never asks
+  objects.pollBookReads(1 + 601)
+  log.count = 0
+  pack = { { recordId = 'bk_warehouse_log', count = 1 } }
+  objects.pollBookReads(700)
+  check('a read put down and forgotten is never reported as a take', #takes() == 1)
+
+  -- the window's Take: the book left the world and our pack holds one more
+  pack = {}
+  local log2 = mk('k2', 'bk_warehouse_log', true)
+  activate(log2, me)
+  log2.count = 0
+  pack = { { recordId = 'bk_warehouse_log', count = 1 } }
+  objects.pollBookReads(2)
+  local t = takes()
+  check('the Take is asked for once the book is in the pack', #t == 2 and t[2].ref == log2
+    and t[2].itemId == 'bk_warehouse_log' and t[2].n == 1 and t[2].cellKey == 'seyda neen, census and excise warehouse')
+  objects.pollBookReads(3)
+  check('...once', #takes() == 2)
+  -- the server agrees: the read window is NOT reopened (no second activation is run)
+  objects.handlers.MP_ObjectTakeResult({ opId = t[2].opId, ok = true })
+  check('granted: nothing removed', #removed == 0)
+
+  -- the server refuses: the native copy leaves the pack again
+  local log3 = mk('k3', 'bk_warehouse_log', true)
+  activate(log3, me)
+  log3.isValid = function() return false end
+  pack = { { recordId = 'bk_warehouse_log', count = 2 } }
+  objects.pollBookReads(4)
+  local t3 = takes()[3]
+  check('a second copy taken (one already held) is still seen', t3 ~= nil and t3.n == 1)
+  objects.handlers.MP_ObjectTakeResult({ opId = t3 and t3.opId, ok = false, reason = 'gone' })
+  check('refused: the copy is removed from the pack', removed[1] == 'bk_warehouse_logx1', tostring(removed[1]))
+
+  -- gone from the world with no gain: someone else's take, nothing to report
+  local log4 = mk('k4', 'bk_warehouse_log', true)
+  activate(log4, me)
+  log4.count = 0
+  objects.pollBookReads(5)
+  check('gone with no gain in the pack: not ours, nothing asked', #takes() == 3)
+
+  local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('the tick polls the open books', src:find("guard.step('objects.bookReads', function() objects.pollBookReads(now) end)", 1, true) ~= nil)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check("takeref '*' skips books", gl:find("arg == '*' and not isBook and", 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-314: a completed barter is reported once, at the close, with the player's side whole.
 print('objects.lua -- BarterDone at the close of a Barter window (OT3-314)')
 do

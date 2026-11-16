@@ -16,10 +16,15 @@
 //   3. A still holds its copy (nothing was taken back), and A taking it AGAIN is refused: the
 //      ref is gone for A (doc.taken) though not for B.
 //
-// takeref is a test hook added with this scenario (player.lua + global.lua, @testhook-gated):
-// it needs an engine rebake before this runs. '*' picks the nearest UNOWNED carriable content
-// item first (an owned one is a theft, which is s125's business, not this); the census office
-// is used because a fresh boot is guaranteed to stand among placed items there.
+// takeref is a test hook added with this scenario (player.lua + global.lua, @testhook-gated).
+//
+// THE CELL (OT3-600). This used to run in the Census and Excise Office with takeref:'*'. That
+// office is the chargen sanctuary (shared.isChargenCell): a pickup there is native and local by
+// design and never reaches the server, so it could not test OT3-165 at all. And the one unowned
+// item there is the chargen stats sheet, a BOOK: activating a book reads it (the scroll window),
+// so the take never landed (sweep 4: '0 -> 0' twice, no server line). The Census and Excise
+// Warehouse next door is an ordinary cell with two unowned buckets (Morrowind.esm, no owner, no
+// script): a plain carriable content item, taken through the server like any other.
 // RETAIL DATA REQUIRED.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -28,7 +33,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const STEP = 30_000;
-const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Office' };
+const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
+const ITEM = 'misc_com_bucket_01'; // both of the warehouse's buckets are unowned
 
 async function countOf(c, id) {
   await c.eval("if (window.omw.state) window.omw.state.count = null; 'cleared';");
@@ -61,9 +67,10 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name} settled`);
 
   // --- 1. A takes it.
-  const pick = await takeRef(a, '*');
+  const pick = await takeRef(a, ITEM);
   ctx.log(`A picked ${JSON.stringify(pick)}`);
-  assert.ok(pick.id && pick.rec, `no placed content item to take in the census office: ${JSON.stringify(pick)}`);
+  assert.ok(pick.id && pick.rec, `no placed ${ITEM} to take in the warehouse: ${JSON.stringify(pick)}`);
+  assert.equal(pick.owned, false, `the ${ITEM} picked is owned (a theft is s125's business): ${JSON.stringify(pick)}`);
   // `before` is what A held of it at the moment of the pick, read by the hook itself.
   const aGot = await countReaches(ctx, a, pick.rec, pick.before + 1);
   assert.equal(aGot, pick.before + 1, `A's take of ${pick.rec} never landed (${pick.before} -> ${aGot})`);

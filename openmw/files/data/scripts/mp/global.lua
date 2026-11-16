@@ -3655,8 +3655,11 @@ local eventHandlers = {
                     return obj.contentFile ~= nil and types.Item.objectIsInstance(obj) and types.Item.isCarriable(obj)
                 end)
                 -- '*' skips loose coins: every character carries gold, so a count proves nothing.
+                -- And books (OT3-600): activating one reads it; only its window's Take moves it.
+                local isBook = false
+                pcall(function() isBook = types.Book.objectIsInstance(obj) end)
                 local match = ok and carry and (wantObj and obj.id == wantObj
-                    or (not wantObj and ((arg == '*' and not tostring(obj.recordId):match('^gold_')) or obj.recordId == arg)))
+                    or (not wantObj and ((arg == '*' and not isBook and not tostring(obj.recordId):match('^gold_')) or obj.recordId == arg)))
                 if match then
                     local owned = false
                     pcall(function() owned = obj.owner ~= nil and (obj.owner.recordId ~= nil or obj.owner.factionId ~= nil) end)
