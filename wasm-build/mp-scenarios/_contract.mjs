@@ -12,6 +12,8 @@
 //     take:  { npc, steps, quest, stage, gets?: [[item, n]] }   (null: the join took it)
 //     work:  async (ctx, c, h) => ...    -- what the player does between taking and handing in
 //     hand:  { npc, steps, stage, takes?: [[item, n]], gets?: [[item, n]] }
+//     dress?: async (ctx, c) => ...      -- after the join and after the relog: what a member
+//                                           must wear to be spoken to (the Legion's uniform)
 //     peerless?: true }                  -- no sim peer needed
 // and run() does, for the two characters A and B standing in `cell`:
 //   1. both talk to the joiner AT ONCE (a conversation is not a lock, OT3-155) and join by the
@@ -155,6 +157,7 @@ export async function run(ctx, spec) {
   // --- 1. both join, talking to the joiner at once.
   const real = await Promise.all([joinFaction(ctx, a, spec, 0), joinFaction(ctx, b, spec, Math.PI)]);
   ctx.log(`ok: both joined ${spec.faction} (${real.map((x) => (x ? 'real dialogue' : 'faction: hook')).join(', ')})`);
+  if (spec.dress) for (const c of [a, b]) await spec.dress(ctx, c);
 
   // --- 2. both take the contract.
   await takeContract(ctx, a, spec, 0);
@@ -180,6 +183,7 @@ export async function run(ctx, spec) {
   // --- 5. fresh logins.
   a = await relogFresh(ctx, a, label('a'), boot);
   b = await relogFresh(ctx, b, label('b'), boot);
+  if (spec.dress) for (const c of [a, b]) await spec.dress(ctx, c);
   assert.equal(await stageOf(a, t.quest), f.stage, 'A came back without the finished contract');
   assert.equal(await stageOf(b, t.quest), t.stage, "B came back with A's progress, or lost its own");
   for (const c of [a, b]) assert.ok(await joined(c, spec.faction), `${c.name} came back outside ${spec.faction}`);
