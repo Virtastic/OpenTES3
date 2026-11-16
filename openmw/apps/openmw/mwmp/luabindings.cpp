@@ -981,6 +981,16 @@ namespace MWMP
             }
             return out;
         };
+        // OT3-451: the actors an avatar murdered here since the last call (GObjects; peer).
+        api["takeMurders"] = [](sol::this_state state, const sol::object& obj) {
+            sol::table out(state, sol::create);
+            if (!obj.is<MWLua::Object>())
+                return out;
+            int i = 1;
+            for (const ESM::RefNum victim : takeMurdersFor(obj.as<MWLua::Object>().id()))
+                out[i++] = MWLua::GObject(victim);
+            return out;
+        };
         // The guards that reached a wanted avatar since the last call (AiPursue on the peer
         // records instead of opening a dialogue nobody is there to see). Global context only:
         // the caller is global.lua's avatar tick, and the objects come back as GObjects.
@@ -1245,6 +1255,13 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             grantOnDeath(obj.as<MWLua::Object>().id());
+        };
+        // OT3-451: the server granted this character OnMurder on `obj` (ActorOnMurder): the
+        // murderer's client reads OnMurder once on its copy (statsextensions.cpp OpOnMurder).
+        api["grantOnMurder"] = [](const sol::object& obj) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            grantOnMurder(obj.as<MWLua::Object>().id());
         };
         // s214 diagnostics: the engine's view of a granted body, logged as one line: is its
         // script in LocalScripts (and if not, the evident reason), does it run here, the GUI

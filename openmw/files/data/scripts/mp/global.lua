@@ -3844,6 +3844,7 @@ return guard.script({
                 local now = core.getRealTime()
                 tickStep('droppedInboundTick', function() droppedInboundTick(now) end)
                 tickStep('av.scriptNotesTick', av.scriptNotesTick) -- backlog 213/214/216: what player-gated scripts did here
+                tickStep('av.avatarMurderTick', av.avatarMurderTick) -- OT3-451: before actors.tick (PeerMurder ahead of ActorDeath)
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)
                 tickStep('quests.tick', function() quests.tick(now) end)

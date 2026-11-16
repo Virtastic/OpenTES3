@@ -1233,6 +1233,16 @@ namespace MWScript
                     auto& stats = ptr.getClass().getCreatureStats(ptr);
                     value = stats.hasBeenMurdered();
 
+                    // OT3-451: a murder happens on the peer, so a client's copy never has the
+                    // flag; the murderer's client holds the server's grant (ActorOnMurder ->
+                    // grantOnMurder) instead. A bystander's client has none and reads 0.
+                    if (!value && MWMP::isClient() && ptr.isInCell())
+                    {
+                        value = MWMP::takeOnMurderGrant(ptr.getCellRef().getRefNum());
+                        if (value)
+                            Log(Debug::Info) << "[mp] OnMurder taken: " << ptr.getCellRef().getRefId();
+                    }
+
                     if (value)
                     {
                         stats.clearHasBeenMurdered();

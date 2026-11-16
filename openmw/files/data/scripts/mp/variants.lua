@@ -305,6 +305,15 @@ function variants.phaseOf(obj)
     return v and v.phase or nil
 end
 
+-- OT3-451: the original a variant body stands for, and its cell key (nil for any other body).
+-- A murder on a fork is reported on the original, the ref every client's copy shares.
+function variants.originalOf(obj)
+    local ok, id = pcall(function() return obj.id end)
+    local v = ok and byObj[id] or nil
+    if v and v.orig then return v.orig, v.cellKey end
+    return nil
+end
+
 -- The variant an incoming body names: its original (`ref`, a GameObject) plus `vphase`. nil when
 -- this peer has no such variant -- never the original: a hit meant for phase K must not land on
 -- the copy every other phase sees.

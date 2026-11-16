@@ -237,6 +237,11 @@ namespace MWMP
     };
     void recordCrime(ESM::RefNum avatar, int bounty, std::string kind, std::string faction = {});
     std::vector<Crime> takeCrimesFor(ESM::RefNum avatar);
+    /** OT3-451: an avatar MURDERED `victim` here (reportCrime OT_Murder sets the victim's
+     *  murdered flag on THIS engine only). The peer's scripts forward it (PeerMurder) so the
+     *  murderer's client, and only it, reads OnMurder on its copy of the victim. */
+    void recordMurder(ESM::RefNum avatar, ESM::RefNum victim);
+    std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar);
 
     /** CLIENT ONLY. While a peer simulates the cell the player stands in, the player's own
      *  Summon effects must not spawn a creature here: the same effect reaches the avatar
@@ -467,6 +472,12 @@ namespace MWMP
      *  a client without a grant reads OnDeath as 0. */
     void grantOnDeath(ESM::RefNum ref);
     bool takeOnDeathGrant(ESM::RefNum ref);
+    /** OT3-451: ONMURDER FOR THE MURDERER. The murder is committed on the peer, so a client's
+     *  copy of the victim never has the murdered flag; the server grants it to the murderer's
+     *  client only (ActorOnMurder). Like the flag it stands for, the grant waits until a script
+     *  reads OnMurder on that ref (bounded, oldest dropped first; no time limit). */
+    void grantOnMurder(ESM::RefNum ref);
+    bool takeOnMurderGrant(ESM::RefNum ref);
     /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
     bool hasOnDeathGrant(ESM::RefNum ref);
     /** s214 diagnostics: true once per stored grant on `ref` and trace point `bit` (a power of

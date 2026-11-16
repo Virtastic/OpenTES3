@@ -13,6 +13,7 @@ local json = require('scripts.mp.json')
 local net = require('scripts.mp.net')
 local objects = require('scripts.mp.objects')
 local actors = require('scripts.mp.actors')
+local variants = require('scripts.mp.variants') -- OT3-451: a murdered fork reports its original
 local worldmp = require('scripts.mp.world')
 local quests = require('scripts.mp.quests')
 local reconcile = require('scripts.mp.reconcile')
@@ -1035,6 +1036,36 @@ function M.dispatchNote(n)
     end
 end
 
+-- OT3-451: MURDERS. reportCrime(OT_Murder) sets the murdered flag on the peer's copy of the
+-- victim only; the server grants OnMurder to the murderer's client (ActorOnMurder). Run every
+-- frame BEFORE actors.tick (global.lua): the kill records the murder in the same engine call
+-- that kills, so PeerMurder leaves ahead of that death's ActorDeath and the murderer's grant
+-- is stored before its OnDeath grant ("if OnDeath == 1 / if OnMurder == 1", the Redoran
+-- councillors). Content refs only (a fork's variant as its original): every vanilla OnMurder
+-- reader is placed in the ESMs.
+local function avatarMurderTick()
+    if not mp.isSystem() or not mp.takeMurders then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local okm, victims = pcall(mp.takeMurders, p.obj)
+            if okm and victims then
+                for _, v in ipairs(victims) do
+                    -- A peaceful story NPC's fight is a fork (OT3-270): the victim is the
+                    -- phase's variant, reported as the original the clients' copies share.
+                    local okv, ref, cellKey = pcall(function()
+                        local orig, ck = variants.originalOf(v)
+                        if orig then return orig, ck end
+                        if v:isValid() and v.contentFile then return v, actors.cellKeyOfObj(v) end
+                    end)
+                    if okv and ref and cellKey then
+                        mp.sendEvent('PeerMurder', { ref = ref, cellKey = cellKey, by = id })
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- ARREST. A guard that reaches a wanted avatar on the peer cannot open a dialogue nobody is
 -- there to see; the engine records the reach (mwmp/puppets.hpp recordArrest) and this hands
 -- it to the server for the owner's client, which opens the dialogue with ITS copy of the
@@ -1355,6 +1386,7 @@ M.avatarEffectsTick = avatarEffectsTick
 M.localSummonsTick = localSummonsTick
 M.scriptNotesTick = scriptNotesTick
 M.avatarArrestTick = avatarArrestTick
+M.avatarMurderTick = avatarMurderTick
 M.AVATAR_POLICY_EVERY = AVATAR_POLICY_EVERY
 M.pushAvatarPolicy = pushAvatarPolicy
 

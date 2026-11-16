@@ -188,3 +188,28 @@ test('sendOnDeath: only with the table shipped, each credited human once, never 
   assert.deepEqual(sentOf(b, 'ActorOnDeath'), []);
   assert.deepEqual(sentOf(peerP, 'ActorOnDeath'), []);
 });
+
+// ---------------------------------------------------------------- PeerMurder (unit, OT3-451)
+
+test('OnMurder goes to the murderer the peer names, nobody else; a human cannot forge it', () => {
+  const players = new Map<number, Player>();
+  const roster = { get: (id: number) => players.get(id), inWorld: () => [...players.values()] } as unknown as Roster;
+  const peerP = fake(99, '0,0', true);
+  const a = fake(1, '0,0'), b = fake(2, '0,0');
+  for (const p of [peerP, a, b]) players.set(p.id, p);
+  const q = new Quests({ roster } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
+  const V = { __refnum: { index: 9, contentFile: 0 } };
+
+  q.handleEvent(peerP, 'PeerMurder', ev({ ref: V, cellKey: 'ald-ruhn, athyn sarethi', by: 1 }));
+  assert.deepEqual(sentOf(a, 'ActorOnMurder'), [{ ref: V, cellKey: 'ald-ruhn, athyn sarethi' }]);
+  assert.deepEqual(sentOf(b, 'ActorOnMurder'), [], 'a bystander in the same cell gets nothing');
+
+  q.handleEvent(a, 'PeerMurder', ev({ ref: V, cellKey: '0,0', by: 2 })); // a human cannot
+  q.handleEvent(peerP, 'PeerMurder', ev({ ref: V, cellKey: '0,0' })); // no causer
+  q.handleEvent(peerP, 'PeerMurder', ev({ ref: V, cellKey: '0,0', by: 77 })); // gone
+  q.handleEvent(peerP, 'PeerMurder', ev({ cellKey: '0,0', by: 2 })); // no ref
+  assert.equal(sentOf(a, 'ActorOnMurder').length, 1);
+  assert.deepEqual(sentOf(b, 'ActorOnMurder'), []);
+  assert.deepEqual(sentOf(peerP, 'ActorOnMurder'), []);
+});

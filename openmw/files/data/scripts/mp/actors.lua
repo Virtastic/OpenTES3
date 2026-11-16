@@ -1756,6 +1756,16 @@ actors.handlers.MP_ActorOnDeath = function(data)
     end
 end
 
+-- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder
+-- happened on the peer, so only this grant lets the victim's script read OnMurder here; a
+-- bystander's client never gets one (OpOnMurder).
+actors.handlers.MP_ActorOnMurder = function(data)
+    if mp.isSystem() or not mp.grantOnMurder then return end
+    local obj = actorOf(data)
+    if obj then pcall(mp.grantOnMurder, obj) end
+    print(string.format('[mp] OnMurder granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
+end
+
 -- s214: what the Lua API knows of the body's MWScript: present, in LocalScripts (isRunning),
 -- and its locals. 'none' = no local script instance; 'error:<msg>' = the API threw.
 function actors.mwscriptState(o)

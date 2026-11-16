@@ -1332,7 +1332,13 @@ namespace MWMechanics
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
 
         if (type == OT_Murder && !victim.isEmpty())
+        {
             victim.getClass().getCreatureStats(victim).notifyMurder();
+            // OT3-451: that flag is this engine's; an avatar's murder is forwarded so the
+            // murderer's client (which runs the victim's client-class script) reads OnMurder.
+            if (MWMP::isAvatar(player.getCellRef().getRefNum()))
+                MWMP::recordMurder(player.getCellRef().getRefNum(), victim.getCellRef().getRefNum());
+        }
 
         // Bounty and disposition penalty for each type of crime
         int bounty;

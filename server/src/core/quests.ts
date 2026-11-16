@@ -121,6 +121,7 @@ export const QUEST_EVENTS = new Set([
   'ScriptStart',
   'ScriptDefaultActivate', // OT3-290: peer -> the activating player's client
   'PeerScriptStart', // OT3-292: peer -> the causing player's client
+  'PeerMurder', // OT3-451: peer -> the murderer's client (ActorOnMurder)
 ]);
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
@@ -392,6 +393,7 @@ export class Quests {
       case 'ScriptStart': this.scriptStart(player, body); break;
       case 'ScriptDefaultActivate': this.defaultActivate(player, body); break;
       case 'PeerScriptStart': this.peerScriptStart(player, body); break;
+      case 'PeerMurder': this.peerMurder(player, body); break;
     }
     return true;
   }
@@ -468,6 +470,26 @@ export class Quests {
     }
     // One line per death (s214 reads it): who was granted OnDeath, or that nobody was.
     log('info', 'quest.ondeath_grant', { cellKey, credited: credited.length, to, ...(bystanders.length ? { bystanders } : {}) });
+  }
+
+  // OT3-451: ONMURDER IS THE MURDERER'S. An avatar murdered an NPC on the peer, the only engine
+  // whose copy of the victim gets the murdered flag (reportCrime). The victim's local script is
+  // client-class for every vanilla OnMurder reader (Athyn Sarethi, the Redoran councillors), so
+  // the murderer's client -- and nobody else's -- is granted OnMurder on its copy (mwscript
+  // OpOnMurder, mp.grantOnMurder). Peer only; the causer is the peer's `by`.
+  private peerMurder(player: Player, body: LTable): void {
+    if (player.system !== true) { this.drop(player, 'PeerMurder', 'not a peer'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || !cellKey) { this.drop(player, 'PeerMurder', 'invalid shape'); return; }
+    const c = countedCauserOf(player, body, this.ctx.roster, 'PeerMurder');
+    const target = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
+    if (!target || !target.inWorld) {
+      log('warn', 'quest.onmurder_unattributed', { cellKey, ref: ref.key, source: c.source });
+      return;
+    }
+    target.peer.sendEvent('ActorOnMurder', { ...objRefToJs(ref), cellKey });
+    log('info', 'quest.onmurder_grant', { cellKey, ref: ref.key, to: target.name });
   }
 
   // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest

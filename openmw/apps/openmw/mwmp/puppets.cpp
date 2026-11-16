@@ -581,6 +581,43 @@ namespace MWMP
             static std::vector<Crime> v;
             return v;
         }
+        struct Murder
+        {
+            ESM::RefNum mAvatar;
+            ESM::RefNum mVictim;
+        };
+        std::vector<Murder>& murders()
+        {
+            static std::vector<Murder> v;
+            return v;
+        }
+    }
+
+    void recordMurder(ESM::RefNum avatar, ESM::RefNum victim)
+    {
+        if (!avatar.isSet() || !victim.isSet())
+            return;
+        if (murders().size() >= sMaxPending)
+            return;
+        murders().push_back({ avatar, victim });
+        Log(Debug::Info) << "[mp] avatar " << avatar.mIndex << " murdered " << victim.toString();
+    }
+
+    std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar)
+    {
+        std::vector<ESM::RefNum> out;
+        auto& q = murders();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->mAvatar == avatar)
+            {
+                out.push_back(it->mVictim);
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
     }
 
     namespace
@@ -1101,6 +1138,34 @@ namespace MWMP
             static std::vector<DeathGrant> v;
             return v;
         }
+        constexpr std::size_t sMaxMurderGrants = 64;
+        std::vector<ESM::RefNum>& murderGrants()
+        {
+            static std::vector<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void grantOnMurder(ESM::RefNum ref)
+    {
+        if (!ref.isSet())
+            return;
+        auto& v = murderGrants();
+        v.erase(std::remove(v.begin(), v.end(), ref), v.end());
+        if (v.size() >= sMaxMurderGrants)
+            v.erase(v.begin());
+        v.push_back(ref);
+        Log(Debug::Info) << "[mp] OnMurder grant stored: " << ref.toString();
+    }
+
+    bool takeOnMurderGrant(ESM::RefNum ref)
+    {
+        auto& v = murderGrants();
+        const auto it = std::find(v.begin(), v.end(), ref);
+        if (it == v.end())
+            return false;
+        v.erase(it);
+        return true;
     }
 
     void setScriptUsesOnActivate(std::string_view scriptId)

@@ -10573,6 +10573,37 @@ do
   end
   check('the OnDeath watch on a body gone from the scene never throws from actors.tick', okAll, tostring(err))
 
+  -- OT3-451: an OnMurder grant reaches the engine on a client for a loaded actor; never on the peer.
+  for _, system in ipairs({ false, true }) do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local envM = stubs.install({ system = system })
+    local granted = {}
+    envM.mp.grantOnMurder = function(o) granted[#granted + 1] = o end
+    local actorsM = require('scripts.mp.actors')
+    actorsM.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return '0,0' end })
+    local victim = { id = '0x1001', recordId = 'athyn sarethi', isValid = function() return true end }
+    local okM, errM = pcall(actorsM.handlers.MP_ActorOnMurder, { ref = victim, cellKey = '0,0' })
+    pcall(actorsM.handlers.MP_ActorOnMurder, { ref = { isValid = function() return false end }, cellKey = '0,0' })
+    if system then
+      check('the peer never takes an OnMurder grant', okM and #granted == 0, tostring(errM))
+    else
+      check('a client grants OnMurder on the loaded victim only', okM and #granted == 1 and granted[1] == victim, tostring(errM))
+    end
+  end
+  do
+    local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('the peer forwards an avatar\'s murders with the murderer as causer (OT3-451)',
+      av:find("pcall(mp.takeMurders, p.obj)", 1, true) ~= nil
+      and av:find("mp.sendEvent('PeerMurder', { ref = ref, cellKey = cellKey, by = id })", 1, true) ~= nil
+      and av:find("variants.originalOf(v)", 1, true) ~= nil)
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local im, ia = gl:find("tickStep('av.avatarMurderTick'", 1, true), gl:find("tickStep('actors.tick'", 1, true)
+    check('murders are drained before actors.tick, so PeerMurder leaves ahead of the ActorDeath (OT3-451)',
+      im ~= nil and ia ~= nil and im < ia)
+  end
+
   -- avatars.lua: one note that throws does not drop the rest of the batch.
   stubs.install({ system = true })
   package.loaded['scripts.mp.avatars'] = nil
