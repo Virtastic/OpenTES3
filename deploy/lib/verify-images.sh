@@ -14,12 +14,13 @@
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
 #                             content-table.json with every section the server reads,
 #                             door-links.json (load-door links, OT3-388) and cell-water.json
-#                             (interior water levels, OT3-534) each with entries, and
+#                             (interior water levels, OT3-534) and weather-regions.json
+#                             (regions and each exterior's region, OT3-582) each with entries, and
 #                             tables-stamp.json whose schema this image's server accepts
 #                             (tools/tables-schema.json) and whose content list names the masters.
 #                             MODE host: skipped (the tables are mounted on the host).
 
-OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json tables-stamp.json"
+OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json weather-regions.json tables-stamp.json"
 
 verify_engine_image() {
   local tag="$1"
@@ -65,6 +66,10 @@ verify_peer_image() {
       const cw = JSON.parse(fs.readFileSync(d + \"cell-water.json\", \"utf8\"));
       if (!cw.water || !Object.keys(cw.water).length) { console.log(\"FAIL cell-water.json has no water levels\"); process.exit(1); }
       console.log(\"ok   door-links.json \" + Object.keys(dl.links).length + \" cells, cell-water.json \" + Object.keys(cw.water).length + \" cells\");
+      // OT3-582: absent or empty, region names and region weather are judged by the bounds only.
+      const wr = JSON.parse(fs.readFileSync(d + \"weather-regions.json\", \"utf8\"));
+      if (!wr.regions || !Object.keys(wr.regions).length || !wr.cells || !Object.keys(wr.cells).length) { console.log(\"FAIL weather-regions.json has no regions or cells\"); process.exit(1); }
+      console.log(\"ok   weather-regions.json \" + Object.keys(wr.regions).length + \" regions, \" + Object.keys(wr.cells).length + \" cells\");
       const st = JSON.parse(fs.readFileSync(d + \"tables-stamp.json\", \"utf8\"));
       const sc = JSON.parse(fs.readFileSync(\"/app/tools/tables-schema.json\", \"utf8\"));
       if (!(st.schema >= sc.serverMin && st.schema <= sc.serverMax)) { console.log(\"FAIL tables-stamp.json schema \" + st.schema + \" outside \" + sc.serverMin + \"..\" + sc.serverMax); process.exit(1); }

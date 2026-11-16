@@ -19,11 +19,12 @@ test('verify-images.sh checks every table build-tables.sh builds, and the stamp'
   const built = /for f in ([^;]+); do\s*\n\s*\[ -s "\$OUT\/\$f" \]/.exec(readFileSync(build, 'utf8'))?.[1]?.trim().split(/\s+/) ?? [];
   assert.ok(built.length >= 10, `parsed the build-tables.sh list (${built.length})`);
   for (const f of [...built, 'tables-stamp.json']) assert.ok(checked.includes(f), `verify-images.sh does not check ${f}`);
-  for (const f of ['door-links.json', 'cell-water.json']) assert.ok(built.includes(f), `build-tables.sh builds ${f}`);
+  for (const f of ['door-links.json', 'cell-water.json', 'weather-regions.json']) assert.ok(built.includes(f), `build-tables.sh builds ${f}`);
 });
 
 test('verify-images.sh requires door-links.json and cell-water.json to hold entries', { skip: !existsSync(verify) && 'deploy/ absent' }, () => {
   const s = readFileSync(verify, 'utf8');
   assert.match(s, /door-links\.json has no links/);
   assert.match(s, /cell-water\.json has no water levels/);
+  assert.match(s, /weather-regions\.json has no regions or cells/); // OT3-582
 });

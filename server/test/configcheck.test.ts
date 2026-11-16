@@ -22,6 +22,7 @@ writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES
   content: [{ name: 'Morrowind.esm', size: 1, sha256: '' }, { name: 'Tribunal.esm', size: 1, sha256: '' }] }));
 writeFileSync(join(tables, 'door-links.json'), JSON.stringify({ links: { 'balmora': ['balmora, guild of mages'] }, travel: [] }));
 writeFileSync(join(tables, 'cell-water.json'), JSON.stringify({ water: { 'vivec, arena pit': 0 }, arrivals: {} }));
+writeFileSync(join(tables, 'weather-regions.json'), JSON.stringify({ regions: { 'ascadian isles region': [40, 30] }, cells: { '1,-5': 'ascadian isles region' } }));
 
 // Placeholder values only (documentation ranges, example domains).
 const CLEAN = `
@@ -316,4 +317,6 @@ test('OT3-327: door-links.json / cell-water.json missing from the tables: WARN',
   for (const f of [...PHASE_TABLE_FILES, 'content-table.json', 'tables-stamp.json']) writeFileSync(join(bare, f), readFileSync(join(tables, f)));
   assert.deepEqual(sev(run({}, 'playtest', bare).findings, 'content.door_water'), ['WARN']);
   assert.deepEqual(sev(run().findings, 'content.door_water'), ['OK']);
+  assert.deepEqual(sev(run({}, 'playtest', bare).findings, 'content.weather_regions'), ['WARN'], 'OT3-582');
+  assert.deepEqual(sev(run().findings, 'content.weather_regions'), ['OK']);
 });

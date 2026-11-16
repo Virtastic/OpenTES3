@@ -116,3 +116,167 @@ test('force() sets a region\'s weather for everyone, holder included, and persis
   await h.tick(0);
   assert.deepEqual(h.weather.currentWeather('Ashlands Region'), { current: 7 });
 });
+
+// OT3-582: region names and region weather are judged against the content's region table
+// (weather-regions.json). Before it, any client claimed any empty region's weather and invented
+// names filled the world's persisted 256-region bound.
+import { RegionTable } from '../src/core/regiontable';
+import { MAX_NEW_REGIONS_PER_ACCOUNT, PENDING_REGION_MS } from '../src/core/weather';
+import { metrics } from '../src/metrics';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpDataDir } from './helpers';
+// @ts-expect-error plain ESM tool, no types
+import { buildWeatherRegions } from '../tools/weather-regions.mjs';
+
+const BLIGHT = 7;
+const TABLE = new RegionTable({
+  // clear, cloudy, foggy, overcast, rain, thunder, ash, blight, snow, blizzard
+  regions: { 'ascadian isles region': [40, 30, 10, 10, 10, 0, 0, 0, 0, 0], 'red mountain region': [0, 0, 0, 0, 0, 0, 80, 20, 0, 0] },
+  cells: { '1,-5': 'ascadian isles region', '2,2': 'red mountain region' },
+});
+const pe = (kind: string) => metrics.protocolErrors.get({ kind }) ?? 0;
+
+function tabled(opts: { table?: RegionTable; check?: 'enforce' | 'observe' | 'off'; weather?: Record<string, { current: number }> } = {}) {
+  let now = 1_000_000;
+  const players = new Map<number, Player>();
+  const roster = { get: (id: number) => players.get(id), inWorld: () => [...players.values()] } as unknown as Roster;
+  const store = opts.weather ?? {};
+  const table = opts.table;
+  const weather = new WeatherRegions({ roster, weather: store, save: () => {}, now: () => now,
+    ...(table ? { regionTable: () => table } : {}), weatherCheck: () => opts.check ?? 'observe' });
+  const add = (id: number, cellKey?: string, account?: string) => {
+    const p = fakePlayer(id);
+    (p as { cellKey?: string }).cellKey = cellKey;
+    if (account) (p as { accountKey: string }).accountKey = account;
+    players.set(id, p);
+    return p;
+  };
+  const tick = (ms: number) => { now += ms; weather.sweepSilent(); return weather.drain(); };
+  const enter = (p: Player, region: string) => weather.changeRegion(p, new Map<string, unknown>([['region', region]]) as never);
+  const say = (p: Player, region: string, current: number) =>
+    weather.handleWeather(p, new Map<string, unknown>([['region', region], ['current', current]]) as never);
+  return { weather, add, tick, enter, say, store };
+}
+
+test('OT3-582: a region the content does not have is refused, never held, saved or replayed', async () => {
+  const h = tabled({ table: TABLE, weather: { 'Old Junk': { current: 1 } } });
+  const a = h.add(1, '1,-5');
+  const before = pe('region_unknown');
+  h.enter(a, 'Invented Region');
+  await h.tick(0);
+  assert.equal(h.weather.holderOf('Invented Region'), undefined);
+  assert.equal(h.weather.regionOf(1), undefined);
+  assert.equal(pe('region_unknown') - before, 1);
+  // A name saved before the table is nobody's region: a joiner is not handed it.
+  const j = h.add(2, '1,-5');
+  h.weather.sendSyncTo(j);
+  assert.equal(sentOf(j).filter((e) => e.name === 'WorldWeather' && e.body['region'] === 'Old Junk').length, 0);
+});
+
+test("OT3-582: a client cannot claim a real region it is not in; an honest declaration that overtakes its cell change waits for it", async () => {
+  const h = tabled({ table: TABLE });
+  const a = h.add(1, '1,-5'); // the server has A in the Ascadian Isles
+  h.enter(a, 'Red Mountain Region');
+  await h.tick(0);
+  assert.equal(h.weather.holderOf('Red Mountain Region'), undefined, 'not where the server has the player');
+  const before = pe('region_not_here');
+  await h.tick(PENDING_REGION_MS);
+  assert.equal(h.weather.holderOf('Red Mountain Region'), undefined);
+  assert.equal(pe('region_not_here') - before, 1, 'the waiting claim is dropped and counted');
+
+  // Honest: the declaration arrives first, the cell change a moment later.
+  const b = h.add(2, '1,-5');
+  h.enter(b, 'Red Mountain Region');
+  await h.tick(0);
+  assert.equal(h.weather.holderOf('Red Mountain Region'), undefined);
+  (b as { cellKey?: string }).cellKey = '2,2';
+  await h.tick(1000);
+  assert.equal(h.weather.holderOf('Red Mountain Region'), 2, 'the declaration lands with the cell change');
+  // And one where the server has it already is immediate (any case: the engine id is lowercase).
+  const c = h.add(3, '1,-5');
+  h.enter(c, 'Ascadian Isles Region');
+  await h.tick(0);
+  assert.equal(h.weather.holderOf('Ascadian Isles Region'), 3);
+});
+
+test('OT3-582: a holder saying a weather its region never rolls is counted (observe) or refused (enforce); stored weather carries on', async () => {
+  for (const check of ['observe', 'enforce'] as const) {
+    const h = tabled({ table: TABLE, check });
+    const a = h.add(1, '1,-5');
+    const b = h.add(2, '1,-5');
+    h.enter(a, 'ascadian isles region');
+    h.enter(b, 'ascadian isles region');
+    await h.tick(0);
+    assert.equal(h.weather.holderOf('ascadian isles region'), 1);
+    const heard = () => sentOf(b).filter((e) => e.name === 'WorldWeather').length;
+    const before = pe('region_weather_implausible');
+    const n = heard();
+    h.say(a, 'ascadian isles region', BLIGHT);
+    await h.tick(0);
+    assert.equal(pe('region_weather_implausible') - before, 1, check);
+    assert.equal(heard() - n, check === 'enforce' ? 0 : 1, check);
+    assert.equal(h.store['ascadian isles region']?.current, check === 'enforce' ? undefined : BLIGHT, check);
+    // A weather the region rolls is relayed.
+    h.say(a, 'ascadian isles region', 1);
+    await h.tick(0);
+    assert.equal(h.store['ascadian isles region']?.current, 1);
+  }
+  // A staff event's blight is the region's stored weather: the holder carries it on.
+  const h = tabled({ table: TABLE, check: 'enforce' });
+  const a = h.add(1, '1,-5');
+  h.enter(a, 'ascadian isles region');
+  await h.tick(0);
+  h.weather.force('ascadian isles region', BLIGHT);
+  await h.tick(0);
+  const before = pe('region_weather_implausible');
+  h.say(a, 'ascadian isles region', BLIGHT);
+  await h.tick(0);
+  assert.equal(pe('region_weather_implausible') - before, 0);
+  // Red Mountain rolls blight: plausible there.
+  const r = h.add(2, '2,2');
+  h.enter(r, 'red mountain region');
+  await h.tick(0);
+  h.say(r, 'red mountain region', BLIGHT);
+  await h.tick(0);
+  assert.equal(h.store['red mountain region']?.current, BLIGHT);
+});
+
+test('OT3-582: without a table one account cannot fill the world-wide region bound', async () => {
+  const h = tabled();
+  const a = h.add(1, '0,0', 'flooder');
+  for (let i = 0; i < MAX_NEW_REGIONS_PER_ACCOUNT + 10; i++) h.enter(a, `Invented ${i}`);
+  await h.tick(0);
+  assert.equal(h.weather.regionOf(1), `Invented ${MAX_NEW_REGIONS_PER_ACCOUNT - 1}`, 'the last admitted one');
+  // Another account still enters a region nobody declared; one already known costs nothing.
+  const b = h.add(2, '0,0', 'honest');
+  h.enter(b, 'Invented 0');
+  h.enter(b, 'Bitter Coast Region');
+  await h.tick(0);
+  assert.equal(h.weather.regionOf(2), 'Bitter Coast Region');
+});
+
+test('OT3-582: weather-regions.mjs lists each region with its chances and each exterior cell with its region', () => {
+  const sub = (name: string, data: Buffer) => { const hd = Buffer.alloc(8); hd.write(name, 0, 'latin1'); hd.writeUInt32LE(data.length, 4); return Buffer.concat([hd, data]); };
+  const z = (s: string) => Buffer.from(s + '\0', 'latin1');
+  const rec = (type: string, subs: Buffer[]) => { const body = Buffer.concat(subs); const hd = Buffer.alloc(16); hd.write(type, 0, 'latin1'); hd.writeUInt32LE(body.length, 4); return Buffer.concat([hd, body]); };
+  const cellData = (flags: number, gx = 0, gy = 0) => { const b = Buffer.alloc(12); b.writeUInt32LE(flags, 0); b.writeInt32LE(gx, 4); b.writeInt32LE(gy, 8); return b; };
+  const esm = (...r: Buffer[]) => Buffer.concat([rec('TES3', [sub('HEDR', Buffer.alloc(300))]), ...r]);
+  const dir = tmpDataDir();
+  writeFileSync(join(dir, 'A.esm'), esm(
+    rec('REGN', [sub('NAME', z('Ascadian Isles Region')), sub('FNAM', z('Ascadian Isles')), sub('WEAT', Buffer.from([40, 30, 10, 10, 10, 0, 0, 0]))]),
+    rec('CELL', [sub('NAME', z('')), sub('DATA', cellData(0x02, 1, -5)), sub('RGNN', z('Ascadian Isles Region')), sub('FRMR', Buffer.alloc(4))]),
+    rec('CELL', [sub('NAME', z('Shop')), sub('DATA', cellData(0x01)), sub('RGNN', z('Ascadian Isles Region'))]),
+  ));
+  writeFileSync(join(dir, 'B.esp'), esm(
+    rec('REGN', [sub('NAME', z('Ascadian Isles Region')), sub('WEAT', Buffer.from([10, 10, 10, 10, 10, 10, 10, 10, 10, 10]))]),
+    rec('CELL', [sub('NAME', z('')), sub('DATA', cellData(0x02, 1, -5))]), // no RGNN: keeps its region
+  ));
+  const t = buildWeatherRegions([join(dir, 'A.esm'), join(dir, 'B.esp')]);
+  assert.deepEqual(t.regions, { 'ascadian isles region': [10, 10, 10, 10, 10, 10, 10, 10, 10, 10] });
+  assert.deepEqual(t.cells, { '1,-5': 'ascadian isles region' });
+  const rt = new RegionTable(t);
+  assert.equal(rt.has('Ascadian Isles Region'), true);
+  assert.equal(rt.regionOfCell('1,-5'), 'ascadian isles region');
+  assert.equal(rt.regionOfCell('shop'), undefined);
+});

@@ -656,6 +656,13 @@ sameCellJump = "enforce"
 # (omwmp_refused_total{check="door_link"}) and let through; enforcing waits for a playtest's
 # counters to show no false positives. Cells the table does not know (mods) are never judged.
 doorLinkCheck = "observe"
+# OT3-582: a weather region holder saying a weather its region never rolls (weather-regions.json:
+# a blight storm over the Ascadian Isles), when that is not the region's stored weather (a staff
+# event, the last holder's) nor a shared ModRegion's. observe = counted
+# (omwmp_protocol_errors_total{kind="region_weather_implausible"}) and relayed; enforce = refused.
+# Region NAMES are always checked against the table (an unknown one is refused) and must be the
+# region of the exterior cell the server has the player in.
+regionWeatherCheck = "observe"
 # Global chat reaches every player, so each account may post one global line per this many
 # seconds (and never while on probation). 0 = no cooldown.
 globalChatCooldownSec = 10

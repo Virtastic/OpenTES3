@@ -13,8 +13,10 @@
 //     the epoch stays server-internal (weather has no per-object addressing to guard).
 //   * the "snapshot" is the region's last WorldWeather body, folded to global.json.
 //
-// Region membership is NOT derivable from cellKey server-side (cell->region lives in the
-// content files), so the client declares it with `WorldRegionChange {region}`.
+// The client declares its region with `WorldRegionChange {region}`. OT3-582: with the content's
+// region table (weather-regions.json) the server checks the declaration: the region must exist and
+// be the region of the exterior cell the server has the player in (a declaration that arrives
+// before its cell change waits for it, PENDING_REGION_MS).
 
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import { Authority } from './authority';
@@ -23,17 +25,24 @@ import type { WeatherState } from '../persist/cellstore';
 import { log } from '../log';
 import { metrics } from '../metrics';
 import type { PlayerDoc } from '../persist/playerstore';
+import type { RegionTable } from './regiontable';
 
 const MAX_REGION = 64;
 const MAX_WEATHER_ID = 255;
-// Regions cannot be validated: cell->region lives in the content files and this server never
-// reads them, so a client is free to declare regions that do not exist -- the same hole the
+// Without the region table (OT3-582, weather-regions.json: an image built without game data)
+// regions cannot be validated, so a client is free to declare regions that do not exist -- the same hole the
 // per-session cell bound closes in net/connection.ts. It is WORSE here. A cell key costs a
 // session an authority entry; a region costs the WORLD a row in global.json that is written
 // to disk and replayed to every future joiner, one WorldWeather event each. So the bound is
 // global rather than per-session. Vanilla plus both expansions is a dozen or so regions and
 // the largest landmass mods add tens: 256 is far above honest play and far below harm.
 const MAX_REGIONS = 256;
+// OT3-582: without a region table one account could fill MAX_REGIONS alone with invented names.
+// Vanilla plus both expansions has ~22 regions; this many NEW regions (ones nobody declared before) per account
+// and server run, then refused.
+export const MAX_NEW_REGIONS_PER_ACCOUNT = 32;
+// OT3-582: a declaration whose cell change has not arrived yet waits this long for it.
+export const PENDING_REGION_MS = 10_000;
 // #53: the holder re-says its weather every ~60 s (world.lua tickWeather). A holder that has
 // said nothing for three of those is indoors (the engine stops the outdoor weather sim in an
 // interior, and the client only declares REGION changes, never cell ones here), so the region
@@ -55,6 +64,10 @@ interface WeatherCtx {
   docs?: { getCached(charId: string): PlayerDoc | undefined; update(charId: string, fn: (doc: PlayerDoc) => void): void };
   // OT3-273: whose world this player sees (the party anchor's character while following).
   viewCharOf?: (p: Player) => string | undefined;
+  // OT3-582: the content's regions (weather-regions.json); absent = judged by the bounds only.
+  regionTable?: () => RegionTable | undefined;
+  // OT3-582: [limits] regionWeatherCheck (absent = 'observe').
+  weatherCheck?: () => 'enforce' | 'observe' | 'off';
 }
 
 // OT3-278: a character's own sky overrides. Bounded per character (the shared MAX_REGIONS bound
@@ -101,6 +114,10 @@ export class WeatherRegions {
   // region -> when its holder last sent WorldWeather (or was granted); #53 silence clock.
   private lastSaidAt = new Map<string, number>();
   private readonly now: () => number;
+  // OT3-582: accountKey -> regions this account was first to declare (MAX_NEW_REGIONS_PER_ACCOUNT).
+  private newBy = new Map<string, number>();
+  // OT3-582: playerId -> a declaration waiting for the cell change that puts the player there.
+  private pending = new Map<number, { region: string; at: number }>();
 
   constructor(private readonly ctx: WeatherCtx) {
     this.now = ctx.now ?? Date.now;
@@ -176,22 +193,30 @@ export class WeatherRegions {
     }
     const playerId = player.id;
     const from = this.playerRegion.get(playerId);
+    this.pending.delete(playerId);
     if (from === to) return;
-    if (!this.known.has(to)) {
-      if (this.known.size >= MAX_REGIONS) {
-        // Refuse the move outright rather than leaving the region on entry: the player stays
-        // where they were and keeps whatever authority they held, which is a consistent state.
-        if (!this.floodLogged) {
-          this.floodLogged = true;
-          log('warn', 'weather.region_flood', {
-            from: player.name, region: to, cap: MAX_REGIONS,
-            note: 'refusing new regions for this world; weather elsewhere is unaffected',
-          });
-        }
-        return;
-      }
-      this.known.add(to);
+    // OT3-582: a region the content does not have is nobody's; one that is not where the server
+    // has the player waits for the cell change (an honest declaration can overtake it).
+    const table = this.ctx.regionTable?.();
+    if (table && !table.has(to)) {
+      metrics.protocolErrors.inc({ kind: 'region_unknown' });
+      log('warn', 'weather.region_unknown', { from: player.name, region: to });
+      return;
     }
+    if (table && player.system !== true && table.regionOfCell(player.cellKey) !== to.toLowerCase()) {
+      this.pending.set(playerId, { region: to, at: this.now() });
+      return;
+    }
+    // Refuse the move outright rather than leaving the region on entry: the player stays
+    // where they were and keeps whatever authority they held, which is a consistent state.
+    if (!this.admit(to, player)) return;
+    this.enterRegion(player, to);
+  }
+
+  private enterRegion(player: Player, to: string): void {
+    const playerId = player.id;
+    const from = this.playerRegion.get(playerId);
+    if (from === to) return;
     this.playerRegion.set(playerId, to);
     this.enqueue(async () => {
       if (from) await this.authority.onLeave(playerId, from, true);
@@ -203,6 +228,7 @@ export class WeatherRegions {
   onDisconnect(playerId: number): void {
     const from = this.playerRegion.get(playerId);
     this.playerRegion.delete(playerId);
+    this.pending.delete(playerId);
     if (from) this.enqueue(() => this.authority.onLeave(playerId, from, false));
   }
 
@@ -229,6 +255,14 @@ export class WeatherRegions {
         log('warn', 'weather.dropped', { from: player.name, region: name, why: 'not the region authority' });
         return;
       }
+      if (player.system !== true && !this.plausible(name, current, next)) {
+        // OT3-582: a holder saying a weather its region never rolls (a blight storm over the
+        // Ascadian Isles) for everyone there.
+        metrics.protocolErrors.inc({ kind: 'region_weather_implausible' });
+        const enforce = this.ctx.weatherCheck?.() === 'enforce';
+        log('warn', 'weather.implausible', { from: player.name, region: name, current, next: next ?? null, refused: enforce });
+        if (enforce) return;
+      }
       const state: WeatherState = {
         current,
         ...(next !== undefined ? { next } : {}),
@@ -250,6 +284,7 @@ export class WeatherRegions {
   // from m7's 1 s tick.
   sweepSilent(): void {
     const now = this.now();
+    this.sweepPending(now);
     for (const [name, at] of this.lastSaidAt) {
       if (now - at < HOLDER_SILENCE_MS) continue;
       const holder = this.authority.holderOf(name);
@@ -264,15 +299,64 @@ export class WeatherRegions {
     }
   }
 
-  // Admit a region against the world-wide bound (see MAX_REGIONS). False = refuse.
-  private admit(name: string, from: string): boolean {
+  // OT3-582: a waiting declaration lands once the server has the player in that region, and is
+  // dropped (counted) when the cell change never comes.
+  private sweepPending(now: number): void {
+    const table = this.ctx.regionTable?.();
+    for (const [id, w] of this.pending) {
+      const p = this.ctx.roster.get(id);
+      if (!p) { this.pending.delete(id); continue; }
+      if (table && table.regionOfCell(p.cellKey) === w.region.toLowerCase()) {
+        this.pending.delete(id);
+        if (this.admit(w.region, p)) this.enterRegion(p, w.region);
+      } else if (!table || now - w.at >= PENDING_REGION_MS) {
+        this.pending.delete(id);
+        metrics.protocolErrors.inc({ kind: 'region_not_here' });
+        log('warn', 'weather.region_not_here', { from: p.name, region: w.region, cellKey: p.cellKey ?? null });
+      }
+    }
+  }
+
+  // OT3-582: a holder's weather is plausible when its region can roll it (the table's chances,
+  // or a shared ModRegion's), or it is the region's stored weather (a staff event, the previous
+  // holder's sky carrying on). No table, or the check off: everything is.
+  private plausible(name: string, current: number, next: number | undefined): boolean {
+    const table = this.ctx.regionTable?.();
+    if (!table || this.ctx.weatherCheck?.() === 'off') return true;
+    const stored = this.ctx.weather[name];
+    const mod = this.personal() ? undefined : this.ctx.modRegions?.[name];
+    const ok = (id: number) => table.chance(name, id) > 0 || (mod?.[id] ?? 0) > 0 || stored?.current === id || stored?.next === id;
+    return ok(current) && (next === undefined || ok(next));
+  }
+
+  // Admit a region. With the region table: one the content has (the table is the bound).
+  // Without: the world-wide bound (MAX_REGIONS) and, for a player, the per-account one. False = refuse.
+  private admit(name: string, from: Player | 'event'): boolean {
+    const who = from === 'event' ? 'event' : from.name;
+    const table = this.ctx.regionTable?.();
+    if (table) {
+      if (table.has(name)) { this.known.add(name); return true; }
+      metrics.protocolErrors.inc({ kind: 'region_unknown' });
+      log('warn', 'weather.region_unknown', { from: who, region: name });
+      return false;
+    }
     if (this.known.has(name)) return true;
     if (this.known.size >= MAX_REGIONS) {
       if (!this.floodLogged) {
         this.floodLogged = true;
-        log('warn', 'weather.region_flood', { from, region: name, cap: MAX_REGIONS });
+        log('warn', 'weather.region_flood', { from: who, region: name, cap: MAX_REGIONS,
+          note: 'refusing new regions for this world; weather elsewhere is unaffected' });
       }
       return false;
+    }
+    if (from !== 'event' && from.system !== true) {
+      const n = this.newBy.get(from.accountKey) ?? 0;
+      if (n >= MAX_NEW_REGIONS_PER_ACCOUNT) {
+        metrics.protocolErrors.inc({ kind: 'region_new_capped' });
+        log('warn', 'weather.region_new_capped', { from: who, region: name, cap: MAX_NEW_REGIONS_PER_ACCOUNT });
+        return false;
+      }
+      this.newBy.set(from.accountKey, n + 1);
     }
     this.known.add(name);
     return true;
@@ -304,7 +388,7 @@ export class WeatherRegions {
         log('info', 'weather.script_forwarded', { from: player.name, region: name, current, holderId: holder });
         return;
       }
-      if (!this.admit(name, player.name)) return;
+      if (!this.admit(name, player)) return;
       const state: WeatherState = { current };
       this.ctx.weather[name] = state;
       this.ctx.save();
@@ -337,7 +421,7 @@ export class WeatherRegions {
     const store = (this.ctx.modRegions ??= {});
     const prev = store[name];
     if (prev && prev.length === list.length && prev.every((c, i) => c === list[i])) return; // a repeat
-    if (!this.admit(name, player.name)) return;
+    if (!this.admit(name, player)) return;
     store[name] = list;
     this.ctx.save();
     log('info', 'weather.modregion', { from: player.name, region: name, chances: list.join(',') });
@@ -440,11 +524,15 @@ export class WeatherRegions {
       // no longer replayed to everyone (kept on disk for mode 'shared').
       this.sendOverridesTo(player);
     } else {
+      const table = this.ctx.regionTable?.();
       for (const [name, list] of Object.entries(this.ctx.modRegions ?? {})) {
+        if (table && !table.has(name)) continue; // OT3-582
         player.peer.sendEvent('WorldModRegion', { region: name, chances: list });
       }
     }
+    const table = this.ctx.regionTable?.();
     for (const [name, state] of Object.entries(this.ctx.weather)) {
+      if (table && !table.has(name)) continue; // OT3-582: a name saved before the table: nobody's region
       player.peer.sendEvent('WorldWeather', { region: name, ...stateBody(state) });
     }
   }

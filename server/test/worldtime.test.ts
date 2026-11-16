@@ -13,6 +13,7 @@ import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
 import { SocialStore } from '../src/core/socialstore';
+import { MAX_NEW_REGIONS_PER_ACCOUNT } from '../src/core/weather';
 
 interface TimeBody { gameHour: number; day: number; month: number; year: number; timeScale: number }
 
@@ -373,9 +374,9 @@ test('a jailed player is released by a server timer and the world clock does not
 });
 
 test('a client cannot invent an unlimited number of weather regions', async (t) => {
-  // Regions are DECLARED by the client and cannot be validated -- cell->region lives in the
-  // content files this server never reads. That is the same hole the per-session cell bound
-  // closes, and it is worse here: an accepted region is a row in global.json, written to disk,
+  // Without the region table (weather-regions.json, OT3-582) a declared region cannot be checked
+  // against the content. That is the same hole the per-session cell bound closes, and it is
+  // worse here: an accepted region is a row in global.json, written to disk,
   // and one WorldWeather event pushed at every future joiner for the life of the world.
   // The general per-session message budget is lifted for this client only: it would kill the
   // socket first and the test would then prove nothing about regions. A real client capped at
@@ -396,11 +397,13 @@ test('a client cannot invent an unlimited number of weather regions', async (t) 
   const regions = new Set(joiner.inbox.events
     .filter((e) => e.name === 'WorldWeather')
     .map((e) => (e.value as { region: string }).region));
-  assert.ok(regions.has('Invented 255'), 'regions under the cap are still tracked normally');
-  assert.ok(!regions.has('Invented 299'),
-    'a region past the cap must never be admitted -- it would be persisted and replayed forever');
-  assert.equal(regions.size, 256,
-    `a joiner was handed ${regions.size} regions; the cap is what bounds both global.json and`
+  // OT3-582: one account admits at most MAX_NEW_REGIONS_PER_ACCOUNT new names (the world-wide
+  // 256 would otherwise be one client's to fill, and refuse every real region not yet seen).
+  assert.ok(regions.has(`Invented ${MAX_NEW_REGIONS_PER_ACCOUNT - 1}`), 'regions under the bound are still tracked normally');
+  assert.ok(!regions.has(`Invented ${MAX_NEW_REGIONS_PER_ACCOUNT}`),
+    'a region past the bound must never be admitted -- it would be persisted and replayed forever');
+  assert.equal(regions.size, MAX_NEW_REGIONS_PER_ACCOUNT,
+    `a joiner was handed ${regions.size} regions; the bound is what keeps one client from filling global.json and`
     + ' the size of every future join');
   a.close();
   joiner.close();

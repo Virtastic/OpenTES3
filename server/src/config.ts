@@ -501,6 +501,8 @@ export interface Config {
     sameCellJump: 'observe' | 'enforce';
     /** OT3-388: a load-type cell change to a cell the origin has no door to (door-links.json), with no cast/conversation/respawn behind it. observe = counted only. */
     doorLinkCheck: 'observe' | 'off';
+    /** OT3-582: a region holder's WorldWeather naming a weather its region never rolls (weather-regions.json chances), not the region's stored or shared-ModRegion weather. enforce = refused; observe = counted only. */
+    regionWeatherCheck: 'enforce' | 'observe' | 'off';
     // OT3-23: one global chat line per account per N seconds. 0 = off.
     globalChatCooldownSec: number;
     // OT3-185: masked on public channels (say, world, global, novice). Whole words, any case.
@@ -1215,6 +1217,7 @@ function validate(t: Tree): Config {
       reachCheck: optEnum(t, 'limits', 'reachCheck', ['observe', 'enforce', 'off'] as const, 'observe'),
       sameCellJump: optEnum(t, 'limits', 'sameCellJump', ['observe', 'enforce'] as const, 'enforce'),
       doorLinkCheck: optEnum(t, 'limits', 'doorLinkCheck', ['observe', 'off'] as const, 'observe'),
+      regionWeatherCheck: optEnum(t, 'limits', 'regionWeatherCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
       globalChatCooldownSec: optNum(t, 'limits', 'globalChatCooldownSec', 10),
       chatFilterWords: optStrArray(t, 'limits', 'chatFilterWords', []),
       chatFilterLinks: optBool(t, 'limits', 'chatFilterLinks', true),

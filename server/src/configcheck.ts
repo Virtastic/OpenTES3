@@ -20,6 +20,7 @@ import { isPrivateAddress, validateProxyTrust } from './net/http';
 import { lockerPublicBase } from './data/fsstorage';
 import { DOOR_LINKS_FILE } from './core/doorlinks';
 import { CELL_WATER_FILE } from './core/cellwater';
+import { WEATHER_REGIONS_FILE } from './core/regiontable';
 
 export type Severity = 'ERROR' | 'WARN' | 'INFO' | 'OK';
 export type Profile = 'playtest' | 'production';
@@ -230,6 +231,12 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
       `missing from ${o.phaseTablesDir}: ${extra.includes(DOOR_LINKS_FILE) ? '[limits] doorLinkCheck judges no interior entry (core/doorlinks.ts)' : ''}${extra.length === 2 ? '; ' : ''}${extra.includes(CELL_WATER_FILE) ? 'every interior is taken as dry, so a player under interior water is not seen as swimming (core/cellwater.ts)' : ''}`,
       'rebuild the peer image with the game data (tools/build-tables.sh builds both; deploy/lib/verify-images.sh requires them)');
     else add('content.door_water', 'door-links.json, cell-water.json', 'OK', 'present');
+    // OT3-582: the same build writes weather-regions.json.
+    const wr = join(o.phaseTablesDir, WEATHER_REGIONS_FILE);
+    if (!existsSync(wr) || statSync(wr).size <= 2) add('content.weather_regions', WEATHER_REGIONS_FILE, 'WARN',
+      `missing from ${o.phaseTablesDir}: a client's region and its region weather are judged by the bounds only (core/weather.ts): a client claims any empty region's sky`,
+      'rebuild the peer image with the game data (tools/build-tables.sh)');
+    else add('content.weather_regions', WEATHER_REGIONS_FILE, 'OK', 'present');
     // OT3-457: which content list were the tables built for?
     const st = readStamp(o.phaseTablesDir);
     if (st.error || !st.stamp) add('phase.stamp', 'tables-stamp.json', 'ERROR',
@@ -377,6 +384,7 @@ export function checkModes(cfg: Config): { key: string; value: string; ships: st
     { key: '[limits] spellCheck', value: l.spellCheck ?? 'observe', ships: 'observe', code: 'spell list claims' },
     { key: '[limits] reachCheck', value: l.reachCheck ?? 'observe', ships: 'observe', code: 'reach past 800 u' },
     { key: '[limits] doorLinkCheck', value: l.doorLinkCheck ?? 'observe', ships: 'observe', code: 'core/doorlinks.ts' },
+    { key: '[limits] regionWeatherCheck', value: l.regionWeatherCheck ?? 'observe', ships: 'observe', code: 'core/weather.ts' },
     { key: '[limits] peerRecordIdCheck', value: l.peerRecordIdCheck ?? 'observe', ships: 'observe', code: 'core/peerguard.ts' },
     { key: '[limits] positionClaimCheck', value: l.positionClaimCheck ?? 'enforce', ships: 'enforce', code: 'ActorAI position claims' },
     { key: '[limits] sameCellJump', value: l.sameCellJump ?? 'enforce', ships: 'enforce', code: 'same-cell jumps over 1024 u' },

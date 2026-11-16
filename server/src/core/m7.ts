@@ -15,6 +15,7 @@ import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
 import { WorldClock } from './worldtime';
 import { WeatherRegions } from './weather';
+import type { RegionTable } from './regiontable';
 import { serverWhisper } from './chat';
 import type { CellStore, CellDoc } from '../persist/cellstore';
 import type { PlayerStore } from '../persist/playerstore';
@@ -150,6 +151,10 @@ interface M7Ctx {
   restSky?(): 'shared' | 'personal';
   /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
   weatherMode?(): 'character' | 'shared';
+  /** OT3-582: the content's weather regions (weather-regions.json); absent = judged by the bounds only. */
+  regionTable?(): RegionTable | undefined;
+  /** OT3-582: [limits] regionWeatherCheck (absent = 'observe'). */
+  regionWeatherCheck?(): 'enforce' | 'observe' | 'off';
   /** OT3-273: whose world a player sees (the party anchor's character while following). */
   viewCharOf?(p: Player): string | undefined;
   /** OT3-377: free records nothing references (recordevict.ts) down to `target` records. */
@@ -183,6 +188,8 @@ export class WorldM7 {
       mode: () => ctx.weatherMode?.() ?? 'shared',
       ...(ctx.players ? { docs: ctx.players } : {}),
       viewCharOf: (p) => ctx.viewCharOf?.(p),
+      regionTable: () => ctx.regionTable?.(),
+      weatherCheck: () => ctx.regionWeatherCheck?.() ?? 'observe',
     });
   }
 

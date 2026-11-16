@@ -29,6 +29,7 @@ import { log } from '../log';
 import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
 import { remapRefKey } from '../proto/ref';
 import { CellWater } from './cellwater';
+import { RegionTable } from './regiontable';
 import { DoorLinks } from './doorlinks';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
 
@@ -684,6 +685,7 @@ export class ContentTable {
       }
       table.doorLinks = DoorLinks.load(phaseDir); // OT3-388: optional; absent = the link check judges nothing
       table.cellWater = CellWater.load(phaseDir); // OT3-534: optional; absent = every interior is taken as dry
+      table.weatherRegions = RegionTable.load(phaseDir); // OT3-582: optional; absent = regions judged only by the bounds
       // OT3-282: the script-class table, shipped to every engine at join ([sharing] scriptClasses).
       try {
         table.setScriptClasses(JSON.parse(await readFile(join(phaseDir, 'script-classes.json'), 'utf8')) as Record<string, { run?: unknown }>);
@@ -798,6 +800,8 @@ export class ContentTable {
   doorLinks: DoorLinks | undefined = undefined;
   /** OT3-534: cell-water.json (undefined = none: every interior is taken as dry). */
   cellWater: CellWater | undefined = undefined;
+  /** OT3-582: weather-regions.json (undefined = none: a region is judged only by the bounds). */
+  weatherRegions: RegionTable | undefined = undefined;
   /** OT3-278 (tables): the CONTENT_TABLE_SECTIONS keys the loaded doc lacks. */
   missingSections: string[] = [];
   /** OT3-278 (tables): the set's tables-stamp.json (undefined = unstamped or no set). */

@@ -91,6 +91,7 @@ only after the session data below says so.
 | Spell casting: unpaid and rate (`[limits] castCheck`) | observe (no enforce mode) | counted, one log line per player per 10 s | `omwmp_cast_check_total{kind}` | needs a server magicka bar first (OT3-385 follow-up) |
 | Same-cell jump over 1024 u (`[limits] sameCellJump`) | observe (default enforce) | counted, never snapped back | `omwmp_refused_total{check="same_cell_jump"}` | no honest jumps counted (trapdoors, Icarian Flight) |
 | Cell change to a cell the origin has no door to (`[limits] doorLinkCheck`, door-links.json) | observe | counted, never refused | `omwmp_refused_total{check="door_link"}` | no honest door, travel or script teleport counted |
+| Region holder says a weather its region never rolls (`[limits] regionWeatherCheck`, weather-regions.json; OT3-582) | observe | counted, relayed | `omwmp_protocol_errors_total{kind="region_weather_implausible"}` | no honest holder counted (an expired personal override is the known edge) |
 | Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | no honest reaches past 3000 u |
 | Fine paid outside an arrest (`[rules] fineGuardCheck`) | observe | counted, logged | log `quest.crime_drop_nonguard` | guards resolve reliably |
 | NPC position claims (`[limits] positionClaimCheck`) | observe (OT3-421) | a claim with no cause is counted and applied | `omwmp_wire_checks_total{check="position"}` | after a playtest whose counters show no false refusals |

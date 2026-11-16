@@ -591,6 +591,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     restsPersonal: () => config.rules.timeSkip !== 'off', // OT3-108
     weatherMode: () => config.sharing.weatherOverrides, // OT3-278
+    regionTable: () => contentTable.weatherRegions, // OT3-582
+    regionWeatherCheck: () => config.limits.regionWeatherCheck ?? 'observe', // OT3-582
     restSky: () => config.rules.restSky, // OT3-278
     viewCharOf: (p) => (p.cellKey ? partyPhaseRef?.partyWorldOf(p, p.cellKey) : undefined), // OT3-278
     // Phase 3.7: a reset hands the restored cell truth straight to whoever is standing
