@@ -13149,6 +13149,47 @@ do
   end
 end
 
+-- OT3-590 (s117): a follower carried through a door is teleported from an event handler, so the
+-- held cell's tick that frame sees it at count 0 in the old cell. Its row must survive that frame
+-- so the next one reports ActorCellChange; a body still at count 0 after the grace is gone.
+do
+  local AC = './openmw/files/data/scripts/mp/actors.lua'
+  local sent = {}
+  local cell = { actors = {} }
+  local names = {
+    cell = cell, cellKey = '-2,-9', epoch = 4, pairs = pairs, pcall = pcall,
+    cellKeyOf = function(c) return c end,
+    withAddr = function(b, o) b.ref = o.ref; return b end,
+    mp = { sendEvent = function(n, d) sent[#sent + 1] = { name = n, data = d } end },
+  }
+  local fn, err = excerpt(AC, '    local TELEPORT_GRACE_S = 2\n', "    -- OT3-268: each variant's pose joins", nil, nil, names)
+  check('the left-cell loop is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local fol = { ref = 'fargoth', count = 0, cell = '-2,-9', position = { x = 1, y = 2, z = 3 }, isValid = function() return true end }
+    local summon = { ref = 'skel', count = 0, cell = '-2,-9', position = { x = 0, y = 0, z = 0 }, isValid = function() return true end }
+    cell.actors.f = { obj = fol, seen = 9.95 }
+    cell.actors.s = { obj = summon, seen = 9.95, netId = 77 }
+    names.now = 10
+    local ok, e = pcall(fn)
+    check('a count-0 body (mid-teleport) keeps its row the frame it is moved; nothing is said yet',
+      ok and cell.actors.f ~= nil and cell.actors.s ~= nil and #sent == 0, tostring(e))
+    fol.count, fol.cell = 1, "seyda neen, census and excise warehouse"
+    names.now = 10.05
+    ok, e = pcall(fn)
+    local cc
+    for _, m in ipairs(sent) do if m.name == 'ActorCellChange' then cc = m.data end end
+    check('the next frame it stands in the interior and ActorCellChange names it (the door-carried follower, s117)',
+      ok and cc ~= nil and cc.ref == 'fargoth' and cc.toCellKey == "seyda neen, census and excise warehouse"
+        and cc.cellKey == '-2,-9' and cc.x == 1, tostring(e))
+    names.now = 12.5
+    ok, e = pcall(fn)
+    local del
+    for _, m in ipairs(sent) do if m.name == 'ObjectDelete' then del = m.data end end
+    check('a body still at count 0 past the grace (an expired summon) is gone: row dropped, a named one deleted',
+      ok and cell.actors.s == nil and del ~= nil and del.net == 77, tostring(e))
+  end
+end
+
 -- Sweep (f): a table key built with tostring() or '..' from a number reads '5' under LuaJIT (the
 -- peer) and '5.0' under Lua 5.4 (the browser) when the number arrived over the wire as a double
 -- (finding 9, finding 37). Every `[tostring(...)]` index left in mp/*.lua was reviewed as a

@@ -555,10 +555,24 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     -- Sent as its own event rather than by widening the pose batch: poses go out at 10 Hz and
     -- a cell change happens seconds or minutes apart, so paying for a cell key on every pose
     -- to carry a fact that almost never changes is the wrong trade.
+    --
+    -- COUNT 0 FOR A FRAME IS A TELEPORT, NOT A DEATH (OT3-590). A non-player teleport() zeroes
+    -- the object's count until the next frame applies it (objectbindings.cpp, retry.lua), and
+    -- the follower a door carries is moved from MP_PlayerCellChange -- an event handler, so
+    -- this same frame's tick saw it at count 0, still in the old cell. Read as "gone", its row
+    -- was dropped, and next frame, standing in the interior, it had no row here to report:
+    -- no ActorCellChange, and every client kept it at the door (s117). A valid count-0 body
+    -- keeps its row for TELEPORT_GRACE_S; one still at count 0 after that (an expired summon,
+    -- a SetDelete) is gone as before.
+    local TELEPORT_GRACE_S = 2
     for key, tracked in pairs(cell.actors) do
         if tracked.seen ~= now then
             local obj = tracked.obj
-            if obj and obj:isValid() and obj.count > 0 then
+            local okZ, zero = pcall(function() return obj ~= nil and obj:isValid() and obj.count == 0 end)
+            if okZ and zero and now - (tracked.zeroAt or now) < TELEPORT_GRACE_S then
+                tracked.zeroAt = tracked.zeroAt or now -- mid-teleport (or going): decided later
+            elseif obj and obj:isValid() and obj.count > 0 then
+                tracked.zeroAt = nil
                 local toCell = cellKeyOf(obj.cell)
                 -- toCell == cellKey would mean it is still here and we merely missed it this
                 -- pass; only a real move is worth an event.
@@ -583,6 +597,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             end
         else
             tracked.leftTo = nil
+            tracked.zeroAt = nil
         end
     end
 
