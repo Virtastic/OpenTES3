@@ -85,8 +85,20 @@ export default async function run(ctx) {
     const itemId = (await ga.client.eval('window.omw.state.equippedIds')).split(',')[0];
     const ITEM_NAME = 'MP Test Helmet'; // global.lua mpTestItem's record name
     const bHad = await countOf(gb.client, ITEM_NAME);
+    // THE SERVER MUST KNOW A HOLDS IT before the drop (OT3-522: [economy] refuseUnownedDrops, on by
+    // default, refuses a drop of what the server never saw arrive -- object.unowned_drop_refused --
+    // and B is then never sent it). equiptest is a test grant with no server-seen source; only A's
+    // own PlayerItemAcquired one-shot credits it, and for this runtime-minted record only once the
+    // server has acked its RecordCreate (world.lua creditOnRegister). The helmet is in the hand
+    // (the acquisition pass ran); give the ack a moment, then wait for the outbox to drain.
+    await ctx.sleep(2_000);
+    await ga.client.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, "the server acknowledged A's helmet");
     await ga.client.cmd(`drop:${itemId}`);
-    await gb.client.waitFor(`${netCount} === 1`, STEP, "B sees A's drop");
+    await gb.client.waitFor(`${netCount} === 1`, STEP, "B sees A's drop").catch((e) => {
+      const refused = String(ctx.childLogTail('gateway', 200_000)).split('\n').filter((l) => l.includes('unowned_drop_refused')).slice(-2);
+      if (refused.length) ctx.log('  the world refused the drop as unowned: ' + refused.join(' | ').slice(0, 400));
+      throw e;
+    });
     await host.client.waitFor(`${netCount} === 1`, STEP, 'the host sees the drop too');
     const netId = await gb.client.eval('Object.keys(JSON.parse(window.omw.state.netObjects))[0]');
     await gb.client.cmd(`takenet:${netId}`);
