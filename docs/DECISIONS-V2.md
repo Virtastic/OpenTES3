@@ -278,3 +278,41 @@ already (OT3-82, OT3-165).
 **Implies.** Built: `restockFixedStock` / `noteStockShort` (`server/src/core/worldstate.ts`), the
 `fixedOutAt` stamps on the merchant row, `omwmp_merchant_fixed_restocked_total`. Not proven in a
 harness scenario (no Seyda Neen merchant carries fixed stock in its own pack).
+
+## OT3-641 Respawn pace in a shared world (2026-11-16, delegated)
+
+**Decision.** Within OT3-420 (respawn runs on the shared world clock; rest never moves it) and
+OT3-270 (what comes back at all), the delay now depends on how many characters use the cell:
+- A cell one character uses keeps vanilla's **72 game hours**. Every further character that entered
+  the cell (outdoors: it or a neighbouring cell) within `[respawn] windowHours` (24), or stands
+  there now, shortens it in a straight line down to `busyHours` (**12**, about 24 real minutes at
+  scale 30) at `busyVisitors` (**6**): 72, 60, 48, 36, 24, 12 hours for 1 to 6 characters.
+- Paced: content actors that come back anyway and matter to no quest: Respawn-flagged ones (guards,
+  some creatures) and open-world hostiles (cave bandits, tomb guardians).
+- Not paced: quest kill targets and story-relevant actors keep their 2 hours and their witnesses'
+  `dead` fact (OT3-270, OT3-511); named actors on the content table's unique list and quest-item
+  carriers keep 72; a death whose record the holder did not name keeps 72. Nothing that stayed dead
+  before comes back now.
+- Never on top of its killer: a due respawn waits while a character that landed a blow on the actor
+  has not left the cell, for at most `killerHoldHours` (24) past its due time. A killer who left and
+  comes back is an entrant like any other, as in vanilla.
+- When such a death is forgotten the server asks the sim peer to stand the actor up (the OT3-634
+  path; for a Respawn-flagged actor only when it is forgotten before 72 hours, since the engine's
+  own respawn waits the full 72 and at 72 it stays the engine's, as before).
+
+**Why.** One player skipped the 72 hours by resting; a crowd cannot, and loot is per character but
+the things to fight are not. A fixed short delay would turn every cave into a faucet for a solo
+player too, so the vanilla delay stays wherever one character plays alone and the shortening is
+bounded (1 to 72 hours at load, a WARN under 4). Traffic is memory only: after a restart every cell
+is quiet until players walk through it again, which errs toward vanilla.
+
+**Not covered (OT3-664).** Levelled-list spawns: 5,082 of the 5,415 outdoor creature placements in
+Morrowind.esm (56 of 58 around Seyda Neen) are levelled lists. The peer's engine re-rolls a list
+only when it loads the cell, 72 hours after the death, and the server cannot tell a list's spawn
+from a summon or a script-placed creature, so these keep the engine's timer. Pacing them needs an
+engine hook (re-roll a list on the server's word in a loaded cell).
+
+**Implies.** Built: `server/src/core/respawnpace.ts`, `liveDeaths` in `worldstate.ts`, the `paced`
+flag on a death row, `omwmp_actor_deaths_shared_total`, `omwmp_actor_respawns_total{kind,pace}`,
+`omwmp_actor_respawn_held_total`. Server only. The early revive of a Respawn-flagged actor on the
+peer is unproven until a sweep runs it (open-world actors use the OT3-634 path as it is).

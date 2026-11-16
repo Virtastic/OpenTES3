@@ -652,6 +652,12 @@ export const metrics = {
   // paid_out = it fell, the merchant paid), applied purse ops only.
   merchantPurseGold: reg(
     new Counter('omwmp_merchant_purse_gold_total', 'Gold moved through merchant purses by applied ops, by direction.', ['dir'])),
+  // OT3-641: shared actor deaths recorded and forgotten (the actor may stand again). kind: story (a
+  // `reset` death) | open_world | respawning (Respawn flag) | spawned (a runtime actor: a levelled
+  // spawn, a summon) | content; pace: busy (sooner than 72 h for the cell's traffic) | vanilla.
+  actorDeathsShared: reg(new Counter('omwmp_actor_deaths_shared_total', 'Actor deaths recorded in the shared world, by kind.', ['kind'])),
+  actorRespawns: reg(new Counter('omwmp_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
+  actorRespawnHeld: reg(new Counter('omwmp_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
   // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
   merchantFixedRestocked: reg(
     new Counter('omwmp_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),

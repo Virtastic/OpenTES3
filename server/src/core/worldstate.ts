@@ -12,6 +12,7 @@ import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type Ob
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
 import { MONTH_DAYS } from './worldtime';
+import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
 import { peekActorMoveBatchEpoch } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { Authority, type ActorSnapshot } from './authority';
@@ -198,7 +199,8 @@ const MAX_PURSE_VIEWS = 2000; // per-character purse views per merchant (merchan
 // own CellStore::respawn stands a fresh one up. Every other content actor stays dead (OT3-10):
 // each boot is a fresh game, so a forgotten Fargoth would stand back up for good. No GMST
 // table is read server-side; the value is the unmodded default, like GOLD_RESTOCK_HOURS.
-const CORPSE_RESPAWN_HOURS = 72;
+// OT3-641: CORPSE_RESPAWN_HOURS lives in respawnpace.ts now; a content actor's `paced` death is
+// forgotten sooner in a cell many characters use (liveDeaths).
 // OT3-270: WHEN A UNIQUE ACTOR (a content ref without the Respawn flag) DIES IN THE SHARED WORLD
 // -- a hostile-by-default fight, or any death no fork held (a guard, a fall) -- one of two delays:
 //   UNIQUE_RESET_HOURS (2): the ref matters to a story -- it is phase-relevant (phase-refs.json:
@@ -214,6 +216,8 @@ const CORPSE_RESPAWN_HOURS = 72;
 //   With NO phase tables loaded (no game data in the build) nothing can say which refs a quest
 //   needs, so every unique actor that is not a story actor takes the open-world rule.
 // Levelled spawns and Respawn-flagged actors keep CORPSE_RESPAWN_HOURS as before.
+// OT3-641: an open-world mob's and a Respawn-flagged content actor's death is `paced`: the delay
+// falls with the cell's traffic ([respawn], respawnpace.ts). `reset` deaths keep their 2 h.
 const UNIQUE_RESET_HOURS = 2;
 const UNIQUE_OPEN_WORLD_HOURS = CORPSE_RESPAWN_HOURS;
 
@@ -543,6 +547,11 @@ export const isStartupWrite = isWorldSetupScript;
 
 const disabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === false);
 const enabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === true);
+
+/** OT3-641: a shared death's kind, for the death / respawn counters. */
+function deathKind(key: string, d: { respawns?: true; reset?: true; openWorld?: true; story?: true }): string {
+  return d.reset === true || d.story === true ? 'story' : d.openWorld === true ? 'open_world' : key.startsWith('n:') ? 'spawned' : d.respawns === true ? 'respawning' : 'content';
+}
 
 function itemCount(v: LValue | undefined, id?: string): number | undefined {
   const cap = id === GOLD ? MAX_GOLD : MAX_COUNT;
@@ -2139,6 +2148,73 @@ export class WorldState {
   // no live crab (s486). cellKey -> refKeys; sent to the holder as ActorRevive until it says the
   // actor stood up (its revive edge) or died again, for at most REVIVE_DUE_MS.
   private readonly reviveDue = new Map<string, Map<string, number>>();
+  // OT3-641: POPULATION-AWARE RESPAWN ([respawn], respawnpace.ts). `traffic` is who entered which
+  // cell lately. `killers` is who landed a blow on each recorded death and has not left the cell
+  // since ("<cellKey>|<refKey>" -> charIds; `held` = its hold was counted); `killsOf` is the same
+  // by character. All memory only: after a restart every cell is quiet (vanilla's 72 h) and no
+  // respawn waits for a killer.
+  respawnRules: RespawnRules = DEFAULT_RESPAWN_RULES;
+  private readonly traffic = new CellTraffic();
+  private readonly killers = new Map<string, { chars: Set<string>; held?: true }>();
+  private readonly killsOf = new Map<string, Set<string>>();
+  private static readonly KILLERS_MAX = 8192;
+  private static readonly KILLERS_PER_DEATH = 8;
+  private noteKillers(cellKey: string, refKey: string, playerIds: readonly (number | undefined)[]): void {
+    const k = `${cellKey}|${refKey}`;
+    this.dropKillers(k);
+    const chars = new Set(playerIds.map((id) => (id === undefined ? undefined : this.roster.get(id)))
+      .filter((p): p is Player => p !== undefined && p.system !== true && !!p.charId && p.cellKey === cellKey)
+      .map((p) => p.charId).slice(0, WorldState.KILLERS_PER_DEATH));
+    if (chars.size === 0) return;
+    if (this.killers.size >= WorldState.KILLERS_MAX) this.dropKillers(this.killers.keys().next().value!);
+    this.killers.set(k, { chars });
+    for (const c of chars) {
+      let mine = this.killsOf.get(c);
+      if (!mine) this.killsOf.set(c, (mine = new Set()));
+      mine.add(k);
+    }
+  }
+  private dropKillers(k: string): void {
+    const e = this.killers.get(k);
+    if (!e) return;
+    this.killers.delete(k);
+    for (const c of e.chars) {
+      const mine = this.killsOf.get(c);
+      mine?.delete(k);
+      if (mine?.size === 0) this.killsOf.delete(c);
+    }
+  }
+  /** `charId` is in `cellKey` now: it no longer stands by its kills anywhere else (a killer who
+   *  comes back later is an entrant like any other, as in vanilla). */
+  private killerMoved(charId: string, cellKey: string): void {
+    const mine = this.killsOf.get(charId);
+    if (!mine) return;
+    for (const k of [...mine]) {
+      if (k.startsWith(`${cellKey}|`)) continue;
+      mine.delete(k);
+      const e = this.killers.get(k);
+      e?.chars.delete(charId);
+      if (e?.chars.size === 0) this.killers.delete(k);
+    }
+    if (mine.size === 0) this.killsOf.delete(charId);
+  }
+  /** Is a character that landed a blow on this death still standing in the cell? */
+  private killerHere(cellKey: string, refKey: string): boolean {
+    const k = this.killers.get(`${cellKey}|${refKey}`);
+    if (!k) return false;
+    const here = this.roster.humansInWorld().some((p) => p.cellKey === cellKey && k.chars.has(p.charId));
+    if (here && !k.held) { k.held = true; metrics.actorRespawnHeld.inc(); }
+    return here;
+  }
+  /** Distinct characters using `cellKey` (an exterior: its 3x3): whoever entered within the
+   *  window, and whoever stands there now (their entry is refreshed). */
+  private visitorsOf(cellKey: string, nowH: number): number {
+    const around = new Set(cellsAround(cellKey));
+    for (const p of this.roster.humansInWorld()) {
+      if (p.charId && p.cellKey !== undefined && around.has(p.cellKey)) this.traffic.note(p.cellKey, p.charId, nowH);
+    }
+    return this.traffic.visitors(cellKey, nowH, this.respawnRules.windowHours);
+  }
   private static readonly REVIVE_DUE_MAX = 512;
   private static readonly REVIVE_DUE_MS = 10 * 60_000;
   private static readonly MAX_FOLLOWERS = 16; // per player
@@ -2908,8 +2984,14 @@ export class WorldState {
     // OT3-270: a unique actor's shared death resets for the world (the credited keep it dead).
     const unique = !phased && !respawns && ref.key.startsWith('c:');
     const storied = unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true;
+    // OT3-641: an ordinary content actor that comes back anyway (Respawn-flagged, or an open-world
+    // mob) is `paced`: sooner in a busy cell. Not a named actor (the content table's unique list),
+    // not a quest item's carrier, not one whose record the holder did not name: those keep 72 h.
+    const paced = !phased && !storied && ref.key.startsWith('c:') && (respawns || unique) && deadRecord !== undefined
+      && !this.uniqueActors.has(deadRecord) && (this.questItemsCarriedBy?.(deadRecord) ?? []).length === 0;
     if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
-      ...(storied ? { reset: true } : unique ? { openWorld: true } : {}) };
+      ...(storied ? { reset: true } : unique ? { openWorld: true } : {}), ...(paced ? { paced: true } : {}) };
+    if (!phased) metrics.actorDeathsShared.inc({ kind: deathKind(ref.key, deaths[ref.key]!) });
     if (!phased) this.noteRefWriter(cellKey, ref.key, 'death', player, finite(body.get('killerPlayerId')));
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
@@ -2917,6 +2999,7 @@ export class WorldState {
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
     const hitters = hittersOf(player, body); // ...and every player the peer saw land a blow
+    if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];
     if (!phased) this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
@@ -5056,6 +5139,11 @@ export class WorldState {
   // they crossed the line; the friend who dropped it for them pointed at nothing.
   sendCellStateAround(player: Player, cellKey: string): void {
     player.cellStateBurstAt = Date.now(); // connection.ts: the entry burst is not a stalled reader
+    // OT3-641: an entry is traffic (before the sends below read it: the entrant counts).
+    if (!player.system && player.charId) {
+      this.traffic.note(cellKey, player.charId, absGameHours(this.cells.worldM7().time));
+      this.killerMoved(player.charId, cellKey);
+    }
     // The entered cell first: it is the one the client waits on. Each cell now has its own lane
     // (OT3-98), so the burst is chained explicitly to keep its order on the wire.
     let prev = this.sendCellState(player, cellKey);
@@ -5163,6 +5251,7 @@ export class WorldState {
     if (!doc.actorDeaths) return [];
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
+    let visitors: number | undefined;
     for (const [key, d] of Object.entries(deaths)) {
       // OT3-269: a death the OT3-164 stopgap recorded as a story death (`story: true`) is cleared
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
@@ -5171,10 +5260,27 @@ export class WorldState {
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
       // shared death (`reset`), which the credited characters keep through their own fact.
       if (!legacyStory && !key.startsWith('n:') && d.respawns !== true && d.reset !== true && d.openWorld !== true) continue;
-      const after = d.reset === true ? UNIQUE_RESET_HOURS : d.openWorld === true ? UNIQUE_OPEN_WORLD_HOURS : CORPSE_RESPAWN_HOURS;
+      let after = d.reset === true ? UNIQUE_RESET_HOURS : d.openWorld === true ? UNIQUE_OPEN_WORLD_HOURS : CORPSE_RESPAWN_HOURS;
+      // OT3-641: a `paced` death is forgotten sooner the more characters use the cell. The traffic
+      // is counted once per pass, and only when a row is old enough for the busiest delay.
+      const rules = this.respawnRules;
+      if (!legacyStory && d.paced === true && rules.busyHours < after && nowH - d.atH >= rules.busyHours) {
+        after = respawnDelayHours(rules, (visitors ??= this.visitorsOf(cellKey, nowH)));
+      }
       if (!legacyStory && nowH - d.atH < after) continue;
+      // OT3-641: NOT ON TOP OF ITS KILLER. A due respawn waits while a character that fought it
+      // is still in the cell, for at most killerHoldHours (nobody keeps a cell dead by standing
+      // in it). A `reset` death is its witnesses' own fact already.
+      if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
       delete deaths[key];
-      if (key.startsWith('c:') && d.respawns !== true) this.noteReviveDue(cellKey, key); // OT3-634
+      this.dropKillers(`${cellKey}|${key}`);
+      metrics.actorRespawns.inc({ kind: deathKind(key, d), pace: after < CORPSE_RESPAWN_HOURS && d.reset !== true ? 'busy' : 'vanilla' });
+      // OT3-634: the holder stands up a content actor the engine will not. OT3-641: a
+      // Respawn-flagged one too when it is forgotten before 72 h: the engine's own respawn
+      // (CellStore::respawn, on a cell load) waits the full fCorpseRespawnDelay. At 72 h it stays
+      // the engine's, as before: a revive request left pending there read a fresh kill of the
+      // actor the engine had already respawned as its old corpse (actor.test.ts).
+      if (key.startsWith('c:') && (d.respawns !== true || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
       delete doc.placed[key];
       // OT3-278: and its loot row (the shared roll and every character's looted copy). Kept, it
       // was sent on the next entry and applied to the RESPAWNED actor: it stood up with what its

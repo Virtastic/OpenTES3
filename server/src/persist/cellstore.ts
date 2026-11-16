@@ -264,7 +264,9 @@ export interface CellDoc {
   // `story`: written by the OT3-164 stopgap only; OT3-269 clears such a death on first read.
   // `reset` (OT3-270): a story-relevant unique actor's shared death, forgotten after UNIQUE_RESET_HOURS;
   // `openWorld`: any other unique actor's, forgotten after UNIQUE_OPEN_WORLD_HOURS (worldstate.ts).
-  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true }>;
+  // `paced` (OT3-641): an ordinary content actor that comes back anyway (Respawn-flagged or open
+  // world): forgotten sooner in a cell many characters use (core/respawnpace.ts).
+  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true }>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal

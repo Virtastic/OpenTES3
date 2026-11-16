@@ -544,6 +544,35 @@ containTrade = true
 # flags the account; "off" records nothing. Enforce is the maintainer's call (DECISIONS OT3-421).
 redeclareCheck = "observe"
 
+[respawn]
+# OT3-641: HOW SOON THE WORLD'S HOSTILES COME BACK. Vanilla forgets a death after 72 game hours
+# (fCorpseRespawnDelay; about 2.4 real hours at [time] scale 30), which one player skipped by
+# resting. In one shared world rest does not move the clock, so a crowd hunted starter caves empty
+# for hours. A cell only one character uses keeps the 72 hours. Every further character that
+# entered the cell (outdoors: it or a neighbouring cell) within `windowHours`, or stands there now,
+# shortens the delay in a straight line, down to `busyHours` once `busyVisitors` characters use it:
+# with the defaults 72, 60, 48, 36, 24 and 12 game hours for 1 to 6 characters (12 = about 24 real
+# minutes). All four values are game hours on the world clock.
+#
+# WHAT IT PACES: content actors that come back anyway: Respawn-flagged ones (guards, some
+# creatures) and open-world hostiles no quest needs (cave bandits, tomb guardians; OT3-270). The
+# server asks the sim peer to stand each one up when its death is forgotten early.
+# WHAT IT DOES NOT: quest kill targets and story-relevant actors keep their own 2 game hours
+# (OT3-270, OT3-511); named actors on the content table's unique list and quest-item carriers keep
+# 72; levelled-list spawns (most outdoor creatures) are re-rolled by the peer's engine on its own
+# 72 hours when it next loads the cell, and are not paced yet.
+# busyHours: 1 to 72. 72 = vanilla's delay everywhere (the rule is off).
+busyHours = 12
+# busyVisitors: 2 to 64. The number of characters at which busyHours applies.
+busyVisitors = 6
+# windowHours: 1 to 720. How long ago an entry still counts (24 = about 48 real minutes). Traffic
+# is kept in memory: after a restart every cell is quiet until players walk through it again.
+windowHours = 24
+# NEVER ON TOP OF ITS KILLER: a due respawn waits while a character that landed a blow on the
+# actor is still in the cell, for at most this many game hours past its due time (0 to 72; 0 = no
+# wait). Bounded, so nobody keeps a cell empty for others by standing in it.
+killerHoldHours = 24
+
 [persist]
 # OT3-278: a character's one-shot progress (journal, globals, topics, factions, facts, kills,
 # skills, inventory) is written within this many ms, every doc touched meanwhile in one

@@ -387,6 +387,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     '0: a merchant\'s one-of stock is sold once for the whole world, so the first players strip the starter towns for good (OT3-640)', 'fixedStockRestockHours = 72 (the default)');
   else if (fsh < 24) add('economy.fixed_stock', '[economy] fixedStockRestockHours', 'WARN',
     `${fsh} game hours: a merchant's whole first-seen stock returns faster than the vanilla 24 h restock of its restocking entries`, 'fixedStockRestockHours = 72 (the default), 24 at least');
+  // OT3-641: a very short busy delay is a loot and skill faucet in every crowded cave.
+  const rs = cfg.respawn;
+  if (rs && rs.busyHours < 4) add('respawn.busy_hours', '[respawn] busyHours', 'WARN',
+    `${rs.busyHours} game hours${(cfg.time?.scale ?? 0) > 0 ? ` (${Math.round(rs.busyHours * 600 / cfg.time.scale) / 10} real minutes at this [time] scale)` : ''}: hostiles in a busy cell return almost as fast as they are killed; loot is per character, so each return is a fresh payout for everyone there`,
+    'busyHours = 12 (the default), 4 at least');
   // Product keys whose shipping value is a maintainer decision: report any that moved.
   for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
 
@@ -440,6 +445,10 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[presence] maxBusyMin', value: (pr?.maxBusyMs ?? 600_000) / 60_000, ships: 10, why: 'one unbroken busy claim shields from players for at most 10 minutes; busy never shields from NPCs (OT3-535 decision 4, OT3-580)' },
     { key: '[economy] merchantPurse', value: e.merchantPurse ?? 'character', ships: 'character', why: 'each character sees its own merchant purse; "shared" is the pre-fix rule' },
     { key: '[economy] fixedStockRestockHours', value: e.fixedStockRestockHours ?? 72, ships: 72, why: 'a merchant\'s sold one-of stock returns after 3 game days, quest and bound items never (OT3-640); 0 = sold once for the whole world' },
+    { key: '[respawn] busyHours', value: cfg.respawn?.busyHours ?? 12, ships: 12, why: 'an ordinary hostile\'s death is forgotten after 12 game hours in a cell six characters use, 72 (vanilla) in a quiet one (OT3-641); 72 = vanilla everywhere' },
+    { key: '[respawn] busyVisitors', value: cfg.respawn?.busyVisitors ?? 6, ships: 6, why: 'characters using a cell at which busyHours applies (OT3-641)' },
+    { key: '[respawn] windowHours', value: cfg.respawn?.windowHours ?? 24, ships: 24, why: 'how long an entry counts as traffic (OT3-641)' },
+    { key: '[respawn] killerHoldHours', value: cfg.respawn?.killerHoldHours ?? 24, ships: 24, why: 'a due respawn waits this long at most while its killer is still in the cell (OT3-641); 0 = respawns on top of them' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },

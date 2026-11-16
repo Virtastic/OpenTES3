@@ -317,6 +317,9 @@ export interface Config {
   // OT3-278: how soon a character's one-shot progress (journal, globals, facts, kills, skills,
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
   persist: { progressFlushMs: number; viewIdleDays: number };
+  /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
+   *  forgotten in a cell many characters use. All game hours on the world clock. */
+  respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
   // Phase 3.5 storage locker, on this server's disk (CL9: v2 has no S3 backend; endpoint,
   // region, bucket and the keys are still parsed for the frozen dashboard, and ignored).
   // maxBytesPerAccount caps one player's library.
@@ -850,6 +853,13 @@ function optNonNeg(t: Tree, sec: string, key: string, dflt: number): number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fail(`[${sec}].${key}`, 'a non-negative number');
 }
 
+// Absent = the default; present = must be a number within [min, max] (a bounded tuning value).
+function optRange(t: Tree, sec: string, key: string, dflt: number, min: number, max: number): number {
+  const v = (t[sec] as Tree | undefined)?.[key];
+  if (v === undefined) return dflt;
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fail(`[${sec}].${key}`, `a number from ${min} to ${max}`);
+}
+
 function optNum(t: Tree, sec: string, key: string, dflt: number): number {
   const v = (t[sec] as Tree | undefined)?.[key];
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
@@ -1133,6 +1143,12 @@ function validate(t: Tree): Config {
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },
+    respawn: {
+      busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
+      busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),
+      windowHours: optRange(t, 'respawn', 'windowHours', 24, 1, 720),
+      killerHoldHours: optRange(t, 'respawn', 'killerHoldHours', 24, 0, 72),
+    },
     locker: {
       // ON UNLESS SOMEBODY SAYS OTHERWISE. There was no off switch: "enabled" meant "storage
       // is configured", and storage is ALWAYS configured because an absent S3 endpoint falls

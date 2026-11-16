@@ -138,7 +138,7 @@ interface AdminCtx {
   respawn?(p: Player): void;
   // OT3-159: one ref's SHARED death / disable (core/worldstate.ts).
   refs?: {
-    staffRefState(cellKey: string, refKey: string): Promise<{ enabled?: boolean; death?: { atH: number; reset?: true; openWorld?: true; respawns?: true; story?: true };
+    staffRefState(cellKey: string, refKey: string): Promise<{ enabled?: boolean; death?: { atH: number; reset?: true; openWorld?: true; respawns?: true; story?: true; paced?: true };
       writers: { event: string; at: number; by: string; byChar: string; killer?: string; killerChar?: string }[] }>;
     staffClearRef(cellKey: string, refKey: string, by: string): Promise<{ wasDead: boolean; wasDisabled: boolean } | undefined>;
   };
@@ -872,7 +872,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const st = await ctx.refs.staffRefState(cellKey, refKey);
       const when = (ts: number) => new Date(ts).toISOString().slice(11, 19);
-      const lines = [`${refKey} in ${cellKey}: ${st.death ? `DEAD for everyone (${st.death.reset ? 'unique, stands again 2 h after' : st.death.openWorld ? 'open-world, back after 72 h' : st.death.respawns ? 'respawns' : 'stays dead'})` : 'alive'}, `
+      const lines = [`${refKey} in ${cellKey}: ${st.death ? `DEAD for everyone (${st.death.reset ? 'unique, stands again 2 h after' : st.death.openWorld ? 'open-world, back after 72 h' : st.death.respawns ? 'respawns' : 'stays dead'}${st.death.paced ? ', sooner in a busy cell ([respawn])' : ''})` : 'alive'}, `
         + `${st.enabled === false ? 'DISABLED for everyone' : st.enabled === true ? 'enabled by a script' : 'as the content files say'}.`];
       for (const w of st.writers) lines.push(`  ${when(w.at)} UTC ${w.event} sent by ${w.by} [${w.byChar}]${w.killer ? `, killer ${w.killer}${w.killerChar ? ` [${w.killerChar}]` : ''}` : ''}`);
       if (st.writers.length === 0) lines.push('  no writes seen since this process started (the log has older ones: world.* events with this refKey).');
