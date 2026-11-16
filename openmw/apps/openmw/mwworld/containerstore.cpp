@@ -780,7 +780,15 @@ void MWWorld::ContainerStore::addInitialItemImp(
         }
         else
         {
-            const auto& itemId = MWMechanics::getLevelledItem(ptr.get<ESM::ItemLevList>()->mBase, false, *prng);
+            // OT3-599: roll at the level of the avatars where this store's holder stands (the
+            // container, or the NPC/creature whose inventory or corpse loot this is), not at the
+            // peer's level-1 dummy player. Vanilla (nullopt) when no avatar exists.
+            const std::optional<int> avatarLevel = MWMechanics::levelledItemLevel(getPtr());
+            const auto& itemId
+                = MWMechanics::getLevelledItem(ptr.get<ESM::ItemLevList>()->mBase, false, *prng, avatarLevel);
+            if (avatarLevel)
+                Log(Debug::Info) << "[mp] levelled item " << ptr.getCellRef().getRefId() << " rolled at level "
+                                 << *avatarLevel << " (avatars in cell) -> " << itemId;
             if (itemId.empty())
                 return;
             addInitialItem(itemId, owner, count, prng, false);

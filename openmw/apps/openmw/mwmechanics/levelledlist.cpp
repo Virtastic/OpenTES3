@@ -7,6 +7,7 @@
 #include "../mwworld/ptr.hpp"
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
 
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
@@ -77,5 +78,22 @@ namespace MWMechanics
             else
                 return getLevelledItem(ref.getPtr().get<ESM::CreatureLevList>()->mBase, true, prng, level);
         }
+    }
+
+    std::optional<int> levelledItemLevel(const MWWorld::Ptr& holder)
+    {
+        // OT3-599: on the sim peer getLevelledItem's own fallback is getPlayer(), the idle
+        // level-1 dummy, so every levelled chest, corpse and merchant list rolled at level 1 for
+        // everyone. Ask for the avatars instead, as CreatureLevList::insertObjectRendering does.
+        // A holder not in a cell (a ManualRef being built, an item in another store) has no cell
+        // to scan: the nearest avatar anywhere stands in (cell = nullptr).
+        if (holder.isEmpty())
+            return std::nullopt;
+        const MWWorld::CellStore* cell = holder.isInCell() ? holder.getCell() : nullptr;
+        const int avatarLevel = MWBase::Environment::get().getMechanicsManager()->nearestAvatarLevel(
+            holder.getRefData().getPosition().asVec3(), cell);
+        if (avatarLevel <= 0)
+            return std::nullopt;
+        return avatarLevel;
     }
 }

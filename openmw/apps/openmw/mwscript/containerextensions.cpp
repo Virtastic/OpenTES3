@@ -68,8 +68,10 @@ namespace
             else
             {
                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                const ESM::RefId& itemId
-                    = MWMechanics::getLevelledItem(itemPtr.get<ESM::ItemLevList>()->mBase, false, prng);
+                // OT3-599: a script AddItem of a levelled list rolls at the avatars' level around
+                // the receiving store's holder, not the sim peer's level-1 dummy player.
+                const ESM::RefId& itemId = MWMechanics::getLevelledItem(itemPtr.get<ESM::ItemLevList>()->mBase,
+                    false, prng, MWMechanics::levelledItemLevel(store.getPtr()));
                 if (itemId.empty())
                     return;
                 MWWorld::ManualRef manualRef(*MWBase::Environment::get().getESMStore(), itemId, 1);
