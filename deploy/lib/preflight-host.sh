@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+#
+# OT3-544: the host side of deploy/deploy-compose.sh's pre-flight. Run ON THE HOST
+# (ssh HOST bash -s -- ARGS < this file), also by --dry-run: it only READS (sudo -n true, test -r,
+# stat, docker compose config, docker image inspect, df). It writes nothing, prints no file
+# contents, and prints one "KEY value" line per finding; deploy-compose.sh judges them.
+#
+#   preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV
+#
+#   SUDO     "sudo": privileged reads go through `sudo -n` (the ssh user is not the data owner:
+#            config.toml and the secrets are owner-only, uid 1001). "none": read directly.
+#   CONFIG   the config.toml the config check and the smoke read ('-': neither runs)
+#
+# Output keys:
+#   sudo ok|FAIL|none          images_engine <img>...   images_peer <img>...
+#   config ok|FAIL|none        data ok|FAIL             data_owner <uid:gid>|?
+#   backup_dir exists <mode> <owner>|create             disk_kb <available KiB>|?
+#   prev <tag> <image id>|none
+set -u
+
+if [ $# -ne 8 ]; then echo "usage: preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV" >&2; exit 2; fi
+S="$1" ED="$2" PD="$3" CFG="$4" DD="$5" BD="$6" EP="$7" PP="$8"
+
+sud() { if [ "$S" = sudo ]; then sudo -n "$@"; else "$@"; fi; }
+
+if [ "$S" = sudo ]; then
+  if sudo -n true >/dev/null 2>&1; then echo "sudo ok"; else echo "sudo FAIL"; fi
+else
+  echo "sudo none"
+fi
+
+# The images each compose project runs. `config --images` (compose v2); the image: lines otherwise.
+compose_images() {
+  ( cd "$1" 2>/dev/null || exit 0
+    out="$(docker compose config --images 2>/dev/null)" \
+      || out="$(docker compose config 2>/dev/null | sed -nE 's/^[[:space:]]+image:[[:space:]]*["'\'']?([^"'\'' ]+).*/\1/p')"
+    printf '%s\n' "$out" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//' )
+}
+echo "images_engine $(compose_images "$ED")"
+echo "images_peer $(compose_images "$PD")"
+
+if [ "$CFG" = - ]; then
+  echo "config none"
+elif sud test -r "$CFG" 2>/dev/null && sud test -s "$CFG" 2>/dev/null; then
+  echo "config ok"
+else
+  echo "config FAIL"
+fi
+
+if sud test -d "$DD" 2>/dev/null; then echo "data ok"; else echo "data FAIL"; fi
+echo "data_owner $(sud stat -c %u:%g "$DD" 2>/dev/null || echo '?')"
+
+if [ -d "$BD" ]; then
+  echo "backup_dir exists $(stat -c '%a %U' "$BD" 2>/dev/null || echo '? ?')"
+else
+  echo "backup_dir create"
+fi
+
+root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)"
+kb="$(df -Pk "${root:-/}" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+echo "disk_kb ${kb:-?}"
+
+for t in "$EP" "$PP"; do
+  id="$(docker image inspect -f '{{.Id}}' "$t" 2>/dev/null)"
+  echo "prev $t ${id:-none}"
+done
+exit 0

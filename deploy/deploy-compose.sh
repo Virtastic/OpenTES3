@@ -6,20 +6,36 @@
 # one host, an engine/static compose project and a gateway+peer compose project, each in its
 # own directory, each compose file referencing the image by the tags given here.
 #
-#   deploy/deploy-compose.sh [--dry-run] [--host ALIAS] [--engine-dir DIR] [--peer-dir DIR]
-#                            [--engine-tag TAG] [--peer-tag TAG] [--url URL]
+#   deploy/deploy-compose.sh [--dry-run] --host ALIAS --engine-dir DIR --peer-dir DIR
+#                            --engine-tag TAG --peer-tag TAG
+#                            [--engine-image IMG] [--peer-image IMG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR]
-#                            [--allow-test-env] [--skip-smoke]
+#                            [--allow-test-env] [--skip-smoke] [--no-sudo]
 #                            [--config-path PATH [--config-profile playtest|production]
 #                             [--allow-config-errors]]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
-# GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE, HEALTH_TIMEOUT,
-# PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE, ALLOW_CONFIG_ERRORS=1,
-# SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB, GAMEDATA_DIR).
+# ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
+# HEALTH_TIMEOUT, PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
+# ALLOW_CONFIG_ERRORS=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
+# GAMEDATA_DIR, HOST_SUDO=sudo|none).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
+#   ENGINE_TAG / PEER_TAG  REQUIRED, no default (OT3-544): the tags the compose files in
+#               ENGINE_DIR / PEER_DIR run (play.opentes3.com: opentes3:prod / opentes3-mp:prod).
+#               The pre-flight refuses a tag no compose file there references. The rollback tag
+#               is the same repository with :prev (opentes3-mp:prod -> opentes3-mp:prev), so a
+#               v2 deploy never writes another repository's :prev (v1's openmw-mp:prev lives on
+#               the same host).
+#   ENGINE_IMAGE / PEER_IMAGE  local image to ship under ENGINE_TAG / PEER_TAG (default: the tag
+#               itself). Given and different, it is `docker tag`ged to the tag locally first.
+#   HOST_SUDO   sudo (default) or none. The ssh user is not the data owner (the peer runs as uid
+#               1001; config.toml and the secrets are owner-only), so every host-side read of the
+#               config and the data dir, the backup dir creation and the backup run with
+#               `sudo -n` (passwordless; checked in the pre-flight, before anything changes).
+#               File modes on the host are never loosened. --no-sudo = HOST_SUDO=none (ssh as the
+#               data owner or root).
 #   DATA_DIR    remote host path mounted at /data in the peer container (default $PEER_DIR/data)
 #   BACKUP_DIR  remote directory for the pre-deploy backups (default $PEER_DIR/backups).
 #               PRIVATE: it holds players.db (accounts, TOTP secrets) and config.toml (the gateway
@@ -33,7 +49,13 @@
 #   CONFIG_PROFILE  playtest or production (default production)
 #               (overlays: deploy/config.production.example.toml, deploy/config.playtest.example.toml)
 #
-# Pre-flight, before anything running is touched (OT3-322): the tags about to be shipped get the
+# Pre-flight, before anything running is touched. Host pre-flight (OT3-544,
+# deploy/lib/preflight-host.sh, read-only, run over ssh by --dry-run TOO): `sudo -n` works, the
+# compose files in ENGINE_DIR/PEER_DIR reference ENGINE_TAG/PEER_TAG, the config (CONFIG_PATH or
+# the smoke's default) and the data dir are readable through sudo, the docker disk has at least
+# 2x the size of the two images free, and which :prev images step 1 will overwrite. It prints a
+# summary and refuses on any mismatch.
+# Image pre-flight (OT3-322): the tags about to be shipped get the
 # same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
 # non-empty phase tables in the peer unless PHASE_TABLES=host), and `docker compose config` of
 # both projects on the host must not set any TEST_ONLY_ENV switch below; --allow-test-env skips
@@ -79,6 +101,9 @@ while [ $# -gt 0 ]; do
     --peer-dir) PEER_DIR="$2"; shift ;;
     --engine-tag) ENGINE_TAG="$2"; shift ;;
     --peer-tag) PEER_TAG="$2"; shift ;;
+    --engine-image) ENGINE_IMAGE="$2"; shift ;;
+    --peer-image) PEER_IMAGE="$2"; shift ;;
+    --no-sudo) HOST_SUDO=none ;;
     --url) GATE_URL="$2"; shift ;;
     --public-host) PUBLIC_HOST="$2"; shift ;;
     --apex-host) APEX_HOST="$2"; shift ;;
@@ -88,7 +113,7 @@ while [ $# -gt 0 ]; do
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
-    -h|--help) sed -n '5,70p' "$0"; exit 0 ;;
+    -h|--help) sed -n '5,96p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -98,8 +123,15 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${HOST:?set HOST (an ssh alias) or --host}"
 ENGINE_DIR="${ENGINE_DIR:?set ENGINE_DIR or --engine-dir}"
 PEER_DIR="${PEER_DIR:?set PEER_DIR or --peer-dir}"
-ENGINE_TAG="${ENGINE_TAG:-openmw-web:prod}"
-PEER_TAG="${PEER_TAG:-openmw-mp:prod}"
+# OT3-544: no default tags. The old defaults (openmw-web:prod / openmw-mp:prod) matched no v2
+# compose file and made step 1 overwrite v1's openmw-mp:prev on the shared host.
+ENGINE_TAG="${ENGINE_TAG:?set --engine-tag (the image the compose file in ENGINE_DIR runs, e.g. opentes3:prod)}"
+PEER_TAG="${PEER_TAG:?set --peer-tag (the image the compose file in PEER_DIR runs, e.g. opentes3-mp:prod)}"
+ENGINE_IMAGE="${ENGINE_IMAGE:-$ENGINE_TAG}"
+PEER_IMAGE="${PEER_IMAGE:-$PEER_TAG}"
+HOST_SUDO="${HOST_SUDO:-sudo}"
+case "$HOST_SUDO" in sudo|none) ;; *) echo "HOST_SUDO must be sudo or none" >&2; exit 2 ;; esac
+if [ -z "${GATE_URL:-}" ] && [ -n "${PUBLIC_HOST:-}" ]; then GATE_URL="https://$PUBLIC_HOST"; fi
 GATE_URL="${GATE_URL:?set GATE_URL or --url (https://<PUBLIC_HOST>)}"
 PUBLIC_HOST="${PUBLIC_HOST:-$(echo "$GATE_URL" | sed -E 's#^[a-z]+://##; s#/.*$##')}"
 APEX_HOST="${APEX_HOST-}"
@@ -138,7 +170,12 @@ for v in ENGINE_DIR PEER_DIR DATA_DIR BACKUP_DIR GAMEDATA_DIR; do
   check "$v" "${!v}" "$RE_DIR"
   case "/${!v}/" in */../*|*/./*) bad_arg "$v" "${!v}" "a path without . or .. components" ;; esac
 done
-for v in ENGINE_TAG PEER_TAG ENGINE_PREV PEER_PREV; do check "$v" "${!v}" "$RE_TAG"; done
+for v in ENGINE_TAG PEER_TAG ENGINE_PREV PEER_PREV ENGINE_IMAGE PEER_IMAGE; do check "$v" "${!v}" "$RE_TAG"; done
+# The rollback tag must be a different tag of the SAME repository as the one shipped.
+for v in ENGINE_TAG PEER_TAG; do
+  case "${!v}" in *:prev) bad_arg "$v" "${!v}" "a tag other than :prev (step 1 writes :prev)" ;; esac
+done
+[ "${ENGINE_TAG%:*}" != "${PEER_TAG%:*}" ] || bad_arg PEER_TAG "$PEER_TAG" "a repository other than the engine's (${ENGINE_TAG%:*}): both would share one :prev"
 check STOP_GRACE "$STOP_GRACE" "$RE_INT"
 check HEALTH_TIMEOUT "$HEALTH_TIMEOUT" "$RE_INT"
 check SMOKE_TIMEOUT "$SMOKE_TIMEOUT" "$RE_INT"
@@ -180,6 +217,18 @@ remote() { echo "+ ssh $HOST -- $1"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "
 # remote command whose output is captured; prints a placeholder in a dry run
 remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST -- $1" >&2; echo "$3"; else ssh -o BatchMode=yes -- "$HOST" "$1"; fi; }
 
+# OT3-544: the prefix of every privileged host command (config reads, data dir, backup).
+SUDO=""; [ "$HOST_SUDO" = sudo ] && SUDO="sudo -n "
+
+# A read-only remote script that runs in --dry-run TOO (the host pre-flight); the script text is
+# not echoed (it is a file in this repo), the arguments are %q-quoted.
+remote_script_ro() {
+  local file="$1" args=() a; shift
+  for a in "$@"; do args+=("$(printf '%q' "$a")"); done
+  echo "+ ssh $HOST bash -s -- ${args[*]} < ${file#"$REPO"/}   (read-only; runs in --dry-run too)" >&2
+  ssh -o BatchMode=yes -- "$HOST" bash -s -- "${args[@]}" < "$file"
+}
+
 # compose DIR ARGS: DIR is %q-quoted here; ARGS are literal words or already-validated integers.
 compose() { remote "cd $(q "$1") && docker compose $2"; }
 
@@ -194,6 +243,74 @@ remote_script() {
 }
 
 # ---------------------------------------------------------------- 0. pre-flight
+# Local images under the tags the host's compose files run (OT3-544: build-prod.sh may have
+# built them under another name; --engine-image/--peer-image name it).
+for pair in "$ENGINE_IMAGE $ENGINE_TAG" "$PEER_IMAGE $PEER_TAG"; do
+  read -r src dst <<<"$pair"
+  [ "$src" = "$dst" ] || run docker tag "$src" "$dst"
+done
+
+# OT3-544: host pre-flight (read-only, also in --dry-run), then one summary, then a verdict.
+say "0/8 pre-flight: $HOST (read-only: sudo, compose images, config, data dir, disk, :prev tags)"
+PF_CONFIG="${CONFIG_PATH:-}"
+[ -n "$PF_CONFIG" ] || { [ "$SKIP_SMOKE" = 1 ] && PF_CONFIG=- || PF_CONFIG="$DATA_DIR/config.toml"; }
+pf_out="$(remote_script_ro "$REPO/deploy/lib/preflight-host.sh" "$HOST_SUDO" "$ENGINE_DIR" "$PEER_DIR" \
+  "$PF_CONFIG" "$DATA_DIR" "$BACKUP_DIR" "$ENGINE_PREV" "$PEER_PREV")" \
+  || { echo "FAILED: the host pre-flight could not run on $HOST (ssh?); refusing to deploy" >&2; exit 1; }
+pf() { printf '%s\n' "$pf_out" | sed -n "s/^$1 //p" | head -n1; }
+# A compose image reference as docker names it: no docker.io/library/ prefix, :latest if untagged.
+norm_img() {
+  local i="${1#docker.io/}"; i="${i#library/}"
+  case "${i##*/}" in *:*) ;; *) i="$i:latest" ;; esac
+  printf '%s' "$i"
+}
+in_images() {
+  local want img; want="$(norm_img "$1")"
+  for img in $2; do [ "$(norm_img "$img")" = "$want" ] && return 0; done
+  return 1
+}
+img_bytes() { docker image inspect -f '{{.Size}}' "$1" 2>/dev/null || true; }
+pf_bad=()
+pf_sudo="$(pf sudo)"; pf_eimgs="$(pf images_engine)"; pf_pimgs="$(pf images_peer)"
+pf_cfg="$(pf config)"; pf_data="$(pf data)"; pf_owner="$(pf data_owner)"; pf_bdir="$(pf backup_dir)"
+pf_disk="$(pf disk_kb)"
+case "$pf_sudo" in ok|none) ;; *) pf_bad+=("sudo -n does not work for the ssh user on $HOST (passwordless sudo is required to read the owner-only config and back up the data dir; --no-sudo when ssh runs as the data owner)") ;; esac
+in_images "$ENGINE_TAG" "$pf_eimgs" || pf_bad+=("no compose file in $ENGINE_DIR runs $ENGINE_TAG (it runs: ${pf_eimgs:-nothing})")
+in_images "$PEER_TAG" "$pf_pimgs" || pf_bad+=("no compose file in $PEER_DIR runs $PEER_TAG (it runs: ${pf_pimgs:-nothing})")
+case "$pf_cfg" in ok|none) ;; *) pf_bad+=("cannot read $PF_CONFIG on $HOST${SUDO:+ through sudo -n}") ;; esac
+[ "$pf_data" = ok ] || pf_bad+=("$DATA_DIR is not a directory on $HOST${SUDO:+ (checked through sudo -n)}")
+e_b="$(img_bytes "$ENGINE_IMAGE")"; p_b="$(img_bytes "$PEER_IMAGE")"
+need_kb=""; disk_line="${pf_disk:-?} KiB free"
+if [[ "$e_b" =~ ^[0-9]+$ && "$p_b" =~ ^[0-9]+$ ]]; then
+  need_kb=$(( (e_b + p_b) * 2 / 1024 ))
+  disk_line="$disk_line, need $need_kb KiB (2x the two images, $(( (e_b + p_b) / 1048576 )) MiB)"
+  if ! [[ "$pf_disk" =~ ^[0-9]+$ ]] || [ "$pf_disk" -lt "$need_kb" ]; then
+    pf_bad+=("not enough disk on $HOST for the images: $disk_line")
+  fi
+elif [ "$DRY" = 1 ]; then
+  disk_line="$disk_line, need unknown (an image is not built here yet; the real run checks)"
+else
+  pf_bad+=("cannot size $ENGINE_IMAGE / $PEER_IMAGE locally (not built?)")
+fi
+echo "    host            $HOST (sudo: $pf_sudo)"
+echo "    engine dir      $ENGINE_DIR runs: ${pf_eimgs:-nothing}"
+echo "    peer dir        $PEER_DIR runs: ${pf_pimgs:-nothing}"
+echo "    ship            $ENGINE_IMAGE -> $ENGINE_TAG, $PEER_IMAGE -> $PEER_TAG"
+echo "    config          $PF_CONFIG: $pf_cfg"
+echo "    data dir        $DATA_DIR: $pf_data (owner $pf_owner)"
+echo "    backup dir      $BACKUP_DIR: ${pf_bdir:-?}"
+echo "    disk            $disk_line"
+while read -r t id; do
+  [ -n "$t" ] || continue
+  if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; fi
+done < <(printf '%s\n' "$pf_out" | sed -n 's/^prev //p')
+if [ "${#pf_bad[@]}" -gt 0 ]; then
+  for m in "${pf_bad[@]}"; do echo "FAILED: $m" >&2; done
+  echo "FAILED: host pre-flight; refusing to deploy. Nothing was changed." >&2
+  exit 1
+fi
+echo "ok   host pre-flight"
+
 # shellcheck source=deploy/lib/verify-images.sh
 . "$REPO/deploy/lib/verify-images.sh"
 say "0/8 pre-flight: verify the images about to be shipped"
@@ -234,10 +351,10 @@ if [ -n "$CONFIG_PATH" ]; then
   # PHASE_TABLES=host: the tables are on the host, not in the image; run from / so the checker
   # does not judge the image's ./phase-tables (it then says it cannot see them).
   cc_workdir=/app; [ "$PHASE_TABLES" = host ] && cc_workdir=/
-  echo "+ ssh $HOST -- cat $(q "$CONFIG_PATH") | docker run --rm -i --network none -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
+  echo "+ ssh $HOST -- ${SUDO}cat $(q "$CONFIG_PATH") | docker run --rm -i --network none -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
   if [ "$DRY" != 1 ]; then
     # Held in memory only (it carries tokens); never echoed.
-    cc_text="$(ssh -o BatchMode=yes -- "$HOST" "cat $(q "$CONFIG_PATH")")" \
+    cc_text="$(ssh -o BatchMode=yes -- "$HOST" "${SUDO}cat $(q "$CONFIG_PATH")")" \
       || { echo "FAILED: cannot read $CONFIG_PATH on $HOST; refusing to deploy" >&2; exit 1; }
     cc_rc=0
     printf '%s\n' "$cc_text" | docker run --rm -i --network none -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
@@ -296,7 +413,7 @@ else
   say "3/8 pre-swap smoke: $ENGINE_TAG + $PEER_TAG beside the live site on $HOST (scratch data, internal network)"
   # --dry-run prints the script; the live peer id is the placeholder from step 1.
   if ! remote_script "$ENGINE_TAG" "$PEER_TAG" "${CONFIG_PATH:-$DATA_DIR/config.toml}" "${PEER_CID:--}" \
-       "$GAMEDATA_DIR" "$SMOKE_NAME" "$SMOKE_TIMEOUT" "$SMOKE_PEER_MEM" "$SMOKE_MIN_FREE_MB" \
+       "$GAMEDATA_DIR" "$SMOKE_NAME" "$SMOKE_TIMEOUT" "$SMOKE_PEER_MEM" "$SMOKE_MIN_FREE_MB" "$HOST_SUDO" \
        < "$REPO/deploy/lib/smoke-candidate.sh"; then
     echo "FAILED: the new images did not pass the pre-swap smoke; refusing to deploy. The live site was not touched." >&2
     restore_tags; exit 1
@@ -316,15 +433,24 @@ restart_old() {
 
 # ---------------------------------------------------------------- 5. backup
 say "5/8 back up $DATA_DIR on $HOST (cold: the server is stopped)"
+# OT3-544: the ssh user cannot create BACKUP_DIR (its parent is root-owned) nor read the
+# owner-only entries of the data dir; both go through sudo -n. The directory is mode 700 and
+# owned by the data dir's owner (uid 1001 on the VPS), so the backup container can write it.
+# Nothing on the host is made more readable than it was.
+if [ -n "$SUDO" ]; then
+  MKBACKUP="owner=\$(${SUDO}stat -c %u:%g $qDATA_DIR) && ${SUDO}install -d -m 700 -o \"\${owner%:*}\" -g \"\${owner#*:}\" $qBACKUP_DIR"
+else
+  MKBACKUP="mkdir -p -m 700 $qBACKUP_DIR && chmod 700 $qBACKUP_DIR"
+fi
 if [ "$HAVE_PREV" = 1 ]; then
   # The previous peer image ships tools/backup-sqlite.mjs (WORKDIR /app); --volumes-from gives
   # it the stopped container's /data. Every .db must pass integrity_check or it exits non-zero.
-  if ! remote "umask 077 && mkdir -p -m 700 $qBACKUP_DIR && chmod 700 $qBACKUP_DIR && docker run --rm --volumes-from $(q "$PEER_CID") -v $qBACKUP_DIR:/backups --entrypoint node $qPEER_PREV tools/backup-sqlite.mjs --data /data --out $(q "/backups/sqlite-$STAMP") --keep 1000 && chmod -R go-rwx $qSQLITE_OUT"; then
+  if ! remote "umask 077 && $MKBACKUP && docker run --rm --volumes-from $(q "$PEER_CID") -v $qBACKUP_DIR:/backups --entrypoint node $qPEER_PREV tools/backup-sqlite.mjs --data /data --out $(q "/backups/sqlite-$STAMP") --keep 1000 && ${SUDO}chmod -R go-rwx $qSQLITE_OUT"; then
     echo "FAILED: the SQLite backup failed; refusing to deploy" >&2; restart_old; exit 1
   fi
 fi
 # A plain tarball of the whole data dir too (excluding the retail data and older backups).
-if ! remote "umask 077 && mkdir -p -m 700 $qBACKUP_DIR && chmod 700 $qBACKUP_DIR && test -d $qDATA_DIR && tar -C $qDATA_DIR --exclude=./gamedata --exclude=./backups -czf $qTARBALL . && test -s $qTARBALL && chmod 600 $qTARBALL"; then
+if ! remote "umask 077 && $MKBACKUP && ${SUDO}test -d $qDATA_DIR && ${SUDO}tar -C $qDATA_DIR --exclude=./gamedata --exclude=./backups -czf $qTARBALL . && ${SUDO}test -s $qTARBALL && ${SUDO}chmod 600 $qTARBALL"; then
   echo "FAILED: the data tarball failed; refusing to deploy" >&2; restart_old; exit 1
 fi
 echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"

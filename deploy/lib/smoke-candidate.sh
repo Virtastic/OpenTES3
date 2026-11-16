@@ -7,9 +7,12 @@
 # live containers are stopped. A non-zero exit refuses the deploy with the live site untouched.
 #
 #   smoke-candidate.sh ENGINE_IMAGE PEER_IMAGE CONFIG_SRC LIVE_PEER_CID GAMEDATA_FALLBACK
-#                      NAME TIMEOUT_SEC PEER_MEM MIN_FREE_MB
+#                      NAME TIMEOUT_SEC PEER_MEM MIN_FREE_MB [SUDO]
 #
 #   CONFIG_SRC         host path of the live config.toml; it is COPIED into a scratch volume
+#   SUDO               "sudo" (deploy-compose.sh's default, OT3-544): CONFIG_SRC is owner-only
+#                      (uid 1001) and the ssh user is not its owner, so it is read with `sudo -n`
+#                      (and only piped into the scratch volume). "none" or absent: read directly.
 #   LIVE_PEER_CID      the running peer container ('-' on a first deploy). Its bind mounts other
 #                      than /data itself (the game data, host phase tables, ...) are given to the
 #                      candidate READ-ONLY, so it sees the same files without being able to write
@@ -35,8 +38,8 @@
 # gateway, which lists vvardenfell. Everything is removed on every exit path (trap).
 set -u
 
-if [ $# -ne 9 ]; then echo "usage: smoke-candidate.sh ENGINE PEER CONFIG LIVE_CID GAMEDATA NAME TIMEOUT MEM MIN_FREE_MB" >&2; exit 2; fi
-ENG="$1" PEER="$2" CFG="$3" LIVE="$4" GD_FALLBACK="$5" NAME="$6" TIMEOUT="$7" MEM="$8" MIN_FREE_MB="$9"
+if [ $# -ne 9 ] && [ $# -ne 10 ]; then echo "usage: smoke-candidate.sh ENGINE PEER CONFIG LIVE_CID GAMEDATA NAME TIMEOUT MEM MIN_FREE_MB [SUDO]" >&2; exit 2; fi
+ENG="$1" PEER="$2" CFG="$3" LIVE="$4" GD_FALLBACK="$5" NAME="$6" TIMEOUT="$7" MEM="$8" MIN_FREE_MB="$9" SUDO_MODE="${10:-none}"
 NET="$NAME-net" VOL="$NAME-data" PC="$NAME-peer" EC="$NAME-engine"
 LABEL=opentes3.smoke=1
 POLL="${OMW_SMOKE_POLL:-5}"
@@ -75,7 +78,13 @@ if [ -z "$avail_mb" ] || [ "$avail_mb" -lt "$MIN_FREE_MB" ]; then
 fi
 echo "ok   host memory: $avail_mb MB available (need $MIN_FREE_MB)"
 
-[ -r "$CFG" ] || fail "cannot read $CFG"
+# The config is read as its owner through sudo -n; its mode is never changed.
+read_cfg() { if [ "$SUDO_MODE" = sudo ]; then sudo -n cat -- "$CFG"; else cat -- "$CFG"; fi; }
+if [ "$SUDO_MODE" = sudo ]; then
+  sudo -n test -r "$CFG" 2>/dev/null || fail "cannot read $CFG through sudo -n"
+else
+  [ -r "$CFG" ] || fail "cannot read $CFG"
+fi
 
 # Read-only copies of the live container's mounts, except /data itself (that is the scratch volume).
 mounts=() have_gd=0
@@ -105,8 +114,8 @@ echo "==> smoke: candidate $PEER + $ENG on the internal network $NET (no publish
 docker network create --internal --label "$LABEL" "$NET" >/dev/null || fail "docker network create $NET"
 docker volume create --label "$LABEL" "$VOL" >/dev/null || fail "docker volume create $VOL"
 # The config copy, owner-only (it holds the gateway token). Never echoed.
-docker run --rm -i --network none --label "$LABEL" -v "$VOL:/data" --entrypoint sh "$PEER" \
-  -c 'umask 077 && cat > /data/config.toml && test -s /data/config.toml' < "$CFG" \
+read_cfg | docker run --rm -i --network none --label "$LABEL" -v "$VOL:/data" --entrypoint sh "$PEER" \
+  -c 'umask 077 && cat > /data/config.toml && test -s /data/config.toml' \
   || fail "could not copy the config into the scratch volume"
 docker run -d --name "$PC" --label "$LABEL" --network "$NET" --restart no \
   --memory "$MEM" --memory-swap "$MEM" \

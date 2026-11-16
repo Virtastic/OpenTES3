@@ -174,16 +174,29 @@ A deploy changes a live site with real accounts on it. Get a "yes, deploy" from 
 for **each** deploy.
 
 1. **Build:** `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run` first).
-   - It builds the engine with `TEST_HOOKS=0` and the peer with phase tables.
+   - It builds the engine with `TEST_HOOKS=0` and the peer with phase tables, as
+     `opentes3:prod` / `opentes3-mp:prod` (the names the VPS compose files run).
    - `deploy/lib/verify-images.sh` must pass: no `omw_debug_*`, no test hooks, and non-empty phase
      tables plus `tables-stamp.json`.
 2. **Ship:**
    ```
    deploy/deploy-compose.sh --host ovh-vps --engine-dir /opt/opentes3 --peer-dir /opt/opentes3-mp \
-     --engine-tag … --peer-tag … --public-host play.opentes3.com --apex-host opentes3.com \
+     --engine-tag opentes3:prod --peer-tag opentes3-mp:prod \
+     --public-host play.opentes3.com --apex-host opentes3.com \
      --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production
    ```
-   - Always run it with `--dry-run` first and read the output.
+   - **`--engine-tag` and `--peer-tag` are required** (OT3-544; there are no defaults). The
+     pre-flight refuses a tag that no compose file in `--engine-dir`/`--peer-dir` runs, and the
+     rollback tag is the same repository's `:prev`. The old defaults (`openmw-web`/`openmw-mp`)
+     would have overwritten **v1's `openmw-mp:prev`** on the shared box. `--engine-image`/
+     `--peer-image` ship a local image built under another name.
+   - **The ssh user (`ubuntu`) needs passwordless `sudo -n`** (OT3-544). The config and the
+     secrets in the data dir are owner-only (uid 1001), so the config check, the smoke's config
+     copy, the backup dir creation (`install -d -m 700`, owned by the data owner) and the backup
+     run through `sudo -n`. Never loosen the file modes instead.
+   - Always run it with `--dry-run` first and read the output. The dry run also runs the
+     read-only host pre-flight over ssh (sudo, compose images, config readable, disk free, which
+     `:prev` tags get overwritten) and stops on any mismatch.
    - The script tags `:prev`, ships with `docker save | ssh docker load`, **smoke-tests the new
      images beside the live site** (OT3-117, `deploy/lib/smoke-candidate.sh`: internal network,
      scratch copy of the config, live mounts read-only, memory-capped; a failure aborts with the

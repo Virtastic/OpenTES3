@@ -7,8 +7,12 @@
 #   deploy/build-prod.sh [--dry-run] [--only engine|peer]
 #
 # Environment:
-#   ENGINE_TAG    engine/static image tag      (default openmw-web:prod)
-#   PEER_TAG      gateway+peer image tag       (default openmw-mp:prod)
+#   ENGINE_TAG    engine/static image tag      (default opentes3:prod)
+#   PEER_TAG      gateway+peer image tag       (default opentes3-mp:prod)
+#                 OT3-544: the defaults are the names the play.opentes3.com compose files run,
+#                 so deploy-compose.sh ships them as built. (They were openmw-web:prod /
+#                 openmw-mp:prod, v1's repository names; a deploy under those overwrote v1's
+#                 openmw-mp:prev rollback image on the shared host.)
 #   MWDATA_DIR    retail "Data Files" dir, the peer's build context for the phase tables
 #                 (required unless PHASE_TABLES=host)
 #   PHASE_TABLES  "image" (default: generated in the build from MWDATA_DIR) or "host" (the tables
@@ -35,15 +39,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --only) ONLY="${2:?--only engine|peer}"; shift ;;
-    -h|--help) sed -n '5,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '5,35p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-ENGINE_TAG="${ENGINE_TAG:-openmw-web:prod}"
-PEER_TAG="${PEER_TAG:-openmw-mp:prod}"
+ENGINE_TAG="${ENGINE_TAG:-opentes3:prod}"
+PEER_TAG="${PEER_TAG:-opentes3-mp:prod}"
 PHASE_TABLES="${PHASE_TABLES:-image}"
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
 LOCK="${LOCK:-/tmp/omw-build.lock}"
