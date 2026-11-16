@@ -289,6 +289,9 @@ export interface Player {
    *  a real scenario — which is why unowned drops were only ever COUNTED. Credit arrives per
    *  event instead, and is cleared by the next snapshot (which now includes it). */
   pendingAcquired?: Map<string, number>;
+  /** OT3-591: what an inventory declaration took off the pack lately (id -> count, when): the
+   *  drop or put that removed it may land after that declaration (playerstate.ts recentlyLeft). */
+  invLeft?: Map<string, { n: number; at: number }>;
   /** OT3-574: items whose stolen marks dropped lately (lowercase id -> ms), stolen.ts noteUnstolen. */
   unstolenAt?: Map<string, number>;
   /** OT3-278: items the SERVER already put in the doc (a container take, a pickup), by record

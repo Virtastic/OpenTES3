@@ -42,7 +42,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { pushAvatarsToPeer } from './core/playerstate';
+import { pushAvatarsToPeer, recentlyLeft, spendLeft } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
@@ -937,9 +937,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // ...plus anything acquired since that snapshot was taken. Without this the count is
     // stale by up to the 2 s inventory diff, which is exactly long enough for "pick up, drop"
     // to look like a drop of something you never had.
-    return declared + (player.pendingAcquired?.get(recordId) ?? 0);
+    // ...plus what a declaration took off the pack moments ago: the drop or put that took it
+    // can land after that declaration (OT3-591, playerstate.ts noteLeft).
+    return declared + (player.pendingAcquired?.get(recordId) ?? 0) + recentlyLeft(player, recordId);
   });
-  const debitInventory = (player: Player, recordId: string, count: number): void => {
+  const debitInventory = (player: Player, recordId: string, total: number): void => {
+    // OT3-591: first what the doc has already lost (a declaration that overtook this transfer):
+    // it leaves the pack now, so it is a departure, but the doc must not lose it twice.
+    const fromLeft = spendLeft(player, recordId, total);
+    if (fromLeft > 0) departures.depart(player, recordId, fromLeft);
+    const count = total - fromLeft;
+    if (count <= 0) return;
     const led = player.pendingAcquired;
     const have = led?.get(recordId) ?? 0;
     const fromCredit = Math.min(have, count);

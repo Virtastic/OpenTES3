@@ -1430,6 +1430,57 @@ export function settleHeldInventory(ctx: StateCtx, player: Player): boolean {
   return true;
 }
 
+// OT3-591: THE DECLARATION CAN OVERTAKE THE DROP. A drop or a put takes the item out of the pack
+// and the client says so twice: the drop itself (ObjectSpawnRequest / ContainerOpRequest, an
+// outbox one-shot that the world then runs on a per-cell async lane) and the next 2 s
+// PlayerInventory (a raw send, applied at once). When the declaration lands first, the doc no
+// longer holds the item and the credit ledger is cleared, so the inventory oracle answered held 0
+// and refuseUnownedDrops refused an honest drop as 'unowned' (s127, sweep on 34ad269c). What a
+// declaration took off the pack is therefore remembered for LEFT_GRACE_MS: the oracle counts it
+// and a drop or put debits it first (server.ts), so it funds at most one transfer and only one
+// that lands within the window. A count that comes back in a later declaration is taken off it.
+export const LEFT_GRACE_MS = 5_000;
+const MAX_LEFT_IDS = 256;
+
+function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number): void {
+  const now = new Map<string, number>();
+  for (const i of out) now.set(i.id, (now.get(i.id) ?? 0) + i.n);
+  const left = player.invLeft;
+  if (left) {
+    for (const [id, e] of left) {
+      const back = (now.get(id) ?? 0) - (before.get(id) ?? 0);
+      if (nowMs - e.at > LEFT_GRACE_MS) left.delete(id);
+      else if (back > 0) { if (e.n > back) e.n -= back; else left.delete(id); }
+    }
+  }
+  for (const [id, had] of before) {
+    const gone = had - (now.get(id) ?? 0);
+    if (gone <= 0) continue;
+    const l = (player.invLeft ??= new Map());
+    if (!l.has(id) && l.size >= MAX_LEFT_IDS) continue;
+    const e = l.get(id);
+    l.set(id, { n: (e?.n ?? 0) + gone, at: nowMs });
+  }
+  if (player.invLeft?.size === 0) delete player.invLeft;
+}
+
+/** OT3-591: how many of `id` a declaration took off `player`'s pack in the last LEFT_GRACE_MS. */
+export function recentlyLeft(player: Player, id: string, nowMs = Date.now()): number {
+  const e = player.invLeft?.get(id);
+  if (!e) return 0;
+  if (nowMs - e.at > LEFT_GRACE_MS) { player.invLeft!.delete(id); return 0; }
+  return e.n;
+}
+
+/** OT3-591: spend up to `n` of what recentlyLeft counts; returns how many were spent. */
+export function spendLeft(player: Player, id: string, n: number, nowMs = Date.now()): number {
+  const have = recentlyLeft(player, id, nowMs);
+  const use = Math.min(have, n);
+  if (use <= 0) return 0;
+  if (have > use) player.invLeft!.get(id)!.n = have - use; else player.invLeft!.delete(id);
+  return use;
+}
+
 function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const items = tbl(body.get('items'));
   if (!items) return false;
@@ -1568,6 +1619,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     const worldPeer = ctx.peerFor(player.cellKey);
     if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
   });
+  noteLeft(player, before, out, Date.now()); // OT3-591
   // The snapshot now accounts for everything credited since the last one, so the credit is
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
   // double-counting: credit and snapshot are the same items seen twice.

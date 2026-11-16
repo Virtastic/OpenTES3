@@ -273,3 +273,35 @@ test('stamped one-shots: the credit applied before the drop funds it; a drop ahe
   })(), true, 'the stamped credit did not fund the stamped drop after it');
   c.close();
 });
+
+// OT3-591 (s127, sweep on 34ad269c): the drop and the 2 s declaration both say the item left
+// the pack, on different paths (outbox one-shot + async world lane vs a raw, at-once state
+// event). When the declaration lands first the doc already says 0; the drop must still be funded
+// by what that declaration took off -- once, and without the doc losing the item twice.
+test('a declaration that overtakes its own drop does not get the drop refused', async (t) => {
+  const server = await serverWith(t); // the shipped config: refuseUnownedDrops on
+  const c = await joined(server, 'Overtaken');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron dagger', n: 1 }, { id: 'iron arrow', n: 3 }] });
+  await new Promise((r) => setTimeout(r, 100));
+  // The dagger and one arrow leave the pack; the declaration saying so arrives first.
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron arrow', n: 2 }] });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await tryDrop(c, 'iron dagger', 1, 31), true, 'the honest drop behind its declaration was refused');
+  assert.equal(await tryDrop(c, 'iron dagger', 1, 32), false, 'one departure funded two drops');
+  assert.equal(await tryDrop(c, 'iron arrow', 1, 33), true, 'the arrow that left was refused');
+  // The doc still holds the 2 arrows the declaration named (not debited a second time).
+  assert.equal(await tryDrop(c, 'iron arrow', 2, 34), true, 'the drop took the arrow off the doc twice');
+  assert.equal(await tryDrop(c, 'iron arrow', 1, 35), false, 'more arrows dropped than were ever held');
+  c.close();
+});
+
+test('what a declaration took off funds nothing once the grace window is over', async (t) => {
+  const server = await serverWith(t);
+  const c = await joined(server, 'Late');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 100));
+  c.sendEvent('PlayerInventory', { items: [] });
+  await new Promise((r) => setTimeout(r, 5_300)); // LEFT_GRACE_MS
+  assert.equal(await tryDrop(c, 'iron dagger', 1, 41), false, 'a long-gone item was dropped');
+  c.close();
+});
