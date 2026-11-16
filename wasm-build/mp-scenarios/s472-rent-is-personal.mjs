@@ -47,7 +47,7 @@ import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, teachTopic, topi
 
 export const managedPeer = true;
 // OT3-631: the server reads the same tables the door is resolved from. Without them (sweeps set
-// no HARNESS_PHASE_TABLES and the test peer image bakes none) the door was not phase-relevant,
+// no HARNESS_PHASE_TABLES before OT3-535 decision 12, and the test peer image bakes none) the door was not phase-relevant,
 // no OwnScripts went out, and A's lock poll opened the shared row: sweep 4 failed with A's facts
 // empty. (scriptClassesEnv = { OMW_PHASE_TABLES: realTables() }; the switch itself stays off.)
 export const serverEnv = scriptClassesEnv;

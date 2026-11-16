@@ -108,7 +108,7 @@ the work.
   (`--dry-run` prints the commands). It takes the build lock, checks memory, builds the engine with
   `TEST_HOOKS=0` and the peer with `BUILD_JOBS=2` and the phase tables, and fails unless the engine has
   no test hooks and the peer has non-empty phase tables. The two commands above are TEST builds.
-- sweep: `SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS="s98 s99" LOG=<file> bash ci/jenkins/run-harness.sh` (empty `SCENARIOS` = the full suite; `HARNESS_LANES=n` for parallel lanes). Docker has no NVIDIA runtime here, so browsers render in software: leave the machine idle during a sweep or timing assertions fail for load, not for the code.
+- sweep: `SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS="s98 s99" LOG=<file> bash ci/jenkins/run-harness.sh` (empty `SCENARIOS` = the full suite; `HARNESS_LANES=n` for parallel lanes; phase tables are on by default, built from `play/mwdata`, `HARNESS_PHASE_TABLES=off` to drop them). Docker has no NVIDIA runtime here, so browsers render in software: leave the machine idle during a sweep or timing assertions fail for load, not for the code.
 
 ### Fix everything first, then test ONCE
 

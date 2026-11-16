@@ -233,7 +233,8 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // HARNESS_PHASE_TABLES (OT3-278): the scanner's phase tables for every scenario of the run
   // that does not bring its own OMW_PHASE_TABLES. "auto" = generate them once from play/mwdata
   // (server/tools/build-phase-tables.sh, ~5 s, into a temp dir, never into the repo); any other
-  // value is a directory that already holds them. Unset = no tables, as before.
+  // value is a directory that already holds them. Unset = no tables. ci/jenkins/run-harness.sh
+  // sets "auto" by default when play/mwdata has Morrowind.esm (OT3-535 decision 12).
   if (process.env.HARNESS_PHASE_TABLES && !extraEnv.OMW_PHASE_TABLES) {
     extraEnv = { ...extraEnv, OMW_PHASE_TABLES: harnessPhaseTables() };
   }

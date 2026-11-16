@@ -6,8 +6,8 @@ The `/goal` text is the block below. The rest of this file explains it.
 Get OpenTES3 (v2, branch OpenTES3, Plane project OT3) to a proven, playable build on
 play.opentes3.com, working through Plane in roadmap order:
 (1) Playtest gate: every open ticket in the Plane module "Playtest 2026-11-16 readiness" is closed;
-    the OT3-407 gate passes twice in a row on one RC head (HARNESS_RETRY=0, HARNESS_LANES=1, plus
-    s170/s241); capacity soak OT3-308 and isolation soak OT3-306 pass; the migration dry run
+    the OT3-407 gate passes twice in a row on one RC head (HARNESS_RETRY=0, HARNESS_LANES=1, phase tables
+    on, plus s170/s241); capacity soak OT3-308 and isolation soak OT3-306 pass; the migration dry run
     OT3-305 passes on a copy of the live data; deploy/build-prod.sh produces verified images.
 (2) Then audit Phase 1: the main quest and the first contract of each faction are completable for
     two players (OT3-438 and the faction scenarios pass).

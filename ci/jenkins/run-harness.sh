@@ -68,6 +68,20 @@ echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # HARNESS_EXTRA_CONFIG are passed through by name when set on the host, so a pass needs no
 # hand-quoted TOML in HARNESS_DOCKER_ARGS:
 #   HARNESS_SCRIPT_CLASSES=1 SCENARIOS="s184 s206" ... bash ci/jenkins/run-harness.sh
+#
+# PHASE TABLES ON BY DEFAULT (DECISIONS-V2 OT3-535 decision 12): production always runs with the
+# scanner's tables, and sweeps without them tested a different world (s472, s486). With retail
+# data in play/mwdata, HARNESS_PHASE_TABLES defaults to "auto" (mp-harness.mjs builds them once
+# per lane from play/mwdata, ~5 s). A scenario that brings its own OMW_PHASE_TABLES keeps them
+# (mp-harness.mjs startGameServer). HARNESS_PHASE_TABLES=off (or 0/none/"") runs without tables;
+# a directory path uses tables built elsewhere. s170/s241 start their own gateway from an empty
+# data dir and are not affected.
+if [ -z "${HARNESS_PHASE_TABLES+set}" ] && [ -f play/mwdata/Morrowind.esm ]; then
+  HARNESS_PHASE_TABLES=auto
+fi
+case "${HARNESS_PHASE_TABLES:-}" in off|0|none|false) HARNESS_PHASE_TABLES="" ;; esac
+export HARNESS_PHASE_TABLES
+echo "==> phase tables: ${HARNESS_PHASE_TABLES:-OFF}"
 PASS_ENV=""
 # HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
 # MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s470 / s471 skip unless MEASURE_ON=1.

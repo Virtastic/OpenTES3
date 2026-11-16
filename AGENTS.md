@@ -246,6 +246,10 @@ contradict this section, this section wins.
 **The playtest gate** (OT3-407, it blocks the go/no-go in OT3-159):
 - The listed journey scenarios on one RC head must pass **twice in a row**, with
   `HARNESS_RETRY=0 HARNESS_LANES=1`, plus s170 and s241.
+- Phase tables are **on** in triage sweeps and in the gate (DECISIONS-V2 OT3-535 decision 12):
+  `run-harness.sh` defaults `HARNESS_PHASE_TABLES=auto` when `play/mwdata/Morrowind.esm` exists,
+  so each lane builds the scanner's tables from it. A scenario's own `OMW_PHASE_TABLES` still wins;
+  `HARNESS_PHASE_TABLES=off` runs without them (not valid gate evidence).
 - Also required: a restore drill with a migration rehearsal on a copy of real data (OT3-305), a
   capacity soak (OT3-308), an isolation soak (OT3-306), and a manual two-account day-one dry run.
 - These do **not** count: unit suites, FLAKY passes, runs on a loaded machine, and stale bakes.

@@ -36,7 +36,7 @@ import { converse, run as contract, scriptMove } from './_contract.mjs';
 
 export const managedPeer = true;
 // OT3-634: the server reads the real tables, or nothing says the nest crabs are a quest's kill
-// target (story-kills.json): sweeps set no HARNESS_PHASE_TABLES and the test peer image bakes
+// target (story-kills.json): sweeps then set no HARNESS_PHASE_TABLES (on by default since OT3-535 decision 12) and the test peer image bakes
 // none, so sweep 4's crabs took the open-world rule (a 72 h shared corpse) and B, 2 h later,
 // found them dead. (scriptClassesEnv = { OMW_PHASE_TABLES: realTables() }; the switch stays off.)
 export const serverEnv = scriptClassesEnv;
