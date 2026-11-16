@@ -42,3 +42,25 @@ test('levelled creature spawns pass their own cell to the level lookup', { skip 
   const src = readFileSync(LEV, 'utf8');
   assert.match(src, /nearestAvatarLevel\(\s*ptr\.getRefData\(\)\.getPosition\(\)\.asVec3\(\), ptr\.getCell\(\)\)/);
 });
+
+// OT3-662: s199 failed sweeps 4 and 5 with "no levelled roll was logged (nothing measured)" and
+// it was the scenario. It started its peer by hand at -2,-9; a server without [simPeer] never
+// runs simPeerPass, so that peer was sent no SimAnchors and never loaded the -2,-7 the players
+// went to. Only the server's own peer (managedPeer) loads a cell because a player arrives.
+test('a server without its own peer anchors nothing (a hand-started harness peer holds only its own grid)', () => {
+  // Relative to this file, not to the repo root: the server image holds server/ alone.
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'server.ts'), 'utf8');
+  assert.match(src, /config\.simPeer\.enabled = gameData\.ok && config\.simPeer\.binary !== ''/);
+  const at = src.indexOf('const simPeerPass = (): void => {');
+  assert.ok(at > 0, 'simPeerPass is where SimAnchors are sent from');
+  assert.match(src.slice(at, at + 120), /if \(!config\.simPeer\.enabled\) return;/);
+});
+
+const S199 = join(ROOT, 'wasm-build', 'mp-scenarios', 's199-levelled-lowest-level.mjs');
+test('s199 reads the rolls of the peer the server anchors', { skip: existsSync(S199) ? false : 'no wasm-build/ tree here (the server image)' }, () => {
+  const src = readFileSync(S199, 'utf8');
+  assert.match(src, /^export const managedPeer = true;$/m);
+  assert.match(src, /srvEvents\(ctx, 'simpeer\.output'\)/, 'the managed peer speaks through the server log');
+  assert.doesNotMatch(src, /peerLogTail/, 'a hand-started peer\'s stdout: empty under managedPeer');
+  assert.match(src, /Date\.parse\(e\.ts\) >= since/, 'rolls are taken by server time, not by an index into a sliding tail');
+});

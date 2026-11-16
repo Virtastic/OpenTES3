@@ -56,6 +56,29 @@ staff must be watching. No group scaling in 2.0: levelled spawns follow OT3-419 
 level, personal loot copies), which is where group scaling lands first. Bounty board panel,
 event scaling by party size and a first group dungeon (OT3-73) are phase 4.
 
+## OT3-663 Levelled spawns: whose level a list rolls at
+
+A levelled creature list rolls once, on the sim peer, when the peer loads the list's cell
+(`creaturelevlist.cpp`, `actors.cpp nearestAvatarLevel`). It is not rolled again for the next
+visitor: only a reload after the creature died and the corpse delay passed re-rolls it, or a peer
+restart. The peer loads the 3x3 around every player, so most cells load as a neighbour of the cell
+a player stands in. The level used:
+
+| when the cell loads | level |
+|---|---|
+| a player's body is already in the cell: the cell they teleport, travel, recall, respawn, log in or step through a door into | the **lowest** level among the bodies in it (OT3-97, OT3-598); in practice the first to arrive |
+| nobody is in it: a neighbour cell of a walking player, the ring around an arrival | the **nearest** avatar the peer is simulating, at any distance; for a group walking together, whoever is nearer each list, not the lowest |
+| a ring cell that loads before the arrival cell (the ring loads in order of distance from the peer's own dummy) | the arriving player is not counted; the nearest **other** player anywhere, or with nobody else the dummy's level 1 |
+| the cells around `startCell` at peer boot | the dummy's level 1 |
+
+So "a L2 and a L20 in one cell get L2 spawns" holds for the cell a player arrives in, and a
+veteran walking in afterwards changes nothing (s199). It does not hold for the cells a mixed group
+walks into, and an area keeps the level of whoever loaded it first. Levelled item lists (container,
+corpse and merchant loot, OT3-599) use the same lookup from the holder's cell. Rows 2 to 4 are
+read from the code, not yet seen in a run (s199 prints row 3 without asserting it). Nothing here
+is fixed in the images baked from fa334381; the fix and the product call (lowest in the ring, or
+OT3-419's party anchor) are OT3-663, open.
+
 ## OT3-359 Quest scanner blind spots
 
 `server/tools/scan-quests.mjs` builds the phase tables (which quest effects change which refs for
