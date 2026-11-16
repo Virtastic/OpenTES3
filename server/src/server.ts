@@ -54,7 +54,7 @@ import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
-import { pvpPairs, PVP_POLICY_EVENT } from './core/pvp-pairs';
+import { PvpPairsTable, PVP_POLICY_EVENT } from './core/pvp-pairs';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
@@ -589,8 +589,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   m7.clock.setTimeScale(config.time.scale); // config is operator truth for the scale
 
-  let pushPvpPairsImpl: () => void = () => {}; // assigned once the peers exist (below)
-  const pushPvpPairs = (): void => pushPvpPairsImpl();
+  let pushPvpPairsImpl: (mover?: Player) => void = () => {}; // assigned once the peers exist (below)
+  const pushPvpPairs = (mover?: Player): void => pushPvpPairsImpl(mover);
   // integration (OT3-278): busy edges are frequent (every window); one push per 100 ms covers them.
   let pvpPairsTimer: ReturnType<typeof setTimeout> | undefined;
   const pushPvpPairsSoon = (): void => {
@@ -3209,19 +3209,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
   // players, a full table each pass, so a restarted or new peer is current within 2 s.
-  pushPvpPairsImpl = (): void => {
+  const pvpTable = new PvpPairsTable();
+  pushPvpPairsImpl = (mover?: Player): void => {
     // OT3-509: only pairs that can SEE each other (the 3x3): every ordered pair in the world was a
     // plugin call, 250,000 per push at 500 players, pushed on every cell change -- the module 08
     // gate bot measured the loop stopped for seconds. A pair out of view cannot trade blows, the
     // peer refuses an unlisted pair (default deny), and the cell change that brings two players
     // into view pushes the table at once (ctx.onPeerJoined).
-    const ids = roster.humansInWorld().map((p) => p.id);
     const nearOf = (id: number): number[] => {
       const p = roster.get(id), out: number[] = [];
       if (p?.cellKey !== undefined) roster.interest.near(p.cellKey, (q) => { if (q.system !== true) out.push(q.id); });
       return out;
     };
-    const body = pvpPairs(ids, (a, v) => {
+    const allow = (a: number, v: number): boolean => {
       const ap = roster.get(a);
       // integration (OT3-278 x OT3-294): the relayed path (combat.ts) refuses a hit by or on a
       // downed/revive-protected player; the peer's native blows obey the same rule through this table.
@@ -3231,7 +3231,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // this table. A busy edge pushes the table at once (BusyFlags.notify below).
       if (busy.pvpShielded(v)) return false;
       return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
-    }, nearOf);
+    };
+    // OT3-525: a human's cell change re-asks only the mover's pairs (pvp-pairs.ts PvpPairsTable);
+    // everything else (the 2 s pass, a hello, duel/flag/busy edges) rebuilds the whole table.
+    const body = mover !== undefined && mover.inWorld && mover.system !== true
+      ? pvpTable.moved(mover.id, allow, nearOf, (id) => { const p = roster.get(id); return p !== undefined && p.inWorld && p.system !== true; })
+      : pvpTable.full(roster.humansInWorld().map((p) => p.id), allow, nearOf);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
   };
   // OT3-278: [limits] afkKickMin (0 = off). Staff (rank > 0), the peer and bots are exempt.
@@ -3257,7 +3262,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = () => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {

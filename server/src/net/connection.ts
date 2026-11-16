@@ -223,8 +223,10 @@ export interface ServerCtx {
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
   regionOfCell?(cellKey: string): string;
-  /** Run an anchor/claim pass now instead of waiting for the next periodic one. */
-  onPeerJoined?(): void;
+  /** Run an anchor/claim pass now instead of waiting for the next periodic one. `mover`: a
+   *  human's cell change (the pass re-derives only what that move can change, OT3-525);
+   *  absent: a peer's hello, the whole pass. */
+  onPeerJoined?(mover?: Player): void;
   /** OT3-501: a peer reported cells loaded (CellsLoaded {cells}) for a cluster handover. */
   onCellsLoaded?(peer: Player, value: LValue | undefined): void;
   onPlayerJoined?(player: Player): void; // presence at once (server.ts one-character-one-world)
@@ -2047,7 +2049,7 @@ export class Connection implements Peer {
     // holder was LOST -- which a client reads as the peer gone everywhere (actors.lua #295), so
     // every NPC puppet it had dropped to degraded. Every door out of an interior did it (prod
     // ar5tbvgs: 34 puppets to 1 at the Pelagiad fort door, and the town's NPCs froze for good).
-    if (player.system !== true) this.ctx.onPeerJoined?.();
+    if (player.system !== true) this.ctx.onPeerJoined?.(player);
     this.ctx.world.rebindFollows(player);
   }
 

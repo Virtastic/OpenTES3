@@ -129,3 +129,32 @@ test('a busy or arriving victim is left out of the table; an edge pushes it', ()
   assert.match(srv, /if \(busy\.pvpShielded\(v\)\) return false;/);
   assert.match(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
 });
+
+// OT3-525: a cell change re-asks only the mover's pairs; the table must equal a full rebuild.
+test('PvpPairsTable: after any sequence of moves the incremental table equals a full rebuild, with far fewer plugin calls', async () => {
+  const { PvpPairsTable } = await import('../src/core/pvp-pairs');
+  const { cellsVisible } = await import('../src/core/movement');
+  let seed = 7;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const cellOf = new Map<number, string>();
+  const ids: number[] = [];
+  for (let i = 1; i <= 60; i++) { ids.push(i); cellOf.set(i, `${rnd(5)},${rnd(4)}`); }
+  const live = new Set(ids);
+  // A position-dependent rule, like zones and sprouts: no blows in column 0, odd attackers only.
+  const allow = (a: number, v: number) => a % 2 === 1 && !cellOf.get(a)!.startsWith('0,') && !cellOf.get(v)!.startsWith('0,');
+  const near = (id: number) => [...live].filter((q) => cellsVisible(cellOf.get(q), cellOf.get(id)!));
+  const sorted = (b: { v: Record<string, number[]> }) => Object.fromEntries(Object.entries(b.v).map(([k, l]) => [k, [...l].sort((x, y) => x - y)]).sort());
+  const inc = new PvpPairsTable();
+  inc.full([...live], allow, near);
+  for (let step = 0; step < 200; step++) {
+    const m = ids[rnd(ids.length)]!;
+    if (step % 50 === 49) { live.delete(m); continue; } // left the world: filtered until the next full table
+    if (!live.has(m)) continue;
+    cellOf.set(m, `${rnd(5)},${rnd(4)}`);
+    const before = inc.asked;
+    const got = sorted(inc.moved(m, allow, near, (id) => live.has(id)));
+    assert.ok(inc.asked - before <= 2 * near(m).length, 'only the mover\'s pairs are asked');
+    const want = sorted(new PvpPairsTable().full([...live], allow, near));
+    assert.equal(JSON.stringify(got), JSON.stringify(want), `step ${step}: mover ${m}`);
+  }
+});
