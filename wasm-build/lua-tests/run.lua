@@ -8566,6 +8566,47 @@ do
     check('a stale original at the stocked step is retired, not read (no throw every frame)',
       wasStocked and okT and variants.dump('5,5') == '5,5: c:42:1|S=pending', tostring(errT) .. ' ' .. variants.dump('5,5'))
   end
+  -- OT3-504 (Lua S4, pending variant rows): an original that never loads backs off after 10
+  -- tries (it was retried, cell-store load and all, every second for good) and says so once per
+  -- 10 tries; a ref that is not an actor is refused once and never tried again.
+  do
+    local function captureLog(fn)
+      local out, real = {}, print
+      print = function(...) local t = {} for i = 1, select('#', ...) do t[#t + 1] = tostring((select(i, ...))) end out[#out + 1] = table.concat(t, ' ') end
+      pcall(fn)
+      print = real
+      return table.concat(out, '\n')
+    end
+    held = true
+    variants.reset()
+    local loads = 0
+    local realCell = W.getExteriorCell
+    W.getExteriorCell = function() loads = loads + 1; return { getAll = function() end } end
+    variants.applyCellState('6,6', { { ref = 'c:77:1', phase = 'P', from = '1,1' } })
+    local logged = captureLog(function()
+      for t = 100, 400 do variants.tick(t) end
+    end)
+    local lines = 0
+    for _ in logged:gmatch('still pending') do lines = lines + 1 end
+    check('a pending row whose original never loads backs off (<= 30 s between tries after 10 tries)',
+      loads >= 10 and loads <= 30 and variants.dump('6,6') == '6,6: c:77:1|P=pending', 'loads=' .. loads)
+    check('...and says so at most once per 10 tries', lines >= 1 and lines <= 3, logged)
+    W.getExteriorCell = realCell
+    variants.reset()
+    local realActor = env.types.Actor.objectIsInstance
+    env.types.Actor.objectIsInstance = function() return false end
+    variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'N' } })
+    local l2 = captureLog(function() for t = 500, 520 do variants.tick(t) end end)
+    local refused = 0
+    for _ in l2:gmatch('is not an actor') do refused = refused + 1 end
+    env.types.Actor.objectIsInstance = realActor
+    check('a ref that is not an actor is refused once, not every second', refused == 1, l2)
+    -- A loaded original still stands up on the first try (no backoff on the happy path).
+    variants.reset()
+    variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'Q' } })
+    variants.tick(600)
+    check('the happy path is unchanged', variants.dump('3,4') == '3,4: c:42:1|Q=placed', variants.dump('3,4'))
+  end
   variants.reset()
   -- A player client never acts on rows.
   env = stubs.install({ system = false })

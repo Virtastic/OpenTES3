@@ -46,6 +46,14 @@ local byObj = {} -- variant obj.id -> v
 local STATS_MIN_INTERVAL = 0.25
 local EQUIP_MIN_INTERVAL = 0.5
 local RETRY_SECONDS = 1.0
+-- OT3-504 (Lua S4, pending variant rows): a row whose original cannot be stood up kept trying
+-- every second for the life of the row -- a cell-store load (`from`) and, for a ref that is not
+-- an actor or a create that fails, a log line every second, for good. The first BACKOFF_AFTER
+-- failed tries stay at 1 s (an original whose cell is still loading), then the wait doubles up
+-- to BACKOFF_MAX; a ref that is not an actor is refused once and not tried again (the record's
+-- type does not change). A failure is said once, then every 10th time.
+local BACKOFF_AFTER = 10
+local BACKOFF_MAX = 30
 local MAX_KEY = 128
 
 local function slotOf(refKey, phase) return refKey .. '|' .. phase end
@@ -108,7 +116,7 @@ local function removeBody(v, why)
         end
         print(string.format('[mp] variant %s|%s torn down (%s)', v.refKey, v.phase, tostring(why)))
     end
-    v.obj, v.orig, v.state, v.tracked = nil, nil, 'pending', {}
+    v.obj, v.orig, v.state, v.tracked, v.fails = nil, nil, 'pending', {}, nil
 end
 
 local function retire(v, why)
@@ -118,30 +126,48 @@ end
 
 -- ------------------------------------------------------------------ standing one up
 
+-- A try that did not stand the row up: the next one waits longer past BACKOFF_AFTER. -> true
+-- when this failure should be said (the first, then every 10th).
+local function failed(v, now)
+    v.fails = (v.fails or 0) + 1
+    local over = v.fails - BACKOFF_AFTER
+    v.nextTry = now + (over > 0 and math.min(BACKOFF_MAX, RETRY_SECONDS * 2 ^ math.min(over, 6)) or RETRY_SECONDS)
+    return v.fails % 10 == 1
+end
+
 local function trySpawn(v, now)
     v.nextTry = now + RETRY_SECONDS
+    if v.refused then return end
     if deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then return end -- another peer holds it
     local orig = resolveContentRef(v.refKey)
     if not (orig and valid(orig)) and v.from then -- OT3-271: its home is another cell
         loadCellStore(v.from)
         orig = resolveContentRef(v.refKey)
     end
-    if not (orig and valid(orig) and orig.cell) then return end -- not loaded here yet: next tick
-    if not types.Actor.objectIsInstance(orig) then
-        print('[mp] variant refused: ' .. v.refKey .. ' is not an actor')
+    if not (orig and valid(orig) and orig.cell) then -- not loaded here yet: a later tick
+        if failed(v, now) and v.fails > 1 then
+            print(string.format('[mp] variant %s|%s still pending: original not loaded (%s tries)', v.refKey, v.phase, tostring(v.fails)))
+        end
         return
     end
-    if types.Actor.isDead(orig) then return end -- dead in the shared world: nothing to fork
+    if not types.Actor.objectIsInstance(orig) then
+        print('[mp] variant refused: ' .. v.refKey .. ' is not an actor')
+        v.refused = true
+        return
+    end
+    if types.Actor.isDead(orig) then failed(v, now); return end -- dead in the shared world: nothing to fork
     local ok, obj = pcall(function() return world.createObject(orig.recordId, 1) end)
     if not (ok and obj) then
-        print('[mp] variant create failed for ' .. v.refKey .. ': ' .. tostring(obj))
+        if failed(v, now) then
+            print(string.format('[mp] variant create failed for %s (%s tries): %s', v.refKey, tostring(v.fails), tostring(obj)))
+        end
         return
     end
     -- TAG FIRST: the physics actor is built when the body enters the cell and reads its mask
     -- then (PhysicsSystem::addActor); tagging after would leave one frame of collision with
     -- every phase.
     pcall(mp.setRefPhases, obj, { v.phase })
-    v.obj, v.orig, v.state, v.tracked = obj, orig, 'placed', {}
+    v.obj, v.orig, v.state, v.tracked, v.fails = obj, orig, 'placed', {}, nil
     byObj[obj.id] = v
     if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271: where the server says
         retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(v.pose.x, v.pose.y or 0, v.pose.z or 0), nil,
