@@ -4429,9 +4429,11 @@ export class WorldState {
   /** Resolves once the frame is sent. `after` holds this send back until an earlier one of the
    *  same burst has gone out (it lives on another cell's lane, so the lane cannot order it). */
   sendCellState(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {
-    return new Promise<void>((resolve) => this.enqueue(async () => {
+    // OT3-452: read-only on its lane. A send writes nothing a rollback must undo (an expired death
+    // it forgets is marked dirty and stays forgotten), so it skips the per-op doc snapshot.
+    return new Promise<void>((resolve) => void this.queue.run(cellKey, async () => {
       try { await this.sendCellStateNow(player, cellKey, after); } finally { resolve(); }
-    }, cellKey));
+    }, { readOnly: true }));
   }
 
   private async sendCellStateNow(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {

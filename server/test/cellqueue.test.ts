@@ -101,3 +101,22 @@ test('concurrent ops across two cells and on one cell: no lost update', async ()
   await Promise.all(tasks);
   assert.deepEqual(n, { a: 200, b: 200 });
 });
+
+test('OT3-452: a read-only op takes no snapshot, and a throw in it restores nothing', async () => {
+  const errors: unknown[] = [];
+  let snaps = 0, restores = 0;
+  const q = new CellQueue({
+    onError: (e) => errors.push(e),
+    snapshot: () => { snaps++; return 'snap'; },
+    restore: () => { restores++; },
+  });
+  const order: string[] = [];
+  void q.run('a', () => { order.push('w1'); });
+  void q.run('a', () => { order.push('r'); }, { readOnly: true });
+  await q.run('a', () => { order.push('w2'); });
+  assert.deepEqual(order, ['w1', 'r', 'w2'], 'a read-only op keeps its place on the lane');
+  assert.equal(snaps, 2, 'only the two writing ops were snapshotted');
+  await q.run('a', () => { throw new Error('send failed'); }, { readOnly: true });
+  assert.equal(restores, 0, 'a read-only throw must not restore (restore(undefined) drops the cell)');
+  assert.equal(errors.length, 1);
+});

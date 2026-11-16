@@ -28,8 +28,12 @@ export class CellQueue {
 
   constructor(private readonly hooks: CellQueueHooks) {}
 
-  /** Queue `fn` behind earlier ops on `cellKey` and any earlier global op. */
-  run(cellKey: string, fn: () => Promise<void> | void): Promise<void> {
+  /** Queue `fn` behind earlier ops on `cellKey` and any earlier global op. `readOnly` (OT3-452):
+   *  the op writes nothing a rollback would need to undo (a cell-state send), so no snapshot is
+   *  taken and a throw restores nothing. The snapshot is a JSON.stringify of the whole doc, and a
+   *  cell entry ran nine of them only to read nine docs. */
+  run(cellKey: string, fn: () => Promise<void> | void, opts?: { readOnly?: boolean }): Promise<void> {
+    const readOnly = opts?.readOnly === true;
     // A lane tail always starts after the global op that preceded it, so waiting on the lane
     // alone is enough once it exists; a fresh lane waits on the global tail.
     const prev = this.lanes.get(cellKey) ?? this.global;
@@ -38,11 +42,13 @@ export class CellQueue {
     const tail: Promise<void> = prev.then(async () => {
       this.hooks.onWait?.(Date.now() - queuedAt);
       let snap: unknown;
-      try { snap = this.hooks.snapshot?.(cellKey); } catch (err) { this.hooks.onError(err, cellKey); }
+      if (!readOnly) try { snap = this.hooks.snapshot?.(cellKey); } catch (err) { this.hooks.onError(err, cellKey); }
       try {
         await fn();
       } catch (err) {
-        try { this.hooks.restore?.(cellKey, snap); } catch (e2) { this.hooks.onError(e2, cellKey); }
+        // Never restore a read-only op: restore(undefined) means "the cell was not loaded" and
+        // drops it (and its unwritten deltas) from the cache.
+        if (!readOnly) try { this.hooks.restore?.(cellKey, snap); } catch (e2) { this.hooks.onError(e2, cellKey); }
         this.hooks.onError(err, cellKey);
       }
     }).finally(() => { this.pending--; if (this.lanes.get(cellKey) === tail) this.lanes.delete(cellKey); });
