@@ -1011,6 +1011,36 @@ test('SSO into the admin dashboard: role required, session lands as /admin#t=', 
   assert.equal(state.role, 'viewer');
 });
 
+// OT3-638: under [admin] requireTotp every dashboard session needs our own second factor, so
+// single sign-on mints none, not even the viewer's it gives otherwise (the test above).
+test('SSO into the admin dashboard under requireTotp: a viewer gets no session either', async (t) => {
+  const h = await boot(t, { admin: { requireTotp: true } });
+  const adminSso = async (sub: string) => {
+    const { authorize, cookie } = await startFlow(h, 'google', '?return=admin');
+    const code = h.idp.issueCode(authorize, { sub, nameHint: 'DashUser' });
+    const res = await callback(h, 'google', code, authorize.searchParams.get('state') ?? '', cookie);
+    return res.headers.get('location') ?? '';
+  };
+  assert.match(await adminSso('admin-sso-2'), /\/admin#ssoerr=no_access$/);
+  const owner = await fetch(`${h.base}/admin/api/setup/owner`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'realowner@example.com', password: 'a-long-enough-passphrase' }),
+  });
+  const ownerToken = (await owner.json() as { token: string }).token;
+  const listed = await (await fetch(`${h.base}/admin/api/accounts`, {
+    headers: { authorization: `Bearer ${ownerToken}` },
+  })).json() as { accounts: { name: string }[] };
+  const ssoAccount = listed.accounts.find((a) => a.name.startsWith('Outlander-'));
+  assert.ok(ssoAccount);
+  assert.equal((await fetch(`${h.base}/admin/api/accounts/role`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: ssoAccount!.name, role: 'viewer' }),
+  })).status, 200);
+  assert.match(await adminSso('admin-sso-2'), /\/admin#ssoerr=totp_required$/,
+    'single sign-on minted a dashboard session on a server that requires TOTP');
+});
+
 // OT3-700: the invite-only front door asks for the code and links to where it lives. A flag,
 // never the code; only an https help link is passed on (no open redirect from a config typo).
 test('the providers answer says whether an invite is needed, never the code, and the help link is https only', async (t) => {

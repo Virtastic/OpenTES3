@@ -25,6 +25,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { AdminTotpStore } from '../net/admin/totp-store';
 
 // A4: chat lines and reports live in moderation.db. Erasure DELETES this account's rows only —
 // one player's deletion request must not destroy everyone else's conversation — and missing
@@ -279,5 +280,7 @@ export async function deleteAccount(dataDir: string, name: string, record = true
   // to the NEW person's account. Both tables live in the shared dir (identities.ts).
   withDb(join(dataDir, 'locker-sessions.db'), 0, (db) => Number(db.prepare('DELETE FROM locker_sessions WHERE accountKey = ?').run(key).changes));
   withDb(join(dataDir, 'tickets.db'), 0, (db) => Number(db.prepare('DELETE FROM tickets WHERE accountKey = ?').run(key).changes));
+  // OT3-638: and a dashboard second factor, which is filed under the account name.
+  try { new AdminTotpStore(dataDir).remove(key); } catch { /* an unreadable file names nobody we can remove */ }
   return report;
 }

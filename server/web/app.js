@@ -1723,7 +1723,8 @@ function pageLogin(totpRequired = false, notice = '') {
           <input class="form-control" id="liPass" type="password" autocomplete="current-password"></div>
         <div class="mb-3" ${raw(totpRequired ? '' : 'hidden')} id="liTotpWrap">
           <label class="form-label">Authenticator code</label>
-          <input class="form-control" id="liTotp" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+          <input class="form-control" id="liTotp" autocomplete="one-time-code" placeholder="123456">
+          <div class="form-text">Six digits from your authenticator app, or one of your recovery codes.</div>
         </div>
         <button class="btn btn-primary w-100" id="liGo" type="submit">Sign in</button>
         </form>
@@ -1751,6 +1752,10 @@ function pageLogin(totpRequired = false, notice = '') {
       token.set(r.token);
       await refreshState();
       go('#overview');
+      // OT3-638: a recovery code works once; say how many are left while it still matters.
+      if (r.recoveryCodesLeft !== undefined) {
+        toast(`Signed in with a recovery code. ${r.recoveryCodesLeft} left: set two-factor up again under My security to get new ones.`, 'warning');
+      }
     } catch (e) {
       if (e.body?.totpRequired) { $('#liTotpWrap').hidden = false; $('#liTotp').focus(); }
       $('#liErr').textContent = e.message;
@@ -4395,11 +4400,15 @@ async function pageSecurity() {
                  : '<span class="badge text-bg-secondary ms-2">off</span>')}</h3></div>
       <div class="card-body">
       <p class="small text-secondary">Adds a six-digit code to your password sign-in, so your
-        password alone is not enough to get in. Single sign-on is unaffected, the provider
-        already asks for a second factor of its own.</p>
+        password alone is not enough to get in. You also get eight recovery codes, each good
+        once, for the day your phone is not.</p>
       <div id="totpArea">${raw(on ? html`
-        <p class="small">Two-factor is on for <strong>${state.name}</strong>.</p>
-        <button class="btn btn-outline-danger" id="totpOff">Turn it off</button>`
+        <p class="small">Two-factor is on for <strong>${state.name}</strong>.
+          ${state.twoFactorRequired ? 'This server requires it, so it cannot be turned off here.' : ''}</p>
+        <button class="btn btn-outline-secondary me-2" id="totpAgain">Set it up again</button>
+        ${raw(state.twoFactorRequired ? '' : '<button class="btn btn-outline-danger" id="totpOff">Turn it off</button>')}
+        <div class="small text-secondary mt-2">Setting it up again moves it to a new phone and
+          gives you new recovery codes; the old ones stop working.</div>`
         : html`<button class="btn btn-primary" id="totpStart">Set up two-factor</button>`)}</div>
     </div></div>`;
 
@@ -4421,11 +4430,14 @@ async function pageSecurity() {
         route();
       } catch (e) { toast(e.message, 'danger'); }
     };
-    return;
   }
 
-  $('#totpStart').onclick = async () => {
-    const r = await api('/totp/enroll', { method: 'POST' });
+  // OT3-638: `password` only when replacing a working second factor (the server asks for it).
+  const enrol = async (password) => {
+    let r;
+    try {
+      r = await api('/totp/enroll', { method: 'POST', body: password === undefined ? {} : { password } });
+    } catch (e) { toast(e.message, 'danger'); return; }
     // A QR code, because "scan this" with nothing to scan is an instruction that cannot be
     // followed, it left people hand-typing a 32-character base32 string into a phone.
     // Drawn here rather than vendoring a library: a QR encoder is a few hundred lines and
@@ -4434,7 +4446,9 @@ async function pageSecurity() {
       <p class="small">Scan this with your authenticator app:</p>
       <div id="totpQr" class="mb-2"></div>
       <p class="small text-secondary mb-1">Or type this key in by hand:</p>
-      <p class="vt-mono mb-3" style="letter-spacing:.08em">${r.secret.replace(/(.{4})/g, '$1 ').trim()}</p>
+      <p class="vt-mono mb-2" style="letter-spacing:.08em">${r.secret.replace(/(.{4})/g, '$1 ').trim()}</p>
+      <p class="small text-secondary mb-1">Or paste this address into an app that takes one:</p>
+      <p class="vt-mono small mb-3" style="word-break:break-all" id="totpUri">${r.uri}</p>
       <div class="input-group mb-2" style="max-width:16rem">
         <input class="form-control" id="totpCode" inputmode="numeric" placeholder="123456"
           autocomplete="one-time-code">
@@ -4442,17 +4456,41 @@ async function pageSecurity() {
       </div>
       <div class="small text-secondary">You have to enter a working code before this is
         switched on, that is what stops you locking yourself out with a key your phone
-        never actually accepted.</div>`;
+        never actually accepted. The key is not shown again.</div>`;
     drawQr($('#totpQr'), r.uri);
     $('#totpConfirm').onclick = async () => {
+      let done;
       try {
-        await api('/totp/confirm', { method: 'POST', body: { code: $('#totpCode').value } });
-        toast('Two-factor authentication is on.');
-        await refreshState();
-        route();
-      } catch (e) { toast(e.message, 'danger'); }
+        done = await api('/totp/confirm', { method: 'POST', body: { code: $('#totpCode').value } });
+      } catch (e) { toast(e.message, 'danger'); return; }
+      toast('Two-factor authentication is on.');
+      await refreshState();
+      // The recovery codes exist in the clear only in this answer: the server keeps hashes.
+      $('#totpArea').innerHTML = html`
+        <p class="small"><strong>Save these recovery codes now.</strong> Each signs you in once,
+          in place of the six-digit code, if you lose your phone. They are not shown again.</p>
+        <pre class="vt-mono mb-3" id="totpRecovery">${(done.recoveryCodes || []).join('\n')}</pre>
+        <button class="btn btn-primary" id="totpSaved">I have saved them</button>`;
+      $('#totpSaved').onclick = () => route();
     };
   };
+
+  const again = $('#totpAgain');
+  if (again) {
+    again.onclick = async () => {
+      const okd = await confirmAction({
+        title: 'Set two-factor up again?',
+        body: html`<p>You will get a new key and new recovery codes. Nothing changes until you
+            confirm a code from the new key.</p>
+          <div class="mb-2"><label class="form-label small">Confirm your password</label>
+            <input class="form-control" id="totpAgainPass" type="password" autocomplete="current-password"></div>`,
+        danger: 'Set it up again',
+      });
+      if (okd) await enrol($('#totpAgainPass')?.value ?? '');
+    };
+  }
+  const start = $('#totpStart');
+  if (start) start.onclick = () => enrol();
 }
 
 // ---------------------------------------------------------------------------------------

@@ -50,6 +50,10 @@ export interface CheckOptions {
   env?: Record<string, string | undefined>;
   /** The port the gateway serves on (only to say what lockerPublicBase falls back to). */
   httpPort?: number;
+  /** OT3-638: dashboard owners, and how many of them have no TOTP enrolled. Only a booted
+   *  server knows (server.ts reads accounts.db and admin-totp.json); the pre-deploy tool sees
+   *  the config file alone and leaves it undefined. */
+  adminTotp?: { owners: number; unenrolled: number };
 }
 
 /** The soak that IS measured (server/README.md "Measured capacity"): 24 protocol-level bots, no
@@ -181,6 +185,24 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     '/admin (account password + TOTP login, rate limited per address) answers from every address (net/http.ts:330, gateway/main.ts adminAllowFrom)',
     'allowFrom = ["<OPERATOR_IP>"]; only meaningful once trustedProxies gives real client addresses');
   else add('admin.allow', '[admin] allowFrom', 'OK', `${cfg.admin.allowFrom.length} entr(ies)`);
+  // OT3-638 (net/admin/auth.ts passwordLogin, net/admin/totp-store.ts). /admin answers from the
+  // internet behind this login (DECISIONS-V2, OT3-535 decision 1), so a password alone is thin.
+  const prod = o.profile === 'production';
+  const t = o.adminTotp;
+  const enrolFix = 'each owner signs in at /admin, My security, "Set up two-factor"; then [admin] requireTotp = true in config.toml (docs/PLAYTEST-OPS.md)';
+  if (t && t.unenrolled > 0) add('admin.totp', '[admin] requireTotp', prod || cfg.admin.requireTotp ? 'WARN' : 'INFO',
+    cfg.admin.requireTotp
+      ? `${t.unenrolled} of ${t.owners} dashboard owner(s) have no authenticator enrolled and requireTotp is on: they cannot sign in to /admin`
+      : `${t.unenrolled} of ${t.owners} dashboard owner(s) have no authenticator enrolled: their password alone signs in to /admin`,
+    cfg.admin.requireTotp ? 'requireTotp = false, restart, enrol, then set it true again' : enrolFix);
+  else if (!cfg.admin.requireTotp) add('admin.totp', '[admin] requireTotp', 'INFO',
+    t ? `every dashboard owner (${t.owners}) has an authenticator, but requireTotp is off: an account given a dashboard role later signs in with its password alone until it enrols`
+      : 'off: an owner who has not enrolled an authenticator signs in to /admin with a password alone (this check sees the config only; the server\'s boot line config.profile_check counts the owners and warns)',
+    t ? 'requireTotp = true' : enrolFix);
+  else add('admin.totp', '[admin] requireTotp', 'OK', 'on: /admin signs in only accounts with an authenticator enrolled, and not through single sign-on');
+  if (cfg.admin.requireTotp && tok !== '') add('admin.totp_token', '[admin] requireTotp + dashboardToken', 'WARN',
+    'requireTotp is on, but the shared dashboardToken is still a moderator credential with no second factor (net/admin/auth.ts resolveAuth)',
+    'dashboardToken = ""');
   if (cfg.admin.allowConsole) add('admin.console', '[admin] allowConsole', 'INFO',
     '/console runs Lua on a player\'s machine: owner-only, every use logged (core/admin.ts) and sent as admin.console if notifications are set');
 
@@ -524,11 +546,11 @@ export function formatReport(findings: readonly Finding[], profile: Profile, sou
 /** Boot: the same rules as one config.profile_check line (server.ts, gateway/main.ts). Never
  *  throws and changes nothing: the boot behaviour is exactly what it was. The profile is
  *  OMW_CONFIG_PROFILE (playtest|production), default production. */
-export function logProfileCheck(cfg: Config, log: (level: 'info' | 'warn', event: string, fields: Record<string, unknown>) => void, phaseTablesDir?: string): void {
+export function logProfileCheck(cfg: Config, log: (level: 'info' | 'warn', event: string, fields: Record<string, unknown>) => void, phaseTablesDir?: string, adminTotp?: CheckOptions['adminTotp']): void {
   try {
     const raw = process.env.OMW_CONFIG_PROFILE ?? '';
     const profile: Profile = (PROFILES as readonly string[]).includes(raw) ? raw as Profile : 'production';
-    const findings = checkConfig(cfg, { profile, phaseTablesDir, env: process.env });
+    const findings = checkConfig(cfg, { profile, phaseTablesDir, env: process.env, ...(adminTotp ? { adminTotp } : {}) });
     log(worst(findings) === 'ERROR' || worst(findings) === 'WARN' ? 'warn' : 'info', 'config.profile_check', summarise(findings, profile));
   } catch (err) {
     log('warn', 'config.profile_check', { failed: String(err) });

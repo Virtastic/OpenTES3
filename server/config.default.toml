@@ -991,6 +991,12 @@ dashboardToken = ""
 # (["203.0.113.7", "10.0.0.0/8"]). Anyone else gets 404, as if there were no dashboard.
 # Empty = no restriction (a self-host behind its own firewall); a public server sets it.
 allowFrom = []
+# OT3-638: two-factor (TOTP) for the dashboard's password sign-in. An account that has enrolled
+# an authenticator (My security) always needs its code. true = an account that has NOT enrolled
+# does not sign in at all, and single sign-on gives no dashboard session. Leave it false until
+# every owner and moderator has enrolled, or nobody can sign in to enrol. Changed in this file
+# only (not from the dashboard). Lost phone and no recovery code: docs/PLAYTEST-OPS.md.
+requireTotp = false
 
 [moderation]
 # A4: durable chat log + /report inbox under <dataDir>/logs and <dataDir>/reports.

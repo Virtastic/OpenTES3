@@ -122,6 +122,69 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
 
+## `/admin` two-factor (OT3-638)
+
+`/admin` answers from the internet behind the owner sign-in (DECISIONS-V2, OT3-535 decision 1), so
+each owner and moderator adds an authenticator app (TOTP: RFC 6238, SHA-1, six digits, 30 s).
+`<PEER>` and `<DATA_DIR>` as in the next section. Marks: **T** = `server/test/admin-totp.test.ts`;
+**N** = the command line as written was not run by the author (it needs the container).
+
+**Turn it on (each owner and moderator, once).**
+
+1. Sign in at `/admin`, **My security**, **Set up two-factor**. Scan the QR code, or type the
+   key, or paste the `otpauth://` address into the app. The key is shown this once. **T**
+2. Type the app's current code and **Confirm**. Nothing is switched on before a code matched. **T**
+3. Save the eight recovery codes the page then shows (a password manager, or paper). Each signs
+   in once in place of the six-digit code. They are shown this once; the server keeps hashes. **T**
+4. When every owner and moderator has done 1-3: set `[admin] requireTotp = true` in
+   `<DATA_DIR>/config.toml` and restart the container (a restart of the live site needs the
+   maintainer's go-ahead). The boot line `config.profile_check` lists `admin.totp` under
+   `warnings` while an owner still has no authenticator. **T** for the rule.
+
+**What it does.**
+
+| | `requireTotp = false` (default) | `requireTotp = true` |
+|---|---|---|
+| An account that enrolled | password + code (or a recovery code) | the same |
+| An account that did not | password alone | **cannot sign in** |
+| Single sign-on to `/admin` | a viewer's session only (H6) | none |
+| "Turn it off" on My security | asks for the password | refused; "Set it up again" replaces it |
+
+- A code works once: the time step of the last accepted code, and every earlier one, is refused
+  ("That code was already used"). The server accepts one step (30 s) of clock drift either way. **T**
+- Wrong codes are counted only after the password matched: **5 per account** and **10 per
+  address** in 30 minutes, then `Too many wrong codes` (429) for that account or address, a
+  correct code included. Recovery codes are behind the same count. The per-address sign-in
+  budget (`[limits] loginPerMinPerIp`) still applies first. **T**
+- Log events: `admin.totp_enrolled`, `admin.totp_disabled`, `admin.login_totp_failed`
+  (`why: bad|replay`), `admin.login_totp_locked`, `admin.login_recovery_code` (`left: n`),
+  `admin.login_totp_not_enrolled`. Five `admin.login_totp_failed` for one account mean somebody
+  has that account's password: change it (Accounts page, or `--admin-reset` below).
+- The secrets are in `<DATA_DIR>/admin-totp.json` (mode 0600, the server's user), not in
+  `accounts.db`. No route returns them after enrolment, and `GET /admin/api/export` leaves the
+  file out. The hourly backup archive and the deploy's data backup include it (both owner-only),
+  so a restore keeps every enrolment. `requireTotp` is not on the Settings page: it changes in
+  `config.toml` only.
+
+**Lost phone.** Sign in with the password and a **recovery code**, then My security, **Set it up
+again** (asks for the password; new key, new recovery codes, the old ones stop working).
+
+**Lost phone and no recovery code** (needs a shell on the box, which is the proof of ownership):
+
+| Step | Command | Check after | |
+|---|---|---|---|
+| 1 | Only if `requireTotp = true`: set it `false` in `<DATA_DIR>/config.toml` and restart the container. Otherwise the account has no second factor after step 2 and is refused. | Boot line `config.profile_check`. | **N** |
+| 2 | One account: `docker exec -u app <PEER> node dist/server.mjs --shared /data --admin-totp-reset <account name>`. Every account at once: `sudo rm <DATA_DIR>/admin-totp.json`. Both work on the running server (the file is read at each sign-in). | Prints `two-factor cleared for "<name>". The password is unchanged.` Exit 1 = that account had none. | tool path **T**, line **N** |
+| 3 | Sign in with the password alone, My security, **Set up two-factor**, save the new recovery codes. | The badge reads **on**. | **T** |
+| 4 | If you changed it in step 1: `requireTotp = true` again, restart. | | **N** |
+
+Password lost as well: `docker exec -u app <PEER> node dist/server.mjs --shared /data --admin-reset <account name>`
+clears the password **and** the second factor and prints a temporary password (**N**). `-u app`
+matters: a file written as root is unreadable to the server, and an unreadable
+`admin-totp.json` refuses every enrolled sign-in (503, log `admin.totp_store_failed`) rather
+than falling back to the password. The store hands a file it writes as root to the data dir's
+owner, but keep the `-u`.
+
 ## Backups and restore (OT3-397)
 
 `<PEER>` is the gateway+peer container, `<PEER_TAG>` its image, `<DATA_DIR>` the host directory

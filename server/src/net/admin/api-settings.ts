@@ -151,6 +151,10 @@ export const DERIVED_FIELDS = [
   // Clearing this reopens the first-run gate over a configured server, which is a lockout
   // dressed as a checkbox.
   'setup.completed',
+  // OT3-638: on, it shuts out every operator who has not enrolled a second factor; off, it
+  // lowers the bar for the page it is clicked on. Either way a decision for whoever has the
+  // box (config.toml), not for a signed-in browser.
+  'admin.requireTotp',
 ];
 
 // Values that are secrets. Never sent to the browser in full; a save that receives the mask

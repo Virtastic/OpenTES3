@@ -12,7 +12,7 @@
 //   GET  /admin                        [-]         the page
 //   GET  /admin/static/*               [-]         vendored assets, app.js, app.css
 //   GET  /admin/api/state              [-]         bootstrap: first-run? logged in? as whom?
-//   POST /admin/api/login              [-]         password (+ TOTP) -> session token
+//   POST /admin/api/login              [-]         password (+ TOTP or a recovery code once enrolled) -> session token
 //   POST /admin/api/logout             [viewer]
 //   POST /admin/api/setup/owner        [-]         FIRST RUN ONLY: create the first owner
 //   POST /admin/api/setup              [owner]     wizard answers -> config
@@ -53,9 +53,9 @@
 //   POST /admin/api/accounts/delete    [owner]     the GDPR erasure path
 //   GET  /admin/api/sessions           [owner]
 //   POST /admin/api/sessions/revoke    [owner]
-//   POST /admin/api/totp/enroll        [viewer]    (own account only)
-//   POST /admin/api/totp/confirm       [viewer]
-//   POST /admin/api/totp/disable       [viewer]
+//   POST /admin/api/totp/enroll        [viewer]    (own account only) -> secret + otpauth URI; {password} to replace one
+//   POST /admin/api/totp/confirm       [viewer]    {code} -> on, and the recovery codes, once
+//   POST /admin/api/totp/disable       [viewer]    {password}; refused under [admin] requireTotp
 //   POST /admin/api/maintenance        [owner]
 //   POST /admin/api/restart            [owner]
 //   GET  /admin/api/export             [owner]     tar.gz of the data dir
@@ -68,10 +68,11 @@ import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
 import { log, logWindow } from '../../log';
 import { json, readJson } from './util';
-import { gate, passwordLogin, passwordProblem, resolveAuth, type AuthDeps } from './auth';
+import { gate, passwordLogin, passwordProblem, resolveAuth, totpFailureWindows, type LoginDeps } from './auth';
 import { serveWebFile } from './static';
 import type { SetupToken } from './setup-token';
-import { generateSecret, totpUri, verifyTotp } from './totp';
+import { generateSecret, matchTotpStep, totpUri } from './totp';
+import { AdminTotpStore } from './totp-store';
 import { settingsView, applySection, applyWizard, type WizardAnswers } from './api-settings';
 import { checkDomain, normaliseDomain, VERIFY_PATH, VERIFY_NONCE } from './setup-check';
 import { readDashboardTree } from './settings-store';
@@ -285,13 +286,24 @@ export function adminRoutes(deps: AdminDeps) {
       && typeof t.clientSecret === 'string' && t.clientSecret !== '';
   };
 
-  const auth: AuthDeps = {
+  // OT3-638: the second factor, shared by every process that serves /admin on this data.
+  const totp = new AdminTotpStore(deps.sharedDir ?? deps.dataDir);
+  const requireTotp = (): boolean =>
+    (deps.config() as { admin?: { requireTotp?: boolean } }).admin?.requireTotp === true;
+  /** Enrolled here, or still carrying a secret from before OT3-638 (moved at the next sign-in). */
+  const twoFactorKeys = (): Set<string> => {
+    try { return totp.enrolledKeys(); } catch { return new Set(); }
+  };
+  const auth: LoginDeps = {
     sharedToken: deps.sharedToken,
     gatewayToken: deps.gatewayToken ?? '',
     accounts: deps.accounts,
     sessions: deps.sessions,
     loginLimiter: deps.loginLimiter,
     apiLimiter: deps.apiLimiter,
+    totp,
+    totpFails: totpFailureWindows(),
+    requireTotp,
   };
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -396,8 +408,10 @@ export function adminRoutes(deps: AdminDeps) {
         // flag, so the reminder reappeared on every other browser and never cleared on the
         // one that mattered.
         twoFactor: ctx && !ctx.viaSharedToken
-          ? !!(await deps.accounts.get(ctx.accountKey))?.totpSecret
+          ? twoFactorKeys().has(ctx.accountKey) || !!(await deps.accounts.get(ctx.accountKey))?.totpSecret
           : false,
+        // OT3-638: [admin] requireTotp, so My security can say why "turn it off" is not offered.
+        twoFactorRequired: requireTotp(),
         // Deliberately NOT reporting this machine's network interfaces. Inside a container
         // they are the Docker bridge (172.18.0.2 and friends), which is reachable from
         // nothing the operator cares about, and handing that over as "your address" is a
@@ -449,7 +463,11 @@ export function adminRoutes(deps: AdminDeps) {
         json(res, result.status, { error: result.error, totpRequired: result.totpRequired ?? false });
         return true;
       }
-      json(res, 200, { token: result.token, role: result.role, name: result.name });
+      json(res, 200, {
+        token: result.token, role: result.role, name: result.name,
+        // Set only when a recovery code was spent, so the page can say how many are left.
+        ...(result.recoveryCodesLeft !== undefined ? { recoveryCodesLeft: result.recoveryCodesLeft } : {}),
+      });
       return true;
     }
 
@@ -1154,13 +1172,14 @@ export function adminRoutes(deps: AdminDeps) {
       const listed = all.map((a) => [...(a.characters ?? [])]
         .sort((x, y) => (y.lastPlayedAt ?? '').localeCompare(x.lastPlayedAt ?? '')).slice(0, 20));
       const cards = readCharacterCards(deps.sharedDir ?? deps.dataDir, listed.flat().map((c) => c.id));
+      const enrolled = twoFactorKeys();
       const out = all.map((a, i) => ({
           name: a.name,
           username: a.username ?? null,
           rank: a.rank,
           dashboardRole: a.dashboardRole ?? null,
           banned: !!a.banned,
-          twoFactor: !!a.totpSecret,
+          twoFactor: enrolled.has(a.name.toLowerCase()) || !!a.totpSecret,
           invited: a.invitedAt !== undefined, // OT3-700
           createdAt: a.createdAt,
           lastSeenAt: a.lastSeenAt,
@@ -1337,13 +1356,27 @@ export function adminRoutes(deps: AdminDeps) {
     // --- two-factor, always for your OWN account only -----------------------------------------------
     // Deliberately no "enrol someone else": a second factor you did not create yourself is
     // not a second factor, it is a credential somebody else holds.
+    //
+    // OT3-638. The secret and its otpauth:// URI leave the server in the enrolment answer and
+    // never again; the recovery codes in the confirmation answer and never again. Neither is
+    // logged. What is kept is in totp-store.ts (admin-totp.json, 0600).
     if (method === 'POST' && path === '/admin/api/totp/enroll') {
       const ctx = await gate(req, res, auth, 'viewer');
       if (!ctx) return true;
       if (ctx.viaSharedToken) { json(res, 400, { error: 'shared-token sessions have no account' }); return true; }
+      const body = await readJson<{ password?: string }>(req, res);
+      if (body === undefined) return true;
+      // Replacing a working second factor (a new phone) is as sensitive as removing it: the
+      // password again, so an unattended open dashboard is not enough.
+      const has = totp.enrolled(ctx.accountKey) || !!(await deps.accounts.get(ctx.accountKey))?.totpSecret;
+      if (has && !await deps.accounts.verifyLogin(ctx.accountName, String(body.password ?? ''))) {
+        json(res, 401, { error: 'Two-factor is already on for this account. Confirm your password to replace it.' });
+        return true;
+      }
       const secret = generateSecret();
       pendingTotp.set(ctx.accountKey, { secret, at: Date.now() });
-      json(res, 200, { secret, uri: totpUri(secret, ctx.accountName) });
+      const issuer = (deps.config() as { server?: { name?: string } }).server?.name || undefined;
+      json(res, 200, { secret, uri: totpUri(secret, ctx.accountName, issuer) });
       return true;
     }
     if (method === 'POST' && path === '/admin/api/totp/confirm') {
@@ -1357,14 +1390,19 @@ export function adminRoutes(deps: AdminDeps) {
       }
       // Proving one live code before saving is what stops an operator locking themselves out
       // with a secret their phone never actually accepted.
-      if (!verifyTotp(pending.secret, String(body.code ?? ''))) {
+      const step = matchTotpStep(pending.secret, String(body.code ?? ''));
+      if (step === null) {
         json(res, 400, { error: 'that code did not match, check your phone\'s clock' }); return true;
       }
-      await deps.accounts.setTotpSecret(ctx.accountName, pending.secret);
-      await deps.accounts.flush();
+      const recoveryCodes = totp.enrol(ctx.accountKey, pending.secret, step);
+      // A secret from before OT3-638 lived in the account document: it is replaced, not kept.
+      if ((await deps.accounts.get(ctx.accountKey))?.totpSecret) {
+        await deps.accounts.setTotpSecret(ctx.accountName, undefined);
+        await deps.accounts.flush();
+      }
       pendingTotp.delete(ctx.accountKey);
       log('info', 'admin.totp_enrolled', { account: ctx.accountKey });
-      json(res, 200, { ok: true });
+      json(res, 200, { ok: true, recoveryCodes });
       return true;
     }
     if (method === 'POST' && path === '/admin/api/totp/disable') {
@@ -1372,11 +1410,16 @@ export function adminRoutes(deps: AdminDeps) {
       if (!ctx) return true;
       const body = await readJson<{ password?: string }>(req, res);
       if (body === undefined) return true;
+      if (requireTotp()) {
+        json(res, 400, { error: 'This server requires two-factor authentication ([admin] requireTotp), so it cannot be turned off here. Set it up again to move it to a new phone.' });
+        return true;
+      }
       // Re-authenticate: an unattended open dashboard must not be enough to strip the second
       // factor off the account.
       if (!await deps.accounts.verifyLogin(ctx.accountName, String(body.password ?? ''))) {
         json(res, 401, { error: 'password did not match' }); return true;
       }
+      totp.remove(ctx.accountKey);
       await deps.accounts.setTotpSecret(ctx.accountName, undefined);
       await deps.accounts.flush();
       log('warn', 'admin.totp_disabled', { account: ctx.accountKey });

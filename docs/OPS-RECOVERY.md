@@ -27,6 +27,9 @@ It fails if the newest archive is stale, unreadable, or does not boot (`restore-
    erased after that archive).
 4. Start the stack; run `restore-drill.sh`-style checks (log in, load a character).
 Loss is bounded by the backup interval (one hour) plus the write-behind flush.
+The archive carries `admin-totp.json` (the `/admin` second factors, OT3-638), so the owners sign
+in with their authenticator as before. Lost authenticator or a damaged file: docs/PLAYTEST-OPS.md
+"`/admin` two-factor" (`--admin-totp-reset`, or delete the file; both need a shell on the box).
 
 ## 4. External uptime
 `PROBE_PATHS="/ /worlds" WORLD=vvardenfell deploy/ops/uptime-probe.sh https://<host>` from cron

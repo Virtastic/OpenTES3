@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
 import { logProfileCheck } from './configcheck';
+import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast } from './core/accounts';
 import { ContentTable, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
@@ -387,7 +388,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let tablesListNow: () => { name: string; path: string }[] = () => [];
   const contentTable = await ContentTable.load(sharedDir, phaseTablesDir);
   // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
-  logProfileCheck(config, log, phaseTablesDir);
+  // OT3-638: with how many dashboard owners still sign in to /admin on a password alone.
+  logProfileCheck(config, log, phaseTablesDir, ownersWithoutTotp(accounts, sharedDir));
   // OT3-450: a new character may not take the full name of one of the world's people.
   log('info', 'content_table.reserved_npc_names', { names: setReservedNpcNames(contentTable.npcNames) });
   world.setQuestItems(contentTable.questItems);

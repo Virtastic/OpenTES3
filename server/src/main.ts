@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // CLI bootstrap: node dist/server.mjs [--data <dir>] [--port <n>]
 //                 node dist/server.mjs --data <dir> --delete-account <name>  (M8 erasure)
+//                 node dist/server.mjs --shared <dir> --admin-totp-reset <name>  (OT3-638)
 // Data dir defaults to /data when it exists (container), else ./devdata.
 // SIGTERM/SIGINT = graceful close (SessionDisconnect SHUTDOWN + flush); SIGUSR1 = flush.
 
@@ -22,6 +23,9 @@ const { values } = parseArgs({
     // Clears an account's password and second factor and makes it a dashboard owner, for
     // an operator locked out of their own server. See below.
     'admin-reset': { type: 'string' },
+    // OT3-638: clears one account's dashboard second factor (TOTP secret and recovery codes)
+    // and nothing else. See below.
+    'admin-totp-reset': { type: 'string' },
     // Where this world's clients can reach the world directory. The GATEWAY passes this when
     // it spawns a world: a spawned world has no config.toml of its own, so gateway.url stayed
     // "" and the in-game world browser was disabled — clicking Public asked for the world
@@ -78,11 +82,42 @@ if (resetTarget !== undefined) {
   const temp = randomBytes(9).toString('base64url');
   await store.setPassword(resetTarget, temp);
   await store.setTotpSecret(resetTarget, undefined);
+  const { AdminTotpStore } = await import('./net/admin/totp-store');
+  new AdminTotpStore(values.shared ?? dataDir).remove(resetTarget);
   await store.setDashboardRole(resetTarget, 'owner');
   await store.close();
   console.log(`reset "${account.name}".`);
   console.log(`temporary password: ${temp}`);
   console.log('sign in at /admin with that, then change it under My security.');
+  process.exit(0);
+}
+
+// OT3-638: A LOST AUTHENTICATOR. The phone is gone and so are the recovery codes; the password
+// is still known. Clears the second factor only (admin-totp.json in the shared dir; deleting
+// that file does the same for every account). Works on a running server: the file is read at
+// each sign-in. Under [admin] requireTotp the account then cannot sign in until that is set
+// false for the re-enrolment (docs/PLAYTEST-OPS.md).
+const totpResetTarget = values['admin-totp-reset'];
+if (totpResetTarget !== undefined) {
+  if (totpResetTarget.length === 0) {
+    console.error('usage: --admin-totp-reset <account name>');
+    process.exit(2);
+  }
+  const dir = values.shared ?? dataDir;
+  const { AdminTotpStore } = await import('./net/admin/totp-store');
+  const { AccountStore } = await import('./core/accounts');
+  const store = new AccountStore(dir);
+  // A secret enrolled before OT3-638 sits in the account document.
+  const legacy = !!(await store.get(totpResetTarget))?.totpSecret;
+  if (legacy) await store.setTotpSecret(totpResetTarget, undefined);
+  await store.close();
+  const removed = new AdminTotpStore(dir).remove(totpResetTarget);
+  if (!removed && !legacy) {
+    console.error(`"${totpResetTarget}" has no two-factor enrolment in ${dir}`);
+    process.exit(1);
+  }
+  console.log(`two-factor cleared for "${totpResetTarget}". The password is unchanged.`);
+  console.log('sign in at /admin and set it up again under My security.');
   process.exit(0);
 }
 

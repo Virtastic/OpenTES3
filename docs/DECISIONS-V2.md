@@ -199,7 +199,7 @@ pushing are not product decisions and still need the maintainer's explicit go-ah
 
 | # | Question | Decision | Why |
 |---|---|---|---|
-| 1 | `/admin` reachable from the internet (deploy/Caddyfile) or not | **Stays reachable**, behind its own owner login; the docs that say otherwise are corrected. TOTP for `/admin` is a follow-up ticket (high). | The operator runs the box remotely; there is no VPN. Its routes already need an owner session and are rate-limited. |
+| 1 | `/admin` reachable from the internet (deploy/Caddyfile) or not | **Stays reachable**, behind its own owner login; the docs that say otherwise are corrected. TOTP for `/admin` is a follow-up ticket (high): OT3-638, `[admin] requireTotp` (default false until the owners have enrolled; docs/PLAYTEST-OPS.md). | The operator runs the box remotely; there is no VPN. Its routes already need an owner session and are rate-limited. |
 | 2 | OT3-576: a client's unlock without the `hand` flag | **Never shared.** It becomes the sender's own per-character fact; the shared lock changes only by a peer/world script or a hand-pick the server saw. | One player's script must not open a door for everyone (the per-character world, module 18). |
 | 3 | `[sharing].worldGlobals` written by clients | **Peer-only**, like the built-in weather/blight/ghostfence globals (OT3-575). A client write is counted and refused. | A shared global is a world-wide effect; only the authority writes it. |
 | 4 | "busy" and NPC attacks | **Busy is social only.** It shields from player requests (trade, invite, duel) and PvP initiation, never from NPCs. `[presence] maxBusyMin` = 10. | A menu must not be an invulnerability window in a shared world (OT3-580). |

@@ -295,8 +295,9 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         return true;
       }
       // H6: owner and moderator sign in with password + TOTP only. The provider's own second
-      // factor is not ours to check, so an SSO session here is a viewer's.
-      if (account.dashboardRole !== 'viewer') {
+      // factor is not ours to check, so an SSO session here is a viewer's. OT3-638: under
+      // [admin] requireTotp every dashboard session needs our code, so not a viewer's either.
+      if (account.dashboardRole !== 'viewer' || config.admin.requireTotp) {
         log('warn', 'auth.admin_sso_needs_totp', { provider, account: resolved.accountKey, role: account.dashboardRole, ip });
         if (back === '') { sendText(res, 403, 'owner and moderator sign in with password and authenticator code'); return true; }
         redirect(res, returnTo(back, 'ssoerr=totp_required'));

@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { renderMetrics } from '../../metrics';
 import { log } from '../../log';
 import { checkpoint } from '../../persist/sqlite';
+import { TOTP_FILE } from './totp-store';
 
 /**
  * Fold every SQLite WAL under the dir into its main file before tar copies them. tar reads
@@ -81,7 +82,9 @@ export async function exportDataDir(dataDir: string, res: ServerResponse): Promi
   // instead of spraying absolute paths over whatever machine unpacks it.
   // gamedata/ is the operator's own Morrowind files (multi-GB, re-uploadable, not state);
   // streaming it made the backup too big to download and said nothing about the players.
-  const tar = spawn('tar', ['-czf', '-', '-C', parent, `--exclude=${name}/gamedata`, name],
+  // OT3-638: not the dashboard's second factor either. A signed-in browser must not be able to
+  // carry the TOTP secrets away; a restore from this archive re-enrols (docs/PLAYTEST-OPS.md).
+  const tar = spawn('tar', ['-czf', '-', '-C', parent, `--exclude=${name}/gamedata`, `--exclude=${name}/${TOTP_FILE}`, name],
     { stdio: ['ignore', 'pipe', 'pipe'] });
 
   let failed = false;

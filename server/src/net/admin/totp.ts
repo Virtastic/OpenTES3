@@ -4,9 +4,10 @@
 // frozen, the whole algorithm is one HMAC plus a base32 alphabet, and this repo already
 // refuses CDN/vendor weight everywhere else in the admin surface.
 //
-// Second factor for the PASSWORD path only. An SSO login has already been through the
-// identity provider's own MFA, so demanding a code on top would make the provider path
-// strictly more friction than the password path for no gain.
+// Second factor for the PASSWORD path, which is the only way to an owner's or a moderator's
+// dashboard session (H6, auth/routes.ts: single sign-on gives a viewer's at most, and none
+// under [admin] requireTotp). This file is the arithmetic; where the secret is kept, replay
+// and recovery codes are totp-store.ts, the sign-in is auth.ts passwordLogin (OT3-638).
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -33,7 +34,11 @@ function decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function codeAt(secret: string, counter: number): string {
+/** One time step (RFC 6238 X), in milliseconds. */
+export const TOTP_STEP_MS = 30_000;
+
+/** The six-digit code of time step `counter` (RFC 4226 dynamic truncation over HMAC-SHA-1). */
+export function totpCode(secret: string, counter: number): string {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(counter));
   const mac = createHmac('sha1', decode(secret)).update(buf).digest();
@@ -42,21 +47,29 @@ function codeAt(secret: string, counter: number): string {
 }
 
 /**
- * Verify a 6-digit code, accepting one step (30 s) of drift either way — the standard
- * allowance, because a phone's clock is never exactly ours and people take a moment to type.
+ * The time step a 6-digit code belongs to, or null when it matches none. One step (30 s) of
+ * drift either way is accepted: the standard allowance, because a phone's clock is never
+ * exactly ours and people take a moment to type. The caller keeps the step it accepted and
+ * refuses that step and every earlier one afterwards (OT3-638, totp-store.ts): a code read
+ * over a shoulder or off the wire is otherwise good for up to 90 s.
  */
-export function verifyTotp(secret: string, token: string): boolean {
+export function matchTotpStep(secret: string, token: string, nowMs = Date.now()): number | null {
   const cleaned = token.replace(/\D/g, '');
-  if (cleaned.length !== 6 || secret === '') return false;
-  const now = Math.floor(Date.now() / 30_000);
+  if (cleaned.length !== 6 || secret === '') return null;
+  const now = Math.floor(nowMs / TOTP_STEP_MS);
   const want = Buffer.from(cleaned);
-  let ok = false;
+  let hit: number | null = null;
   // No early return: check every step so a wrong code always costs the same three HMACs.
   for (const step of [now - 1, now, now + 1]) {
-    const got = Buffer.from(codeAt(secret, step));
-    if (got.length === want.length && timingSafeEqual(got, want)) ok = true;
+    const got = Buffer.from(totpCode(secret, step));
+    if (got.length === want.length && timingSafeEqual(got, want)) hit = step;
   }
-  return ok;
+  return hit;
+}
+
+/** True when the code is inside the window. No replay protection: see matchTotpStep. */
+export function verifyTotp(secret: string, token: string, nowMs = Date.now()): boolean {
+  return matchTotpStep(secret, token, nowMs) !== null;
 }
 
 /** otpauth:// URI an authenticator app scans as a QR code. */

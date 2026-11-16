@@ -4,7 +4,7 @@
 //
 // Two credentials converge here and then nothing downstream cares which one arrived:
 //
-//   1. A SESSION token minted by /admin/login (password + optional TOTP) or by the SSO
+//   1. A SESSION token minted by /admin/login (password + TOTP once enrolled) or by the SSO
 //      round trip. Carries the account's dashboardRole.
 //   2. The legacy [admin].dashboardToken bearer, treated as `moderator` (see below for why
 //      it is not `owner`, which is what this line used to claim). Automation was built
@@ -23,6 +23,7 @@ import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isLoopback } from '../http';
 import { json } from './util';
+import { FailureWindow, type AdminTotpStore } from './totp-store';
 import { log } from '../../log';
 
 export interface AuthContext {
@@ -205,20 +206,42 @@ export async function gate(
 }
 
 export type LoginResult =
-  | { ok: true; token: string; role: DashboardRole; name: string }
+  | { ok: true; token: string; role: DashboardRole; name: string; recoveryCodesLeft?: number }
   | { ok: false; status: number; error: string; totpRequired?: boolean };
+
+/** OT3-638: what the sign-in needs beyond the gate's AuthDeps. Required, not optional: a
+ *  dashboard wired without its second factor must not compile. */
+export interface LoginDeps extends AuthDeps {
+  totp: AdminTotpStore;
+  /** Wrong second-factor answers, per account and per address (after the password matched). */
+  totpFails: { account: FailureWindow; ip: FailureWindow };
+  /** [admin] requireTotp: an account with no second factor does not sign in at all. */
+  requireTotp(): boolean;
+}
+
+/** Five wrong codes per account, ten per address, in half an hour. With the 3-step window
+ *  that is under one chance in a thousand per day for somebody who already has the password. */
+export function totpFailureWindows(): LoginDeps['totpFails'] {
+  return { account: new FailureWindow(5, 30 * 60_000), ip: new FailureWindow(10, 30 * 60_000) };
+}
 
 /**
  * Password login. Every failure returns the same generic message: distinguishing "no such
  * account" from "wrong password" from "not an admin" hands an attacker a free account
  * oracle, and the operator typing it already knows which of those they meant.
+ *
+ * OT3-638: an enrolled account then needs its second factor (totp-store.ts): a six-digit code,
+ * good once per time step, or one of its recovery codes, good once. Everything about the
+ * second factor happens AFTER the password matched, so nobody can lock an operator out, or
+ * learn that they are enrolled, from the account name alone.
  */
 export async function passwordLogin(
-  deps: AuthDeps,
+  deps: LoginDeps,
   ip: string,
   name: string,
   password: string,
   totp: string,
+  nowMs = Date.now(),
 ): Promise<LoginResult> {
   if (!deps.loginLimiter.allow(ip)) {
     return { ok: false, status: 429, error: 'Too many sign-in attempts. Wait a minute and try again.' };
@@ -228,29 +251,66 @@ export async function passwordLogin(
     log('warn', 'admin.login_failed', { name, ip });
     return { ok: false, status: 401, error: 'That username and password did not match.' };
   }
-  if (account.totpSecret) {
-    // Import lazily-ish: keeping verifyTotp out of the module graph until an account is
-    // actually enrolled is not worth the indirection, so this is a plain call.
-    const { verifyTotp } = await import('./totp');
-    if (totp === '') {
-      return { ok: false, status: 401, error: 'Enter the six-digit code from your authenticator app.', totpRequired: true };
-    }
-    if (!verifyTotp(account.totpSecret, totp)) {
-      log('warn', 'admin.login_totp_failed', { name, ip });
-      return {
-        ok: false,
-        status: 401,
-        // Naming the likeliest cause: a phone whose clock has drifted is by far the most
-        // common reason a correct-looking code is refused.
-        error: 'That code did not match. Check your phone’s clock is set automatically.',
-        totpRequired: true,
-      };
-    }
-  }
   const key = account.name.toLowerCase();
+  let recoveryCodesLeft: number | undefined;
+  try {
+    // A secret enrolled before OT3-638 sat in the account document: move it, once.
+    if (account.totpSecret) {
+      deps.totp.adoptLegacy(key, account.totpSecret);
+      await deps.accounts.setTotpSecret(account.name, undefined);
+    }
+    if (!deps.totp.enrolled(key)) {
+      if (deps.requireTotp()) {
+        log('warn', 'admin.login_totp_not_enrolled', { account: key, ip });
+        return {
+          ok: false, status: 403,
+          error: 'This server only signs in accounts with two-factor authentication, and this one has none. '
+            + 'Whoever runs the server has to set [admin] requireTotp = false until you have enrolled.',
+        };
+      }
+    } else {
+      if (deps.totpFails.account.blocked(key, nowMs) || deps.totpFails.ip.blocked(ip, nowMs)) {
+        log('warn', 'admin.login_totp_locked', { account: key, ip });
+        return {
+          ok: false, status: 429, totpRequired: true,
+          error: 'Too many wrong codes. Wait half an hour and try again.',
+        };
+      }
+      if (totp === '') {
+        return { ok: false, status: 401, error: 'Enter the six-digit code from your authenticator app, or a recovery code.', totpRequired: true };
+      }
+      const factor = deps.totp.verify(key, totp, nowMs);
+      if (factor !== 'ok' && factor !== 'recovery') {
+        deps.totpFails.account.fail(key, nowMs);
+        deps.totpFails.ip.fail(ip, nowMs);
+        log('warn', 'admin.login_totp_failed', { account: key, ip, why: factor });
+        return {
+          ok: false,
+          status: 401,
+          // Naming the likeliest cause: a phone whose clock has drifted is by far the most
+          // common reason a correct-looking code is refused.
+          error: factor === 'replay'
+            ? 'That code was already used. Wait for the next one.'
+            : 'That code did not match. Check your phone’s clock is set automatically.',
+          totpRequired: true,
+        };
+      }
+      if (factor === 'recovery') {
+        recoveryCodesLeft = deps.totp.recoveryLeft(key);
+        log('warn', 'admin.login_recovery_code', { account: key, ip, left: recoveryCodesLeft });
+      }
+    }
+  } catch (err) {
+    // The second-factor file cannot be read: refuse, never fall back to the password alone.
+    log('error', 'admin.totp_store_failed', { account: key, error: String((err as Error).message ?? err) });
+    return { ok: false, status: 503, error: 'The two-factor store on this server cannot be read. Whoever runs the server has to look at its log.' };
+  }
   const token = deps.sessions.mint(key, ip);
   log('info', 'admin.login', { account: key, ip, role: account.dashboardRole });
-  return { ok: true, token, role: account.dashboardRole, name: account.name };
+  return {
+    ok: true, token, role: account.dashboardRole, name: account.name,
+    ...(recoveryCodesLeft !== undefined ? { recoveryCodesLeft } : {}),
+  };
 }
 
 /**

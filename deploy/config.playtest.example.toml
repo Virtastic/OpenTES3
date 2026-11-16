@@ -101,6 +101,9 @@ publicBase = "<PUBLIC_ORIGIN>"
 allowFrom = ["<OPERATOR_IP>"]
 # No standing shared bearer during the playtest: sign in to the dashboard with an account.
 dashboardToken = ""
+# OT3-638: every owner enrols an authenticator first (/admin, My security), THEN set this true:
+# true refuses a dashboard account that has none, so set too early it locks the operator out.
+# requireTotp = false            # = default
 
 [server]
 # OT3-308 (docs/CAPACITY-2026-11-16.md; DECISIONS-V2 OT3-535 decision 9): 30 is the largest
