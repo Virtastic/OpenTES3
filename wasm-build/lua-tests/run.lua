@@ -10653,6 +10653,78 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-612 (s428): `obj.enabled = x` is a DEFERRED action in the engine (it lands after the Lua
+-- update). A relog's cell state hiding a per-character-disabled NPC, with the 1 Hz enable poll
+-- due in the same frame, read the old value against the new watch and reported 'enable', then
+-- the landing as 'disable': two phase.captures for a fact the server itself sent.
+print('objects.lua -- a network enable/disable still in flight is not reported back (OT3-612)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Player.objectIsInstance = function() return false end
+  ty.Actor.objectIsInstance = function() return true end
+  local C = package.loaded['openmw.core']
+  local W = package.loaded['openmw.world']
+  local queued = {} -- the engine's delayed actions
+  local function deferred(id)
+    local o = { id = id, recordId = 'vodunius nuccius', contentFile = 'morrowind.esm', _en = true }
+    setmetatable(o, {
+      __index = function(t, k) if k == 'enabled' then return rawget(t, '_en') end end,
+      __newindex = function(t, k, v)
+        if k == 'enabled' then queued[#queued + 1] = function() rawset(t, '_en', v) end else rawset(t, k, v) end
+      end,
+    })
+    function o:isValid() return true end
+    function o:sendEvent() end
+    return o
+  end
+  local function land() for _, f in ipairs(queued) do f() end; queued = {} end
+  local vod, other = deferred('v1'), deferred('o1')
+  local hadList, hadForm, hadGet = C.contentFiles, C.getFormId, W.getObjectByFormId
+  C.contentFiles = { list = { 'morrowind.esm' } }
+  C.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 128962 and vod or nil end
+  local cell = { isExterior = false, name = 'x', getAll = function() return { vod, other } end }
+  W.getExteriorCell = function() return nil end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+    ownCellKeyFn = function() return '-2,-9' end, noticeFn = function() end, ownIdFn = function() return 7 end })
+  local function enabledSent()
+    local n = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectEnabled' then n[#n + 1] = tostring(e.body.enabled) end end
+    return n
+  end
+  objects.tick(1) -- first sighting: both enabled, baseline
+  objects.handlers.MP_WorldCellState({ cellKey = '-2,-9', disabled = { 'c:128962:0' } })
+  objects.tick(2.5) -- the poll is due in the SAME update, before the disable lands
+  land()
+  objects.onScriptNote({ kind = 'enable', ref = vod, cellKey = '-2,-9', on = false }) -- the engine's note of the landing
+  objects.tick(4)
+  objects.tick(5.5)
+  local sent = enabledSent()
+  check('a cell state disable the poll reads before it lands is not reported (neither enable nor disable)',
+    vod._en == false and #sent == 0, table.concat(sent, ','))
+  -- The same for a live ObjectEnabled.
+  objects.handlers.MP_ObjectEnabled({ ref = vod, cellKey = '-2,-9', byId = 0, enabled = true })
+  objects.tick(7)
+  land()
+  objects.tick(8.5)
+  sent = enabledSent()
+  check('a live ObjectEnabled the poll reads before it lands is not reported', vod._en == true and #sent == 0, table.concat(sent, ','))
+  -- A real local change is still reported, once.
+  other.enabled = false
+  land()
+  objects.tick(10)
+  sent = enabledSent()
+  check("this engine's own disable of a ref is still reported once", #sent == 1 and sent[1] == 'false', table.concat(sent, ','))
+  C.contentFiles, C.getFormId, W.getObjectByFormId = hadList, hadForm, hadGet
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
 print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
 do

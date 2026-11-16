@@ -99,6 +99,20 @@ local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- of the player's own cell rather than a watch window. Entries double as the echo mute:
 -- a network apply writes the new value here before touching the object.
 local enableWatch = {}
+-- OT3-612: obj.id -> { want, polls } for a network apply not yet landed. `obj.enabled = x` is a
+-- DEFERRED action (mwlua/objectbindings.cpp addAction): it lands after this Lua update, so the
+-- enable poll running in the same frame read the OLD value against the new enableWatch and
+-- reported the server's own apply back as this player's change -- and flipped the watch, so the
+-- landing then went out as a second report. A relog's cell state hiding Vodunius (his per-
+-- character disable) came back as 'enable' then 'disable' phase.captures (s428, sweep 4).
+local enablePending = {}
+local ENABLE_PENDING_POLLS = 3 -- a pending apply that never lands is forgotten after this many polls
+-- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
+local function applyEnabled(obj, want)
+    enableWatch[obj.id] = want
+    enablePending[obj.id] = { want = want, polls = 0 }
+    pcall(function() obj.enabled = want end)
+end
 -- Same poll, for locks a SCRIPT sets (a quest unlocking a door, a trap re-locking a chest):
 -- lockWatch only watches for 4 s after an activation, and a Lock with nobody touching the
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
@@ -248,8 +262,7 @@ local function relocate(refKey, from, cellKey, m)
     local obj = resolveRelocated(refKey, from)
     if not obj or not inWorld(obj) then return false end
     relocated[refKey] = cellKey
-    enableWatch[obj.id] = true
-    pcall(function() obj.enabled = true end)
+    applyEnabled(obj, true)
     retry.teleport(obj, cellArgFor(cellKey), util.vector3(m.x, m.y, m.z), nil,
         { rotation = util.transform.rotateZ(m.rotZ or 0) })
     return true
@@ -1685,13 +1698,12 @@ handlers.MP_ObjectEnabled = function(data)
     local obj = resolveBody(data)
     if not (obj and obj:isValid()) then return end
     local want = data.enabled ~= false
-    enableWatch[obj.id] = want -- record BEFORE applying: the poll must not re-report this
     sayActorEnabled(obj, want, 'ObjectEnabled')
     -- A PROPERTY, NOT A METHOD. A global script turns a ref on and off by assigning
     -- `obj.enabled` (mwlua/objectbindings.cpp); there is no obj:setEnabled, so this and the
     -- snapshot paths below threw inside their pcalls and no enable or disable ever landed
     -- on another client.
-    pcall(function() obj.enabled = want end)
+    applyEnabled(obj, want) -- records the mute BEFORE applying: the poll must not re-report this
     -- OT3-277: a per-character death taken back (staff `/facts clear`) on an actor alive in the
     -- shared world. Our body may be a LOCAL CORPSE (a fork's copy that died on our screen is left
     -- lying, phase/facts.ts factDelta), which enabling alone leaves dead. Stand it back up the
@@ -1965,8 +1977,7 @@ handlers.MP_CellSnapshotReplace = function(data)
     if cell then
         for _, obj in ipairs(cell:getAll()) do
             if obj:isValid() and not obj.enabled and not disabled[refKeyOfObj(obj)] then
-                enableWatch[obj.id] = true
-                pcall(function() obj.enabled = true end)
+                applyEnabled(obj, true)
             end
         end
     end
@@ -2128,9 +2139,8 @@ handlers.MP_WorldCellState = function(data)
             -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
             if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
             if obj and obj:isValid() then
-                enableWatch[obj.id] = false
                 sayActorEnabled(obj, false, 'cell state')
-                pcall(function() obj.enabled = false end)
+                applyEnabled(obj, false)
             end
         end)
     end
@@ -2138,8 +2148,7 @@ handlers.MP_WorldCellState = function(data)
         guard.entry('WorldCellState.enabled', function()
             local obj = resolveRefKey(refKey)
             if obj and obj:isValid() then
-                enableWatch[obj.id] = true
-                pcall(function() obj.enabled = true end)
+                applyEnabled(obj, true)
             end
         end)
     end
@@ -2207,6 +2216,8 @@ function objects.onScriptNote(n)
         print(string.format('[mp] script enable note: %s id=%s on=%s script=%s cell=%s -> %s',
             okR and tostring(rid) or '(not loaded)', tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
             muted and 'muted (network apply echo)' or 'ObjectEnabled'))
+        local pend = enablePending[obj.id]
+        if pend and pend.want == on then enablePending[obj.id] = nil end -- OT3-612: it landed
         if muted then return end
         enableWatch[obj.id] = on
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
@@ -2404,6 +2415,16 @@ function objects.tick(now)
                     if obj:isValid() and not types.Player.objectIsInstance(obj) then
                         local on = obj.enabled
                         local was = enableWatch[obj.id]
+                        -- OT3-612: a network apply still in flight is not this player's change.
+                        local pend = enablePending[obj.id]
+                        if pend then
+                            pend.polls = pend.polls + 1
+                            if on == pend.want or pend.polls >= ENABLE_PENDING_POLLS then
+                                enablePending[obj.id] = nil
+                            else
+                                on = was -- read as unchanged until it lands
+                            end
+                        end
                         if was == nil then
                             enableWatch[obj.id] = on -- first sighting: baseline, never reported
                         elseif was ~= on then
@@ -2778,6 +2799,7 @@ function objects.reset()
     lockWatch = {}
     trapWatch = {} -- OT3-366
     enableWatch = {}
+    enablePending = {} -- OT3-612
     doorStateWatch = {}
     nextEnablePoll = 0
     containerWatch = {}
