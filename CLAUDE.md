@@ -34,6 +34,15 @@ tools, and the Lua runner: `ci/capped.sh 4 -- npx tsx --test test/x.test.ts`, or
 - **Never run a bare `npm test` or `node --test`.** On 2026-11-15 one failing test built a 60 GB
   assertion diff. The kernel OOM killed it, and systemd tore down the whole tmux scope, which
   took the Claude session and all ten of its agents with it.
+- **The coordinator runs the full suite on a pinned snapshot,** never on the checkout it is
+  cherry-picking into:
+  ```
+  git archive HEAD server | tar -x -C <dir>
+  ln -s <repo>/server/node_modules <dir>/server/node_modules
+  ```
+  Mid-run edits, such as a conflict marker left during a cherry-pick, fail dozens of files at
+  import and make the run worthless. A copy of `server/` alone is also exactly what the peer
+  image's built-in `npm test` sees, and BuildKit clips that log at 2 MB.
 - Tests must fail small: never `assert.deepEqual` whole data dirs or doc sets. Compare per item,
   or use a first-difference helper (`sameBig` in `server/test/upgraderehearsal.test.ts`).
 
