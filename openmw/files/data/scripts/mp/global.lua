@@ -3547,6 +3547,10 @@ local eventHandlers = {
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     -- HARNESS ONLY (player.lua barter:sell:/barter:buy:): one item crosses between the pack and
     -- the merchant, and the merchant's purse moves by its value, as the trade window would.
+    -- The player's gold does NOT move, so the purse op that follows a buy is refused under
+    -- [economy] merchantGoldCheck = "enforce" (exceeds_paid: the BarterDone says nothing was
+    -- paid). barter:buypaid: (data.pay) is the honest buy: the price leaves the pack as gold,
+    -- so the server pairs the purse rise with what the player paid; no gold, no purchase.
     mpTestBarter = function(data)
         local player = playerScript()
         local m = data and data.merchant
@@ -3560,6 +3564,14 @@ local eventHandlers = {
         end
         local okv, value = pcall(function() return item.type.record(item).value end)
         value = (okv and type(value) == 'number') and value or 0
+        if data.pay and not data.sell and value > 0 then
+            local pack = types.Actor.inventory(player)
+            local gold = pack:countOf('gold_001') >= value and pack:find('gold_001')
+            if not (gold and pcall(function() gold:remove(value) end)) then
+                print('[mp] barter:buypaid: ' .. data.id .. ' costs ' .. value .. ', the pack holds ' .. pack:countOf('gold_001'))
+                return
+            end
+        end
         pcall(function() (item.count > 1 and item:split(1) or item):moveInto(to) end)
         pcall(function()
             local gold = types.Actor.getBarterGold(m)

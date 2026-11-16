@@ -1214,11 +1214,13 @@ local function dispatch(cmd)
         -- trade window does, on a bot that cannot click it. Global context, like give:/chest:,
         -- because a local script cannot touch another actor's inventory. The live container
         -- watch armed by barter:open reports the stock change; the purse delta goes on close.
+        -- barter:buypaid:<recordId> also takes the price out of the pack (global.lua mpTestBarter).
         local tradeDir, tradeId = cmd:match('^barter:(sell):(.+)$')
         if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buy):(.+)$') end
+        if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buypaid):(.+)$') end
         if tradeDir then
             if barterTarget and barterTarget:isValid() then
-                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell' })
+                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell', pay = tradeDir == 'buypaid' })
             else
                 print('[mp] barter:' .. tradeDir .. ': no barter window open (barter:open first)')
             end

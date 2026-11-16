@@ -129,3 +129,32 @@ test('per-character purses: one player\'s sales do not drain the merchant for an
   server.api.world.advanceTime(24);
   assert.equal(await open(b), 500);
 });
+
+// s161 (2026-11-16): a swap at an empty-pursed merchant (sell an item the purse cannot pay for,
+// buy a cheap ware) is BarterDone{got 1, gave 1, gold -price} then a purse op of +price. Paid,
+// it lands on the buyer's own purse view only; unpaid (the plain barter:buy hook, gold 0) the
+// rise is refused exceeds_paid and nothing moves.
+test('s161: a paid swap lands on the buyer\'s own purse view; an unpaid one is refused', async (t) => {
+  const server = await boot(t); // merchantPurse = character, merchantGoldCheck = enforce
+  const a = await joined(server.port, 'Alice');
+  const b = await joined(server.port, 'Bob');
+  t.after(() => { a.close(); b.close(); });
+  const swap = (c: TestClient, gold: number) => c.sendEvent('BarterDone', { ref: REF, cellKey: '0,0',
+    got: [{ id: 'common_shoes_01', n: 1 }], gave: [{ id: 'iron_cuirass', n: 1 }], gold });
+  assert.equal(await open(a), 500);
+  assert.equal(await open(b), 500);
+  await talk(a);
+  swap(a, 0);
+  const unpaid = await goldOp(a, 2);
+  assert.deepEqual([unpaid.ok, unpaid.reason], [false, 'refused'], 'a purse rise nobody paid for is refused');
+  assert.equal(await open(a), 500, 'the refused op moved nothing');
+  swap(a, -2);
+  assert.equal((await goldOp(a, 2)).ok, true, 'the paid swap lands');
+  assert.equal(await open(a), 502, "Alice's own view holds her trade");
+  assert.equal(await open(b), 500, "Bob's view is the merchant's own purse, untouched by Alice's trade");
+  await talk(b);
+  swap(b, -2);
+  assert.equal((await goldOp(b, 2)).ok, true, 'Bob can still trade');
+  assert.equal(await open(b), 502);
+  assert.equal(await open(a), 502);
+});
