@@ -10,6 +10,7 @@
 //   ../ci/capped.sh 4 -- npx tsx bots/fanout-bench.ts --bots 150 --seconds 10
 // Flags: --bots N (150) --seconds S (10) --warmup S (3) --chat-every S (10, per bot)
 //        --spells-every S (2, per bot) --move-hz H (15) --actor-hz H (30) --actors K (20)
+//        --coalesce 0|1 (1: [limits].coalesceWrites, OT3-525)
 import { fork, type ChildProcess } from 'node:child_process';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -163,7 +164,7 @@ async function runServer(): Promise<void> {
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: {
       server: { password: PEER_PASS, maxPlayers: n * 2 + 8 },
-      limits: { maxConnsPerIp: n * 2 + 8, loginPerMinPerIp: 100000 },
+      limits: { maxConnsPerIp: n * 2 + 8, loginPerMinPerIp: 100000, coalesceWrites: arg('coalesce', 1) !== 0 },
     },
   });
   const child: ChildProcess = fork(fileURLToPath(import.meta.url), [...process.argv.slice(2), '--bots-child'],

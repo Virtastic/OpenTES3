@@ -496,6 +496,9 @@ bytesBurst = 262144               # 4x rate
 # multiplier so an operator can widen the shed window without also widening the kill window.
 maxBufferedBytes = 262144         # 256 KB ~= 4 s of the byte budget
 maxBufferedBytesHard = 1048576    # 1 MB
+# OT3-525: frames to one client in one event-loop iteration leave in one socket write (same
+# WebSocket messages and bytes). false = one write per message.
+# coalesceWrites = true
 # Per source IP. The target audience is friends, and friends share a NAT: a LAN party of four
 # is four sockets from one address, and a reconnect after a wifi blip briefly makes it five
 # while the dying socket drains. 3 refused the fourth friend with conn.ip_cap_refused and

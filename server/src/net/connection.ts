@@ -11,6 +11,7 @@ import { checkDocSize } from '../core/docsize';
 import { Arrivals } from '../core/arrivals';
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
+import type { Socket } from 'node:net';
 import type { Config } from '../config';
 import { isLoopback } from './http';
 import { remotePinDecision, type RemotePeers } from '../peers/remotepeer';
@@ -353,6 +354,13 @@ export function banDetail(detail: string, contact?: string): string {
   return `${detail}. If you think this is a mistake, appeal to the server operators${c ? ': ' + c : ''}.`;
 }
 
+// OT3-525: the connections corked in this loop iteration, uncorked together in its check phase.
+const corkedConns: Connection[] = [];
+function uncorkAll(): void {
+  const list = corkedConns.splice(0);
+  for (const c of list) c.uncorkTurn();
+}
+
 export class Connection implements Peer {
   state: SessionState = 'CONNECTED';
   player?: Player;
@@ -433,6 +441,13 @@ export class Connection implements Peer {
   private readonly held = new Map<string, Buffer>();
   private inflight = 0;
   private heldTimer?: NodeJS.Timeout;
+  // OT3-525: WRITE COALESCING. While `corked`, frames handed to ws pile up in the socket and
+  // leave in one writev when uncorkTurn runs (uncorkAll, in this loop iteration's check phase). corkBase is
+  // what the socket already held before the cork: the real backlog. corkLossy are this turn's
+  // lossy writes; whether they are in flight is known only after the uncork.
+  private corked = false;
+  private corkBase = 0;
+  private corkLossy: { waiting: boolean; done: boolean }[] = [];
   // The page reported its tab hidden (ClientVisibility): lossy streams wait in `held` until it
   // is shown again, the avatar stands still, and a backlog does not end the session.
   private hidden = false;
@@ -480,9 +495,47 @@ export class Connection implements Peer {
   // Every outbound frame leaves through here: the harness delay FIFO sits in front of the
   // socket, and the socket may have closed while a frame waited.
   private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
-    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.ws.send(frame, opts ?? {}); } };
+    const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn(); this.ws.send(frame, opts ?? {}); } };
     if (this.outQ) this.outQ.push(go);
     else go();
+  }
+
+  // OT3-525: the 80-bot one-cell bench had 31 % of server CPU in one write system call per frame
+  // per player. A relay fans each incoming message out to everyone in view, so a recipient gets
+  // ONE frame per I/O callback but dozens per loop iteration. Cork the socket at its first frame
+  // and uncork every corked socket together in this iteration's check phase (setImmediate, which
+  // also keeps the poll phase from blocking meanwhile): the frames of every callback of the
+  // iteration reach the kernel in ONE writev per socket. ws still frames each message on its own
+  // (its sendFrame corks/uncorks around header+payload; nested, so ours holds), so message
+  // boundaries, order and bytes are what they were; the added latency is the rest of the loop
+  // iteration. [limits].coalesceWrites=false turns it off.
+  private sock(): Socket | undefined {
+    return (this.ws as unknown as { _socket?: Socket })._socket;
+  }
+
+  private corkTurn(): void {
+    if (this.corked || this.ctx.config.limits.coalesceWrites === false) return;
+    const s = this.sock();
+    if (!s || s.destroyed || s.writableEnded) return;
+    s.cork();
+    this.corked = true;
+    this.corkBase = s.writableLength;
+    corkedConns.push(this);
+    if (corkedConns.length === 1) setImmediate(uncorkAll);
+  }
+
+  /** @internal uncorkAll only. */
+  uncorkTurn(): void {
+    this.corked = false;
+    const s = this.sock();
+    if (s && s.writableCorked > 0) s.uncork();
+    const lossy = this.corkLossy;
+    this.corkLossy = [];
+    // Same rule as an uncorked lossy write: in flight only if it did not go straight to the
+    // kernel. A corked write has not started, so no callback has fired yet (`done` guards it).
+    if (lossy.length > 0 && this.ws.bufferedAmount > 0) {
+      for (const r of lossy) if (!r.done) { r.waiting = true; this.inflight++; }
+    }
   }
 
   private sendText(json: string): void {
@@ -504,7 +557,15 @@ export class Connection implements Peer {
 
   get bufferedBytes(): number {
     const stubbed = Connection.bufferedAmountReader?.(this);
-    return stubbed ?? this.ws.bufferedAmount;
+    if (stubbed !== undefined) return stubbed;
+    // While corked, this turn's own frames sit in the socket on their way to the kernel in one
+    // write; they are not a backlog (uncorked they would already be gone). Count only what was
+    // there before the cork plus what ws itself is holding.
+    if (this.corked) {
+      const s = this.sock();
+      if (s) return Math.max(0, this.ws.bufferedAmount - Math.max(0, s.writableLength - this.corkBase));
+    }
+    return this.ws.bufferedAmount;
   }
 
   // Returns FALSE when the frame was shed (or the socket is gone). Callers that track what
@@ -573,13 +634,17 @@ export class Connection implements Peer {
       // In flight only if it did NOT go straight to the kernel: on a draining socket the write
       // completes inside send(), nothing waits, and back-to-back frames all go out (a burst
       // of peer frames is still every frame). The callback always runs later (next tick).
-      let waiting = false;
+      const rec = { waiting: false, done: false };
       metrics.bytesOut.inc({}, frame.length);
+      this.corkTurn();
       this.ws.send(frame, { compress: false }, () => {
-        if (waiting && --this.inflight === 0) this.flushHeld();
+        rec.done = true;
+        if (rec.waiting && --this.inflight === 0) this.flushHeld();
       });
-      if (this.ws.bufferedAmount > 0) {
-        waiting = true;
+      // OT3-525: corked, the write is decided at the uncork (uncorkTurn).
+      if (this.corked) this.corkLossy.push(rec);
+      else if (this.ws.bufferedAmount > 0) {
+        rec.waiting = true;
         this.inflight++;
       }
     };

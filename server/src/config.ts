@@ -442,6 +442,10 @@ export interface Config {
      *  refusals the browser scenarios drive on purpose -- a human CombatHit under a holder, a
      *  same-cell snap over 1024 u, a +100 skill or a level step of 4. Caps stay. */
     harness: boolean;
+    /** OT3-525: WRITE COALESCING. Everything sent to one client in one event-loop iteration leaves
+     *  in one socket write (cork, uncork in the check phase) instead of one system call per frame.
+     *  WebSocket messages and their bytes are unchanged. Absent = on; false turns it off. */
+    coalesceWrites?: boolean;
     maxMsgBytes: number;
     helloTimeoutMs: number;
     loginPerMinPerIp: number;
@@ -1152,6 +1156,7 @@ function validate(t: Tree): Config {
       cellLoadsPer10s: optNonNeg(t, 'limits', 'cellLoadsPer10s', 8),
       cellLoadKickAfter: optNonNeg(t, 'limits', 'cellLoadKickAfter', 30),
       harness: optBool(t, 'limits', 'harness', false),
+      coalesceWrites: optBool(t, 'limits', 'coalesceWrites', true),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),
