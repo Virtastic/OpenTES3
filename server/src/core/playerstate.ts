@@ -557,7 +557,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   }, died ? 'now' : 'sweep');
   const msg = { id: player.id, hp, mp, ft, speed: baseSpeed(ctx, player) };
   // OT3-509: the 1 Hz bar report reaches the 3x3 from the interest index, not a roster walk.
-  if (player.cellKey !== undefined) ctx.roster.interest.near(player.cellKey, (p) => p.peer.sendEvent('PlayerStatsDynamic', msg));
+  if (player.cellKey !== undefined) { const ck = player.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (p) => p.peer.sendEvent('PlayerStatsDynamic', m))); }
   return true;
 }
 
@@ -1685,7 +1685,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const wkOut = ctx.store.getCached(p.charId)?.stats?.werewolfKills;
     const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p) };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
-    if (p.cellKey !== undefined) ctx.roster.interest.near(p.cellKey, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', msg); });
+    if (p.cellKey !== undefined) { const ck = p.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', m); })); }
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.

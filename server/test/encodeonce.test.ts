@@ -90,3 +90,38 @@ test('a relayed chat line reaches every listener with identical event bytes and 
   assert.ok(fanoutStats.reused - r0 >= 2, 'the line was encoded once and reused');
   assert.ok(fanoutStats.encoded - e0 >= 1);
 });
+
+test('OT3-525: a relayed bar report (PlayerStatsDynamic) is encoded once for the 3x3, same bytes to every viewer', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16 } },
+  });
+  t.after(() => server.close());
+  const clients: TestClient[] = [];
+  for (const [name, cell] of [['BarA', '0,0'], ['BarB', '0,0'], ['BarC', '1,1'], ['BarD', '0,0']] as const) {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(cell, 100, 100, 0);
+    await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === cell);
+    clients.push(c);
+  }
+  const raw = new Map<TestClient, Buffer[]>();
+  for (const c of clients) {
+    raw.set(c, []);
+    c.ws.on('message', (data: Buffer, isBinary: boolean) => { if (isBinary && data.readUInt16LE(0) === MSG_EVENT) raw.get(c)!.push(Buffer.from(data)); });
+  }
+  const e0 = fanoutStats.encoded, r0 = fanoutStats.reused;
+  clients[0]!.sendEvent('PlayerStatsDynamic', { hp: { c: 37, b: 50 }, mp: { c: 90, b: 100 }, ft: { c: 80, b: 100 } });
+  const viewers = clients.slice(1);
+  for (const c of viewers) await c.waitEvent('PlayerStatsDynamic', (v) => (v as { hp: { c: number } }).hp.c === 37);
+  const frames = viewers.map((c) => raw.get(c)!.find((f) => f.includes('PlayerStatsDynamic'))!);
+  for (const f of frames) assert.ok(f, 'every viewer got the report');
+  for (const f of frames.slice(1)) assert.ok(f.subarray(6).equals(frames[0]!.subarray(6)), 'same event bytes');
+  for (const f of frames) {
+    const seq = unpackEnvelope(f).seq;
+    assert.ok(f.equals(packEvent(seq, 'PlayerStatsDynamic', f.subarray(6 + 1 + 'PlayerStatsDynamic'.length))));
+  }
+  assert.ok(fanoutStats.reused - r0 >= viewers.length - 1, 'one encoding reused for the 3x3');
+  assert.ok(fanoutStats.encoded - e0 >= 1);
+});

@@ -12,6 +12,7 @@
 //   CombatProjectile -> the interest 3x3 around the sender, humans only, bounded (OT3-517)
 
 import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike } from '../proto/lser';
+import { fanOut } from '../proto/fanout';
 import { parseObjRef, type ObjRef } from '../proto/ref';
 import type { Player, Roster } from './players';
 import { INPUT_DRIVING_MS } from './players';
@@ -680,7 +681,7 @@ export class Combat {
     if (!cellKey || !this.boundedBody(player, name, body)) return;
     const out = { ...(lToJs(body) as Record<string, JsLike>), fromId: player.id };
     // OT3-509: the 3x3 from the interest index, not a walk of the whole roster per swing.
-    this.ctx.roster.interest.near(cellKey, (p) => { if (p.id !== player.id) p.peer.sendEvent(name, out); });
+    fanOut(out, (o) => this.ctx.roster.interest.near(cellKey, (p) => { if (p.id !== player.id) p.peer.sendEvent(name, o); })); // OT3-525: one encoding
   }
 
   private cast(player: Player, body: LTable): void {
@@ -763,8 +764,8 @@ export class Combat {
       kind, [idKey]: id, from, dir: { x: dir.x / len, y: dir.y / len, z: dir.z / len }, speed,
       casterId: player.id, fromId: player.id,
     };
-    this.ctx.roster.interest.near(cellKey, (p) => {
-      if (p !== player && p.inWorld && !p.system) p.peer.sendEvent('CombatProjectile', out);
-    });
+    fanOut(out, (o) => this.ctx.roster.interest.near(cellKey, (p) => { // OT3-525: one encoding
+      if (p !== player && p.inWorld && !p.system) p.peer.sendEvent('CombatProjectile', o);
+    }));
   }
 }
