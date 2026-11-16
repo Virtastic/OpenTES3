@@ -248,3 +248,28 @@ test('a container take followed by a disconnect before the inventory diff lands 
   assert.deepEqual(inv, [{ id: 'gold_001', n: 30 }, { id: 'ebony_shield', n: 1 }],
     `the chest lost the shield and the doc never got it: ${JSON.stringify(inv)}`);
 });
+
+// s134 (sweep on be3e844c): the real client sends both the acquisition and the drop as stamped
+// one-shots (outbox oseq). The order on the wire decides: a credit applied before the drop funds
+// it; a drop that outruns the credit is refused 'unowned' (object.unowned_drop_refused held=0),
+// which is what a fixed 2 s sleep after a test grant produced on a loaded harness lane. The
+// scenario now waits for the outbox to drain (the credit acked) before dropping.
+test('stamped one-shots: the credit applied before the drop funds it; a drop ahead of it is refused', async (t) => {
+  const server = await serverWith(t);
+  const c = await joined(server, 'Stamped');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 10 }] });
+  await new Promise((r) => setTimeout(r, 100));
+  const mine = (id: number) => (v: unknown) => (v as { tempId?: number }).tempId === id;
+  c.sendEvent('ObjectSpawnRequest', { tempId: 21, recordId: 'iron dagger', cellKey: CELL, x: 0, y: 0, z: 0, rotZ: 0, count: 1, fromInventory: true, oseq: 1 });
+  const early = (await c.waitEvent('ObjectSpawnRefused', mine(21), 10_000)).value as { ok: boolean; reason: string };
+  assert.equal(early.reason, 'unowned', 'a drop ahead of its credit must be refused as unowned');
+  c.sendEvent('PlayerItemAcquired', { id: 'iron dagger', n: 1, oseq: 2 });
+  assert.equal(await (async () => {
+    c.sendEvent('ObjectSpawnRequest', { tempId: 22, recordId: 'iron dagger', cellKey: CELL, x: 0, y: 0, z: 0, rotZ: 0, count: 1, fromInventory: true, oseq: 3 });
+    return Promise.race([
+      c.waitEvent('ObjectSpawnAck', mine(22), 10_000).then(() => true),
+      c.waitEvent('ObjectSpawnRefused', mine(22), 10_000).then(() => false),
+    ]);
+  })(), true, 'the stamped credit did not fund the stamped drop after it');
+  c.close();
+});

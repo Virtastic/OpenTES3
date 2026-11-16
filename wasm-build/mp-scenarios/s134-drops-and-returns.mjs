@@ -56,7 +56,15 @@ export default async function run(ctx) {
     // Loot before the drop: the host hands over a real item, the guest takes it.
     const ITEM = 'iron dagger', NAME = 'Iron Dagger';
     await host.client.cmd(`equip:${ITEM}:16`);
-    await ctx.sleep(2_000);
+    // THE SERVER MUST KNOW THE HOST HOLDS IT before the drop ([economy] refuseUnownedDrops, on by
+    // default, refuses a drop of what the server never saw arrive: object.unowned_drop_refused
+    // held=0). The test grant has no server-seen source; only the client's own report credits it
+    // (identity.lua: PlayerItemAcquired, a one-shot through the outbox). A fixed 2 s sleep let the
+    // drop outrun that report on a loaded lane (sweep on be3e844c, both attempts). So: the dagger is
+    // in the hand (identity.equipment mirrors it in the same tick whose acquisition pass reports it),
+    // then the outbox is empty (the server applied and acked the credit).
+    await host.client.waitFor(`(window.omw.state.equippedIds||'').split(',').indexOf(${JSON.stringify(ITEM)}) !== -1`, STEP, 'the host holds the dagger');
+    await host.client.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, "the server acknowledged the host's acquisition");
     await host.client.cmd(`drop:${ITEM}`);
     await guest.client.waitFor(`${netCount} === 1`, STEP, 'the guest sees the drop');
     const netId = await guest.client.eval('Object.keys(JSON.parse(window.omw.state.netObjects))[0]');
