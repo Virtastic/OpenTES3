@@ -200,6 +200,9 @@ namespace MWGui
         DialogueWindow* testDialogueWindow() { return mDialogueWindow; }
         /// OT3-626 (test builds only, mp.testDialogue "msgbox"): the script message box, if one is up.
         MessageBoxManager* testMessageBoxManager() { return mMessageBoxManager.get(); }
+        /// OT3-619 (test builds only, mp.testDialogue "take"): the windows a scroll and a book open in.
+        ScrollWindow* testScrollWindow() { return mScrollWindow; }
+        BookWindow* testBookWindow() { return mBookWindow; }
 #endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;

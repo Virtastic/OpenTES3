@@ -136,6 +136,17 @@ namespace MWGui
         mTakeButton->setVisible(mTakeButtonShow && mTakeButtonAllowed);
     }
 
+#ifdef OMW_TEST_HOOKS
+    bool BookWindow::testTake()
+    {
+        if (!mTakeButton->getVisible())
+            return false;
+        MyGUI::Widget* take = mTakeButton;
+        take->eventMouseButtonClick(take);
+        return true;
+    }
+#endif
+
     void BookWindow::onCloseButtonClicked(MyGUI::Widget* /*sender*/)
     {
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Book);

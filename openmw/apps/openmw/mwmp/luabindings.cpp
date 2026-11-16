@@ -36,10 +36,12 @@
 #include <MyGUI_Gui.h>
 #include <components/esm3/loadskil.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include "../mwgui/bookwindow.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
 #include "../mwgui/inventorywindow.hpp"
 #include "../mwgui/messagebox.hpp"
+#include "../mwgui/scrollwindow.hpp"
 #include "../mwgui/sortfilteritemmodel.hpp"
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
@@ -299,6 +301,19 @@ namespace MWMP
                     result = "not-offered";
                 else
                     target->eventMouseButtonClick(target);
+            }
+            else if (op == "take")
+            {
+                // OT3-619: the Take button of the scroll or book that is open to read, through the
+                // button's own click event (ScrollWindow / BookWindow::onTakeButtonClicked: the
+                // engine's ActionTake, then the window closes). Those windows live in the scaled
+                // JournalBooks layer (600x520, fitted to the screen), so the button is not where the
+                // window's own coordinates put it: s590 missed it five times.
+                const MWGui::GuiMode mode = base->getMode();
+                if (mode != MWGui::GM_Scroll && mode != MWGui::GM_Book)
+                    result = "no-book";
+                else if (!(mode == MWGui::GM_Scroll ? wm->testScrollWindow()->testTake() : wm->testBookWindow()->testTake()))
+                    result = "no-take-button";
             }
             else if (op == "msgbox")
             {
@@ -1436,7 +1451,7 @@ namespace MWMP
         // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
         // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
         // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
-        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626). mp.testDialogueState() is what the step answered and what the windows
+        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619). mp.testDialogueState() is what the step answered and what the windows
         // offer after it (seq counts the steps run).
         api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
             std::string what(op);

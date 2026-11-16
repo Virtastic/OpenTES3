@@ -55,6 +55,7 @@ Sent with `c.cmd('bot:...')`. One at a time per client. Each ends with one repor
 | `bot:close` | drop every window (cleanup) | |
 | `bot:msgbox` | the script message box on screen: `msgbox`, `msgboxText`, `msgboxButtons` (OT3-626; it pushes no UI mode, so it is read whatever window is open) | |
 | `bot:msgbox:<n>` | press its button n (0 = the first, GetButtonPressed's numbering) through the button's own click event; reports the box up a moment later (the script's next question, or none) | `no-msgbox`, `no-such-button` |
+| `bot:take` | the Take button of the scroll or book open to read (uiMode `Scroll` or `Book`), through the button's own click event: the engine's take, then the window closes (OT3-619; these windows are in the scaled JournalBooks layer, see s590's `inBook` for a click) | `no-book`, `no-take-button`; `bad-op` / `bad-command` on a bake before it |
 
 Also possible on any command: `busy:<running command>`, `bad-command`, `no-binding` (the
 engine was built without `mp.testDialogue`).

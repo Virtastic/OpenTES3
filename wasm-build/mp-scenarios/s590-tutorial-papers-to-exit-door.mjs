@@ -55,6 +55,24 @@
 //   browser runs them. No window is opened by a hook and no script variable is written.
 //   (Run 2's first attempt never joined: one streamed read blocked a frame for 70 s between
 //   the dial and the hello. That is the client's, fixed in net.lua under this ticket.)
+//   Run 3 (rerun 7, bake 9) got both players through the opening on the game's own triggers:
+//   audio running, Jiub's name menu, the hatch, the dock guard's race menu (OK at 616,411),
+//   Socucius's class choice (11 px above the centre), class list, birthsign, review (519,404)
+//   and his three boxes, and the papers opened to read. Two things stopped it.
+//   (a) No click pressed Take. The scroll and book windows are not drawn where their layout
+//   says: they sit in MyGUI's JournalBooks layer, a 600x520 canvas scaled to fit the screen
+//   and centred (components/myguiplatform/scalinglayer.cpp; 1.385x at 1280x720), and the
+//   512x372 window is centred in THAT. Take (64x32 at 12,14 of the window) is at layer
+//   56-120 x 88-120, on screen about 302-391 x 122-166, not at 396-460 x 188-220 where the
+//   clicks went. inBook() now does that arithmetic, and from the next bake bot:take presses
+//   the button's own click event (mp.testDialogue "take"), tried first.
+//   (b) The second player's dock guard vanished before he had asked the race: the first
+//   player's Socucius had disabled the dock's refs (his script does, every frame, on entering
+//   the office), the client sent that as ObjectEnabled, and with NO sim peer the server keeps
+//   last-writer-wins between humans for an unheld cell and relayed it. In production the peer
+//   holds Seyda Neen and such a toggle is refused (world.enabled_peer_only), so the scenario
+//   now runs with the server's own peer, as s405 does. If one new player's opening still
+//   removes another's dock guard there, the second race menu never comes and the run fails.
 //
 // HOW IT IS DRIVEN. `drive()` is one loop per player: read the script message box on screen
 // (bot:msgbox, OT3-626: a box has no UI mode, and uiMode says "MessageBox" for any of them) and
@@ -82,15 +100,17 @@
 //     layout: four 24-27 px buttons, 6 px apart, in a dialog with a 4 px border);
 //   - the race window's OK at 616,411 and the review window's at 519,404 (each the rightmost
 //     button of a right-aligned bottom row; read from the layouts, not yet seen to work);
-//   - the scroll window's Take button is at (12,14) of the centred 512x372 window;
+//   - without bot:take: the Take button at 44,30 of the scroll window, through the JournalBooks
+//     layer's scale (computed, not yet seen to work);
 //   - audio resumed under a DevTools gesture lets Jiub's line end, so his name menu comes
 //     (run 2: the dock guard's menu came after real key presses; Jiub's own never has yet);
 //   - the server grants the captain's conversation to a character still in creation, and
 //     files what creation's last room gave (journal 1, the items, the topics) once
 //     ChargenComplete lands.
 // Frame-rate: every wait is on state; budgets are sized for clients at 0.25-0.5 fps.
-// RETAIL DATA + an engine baked with TEST_HOOKS=1 (bot:msgbox; lscript: only improves failure
-// reports and is optional). No managed peer: the ship and the office are the sanctuary.
+// RETAIL DATA + the managed sim peer (it holds Seyda Neen, as in production; the ship and the
+// office are the sanctuary and stay each player's own) + an engine baked with TEST_HOOKS=1
+// (bot:msgbox; bot:take and lscript: are used when the bake has them).
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { NL, RETAIL, srvEvents, waitSrv } from './_phase.mjs';
@@ -99,7 +119,8 @@ import { cellOf, poseOf, uiModeOf, whoami, withEvidence } from './_dayone.mjs';
 import { docByGlobal, pick } from './_journey.mjs';
 import { probeOf } from './_realfight.mjs';
 
-export const windowSize = '1280,720'; // the creation windows' geometry (s405) and the scroll window's Take
+export const managedPeer = true; // the peer holds Seyda Neen, as in production (see run 3 above)
+export const windowSize = '1280,720'; // the creation windows' geometry
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 50 * 60_000;
 
@@ -142,9 +163,20 @@ const inWindow = (c, winW, winH, x, y) => c.eval(`(function(){ var cv = document
   var L = Math.floor((cv.width - ${Number(winW)}) / 2), T = Math.floor((cv.height - ${Number(winH)}) / 2);
   return { x: r.left + (L + ${Number(x)}) * sx, y: r.top + (T + ${Number(y)}) * sy }; })()`);
 const clickIn = async (c, winW, winH, x, y) => { const q = await inWindow(c, winW, winH, x, y); await c.clickAt(q.x, q.y); };
+// A point inside a window of MyGUI's JournalBooks layer (scroll, book, journal), in page
+// coordinates. That layer is a 600x520 canvas scaled by min(W/600, H/520) and centred on the
+// screen (scalinglayer.cpp screenToLayerCoords, inverted here), and the window is centred in
+// the 600x520 (WindowBase::center reads the layer's size).
+const BOOK_LAYER = { w: 600, h: 520 };
+const inBook = (c, winW, winH, x, y) => c.eval(`(function(){ var cv = document.getElementById('canvas'),
+  r = cv.getBoundingClientRect(), sx = r.width / cv.width, sy = r.height / cv.height;
+  var k = Math.min(cv.width / ${BOOK_LAYER.w}, cv.height / ${BOOK_LAYER.h});
+  var lx = Math.floor((${BOOK_LAYER.w} - ${Number(winW)}) / 2) + ${Number(x)}, ly = Math.floor((${BOOK_LAYER.h} - ${Number(winH)}) / 2) + ${Number(y)};
+  var gx = (lx - ${BOOK_LAYER.w} / 2) * k + cv.width / 2, gy = (ly - ${BOOK_LAYER.h} / 2) * k + cv.height / 2;
+  return { x: r.left + gx * sx, y: r.top + gy * sy, gx: Math.round(gx), gy: Math.round(gy), k: Math.round(k * 1000) / 1000 }; })()`);
 
 // ---------------------------------------------------------------- per-player state and reports
-const newState = (c, w) => ({ c, w, hist: [], boxes: [], done: new Map(), typed: false, named: false, tookPapers: false, takeTry: 0, classTry: 0, sameBox: 0, busyAt: Date.now(), soft: [], missing: new Set(), lscript: undefined, audioSaid: '' });
+const newState = (c, w) => ({ c, w, hist: [], boxes: [], done: new Map(), typed: false, named: false, tookPapers: false, takeTry: 0, classTry: 0, sameBox: 0, busyAt: Date.now(), soft: [], missing: new Set(), lscript: undefined, audioSaid: '', takeHook: undefined });
 function note(ctx, s, text) {
   s.hist.push(text);
   ctx.log(`  ${s.c.name}: ${text}`);
@@ -286,18 +318,35 @@ const WINDOWS = {
   // The review sheet (541x428): its button row is 24 px high at y 392-416 and ends at x 529
   // (openmw_chargen_review.layout: HBox "0 388 525 24" in a client inset by 4), OK rightmost.
   ChargenClassReview: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassReview', { w: 541, h: 428 }, null, { x: 519, y: 404 }, 'ChargenBirth'),
-  // The papers, open to read: its Take button. TakeButton sits at (12,14) of the 512x372
-  // window (openmw_scroll.layout); Close is at x >= 415, so none of these can press it.
+  // The papers, open to read: the window's Take button. First by bot:take (the button's own
+  // click event; an engine baked before it answers bad-command or bad-op), else by a click at
+  // the button: 64x32 at 12,14 of the 512x372 window (openmw_scroll.layout; the texture is
+  // 64x32), through the JournalBooks layer's scale. Close is at x >= 415, far from all of these.
   Scroll: async (ctx, s) => {
     const c = s.c;
-    const pts = [{ x: 40, y: 26 }, { x: 30, y: 22 }, { x: 56, y: 30 }, { x: 24, y: 32 }, { x: 70, y: 28 }];
-    if (s.takeTry >= pts.length) throw new Error(`${c.name}: no click on the scroll window's Take button closed it (tried ${JSON.stringify(pts)} of the centred 512x372 window; the papers are open to read, uiMode Scroll)`);
+    const taken = async (how) => {
+      const n = await countOf(c, PAPERS);
+      s.tookPapers = n >= 1; // 0 here is not final: the step's goal counts again
+      note(ctx, s, `Scroll: Take by ${how} -> closed, ${n} x ${PAPERS} in the pack`);
+    };
+    if (s.takeHook !== false) {
+      const r = await bot(c, 'take', { allowFail: true, timeoutMs: 120_000, what: 'the scroll window\'s Take button' });
+      if (r.ok && (await gone(c, 'Scroll', 20_000))) return taken('bot:take');
+      if (/^(bad-command|bad-op|no-binding)/.test(String(r.result))) s.takeHook = false; // this bake has no such step
+      note(ctx, s, `Scroll: bot:take answered "${r.result}"${r.ok ? ' but the window stayed' : ''}; clicking the button`);
+      if (!(await c.eval('String(window.omw.state.uiMode||"none") === "Scroll"'))) return;
+    }
+    const pts = [{ x: 44, y: 30 }, { x: 30, y: 24 }, { x: 60, y: 36 }, { x: 22, y: 40 }, { x: 70, y: 20 }];
+    if (s.takeTry >= pts.length) {
+      const at = await safe(() => inBook(c, 512, 372, pts[0].x, pts[0].y));
+      throw new Error(`${c.name}: no click on the scroll window's Take button closed it (tried ${JSON.stringify(pts)} of the 512x372 window in the 600x520 JournalBooks layer; `
+        + `the first is screen ${JSON.stringify(at)}; bot:take ${s.takeHook === false ? 'is not in this bake' : 'did not take it either'}; uiMode Scroll)`);
+    }
     const p = pts[s.takeTry++];
-    await clickIn(c, 512, 372, p.x, p.y);
-    if (!(await gone(c, 'Scroll', 20_000))) { note(ctx, s, `Scroll: a click at ${p.x},${p.y} did not close it (not on Take)`); return; }
-    const n = await countOf(c, PAPERS);
-    s.tookPapers = n >= 1; // 0 here is not final: the step's goal counts again
-    note(ctx, s, `Scroll: Take at ${p.x},${p.y} -> closed, ${n} x ${PAPERS} in the pack`);
+    const q = await inBook(c, 512, 372, p.x, p.y);
+    await c.clickAt(q.x, q.y);
+    if (!(await gone(c, 'Scroll', 20_000))) { note(ctx, s, `Scroll: a click at ${p.x},${p.y} of the window (screen ${q.gx},${q.gy}, layer scale ${q.k}) did not close it`); return; }
+    await taken(`a click at ${p.x},${p.y} of the window (screen ${q.gx},${q.gy})`);
   },
   // Run 2: one player had the engine's main menu up on the dock (nothing here presses Escape
   // with no window up; a tab that lost focus?). Closed, and said.
@@ -502,6 +551,7 @@ async function both(ctx, states, what, fn) {
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const states = [];
   for (const w of WHO) {
     const c = await ctx.launchClient(w.label, '', { retail: true, newGame: true, joinTimeoutMs: 420_000, charId: 'c' + randomBytes(12).toString('hex') });

@@ -121,6 +121,17 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Scroll);
     }
 
+#ifdef OMW_TEST_HOOKS
+    bool ScrollWindow::testTake()
+    {
+        if (!mTakeButton->getVisible())
+            return false;
+        MyGUI::Widget* take = mTakeButton;
+        take->eventMouseButtonClick(take);
+        return true;
+    }
+#endif
+
     void ScrollWindow::onClose()
     {
         if (Settings::gui().mControllerMenus)

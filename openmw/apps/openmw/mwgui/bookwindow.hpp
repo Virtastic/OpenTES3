@@ -23,6 +23,13 @@ namespace MWGui
         std::string_view getWindowIdForLua() const override { return "Book"; }
         ControllerButtons* getControllerButtons() override;
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-619 (test builds only, mp.testDialogue "take"): press the Take button through its own
+        /// click event, as a mouse click on it does. False when the button is not shown. Release
+        /// builds do not have it.
+        bool testTake();
+#endif
+
     protected:
         void onNextPageButtonClicked(MyGUI::Widget* sender);
         void onPrevPageButtonClicked(MyGUI::Widget* sender);

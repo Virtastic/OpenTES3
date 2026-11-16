@@ -14510,6 +14510,8 @@ do
   check('train:<skill> and travel:<n|name>', questbot.parse('train:LongBlade').skill == 'longblade'
     and questbot.parse('travel:2').n == 2 and questbot.parse('travel:Balmora').name == 'Balmora')
   check('anything else is a bad command, not an error', kind('dance') == 'bad-command' and kind(nil) == 'bad-command')
+  check('take is the open scroll\'s or book\'s Take button, and takes no argument (OT3-619)',
+    kind('take') == 'take' and kind('take:1') == 'bad-command')
   check('msgbox reads the script message box, msgbox:<n> presses button n (OT3-626)',
     kind('msgbox') == 'msgbox' and questbot.parse('msgbox').n == nil and questbot.parse('msgbox:1').n == 1
     and kind('msgbox:x') == 'bad-command' and kind('msgbox:-1') == 'bad-command')
@@ -14587,6 +14589,11 @@ do
         if not w.box then result = 'no-msgbox'
         elseif n < 0 or n >= #w.box.buttons then result = 'no-such-button'
         else w.pressed = n; w.box = nil; w.boxNext = 3 end
+      elseif op == 'take' and not opts.noTakeOp then
+        -- ScrollWindow / BookWindow: Take moves the book into the pack and closes the window.
+        if w.mode ~= 'Scroll' and w.mode ~= 'Book' then result = 'no-book'
+        elseif w.noTakeButton then result = 'no-take-button'
+        else w.took = (w.took or 0) + 1; w.mode = nil end
       elseif op ~= 'sync' then result = 'bad-op' end
       w.seq = w.seq + 1
       local talkingNow = w.mode == 'Dialogue' or w.mode == 'Barter' or w.mode == 'Training' or w.mode == 'Travel'
@@ -14769,6 +14776,28 @@ do
       and r3.msgboxText == 'What blessing do you ask for?' and r3.msgboxButtons[1] == 'Cure Disease', w.set.bot)
     local r4 = w.cmd('msgbox:1')
     check('msgbox:<n>: the last answer leaves no box', r4.ok == true and w.pressed == 1 and r4.msgbox == false and r4.msgboxText == '', w.set.bot)
+  end
+
+  -- ---- the Take button of a scroll or book open to read (OT3-619)
+  do
+    local w = world({})
+    local r0 = w.cmd('take')
+    check('take: with no scroll or book open it is no-book', r0.ok == false and r0.result == 'no-book' and w.took == nil, w.set.bot)
+    w.mode = 'Scroll'; w.noTakeButton = true
+    local r1 = w.cmd('take')
+    check('take: a scroll whose Take button is not shown is no-take-button, and stays open',
+      r1.ok == false and r1.result == 'no-take-button' and r1.mode == 'Scroll' and w.took == nil, w.set.bot)
+    w.noTakeButton = false
+    local r2 = w.cmd('take')
+    check('take: presses Take once; the window is closed in the report', r2.ok == true and r2.mode == 'none' and w.took == 1, w.set.bot)
+    w.mode = 'Book'
+    local r3 = w.cmd('take')
+    check('take: a book works the same way', r3.ok == true and r3.mode == 'none' and w.took == 2, w.set.bot)
+    local old = world({ noTakeOp = true })
+    old.mode = 'Scroll'
+    local r4 = old.cmd('take')
+    check('take: an engine baked before the step answers bad-op (the scenario then clicks the button)',
+      r4.ok == false and r4.result == 'bad-op' and r4.mode == 'Scroll', old.set.bot)
   end
 
   -- ---- release bakes carry none of it

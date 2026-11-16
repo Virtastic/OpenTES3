@@ -30,6 +30,8 @@
 --                                     msgboxButtons (OT3-626)
 --   bot:msgbox:<n>                    press its button n (0 = the first: GetButtonPressed's
 --                                     numbering), the button's own click handler
+--   bot:take                          the Take button of the scroll or book open to read
+--                                     (OT3-619): the button's own click handler
 -- One command at a time. Each ends with ONE report in window.omw.state.bot (JSON):
 --   { seq, cmd, ok, result, info, responses = [{type, topic, info, actor}], topics, choices,
 --     inChoice, goodbye, mode, gold, goldDelta, purse, disposition, ... }
@@ -53,6 +55,7 @@ function M.parse(text)
     if type(text) ~= 'string' then return nil, 'bad-command' end
     if text == 'topics' or text == 'bye' or text == 'close' then return { kind = text } end
     if text == 'msgbox' then return { kind = 'msgbox' } end
+    if text == 'take' then return { kind = 'take' } end
     local button = text:match('^msgbox:(%d+)$')
     if button then return { kind = 'msgbox', n = tonumber(button) } end
     if text == 'barter:offer' or text == 'barter:accept' then return { kind = 'offer' } end
@@ -402,6 +405,19 @@ function M.new(env)
             cppCall('sync')
         elseif cppOk(p) then
             finish(p, true, 'ok', { button = p.n })
+        end
+    end
+
+    -- OT3-619: the Take button of the scroll or book that is open to read (uiMode Scroll or
+    -- Book). The engine presses the button's own click event, which runs its ActionTake and
+    -- closes the window; an engine without the step answers 'bad-op', a window with no Take
+    -- button (the scroll is already ours, or the inventory is not allowed yet) 'no-take-button'.
+    function steps.take(p)
+        if p.phase == nil then
+            cppCall('take')
+            p.phase = 'asked'
+        elseif cppOk(p) then
+            finish(p, true, 'ok')
         end
     end
 

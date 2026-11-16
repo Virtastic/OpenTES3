@@ -27,6 +27,13 @@ namespace MWGui
 
         ControllerButtons* getControllerButtons() override;
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-619 (test builds only, mp.testDialogue "take"): press the Take button through its own
+        /// click event, as a mouse click on it does. False when the button is not shown (the scroll
+        /// is the player's own, or the inventory is not allowed yet). Release builds do not have it.
+        bool testTake();
+#endif
+
     protected:
         void onCloseButtonClicked(MyGUI::Widget* sender);
         void onTakeButtonClicked(MyGUI::Widget* sender);
