@@ -9,6 +9,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -531,6 +533,66 @@ int main()
         std::vector<std::uint32_t> idx;
         quadListIndices(2, idx);
         CHECK((idx == std::vector<std::uint32_t>{ 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }));
+    });
+
+    run("water: RTT extents, workgroups, clip mode", [] {
+        const Extent e = rttExtent(0, 20000);
+        CHECK(e.width == 1 && e.height == 8192);
+        CHECK(rttExtent(512, 512).width == 512);
+        // ripples.cpp: sRTTSize 1024, local_size 16x16 -> 64 x 64 groups, as glDispatchCompute.
+        CHECK_EQ(workgroupCount(1024, 16), 64u);
+        CHECK_EQ(workgroupCount(1000, 16), 63u);
+        CHECK_EQ(workgroupCount(1, 16), 1u);
+        CHECK(chooseClipMode(false, true, true) == ClipMode::None);
+        CHECK(chooseClipMode(true, true, true) == ClipMode::ClipDistances);
+        CHECK(chooseClipMode(true, false, true) == ClipMode::Discard);
+        CHECK(chooseClipMode(true, true, false) == ClipMode::Discard);
+        CHECK_EQ(std::string(clipModeName(ClipMode::ClipDistances)), std::string("clip-distances"));
+    });
+
+    run("ripples compute modules: .reflect sidecars parse and match the WGSL and the GLSL uniforms", [] {
+        std::string here = __FILE__;
+        here = here.substr(0, here.find_last_of('/'));
+        auto read = [&](const std::string& rel) {
+            std::ifstream f(here + "/../wgsl/templates/" + rel);
+            std::stringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        };
+        for (const char* name : { "core/ripples_blobber.comp", "core/ripples_simulate.comp" })
+        {
+            const std::string wgsl = read(std::string(name) + ".wgsl");
+            const std::string text = read(std::string(name) + ".wgsl.reflect");
+            CHECK(!wgsl.empty() && !text.empty());
+            Reflection r;
+            std::string err;
+            CHECK(parseReflection(text, r, err));
+            CHECK_EQ(r.stage, std::string("compute"));
+            CHECK(r.workgroup[0] == 16 && r.workgroup[1] == 16 && r.workgroup[2] == 1);
+            CHECK(wgsl.find("@workgroup_size(16, 16, 1)") != std::string::npos);
+            // Storage units follow the GLSL bindings: unit 0 imageOut (write), unit 1 imageIn (read).
+            CHECK_EQ(r.storageTextures.size(), 2u);
+            for (const ReflectedStorageTexture& st : r.storageTextures)
+            {
+                CHECK(st.format == TexFormat::RGBA16Float);
+                CHECK((st.unit == 0 && st.access == StorageAccess::Write && st.name == "imageOut")
+                    || (st.unit == 1 && st.access == StorageAccess::Read && st.name == "imageIn"));
+                CHECK(wgsl.find("@binding(" + std::to_string(st.binding) + ") var " + st.name) != std::string::npos);
+            }
+        }
+        // The blobber's block is laid out exactly as layoutBlock computes it for the GLSL
+        // uniforms (positions[100] vec3, positionCount, osg_SimulationTime, offset).
+        Reflection r;
+        std::string err;
+        CHECK(parseReflection(read("core/ripples_blobber.comp.wgsl.reflect"), r, err));
+        std::uint32_t size = 0;
+        const std::vector<std::uint32_t> off = layoutBlock(
+            { { UType::Vec3, 100 }, { UType::Int, 0 }, { UType::Float, 0 }, { UType::Vec2, 0 } }, size);
+        CHECK_EQ(r.blocks.size(), 1u);
+        CHECK_EQ(r.blocks[0].size, size);
+        CHECK_EQ(r.uniforms.size(), 4u);
+        for (std::size_t i = 0; i < r.uniforms.size() && i < off.size(); ++i)
+            CHECK_EQ(r.uniforms[i].offset, off[i]);
     });
 
     run("ring allocator: aligned, fails instead of growing mid-frame, grows next frame", [] {

@@ -1595,6 +1595,32 @@ namespace OmwWgpu
             convertIndices(Gl::QUADS, nullptr, q * 4, 4, out);
     }
 
+    // ---- water ----------------------------------------------------------------------------------
+    Extent rttExtent(std::uint32_t width, std::uint32_t height, std::uint32_t maxDimension)
+    {
+        Extent e;
+        e.width = std::clamp<std::uint32_t>(width, 1, maxDimension);
+        e.height = std::clamp<std::uint32_t>(height, 1, maxDimension);
+        return e;
+    }
+
+    std::uint32_t workgroupCount(std::uint32_t invocations, std::uint32_t groupSize)
+    {
+        return groupSize ? (invocations + groupSize - 1) / groupSize : 0;
+    }
+
+    ClipMode chooseClipMode(bool cameraHasClipPlane, bool adapterHasClipDistances, bool moduleWritesClipDistances)
+    {
+        if (!cameraHasClipPlane)
+            return ClipMode::None;
+        return adapterHasClipDistances && moduleWritesClipDistances ? ClipMode::ClipDistances : ClipMode::Discard;
+    }
+
+    const char* clipModeName(ClipMode m)
+    {
+        return m == ClipMode::ClipDistances ? "clip-distances" : m == ClipMode::Discard ? "discard" : "none";
+    }
+
     // ---- ring allocator -----------------------------------------------------------------------
     void RingAllocator::beginFrame()
     {

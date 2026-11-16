@@ -453,6 +453,9 @@ namespace OmwWgpu
         std::uint8_t passColorCount = 0;
         TexFormat passDepth = TexFormat::Undefined;
         PassConvention passConv;
+        PassTarget lastTarget; // to reopen a pass after a compute dispatch
+        bool passClip = false;
+        std::map<const Module*, WGPUComputePipeline> computePipelines;
         std::uint64_t frameNumber = 0;
         std::uint64_t firstFrame = 0;
         bool presentedOnce = false;
@@ -881,11 +884,15 @@ namespace OmwWgpu
                         "[gpu] render target format 0x" + hex16(src->internalFormat).substr(12) + " unsupported");
                     return nullptr;
                 }
+                // Depth formats cannot be copied (depth24plus); colour targets keep CopySrc for WG12.
                 WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding
-                    | WGPUTextureUsage_CopySrc;
+                    | (isDepth(f) ? WGPUTextureUsage_None : WGPUTextureUsage_CopySrc);
                 if (src->storage && f == TexFormat::RGBA16Float)
                     usage |= WGPUTextureUsage_StorageBinding;
-                t = createTexture(src->dim, f, src->width, src->height, src->depthOrLayers, 1, usage, "omw-rtt");
+                const Extent e = rttExtent(src->width, src->height);
+                if (e.width != src->width || e.height != src->height)
+                    logOnce("rtsize", "[gpu] render target clamped to the device limit");
+                t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, 1, usage, "omw-rtt");
             }
             else
             {
@@ -1440,6 +1447,8 @@ namespace OmwWgpu
         WGPURenderPassColorAttachment colors[4] = {};
         I.passColorCount = 0;
         I.passConv = passConvention(t);
+        I.lastTarget = t;
+        I.passClip = t.clipPlane;
         std::uint32_t w = t.width, h = t.height;
         if (t.surface)
         {
@@ -1556,7 +1565,10 @@ namespace OmwWgpu
             return false;
         };
 
-        const auto vs = I.moduleFor(draw.vertex, false);
+        // WG8: a water RTT camera's clip plane in hardware when the adapter can (.clip variant of
+        // the vertex module); otherwise the module WebGL2 uses, which discards per fragment.
+        const bool clipHw = I.passClip && omw::wg::hasFeature(WGPUFeatureName_ClipDistances);
+        const auto vs = I.moduleFor(draw.vertex, clipHw);
         const auto fs = I.moduleFor(draw.fragment, false);
         if (!vs || !fs)
         {
@@ -1564,6 +1576,12 @@ namespace OmwWgpu
             return skip();
         }
         const Impl::Program* prog = I.programFor(vs, fs);
+        if (I.passClip)
+        {
+            const ClipMode mode = chooseClipMode(true, clipHw, vs->reflection.writesClipDistances);
+            I.logOnce(std::string("clip:") + clipModeName(mode),
+                std::string("[gpu] water clip plane: ") + clipModeName(mode));
+        }
 
         // Vertices: static geometry is cached and re-uploaded when its version changes; dynamic
         // geometry is streamed through the ring every frame.
@@ -1696,6 +1714,50 @@ namespace OmwWgpu
         if (drew)
             ++I.stats.draws;
         return drew;
+    }
+
+    bool Scene::dispatch(const ComputeSource& c)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen || !c.inputs)
+            return false;
+        const auto m = I.moduleFor(c.shader, false);
+        if (!m || m->reflection.stage != "compute")
+        {
+            ++I.stats.missingModules;
+            return false;
+        }
+        const Impl::Program* prog = I.programFor(m, nullptr);
+        WGPUComputePipeline& pipe = I.computePipelines[m.get()];
+        if (!pipe)
+        {
+            WGPUComputePipelineDescriptor d = {};
+            d.label = sv(m->path);
+            d.layout = prog->layout;
+            d.compute.module = m->module;
+            d.compute.entryPoint = sv(m->reflection.entry);
+            pipe = wgpuDeviceCreateComputePipeline(omw::wg::device(), &d);
+            I.pipelineStats.onCreate();
+        }
+        const bool resume = I.pass != nullptr;
+        endPass();
+        WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, nullptr);
+        wgpuComputePassEncoderSetPipeline(cp, pipe);
+        const bool bound = I.bindResources(*prog, *c.inputs, nullptr, cp);
+        if (bound)
+            wgpuComputePassEncoderDispatchWorkgroups(cp,
+                workgroupCount(c.invocations[0], m->reflection.workgroup[0]),
+                workgroupCount(c.invocations[1], m->reflection.workgroup[1]),
+                workgroupCount(c.invocations[2], m->reflection.workgroup[2]));
+        wgpuComputePassEncoderEnd(cp);
+        wgpuComputePassEncoderRelease(cp);
+        if (resume)
+        {
+            PassTarget again = I.lastTarget;
+            again.clearColor = again.clearDepth = false;
+            beginPass(again);
+        }
+        return bound;
     }
 
     void Scene::forgetObject(const void* id)

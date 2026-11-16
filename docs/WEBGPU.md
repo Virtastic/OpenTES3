@@ -29,7 +29,7 @@ The rules this work keeps:
 | OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
 | OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars** | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
-| OT3-250 | WG8 water | planned | below |
+| OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
 | OT3-253 | WG11 GUI and maps | **ring/pipeline/fog/rects written, unbaked; render manager + map RTTs need WG6** | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, host test `webgpu/test/wg_gui_test.cpp` |
@@ -365,6 +365,35 @@ is the emitter's).
    path (`core/ripples_*.comp`, workgroup 16x16) through the WG5 bake, storage textures rgba16float;
    log `[gpu] ripples: compute`.
 Risk: storage-texture format support (rgba16float is core for storage).
+
+**Implemented (2026-11-16) on the WG6 path, unbaked and never run.**
+1. Reflection/refraction: any camera with FBO texture attachments (the water RTT cameras through
+   `SceneUtil::RTTNode`) records into those textures as its own render pass: colour and depth
+   textures are created as render attachments (rgba8/rgba16f/depth formats per
+   `renderTargetFormat`, clamped by `rttExtent`; depth targets without `CopySrc`), a renderbuffer
+   depth gets a scene-owned depth texture. Texture passes flip y (rows in GL order, the convention
+   WG9-WG12 assume), so the water shader samples them unchanged. `water.cpp` is untouched.
+2. Clip plane: the bridge flags a pass whose camera stateset carries `clipPlane` (water.cpp's
+   emscripten uniform). With `clip-distances` on the device, the vertex module is looked up as its
+   `.clip` variant first (`<hash>.vert.clip.wgsl`, which must write `clip_distances[0]` =
+   passClipDist; **the WG5 bake has to emit these**); without the feature or the variant, the
+   WebGL2 module and its fragment discard run. Logged once: `[gpu] water clip plane:
+   clip-distances|discard`.
+3. Ripples: `RipplesSurface` is recorded as two compute dispatches (blobber into texture 1 from 0,
+   simulate into 0 from 1, 64x64 workgroups of 16x16 over 1024x1024 rgba16float storage
+   textures), with the frame's `positions/positionCount/offset` stateset and
+   `osg_SimulationTime`; logged `[gpu] ripples: compute`. The modules are hand-translated WGSL in
+   `wasm-build/webgpu/wgsl/templates/core/` with `.reflect` sidecars (WebGL2 never compiles the
+   `.comp` GLSL, so the bake cannot), preloaded at `/resources/shaders/wgsl/templates`; the host
+   test checks the sidecars against the WGSL bindings and the GLSL uniform layout.
+   `imageLoad` out of range reads 0 in GLSL; the WGSL bounds-checks to match. Reading a storage
+   texture (`texture_storage_2d<rgba16float, read>`) needs the WGSL
+   `readonly_and_readwrite_storage_textures` language feature (Chrome 124+). `ripples.cpp` is
+   untouched (private members reached by explicit instantiation).
+
+**Remaining for WG8**: compile/validate the two WGSL modules (naga or the browser); the `.clip`
+vertex variants from the WG5 bake; the acceptance walk (Seyda Neen dock, an interior with water)
+side by side with WebGL2 once WG6 draws.
 
 ### WG9 (OT3-251) shadows
 

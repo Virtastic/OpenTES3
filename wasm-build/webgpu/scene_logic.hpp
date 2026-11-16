@@ -29,6 +29,7 @@
 //   - Sky and weather (WG7): the sun/moon/flash quads are 4-vertex fans on WebGL2 (indexed by the
 //     primitive conversion above); osgParticle systems (rain, snow, ash, NIF emitters) become
 //     camera-facing or fixed-axis quads streamed through the vertex ring.
+//   - Water (WG8): render-target extents, the clip-plane mode, compute workgroup counts.
 
 #pragma once
 
@@ -644,6 +645,30 @@ namespace OmwWgpu
         const float axisY[3], std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);
     // 0,1,2, 0,2,3 per quad (the fan of each quad as a list): `quads` * 6 indices.
     void quadListIndices(std::uint32_t quads, std::vector<std::uint32_t>& out);
+
+    // ---- water (WG8) --------------------------------------------------------------------------
+    struct Extent
+    {
+        std::uint32_t width = 0, height = 0;
+    };
+    // An RTT attachment's size on WebGPU: the GL texture size, clamped to the device's
+    // maxTextureDimension2D (8192 by default) and to at least 1 (a 0-size texture is invalid).
+    Extent rttExtent(std::uint32_t width, std::uint32_t height, std::uint32_t maxDimension = 8192);
+    // Workgroups to cover `invocations` threads in groups of `groupSize` (ceil).
+    std::uint32_t workgroupCount(std::uint32_t invocations, std::uint32_t groupSize);
+    // How a pass's water clip plane is applied. The camera publishes `clipPlane` (water.cpp,
+    // the reflection and refraction RTT cameras); WebGL2 discards in the fragment shader
+    // (@useGLES: passClipDist). WebGPU's optional clip-distances clips in hardware when the
+    // adapter has it AND a .clip variant of the vertex module exists (it writes clip_distances[0]);
+    // otherwise the same discard path as WebGL2.
+    enum class ClipMode : std::uint8_t
+    {
+        None,
+        ClipDistances,
+        Discard,
+    };
+    ClipMode chooseClipMode(bool cameraHasClipPlane, bool adapterHasClipDistances, bool moduleWritesClipDistances);
+    const char* clipModeName(ClipMode m);
 
     // ---- per-frame ring allocator -------------------------------------------------------------
     // One GPU buffer, rewound at every frame start. queue.writeBuffer is ordered with submits,

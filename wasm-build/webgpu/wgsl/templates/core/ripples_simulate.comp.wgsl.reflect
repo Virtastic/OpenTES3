@@ -1,0 +1,7 @@
+omw-wgsl-reflect 1
+# core/ripples_simulate.comp, hand-written (OT3-250). Units: 0 imageOut, 1 imageIn (GLSL bindings).
+stage compute
+entry main
+workgroup 16 16 1
+storage 0 0 0 rgba16float write imageOut
+storage 0 1 1 rgba16float read imageIn

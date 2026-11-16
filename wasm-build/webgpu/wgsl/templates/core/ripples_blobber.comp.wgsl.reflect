@@ -1,0 +1,12 @@
+omw-wgsl-reflect 1
+# core/ripples_blobber.comp, hand-written (OT3-250). Units: 0 imageOut, 1 imageIn (GLSL bindings).
+stage compute
+entry main
+workgroup 16 16 1
+block 0 0 1616
+uniform 0 0 0 vec3 100 positions
+uniform 0 0 1600 int 0 positionCount
+uniform 0 0 1604 float 0 osg_SimulationTime
+uniform 0 0 1608 vec2 0 offset
+storage 0 1 0 rgba16float write imageOut
+storage 0 2 1 rgba16float read imageIn

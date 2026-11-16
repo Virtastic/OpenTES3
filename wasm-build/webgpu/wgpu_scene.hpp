@@ -137,6 +137,9 @@ namespace OmwWgpu
         float clearRGBA[4] = { 0.f, 0.f, 0.f, 1.f };
         float clearDepthValue = 1.f;
         std::int32_t viewport[4] = { 0, 0, 0, 0 }; // 0 size: the whole target
+        // The camera publishes a water clip plane (`clipPlane`, water.cpp RTT cameras, WG8):
+        // vertex modules get their .clip variant when the adapter has clip-distances.
+        bool clipPlane = false;
         // Conventions (wg_conventions.hpp): a canvas pass is reversed-Z (depth32float, clear 0,
         // mirrored compares) and native rows; a texture pass is standard Z with y flipped. The
         // bridge remaps the projection matrices the same way (passConvention()).
@@ -148,6 +151,15 @@ namespace OmwWgpu
         c.flipY = !t.surface;
         return c;
     }
+
+    // WG8: one compute dispatch (the ripples simulation). Storage textures are looked up by
+    // their reflected unit through `inputs->texture(unit)`, uniforms by name as for draws.
+    struct ComputeSource
+    {
+        ShaderSource shader;
+        const DrawInputs* inputs = nullptr;
+        std::array<std::uint32_t, 3> invocations{ 1, 1, 1 }; // threads; divided by the workgroup
+    };
 
     struct FrameStats
     {
@@ -170,6 +182,9 @@ namespace OmwWgpu
         void beginPass(const PassTarget& target);
         void endPass();
         bool draw(const DrawSource& draw);
+        // Ends the open render pass (if any), runs the dispatch in a compute pass, and reopens
+        // the same target with load ops so the camera's drawing continues where it was.
+        bool dispatch(const ComputeSource& compute);
 
         // The OSG object at `id` is going away: drop what is cached for it.
         void forgetObject(const void* id);

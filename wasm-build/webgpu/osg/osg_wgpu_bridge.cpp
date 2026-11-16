@@ -49,6 +49,7 @@
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
 
+#include <apps/openmw/mwrender/ripples.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 
@@ -87,6 +88,24 @@ namespace
         using type = osg::Geometry* (SceneUtil::MorphGeometry::*)(unsigned int) const;
         friend type get(MorphGeometryTag);
     };
+    // WG8: RipplesSurface's per-frame state (mState[frame % 2]: paused flag + the stateset with
+    // positions/positionCount/offset) and its ping-pong textures. Deduced types, so the private
+    // nested State type is never named.
+    template <typename Tag, auto M>
+    struct ExposeAuto
+    {
+        friend auto get(Tag) { return M; }
+    };
+    struct RipplesStateTag
+    {
+        friend auto get(RipplesStateTag);
+    };
+    struct RipplesTexturesTag
+    {
+        friend auto get(RipplesTexturesTag);
+    };
+    template struct ExposeAuto<RipplesStateTag, &MWRender::RipplesSurface::mState>;
+    template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
     template struct Expose<RigGeometryTag, &SceneUtil::RigGeometry::getGeometry>;
     template struct Expose<MorphGeometryTag, &SceneUtil::MorphGeometry::getGeometry>;
 
@@ -282,6 +301,8 @@ namespace
             t.clearRGBA[2] = c.b();
             t.clearRGBA[3] = c.a();
             t.clearDepthValue = static_cast<float>(cam->getClearDepth());
+            // water.cpp publishes the GLES clip plane as a camera uniform (WG8).
+            t.clipPlane = cam->getStateSet() && cam->getStateSet()->getUniform("clipPlane");
             if (const osg::Viewport* vp = cam->getViewport())
             {
                 t.viewport[0] = static_cast<std::int32_t>(vp->x());
@@ -582,7 +603,9 @@ namespace
             passOpen = false;
         }
 
+        bool ensureFrame(osg::RenderInfo& info);
         bool ensureFrameAndPass(osg::RenderInfo& info);
+        void recordRipples(osg::State& state, const MWRender::RipplesSurface& surface);
         void record(osg::RenderInfo& info, const osg::Drawable* drawable);
         bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
         bool recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps);
@@ -612,7 +635,7 @@ namespace
         osg::ref_ptr<osg::GraphicsContext::SwapCallback> mPrevious;
     };
 
-    bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
+    bool Recorder::ensureFrame(osg::RenderInfo& info)
     {
         Scene& scene = Scene::instance();
         osg::State& state = *info.getState();
@@ -630,8 +653,15 @@ namespace
             frame = f;
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
         }
-        if (frameFailed)
+        return !frameFailed;
+    }
+
+    bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
+    {
+        if (!ensureFrame(info))
             return false;
+        Scene& scene = Scene::instance();
+        osg::State& state = *info.getState();
         osg::Camera* cam = info.getCurrentCamera();
         if (cam != camera || !passOpen)
         {
@@ -794,6 +824,99 @@ namespace
         return Scene::instance().draw(d);
     }
 
+    // WG8 (OT3-250): RipplesSurface::drawImplementation's two passes (blot the spawners into
+    // texture 1 from texture 0, then simulate into texture 0 from texture 1) as compute
+    // dispatches of core/ripples_{blobber,simulate}.comp (wgsl/templates, hand-written; WebGL2
+    // only ever runs the fragment fallback). Workgroup 16x16 over the 1024x1024 RGBA16F
+    // textures, as upstream's compute path. The water shader samples texture 0 as before.
+    class RipplesInputs : public DrawInputs
+    {
+    public:
+        RipplesInputs(const osg::State& state, const osg::StateSet* frameState, const TextureSource* out,
+            const TextureSource* in)
+            : mState(state)
+            , mFrameState(frameState)
+            , mOut(out)
+            , mIn(in)
+        {
+        }
+
+        bool uniform(std::string_view name, UniformValue& out) const override
+        {
+            const osg::Uniform* u = mFrameState ? mFrameState->getUniform(std::string(name)) : nullptr;
+            if (!u)
+            {
+                const auto& map = mState.getUniformMap();
+                const auto it = map.find(std::string(name));
+                if (it == map.end() || it->second.uniformVec.empty())
+                    return false;
+                u = it->second.uniformVec.back().first;
+            }
+            if (const osg::FloatArray* f = u ? u->getFloatArray() : nullptr)
+            {
+                out.floats = f->empty() ? nullptr : &(*f)[0];
+                out.count = f->size();
+                return out.floats != nullptr;
+            }
+            if (const osg::IntArray* i = u ? u->getIntArray() : nullptr)
+            {
+                out.ints = i->empty() ? nullptr : reinterpret_cast<const std::int32_t*>(&(*i)[0]);
+                out.count = i->size();
+                return out.ints != nullptr;
+            }
+            return false;
+        }
+
+        const TextureSource* texture(std::uint32_t unit) const override { return unit == 0 ? mOut : unit == 1 ? mIn : nullptr; }
+
+    private:
+        const osg::State& mState;
+        const osg::StateSet* mFrameState;
+        const TextureSource* mOut;
+        const TextureSource* mIn;
+    };
+
+    const TextureSource* storageTexture(const osg::Texture* tex)
+    {
+        const TextureSource* src = textureSource(tex);
+        if (!src)
+            return nullptr;
+        TextureSource& s = gTextures[tex].src;
+        if (!s.storage)
+        {
+            // Recreated with StorageBinding the first time (the version change drops the old one).
+            s.storage = true;
+            ++s.version;
+        }
+        return &s;
+    }
+
+    void Recorder::recordRipples(osg::State& state, const MWRender::RipplesSurface& surface)
+    {
+        const auto& states = surface.*get(RipplesStateTag{});
+        const auto& textures = surface.*get(RipplesTexturesTag{});
+        const auto& frameState = states[frame % 2];
+        if (frameState.mPaused)
+            return;
+        const TextureSource* t0 = storageTexture(textures[0].get());
+        const TextureSource* t1 = storageTexture(textures[1].get());
+        if (!t0 || !t1)
+            return;
+        logOnce("ripples", "[gpu] ripples: compute");
+        const std::uint32_t n = static_cast<std::uint32_t>(MWRender::RipplesSurface::sRTTSize);
+        auto run = [&](const char* templ, const TextureSource* out, const TextureSource* in) {
+            ComputeSource c;
+            c.shader.templateName = templ;
+            c.shader.id = templ; // a stable address per module
+            RipplesInputs inputs(state, frameState.mStateset.get(), out, in);
+            c.inputs = &inputs;
+            c.invocations = { n, n, 1 };
+            Scene::instance().dispatch(c);
+        };
+        run("core/ripples_blobber.comp", t1, t0);
+        run("core/ripples_simulate.comp", t0, t1);
+    }
+
     bool nameHas(const osg::Drawable* d, const char* part)
     {
         return std::strstr(typeid(*d).name(), part) != nullptr;
@@ -801,6 +924,14 @@ namespace
 
     void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)
     {
+        // The ripples camera has no attachments (its FBOs are applied by hand), so it must not
+        // open a pass: on WebGPU the surface runs as two compute dispatches.
+        if (const auto* ripples = dynamic_cast<const MWRender::RipplesSurface*>(drawable))
+        {
+            if (ensureFrame(info))
+                recordRipples(*info.getState(), *ripples);
+            return;
+        }
         if (!ensureFrameAndPass(info))
             return;
         osg::State& state = *info.getState();
@@ -827,7 +958,7 @@ namespace
         }
         // Raw-GL drawables this path cannot reproduce yet (see the file comment).
         if (nameHas(drawable, "PingPongCanvas") || nameHas(drawable, "CompositeMapRenderer")
-            || nameHas(drawable, "RipplesSurface") || nameHas(drawable, "MyGUI"))
+            || nameHas(drawable, "MyGUI"))
         {
             logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
             return;
