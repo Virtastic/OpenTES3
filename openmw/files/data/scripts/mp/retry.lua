@@ -70,6 +70,11 @@ function retry.pendingTeleport(obj)
     return obj and teleports[idOf(obj)] or nil
 end
 
+-- OT3-531: a remove refused and still waiting for its retry (the body is disabled meanwhile).
+function retry.pendingRemove(obj)
+    return obj ~= nil and removes[idOf(obj)] ~= nil
+end
+
 -- Remove `obj` now, or disable it now and remove it once the engine lets it. Returns whether
 -- the remove happened now. No deadline: a disabled body costs nothing while it waits.
 function retry.remove(obj)

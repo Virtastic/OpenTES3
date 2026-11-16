@@ -320,3 +320,86 @@ test('wired: a large diff falls back to one per-viewer CellSnapshotReplace; Phas
   assert.equal(B.c.inbox.events.filter((e) => e.name === 'ObjectEnabled').length, 0, 'no per-ref flood');
   assert.equal(B.c.inbox.events.filter((e) => e.name === 'CellSnapshotReplace').length, 0, 'only the one frame (taken above)');
 });
+
+// OT3-531 / s208 (sweeps 2 and 3, 2026-11-16): "A, following B, no longer sees X" timed out although the
+// server log showed the anchor_changed shift and A's client applied ObjectEnabled false for X.
+// This pins the whole server half of that scenario against a sim peer and the OT3-452 shared cell
+// base (59d3d787), in the scenario's order: B's private kill, B follows A (B's key goes idle and is
+// released on the peer), then A follows B (the key is admitted again). A must get the hide, its
+// cell state must be built for B's world (never the shared base: A has no facts of its own), and
+// the peer's base stream of X must stop reaching A while it still reaches a base bystander.
+// All of this holds: the cause was client-side (scripts/mp/ghosts.lua, an orphaned ghost copy of X).
+test('wired (s208): following the anchor after a released key: hide, per-viewer cell, no base stream of X', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 4096, 4096, 0);
+  const grant = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  const epoch = (grant.value as { epoch: number }).epoch;
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 4096, 4096, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+    const me = server.roster.inWorld().find((p) => p.name === name)!;
+    return { c, me, charId: me.charId };
+  };
+  // The peer's tag-set ids for the cell, as of its latest cell state.
+  const peerSets = async (): Promise<Record<string, number> | undefined> => {
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ResyncRequest', { cellKey: CELL });
+    await peer.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
+    await settle();
+    const ev = peer.inbox.events.find((e) => e.name === 'ActorPhaseSets');
+    return ev ? (ev.value as { sets: Record<string, number> }).sets : undefined;
+  };
+  const xIndex = 10;
+  const xPose = { ref: { index: xIndex, contentFile: 0 }, pose: { x: 4100, y: 4100, z: 0, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } };
+  const gotX = (c: TestClient) => c.inbox.actorBatches.some((b) => b.batch.entries.some((e) => e.ref.index === xIndex));
+  assert.equal(server.world.shareCellBase, true, 'the shared base is on, as in production');
+
+  const C = await join('Cyra');    // a base bystander, warms the shared base of the cell
+  const A = await join('Avis');    // fresh
+  const B = await join('Brannoc'); // B's private kill: dead:X
+  assert.equal(server.phaseFacts.set(B.charId, CELL, X, { t: 'dead' }), true);
+  await settle();
+  const keyB = server.phases.keyOf(B.charId, CELL)!;
+  assert.ok(keyB);
+  assert.deepEqual(await peerSets(), { base: 1 }, 'the peer streams X in base only');
+
+  // 1. A leads: B follows A. Nobody demands B's key any more: released on the peer.
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitUntil(() => xEnabled(B.c).includes(true), 'X shown to B');
+  assert.equal(server.phases.budget!.admittedIn(CELL, keyB), false, 'B\'s key released while B follows A');
+  const idle = await peerSets();
+  assert.ok(idle === undefined || Object.keys(idle).length === 0, `the peer holds no phase of the cell: ${JSON.stringify(idle)}`);
+  assert.equal(server.roster.interest.isPhaseTracked(CELL), false, 'and the stream is untagged');
+
+  // 2. The leader syncs the party to B: A follows B, the key comes back.
+  A.c.inbox.events.length = 0;
+  assert.equal(server.social.partySync(A.me, B.me.accountKey), 'ok');
+  await A.c.waitUntil(() => xEnabled(A.c).includes(false), 'X hidden for A');
+  assert.ok(!A.c.inbox.events.some((e) => e.name === 'CellSnapshotReplace'), 'one ref: deltas');
+  assert.equal(server.world.avatarPhaseKey(A.me, CELL), keyB, 'A\'s avatar is tagged with B\'s key');
+  assert.equal(server.phases.budget!.admittedIn(CELL, keyB), true);
+  const sets = await peerSets();
+  assert.deepEqual(sets, { base: 1 }, 'the peer streams X in base only again');
+  // A's cell state is B's world, not the cell's shared base (A has nothing of their own here).
+  assert.ok((await cellBody(A.c)).disabled.includes(X), 'A\'s cell state hides X');
+  assert.ok(!(await cellBody(C.c)).disabled.includes(X), 'the bystander\'s (shared base) shows X');
+  assert.ok((await cellBody(A.c)).disabled.includes(X), 'and A\'s again after the base was rebuilt');
+  // The base stream of X reaches the bystander only.
+  for (const x of [A, B, C]) x.c.inbox.actorBatches.length = 0;
+  for (let i = 0; i < 6; i++) peer.sendActorMoveBatch(epoch + sets!.base! * 16777216, [xPose]);
+  await C.c.waitUntil(() => gotX(C.c), 'the bystander gets X');
+  await settle();
+  assert.equal(gotX(A.c), false, 'A (following B) never gets X\'s base poses');
+  assert.equal(gotX(B.c), false, 'nor does B');
+});

@@ -10059,6 +10059,42 @@ do
   ghosts.reset()
   check('reset clears everything', ghosts.dump() == '' and tags.me == nil)
 
+  -- OT3-531 (s207/s208): the end lands while a teleport is in flight (count 0 for that frame, and
+  -- remove() refused). The body must not be orphaned: it is disabled at once, stays a ghost (never
+  -- adopted as an NPC of our own), and is removed once the engine lets it.
+  do
+    local retry = require('scripts.mp.retry')
+    local gid2 = gid + 7
+    ghosts.handlers.MP_GhostActor({ gid = gid2, of = 7, cellKey = '3,4', ref = orig })
+    ghosts.pose({ net = gid2, x = 1, y = 1, z = 1 }, clock)
+    local o = created[#created]
+    run(1)
+    check('OT3-531: a ghost body stands, faded in', o ~= nil and ghosts.isGhost(o) and cham[o.id] == 60)
+    -- mid-teleport: count 0, remove() throws as the engine does
+    o.count = 0
+    o.remove = function() error("Can't remove 0 of 0") end
+    ghosts.handlers.MP_GhostActorEnd({ gid = gid2 })
+    run(0.2)
+    check('OT3-531: ended mid-teleport: not left standing (disabled), still a ghost, remove pending',
+      o.enabled == false and not removed[o.id] and ghosts.isGhost(o) and retry.pendingRemove(o) and ghosts.dump() == '',
+      tostring(o.enabled) .. '/' .. tostring(ghosts.isGhost(o)) .. '/' .. ghosts.dump())
+    -- the teleport lands: the retry removes it, and only then is it forgotten
+    o.count = 1
+    o.remove = function(self) removed[self.id] = true end
+    retry.tick(clock + 1)
+    run(0.2)
+    check('OT3-531: removed on a later frame, then forgotten', removed[o.id] and not retry.pendingRemove(o) and not ghosts.isGhost(o))
+    -- the same with count 0 but remove() allowed (the old code skipped the remove on count 0)
+    ghosts.handlers.MP_GhostActor({ gid = gid2 + 1, of = 7, cellKey = '3,4', ref = orig })
+    ghosts.pose({ net = gid2 + 1, x = 1, y = 1, z = 1 }, clock)
+    local o2 = created[#created]
+    run(1)
+    o2.count = 0
+    ghosts.handlers.MP_GhostActorEnd({ gid = gid2 + 1 })
+    run(0.2)
+    check('OT3-531: a zero count is not a reason to skip the remove', removed[o2.id] and not ghosts.isGhost(o2))
+  end
+
   -- OT3-278: a ghost PLAYER is intangible too, and strangers do not block (flags.playerCollision false)
   package.loaded['scripts.mp.net'] = { flags = {} }
   ghosts.init({ playerObjOf = function(id) return id == 7 and puppetA or nil end })
@@ -10098,6 +10134,7 @@ do
   local qu = io.open(MP .. 'quests.lua'):read('*a')
   check('actors.lua routes ghost-addressed entries to ghosts.pose', ac:find('if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end', 1, true) ~= nil)
   check('actors.lua never streams, names or re-puppets a ghost', ac:find('and not ghosts.isGhost(obj) then', 1, true) ~= nil)
+  check('OT3-531: mpTestHit never picks a ghost target', io.open(MP .. 'global.lua'):read('*a'):find("and not require('scripts.mp.ghosts').isGhost(obj) then", 1, true) ~= nil)
   check('actors.tick drives the fades', ac:find("guard.step('actors.ghosts.tick', ghosts.tick, now)", 1, true) ~= nil)
   check('puppet.lua cancels a hit on a ghost and never forwards its magic',
     pu:find("if type(actorKey) == 'string' and actorKey:sub(1, 2) == 'g:' then return false end", 1, true) ~= nil

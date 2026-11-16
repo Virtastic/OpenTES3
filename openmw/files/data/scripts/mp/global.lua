@@ -2847,7 +2847,10 @@ local eventHandlers = {
                 -- ...and a LIVE one: corpses stay in activeActors, so a hook repeated to clear a
                 -- cell struck the same dead fish every time (s149 #161).
                 local okD, dead = pcall(types.Actor.isDead, obj)
-                if obj:isValid() and obj.recordId == data.record and not (okD and dead) then
+                -- OT3-531: never a ghost target: an inert local copy whose puppet.lua cancels
+                -- every hit (a real swing passes through it: it is tagged out of our melee).
+                if obj:isValid() and obj.recordId == data.record and not (okD and dead)
+                    and not require('scripts.mp.ghosts').isGhost(obj) then
                     local puppet = actors.isPuppetedActor(obj)
                     local d = me and (obj.position - me.position):length() or 0
                     if (puppet and not bestPuppet) or (puppet == bestPuppet and d < bestD) then

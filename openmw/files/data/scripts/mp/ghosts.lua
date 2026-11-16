@@ -26,6 +26,7 @@ local types = require('openmw.types')
 local util = require('openmw.util')
 local world = require('openmw.world')
 local mp = require('openmw.mp')
+local retry = require('scripts.mp.retry')
 
 local ghosts = { handlers = {} }
 
@@ -42,6 +43,11 @@ local players = {} -- playerId -> { want = bool, applied = n, obj }
 local actorsG = {} -- gid -> { gid, of, cellKey, ref, net, recordId, dead, obj, applied, ending, endAt }
 local byObj = {} -- ghost obj.id -> gid
 local viewerTagged = false
+-- OT3-531: ghost bodies on their way out whose remove() the engine refused (a teleport in flight
+-- zeroes the count until the end of the frame: puppet.lua's snaps, the spawn's own placement).
+-- retry.lua disabled them at once and removes them on a later frame; until then each still IS a
+-- ghost (isGhost), so nothing adopts it as an NPC of its own.
+local retired = {} -- obj.id -> obj
 -- OT3-278: OTHER PLAYERS' BODIES ON THIS ENGINE. playerId -> { obj, key } -- the phase key the
 -- body carries here (nil = untagged, solid). Two cases make a body intangible to us:
 --   * it is a GHOST (MP_PlayerGhost on): GHOST_PHASE, like the ghost target copy -- it neither
@@ -78,6 +84,13 @@ end
 local function valid(obj)
     if not obj then return false end
     local ok, v = pcall(function() return obj:isValid() and obj.count > 0 end)
+    return ok and v == true
+end
+-- OT3-531: the object still exists. NOT valid(): a body mid-teleport reads count 0 for that
+-- frame and is very much still standing there.
+local function alive(obj)
+    if not obj then return false end
+    local ok, v = pcall(function() return obj:isValid() end)
     return ok and v == true
 end
 
@@ -176,12 +189,22 @@ local function resolveRef(data)
     return (ok and v) and ref or nil
 end
 
+-- OT3-531 (s207/s208): the remove used to be skipped whenever valid() read count 0 -- a ghost whose
+-- end landed on a frame with a teleport in flight -- and a refused remove() was lost in its
+-- pcall. Either way the bookkeeping went and the body stayed: a solid-looking, inert copy of the
+-- NPC (no longer isGhost), which actors.lua then adopted as an ordinary puppet. The bystander
+-- saw the NPC twice for the rest of the session (s208: still standing after the party moved them
+-- into a world where it is dead), and swung at the copy, whose puppet.lua still cancels every
+-- hit (s207: "never died on A's screen").
 local function removeGhost(g)
-    if g.obj then
-        byObj[g.obj.id] = nil
-        if valid(g.obj) then
-            pcall(mp.setRefPhases, g.obj, {})
-            pcall(function() g.obj:remove() end)
+    local obj = g.obj
+    if obj then
+        local id = obj.id
+        if alive(obj) then
+            pcall(mp.setRefPhases, obj, {})
+            if retry.remove(obj) then byObj[id] = nil else retired[id] = obj end
+        else
+            byObj[id] = nil
         end
     end
     actorsG[g.gid] = nil
@@ -266,6 +289,9 @@ end
 function ghosts.tick(now)
     local dt = lastTick and math.max(0, math.min(0.25, now - lastTick)) or 0
     lastTick = now
+    for id, obj in pairs(retired) do -- OT3-531: forgotten once retry.lua has removed it
+        if not alive(obj) or not retry.pendingRemove(obj) then retired[id] = nil; byObj[id] = nil end
+    end
     if next(players) == nil and next(actorsG) == nil then return end
     for id, p in pairs(players) do
         local obj = deps.playerObjOf and deps.playerObjOf(id)
@@ -301,7 +327,8 @@ function ghosts.viewerTagged() return viewerTagged end
 function ghosts.reset()
     for _, g in pairs(actorsG) do removeGhost(g) end
     for _, b in pairs(bodies) do if valid(b.obj) then pcall(mp.setRefPhases, b.obj, {}) end end
-    players, actorsG, byObj, lastTick = {}, {}, {}, nil
+    -- A retired body keeps its pending remove in retry.lua; only our rows go.
+    players, actorsG, byObj, lastTick, retired = {}, {}, {}, nil, {}
     bodies, ghostObj, partyIds = {}, {}, {}
     setViewerTag(false)
 end
