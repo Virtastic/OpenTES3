@@ -947,7 +947,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
   world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
   world.locksShared = config.economy.handUnlocksShared; // OT3-381
-  world.setMerchantRules({ goldCheck: config.economy.merchantGoldCheck, purse: config.economy.merchantPurse });
+  world.setMerchantRules({ goldCheck: config.economy.merchantGoldCheck, purse: config.economy.merchantPurse,
+    fixedStockHours: config.economy.fixedStockRestockHours }); // OT3-640
   world.personalOffsetHours = (p) => playerStore.getCached(p.charId)?.timeOffsetHours ?? 0;
 
   world.setInventoryOracle((player, recordId) => {

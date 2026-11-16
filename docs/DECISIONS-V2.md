@@ -250,3 +250,31 @@ user to sign up require invite code".
 **Implies.** The engine image carries the game page's change (play/index.html), so it ships with
 the next engine bake; the server change ships with the next peer build. Operator steps on the live
 config: `[login] requireInvite = true` and, when wanted, `[content] serveToInvited = true`.
+
+## OT3-640 A merchant's fixed stock in a shared world (2026-11-16, delegated)
+
+**Decision.** A merchant's own first-seen stock that is not a restocking entry comes back on a
+per-item timer: `[economy] fixedStockRestockHours`, default **72 game hours** on the world clock
+(three game days, about 2.4 real hours at scale 30), counted from the sale that first left the item
+short. Only the shortfall returns, never more than the first-seen count, so an item sold back
+before the timer ends is not doubled. Three things never return:
+- quest items and bound items (the notable list, quest-reward artifacts): the unique set is OT3-410's,
+  unchanged, and such an item in a merchant's pack stays sold once for the world;
+- anything players sold in (it is not first-seen stock; OT3-367 still expires it);
+- gold (the purse keeps its own per-character rule, OT3-411).
+
+The record's restocking entries keep vanilla's 24 game hours (OT3-126). `0` turns the rule off.
+
+**Why.** Vanilla sells fixed stock once because every player has a private world. Morrowind.esm has
+351 bartering NPCs, 236 of them with more than three fixed-count entries in their own pack (1,725
+fixed entries against 1,427 restocking ones): in one world the first buyers strip them for good.
+A per-character view of the stock was the other option; it would let every character buy every
+merchant's whole stock at once and needs a second copy of each merchant row per character, where a
+timer keeps one shared shop, keeps scarcity for three game days and costs one small map per
+merchant. 72 hours is vanilla's own "the world refreshes" figure (fCorpseRespawnDelay). The stock a
+merchant keeps in the crates and on the shelves it owns is not part of this: those are per character
+already (OT3-82, OT3-165).
+
+**Implies.** Built: `restockFixedStock` / `noteStockShort` (`server/src/core/worldstate.ts`), the
+`fixedOutAt` stamps on the merchant row, `omwmp_merchant_fixed_restocked_total`. Not proven in a
+harness scenario (no Seyda Neen merchant carries fixed stock in its own pack).

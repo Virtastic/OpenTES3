@@ -565,6 +565,70 @@ export function restockStock(items: ContainerItems, restock: ContainerItems): nu
   return added;
 }
 
+/** OT3-640: A MERCHANT'S FIXED STOCK COMES BACK. Only the record's restocking entries ever
+ *  returned (OT3-126), so in one shared world every other item a merchant sold was gone for
+ *  every later character: the first players bought out the starter towns for good. The
+ *  first-seen stock (`origin`) that is NOT a restocking entry now returns too, each record id
+ *  on its own timer: `fixedOutAt` holds the game hour an id was first seen below its first-seen
+ *  count (noteStockShort, at the sale), and `afterH` game hours later the SHORTFALL is minted
+ *  back. Never more than the first-seen count, so a sale back that covers the shortfall clears
+ *  the timer and nothing doubles; what players sold in is not in `origin` and never returns;
+ *  `never` names what stays sold once for the world (quest and bound items: DECISIONS-V2
+ *  OT3-410). A shortfall with no stamp (a doc from before this rule) starts its timer now.
+ *  Returns the units added and whether the row changed at all (stamps included). */
+export function restockFixedStock(cont: CellDoc['containers'][string], nowH: number, afterH: number,
+  never: (id: string) => boolean): { added: number; changed: boolean } {
+  if (!cont.origin || !(afterH > 0)) return { added: 0, changed: false };
+  const base = new Map<string, { id: string; n: number }>();
+  for (const o of cont.origin) {
+    const k = o.id.toLowerCase();
+    const b = base.get(k);
+    if (b) b.n += o.n; else base.set(k, { id: o.id, n: o.n });
+  }
+  const restocking = new Set((cont.restock ?? []).map((r) => r.id.toLowerCase()));
+  const held = new Map<string, number>();
+  for (const i of cont.items) held.set(i.id.toLowerCase(), (held.get(i.id.toLowerCase()) ?? 0) + i.n);
+  const out = cont.fixedOutAt ?? {};
+  let added = 0, changed = false;
+  for (const k of Object.keys(out)) { // an id that left the fixed stock (or was never in it) keeps no timer
+    if (!base.has(k) || restocking.has(k) || never(k)) { delete out[k]; changed = true; }
+  }
+  for (const [k, b] of base) {
+    if (k === GOLD || restocking.has(k) || never(k)) continue;
+    const have = held.get(k) ?? 0;
+    if (have >= b.n) {
+      if (out[k] !== undefined) { delete out[k]; changed = true; }
+      continue;
+    }
+    const at = out[k];
+    // No stamp, or one ahead of the clock (the calendar was set back): the timer starts now.
+    if (at === undefined || at > nowH) { out[k] = nowH; changed = true; continue; }
+    if (nowH - at < afterH) continue;
+    const stack = cont.items.find((i) => i.id.toLowerCase() === k);
+    if (stack) stack.n += b.n - have; else cont.items.push({ id: b.id, n: b.n - have });
+    added += b.n - have;
+    delete out[k];
+    changed = true;
+  }
+  if (Object.keys(out).length > 0) cont.fixedOutAt = out; else delete cont.fixedOutAt;
+  return { added, changed };
+}
+
+/** OT3-640: a take just left a merchant's row: if `itemId` is fixed stock now below its
+ *  first-seen count and has no timer yet, its timer starts (restockFixedStock). True = stamped. */
+export function noteStockShort(cont: CellDoc['containers'][string], itemId: string, nowH: number,
+  never: (id: string) => boolean): boolean {
+  const k = itemId.toLowerCase();
+  if (cont.gold === undefined || !cont.origin || k === GOLD || cont.fixedOutAt?.[k] !== undefined || never(k)) return false;
+  if (cont.restock?.some((r) => r.id.toLowerCase() === k)) return false;
+  const base = cont.origin.reduce((n, o) => n + (o.id.toLowerCase() === k ? o.n : 0), 0);
+  if (base === 0) return false; // something a player sold in: it never comes back
+  const have = cont.items.reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
+  if (have >= base) return false;
+  (cont.fixedOutAt ??= {})[k] = nowH;
+  return true;
+}
+
 /** OT3-367: SOLD-IN STOCK EXPIRES. A shared merchant kept everything every player ever sold it,
  *  so its stock (and the cell doc) only grew, up to the 512-entry cap past which every sale of a
  *  new kind is refused. At each 24h restock, per record id, the surplus over the first-seen
@@ -801,9 +865,13 @@ export class WorldState {
   private purseMode: 'character' | 'shared' = 'shared';
   /** This character's personal clock offset in game hours (m7.ts personalRest). */
   personalOffsetHours?: (player: Player) => number;
-  setMerchantRules(opts: { goldCheck: 'enforce' | 'observe' | 'off'; purse: 'character' | 'shared' }): void {
+  /** OT3-640: game hours after which a merchant's sold fixed stock returns (0 = never, the old rule). */
+  private fixedStockHours = 0;
+  private readonly neverRestocks = (id: string): boolean => this.questItems.has(id.toLowerCase()) || this.binding?.isBound(id) === true;
+  setMerchantRules(opts: { goldCheck: 'enforce' | 'observe' | 'off'; purse: 'character' | 'shared'; fixedStockHours?: number }): void {
     this.goldCheck = opts.goldCheck;
     this.purseMode = opts.purse;
+    this.fixedStockHours = opts.fixedStockHours ?? 0;
   }
 
   setEconomyRules(opts: { uniqueActors: Iterable<string>; noDrop: boolean }): void {
@@ -4470,6 +4538,17 @@ export class WorldState {
         }
       }
     }
+    // OT3-640: the FIXED stock (first-seen, not a restocking entry) on its own per-item timer,
+    // checked on every open like the 24h restock. Not on a corpse: a dead merchant sells nothing.
+    if (cont.gold !== undefined && this.fixedStockHours > 0 && doc.actorDeaths?.[ref.key] === undefined) {
+      const fixed = restockFixedStock(cont, absGameHours(this.cells.worldM7().time), this.fixedStockHours, this.neverRestocks);
+      if (fixed.changed) this.cells.markDirty(cellKey);
+      if (fixed.added > 0) {
+        cont.stateSeq += 1;
+        metrics.merchantFixedRestocked.inc({}, fixed.added);
+        log('debug', 'world.merchant_fixed_restock', { cellKey, key: ref.key, units: fixed.added });
+      }
+    }
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
     player.peer.sendEvent('ContainerState', {
@@ -4913,6 +4992,8 @@ export class WorldState {
       // went with the party concept.
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
+      // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
+      if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, nowHView, this.neverRestocks);
       // OT3-367: taking back what this character stored in its own copy is not loot: no new
       // trade window for a bound item (only an id the container's own roll has opens one).
       if (player.charId && !player.system && (shared || cont.items.some((i) => i.id === itemId))) {

@@ -381,6 +381,12 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if ((cfg.moderation.appealContact ?? '') === '') add('moderation.appeal', '[moderation] appealContact', o.profile === 'production' ? 'WARN' : 'INFO',
     'empty: a banned player is told to contact the operators but not how (net/connection.ts banDetail)', 'appealContact = "<an email, Discord invite or URL>"');
 
+  // OT3-640: with no fixed-stock restock a crowd strips the shops for good; a very short one is a faucet.
+  const fsh = cfg.economy.fixedStockRestockHours ?? 72;
+  if (fsh === 0) add('economy.fixed_stock', '[economy] fixedStockRestockHours', 'WARN',
+    '0: a merchant\'s one-of stock is sold once for the whole world, so the first players strip the starter towns for good (OT3-640)', 'fixedStockRestockHours = 72 (the default)');
+  else if (fsh < 24) add('economy.fixed_stock', '[economy] fixedStockRestockHours', 'WARN',
+    `${fsh} game hours: a merchant's whole first-seen stock returns faster than the vanilla 24 h restock of its restocking entries`, 'fixedStockRestockHours = 72 (the default), 24 at least');
   // Product keys whose shipping value is a maintainer decision: report any that moved.
   for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
 
@@ -433,6 +439,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[presence] friendCue', value: pr?.friendCue ?? true, ships: true, why: 'a friend\'s plate carries a cue (OT3-504)' },
     { key: '[presence] maxBusyMin', value: (pr?.maxBusyMs ?? 600_000) / 60_000, ships: 10, why: 'one unbroken busy claim shields from players for at most 10 minutes; busy never shields from NPCs (OT3-535 decision 4, OT3-580)' },
     { key: '[economy] merchantPurse', value: e.merchantPurse ?? 'character', ships: 'character', why: 'each character sees its own merchant purse; "shared" is the pre-fix rule' },
+    { key: '[economy] fixedStockRestockHours', value: e.fixedStockRestockHours ?? 72, ships: 72, why: 'a merchant\'s sold one-of stock returns after 3 game days, quest and bound items never (OT3-640); 0 = sold once for the whole world' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },

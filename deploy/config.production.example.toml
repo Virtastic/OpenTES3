@@ -139,6 +139,8 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [rules]  playerCollision = "off"        strangers do not block doorways
 # [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
 # [economy] merchantPurse = "character"   each character its own merchant purse
+# [economy] fixedStockRestockHours = 72   a merchant's sold one-of stock returns after 3 game days;
+#                                         quest and bound items never do (OT3-640)
 # [economy] handUnlocksShared = false     a lock one player opened stays locked for others (OT3-381)
 # [sharing] ownLocalScripts = ["pub_*"]   publicans' rent scripts filed per character
 # [setup]  singlePlayer = true            the front page offers single player

@@ -302,6 +302,9 @@ export interface Config {
     /** `character`: every character sees its own purse of each merchant (shared stock), refilled
      *  on that character's clock; `shared`: one purse for the world (the pre-fix rule). */
     merchantPurse: 'character' | 'shared';
+    /** OT3-640: game hours (world clock) after which a merchant's sold FIXED stock (first-seen,
+     *  not a restocking entry) returns, per item; quest and bound items never do. 0 = never. */
+    fixedStockRestockHours: number;
     /** Refuse a put into a shared row (merchant stock) of an item the sender does not hold. */
     refuseUnownedPuts: boolean;
     /** A contained (quarantined or probation) account may not trade (as for drops and puts). */
@@ -1124,6 +1127,7 @@ function validate(t: Tree): Config {
       handUnlocksShared: optBool(t, 'economy', 'handUnlocksShared', false),
       merchantGoldCheck: optEnum(t, 'economy', 'merchantGoldCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       merchantPurse: optEnum(t, 'economy', 'merchantPurse', ['character', 'shared'] as const, 'character'),
+      fixedStockRestockHours: optNonNeg(t, 'economy', 'fixedStockRestockHours', 72),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),

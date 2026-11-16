@@ -245,6 +245,8 @@ maxBusyMin = 10
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
 # [economy] merchantPurse = "character"  each character sees its own merchant gold
+# [economy] fixedStockRestockHours = 72  a merchant's sold one-of stock returns after 3 game days;
+#                                        quest and bound items never do (OT3-640)
 # [economy] containerSeedFallback = true a container the peer never seeded still opens
 # [limits] loginPerMinPerIp = 5, maxConnsPerIp = 8   right once trustedProxies is right
 # [simPeer] recoverRetryMinSec 60 / recoverRetryMaxSec 300 / misconfigRetrySec 900,

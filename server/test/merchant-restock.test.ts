@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CellStore } from '../src/persist/cellstore';
-import { expireSoldStock, restockStock } from '../src/core/worldstate';
+import { expireSoldStock, noteStockShort, restockFixedStock, restockStock } from '../src/core/worldstate';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -145,4 +145,41 @@ test('a cell reset keeps the restock list and the deposits of a merchant', async
   carry.markDirty('x');
   assert.deepEqual((await carry.resetCell('x')).containers['c:1:0']!.restock, [{ id: 'arrow', n: 9 }]);
   await carry.close();
+});
+
+// OT3-640: the fixed (non-restocking) first-seen stock returns per item, on its own timer.
+test('restockFixedStock: per-item timers from the sale, only the shortfall, never a restocking / never-listed / sold-in id', () => {
+  const never = (id: string) => id === 'sunder';
+  const cont = { stateSeq: 2, gold: 100, goldOrigin: 100,
+    origin: [{ id: 'Iron Dagger', n: 1 }, { id: 'chitin cuirass', n: 2 }, { id: 'potion_cure', n: 3 }, { id: 'sunder', n: 1 }],
+    restock: [{ id: 'potion_cure', n: 3 }],
+    items: [{ id: 'chitin cuirass', n: 1 }, { id: 'ash_yam', n: 4 }] };
+  // The sale stamps what just went short; a restocking entry, a never id and a sold-in id are not stamped.
+  assert.equal(noteStockShort(cont, 'iron dagger', 10, never), true);
+  assert.equal(noteStockShort(cont, 'iron dagger', 11, never), false, 'the first stamp stands');
+  assert.equal(noteStockShort(cont, 'potion_cure', 10, never), false);
+  assert.equal(noteStockShort(cont, 'sunder', 10, never), false);
+  assert.equal(noteStockShort(cont, 'ash_yam', 10, never), false);
+  assert.deepEqual((cont as { fixedOutAt?: unknown }).fixedOutAt, { 'iron dagger': 10 });
+
+  // A shortfall with no stamp (a doc from before the rule) starts its timer when first seen.
+  assert.deepEqual(restockFixedStock(cont, 20, 72, never), { added: 0, changed: true });
+  assert.deepEqual((cont as { fixedOutAt?: unknown }).fixedOutAt, { 'iron dagger': 10, 'chitin cuirass': 20 });
+  assert.deepEqual(restockFixedStock(cont, 81, 72, never), { added: 0, changed: false }, 'an hour short: nothing');
+
+  // The dagger's timer is up; the cuirass's is not.
+  assert.deepEqual(restockFixedStock(cont, 82, 72, never), { added: 1, changed: true });
+  assert.deepEqual(cont.items, [{ id: 'chitin cuirass', n: 1 }, { id: 'ash_yam', n: 4 }, { id: 'Iron Dagger', n: 1 }]);
+  assert.deepEqual(restockFixedStock(cont, 92, 72, never), { added: 1, changed: true });
+  assert.deepEqual(cont.items[0], { id: 'chitin cuirass', n: 2 });
+  assert.equal((cont as { fixedOutAt?: unknown }).fixedOutAt, undefined, 'no timers left');
+  assert.deepEqual(restockFixedStock(cont, 500, 72, never), { added: 0, changed: false }, 'full again: a later pass adds nothing');
+  assert.equal(cont.items.some((i) => i.id === 'sunder' || i.id === 'potion_cure'), false, 'the unique and the 24h entry are not this rule\'s');
+
+  // A stamp ahead of the clock (the calendar was set back) restarts; 0 hours = the rule is off.
+  cont.items[0]!.n = 0;
+  (cont as { fixedOutAt?: Record<string, number> }).fixedOutAt = { 'chitin cuirass': 900 };
+  assert.deepEqual(restockFixedStock(cont, 600, 72, never), { added: 0, changed: true });
+  assert.deepEqual((cont as { fixedOutAt?: unknown }).fixedOutAt, { 'chitin cuirass': 600 });
+  assert.deepEqual(restockFixedStock(cont, 9000, 0, never), { added: 0, changed: false });
 });

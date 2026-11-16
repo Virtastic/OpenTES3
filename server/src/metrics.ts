@@ -652,6 +652,9 @@ export const metrics = {
   // paid_out = it fell, the merchant paid), applied purse ops only.
   merchantPurseGold: reg(
     new Counter('omwmp_merchant_purse_gold_total', 'Gold moved through merchant purses by applied ops, by direction.', ['dir'])),
+  // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
+  merchantFixedRestocked: reg(
+    new Counter('omwmp_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),
   // Pulled at scrape from the character docs (cached 60 s): total gold held by characters, how
   // many hold any, and the wealth percentiles (q = p50|p90|p99|max). The omwmp_econ_* figures
   // above are the same stock from the 5-min sliced pass.

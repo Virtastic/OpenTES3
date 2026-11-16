@@ -517,6 +517,15 @@ merchantGoldCheck = "enforce"
 # character's clock (world time + their personal rest offset). One player can no longer drain a
 # merchant for everyone. "shared": one world purse, refilled every 24 world game hours.
 merchantPurse = "character"
+# OT3-640: A MERCHANT'S FIXED STOCK COMES BACK. Vanilla restocks only the entries a merchant's
+# record marks as restocking (every 24 game hours, kept as it is); everything else is sold once,
+# which in one shared world meant the first players bought out the starter towns for good. An
+# item of the merchant's first-seen stock that is not a restocking entry now returns this many
+# GAME hours (world clock; 72 = three game days, about 2.4 real hours at [time] scale 30) after
+# it was first short: only the shortfall, never past the first-seen count. Never returned: quest
+# items and bound items (artifacts and uniques, DECISIONS-V2 OT3-410), which stay sold once for
+# the world, and anything players sold in (OT3-367 still expires that). 0 = never (the old rule).
+fixedStockRestockHours = 72
 # Refuse a put into a SHARED row (merchant stock) of an item the sender does not hold (the
 # server's copy of the pack plus per-event acquisitions), or an id no content file or custom
 # record defines. Private chests only count it, except right after a trade (a put of a traded-
