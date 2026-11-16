@@ -9,7 +9,10 @@
 //
 // What it proves:
 //   1. A sleeps eight hours through the real rest loop (sleep: hook: MWMechanics::rest + the
-//      clock, per hour; not the clock-only rest:) and the personal clock moves.
+//      clock, per hour; not the clock-only rest:) and the server files the hours as A's personal
+//      rest offset (time.personal). Under the default [rules] restSky = "shared" (053a05f4) only
+//      whole days of that offset reach A's clock, so A's engine clock slews back onto the shared
+//      sky: it is A's offset, not A's sky, that an 8 h rest moves (s150, s472).
 //   2. The level-up the dialog's OK button makes (levelup: hook = mwmp applyLevelup =
 //      MWMechanics::applyLevelup, the same call as levelupdialog.cpp) raises the level by one,
 //      raises Endurance, and raises the health maximum by about a tenth of Endurance.
@@ -59,8 +62,20 @@ export default async function run(ctx) {
   await a.cmd(`sleep:${HOURS}`);
   await a.waitFor('String(window.omw.state.slept||"") !== ""', STEP, 'the engine answered the sleep');
   assert.notEqual(await a.eval('window.omw.state.slept'), '-1', 'mp.restHours is not bound on this engine');
+  // The rest is PERSONAL (OT3-108): the server files it as A's own offset (m7.ts personalRest ->
+  // time.personal). Under the default [rules] restSky = "shared" (053a05f4, OT3-278) only WHOLE
+  // DAYS of it reach A's clock, so after 8 h the engine clock is back on the shared sky by design:
+  // the old "+8 h on A's clock" check could only pass by catching the slew mid-way (s150's fix).
+  let total = NaN;
+  for (const until = Date.now() + STEP; Date.now() < until && !(total >= HOURS - 0.5); await ctx.sleep(1_000)) {
+    const filed = String(ctx.serverLogTail(200_000)).split(String.fromCharCode(10))
+      .filter((l) => l.includes('"event":"time.personal"') && l.includes(`"from":${JSON.stringify(a.name)}`))
+      .map((l) => { try { return JSON.parse(l.slice(l.indexOf('{'))); } catch { return null; } }).filter(Boolean);
+    total = filed.length ? Number(filed[filed.length - 1].total) : NaN;
+  }
   const t1 = await timeOf(a);
-  assert.ok(t1.abs - t0.abs >= HOURS - 0.5, `the rest did not move the personal clock ${HOURS} h (${t0.abs} -> ${t1.abs})`);
+  ctx.log(`the rest: time.personal offset ${total} h; A's engine clock ${t0.abs} -> ${t1.abs}`);
+  assert.ok(total >= HOURS - 0.5, `the server did not file A's ${HOURS} h rest as A's personal offset (time.personal total ${total})`);
   await ctx.sleep(3_000);
 
   // --- 2. the level-up the dialog's OK makes.
