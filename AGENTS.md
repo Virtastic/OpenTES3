@@ -184,8 +184,11 @@ for **each** deploy.
      --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production
    ```
    - Always run it with `--dry-run` first and read the output.
-   - The script tags `:prev`, stops the containers, **backs up the data dir**, ships with
-     `docker save | ssh docker load`, starts the new containers, then runs the gates
+   - The script tags `:prev`, ships with `docker save | ssh docker load`, **smoke-tests the new
+     images beside the live site** (OT3-117, `deploy/lib/smoke-candidate.sh`: internal network,
+     scratch copy of the config, live mounts read-only, memory-capped; a failure aborts with the
+     live containers untouched; `--skip-smoke` only when the box is too tight on memory), stops the
+     containers, **backs up the data dir**, starts the new containers, then runs the gates
      (`ci/jenkins/host-gate.sh`, `deploy/mp-health.py --probe`). It rolls back the images on
      failure.
    - **Rollback is images only.** Restoring data is manual (`docs/OPS-RECOVERY.md`).

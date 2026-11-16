@@ -9,13 +9,14 @@
 #   deploy/deploy-compose.sh [--dry-run] [--host ALIAS] [--engine-dir DIR] [--peer-dir DIR]
 #                            [--engine-tag TAG] [--peer-tag TAG] [--url URL]
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR]
-#                            [--allow-test-env]
+#                            [--allow-test-env] [--skip-smoke]
 #                            [--config-path PATH [--config-profile playtest|production]
 #                             [--allow-config-errors]]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE, HEALTH_TIMEOUT,
-# PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE, ALLOW_CONFIG_ERRORS=1).
+# PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE, ALLOW_CONFIG_ERRORS=1,
+# SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB, GAMEDATA_DIR).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
@@ -41,15 +42,28 @@
 # its phase tables, --network none); the report is printed. An ERROR refuses the deploy unless
 # --allow-config-errors; a file the loader refuses (the server would not boot) always refuses.
 #
-# Steps: tag the running images :prev on the host -> stop both (grace period) -> back up the data
-# dir (tools/backup-sqlite.mjs in the previous peer image + a tarball; any failure stops the
-# deploy, with the old containers started again) -> ship both images (docker save | gzip | ssh
-# docker load) -> docker compose up -d in each dir -> wait for health -> gates (host-gate.sh,
-# which runs sp-gate.sh, and mp-health.py --probe) -> on a failure, retag :prev and compose up
-# again.
+# Steps: tag the running images :prev on the host -> ship both images (docker save | gzip | ssh
+# docker load; the live containers keep running on their image ids) -> pre-swap smoke (OT3-117,
+# below) -> stop both (grace period) -> back up the data dir (tools/backup-sqlite.mjs in the
+# previous peer image + a tarball; any failure stops the deploy, with the old containers started
+# again) -> docker compose up -d in each dir -> wait for health -> gates (host-gate.sh, which runs
+# sp-gate.sh, and mp-health.py --probe) -> on a failure, retag :prev and compose up again.
+# A failed ship or smoke retags :prev onto the shipped tags and exits; nothing was stopped.
+#
+# Pre-swap smoke (OT3-117, deploy/lib/smoke-candidate.sh, run on the host): the new peer and
+# engine images start BESIDE the live ones as opentes3-smoke-<stamp>-*, on their own --internal
+# docker network (no published port, no route out), the peer with a scratch volume at /data that
+# holds only a COPY of the config (CONFIG_PATH, default $DATA_DIR/config.toml; the live data dir
+# is never mounted) and the live peer's other mounts (game data, ...) read-only, capped at
+# SMOKE_PEER_MEM (default 3g) and refused unless the host has SMOKE_MIN_FREE_MB (default 3584)
+# available. It must log simpeer.ready_to_spawn without setup mode, answer /healthz ok, and the
+# candidate engine must serve /index.html with COOP/COEP and proxy /worlds to it (vvardenfell)
+# within SMOKE_TIMEOUT (default 300 s). Then all of it is removed (trap, on every path).
+# GAMEDATA_DIR: host game data for the smoke when the live peer has no /data/gamedata mount
+# (default $DATA_DIR/gamedata). --skip-smoke skips it (a box too tight on memory); say why.
 #
 # ROLLBACK IS IMAGES ONLY. If the new server already migrated or wrote the data, rolling the
-# images back does NOT roll the data back. That needs the backup taken in step 3, restored by
+# images back does NOT roll the data back. That needs the backup taken in step 5, restored by
 # hand (server/README.md, restore runbook). This script never restores data automatically.
 #
 # --dry-run prints every command (local and remote) and runs none of them.
@@ -72,7 +86,8 @@ while [ $# -gt 0 ]; do
     --config-path) CONFIG_PATH="$2"; shift ;;
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
-    -h|--help) sed -n '5,44p' "$0"; exit 0 ;;
+    --skip-smoke) SKIP_SMOKE=1 ;;
+    -h|--help) sed -n '5,70p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -99,6 +114,11 @@ ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
 CONFIG_PATH="${CONFIG_PATH-}"
 CONFIG_PROFILE="${CONFIG_PROFILE:-production}"
 ALLOW_CONFIG_ERRORS="${ALLOW_CONFIG_ERRORS:-0}"
+SKIP_SMOKE="${SKIP_SMOKE:-0}"
+SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-300}"
+SMOKE_PEER_MEM="${SMOKE_PEER_MEM:-3g}"
+SMOKE_MIN_FREE_MB="${SMOKE_MIN_FREE_MB:-3584}"
+GAMEDATA_DIR="${GAMEDATA_DIR:-$DATA_DIR/gamedata}"
 case "$CONFIG_PROFILE" in playtest|production) ;; *) echo "CONFIG_PROFILE must be playtest or production" >&2; exit 2 ;; esac
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
 
@@ -113,13 +133,16 @@ RE_INT='^[0-9]{1,5}$'
 RE_URL='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
 RE_CID='^[0-9a-f]{12,64}$'
 check HOST "$HOST" "$RE_HOST"
-for v in ENGINE_DIR PEER_DIR DATA_DIR BACKUP_DIR; do
+for v in ENGINE_DIR PEER_DIR DATA_DIR BACKUP_DIR GAMEDATA_DIR; do
   check "$v" "${!v}" "$RE_DIR"
   case "/${!v}/" in */../*|*/./*) bad_arg "$v" "${!v}" "a path without . or .. components" ;; esac
 done
 for v in ENGINE_TAG PEER_TAG ENGINE_PREV PEER_PREV; do check "$v" "${!v}" "$RE_TAG"; done
 check STOP_GRACE "$STOP_GRACE" "$RE_INT"
 check HEALTH_TIMEOUT "$HEALTH_TIMEOUT" "$RE_INT"
+check SMOKE_TIMEOUT "$SMOKE_TIMEOUT" "$RE_INT"
+check SMOKE_MIN_FREE_MB "$SMOKE_MIN_FREE_MB" "$RE_INT"
+check SMOKE_PEER_MEM "$SMOKE_PEER_MEM" '^[0-9]{1,6}[kmg]$'
 check GATE_URL "$GATE_URL" "$RE_URL"
 check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
 [ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
@@ -172,11 +195,11 @@ remote_script() {
 # ---------------------------------------------------------------- 0. pre-flight
 # shellcheck source=deploy/lib/verify-images.sh
 . "$REPO/deploy/lib/verify-images.sh"
-say "0/7 pre-flight: verify the images about to be shipped"
+say "0/8 pre-flight: verify the images about to be shipped"
 verify_engine_image "$ENGINE_TAG" || { echo "FAILED: $ENGINE_TAG is not a production engine; refusing to deploy" >&2; exit 1; }
 verify_peer_image "$PEER_TAG" "$PHASE_TABLES" || { echo "FAILED: $PEER_TAG has no usable phase tables; refusing to deploy" >&2; exit 1; }
 
-say "0/7 pre-flight: effective compose config on $HOST sets no test-only switch (${TEST_ONLY_ENV[*]})"
+say "0/8 pre-flight: effective compose config on $HOST sets no test-only switch (${TEST_ONLY_ENV[*]})"
 if [ "$ALLOW_TEST_ENV" = 1 ]; then
   echo "    --allow-test-env: SKIPPED. This is a test deployment, not a production one."
 else
@@ -206,7 +229,7 @@ fi
 
 # OT3-304: the operator's config.toml, checked by the image about to ship. Read-only on the host.
 if [ -n "$CONFIG_PATH" ]; then
-  say "0/7 pre-flight: check $CONFIG_PATH on $HOST (profile $CONFIG_PROFILE) with $PEER_TAG"
+  say "0/8 pre-flight: check $CONFIG_PATH on $HOST (profile $CONFIG_PROFILE) with $PEER_TAG"
   # PHASE_TABLES=host: the tables are on the host, not in the image; run from / so the checker
   # does not judge the image's ./phase-tables (it then says it cannot see them).
   cc_workdir=/app; [ "$PHASE_TABLES" = host ] && cc_workdir=/
@@ -232,7 +255,7 @@ if [ -n "$CONFIG_PATH" ]; then
 fi
 
 # ---------------------------------------------------------------- 1. remember what runs now
-say "1/7 tag the running images :prev on $HOST"
+say "1/8 tag the running images :prev on $HOST"
 # The dry run stands in a placeholder id that passes the same check as a real one.
 ENGINE_CID="$(remote_out "cd $qENGINE_DIR && docker compose ps -q | head -n1" engine-container 0123456789ab)"
 PEER_CID="$(remote_out "cd $qPEER_DIR && docker compose ps -q | head -n1" peer-container 0123456789cd)"
@@ -246,8 +269,41 @@ else
   remote "docker tag \$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID")) $qENGINE_PREV && docker tag \$(docker inspect -f '{{.Image}}' $(q "$PEER_CID")) $qPEER_PREV"
 fi
 
-# ---------------------------------------------------------------- 2. stop
-say "2/7 stop both projects (grace ${STOP_GRACE}s)"
+# ---------------------------------------------------------------- 2. ship
+# Before anything stops: `docker load` moves the tags, but the live containers keep running on
+# their image ids, and the smoke below needs the images on the host.
+restore_tags() {
+  if [ "$HAVE_PREV" = 1 ]; then
+    remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
+  fi
+}
+say "2/8 ship $ENGINE_TAG and $PEER_TAG (the live containers keep running)"
+for tag in "$ENGINE_TAG" "$PEER_TAG"; do
+  # A pipeline, not a string: nothing here is re-parsed by a local shell.
+  echo "+ docker save $(q "$tag") | gzip | ssh -o BatchMode=yes -- $HOST 'gunzip | docker load'"
+  if [ "$DRY" != 1 ] && ! { docker save "$tag" | gzip | ssh -o BatchMode=yes -- "$HOST" 'gunzip | docker load'; }; then
+    echo "FAILED: could not ship $tag; nothing was stopped" >&2
+    restore_tags; exit 1
+  fi
+done
+
+# ---------------------------------------------------------------- 3. pre-swap smoke (OT3-117)
+SMOKE_NAME="opentes3-smoke-$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')-$$"
+if [ "$SKIP_SMOKE" = 1 ]; then
+  say "3/8 pre-swap smoke: SKIPPED (--skip-smoke). The new images go live unproven."
+else
+  say "3/8 pre-swap smoke: $ENGINE_TAG + $PEER_TAG beside the live site on $HOST (scratch data, internal network)"
+  # --dry-run prints the script; the live peer id is the placeholder from step 1.
+  if ! remote_script "$ENGINE_TAG" "$PEER_TAG" "${CONFIG_PATH:-$DATA_DIR/config.toml}" "${PEER_CID:--}" \
+       "$GAMEDATA_DIR" "$SMOKE_NAME" "$SMOKE_TIMEOUT" "$SMOKE_PEER_MEM" "$SMOKE_MIN_FREE_MB" \
+       < "$REPO/deploy/lib/smoke-candidate.sh"; then
+    echo "FAILED: the new images did not pass the pre-swap smoke; refusing to deploy. The live site was not touched." >&2
+    restore_tags; exit 1
+  fi
+fi
+
+# ---------------------------------------------------------------- 4. stop
+say "4/8 stop both projects (grace ${STOP_GRACE}s)"
 compose "$PEER_DIR" "stop -t $STOP_GRACE"
 compose "$ENGINE_DIR" "stop -t $STOP_GRACE"
 
@@ -257,8 +313,8 @@ restart_old() {
   compose "$PEER_DIR" "start" || true
 }
 
-# ---------------------------------------------------------------- 3. backup
-say "3/7 back up $DATA_DIR on $HOST (cold: the server is stopped)"
+# ---------------------------------------------------------------- 5. backup
+say "5/8 back up $DATA_DIR on $HOST (cold: the server is stopped)"
 if [ "$HAVE_PREV" = 1 ]; then
   # The previous peer image ships tools/backup-sqlite.mjs (WORKDIR /app); --volumes-from gives
   # it the stopped container's /data. Every .db must pass integrity_check or it exits non-zero.
@@ -275,26 +331,14 @@ echo "    PRIVATE (dir 700, files owner-only): accounts, TOTP secrets, the gatew
 echo "    over an encrypted channel only. Retention: nothing is deleted automatically; prune old"
 echo "    $BACKUP_DIR/*-<stamp> by hand once a newer deploy has proven healthy."
 
-# ---------------------------------------------------------------- 4. ship
-say "4/7 ship $ENGINE_TAG and $PEER_TAG"
-for tag in "$ENGINE_TAG" "$PEER_TAG"; do
-  # A pipeline, not a string: nothing here is re-parsed by a local shell.
-  echo "+ docker save $(q "$tag") | gzip | ssh -o BatchMode=yes -- $HOST 'gunzip | docker load'"
-  if [ "$DRY" != 1 ] && ! { docker save "$tag" | gzip | ssh -o BatchMode=yes -- "$HOST" 'gunzip | docker load'; }; then
-    echo "FAILED: could not ship $tag" >&2
-    [ "$HAVE_PREV" = 1 ] && remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
-    restart_old; exit 1
-  fi
-done
-
-# ---------------------------------------------------------------- 5. up
+# ---------------------------------------------------------------- 6. up
 up_both() {
   compose "$PEER_DIR" "up -d"
   compose "$ENGINE_DIR" "up -d"
 }
-say "5/7 docker compose up -d"
+say "6/8 docker compose up -d"
 
-# ---------------------------------------------------------------- 6. health
+# ---------------------------------------------------------------- 7. health
 # The peer image has a HEALTHCHECK (/healthz); the engine (caddy) image does not, so its front
 # page is fetched from inside the container.
 wait_healthy() {
@@ -334,11 +378,11 @@ rollback() {
 
 up_both || rollback "docker compose up -d failed"
 
-say "6/7 wait for health (up to ${HEALTH_TIMEOUT}s)"
+say "7/8 wait for health (up to ${HEALTH_TIMEOUT}s)"
 wait_healthy || rollback "the new containers did not become healthy"
 
-# ---------------------------------------------------------------- 7. gates
-say "7/7 gates against $GATE_URL"
+# ---------------------------------------------------------------- 8. gates
+say "8/8 gates against $GATE_URL"
 run bash "$REPO/ci/jenkins/host-gate.sh" "$PUBLIC_HOST" ${APEX_HOST:+"$APEX_HOST"} \
   || rollback "host-gate.sh failed for $PUBLIC_HOST"
 # --data at an empty path: probe-only mode, whose exit status is the verdict (mp-health.py).
