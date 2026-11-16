@@ -54,7 +54,10 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
     },
     bans: { banAccount: (n: string) => fx.bans.push(n), banIp: (ip: string) => fx.bans.push(ip), unbanAccount: () => true, unbanIp: () => false },
     resume: { revokeAccount: () => {} },
-    moderation: { chat: { readRecent: async () => [] }, reports: { list: async () => [], setStatus: () => true } },
+    moderation: { chat: { readRecent: async () => [] }, reports: { list: async () => [], setStatus: () => true },
+      // OT3-278/497: /flags clear and /quarantine lift; a lift is an effect on the target.
+      forgetAnomalies: () => {}, anomaliesFor: () => ({}),
+      quarantine: { lift: (k: string) => { fx.cleared.push(`quarantine:${k}`); return true; }, get: () => undefined, list: () => [] } },
     setMuted: (k: string) => fx.mutes.push(k),
     setMentor: () => 'ok',
     handles: { lockMs: 1000, set: async (k: string) => { fx.renames.push(`handle:${k}`); return { ok: true, announced: 0, sessions: 0 }; } },
@@ -112,11 +115,13 @@ const CASES: Case[] = [
   { cmd: 'downed', args: (w) => ['revive', w], offline: false, target: 'char' },
   { cmd: 'respawn', args: (w) => [w, 'stuck'], offline: true, target: 'char' },
   { cmd: 'facts', args: (w) => [w, 'clearall', '--', 'reset'], offline: true, target: 'char' },
+  { cmd: 'flags', args: (w) => [w, 'clear'], offline: true, target: 'account' }, // OT3-278: clears flags, lifts a quarantine
+  { cmd: 'quarantine', args: (w) => ['lift', w], offline: true, target: 'account' }, // OT3-497
 ];
 // Exempt on purpose (and why): tpto moves only the actor; setrank is owner-only and an owner must
 // be able to take back a rank 3; unban takes nothing from the target; chatlog, logins, inventory and the
-// quest READ are reads; the rest name nobody.
-const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule', 'forks', 'refstate', 'inventory', 'live', 'restart'];
+// quest READ are reads; the rest (phases: OT3-400's budget view) name nobody.
+const EXEMPT = ['tpto', 'setrank', 'unban', 'chatlog', 'logins', 'help', 'list', 'motd', 'reports', 'triage', 'schedule', 'forks', 'refstate', 'inventory', 'live', 'restart', 'phases'];
 
 test('the case list covers every command in ADMIN_COMMANDS', () => {
   const covered = new Set([...CASES.map((c) => c.cmd), ...EXEMPT]);
