@@ -99,3 +99,53 @@ test('coalesceWrites=false: one write per message, same messages', async (t) => 
   const writes = await run(t, false);
   assert.ok(writes >= N, `${writes} socket writes, expected one per message`);
 });
+
+// A client that has stopped reading: the server socket holds a real backlog before the turn.
+async function backlogged(t: test.TestContext, name: string, limits: object) {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 200, loginPerMinPerIp: 10_000, coalesceWrites: true, ...limits } } });
+  const bob = await TestClient.connect(server.port);
+  // A paused reader never answers the close handshake: drop it, then stop the server.
+  t.after(async () => { (bob.ws as unknown as { terminate(): void }).terminate(); await server.close(); });
+  await bob.joinAsNew(name);
+  await bob.waitEvent('PlayerList');
+  await new Promise((r) => setTimeout(r, 100));
+  const player = server.roster.findByName(name)!;
+  (player as { cellStateBurstAt?: number }).cellStateBurstAt = 0; // not a cell-entry burst
+  const conn = player.peer as unknown as Connection;
+  (bob.ws as unknown as { _socket: Socket })._socket.pause(); // the client stops reading
+  // Uncompressed frames, so the backlog is in the socket (the kernel is full), not in ws's
+  // deflate queue.
+  const sock = (conn as unknown as { ws: { _socket: Socket } }).ws._socket;
+  for (let i = 0; i < 4000 && sock.writableLength === 0; i++) {
+    conn.sendBinaryFrame(MSG_EVENT, Buffer.alloc(16 * 1024));
+    await new Promise((r) => setImmediate(r)); // the uncork: the kernel takes what it can
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.ok(conn.bufferedBytes > 0, 'the socket backed up');
+  return conn;
+}
+const pose = (i: number) => packMoveBatch([{ id: 900 + i, pose: { x: i, y: 0, z: 0, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } }]);
+
+test('corked over a backlog: the turn\'s first lossy frame is in flight at once, the rest fold (latest wins)', async (t) => {
+  const conn = await backlogged(t, 'wc_lossy', { maxBufferedBytes: 1 << 30, maxBufferedBytesHard: 1 << 30 });
+  const c = conn as unknown as { inflight: number; held: Map<string, Buffer> };
+  const before = c.inflight;
+  conn.sendBinaryFrame(MSG_EVENT, Buffer.alloc(64)); // the turn starts: corks the socket
+  assert.equal(conn.sendBinary(MSG_PLAYER_MOVE_BATCH, pose(1)), true);
+  assert.equal(c.inflight, before + 1, 'the write cannot go straight out: in flight now, not at the uncork');
+  assert.equal(conn.sendBinary(MSG_PLAYER_MOVE_BATCH, pose(2)), true);
+  assert.equal(conn.sendBinary(MSG_PLAYER_MOVE_BATCH, pose(3)), true);
+  assert.equal(c.inflight, before + 1);
+  assert.equal(c.held.size, 1, 'the later poses wait in one merged frame');
+});
+
+test('corked over a backlog: the turn\'s own frames count toward the hard limit', async (t) => {
+  const hard = 1 << 20;
+  const conn = await backlogged(t, 'wc_hard', { maxBufferedBytes: hard, maxBufferedBytesHard: hard });
+  assert.ok(conn.bufferedBytes < hard, 'the backlog alone is under the hard limit');
+  // This turn's reliable bytes, uncompressed (a deflated event waits in ws's own queue, which
+  // bufferedBytes already counts), corked in the socket behind the backlog.
+  conn.sendBinaryFrame(MSG_EVENT, Buffer.alloc(hard + 1024));
+  assert.equal(conn.sendBinary(MSG_PLAYER_MOVE_BATCH, pose(1)), false, 'over the hard limit: the session ends (BACKLOG)');
+});

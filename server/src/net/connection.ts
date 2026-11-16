@@ -544,7 +544,7 @@ export class Connection implements Peer {
     // Same rule as an uncorked lossy write: in flight only if it did not go straight to the
     // kernel. A corked write has not started, so no callback has fired yet (`done` guards it).
     if (lossy.length > 0 && this.ws.bufferedAmount > 0) {
-      for (const r of lossy) if (!r.done) { r.waiting = true; this.inflight++; }
+      for (const r of lossy) if (!r.done && !r.waiting) { r.waiting = true; this.inflight++; }
     }
   }
 
@@ -576,6 +576,16 @@ export class Connection implements Peer {
       if (s) return Math.max(0, this.ws.bufferedAmount - Math.max(0, s.writableLength - this.corkBase));
     }
     return this.ws.bufferedAmount;
+  }
+
+  // What the hard limit judges. Uncorked, the same as bufferedBytes. Corked with a real backlog
+  // under it, this turn's frames will queue behind that backlog rather than reach the kernel, so
+  // they count too (a client that stopped reading cannot hide a turn's worth past the limit);
+  // corked over a draining socket, they would have gone straight out and do not.
+  private get hardBufferedBytes(): number {
+    const backlog = this.bufferedBytes;
+    if (!this.corked || backlog === 0 || Connection.bufferedAmountReader?.(this) !== undefined) return backlog;
+    return Math.max(backlog, this.ws.bufferedAmount);
   }
 
   // Returns FALSE when the frame was shed (or the socket is gone). Callers that track what
@@ -618,8 +628,9 @@ export class Connection implements Peer {
     // to one frame each, so what fills the buffer is reliable state it will read when shown.
     // ponytail: a fixed 4x memory backstop; a per-client byte cap if hidden tabs grow it.
     const hard = this.hidden ? maxBufferedBytesHard * 4 : maxBufferedBytesHard;
-    if (buffered > hard && !entering) {
-      log('info', 'conn.backpressure_drop', { ip: this.ip, player: this.player?.name, buffered, hidden: this.hidden });
+    const hardBuffered = this.corked && buffered > 0 ? this.hardBufferedBytes : buffered;
+    if (hardBuffered > hard && !entering) {
+      log('info', 'conn.backpressure_drop', { ip: this.ip, player: this.player?.name, buffered: hardBuffered, hidden: this.hidden });
       this.disconnect('BACKLOG', 'outbound buffer overflow (client is not reading)');
       return false;
     }
@@ -651,9 +662,12 @@ export class Connection implements Peer {
         rec.done = true;
         if (rec.waiting && --this.inflight === 0) this.flushHeld();
       });
-      // OT3-525: corked, the write is decided at the uncork (uncorkTurn).
-      if (this.corked) this.corkLossy.push(rec);
-      else if (this.ws.bufferedAmount > 0) {
+      // OT3-525: corked over a draining socket, the write is decided at the uncork (uncorkTurn).
+      // Corked over a backlog it cannot go straight out: in flight now, so the rest of this turn's
+      // lossy frames fold into `held` (latest wins) instead of piling up behind it.
+      if (this.corked) {
+        if (this.bufferedBytes > 0) { rec.waiting = true; this.inflight++; } else this.corkLossy.push(rec);
+      } else if (this.ws.bufferedAmount > 0) {
         rec.waiting = true;
         this.inflight++;
       }
