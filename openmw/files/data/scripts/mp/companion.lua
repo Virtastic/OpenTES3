@@ -72,6 +72,24 @@ local function playerAmong(packageType)
     return nil
 end
 
+-- OT3-551: does this actor follow or escort `actor` (an avatar on the peer)? Further down the
+-- stack counts too (a follower that is momentarily fighting is still a companion).
+local friendlyHits = {} -- attacker object id -> its blows on us while we follow it
+local function followsActor(actor)
+    local okA, aid = pcall(function() return actor and actor.id end)
+    if not (okA and aid) then return false end
+    for _, kind in ipairs({ 'Follow', 'Escort' }) do
+        local ok, targets = pcall(function() return I.AI.getTargets(kind) end)
+        if ok and targets then
+            for _, t in ipairs(targets) do
+                local okT, tid = pcall(function() return t.id end)
+                if okT and tid == aid then return true end
+            end
+        end
+    end
+    return false
+end
+
 -- Follow, or Escort. An escort quest ("AIEscort player 0 x y z" from a dialogue result) is
 -- the NPC leading the player somewhere, and it runs on the same client-only path a recruit
 -- does -- so without this the pilgrim stood at the shrine on every other screen. The
@@ -215,6 +233,12 @@ return guard.script({
                         local info = fr.actorInfo(self.object, types) -- OT3-270: content, Respawn flag, Fight
                         info.story = actors[rid] == true
                         info.licensed = lic ~= nil and lic[rid] == true
+                        -- OT3-551: our leader's blow is a friendly hit (the engine forgives the
+                        -- first ones, Npc::onHit friendlyHit), not a fight to fork.
+                        if followsActor(attack.attacker) then
+                            friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
+                            info.follower, info.friendlyHits = true, friendlyHits[aid]
+                        end
                         local verdict = fr.decide(info)
                         if verdict == 'spare' then
                             print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))

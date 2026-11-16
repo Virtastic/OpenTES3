@@ -7955,6 +7955,16 @@ do
   check('actorInfo on a bare object: a runtime, peaceful, non-respawning actor (never throws)',
     inf2.content == false and inf2.respawning == false and inf2.fight == 0)
   check('garbage in: nil', fr.decide(nil) == nil)
+  -- OT3-551: the attacker's own follower forgives the first hits (the engine's friendlyHit), then forks.
+  check('OT3-551: a follower struck by its leader is a friendly hit, not a fork (hits 1-3)',
+    fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 1 }) == nil
+    and fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 3 }) == nil)
+  check('OT3-551: the 4th hit turns it, and the fight forks as any assault', fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 4 }) == 'fork')
+  check('OT3-551: an unlicensed blow on a story follower is still spared', fr.decide({ story = true, licensed = false, content = true, follower = true, friendlyHits = 1 }) == 'spare')
+  local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
+    cpf:find('if followsActor(attack.attacker) then', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
+    and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
 
   local env = stubs.install({ system = true })
   package.loaded['scripts.mp.world'] = nil

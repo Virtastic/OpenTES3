@@ -7,7 +7,7 @@
 --              starting health. Only ever on the ORIGINAL content actor: a variant (a runtime
 --              copy, no content file) is the fight itself and takes the blow normally.
 --   nil     -- an ordinary hit.
--- info = { story, licensed, content, dead, respawning (booleans), fight (number) }.
+-- info = { story, licensed, content, dead, respawning, follower (booleans), fight, friendlyHits (numbers) }.
 --
 -- OT3-270: every unique content actor dies per character, not only story actors. Unique = placed
 -- by a content file (a levelled spawn or a summon is a runtime object: no content file) and not
@@ -19,11 +19,17 @@
 local forkrule = {}
 
 forkrule.HOSTILE_FIGHT = 80
+-- OT3-551: vanilla forgives a follower this many hits from its leader (MWMechanics::friendlyHit:
+-- it complains instead of fighting, and the 4th turns it). `follower` = the actor follows or
+-- escorts the attacker; `friendlyHits` = that attacker's blows on it so far, this one included.
+forkrule.FRIENDLY_HITS = 4
 
 function forkrule.decide(i)
     if type(i) ~= 'table' then return nil end
     if i.story and not i.licensed then return 'spare' end
     if i.dead or not i.content then return nil end
+    -- OT3-551: a stray swing at one's own companion is the engine's friendly hit, not a fight.
+    if i.follower and (tonumber(i.friendlyHits) or 0) < forkrule.FRIENDLY_HITS then return nil end
     if i.story then return 'fork' end
     if i.respawning then return nil end
     if (tonumber(i.fight) or 0) >= forkrule.HOSTILE_FIGHT then return nil end
