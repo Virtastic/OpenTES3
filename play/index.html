@@ -5276,6 +5276,40 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     }, 250);
   })();
 
+  // OT3-503 (layers, off by default on the server): the world said this character plays in
+  // another layer of the world (SessionRedirect). net.lua publishes "stamp|wsUrl" here; a layer
+  // is another copy of the world, so it is a reboot with a fresh ticket, exactly like a
+  // character switch, never a redial of this engine. Same origin only, and BOUNDED (three in two
+  // minutes per tab): two layers disagreeing would otherwise bounce the player forever; past
+  // that, Lua's deadline turns it into the failure modal with the REDIRECT code.
+  (function watchLayerRedirect(){
+    var seen = '';
+    setInterval(function(){
+      var want = String(window.omw.state.layerRedirect || '');
+      if (!want || want === seen) return;
+      seen = want;
+      var target = want.slice(want.indexOf('|') + 1);
+      var u; try { u = new URL(target); } catch (e) { u = null; }
+      if (!u || u.host !== location.host || !/^\/w\/[A-Za-z0-9_-]+$/.test(u.pathname)) {
+        mpLog('[mp] layer redirect to ' + target + ' refused: not a world path on this origin', 'err');
+        return;
+      }
+      var RKEY = 'omw-layer-redirects';
+      var now = Date.now(), hist = [];
+      try { hist = JSON.parse(sessionStorage.getItem(RKEY) || '[]').filter(function(t){ return now - t < 120000; }); } catch (e) {}
+      if (hist.length >= 3) {
+        mpLog('[mp] layer redirect suppressed: ' + hist.length + ' moves in two minutes', 'err');
+        return;
+      }
+      hist.push(now);
+      try { sessionStorage.setItem(RKEY, JSON.stringify(hist)); } catch (e) {}
+      mpLog('[mp] moving to another layer of the world -> ' + target);
+      Promise.resolve(rebootIntoWorld(target)).catch(function(e){
+        mpLog('[mp] layer move failed: ' + e, 'err'); // Lua's deadline shows the modal
+      });
+    }, 250);
+  })();
+
   // SSO auth rescue. The engine's auth ladder publishes needFreshTicket ("stamp|target|why")
   // when it dead-ends with no usable credential — a spent ticket, or a drop with no resume
   // token (the reaped-world case: switch to public, your own world idles out, switch back,

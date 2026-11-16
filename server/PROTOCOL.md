@@ -406,9 +406,17 @@ Server → client:
 - `{"t":"SessionPong", "clientTime":<ms>, "serverTime":<ms>}`
 - `{"t":"Ack", "seq":<int>}` — OT3-278 outbox acknowledgement (only to a client whose hello said
   `outbox: 1`; see "One-shot outbox" under Ops).
+- `{"t":"SessionRedirect", "wsPath":"/w/<layer>", "reason":"human-readable"}` — OT3-503, only
+  with `[gateway.layers] enabled` (off by default): this character plays in another layer of the
+  world (its account lease is there), or the layer handed it off. A `SessionDisconnect` `REDIRECT`
+  and the close follow. The client reboots the page into `wsPath` on the same origin with a fresh
+  ticket (`layerRedirect` mirror; at most three moves in two minutes per tab), never redials.
 - `{"t":"SessionDisconnect", "code":"<CODE>", "detail":"human-readable"}` then close.
   Codes: `BAD_PROTO BAD_ENGINE BAD_CONTENT AUTH_FAILED BANNED SUPERSEDED KICKED RATE
-  BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN`. `TEST_BUILD` = a test-hook client in a
+  BACKLOG IP_CAP SERVER_FULL TEST_BUILD SHUTDOWN REDIRECT`. `REDIRECT` = follows a
+  `SessionRedirect` (not a failure). With layers on, `SUPERSEDED` is also the refusal for a
+  character leased to a layer the gateway no longer routes, and the drop of a session whose
+  layer lost the account's lease. `TEST_BUILD` = a test-hook client in a
   world that is not a harness world (terminal). `BACKLOG` = outbound buffer overflow past
   `maxBufferedBytesHard` (the client stopped reading; transient, reconnect). A tab that reported
   itself hidden (`ClientVisibility`) is held idle instead, up to 4 × that ceiling.

@@ -18,6 +18,8 @@ export interface Peer {
   // envelope seq across recipients is safe.
   sendBinaryFrame(type: number, frame: Buffer): boolean;
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void;
+  /** OT3-503: send SessionRedirect { wsPath } and close (REDIRECT). Absent on test fakes. */
+  redirect?(wsPath: string, reason: string): void;
 }
 
 // How recently a client must have sent PlayerInput to count as DRIVING the input tier --

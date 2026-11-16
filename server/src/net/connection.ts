@@ -145,6 +145,7 @@ import {
   pong,
   outboxAck,
   disconnectMsg,
+  redirectMsg,
   profileResult,
   characterResult,
   SessionParseError,
@@ -215,7 +216,7 @@ export interface ServerCtx {
   /** OT3-503 (layers, off by default): take this account's lease for this layer. undefined =
    *  admitted; otherwise the layer whose live lease it is (the join is refused). Absent = no
    *  layers: every session is admitted as before. */
-  layerAdmit?(accountKey: string): string | undefined;
+  layerAdmit?(accountKey: string): { layer: string; wsPath?: string } | undefined;
   /** OT3-70: a peer's ActorMoveBatch arrived (actor count); feeds the per-region load series. */
   notePeerBatch?(peer: Player, actorCount: number): void;
   /** Which region owns a cell (server.ts RegionMap); absent = one region. */
@@ -619,6 +620,16 @@ export class Connection implements Peer {
       this.ctx.simPeers?.disablePermanently(`${code}: ${detail}`);
     }
     this.disconnect(code, detail);
+  }
+
+  /** OT3-503: tell the client to redial another layer (`/w/<layer>`), then close. A redirect is
+   *  a deliberate departure: no resume ticket is parked here (it would only be refused there). */
+  redirect(wsPath: string, reason: string): void {
+    if (this.state === 'CLOSED') return;
+    log('info', 'conn.redirect', { ip: this.ip, wsPath, player: this.player?.name });
+    this.leftDeliberately = true;
+    this.sendText(redirectMsg(wsPath, reason));
+    this.disconnect('REDIRECT', reason);
   }
 
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void {
@@ -2627,7 +2638,11 @@ export class Connection implements Peer {
     const elsewhere = this.isSystem ? undefined : this.ctx.layerAdmit?.(accountKey);
     if (elsewhere !== undefined) {
       metrics.auth.inc({ op, result: 'layer' });
-      this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere})`);
+      // Slice 3: a layer this gateway routes is named to the client, which redials it (a stale
+      // tab or a hand-typed /w/ path lands where the character plays, newcomer-wins there as
+      // in one world). A holder no longer routed (maxLayers lowered) can only be refused.
+      if (elsewhere.wsPath !== undefined) this.redirect(elsewhere.wsPath, 'this character plays in another layer of the world');
+      else this.disconnect('SUPERSEDED', `this character is playing in another layer of the world (${elsewhere.layer})`);
       return;
     }
     metrics.auth.inc({ op, result: 'success' });

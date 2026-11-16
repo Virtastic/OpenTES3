@@ -149,17 +149,27 @@ test('two layers on one shared store: refuse the other layer, fence and drop a s
   const held = leases.holder('account', p.accountKey);
   assert.equal(held?.owner, L1, 'admitting the session took the account lease for layer 1');
 
-  // The same character dialled into layer 0 (a stale tab, a hand-typed /w/ path): refused, and
-  // the refusal names the layer it plays in. Layer 1's session is untouched.
+  // The same character dialled into layer 0 (a stale tab, a hand-typed /w/ path): not admitted
+  // there; told to redial the layer it plays in (slice 3). Layer 1's session is untouched.
   const in0 = await TestClient.connect(w0.port);
   t.after(() => in0.close());
   in0.hello();
   await in0.waitJson('SessionHelloOk');
   in0.login('Layered', 'hunter22');
-  const refused = await in0.waitDisconnect('SUPERSEDED');
-  assert.match(String(refused['detail']), new RegExp(L1));
+  const sent = await in0.waitJson('SessionRedirect');
+  assert.equal(sent['wsPath'], `/w/${L1}`);
+  await in0.waitDisconnect('REDIRECT');
   assert.equal(w0.roster.inWorld().some((x) => x.name === 'Layered'), false, 'never reached layer 0\'s roster');
   assert.ok(!in1.isClosed);
+  // A holder this gateway does not route (maxLayers lowered under it) can only be refused.
+  assert.ok(leases.acquire('account', 'stranded', layerId(5), 60_000).ok);
+  const in0b = await TestClient.connect(w0.port);
+  t.after(() => in0b.close());
+  in0b.hello();
+  await in0b.waitJson('SessionHelloOk');
+  in0b.register('Stranded', 'hunter22');
+  const refused = await in0b.waitDisconnect('SUPERSEDED');
+  assert.match(String(refused['detail']), new RegExp(layerId(5)));
 
   // A write in the holding layer lands.
   w1.playerStore.update(p.charId, (d) => { d.kills = { mudcrab: 1 }; }, 'now');
@@ -177,4 +187,72 @@ test('two layers on one shared store: refuse the other layer, fence and drop a s
   // ...and its presence beat drops the session (a renewal is due a third of leaseSec in).
   const gone = await in1.waitDisconnect('SUPERSEDED', 8_000);
   assert.match(String(gone['detail']), /another layer/);
+});
+
+// Slice 3: THE HANDOFF. Layer 1 hands a player to layer 0: what the world applied is written
+// first (nothing lost), the lease moves (layer 1 is fenced from then on), the client is told
+// where to redial, and layer 0 admits it as the lease's holder.
+test('layer handoff: flush, move the lease, redirect; the target admits the character', async (t) => {
+  const sharedDir = tmp('omw-shared-');
+  const layers = { enabled: true, maxLayers: 2, leaseSec: 30 };
+  const w0 = await startServer({ ...worldOpts(sharedDir, layers), dataDir: tmpDataDir(), worldId: L0 });
+  t.after(() => w0.close());
+  const w1 = await startServer({ ...worldOpts(sharedDir, layers), dataDir: tmpDataDir(), worldId: L1 });
+  t.after(() => w1.close());
+  const leases = new LeaseStore(sharedDir);
+  t.after(() => leases.close());
+
+  const c = await TestClient.connect(w1.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Mover', 'hunter22');
+  await c.waitEvent('PlayerList');
+  const p = w1.roster.inWorld().find((x) => x.name === 'Mover')!;
+  const before = leases.holder('account', p.accountKey)!;
+  assert.equal(before.owner, L1);
+  // A finished character, as a real one is (the test host's auto-created slot is unflagged, and
+  // layer 0 would otherwise judge it still in creation and withhold its writes).
+  w1.accounts.completeCharacter((await w1.accounts.get('Mover'))!, p.charId);
+  await w1.accounts.flush();
+  // A change the world applied but has not written yet (left to the 45 s sweep).
+  w1.playerStore.update(p.charId, (d) => { d.kills = { mudcrab: 7 }; }, 'sweep');
+  assert.equal(w1.layerHandoff(p.accountKey, L1), false, 'not to itself');
+  assert.equal(w1.layerHandoff(p.accountKey, layerId(4)), false, 'not to a layer the gateway does not route');
+  assert.equal(w1.layerHandoff('nobody', L0), false, 'not for someone who is not here');
+
+  assert.equal(w1.layerHandoff(p.accountKey, L0), true);
+  const r = await c.waitJson('SessionRedirect');
+  assert.equal(r['wsPath'], `/w/${L0}`);
+  await c.waitDisconnect('REDIRECT');
+  assert.deepEqual(docOnDisk(sharedDir, p.charId)?.kills, { mudcrab: 7 }, 'the unwritten change was flushed before the move');
+  const after = leases.holder('account', p.accountKey)!;
+  assert.equal(after.owner, L0, 'the lease is the target\'s');
+  assert.equal(after.epoch, before.epoch + 1, 'at the next epoch: layer 1 is fenced');
+  assert.equal(w1.resume.size(), 0, 'a redirect parks no resume ticket in the old layer');
+  w1.playerStore.update(p.charId, (d) => { d.kills = { mudcrab: 0 }; }, 'now');
+  await new Promise((res) => setTimeout(res, 50));
+  assert.deepEqual(docOnDisk(sharedDir, p.charId)?.kills, { mudcrab: 7 }, 'a late write from the old layer is fenced');
+
+  // The client follows the redirect: layer 0 admits it as the holder (an extension, same epoch).
+  const c0 = await TestClient.connect(w0.port);
+  t.after(() => c0.close());
+  await c0.joinExisting('Mover', 'hunter22');
+  await c0.waitEvent('PlayerList');
+  assert.ok(w0.roster.inWorld().some((x) => x.name === 'Mover'));
+  assert.equal(leases.holder('account', p.accountKey)?.epoch, after.epoch);
+  w0.playerStore.update(p.charId, (d) => { d.kills = { mudcrab: 8 }; }, 'now');
+  await new Promise((res) => setTimeout(res, 50));
+  assert.deepEqual(docOnDisk(sharedDir, p.charId)?.kills, { mudcrab: 8 }, 'the new layer writes the character');
+});
+
+test('layer handoff is a no-op with layers off (the default)', async (t) => {
+  const sharedDir = tmp('omw-shared-');
+  const w = await startServer({ ...worldOpts(sharedDir), dataDir: tmpDataDir(), worldId: L0 });
+  t.after(() => w.close());
+  const c = await TestClient.connect(w.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Stay', 'hunter22');
+  await c.waitEvent('PlayerList');
+  assert.equal(w.layerHandoff('stay', L1), false);
+  assert.equal(w.layerDrain(L1), 0);
+  assert.ok(!c.isClosed);
 });

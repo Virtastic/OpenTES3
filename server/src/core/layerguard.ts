@@ -129,6 +129,20 @@ export class LayerGuard {
     return found;
   }
 
+  /** Slice 3: hand the account to `target` (its docs must already be flushed). The lease moves
+   *  in one step: released here, taken for the target at the next epoch, so this layer's
+   *  writes for it are fenced from now on and the target admits it as the holder's extension.
+   *  False when the target could not take it (someone else holds it: never while we did). */
+  handOff(account: string, target: string): boolean {
+    const h = this.held.get(account);
+    if (h) this.d.leases.release('account', account, this.d.layer, h.epoch);
+    this.held.delete(account);
+    const got = this.d.leases.acquire('account', account, target, this.d.ttlMs);
+    if (!got.ok) log('warn', 'layers.handoff_lease_held', { account, from: this.d.layer, to: target, heldBy: got.held.owner });
+    else log('info', 'layers.handoff', { account, from: this.d.layer, to: target, epoch: got.lease.epoch });
+    return got.ok;
+  }
+
   /** Test/ops view: the accounts this layer holds. */
   heldAccounts(): string[] { return [...this.held.keys()]; }
 }

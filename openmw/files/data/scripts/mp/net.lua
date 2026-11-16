@@ -235,6 +235,9 @@ end
 -- no locker session, rescue budget exhausted), net.tick turns it into the old terminal
 -- failure after a bounded wait, so nothing hangs forever.
 local rescueDeadline = nil
+-- OT3-503: set by SessionRedirect (below) while the page reboots us into another layer. If it
+-- never does (no page, no sign-in), net.tick fails visibly instead of waiting forever.
+local redirectDeadline = nil
 local function ssoUser()
     local pass = mp.getPassword() or ''
     -- A configured password means the password ladder is REAL (dev flags, self-hosted,
@@ -387,6 +390,8 @@ function net.onOpen()
 end
 
 function net.onClose()
+    -- OT3-503: the page is rebooting us into the layer we were redirected to; no redial here.
+    if redirectDeadline then return end
     -- Our own hang-up, one line above in dialNow. Say nothing and schedule nothing: net.start()
     -- is already dialling the new world and will drive the state from here. Consumed on use, so
     -- only THIS close is excused.
@@ -779,7 +784,36 @@ end
 -- the returning tab rejoins in place instead of being told it flooded.
 local TRANSIENT_DISCONNECT = { SHUTDOWN = true, SERVER_FULL = true, IP_CAP = true, BACKLOG = true }
 
+-- OT3-503 (layers, off by default on the server): THIS CHARACTER PLAYS IN ANOTHER LAYER. The
+-- world names it (`/w/<layer>`, same origin) and closes with REDIRECT. A layer is another copy of
+-- the world, so the page REBOOTS into it with a fresh ticket (the same path a character switch
+-- takes: nothing of this layer's world survives into the next), rather than redialling this
+-- engine. Real time while the page has been asked and has not rebooted us yet (the local is
+-- declared with rescueDeadline above, since net.onClose reads it).
+dispatch.SessionRedirect = function(msg)
+    local path = msg.wsPath
+    -- Only a /w/<id> path on this origin: never a host, never a pattern character.
+    if type(path) ~= 'string' or not string.match(path, '^/w/[%w_%-]+$') then
+        print('[mp] ignoring a malformed redirect: ' .. tostring(path))
+        return
+    end
+    local url, n = string.gsub(targetUrl(), '/w/[^/?#]*', path, 1)
+    if n ~= 1 then
+        print('[mp] cannot follow a redirect to ' .. path .. ': this session was not dialled through /w/')
+        return
+    end
+    redirectDeadline = core.getRealTime() + 15
+    currentUrl = url
+    mirrorTarget()
+    print('[mp] this character plays in another layer of the world: moving to ' .. path)
+    mp.set('layerRedirect', string.format('%d|%s', nowMs(), url)) -- %d: nowMs is math.floor
+    setState('Reconnecting')
+end
+
 dispatch.SessionDisconnect = function(msg)
+    -- OT3-503: the close that follows a followed redirect is the move itself, not a failure. A
+    -- redirect this client could not follow falls through to Failed (the code is shown).
+    if msg.code == 'REDIRECT' and redirectDeadline then return end
     net.lastError = msg.code
     net.lastErrorDetail = msg.detail
     print('[mp] server disconnect: ' .. tostring(msg.code) .. ' (' .. tostring(msg.detail) .. ')')
@@ -858,6 +892,15 @@ function net.tick()
             return
         end
     end
+    if redirectDeadline and now >= redirectDeadline then
+        redirectDeadline = nil
+        net.lastError = 'REDIRECT'
+        net.lastErrorDetail = 'could not move to another layer of the world'
+        mp.set('lastError', 'REDIRECT ' .. net.lastErrorDetail)
+        setState('Failed')
+        return
+    end
+    if redirectDeadline then return end
     if reconnectAt and now >= reconnectAt then
         reconnectAt = nil
         if mp.connect(targetUrl()) then

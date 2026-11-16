@@ -134,6 +134,40 @@ do
     f:find("if msg.recovering == true and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
 end
 
+-- ============================================================ net.lua: OT3-503 layer redirect
+-- A layer is another copy of the world: the page reboots into the named /w/<layer> with a fresh
+-- ticket. The REDIRECT close that follows is the move, not a failure, and nothing redials here.
+print('net.lua — SessionRedirect (layers)')
+do
+  fresh()
+  local env = stubs.install({ url = 'wss://play.example/w/vvardenfell' })
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  net.onJson(json.encode({ t = 'SessionRedirect', wsPath = '/w/vvardenfell-l1', reason = 'test' }))
+  local ask = env.calls.testSet['layerRedirect'] or ''
+  check('a redirect asks the page to reboot into the named layer, same origin',
+    ask:match('|wss://play%.example/w/vvardenfell%-l1$') ~= nil, 'layerRedirect=' .. ask)
+  check('reconnects would go there too', env.calls.testSet['dialTarget'] == 'wss://play.example/w/vvardenfell-l1',
+    tostring(env.calls.testSet['dialTarget']))
+  net.onJson(json.encode({ t = 'SessionDisconnect', code = 'REDIRECT', detail = 'test' }))
+  check('the REDIRECT close is not a failure', net.state ~= 'Failed', 'state=' .. tostring(net.state))
+  local before = env.calls.connects
+  net.onClose()
+  net.tick()
+  check('nothing redials: the page reboots us', env.calls.connects == before, 'connects ' .. before .. ' -> ' .. env.calls.connects)
+end
+do
+  -- A path that is not /w/<id> (a host, a pattern) is never followed; the REDIRECT close then fails.
+  fresh()
+  local env = stubs.install({ url = 'wss://play.example/w/vvardenfell' })
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  net.onJson(json.encode({ t = 'SessionRedirect', wsPath = '//evil.example/w/x', reason = 'test' }))
+  check('a malformed redirect is ignored', env.calls.testSet['layerRedirect'] == nil)
+  net.onJson(json.encode({ t = 'SessionDisconnect', code = 'REDIRECT', detail = 'test' }))
+  check('and its close fails visibly', net.state == 'Failed', 'state=' .. tostring(net.state))
+end
+
 -- ============================================================ identity.lua: acquisition report
 -- Closes the race that made drop conservation unenforceable: the inventory snapshot is a 2 s
 -- diff, so pick-up-then-drop outruns the player's own declaration.
@@ -12097,7 +12131,7 @@ end
 -- reviewed and the count below raised.
 do
   local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4, ['outbox.lua'] = 2,
-    ['json.lua'] = 1, ['net.lua'] = 6, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
+    ['json.lua'] = 1, ['net.lua'] = 7, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
     ['world.lua'] = 1 }
   local over = {}
   local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')

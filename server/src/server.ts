@@ -33,6 +33,7 @@ import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
 import { LayerGuard } from './core/layerguard';
+import { layerIndex } from './gateway/layers';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
@@ -206,6 +207,12 @@ export interface RunningServer {
   playerStore: PlayerStore;
   /** OT3-503: this world's layer lease guard; undefined unless [gateway.layers] is on. */
   layerGuard?: LayerGuard;
+  /** OT3-503 slice 3: move an account's sessions to another layer (flush, move the lease,
+   *  SessionRedirect). False (nothing done) with layers off, an unrouted target, nobody here,
+   *  a character in creation, or a flush that did not land. */
+  layerHandoff(accountKey: string, target: string, reason?: string): boolean;
+  /** OT3-503 slice 3: hand every player here to `target` (an operator drain); how many moved. */
+  layerDrain(target: string): number;
   /** The operator command gate and the roster it acts on. The dashboard is the only door in
    *  production; the test suite goes through the gate directly, as the dashboard does. */
   admin: Admin;
@@ -273,6 +280,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // lease of everyone it plays (admit, renew on the presence beat, fence every character write).
   // Off (the default): no lease store is opened and PlayerStore writes as before.
   const layerLeases = config.gateway.layers?.enabled ? new LeaseStore(sharedDir) : undefined;
+  const isRoutedLayer = (id: string): boolean => {
+    const i = layerIndex(id);
+    return i !== undefined && i < (config.gateway.layers?.maxLayers ?? 1);
+  };
   const layerGuard = layerLeases ? new LayerGuard({
     leases: layerLeases, layer: worldId, ttlMs: config.gateway.layers!.leaseSec * 1000,
     // The roster first (every online character; no disk read); characterOwner scans the
@@ -3120,7 +3131,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.simOutage = (cellKey) => simHealth.inOutage || regionInOutage(regionMap.regionOf(cellKey));
   ctx.restartRefusal = () => restartCountdown.refusal();
-  if (layerGuard) ctx.layerAdmit = (accountKey) => layerGuard.admit(accountKey); // OT3-503
+  // OT3-503: a session leased to another layer is redirected there when the gateway routes
+  // that layer (slice 3), refused when it does not.
+  if (layerGuard) {
+    ctx.layerAdmit = (accountKey) => {
+      const layer = layerGuard.admit(accountKey);
+      if (layer === undefined) return undefined;
+      return isRoutedLayer(layer) ? { layer, wsPath: `/w/${layer}` } : { layer };
+    };
+  }
   // OT3-278 (tables): never silently run a shared world on tables built for another world.
   ctx.tablesRefusal = () => {
     if (!config.phases.requireMatchingTables || contentTable.stampProblems.length === 0) return undefined;
@@ -3544,6 +3563,30 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     : undefined;
   log('info', 'server.start', { port, dataDir: opts.dataDir, sharedDir, version: VERSION });
 
+  // OT3-503 slice 3: THE LAYER HANDOFF. Everything the world applied for the character is
+  // written first, while this layer still holds the lease; then the lease moves to the target
+  // (from here on this layer's writes for it are fenced); then the client is told to redial
+  // there (SessionRedirect), which the page does with a fresh ticket. The target admits it as
+  // the lease's holder, and reads the doc this flush wrote: its position carries (one stamped
+  // positions entry). Refused for a character in creation, which is never written (suppressSaves).
+  const layerHandoff = (accountKey: string, target: string, reason = 'moving you to another layer of the world'): boolean => {
+    if (!layerGuard || target === worldId || !isRoutedLayer(target)) return false;
+    const here = roster.inWorld().filter((p) => p.accountKey === accountKey && !p.system && !p.bot);
+    if (here.length === 0 || here.some((p) => p.inChargen)) return false;
+    const chars = here.map((p) => p.charId);
+    playerStore.commitKeys(chars);
+    if (chars.some((c) => playerStore.unsaved(c))) {
+      log('warn', 'layers.handoff_unflushed', { account: accountKey, to: target });
+      return false; // the write did not land: keep the player here rather than lose it
+    }
+    if (!layerGuard.handOff(accountKey, target)) return false;
+    for (const p of here) {
+      if (p.peer.redirect) p.peer.redirect(`/w/${target}`, reason);
+      else p.peer.disconnect('SUPERSEDED', reason);
+    }
+    return true;
+  };
+
   let closed = false;
   return {
     port,
@@ -3552,6 +3595,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     accounts,
     playerStore,
     ...(layerGuard ? { layerGuard } : {}),
+    layerHandoff,
+    layerDrain: (target) => {
+      const accts = new Set(roster.inWorld().filter((p) => !p.system && !p.bot).map((p) => p.accountKey));
+      let n = 0;
+      for (const a of accts) if (layerHandoff(a, target, 'this layer is closing; moving you to another')) n++;
+      return n;
+    },
     admin,
     roster,
     resume,

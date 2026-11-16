@@ -195,7 +195,24 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    `releaseCrashedLayer`); a clean stop keeps them, so players return to their layer. The lease
    is per ACCOUNT: two characters of one account play in one layer. Tests:
    `server/test/layerguard.test.ts`.
-3. `Redirect { wsPath }` frame and the layer handoff (party join across layers, operator drain).
+3. **Done (frame + handoff; the triggers below are not wired yet):** `SessionRedirect { wsPath }`
+   then `SessionDisconnect REDIRECT` (server/PROTOCOL.md). A join leased to another routed layer
+   is redirected there instead of refused (newcomer-wins there, as in one world); an unrouted
+   holder is still refused. The handoff (`RunningServer.layerHandoff(account, target)`,
+   `layerDrain(target)`): flush every character doc of the account while the lease is still
+   ours (refused if the write did not land, or for a character in creation, which is never
+   written), move the lease to the target at the next epoch (`LayerGuard.handOff`: this layer
+   is fenced from then on), redirect; no resume ticket is parked in the old layer. The client
+   (net.lua) rewrites `/w/<id>` of its dial URL and asks the page (`layerRedirect` mirror) to
+   reboot into it with a fresh ticket (index.html `watchLayerRedirect`: same origin, `/w/<id>`
+   only, three moves per two minutes); the REDIRECT close is not a failure and nothing redials;
+   a page that never reboots it fails visibly after 15 s. Residual: one-shots still in the
+   client's outbox and not yet acked when the redirect lands die with the reload (as on any
+   character switch). Still open from this slice: the TRIGGERS (party join across layers:
+   invitee to the leader's layer, refused at the leader's `hardCap`; an operator drain from the
+   dashboard; a world-to-world call so the gateway can ask a layer to hand off). Tests:
+   `server/test/layerguard.test.ts` (handoff, redirect at admission, no-op with layers off),
+   `wasm-build/lua-tests/run.lua` (SessionRedirect).
 4. Cross-layer whisper and party chat through the gateway relay.
 5. Layer-aware staff tools and dashboard; per-layer `cpuCores`; per-layer metrics labels.
 6. A harness scenario with two layers (layer 0 at a tiny `softCap`).

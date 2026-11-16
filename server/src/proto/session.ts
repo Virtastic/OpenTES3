@@ -120,7 +120,9 @@ export type DisconnectCode =
   | 'IP_CAP'
   | 'SERVER_FULL'
   | 'TEST_BUILD' // OT3-302: a test-hook build in a world that is not a harness world; terminal
-  | 'SHUTDOWN';
+  | 'SHUTDOWN'
+  // OT3-503 (layers): follows a SessionRedirect; the client dials the named layer, not an error.
+  | 'REDIRECT';
 
 type Json = { [key: string]: unknown };
 
@@ -357,6 +359,13 @@ export function pong(clientTime: number, serverTime: number): string {
 
 // `recovering` (OT3-278): the world is up but nothing simulates it; the client keeps redialling
 // past its first-dial grace instead of reporting the server unreachable.
+/** OT3-503 (layers, off by default): this character plays in another layer of the world. The
+ *  client redials `wsPath` (always `/w/<layer>` on this origin) through the page, which mints a
+ *  fresh ticket; a SessionDisconnect REDIRECT and the close follow. */
+export function redirectMsg(wsPath: string, reason: string): string {
+  return JSON.stringify({ t: 'SessionRedirect', wsPath, reason });
+}
+
 export function disconnectMsg(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): string {
   return JSON.stringify({ t: 'SessionDisconnect', code, detail, ...(extra?.recovering ? { recovering: true } : {}) });
 }
