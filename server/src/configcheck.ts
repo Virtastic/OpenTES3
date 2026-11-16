@@ -419,6 +419,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
 const FILE_KEY_FIELDS: Record<string, string> = {
   'presence.busyRenewSec': 'renewMs', 'presence.afkMin': 'afkMs', 'presence.recentCombatSec': 'recentCombatMs',
   'presence.hiddenAwaySec': 'hiddenAwayMs', 'presence.arrivalGraceSec': 'arrivalGraceMs', 'presence.arrivalCapSec': 'arrivalCapMs',
+  'presence.maxBusyMin': 'maxBusyMs', // OT3-580
 };
 
 /** Config paths whose string value (or an array entry) still contains a <PLACEHOLDER>. */

@@ -1718,6 +1718,8 @@ export class Connection implements Peer {
     } else if (anchor === undefined) {
       player.moveAnchor = { x: pose.x, y: pose.y, z: pose.z, at: now };
     }
+    // OT3-580: a declared displacement is movement for the presence rule (busy.ts moved()).
+    if (!this.isSystem && player.pose) this.ctx.busy?.moved(player, Math.hypot(pose.x - player.pose.x, pose.y - player.pose.y, pose.z - player.pose.z));
     player.lastPoseAt = now;
     player.moveSeq = seq;
     player.pose = pose;

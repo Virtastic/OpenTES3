@@ -44,16 +44,22 @@ export interface PresenceConfig {
   pvpShield: boolean;
   /** true = movement input from a hidden tab ends its busy state (default: counted only). */
   hiddenMoveCounts: boolean;
+  /** OT3-580: a continuous busy stretch longer than this stops shielding (0 = no ceiling; the
+   *  AFK mark and [limits] afkKickMin are the default bound). */
+  maxBusyMs?: number;
 }
 
 export const PRESENCE_DEFAULTS: PresenceConfig = {
   renewMs: 45_000, afkMs: 10 * 60_000, recentCombatMs: 10_000, hiddenAwayMs: 10_000,
   arrivalGraceMs: 3_000, arrivalCapMs: 20_000, pvpShield: true, hiddenMoveCounts: false,
+  maxBusyMs: 0,
 };
 /** @deprecated the old fixed cap; a claim now lapses after renewMs without renewal. */
 export const BUSY_CAP_MS = PRESENCE_DEFAULTS.renewMs;
 /** Movement/attack input within this long = the player is acting. */
 export const ACTING_MS = 2_000;
+/** OT3-580: a declared position (PlayerMove) this far from the last accepted one is movement. */
+export const MOVED_UNITS = 8;
 const MARKS_RESEND_MS = 10_000;
 
 export type BusyMark = 'busy' | 'away' | 'afk';
@@ -73,6 +79,7 @@ interface State {
   loadStart?: number;
   arriveUntil?: number;
   busySince?: number; // the current busy stretch (for AFK)
+  claimSince?: number; // OT3-580: the current unbroken window/hidden claim (for maxBusyMs)
   lastHit?: number;
   lastAct?: number; // attacked / cast
   lastMove?: number; // movement / attack input
@@ -178,6 +185,26 @@ export class BusyFlags {
     this.update(p);
   }
 
+  /** OT3-580: the client's own PlayerMove put the avatar `dist` units from its last accepted
+   *  pose. Under clientAuthority position never comes through PlayerInput, so a client that
+   *  claimed a window (or a hidden tab) and walked by PlayerMove alone stayed busy for good:
+   *  no NPC started a fight with it and it carried the PvP shield everywhere it walked. A body
+   *  that moves is acting, hidden tab or not: a hidden tab's engine does not step, so it sends
+   *  no displacement (stuck keys only show up as PlayerInput, counted by input()). */
+  moved(p: Player, dist: number): void {
+    if (!(dist > MOVED_UNITS)) return;
+    const s = this.s(p.id);
+    const now = this.d.now();
+    const shielded = this.computeBusy(s, now) && !this.arriving(s, now);
+    if (shielded && (s.lastMove === undefined || now - s.lastMove > ACTING_MS)) {
+      this.counters.movedWhileBusy++;
+      log('info', s.hiddenSince !== undefined ? 'busy.hidden_move' : 'busy.moved_while_busy', { player: p.name, via: 'move' });
+    }
+    s.lastMove = now;
+    s.lastActivity = now;
+    this.update(p);
+  }
+
   /** The player attacked or cast (harm): ends arrival grace, cancels busy for recentCombatMs. */
   acted(p: Player): void {
     const s = this.s(p.id);
@@ -213,14 +240,18 @@ export class BusyFlags {
     if (this.arriving(s, now)) return true;
     if (this.inCombat_(s, now)) return false;
     if (s.lastMove !== undefined && now - s.lastMove < ACTING_MS) return false; // acting
-    if (this.uiClaimed(s, now)) return true;
-    return s.hiddenSince !== undefined;
+    const claimed = this.uiClaimed(s, now) || s.hiddenSince !== undefined;
+    if (!claimed) return false;
+    // OT3-580: the optional hard ceiling on one unbroken claim (renewals do not restart it).
+    const max = this.cfg.maxBusyMs ?? 0;
+    return !(max > 0 && s.claimSince !== undefined && now - s.claimSince >= max);
   }
 
   private update(p: Player): void {
     const s = this.st.get(p.id);
     if (!s) return;
     const now = this.d.now();
+    if (this.uiClaimed(s, now) || s.hiddenSince !== undefined) s.claimSince ??= now; else s.claimSince = undefined;
     const b = this.computeBusy(s, now);
     if (b) s.busySince ??= now; else s.busySince = undefined;
     if (b !== s.flag) { s.flag = b; this.d.notify(p, b); }

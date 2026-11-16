@@ -140,6 +140,29 @@ test('hidden tab in combat follows the combat rule; stuck movement keys are only
   assert.equal(s.busy.isBusy(7), false, 'enforce mode');
 });
 
+test('OT3-580: a declared displacement ends busy (window or hidden); tiny jitter does not; the optional ceiling', () => {
+  const r = rig();
+  r.busy.set(r.p, true);
+  r.busy.moved(r.p, 2); // standing in a window: jitter
+  assert.equal(r.busy.isBusy(7), true);
+  r.busy.moved(r.p, 100);
+  assert.equal(r.busy.isBusy(7), false, 'walking with a window open is acting');
+  assert.equal(r.busy.counters.movedWhileBusy, 1);
+  const h = rig();
+  h.busy.setHidden(h.p, true);
+  h.busy.moved(h.p, 100);
+  assert.equal(h.busy.pvpShielded(7), false, 'a hidden tab whose avatar walks is not away');
+  h.advance(ACTING_MS + 1);
+  assert.equal(h.busy.isBusy(7), true, 'standing still again: busy again');
+  // [presence] maxBusyMin: renewals never extend one claim past the ceiling.
+  const c = rig({ maxBusyMs: 60_000 });
+  for (let t = 0; t < 4; t++) { c.busy.set(c.p, true); c.sweep(); c.advance(20_000); }
+  assert.equal(c.busy.isBusy(7), false, 'past the ceiling');
+  c.busy.set(c.p, false); c.busy.set(c.p, true);
+  assert.equal(c.busy.isBusy(7), true, 'a new claim starts a new stretch');
+  assert.equal(rig().busy.isBusy(7), false);
+});
+
 test('arrival grace: from the door to arrivalGraceMs after the arrival, whatever the fight before; ends on own attack', () => {
   const r = rig();
   r.busy.damaged(r.p);
@@ -193,6 +216,7 @@ test('wiring: connection feeds input, visibility, arrival and activity; combat a
   assert.match(conn, /!this\.isSystem && this\.ctx\.busy\?\.handleEvent/);
   assert.match(conn, /this\.ctx\.busy\?\.setHidden\(player, hidden\)/);
   assert.match(conn, /this\.ctx\.busy\?\.input\(player,/);
+  assert.match(conn, /this\.ctx\.busy\?\.moved\(player,/); // OT3-580
   assert.match(conn, /this\.ctx\.busy\?\.arrived\(player,/);
   const ps = readFileSync(new URL('../src/core/playerstate.ts', import.meta.url), 'utf8');
   assert.match(ps, /hp\.c < hpBefore\) \{? ?ctx\.onDamaged\?\.\(p\)/); // the combat-linger note shares the branch (braces)

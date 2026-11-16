@@ -304,6 +304,8 @@ export interface Config {
   presence?: {
     renewMs: number; afkMs: number; recentCombatMs: number; hiddenAwayMs: number;
     arrivalGraceMs: number; arrivalCapMs: number; pvpShield: boolean; hiddenMoveCounts: boolean;
+    /** OT3-580: [presence] maxBusyMin, a hard ceiling on one unbroken busy claim (0 = off). */
+    maxBusyMs?: number;
     /** OT3-504: who sees a player's level on their nameplate (core/titles.ts). Default "party". */
     plateLevel?: 'party' | 'friends' | 'all';
     /** OT3-504: a friend's plate carries a friend cue, for that friend only. Default on. */
@@ -702,6 +704,7 @@ function parsePresence(t: Tree): NonNullable<Config['presence']> {
     arrivalCapMs: Math.max(graceSec, num('arrivalCapSec', 20, 0, 120)) * 1000,
     pvpShield: optBool(t, 'presence', 'pvpShield', true),
     hiddenMoveCounts: optBool(t, 'presence', 'hiddenMoveCounts', false),
+    maxBusyMs: num('maxBusyMin', 0, 0, 1440) * 60_000,
     plateLevel: plateLevel(optStr(t, 'presence', 'plateLevel', 'party')),
     friendCue: optBool(t, 'presence', 'friendCue', true),
   };
