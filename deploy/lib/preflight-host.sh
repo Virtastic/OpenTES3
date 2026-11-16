@@ -56,7 +56,10 @@ echo "images_peer $(compose_images "$PD")"
 
 if [ "$CFG" = - ]; then
   echo "config none"
-elif sud test -r "$CFG" 2>/dev/null && sud test -s "$CFG" 2>/dev/null; then
+# The shell's own test, not /usr/bin/test: on the play.opentes3.com host `sudo -n test -r` on the
+# owner-only config.toml (600, uid 1001) answers 1 while `sudo -n cat` and a shell-builtin test
+# read it fine (2026-11-16 dry run), so the binary is not a reliable judge there.
+elif sud sh -c 'test -r "$1" && test -s "$1"' _ "$CFG" 2>/dev/null; then
   echo "config ok"
 else
   echo "config FAIL"

@@ -81,7 +81,7 @@ echo "ok   host memory: $avail_mb MB available (need $MIN_FREE_MB)"
 # The config is read as its owner through sudo -n; its mode is never changed.
 read_cfg() { if [ "$SUDO_MODE" = sudo ]; then sudo -n cat -- "$CFG"; else cat -- "$CFG"; fi; }
 if [ "$SUDO_MODE" = sudo ]; then
-  sudo -n test -r "$CFG" 2>/dev/null || fail "cannot read $CFG through sudo -n"
+  sudo -n sh -c 'test -r "$1"' _ "$CFG" 2>/dev/null || fail "cannot read $CFG through sudo -n" # shell builtin: see preflight-host.sh
 else
   [ -r "$CFG" ] || fail "cannot read $CFG"
 fi
