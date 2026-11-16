@@ -1380,7 +1380,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   roster.isServerMuted = (acct) => socialRef?.isMuted(SocialStore.SERVER_MUTER, acct) ?? false; // OT3-322 L4
   // OT3-273: built with the phase index below; social calls back into it on party changes.
   let partyPhaseRef: PartyPhase | undefined;
-  let refreshParty = (): void => {};
+  let refreshParty = (_mover?: Player): void => {};
   const socialStore = new SocialStore(sharedDir);
   const social = new Social({
     store: socialStore,
@@ -2514,8 +2514,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     m7.weather.sendOverridesTo(p); // OT3-278: the sky overrides of the world they now see
     log('info', 'phase.party_shift', { id: p.id, name: p.name, reason: s.reason, viewing: s.to ? 'party' : 'own', anchorName: hint?.anchorName ?? null });
   };
-  refreshParty = (): void => {
-    const shifts = partyPhase.refresh();
+  refreshParty = (mover?: Player): void => {
+    // OT3-525: a cell change re-derives the mover and its party only (partyphase.ts refreshFor).
+    const shifts = mover ? partyPhase.refreshFor(mover) : partyPhase.refresh();
     if (shifts.length === 0) return;
     syncPhases(); // followers demand the anchor's key now, not their own (budget)
     for (const s of shifts) deliverShift(s);
@@ -3262,7 +3263,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = (mover?: Player) => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(); simPeerPass(); pushStoryLicence(); pushPvpPairs(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {

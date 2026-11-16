@@ -110,18 +110,7 @@ export class PartyPhase {
     for (const p of this.deps.players()) {
       if (p.system === true || p.bot === true) continue;
       seen.add(p.id);
-      const cur = this.follows.get(p.id);
-      const { next, reason } = this.wanted(p, cur, now);
-      if (next) {
-        if (cur && cur.anchorChar === next.anchorChar) { cur.anchorId = next.anchorId; cur.lostAt = next.lostAt; continue; }
-        this.follows.set(p.id, next);
-        const party = this.deps.partyOf(p.accountKey);
-        const wasAnchor = party !== undefined && this.lastAnchor.get(party.id) === p.accountKey;
-        shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur || wasAnchor ? 'anchor_changed' : 'joined' });
-      } else if (cur) {
-        this.follows.delete(p.id);
-        shifts.push({ player: p, from: cur.anchorChar, to: undefined, reason });
-      }
+      this.step(p, now, shifts);
     }
     for (const id of [...this.follows.keys()]) if (!seen.has(id)) this.follows.delete(id);
     const anchors = new Map<number, string>();
@@ -131,6 +120,45 @@ export class PartyPhase {
     }
     this.lastAnchor = anchors;
     return shifts;
+  }
+
+  /** OT3-525: `mover` changed cell. Following reads the follower's and the anchor's positions
+   *  only, so the one move can change the follow state of the mover and of its party's members
+   *  (when it is their anchor) and nobody else's: re-derived for those, as refresh() would. What
+   *  else refresh() also catches (a grace window running out elsewhere) waits for the next full
+   *  refresh (the 2 s peer pass, a party change) instead of riding on any player's hop. */
+  refreshFor(mover: Player): Shift[] {
+    if (mover.system === true) return [];
+    const now = this.now();
+    const shifts: Shift[] = [];
+    const party = this.deps.partyOf(mover.accountKey);
+    const who: Player[] = [mover];
+    if (party) {
+      for (const acct of party.members) {
+        if (acct === mover.accountKey) continue;
+        const m = this.deps.online(acct);
+        if (m && m.inWorld && m.system !== true) who.push(m);
+      }
+    }
+    for (const p of who) if (p.bot !== true) this.step(p, now, shifts);
+    if (party) this.lastAnchor.set(party.id, this.deps.anchorOf(party));
+    return shifts;
+  }
+
+  /** One player's follow state, re-derived (refresh, refreshFor). */
+  private step(p: Player, now: number, shifts: Shift[]): void {
+    const cur = this.follows.get(p.id);
+    const { next, reason } = this.wanted(p, cur, now);
+    if (next) {
+      if (cur && cur.anchorChar === next.anchorChar) { cur.anchorId = next.anchorId; cur.lostAt = next.lostAt; return; }
+      this.follows.set(p.id, next);
+      const party = this.deps.partyOf(p.accountKey);
+      const wasAnchor = party !== undefined && this.lastAnchor.get(party.id) === p.accountKey;
+      shifts.push({ player: p, from: cur?.anchorChar, to: next.anchorChar, reason: cur || wasAnchor ? 'anchor_changed' : 'joined' });
+    } else if (cur) {
+      this.follows.delete(p.id);
+      shifts.push({ player: p, from: cur.anchorChar, to: undefined, reason });
+    }
   }
 
   private wanted(p: Player, cur: Follow | undefined, now: number): { next?: Follow; reason: ShiftReason } {

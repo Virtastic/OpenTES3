@@ -126,6 +126,71 @@ test('resolver: stronghold view wins inside the stronghold; the party world appl
   assert.equal(w.pp.worldOf(b, '1,0'), 'char-a', 'next door: the anchor\'s');
 });
 
+// OT3-525: a cell change re-derives the mover and its party only (refreshFor); with the clock
+// standing still (no grace running out elsewhere) that is exactly what a full refresh does.
+test('refreshFor: after every move the incremental follow state and shifts equal a full refresh', () => {
+  const w = fakeWorld();
+  const cells = ['0,0', '1,0', '2,0', '3,0', 'Balmora, Guild of Mages'];
+  let seed = 11;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const ps = Array.from({ length: 12 }, (_, i) => w.add(`p${i}`, cells[rnd(cells.length)]));
+  w.party('p0', 'p1', 'p2'); w.party('p3', 'p4'); w.party('p5', 'p6', 'p7', 'p8');
+  w.anchors.set(3, 'p6');
+  const full = new PartyPhase({
+    players: () => [...w.players.values()].filter((p) => p.inWorld),
+    partyOf: (acct) => w.parties.find((x) => x.members.includes(acct)),
+    anchorOf: (party) => w.anchors.get(party.id) ?? party.leader,
+    online: (acct) => { const p = w.players.get(acct); return p?.inWorld ? p : undefined; },
+    now: () => 1_000_000 + elapsed,
+  });
+  let elapsed = 0;
+  w.pp.refresh(); full.refresh();
+  const shape = (ss: { player: Player; from?: string; to?: string; reason: string }[]) => ss.map((s) => `${s.player.name}:${s.from}>${s.to}:${s.reason}`).sort().join(' ');
+  let shifted = 0;
+  for (let step = 0; step < 300; step++) {
+    if (step % 10 === 9) { // the 2 s peer pass: graces run out, the full refresh on both
+      w.tick(GRACE_MS + 1); elapsed += GRACE_MS + 1;
+      const x = shape(w.pp.refresh()), y = shape(full.refresh());
+      assert.equal(x, y, `step ${step}: peer pass`);
+      if (x) shifted++;
+      continue;
+    }
+    if (step % 25 === 24) { // a party change (Social.partyChanged): the full refresh on both
+      const party = w.parties[rnd(w.parties.length)]!;
+      w.anchors.set(party.id, party.members[rnd(party.members.length)]!);
+      const x = shape(w.pp.refresh()), y = shape(full.refresh());
+      assert.equal(x, y, `step ${step}: anchor change`);
+      if (x) shifted++;
+      continue;
+    }
+    const m = ps[rnd(ps.length)]!;
+    m.cellKey = cells[rnd(cells.length)];
+    const a = shape(w.pp.refreshFor(m)), b = shape(full.refresh());
+    assert.equal(a, b, `step ${step}: ${m.name} to ${m.cellKey}`);
+    if (a) shifted++;
+    for (const p of ps) assert.equal(w.pp.worldOf(p, p.cellKey!), full.worldOf(p, p.cellKey!), `step ${step}: ${p.name}`);
+  }
+  assert.ok(shifted > 10, `the walk exercised following (${shifted} shifts)`);
+});
+
+test('refreshFor: the anchor\'s move re-derives its followers; a grace window elsewhere waits for the full refresh', () => {
+  const w = fakeWorld();
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c'); const d = w.add('d');
+  w.party('a', 'b'); w.party('c', 'd');
+  w.pp.refresh();
+  assert.equal(w.pp.following, 2);
+  a.cellKey = '3,0'; // the anchor walks off: b keeps following through the grace
+  assert.deepEqual(w.pp.refreshFor(a), []);
+  d.cellKey = '3,0'; // d walks off from its anchor c
+  assert.deepEqual(w.pp.refreshFor(d), []);
+  w.tick(GRACE_MS + 1);
+  // a moves again: its follower b is re-derived and dropped; d (another party) is not touched.
+  a.cellKey = '4,0';
+  assert.deepEqual(w.pp.refreshFor(a).map((s) => [s.player.name, s.reason]), [['b', 'apart']]);
+  assert.equal(w.pp.worldOf(d, '3,0'), 'char-c', 'd is still in its grace until a full refresh');
+  assert.deepEqual(w.pp.refresh().map((s) => [s.player.name, s.reason]), [['d', 'apart']]);
+});
+
 // ------------------------------------------------------------------ unit: budget + variants
 test('budget: followers are counted under the anchor\'s key; their own key is released', () => {
   const facts = new Map<string, Record<string, CellFacts>>([
