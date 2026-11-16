@@ -433,11 +433,11 @@ test('on the wire: a live cluster is handed between peers without a dormant mome
 // ------------------------------------------------------------------- two fake peers, one world
 
 /** A world with [simPeer.cluster] on and one fake engine per slot (c0 first: one cold start at a time). */
-async function clusterWorld(t: { after(fn: () => unknown): void }, slots: number, over: Record<string, unknown> = {}) {
+async function clusterWorld(t: { after(fn: () => unknown): void }, slots: number, over: Record<string, unknown> = {}, top: Record<string, unknown> = {}) {
   const PASS = 'peer-secret-cluster2';
   const spawned: string[] = [];
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32 },
+    configOverride: { ...top, server: { password: PASS }, limits: { maxConnsPerIp: 32 },
       simPeer: { cluster: { enabled: true, peers: slots, spares: 0, clusterCells: 4, rebalanceSec: 3600, failoverGraceSec: 3, ...over } as never } },
     simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
   t.after(() => server.close());
@@ -464,7 +464,7 @@ async function clusterWorld(t: { after(fn: () => unknown): void }, slots: number
     const i = peers.findIndex((p) => p.playerId === h);
     return i < 0 ? undefined : `c${i}`;
   };
-  return { server, peers, join, slotOf, PASS };
+  return { server, peers, join, slotOf, PASS, spawned };
 }
 const mid = (n: number): number => n * 8192 + 4096;
 
@@ -561,4 +561,34 @@ test('on the wire: the peer that becomes a player\'s canonical peer is handed th
   // And back: the first peer is canonical again and is handed the character in its turn.
   a.sendCellChange('1,1', mid(1), mid(1), 0);
   await until('handed back', () => docsFor(from).some((d) => d.handover === true));
+});
+
+test('on the wire: the world\'s new-game scripts run on one peer only, and the staff overview lists every slot and spare', async (t) => {
+  const TOKEN = 'dash-token-cluster-0123456789';
+  const { server, peers, join, slotOf, spawned } = await clusterWorld(t, 3, { spares: 1 }, { admin: { dashboardToken: TOKEN } });
+  // Startup / MarkTRStartScript / BMStartUpScript set the base world once (core/worldsetup.ts):
+  // three engines joining must not each be told to run them.
+  await new Promise((r) => setTimeout(r, 300));
+  const started = peers.map((p) => p.inbox.events.filter((e) => e.name === 'ScriptStart').map((e) => (e.value as { script: string }).script));
+  assert.deepEqual(started[0], ['startup', 'marktrstartscript', 'bmstartupscript'], 'the first peer in runs them');
+  assert.deepEqual(started.slice(1), [[], []], 'the others never do');
+  await join('Seen', '1,1', mid(1), mid(1));
+  await until('held', () => slotOf('1,1') !== undefined);
+  await until('the spare is asked for', () => spawned.includes('spare'));
+  const res = await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  assert.equal(res.status, 200);
+  const o = await res.json() as {
+    players: { name: string; region: string | null }[];
+    peers: { region: string; running: boolean; holderId: number | null; heldCells: number; spare?: boolean }[];
+    cluster: { slots: { slot: string; live: boolean; clusters: number }[] } | null;
+  };
+  assert.deepEqual(o.peers.map((r) => r.region), ['c0', 'c1', 'c2', 'spare'], 'one row per slot, then the spares');
+  for (const [i, peer] of peers.entries()) assert.equal(o.peers[i]!.holderId, peer.playerId, `c${i} names its connected engine`);
+  assert.equal(o.peers[3]!.spare, true);
+  const owner = slotOf('1,1')!;
+  assert.equal(o.peers.find((r) => r.region === owner)!.heldCells, 9, 'the 3x3 is counted on the slot that holds it');
+  assert.equal(o.peers.filter((r) => !r.spare && r.region !== owner).reduce((n, r) => n + r.heldCells, 0), 0, 'and on no other: one holder per cell');
+  assert.equal(o.players.find((p) => p.name === 'Seen')?.region, owner, 'a player\'s row names the slot that simulates them');
+  assert.deepEqual(o.cluster?.slots.map((x) => x.live), [true, true, true]);
+  assert.equal(o.cluster!.slots.reduce((n, x) => n + x.clusters, 0) >= 1, true);
 });
