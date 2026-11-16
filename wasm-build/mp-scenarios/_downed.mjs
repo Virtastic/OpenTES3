@@ -87,7 +87,9 @@ export async function downA(ctx, { a, b, idA }, opts = {}) {
 export async function bToBody(ctx, { a, b, idA }) {
   const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   const tx = Math.round(pa.x + 70), ty = Math.round(pa.y), tz = Math.round(pa.z + 8);
-  const there = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-${tx},p.y-${ty})<40;})()`;
+  // The coordinates in brackets: Seyda Neen is at negative x and y, and "p.x--12211" is a
+  // decrement, a SyntaxError on every poll (bake-9 sweep: "EVAL NEVER SUCCEEDED").
+  const there = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${tx}),p.y-(${ty}))<40;})()`;
   await b.cmd(`snapto:${tx},${ty},${tz}`);
   await b.waitFor(there, 15_000, 'the reviver stands at the body (snap landed)').catch(async () => {
     await b.cmd(`snapto:${tx},${ty},${tz}`); // a snap lost to a teleport in flight: once more

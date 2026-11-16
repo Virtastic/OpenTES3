@@ -7,10 +7,15 @@
 // read both together: the face aimed from the pre-snap spot, and a reviver that came from the far
 // side of the body arrived facing away from it (downed.lua pickPrompt's facing test failed).
 // This replays that with a frame-stepped fake client on a virtual clock.
+// Bake-9 sweep (first run of the reworked helper): "p.x-${tx}" with Seyda Neen's negative x made
+// "p.x--12211", a SyntaxError on every poll ("EVAL NEVER SUCCEEDED"); the first version of this
+// test stood the body at positive coordinates and never saw it. So the body lies in Seyda Neen
+// here, every page expression the helper sends is recorded and must evaluate (mirrors set and
+// unset), and the page expressions written in the downed scenarios' sources are compiled too.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -71,16 +76,19 @@ function slowClient(clk: ReturnType<typeof clock>, frameMs: number, start: { x: 
     }
     publish();
   });
-  const evalIn = (expr: string): unknown => new Function('window', `return (${expr});`)({ omw: { state } });
+  const exprs = new Set<string>();
+  const evalErrors: string[] = [];
+  const evalIn = (expr: string): unknown => { exprs.add(expr); return pageEval(expr, state); };
   return {
     name: 'downb',
-    state,
+    state, exprs, evalErrors,
     async cmd(c: string) { queue.push(c); },
     async eval(expr: string) { return evalIn(expr); },
+    // Like the harness's waitFor: an expression that throws reads as "not yet" until the timeout.
     async waitFor(expr: string, ms: number, label: string) {
       const end = clk.now() + ms;
       for (;;) {
-        if (evalIn(expr)) return;
+        try { if (evalIn(expr)) return; } catch (e) { evalErrors.push(`${expr}: ${e}`); }
         if (clk.now() >= end) throw new Error(`timeout (${ms}ms) waiting for: ${label}`);
         clk.advance(250);
       }
@@ -88,9 +96,27 @@ function slowClient(clk: ReturnType<typeof clock>, frameMs: number, start: { x: 
   };
 }
 
+/** Evaluate a page expression as the harness does (Runtime.evaluate of the string), on a fake page. */
+function pageEval(expr: string, state: Record<string, unknown>): unknown {
+  const el = { classList: { contains: () => false }, textContent: '' };
+  const document = { getElementById: () => el, querySelector: () => el };
+  return new Function('window', 'document', `return (${expr});`)({ omw: { state } }, document);
+}
+
+/** Every recorded expression must evaluate without throwing, with the mirrors set and with none. */
+function assertEvaluates(b: { exprs: Set<string>; evalErrors: string[]; state: Record<string, unknown> }) {
+  assert.deepEqual(b.evalErrors, [], 'no page expression threw while waiting');
+  assert.ok(b.exprs.size >= 3, `the helper's expressions were recorded (${b.exprs.size})`);
+  for (const expr of b.exprs) {
+    for (const st of [b.state, {}]) {
+      assert.doesNotThrow(() => pageEval(expr, st), `evaluates (${st === b.state ? 'mirrors set' : 'no mirrors'}): ${expr}`);
+    }
+  }
+}
+
 function setup(frameMs: number, from: { x: number; y: number; z: number }) {
   const clk = clock();
-  const body = { id: 2, x: 1000, y: 2000, z: 100 };
+  const body = { id: 2, ...BODY };
   const a = { async eval() { return JSON.stringify(body); } }; // A's pose = where it lies
   const b = slowClient(clk, frameMs, from, body);
   const ctx = { sleep: async (ms: number) => clk.advance(ms) };
@@ -106,7 +132,9 @@ async function oldBToBody(ctx: Any, { a, b, idA }: Any) {
   await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`, 10_000, 'B is prompted to revive A');
 }
 
-const WEST = { x: 400, y: 2000, z: 100 }; // s221's C: 600 u west of the body
+// The body where the bake-9 run had it: Seyda Neen, negative x and y.
+const BODY = { x: -12281, y: -69671, z: 100 };
+const WEST = { x: BODY.x - 600, y: BODY.y, z: 100 }; // s221's C: 600 u west of the body
 
 test('the old bToBody: at 0.4 fps a reviver from the far side faces away and is never prompted (s221, sweep 4)', opts, async () => {
   const { ctx, p } = setup(2_500, WEST);
@@ -119,17 +147,108 @@ test('bToBody waits for the snap, then aims: prompted at 0.4 fps from the far si
   await bToBody(ctx, p);
   const d = JSON.parse(String(b.state.downed));
   assert.equal(d.prompt?.id, 2);
+  assertEvaluates(b);
+  assert.ok([...b.exprs].some((e) => e.includes('-12211') && e.includes('-69671')), 'the wait names the (negative) spot beside the body');
 });
 
 test('bToBody at 0.25 fps and at full speed, from either side', opts, async () => {
   const { bToBody } = await import(pathToFileURL(LIB).href);
   for (const frameMs of [4_000, 16]) {
-    for (const from of [WEST, { x: 1600, y: 2000, z: 100 }, { x: 1000, y: 1400, z: 100 }]) {
+    for (const from of [WEST, { x: BODY.x + 600, y: BODY.y, z: 100 }, { x: BODY.x, y: BODY.y - 600, z: 100 }]) {
       const { ctx, p, b } = setup(frameMs, from);
       await bToBody(ctx, p);
       assert.equal(JSON.parse(String(b.state.downed)).prompt?.id, 2, `frame ${frameMs} ms from ${JSON.stringify(from)}`);
+      assertEvaluates(b);
     }
   }
+});
+
+test('bToBody with the body at positive, zero and mixed-sign coordinates: every expression evaluates', opts, async () => {
+  const { bToBody } = await import(pathToFileURL(LIB).href);
+  for (const at of [{ x: 1000, y: 2000, z: 100 }, { x: -70, y: 0, z: -8 }, { x: 5000, y: -3000, z: -120 }, { x: -0.4, y: 12.5, z: 0 }]) {
+    const clk = clock();
+    const body = { id: 2, ...at };
+    const a = { async eval() { return JSON.stringify(body); } };
+    const b = slowClient(clk, 16, { x: at.x - 300, y: at.y + 300, z: at.z }, body);
+    await bToBody({ sleep: async (ms: number) => clk.advance(ms) }, { a, b, idA: 2 } as Any);
+    assert.equal(JSON.parse(String(b.state.downed)).prompt?.id, 2, `body at ${JSON.stringify(at)}`);
+    assertEvaluates(b);
+  }
+});
+
+// ---- the page expressions written in the scenario sources ---------------------------------
+// A scenario cannot run here, but its expression strings can be compiled: every string or
+// template literal in the downed scenarios that reads the page (window.omw / document), whether
+// passed straight to .waitFor( / .eval( or kept in a const first (bToBody's `there` was), with
+// each ${...} replaced by a NEGATIVE number (the case that broke) -- or a string for
+// ${JSON.stringify(...)} -- must parse, and must evaluate on a page with no mirrors set and
+// with plain ones.
+
+/** String and template literals that read the page, as raw source text. */
+function pageLiterals(src: string): Array<{ quote: string; body: string; line: number }> {
+  const out: Array<{ quote: string; body: string; line: number }> = [];
+  const re = /(?:\(|=>?|,|\breturn)\s*(['"`])/g;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    const quote = m[1]!;
+    let i = re.lastIndex, depth = 0;
+    for (; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === '\\') { i++; continue; }
+      if (quote === '`' && ch === '$' && src[i + 1] === '{') { depth++; i++; continue; }
+      if (depth > 0) { if (ch === '{') depth++; else if (ch === '}') depth--; continue; }
+      if (ch === quote) break;
+    }
+    const body = src.slice(re.lastIndex, i);
+    // Only the literal's own text counts: a message that merely quotes an eval in a ${...} is not one.
+    const own = quote === '`' ? body.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '') : body;
+    if (/window\.omw\b|document\./.test(own)) { out.push({ quote, body, line: src.slice(0, m.index).split('\n').length }); re.lastIndex = i + 1; }
+  }
+  return out;
+}
+
+/** The literal as the page would get it, or null when a ${...} is not a plain value. */
+function concretize(lit: { quote: string; body: string }): string | null {
+  let body = lit.body;
+  if (lit.quote === '`') {
+    let skip = false;
+    body = body.replace(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_all, inner: string) => {
+      if (/^\s*JSON\.stringify\(/.test(inner)) return '"x"';
+      if (/^[\w.\s*+-]+$/.test(inner)) return '-7';
+      skip = true; // another expression's text (bSees(id), a nested template): not a value
+      return '0';
+    });
+    if (skip) return null;
+  }
+  // Unescape the source literal into the string the page receives.
+  return new Function(`return ${lit.quote}${body.replace(/\$\{/g, '\\${')}${lit.quote};`)() as string;
+}
+
+test('the downed scenarios: every page expression in the sources parses and evaluates (negative values substituted)', opts, () => {
+  const dir = join(ROOT, 'wasm-build', 'mp-scenarios');
+  const files = ['_downed.mjs', 's204-downed-revive.mjs', 's205-downed-bleedout.mjs', 's221-downed-reviver-leaves.mjs',
+    's312-downed-drop-resume.mjs', 's451-first-outdoor-death-friend-sees.mjs'];
+  const mirrors = { pose: JSON.stringify({ x: -12211, y: -69671, z: 108, yaw: 0 }), downed: JSON.stringify({ on: true, others: [] }), puppets: '{}', hp: '10' };
+  let checked = 0;
+  for (const f of files) {
+    const src = readFileSync(join(dir, f), 'utf8');
+    for (const lit of pageLiterals(src)) {
+      const expr = concretize(lit);
+      if (expr === null) continue;
+      const where = `${f}:${lit.line}: ${expr}`;
+      assert.doesNotThrow(() => new Function('window', 'document', `return (${expr});`), `parses: ${where}`);
+      for (const st of [{}, mirrors]) assert.doesNotThrow(() => pageEval(expr, st), `evaluates: ${where}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 40, `the scan found the scenarios' expressions (${checked})`);
+  assert.ok(pageLiterals(readFileSync(join(dir, '_downed.mjs'), 'utf8')).some((l) => l.body.includes('Math.hypot(p.x-')), "bToBody's own wait is among them");
+});
+
+test('the source scan catches the bake-9 fault ("p.x-${tx}" with a negative value)', opts, () => {
+  const bad = 'const there = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-${tx},p.y-${ty})<40;})()`;\nawait b.waitFor(there, 1, "x");';
+  const [lit] = pageLiterals(bad);
+  const expr = concretize(lit!)!;
+  assert.throws(() => new Function('window', `return (${expr});`), SyntaxError);
 });
 
 test('serverEvents reads one event, with its ts on the clock, and skips lines that are not JSON', opts, async () => {
