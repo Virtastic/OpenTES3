@@ -27,6 +27,22 @@
 // cell is evicted or the world stops. An origin that stalled past its lease and lost it is fenced
 // at its next publish (and its next renew) and turns into a copy: it writes nothing more.
 //
+// A publish that fails (SQLITE_BUSY) keeps the doc for the beat to retry. If the cell leaves the
+// cache (or the world stops) first, the guard retries once and, still failing, does NOT release
+// the lease: it stays held (renewed on the beat) and the publish is retried until it lands, so no
+// other layer can load the stale shared doc while this layer's own row is newer. Every own-row
+// write is stamped with the epoch it was written under (`hubEpoch`), and an origin loads its own
+// row over the shared doc when that stamp is at least the shared doc's epoch (this layer wrote it
+// later). At shutdown nothing can retry: the lease is left to expire (hubs.unpublished_at_close);
+// the same layer restarting within the TTL picks its own row back up, another layer after the
+// TTL loads the older shared doc (a known limit, logged).
+//
+// KNOWN LIMIT (lease lost): an origin whose lease is taken over (it stalled past the TTL) drops
+// the cell's changes since its last publish, while the player-side halves of those ops (an item
+// taken out of a chest) were saved with the character: those players keep what the cell no longer
+// records as taken. Fencing the player writes on the cell lease is not done (hub overflow is off by
+// default); the loss is logged as hubs.lease_lost / hubs.write_fenced with `unpublished: true`.
+//
 // docs/PEER-CLUSTER-STAGE4.md section 6 "Hub overflow copies" and section 8 slice 7. Off (no
 // hubCells, or layers off): nothing here is constructed and CellStore has no gate.
 
@@ -44,6 +60,9 @@ export interface CellGate {
   wrote(cellKey: string, fullJson: () => string): void;
   /** The cell left the cache. */
   evicted(cellKey: string): void;
+  /** The lease epoch this world writes the cell's own row under (a hub cell it is the origin of),
+   *  stamped into the row as `hubEpoch` so a later load can tell it from an older shared doc. */
+  writeEpoch?(cellKey: string): number | undefined;
 }
 
 /** Hub cell keys compare case-insensitively (interiors arrive as typed in the content files). */
@@ -64,6 +83,9 @@ export class HubCellGuard implements CellGate {
   private readonly roles = new Map<string, Role>();
   /** Origin cells whose publish failed (SQLITE_BUSY): retried on the beat, latest JSON only. */
   private readonly unpublished = new Map<string, string>();
+  /** Origin cells that left the cache with their publish still failing: the lease is kept
+   *  (renewed on the beat) and the publish retried until it lands; then the lease is released. */
+  private readonly parked = new Map<string, { epoch: number; renewedAt: number; json: string }>();
   private readonly now: () => number;
 
   constructor(private readonly d: HubGuardDeps) {
@@ -87,10 +109,17 @@ export class HubCellGuard implements CellGate {
     const k = hubKey(cellKey);
     if (!this.hubs.has(k)) return own;
     let shared: string | undefined;
+    let sharedEpoch = 0;
+    let origin = false;
+    // Reloaded while parked: this layer still holds the lease; the load below republishes.
+    this.parked.delete(k);
     try {
-      shared = this.d.leases.sharedCell(k)?.doc;
+      const sc = this.d.leases.sharedCell(k);
+      shared = sc?.doc;
+      sharedEpoch = sc?.epoch ?? 0;
       const got = this.d.leases.acquire('cell', k, this.d.layer, this.d.ttlMs);
       if (got.ok) {
+        origin = true;
         this.roles.set(k, { role: 'origin', epoch: got.lease.epoch, renewedAt: this.now() });
         log('info', 'hubs.origin', { cellKey: k, layer: this.d.layer, epoch: got.lease.epoch, from: shared !== undefined ? 'shared' : 'own' });
       } else {
@@ -103,9 +132,19 @@ export class HubCellGuard implements CellGate {
       this.roles.set(k, { role: 'copy', holder: undefined });
       log('warn', 'hubs.claim_failed', { cellKey: k, layer: this.d.layer, error: String(err) });
     }
-    // The shared doc is the newest whenever there is one: every origin publishes on load and on
-    // every write, so this layer's own row (if it was ever the origin) is at most as new.
+    // The shared doc is the newest whenever there is one (every origin publishes on load and on
+    // every write), unless this layer's own row was written under the shared doc's epoch or a
+    // later one: then its publish failed and the own row is the newer (an origin only).
+    if (origin && shared !== undefined && own !== undefined && ownEpoch(own) >= sharedEpoch) {
+      log('info', 'hubs.own_newer', { cellKey: k, layer: this.d.layer, sharedEpoch });
+      return own;
+    }
     return shared ?? own;
+  }
+
+  writeEpoch(cellKey: string): number | undefined {
+    const r = this.roles.get(hubKey(cellKey));
+    return r?.role === 'origin' ? r.epoch : undefined;
   }
 
   mayWrite(cellKey: string): boolean {
@@ -120,9 +159,15 @@ export class HubCellGuard implements CellGate {
     this.publish(k, r, fullJson());
   }
 
+  /** True = landed; false = fenced (the lease moved; the caller has lost the cell); throws on a
+   *  store error (busy). */
+  private tryPublish(k: string, epoch: number, json: string): boolean {
+    return this.d.leases.publishCell(k, this.d.layer, epoch, json);
+  }
+
   private publish(k: string, r: Extract<Role, { role: 'origin' }>, json: string): void {
     try {
-      if (this.d.leases.publishCell(k, this.d.layer, r.epoch, json)) {
+      if (this.tryPublish(k, r.epoch, json)) {
         this.unpublished.delete(k);
         return;
       }
@@ -134,22 +179,70 @@ export class HubCellGuard implements CellGate {
   }
 
   private lost(k: string, event: string): void {
-    this.unpublished.delete(k);
+    // KNOWN LIMIT (header): the cell's changes since the last publish are dropped here.
+    const unpublished = this.unpublished.delete(k);
     let holder: string | undefined;
     try { holder = this.d.leases.holder('cell', k)?.owner; } catch { /* unknown */ }
     this.roles.set(k, { role: 'copy', holder });
-    log('warn', event, { cellKey: k, layer: this.d.layer, holder: holder ?? null });
+    log(unpublished ? 'error' : 'warn', event, { cellKey: k, layer: this.d.layer, holder: holder ?? null, unpublished });
+  }
+
+  private release(k: string, epoch: number): void {
+    try { this.d.leases.release('cell', k, this.d.layer, epoch); } catch (err) { log('warn', 'hubs.release_failed', { cellKey: k, error: String(err) }); }
   }
 
   evicted(cellKey: string): void {
     const k = hubKey(cellKey);
     const r = this.roles.get(k);
     this.roles.delete(k);
+    const pending = this.unpublished.get(k);
     this.unpublished.delete(k);
-    if (r?.role === 'origin') {
-      try { this.d.leases.release('cell', k, this.d.layer, r.epoch); } catch (err) { log('warn', 'hubs.release_failed', { cellKey: k, error: String(err) }); }
+    if (r?.role !== 'origin') return;
+    if (pending !== undefined) {
+      // The shared doc is behind this layer's own row: one more try before letting go.
+      try {
+        if (!this.tryPublish(k, r.epoch, pending)) {
+          log('error', 'hubs.write_fenced', { cellKey: k, layer: this.d.layer, unpublished: true });
+          return; // the lease moved already: nothing of ours to release
+        }
+      } catch (err) {
+        // Still failing: KEEP the lease (renewed on the beat) so no other layer loads the stale
+        // shared doc; the beat retries the publish and releases once it lands.
+        this.parked.set(k, { epoch: r.epoch, renewedAt: r.renewedAt, json: pending });
+        log('warn', 'hubs.release_deferred', { cellKey: k, layer: this.d.layer, error: String(err) });
+        return;
+      }
+    }
+    this.release(k, r.epoch);
+  }
+
+  /** Parked cells (evicted with a failed publish): renew, retry, release once published. */
+  private beatParked(now: number): void {
+    for (const [k, p] of this.parked) {
+      try {
+        if (now - p.renewedAt >= this.d.ttlMs / 3) {
+          if (!this.d.leases.renew('cell', k, this.d.layer, p.epoch, this.d.ttlMs)) {
+            this.parked.delete(k);
+            log('error', 'hubs.lease_lost', { cellKey: k, layer: this.d.layer, unpublished: true });
+            continue;
+          }
+          p.renewedAt = now;
+        }
+        if (!this.tryPublish(k, p.epoch, p.json)) {
+          this.parked.delete(k);
+          log('error', 'hubs.write_fenced', { cellKey: k, layer: this.d.layer, unpublished: true });
+          continue;
+        }
+        this.parked.delete(k);
+        this.release(k, p.epoch);
+      } catch (err) {
+        log('warn', 'hubs.publish_failed', { cellKey: k, layer: this.d.layer, error: String(err) });
+      }
     }
   }
+
+  /** Test/ops view: hub cells evicted whose lease is kept until their publish lands. */
+  parkedCells(): string[] { return [...this.parked.keys()]; }
 
   /** The presence beat: renew the origin leases (a third of the TTL), retry a failed publish,
    *  and report this layer's players per hub cell for the gateway's placement. `cells` = the
@@ -157,6 +250,7 @@ export class HubCellGuard implements CellGate {
   beat(cells: Iterable<string | undefined>): string[] {
     const now = this.now();
     const lost: string[] = [];
+    this.beatParked(now);
     for (const [k, r] of this.roles) {
       if (r.role !== 'origin') continue;
       try {
@@ -180,8 +274,20 @@ export class HubCellGuard implements CellGate {
     return lost;
   }
 
-  /** The world stops: hand every origin lease back (the docs were flushed before this). */
+  /** The world stops: hand every origin lease back (the docs were flushed before this). A cell
+   *  whose publish still fails keeps its lease, left to expire (header). */
   close(): void {
     for (const k of [...this.roles.keys()]) this.evicted(k);
+    this.beatParked(Number.NEGATIVE_INFINITY); // one last try (no renew: the process is going)
+    for (const k of this.parked.keys()) log('error', 'hubs.unpublished_at_close', { cellKey: k, layer: this.d.layer });
+    this.parked.clear();
   }
+}
+
+/** The epoch an own row was written under (CellStore stamps `hubEpoch`); 0 = unstamped. */
+function ownEpoch(json: string): number {
+  try {
+    const e = (JSON.parse(json) as { hubEpoch?: unknown }).hubEpoch;
+    return typeof e === 'number' && Number.isFinite(e) ? e : 0;
+  } catch { return 0; }
 }

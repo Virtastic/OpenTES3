@@ -274,6 +274,10 @@ export interface CellDoc {
   // OT3-381: content refs a CHARACTER opened by hand (lockpick, key), refKey -> charIds. Open for
   // them only; `locks` stays the shared state (the content default, or a script's / the peer's).
   unlocked?: Record<string, string[]>;
+  // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
+  // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
+  // doc's epoch is newer than it -- its publish failed).
+  hubEpoch?: number;
 }
 
 // OT3-278: a DELETED character's per-character rows in a cell doc (its container views, the
@@ -794,6 +798,8 @@ export class CellStore {
     // OT3-508: the doc and its pickup rows land together (a savepoint nests in a caller's tx).
     this.db.exec('SAVEPOINT cell_write');
     try {
+      const hubEpoch = this.gate?.writeEpoch?.(cellKey);
+      if (hubEpoch !== undefined) doc.hubEpoch = hubEpoch;
       const json = docJson(doc);
       metrics.persistDocBytes.observe({ store: 'cells' }, json.length);
       this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, json);

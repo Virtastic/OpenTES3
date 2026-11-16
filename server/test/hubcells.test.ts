@@ -147,6 +147,93 @@ test('CellStore with the gate: the copy never writes, and reloads the origin\'s 
   } finally { await c0.close(); await c1.close(); s0.close(); s1.close(); }
 });
 
+test('a failed publish is never lost to an eviction or a restart: the lease is kept and the newer own row wins', async () => {
+  const shared = tmp('omw-hub-');
+  const d0 = tmpDataDir();
+  const d1 = tmpDataDir();
+  const s0 = new LeaseStore(shared);
+  const s1 = new LeaseStore(shared);
+  let busy = false;
+  const publish = s0.publishCell.bind(s0);
+  s0.publishCell = (k, o, e, doc) => { if (busy) throw new Error('database is locked (SQLITE_BUSY)'); return publish(k, o, e, doc); };
+  const c0 = new CellStore(d0, true);
+  const c1 = new CellStore(d1, true);
+  let g0 = new HubCellGuard({ leases: s0, layer: L0, hubCells: [HUB], ttlMs: 60_000 });
+  const g1 = new HubCellGuard({ leases: s1, layer: L1, hubCells: [HUB], ttlMs: 60_000 });
+  c0.setCellGate(g0);
+  c1.setCellGate(g1);
+  const chest = (doc: { containers: Record<string, { items: unknown }> }) => doc.containers['c:2:0']?.items;
+  const sharedChest = () => chest(JSON.parse(s1.sharedCell(HUB)!.doc) as never);
+  try {
+    const o = await c0.get(HUB);
+    o.containers['c:2:0'] = { items: [{ id: 'iron_dagger', n: 1 }], stateSeq: 1 };
+    c0.markDirty(HUB);
+    await c0.flushAll();
+    assert.deepEqual(sharedChest(), [{ id: 'iron_dagger', n: 1 }]);
+
+    // A player takes the dagger; the own row is written, the publish hits SQLITE_BUSY.
+    busy = true;
+    o.containers['c:2:0'] = { items: [], stateSeq: 2 };
+    c0.markDirty(HUB);
+    await c0.flushAll();
+    assert.deepEqual(chest(ownRow(d0, HUB) as never), [], 'the own row has the take');
+    assert.deepEqual(sharedChest(), [{ id: 'iron_dagger', n: 1 }], 'the shared doc does not');
+    // The clean cell unloads before the beat retried: the lease is KEPT, not handed on.
+    assert.equal(c0.evictClean(HUB), true);
+    assert.deepEqual(g0.parkedCells(), [HUB]);
+    assert.equal(s1.holder('cell', HUB)?.owner, L0, 'still held by the layer with the unwritten doc');
+    const other = await c1.get(HUB);
+    assert.equal(g1.roleOf(HUB), 'copy', 'the next loader is a copy (refuses value moves), not the origin of a stale doc');
+    assert.equal(c1.evictClean(HUB), true);
+    void other;
+
+    // The same layer reloads it: its own row (stamped at the lease epoch) beats the older shared doc.
+    const back = await c0.get(HUB);
+    assert.deepEqual(chest(back), [], 'reloaded: the take is still there, no dagger back in the chest');
+    assert.deepEqual(g0.parkedCells(), [], 'origin again');
+    busy = false;
+    g0.beat([]);
+    assert.deepEqual(sharedChest(), [], 'the beat published it');
+
+    // Parked, then the beat lands the publish and releases.
+    busy = true;
+    back.containers['c:2:0'] = { items: [{ id: 'ash_yam', n: 1 }], stateSeq: 3 };
+    c0.markDirty(HUB);
+    await c0.flushAll();
+    assert.equal(c0.evictClean(HUB), true);
+    assert.deepEqual(g0.parkedCells(), [HUB]);
+    busy = false;
+    g0.beat([]);
+    assert.deepEqual(g0.parkedCells(), []);
+    assert.equal(s1.holder('cell', HUB), undefined, 'published, then released');
+    assert.deepEqual(sharedChest(), [{ id: 'ash_yam', n: 1 }]);
+    const next = await c1.get(HUB);
+    assert.equal(g1.roleOf(HUB), 'origin');
+    assert.deepEqual(chest(next), [{ id: 'ash_yam', n: 1 }], 'the next origin sees the latest state');
+    next.containers['c:2:0'] = { items: [], stateSeq: 4 };
+    c1.markDirty(HUB);
+    await c1.flushAll();
+    assert.equal(c1.evictClean(HUB), true);
+
+    // Shutdown with the publish failing: the lease is left to expire, and the layer restarting
+    // within the TTL picks its newer own row back up.
+    const again = await c0.get(HUB);
+    assert.deepEqual(chest(again), [], 'layer 0 loads layer 1\'s newer shared doc over its own older row');
+    busy = true;
+    again.containers['c:2:0'] = { items: [{ id: 'gold_001', n: 5 }], stateSeq: 5 };
+    c0.markDirty(HUB);
+    await c0.flushAll();
+    g0.close();
+    assert.equal(s1.holder('cell', HUB)?.owner, L0, 'not released with the shared doc behind');
+    busy = false;
+    g0 = new HubCellGuard({ leases: s0, layer: L0, hubCells: [HUB], ttlMs: 60_000 });
+    c0.setCellGate(g0);
+    assert.equal(c0.evictClean(HUB), true);
+    assert.deepEqual(chest(await c0.get(HUB)), [{ id: 'gold_001', n: 5 }], 'restarted: its own newer row');
+    assert.deepEqual(sharedChest(), [{ id: 'gold_001', n: 5 }], 'and published at load');
+  } finally { await c0.close(); await c1.close(); s0.close(); s1.close(); }
+});
+
 test('default path: a CellStore without the gate is untouched by any shared row', async () => {
   const shared = tmp('omw-hub-');
   const s = new LeaseStore(shared);
