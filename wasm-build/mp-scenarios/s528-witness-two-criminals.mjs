@@ -7,81 +7,135 @@
 // NPC overwrote each other: when the newer criminal paid, the witness forgot the older one's crime
 // too (pursuit and alarm gone), and when the older one paid, nothing calmed toward them. The peer
 // now keeps the witness's crime per criminal (mwmp/puppets.hpp noteWitnessCrime).
-//   1. A and B, both in Seyda Neen, each strike the same peaceful NPC once (hitn: an assault the
-//      peer judges as that avatar): the peer says the witness remembers TWO criminals;
-//   2. A serves the fine (the `jail` hook = the guard's "Go to jail": bounty forfeited, the server
-//      sends CrimeCleared for A's character);
-//   3. the peer says THAT witness forgave one paid crime with another still unpaid, and keeps
-//      remembering B's (no second forgiveness while B is still wanted).
+//
+// WHO GETS STRUCK, AND WHY (Morrowind.esm): Seyda Neen's three "imperial guard" refs (-2,-9:
+// #128965/6/7). The record is class Guard, Alarm 100, Fight 30 and RESPAWN-flagged, and no story
+// table names it, so forkrule.decide lets a player's blow land on the SHARED guard (no fork, no
+// private copy): every guard in the village sees the same assault. The first version struck
+// Darvame Hleran: Alarm 0 (vanilla raises no assault bounty without an Alarm 100 witness) and a
+// unique peaceful NPC, so each blow forked her into the striker's own copy, which no shared
+// witness sees (crime-law F6) -- no NPC could ever hold both crimes.
+// Why one after the other, and not two victims at once: canCommitCrimeAgainst refuses a victim
+// that is pursuing or fighting, and every Alarm 100 guard within fAlarmRadius of A's assault
+// pursues A. B therefore strikes once the guards have REACHED A (AiPursue ends at the arrest):
+// those guards stand beside A and B, they saw A's crime, and now see B's.
+//   1. A and B stand beside a guard; A strikes the nearest guard once (hitn: an assault the peer
+//      judges as A's avatar): A is wanted, the guards note A's crime and run to A;
+//   2. B strikes the nearest guard once: B is wanted, and a guard on the peer says it remembers
+//      TWO criminals: A's avatar and B's;
+//   3. A serves the sentence (the `jail` hook = the guard's "Go to jail": bounty forfeited, the
+//      server sends CrimeCleared for A's character);
+//   4. every guard that held both crimes forgives exactly one paid crime with another still
+//      unpaid, never a second one, and B's bounty does not drop.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time (needs an engine + peer bake).
 import assert from 'node:assert/strict';
-import { PEACEFUL, RETAIL, STEP, peerLines, pickShared, seydaPair, srvEvents } from './_phase.mjs';
+import { RETAIL, STEP, peerLines, rowOf, seydaPair, srvEvents } from './_phase.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
-const DMG = 2; // a blow, not a kill: the NPC must live to remember both
+const GUARD = 'imperial guard';
+const DMG = 2; // a blow, not a kill
 
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
 const REMEMBERS = /\[mp\] witness (\d+) remembers a crime of avatar (\d+) \((\d+) criminal\(s\)\)/;
 const FORGIVES = /\[mp\] witness (\d+) forgives a paid crime; still unpaid: (yes|no)/;
+const REACHED = /\[mp\] guard (\d+) reached wanted avatar (\d+)/;
 const matches = (ctx, re) => peerLines(ctx).map((l) => l.match(re)).filter(Boolean);
+const said = (ctx, re) => matches(ctx, re).map((m) => m[0]).join('\n    ') || 'none';
+
+/** Strikes the nearest guard from `c` until `c` is wanted (a guard still pursuing is no victim). */
+async function assault(ctx, c, tries = 6) {
+  for (let i = 0; i < tries; i++) {
+    await c.cmd(`hitn:${GUARD}:${DMG}`);
+    const until = Date.now() + 8_000;
+    while (Date.now() < until) {
+      if (await bountyOf(c) > 0) return;
+      await ctx.sleep(500);
+    }
+  }
+  throw new Error(`${c.name} struck "${GUARD}" ${tries} times and is not wanted\n  peer hits:\n    ${
+    peerLines(ctx).filter((l) => l.includes(`hit on peer: ${GUARD}`)).slice(-6).join('\n    ') || 'none'}`);
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const [a, b] = await seydaPair(ctx, ['wc-a', 'wc-b']);
-  const npc = await pickShared(ctx, [a, b], PEACEFUL);
-  ctx.log(`witness and victim: ${npc}`);
-  for (const c of [a, b]) assert.equal(await bountyOf(c), 0, `${c.name} starts clean`);
-
-  // 1. Both strike it. Each blow is an assault the peer commits as that avatar.
   for (const c of [a, b]) {
-    await c.cmd(`hitn:${npc}:${DMG}`);
-    await c.waitFor('Number(window.omw.state.bounty||"0") > 0', STEP, `${c.name} is wanted for the assault`);
+    await c.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(GUARD)}];return !!(r&&!r.dead&&r.guard);})()`,
+      60_000, `${c.name} sees a standing ${GUARD}`);
+    assert.equal(await bountyOf(c), 0, `${c.name} starts clean`);
   }
-  let witness = null;
-  const by = Date.now() + STEP;
-  while (Date.now() < by && witness === null) {
-    const two = matches(ctx, REMEMBERS).find((m) => Number(m[3]) >= 2);
-    if (two) witness = two[1];
+  // Both stand beside the same guard (it wanders up to 2000 u from its post): the victim of each
+  // blow is the guard nearest the striker, and every guard near them is in fAlarmRadius of both.
+  const g = await rowOf(a, GUARD);
+  await a.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y)},${Math.round(g.z + 8)}`);
+  await b.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y + 96)},${Math.round(g.z + 8)}`);
+  await ctx.sleep(4_000);
+
+  // 1. A strikes a guard: the peer notes A's crime on every guard that saw it.
+  await assault(ctx, a);
+  const bountyA = await bountyOf(a);
+  const firstNotes = Date.now() + STEP;
+  let avatarA = null;
+  while (Date.now() < firstNotes && avatarA === null) {
+    const m = matches(ctx, REMEMBERS)[0];
+    if (m) avatarA = m[2];
     else await ctx.sleep(1_000);
   }
-  if (witness === null) {
-    const seen = matches(ctx, REMEMBERS).map((m) => m[0]).join('\n    ') || 'none';
-    throw new Error(`no witness on the peer remembers both criminals (one crime overwrote the other?)\n  peer said:\n    ${seen}`);
-  }
-  ctx.log(`peer: witness ${witness} remembers both A's and B's crimes`);
-  const bountyB = await bountyOf(b);
+  if (avatarA === null) throw new Error(`A is wanted (${bountyA}) but no guard on the peer remembers the crime\n  peer said:\n    ${said(ctx, REMEMBERS)}`);
+  ctx.log(`A (avatar ${avatarA}) wanted for ${bountyA}; peer: ${said(ctx, REMEMBERS)}`);
+  // The guards that saw it pursue A; wait for them to reach A (the pursuit then ends), so B's
+  // blow lands on a guard that is neither pursuing nor fighting: an assault, not a scuffle.
+  const reachBy = Date.now() + 90_000;
+  while (Date.now() < reachBy && !matches(ctx, REACHED).some((m) => m[2] === avatarA)) await ctx.sleep(1_000);
+  ctx.log(`guards that reached A: ${said(ctx, REACHED)}`);
+  await ctx.sleep(3_000);
 
-  // 2. A pays (serves the time). The server owns the bounty and tells the peer A's crimes are paid.
+  // 2. B strikes a guard: a guard that saw A's crime now remembers B's as well.
+  assert.equal(await bountyOf(b), 0, 'B is wanted before striking anyone');
+  await assault(ctx, b);
+  const bountyB = await bountyOf(b);
+  let both = [];
+  let avatarB = null;
+  const by = Date.now() + STEP;
+  while (Date.now() < by) {
+    const notes = matches(ctx, REMEMBERS);
+    const ofA = new Set(notes.filter((m) => m[2] === avatarA).map((m) => m[1]));
+    const ofB = notes.filter((m) => m[2] !== avatarA && ofA.has(m[1]) && Number(m[3]) >= 2);
+    if (ofB.length) {
+      avatarB = ofB[0][2];
+      both = [...new Set(ofB.filter((m) => m[2] === avatarB).map((m) => m[1]))];
+      break;
+    }
+    await ctx.sleep(1_000);
+  }
+  if (!both.length) {
+    throw new Error(`no guard on the peer remembers both A's and B's crimes (one crime overwrote the other, or B's went unseen)\n  peer said:\n    ${said(ctx, REMEMBERS)}`);
+  }
+  ctx.log(`peer: guard(s) ${both.join(', ')} remember both A's (avatar ${avatarA}) and B's (avatar ${avatarB}) crimes; B wanted for ${bountyB}`);
+
+  // 3. A pays (serves the time). The server owns the bounty and tells the peer A's crimes are paid.
   await a.cmd('jail');
   await a.waitFor('window.omw.state.bounty === "0"', 150_000, 'A served the sentence (bounty forfeited)');
-  try {
-    await (async () => {
-      const until = Date.now() + STEP;
-      while (Date.now() < until) {
-        if (peerLines(ctx).some((l) => l.includes('[mp] peer CrimeCleared'))) return;
-        await ctx.sleep(1_000);
-      }
-      throw new Error('the peer never heard CrimeCleared for A');
-    })();
-  } catch (e) {
+  const heard = Date.now() + STEP;
+  while (Date.now() < heard && !peerLines(ctx).some((l) => l.includes('[mp] peer CrimeCleared'))) await ctx.sleep(1_000);
+  if (!peerLines(ctx).some((l) => l.includes('[mp] peer CrimeCleared'))) {
     const drops = srvEvents(ctx, 'quest.crime_drop_refused').map((x) => JSON.stringify(x)).join(' | ') || 'none';
-    throw new Error(`${e.message}\n  refused drops: ${drops}`);
+    throw new Error(`the peer never heard CrimeCleared for A\n  refused drops: ${drops}`);
   }
 
-  // 3. That witness forgives A's crime and still holds B's.
+  // 4. Each guard that held both forgives A's crime and still holds B's.
   const until = Date.now() + STEP;
-  let forgiven = null;
-  while (Date.now() < until && forgiven === null) {
-    forgiven = matches(ctx, FORGIVES).find((m) => m[1] === witness) ?? null;
-    if (forgiven === null) await ctx.sleep(1_000);
+  const forgivenBy = () => matches(ctx, FORGIVES).filter((m) => both.includes(m[1]));
+  while (Date.now() < until && new Set(forgivenBy().map((m) => m[1])).size < both.length) await ctx.sleep(1_000);
+  await ctx.sleep(5_000); // and nothing more: a second forgiveness would be B's unpaid crime
+  for (const w of both) {
+    const lines = forgivenBy().filter((m) => m[1] === w);
+    assert.ok(lines.length, `guard ${w} never settled A's paid crime\n  peer said:\n    ${said(ctx, FORGIVES)}`);
+    assert.equal(lines[0][2], 'yes', `guard ${w} forgot B's unpaid crime along with A's paid one`);
+    assert.equal(lines.length, 1, `guard ${w} settled a second crime while B never paid: ${lines.map((m) => m[0]).join(' | ')}`);
   }
-  assert.ok(forgiven, `witness ${witness} never settled A's paid crime`);
-  assert.equal(forgiven[2], 'yes', `witness ${witness} forgot B's unpaid crime along with A's paid one`);
-  await ctx.sleep(5_000);
-  const again = matches(ctx, FORGIVES).filter((m) => m[1] === witness);
-  assert.equal(again.length, 1, `witness ${witness} settled a second crime while B never paid: ${again.map((m) => m[0]).join(' | ')}`);
   assert.ok(await bountyOf(b) >= bountyB, `B's bounty dropped (${bountyB} -> ${await bountyOf(b)}) though only A paid`);
   for (const c of [a, b]) assert.deepEqual(c.luaErrors(), [], `${c.name}: no Lua error along the way`);
-  ctx.log(`PASS: A paid, witness ${witness} still remembers B's crime (B's bounty ${await bountyOf(b)})`);
+  ctx.log(`PASS: A paid, guard(s) ${both.join(', ')} forgave A only and still remember B's crime (B's bounty ${await bountyOf(b)})`);
 }
