@@ -1419,7 +1419,7 @@ export class Social {
    *  gets the follow prompt (PartyFollowPrompt, summon: true) and, on yes, the server takes the
    *  fare from THEM (they travel) and moves them to the summoner's live spot, exactly as a
    *  group-travel follow. Refused: off, not in your party, offline, either side in combat,
-   *  jailed or downed, the summoner in chargen or a [social] summonDenyCells cell, and within
+   *  jailed, downed or in character creation, the summoner in a chargen or [social] summonDenyCells cell, and within
    *  the summoner's cooldown. All of it is checked again when the answer arrives. */
   summonRequest(player: Player, targetAcct: AccountKey | undefined): SocialFailure | 'ok' {
     const rules = this.d.summon;
@@ -1447,6 +1447,9 @@ export class Social {
 
   /** Why this player may not take part in a summon right now (either end), or undefined. */
   private summonBlocked(p: Player): SocialFailure | undefined {
+    // Either end in character creation (the prison ship, the Census office): a summon would pull
+    // a new character out of chargen, or into it.
+    if (p.inChargen === true || (p.cellKey !== undefined && isChargenCell(p.cellKey))) return 'not_allowed';
     if (this.d.inCombat?.(p)) return 'in_combat';
     if (this.d.jailed?.(p)) return 'jailed';
     if (this.d.downed?.(p)) return 'in_combat';

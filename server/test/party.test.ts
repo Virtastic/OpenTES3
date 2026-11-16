@@ -243,6 +243,20 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
   (a as { cellKey: string }).cellKey = 'Dagoth Ur, Outer Facility';
   assert.equal(w.social.summonRequest(a, 'b'), 'no_teleport');
   (a as { cellKey: string }).cellKey = 'Balmora, Guild of Mages';
+  // The TARGET in character creation (a member who started a new character) is never pulled out.
+  (b as { inChargen?: boolean }).inChargen = true;
+  assert.equal(w.social.summonRequest(a, 'b'), 'not_allowed', 'the target is in chargen');
+  (b as { inChargen?: boolean }).inChargen = false;
+  const bCell = (b as { cellKey?: string }).cellKey;
+  (b as { cellKey?: string }).cellKey = 'Imperial Prison Ship';
+  assert.equal(w.social.summonRequest(a, 'b'), 'not_allowed', 'the target stands in a chargen cell');
+  (b as { cellKey?: string }).cellKey = bCell;
+  assert.equal(w.social.summonRequest(a, 'b'), 'ok');
+  // ... and checked again at the answer.
+  (b as { inChargen?: boolean }).inChargen = true;
+  assert.equal(w.social.partyFollow(b, 'a'), 'not_allowed', 'the target entered chargen before answering');
+  (b as { inChargen?: boolean }).inChargen = false;
+  now += 300_000;
   assert.equal(w.social.summonRequest(a, 'b'), 'ok');
   const prompt = (w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowPrompt').at(-1)?.body;
   assert.deepEqual(prompt, { leaderAcct: 'a', leaderName: 'a', fare: 50, summon: true });
