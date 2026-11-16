@@ -8,7 +8,7 @@
 // file also means this process owns something it is allowed to roll back — see the
 // fallback ladder in config.ts, which is what stops a bad save from bricking a boot.
 
-import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { DASHBOARD_FILE, snapshotNames, checkDashboardTree } from '../../config';
@@ -68,7 +68,13 @@ function writeTree(dataDir: string, next: Tree): SaveResult {
     // Temp file + rename: a crash mid-write leaves the previous file intact rather than a
     // half-written one, which the boot ladder would then have to rescue us from.
     const tmp = `${path}.tmp`;
-    writeFileSync(tmp, header() + stringify(next), 'utf8');
+    // OWNER-ONLY (0600), like config.toml and the setup token: this file can carry SSO client
+    // secrets from the wizard and the generated invite code (OT3-700), and the data dir sits on
+    // a shared host. writeFileSync's default (0666 & ~umask) left it 0644, readable by every
+    // user on the box. The mode applies to a NEW file only, so chmod the temp file explicitly
+    // in case a stale .tmp survived a crash; the rename keeps it.
+    writeFileSync(tmp, header() + stringify(next), { encoding: 'utf8', mode: 0o600 });
+    chmodSync(tmp, 0o600);
     renameSync(tmp, path);
     return { ok: true };
   } catch (err) {
