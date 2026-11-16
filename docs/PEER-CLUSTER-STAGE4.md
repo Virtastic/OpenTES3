@@ -315,3 +315,44 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    sweep that measures the trigger.
 8. Postgres/Redis behind the same lease and store interfaces (only when layers leave one box):
    not built, by design; the migration path is section 9.
+
+## 9. Postgres/Redis: the migration path (not built, by design)
+
+Deferred until layers must leave one box (section 3, option 3). Nothing in slices 1-7 needs it
+on one VPS, and SQLite WAL in the shared dir is proven there. When the trigger comes:
+
+- **What moves, what stays.** Everything in the "Shared? yes" rows of section 2 moves to
+  Postgres: accounts/identities/tickets/bans, `players.db` (docs, `player_facts`, snapshots),
+  `social.sqlite`, the `trades.db` ledger, and `leases.db` (`leases`, `hub_cells`, `hub_load`).
+  A layer's own `world/world.db` (non-hub cell docs, kill tallies, intents) stays local SQLite:
+  it has exactly one writer by construction. Presence, the cross-layer mailbox
+  (`layerrelay.db`) and `hub_load` are ephemeral and go to Redis/Valkey (or NATS), not Postgres.
+- **The seams already exist.** Callers use `LeaseStore` (`acquire/renew/release/owns/fenced/
+  publishCell/sharedCell/reportHubLoad/hubLoads`), `PlayerStore` (with `setWriteFence`),
+  `SocialStore` and `LayerRelay`; none of them reaches SQLite directly. Each gets a second
+  implementation behind the same method set, chosen by config. The methods are synchronous
+  today (node:sqlite); the network stores make them async, so the callers' fence/flush paths
+  (layerguard, hubcells, the presence beat, `PlayerStore.stage`) become `await`s. That
+  conversion is the bulk of the work, and is mechanical.
+- **Leases.** One `leases` table, the same columns. `acquire` = `INSERT ... ON CONFLICT DO
+  UPDATE ... WHERE owner = $me OR expires_at <= now() RETURNING epoch` in one statement (or
+  `SELECT ... FOR UPDATE` then update); the epoch rule (+1 on a change of holder, kept on
+  release) is unchanged. Redis instead: `SET key owner NX PX ttl` plus `INCR epoch:<key>` in
+  one Lua script; it is only safe with the fence below, so Postgres is the default.
+- **Fencing becomes atomic.** With the character docs and the leases in ONE Postgres, the
+  account fence moves inside the write: `UPDATE players SET doc = $1 WHERE key = $2 AND EXISTS
+  (SELECT 1 FROM leases WHERE scope = 'account' AND key = $acct AND owner = $layer AND epoch =
+  $epoch)`. That closes the residual window section 7 documents for SQLite (a read of
+  leases.db before the players.db commit). `publishCell` is already one transaction and
+  stays so.
+- **Cross-file intents.** `persist/atomic.ts` (cell doc in world.db + character doc in
+  players.db) keeps its write-ahead intent; only its second step targets Postgres. A hub cell's
+  doc moves wholly into Postgres (`hub_cells`), so a hub value move becomes one Postgres
+  transaction and needs no intent.
+- **Data move.** A one-off offline copy per store (stop the stack, `sqlite3 .dump`-style export,
+  load, compare row counts and doc hashes), rehearsed on a copy of real data under the restore
+  drill (docs/OPS-RECOVERY.md); SQLite stays the fallback until a playtest on Postgres shows no
+  regressions. No dual-write period: every store has one writer path, swapped at a restart.
+- **Ops.** Backups switch from file copies to `pg_dump`/WAL archiving; the hourly off-box ship
+  and the restore drill keep their shape. Redis needs no backup (it holds nothing that is not
+  rebuilt within one presence beat).
