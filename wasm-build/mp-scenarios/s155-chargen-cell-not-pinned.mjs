@@ -53,6 +53,14 @@ export default async function run(ctx) {
   // 3 s walk into a desk covers 0 (#119: 0/0/21/21 with divergence 0 and no snap, green in
   // #115 at 15/37/31/41). A pin shows as divergence > 32 or a selfSnap; a free player who
   // covered 15 u in some direction is free.
+  // THE VOID IS NOT A PIN. --start (and every void reset after it) used findInteriorPosition,
+  // which took Seyda Neen's PrisonMarker -- a Door record into this cell, sorted first in
+  // -2,-9 -- and its destination (-67, 341, 192) lies outside the office's rooms: A fell, the
+  // engine put A back on the same spot every ~1.2 s, and the walks measured 0 u (be3e844c
+  // sweep: 0/0/0/0, divergence 0, no snap, 69 "falling into the void" lines). Say so by name
+  // before the pin verdict.
+  const voids = a.logMatches(/falling into the void/).length;
+  assert.equal(voids, 0, `A spawned in the void: ${voids} "falling into the void" resets (findInteriorPosition picked a spot outside the office)`);
   const snapped = String(await a.eval("window.omw.state.selfSnap||''")) !== '';
   const pinned = maxDiv > 32 || snapped || !(moved >= 15);
   if (pinned) {
