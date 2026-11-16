@@ -9,6 +9,12 @@
 //   162: the dialogue lock was released on the Dialogue -> Barter edge. Since OT3-155 a
 //        conversation is not a lock (s61 retired, s202): B's dlg: mid-trade is GRANTED, and
 //        A's conversation is still held through the trade window (B joining does not end it).
+// THE MERCHANT MUST BE ONE WHO TALKS. The first shared record in the sorted cell list at the
+// Seyda Neen start is "chargen boat guard 1", whose CharGenBoatNPC reads OnActivate and returns:
+// as in single player he never opens a dialogue window, so the client lets the granted lock go
+// ("no window opened within 1 s of the grant", why=noopen) and B read granted=false -- a stale
+// target, not a refusal (the server granted every request: quests.dialogue_hold hold=true).
+// A therefore tries the shared NPCs in order and keeps the first whose Dialogue window opens.
 // Trades go through the barter:sell: hook (player.lua -> global.lua mpTestBarter): one item
 // into the merchant's inventory, the purse down by its value, exactly what the trade window
 // does on a client that can click it.
@@ -51,15 +57,28 @@ export default async function run(ctx) {
   const [na, nb] = await Promise.all([npcsOf(a), npcsOf(b)]);
   const shared = na.filter((r) => nb.includes(r));
   assert.ok(shared.length > 0, 'no NPC record is present in both clients\' cells');
-  const npc = shared[0];
-  ctx.log(`trading with "${npc}"`);
 
   await a.cmd(`give:${ITEM}`);
   await ctx.sleep(500);
 
-  // A talks, then opens the trade window from the conversation.
-  await a.cmd(`dlg:${npc}`);
-  await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, 'A holds the dialogue lock');
+  // A talks, then opens the trade window from the conversation. Only an NPC whose Dialogue
+  // window really opens will do (see the header: a script reading OnActivate takes the click).
+  let npc = null;
+  for (const cand of shared.slice(0, 6)) {
+    await a.cmd(`dlg:${cand}`);
+    try {
+      await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `A holds the dialogue lock on "${cand}"`);
+      await a.waitFor('window.omw.state.uiMode === "Dialogue"', 10_000, `"${cand}" opened a Dialogue window`);
+      npc = cand;
+      break;
+    } catch (e) {
+      ctx.log(`"${cand}" does not talk (${String(e.message).split('\n')[0]}): next`);
+      await a.cmd('dlg:release');
+      await ctx.sleep(1000);
+    }
+  }
+  assert.ok(npc, `none of the shared NPCs opened a conversation: ${JSON.stringify(shared.slice(0, 6))}`);
+  ctx.log(`trading with "${npc}"`);
   await a.cmd(`barter:open:${npc}`);
   await a.waitFor('(window.omw.state.barterGold||"") !== ""', STEP, 'A opened a barter window');
   const goldBefore = await goldOf(a);
