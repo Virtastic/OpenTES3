@@ -1380,8 +1380,9 @@ M.handlers = {
         print(string.format('[mp] downed: #%s down (bleed %.0f s, safety %.0f s, body=%s)', tostring(id),
             (tonumber(data.bleedMs) or 0) / 1000, d.deadline - now, tostring(o ~= nil)))
     end,
-    -- The stand-up itself is AvatarResurrect (to the peer holding the cell); this only lets go of
-    -- the down on every peer, so a peer that does not get the resurrect forgets it as well.
+    -- The stand-up itself is AvatarResurrect, sent to every peer (OT3-501: each of them laid its
+    -- body of the player down above, and only the resurrect stands one up); this lets go of the
+    -- down on every peer.
     MP_PlayerRevived = function(data)
         if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
         M.downedClear(data.id, 'revived')

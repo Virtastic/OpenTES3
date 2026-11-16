@@ -512,3 +512,17 @@ test('on the wire: a peer\'s own avatar standing in another slot\'s cell neither
   await until('failover', () => server.world.holderOf('1,1') === other.playerId, 15_000);
   assert.equal(server.world.holderOf('2,2'), other.playerId, 'the cluster moved as a whole, by the map');
 });
+
+test('on the wire: a revive or respawn stands the avatar up on every peer, not only the cell\'s', async (t) => {
+  const { server, peers, join, slotOf } = await clusterWorld(t, 2);
+  const p = await join('Fallen', '1,1', mid(1), mid(1));
+  await until('held', () => slotOf('1,1') !== undefined);
+  // PlayerDowned reaches every peer (each lays its body of the player down)...
+  server.api.sendEvent(p.playerId!, 'PlayerResurrect', { cellKey: '1,1', x: mid(1), y: mid(1), z: 0, restoreHp: true });
+  // ...so the stand-up must too: the peer that does not hold 1,1 kept a corpse otherwise.
+  for (const peer of peers) {
+    const ev = (await peer.waitEvent('AvatarResurrect', undefined, 5_000)).value as { id: number; cellKey: string };
+    assert.equal(ev.id, p.playerId);
+    assert.equal(ev.cellKey, '1,1');
+  }
+});

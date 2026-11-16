@@ -758,7 +758,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           victim.resurrectedAt = victim.respawnAt = Date.now();
           victim.avatarDead = false; // the respawn's refill must flow (a corpse is not healed)
           victim.peerStatsAt = undefined;
-          peerForImpl(victim.cellKey)?.peer.sendEvent('AvatarResurrect', { id: target, ...(body as object) });
+          // OT3-501: EVERY peer, not only the one that holds the cell. A down lays the body down
+          // on every region / cluster peer (PlayerDowned goes to them all, avatars.lua), and only
+          // this message stands one up (the engine's resurrect; PlayerRevived just forgets the
+          // down). Sent to the cell's peer alone, every other engine kept a corpse of the player,
+          // and the first of them to become their canonical peer (a border crossing, a cluster
+          // handover) reported hp 0 for a player who was up and walking.
+          for (const pr of allPeersImpl()) pr.peer.sendEvent('AvatarResurrect', { id: target, ...(body as object) });
         }
       }
     },
