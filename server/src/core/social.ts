@@ -121,6 +121,8 @@ export const PARTY_MAX = 6;
 const FINDER_MAX = 10;
 /** OT3-79: how long a "follow the leader?" prompt stays answerable. */
 export const FOLLOW_TTL_MS = 60_000;
+/** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
+export const PARTY_TRAVEL_WINDOW_MS = 15_000;
 
 /** How long a presence row stays believable without a refresh. Comfortably longer than the
  *  heartbeat, so a hiccup does not blink everyone offline, and short enough that a world which
@@ -1055,7 +1057,9 @@ export class Social {
         const from = str('acct');
         const r = this.acceptInvite(player, from);
         if (r.ok) {
-          player.lastDoorAt = Date.now(); // #394: the teleport this asks for is explained (#361)
+          // #394/OT3-579: the teleport this asks for is explained (#361), but only a landing on the
+          // host's spot (serverMove), not any jump for the next seconds (lastDoorAt).
+          player.serverMove = { cellKey: r.cellKey, x: r.x, y: r.y, z: r.z, at: Date.now() };
           player.peer.sendEvent('InviteAccepted', { cellKey: r.cellKey, x: r.x, y: r.y, z: r.z });
         } else {
           this.reply(player, 'InviteAccept', false, r.reason);
@@ -1080,6 +1084,11 @@ export class Social {
     if (this.d.store.blockedEitherWay(player.accountKey, fromAcct)) return { ok: false, reason: 'blocked' };
     const host = this.onlinePlayer(fromAcct);
     if (!host || !host.cellKey || !host.pose) return { ok: false, reason: 'not_online' };
+    // OT3-579: an accepted invite is a teleport to the host, so it obeys the summon rules: neither
+    // end in chargen, combat, jail or downed, and the host's cell must take arrivals.
+    const why = this.summonBlocked(player) ?? this.summonBlocked(host);
+    if (why) return { ok: false, reason: why };
+    if (this.summonDenied(host.cellKey)) return { ok: false, reason: 'no_teleport' };
     this.d.store.removeInvite(fromAcct, player.accountKey);
     return { ok: true, cellKey: host.cellKey, x: host.pose.x, y: host.pose.y, z: host.pose.z };
   }
@@ -1397,6 +1406,12 @@ export class Social {
     const me = player.accountKey;
     const party = this.d.store.partyOf(me);
     if (!party || party.leader !== me || !from) return;
+    // OT3-579: the leader must really have left `from` a moment ago (the server's own record of
+    // its last accepted cell change). Otherwise any leader could name a member's cell and pull
+    // that member to wherever the leader stands, anywhere, any time.
+    const left = player.cellChangedAt;
+    if (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
+        || this.d.now() - left > PARTY_TRAVEL_WINDOW_MS) return;
     fare = Math.max(0, Math.min(Math.round(fare), 100_000));
     const expires = this.d.now() + FOLLOW_TTL_MS;
     for (const m of party.members) {
@@ -1425,18 +1440,20 @@ export class Social {
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
     const leader = this.onlinePlayer(leaderAcct);
     if (!leader?.cellKey || !leader.pose) return 'not_online';
-    if (offer.summon) { // OT3-450: everything that held at the ask must still hold at the answer
-      if (!this.d.summon?.enabled) return 'disabled';
-      const why = this.summonBlocked(leader) ?? this.summonBlocked(player);
-      if (why) return why;
-      if (this.summonDenied(leader.cellKey)) return 'no_teleport';
-    }
+    // OT3-450: everything that held at the ask must still hold at the answer. OT3-579: a group
+    // travel follow is the same teleport, so the same rules apply to it (both ends, and the
+    // destination cell).
+    if (offer.summon && !this.d.summon?.enabled) return 'disabled';
+    const why = this.summonBlocked(leader) ?? this.summonBlocked(player);
+    if (why) return why;
+    if (this.summonDenied(leader.cellKey)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
       paid = fare; fare = 0;
     }
-    player.lastDoorAt = Date.now(); // the teleport this asks for is explained (#361)
+    // The teleport this asks for is explained (#361), only as a landing on the leader's spot.
+    player.serverMove = { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, at: Date.now() };
     player.peer.sendEvent('PartyFollowGo', {
       cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare,
       ...(paid > 0 ? { paid } : {}),

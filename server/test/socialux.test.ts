@@ -238,7 +238,10 @@ test("accepting a same-world invite returns the inviter's live position", () => 
   assert.equal(w.store.hasInvite('ada', 'bob', w.clock), false, 'the invite must be consumed');
   // #394: the teleport this asks for must count as explained, or #361 refuses a friend
   // accepting from >1024 u away in the same exterior cell and rubber-bands them.
-  assert.ok(bob.lastDoorAt !== undefined && Date.now() - bob.lastDoorAt < 1000, 'the accept stamps lastDoorAt');
+  // OT3-579: as a landing on the inviter's spot only (serverMove), not a blanket lastDoorAt.
+  assert.ok(bob.serverMove !== undefined && Date.now() - bob.serverMove.at < 1000, 'the accept stamps serverMove');
+  assert.equal(bob.serverMove.cellKey, ada.cellKey);
+  assert.equal(bob.lastDoorAt, undefined);
   w.close();
 });
 

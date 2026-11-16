@@ -159,6 +159,26 @@ test('social: accepting an invite yields the host position to travel to', () => 
   w.close();
 });
 
+test('social: an invite accept obeys the summon rules and explains only the landing on the host (OT3-579)', () => {
+  const w = world();
+  const alice = w.add('alice', 'Alice', { cellKey: 'Imperial Prison Ship' }); // chargen
+  const bob = w.add('bob', 'Bob', { cellKey: '-3,-2' });
+  w.store.addFriend('alice', 'bob', w.now());
+  assert.equal(w.social.invite(alice, 'bob'), 'ok');
+  // Before: friendship alone moved bob anywhere the host stood, chargen included.
+  const r1 = w.social.acceptInvite(bob, 'alice');
+  assert.equal(r1.ok, false, 'no teleport into a chargen cell');
+  (alice as { cellKey: string }).cellKey = '-2,-9';
+  (bob as { inChargen?: boolean }).inChargen = true;
+  assert.equal(w.social.acceptInvite(bob, 'alice').ok, false, 'no teleport out of chargen');
+  (bob as { inChargen?: boolean }).inChargen = false;
+  w.social.handleEvent(bob, 'InviteAccept', new Map([['acct', 'alice']]) as never);
+  assert.equal(w.events('bob', 'InviteAccepted').length, 1);
+  assert.equal((bob as { lastDoorAt?: number }).lastDoorAt, undefined, 'no blanket jump explanation');
+  assert.equal((bob as { serverMove?: { cellKey: string } }).serverMove?.cellKey, '-2,-9');
+  w.close();
+});
+
 test('social: a reconnect inside the grace window never shows the player as offline', async () => {
   const w = world();
   const alice = w.add('alice', 'Alice');

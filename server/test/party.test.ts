@@ -42,6 +42,12 @@ function world(store = new SocialStore(':memory:'), extra: Partial<ConstructorPa
   return { store, social, add, players, sent, journals, lastParty, stop: () => social.stop() };
 }
 
+/** The server accepted `p`'s cell change out of `from` just now (connection.ts handleCellChange). */
+function travelled(p: Player, from: string, at = 1_700_000_000_000): void {
+  (p as { prevCellKey?: string }).prevCellKey = from;
+  (p as { cellChangedAt?: number }).cellChangedAt = at;
+}
+
 function join(w: ReturnType<typeof world>, leader: Player, who: Player): void {
   assert.equal(w.social.partyInvite(leader, who.accountKey), 'ok');
   assert.equal(w.social.partyAccept(who, leader.accountKey), 'ok');
@@ -163,6 +169,7 @@ test('group travel: the leader takes the strider; members in the cell are offere
   assert.equal((w.sent.get('c') ?? []).filter((e) => e.name === 'PartyFollowPrompt').length, 0);
   (a as { cellKey: string }).cellKey = '-3,-2'; // landed in Balmora
   (a as { pose: unknown }).pose = { x: -20000, y: -10000, z: 500 };
+  travelled(a, '-2,-9');
   w.social.partyTravel(a, '-2,-9', 20);
   const prompt = (who: string) => (w.sent.get(who) ?? []).find((e) => e.name === 'PartyFollowPrompt')?.body;
   assert.deepEqual(prompt('b'), { leaderAcct: 'a', leaderName: 'a', fare: 20 });
@@ -197,6 +204,7 @@ test('group travel: the server takes the fare before it sends a follower; one wh
   for (const p of [b, c]) (p as { cellKey: string }).cellKey = '-2,-9';
   (a as { cellKey: string }).cellKey = '-3,-2';
   (a as { pose: unknown }).pose = { x: -20000, y: -10000, z: 500 };
+  travelled(a, '-2,-9');
   w.social.partyTravel(a, '-2,-9', 20);
   assert.equal(w.social.partyFollow(b, 'a'), 'ok');
   assert.equal(purse.get('b'), 30, 'the fare left the server copy');
@@ -500,4 +508,52 @@ test('OT3-336: a ban message names the appeal path', async () => {
   const { banDetail } = await import('../src/net/connection.js');
   assert.match(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
   assert.match(banDetail('x'), /appeal to the server operators\.$/);
+});
+
+test('group travel trusts only a real cell change; a follow obeys the summon rules and explains only the landing (OT3-579)', () => {
+  let now = 1_700_000_000_000;
+  const fighting = new Set<string>();
+  const w = world(new SocialStore(':memory:'), {
+    now: () => now,
+    inCombat: (p) => fighting.has(p.accountKey),
+    summon: { enabled: false, fareGold: 0, cooldownMs: 0, denyCells: ['Dagoth Ur'] },
+  });
+  const a = w.add('a'); const b = w.add('b');
+  join(w, a, b);
+  const prompts = () => (w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowPrompt').length;
+  // The exploit: the leader never left b's cell but claims it did, to pull b to wherever a stands.
+  (b as { cellKey: string }).cellKey = '-2,-9';
+  (a as { cellKey: string }).cellKey = 'Dagoth Ur, Outer Facility';
+  (a as { pose: unknown }).pose = { x: 1, y: 2, z: 3 };
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(prompts(), 0, 'no cell change out of -2,-9: no follow offer');
+  travelled(a, '-3,-2', now); // a real change, but out of some other cell
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(prompts(), 0, 'the change was not out of the named cell');
+  travelled(a, '-2,-9', now - 60_000); // out of b's cell, but long ago
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(prompts(), 0, 'a stale cell change does not explain a travel');
+  // A real travel into a cell that refuses arrivals: offered, but the follow is refused.
+  travelled(a, '-2,-9', now);
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(prompts(), 1);
+  assert.equal(w.social.partyFollow(b, 'a'), 'no_teleport', 'the destination denies arrivals');
+  // Into an ordinary cell, but the follower is fighting: refused (it ran only for summons before).
+  (a as { cellKey: string }).cellKey = '-3,-2';
+  travelled(a, '-2,-9', now);
+  w.social.partyTravel(a, '-2,-9', 0);
+  fighting.add('b');
+  assert.equal(w.social.partyFollow(b, 'a'), 'in_combat');
+  fighting.delete('b');
+  w.social.partyTravel(a, '-2,-9', 0);
+  (b as { inChargen?: boolean }).inChargen = true;
+  assert.equal(w.social.partyFollow(b, 'a'), 'not_allowed', 'chargen is never left by a follow');
+  (b as { inChargen?: boolean }).inChargen = false;
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(w.social.partyFollow(b, 'a'), 'ok');
+  assert.equal((b as { lastDoorAt?: number }).lastDoorAt, undefined, 'no blanket jump explanation');
+  assert.deepEqual({ ...(b as { serverMove?: Record<string, unknown> }).serverMove, at: 0 },
+    { cellKey: '-3,-2', x: 1, y: 2, z: 3, at: 0 }, 'only the landing on the leader is explained');
+  now += 1;
+  w.stop(); w.store.close();
 });

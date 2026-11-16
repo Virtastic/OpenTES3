@@ -1951,7 +1951,7 @@ export class Connection implements Peer {
     if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
         && this.cellLoadRefused(player, oldCell, cellKey)) return;
     if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey);
-    if (oldCell !== undefined && oldCell !== cellKey) player.prevCellKey = oldCell;
+    if (oldCell !== undefined && oldCell !== cellKey) { player.prevCellKey = oldCell; player.cellChangedAt = Date.now(); }
     // OT3-205: SimReady is per REGION. Crossing into a region whose peer is not up (or back
     // into one that is) changes the answer, and the join-time answer was for the default region.
     if (!this.isSystem && this.ctx.simReady && oldCell !== cellKey) {

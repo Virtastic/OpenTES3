@@ -64,6 +64,8 @@ export interface Player {
   // The cell before the last cell change: a travel fare's purse delta is sent as the window
   // closes, one frame after the strider has already moved the player (worldstate.ts).
   prevCellKey?: string;
+  // OT3-579: when that last cell change was accepted (party travel must follow a real one).
+  cellChangedAt?: number;
   // Declared at Hello. Only a client that can actually simulate a cell's actors is eligible
   // to hold authority for one; see Authority.bestCandidate.
   simulatesActors?: boolean;
