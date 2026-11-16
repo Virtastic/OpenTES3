@@ -26,7 +26,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { adminApi } from './_gateway.mjs';
 import { drown } from './_death.mjs';
-import { focus } from './_realfight.mjs';
+import { focus, swingUntil } from './_realfight.mjs';
 import { avatarRules } from './_probe.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -85,31 +85,6 @@ async function walkSomewhere(c, minDist = 80) {
   }
   throw last;
 }
-// WALK at a mark, as a player does. On a production-shaped server the relay sting is refused
-// (combat_hit_refused: a client may not author hits), so a wandering creature is not going to
-// come to us -- and a hop-and-settle approach (30 s a leg) loses to a scrib on the move
-// (fresh22: 2 swings in 3 minutes). Walking is announced continuously and the avatar follows
-// the inputs live; six short legs, re-aimed each time.
-async function walkToward(ctx, c, target, within = REACH, legs = 4, whereAmI = () => poseOf(c)) {
-  for (let i = 0; i < legs; i++) {
-    // CONVERGED FIRST: the heading is computed here but executed by the avatar from ITS
-    // spot; with the body 300 u behind (fresh31: div 318 at swing 1) the two walk apart
-    // until reconciliation snaps everything back. Let the body catch up to the avatar.
-    await c.waitFor('Number(window.omw.state.selfDivergence||999) < 40', 8_000, 'converged before the leg').catch(() => {}); // 8 s: at 20 s a six-leg approach ate two minutes (fresh35: one swing in 180 s)
-    const me = await whereAmI();
-    const dx = target.x - me.x, dy = target.y - me.y, d = Math.hypot(dx, dy);
-    if (d <= within) return true;
-    const ms = Math.min(1500, Math.max(500, Math.round(d * 10))); // short legs keep the body and its avatar close
-    // walk: is body-relative (0,1 = forward): face the mark, then walk forward (fresh23 marched
-    // 2000 u the wrong way on world-space axes).
-    await c.cmd(`face:${Math.round(target.x)},${Math.round(target.y)},${Math.round((target.z ?? me.z) + 20)}`);
-    await ctx.sleep(300);
-    await c.cmd(`walk:0,1,${ms}`);
-    await ctx.sleep(ms + 600);
-  }
-  const me = await whereAmI();
-  return Math.hypot(target.x - me.x, target.y - me.y) <= within;
-}
 async function hopTo(ctx, c, x, y, z) {
   for (let leg = 0; leg < 12; leg++) {
     const at = await poseOf(c);
@@ -157,6 +132,14 @@ const puppetOf = (id) => `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.str
 const corpseHas = (netId, itemId, n) =>
   `(JSON.parse(window.omw.state.containerItems||"{}")["n:${netId}"]||{})[${JSON.stringify(itemId)}] === ${n}`
   + (n === 0 ? ` || !((JSON.parse(window.omw.state.containerItems||"{}")["n:${netId}"]||{})[${JSON.stringify(itemId)}])` : '');
+
+// The pack's count of an item, read fresh (the count: hook answers into state.count; s198).
+async function countOf(c, id) {
+  await c.eval("if (window.omw.state) window.omw.state.count = null; 'cleared';");
+  await c.cmd(`count:${id}`);
+  await c.waitFor("typeof window.omw.state.count === 'string'", 10_000, `${c.name} reported its count of ${id}`);
+  return Number(await c.eval('window.omw.state.count'));
+}
 
 async function waitHttp(url, timeoutMs) {
   const by = Date.now() + timeoutMs;
@@ -535,7 +518,13 @@ export default async function run(ctx) {
   // SETTLED FIRST. The walk leaves the avatar a few hundred units ahead (it walks wall time, the
   // client integrates 0.2 s a frame: 445/465), and fresh20 picked its mark while reconciliation
   // was still snapping the body after the avatar (SELF SNAP 261, 399).
-  for (const c of [host, guest]) {
+  // THE REPLAY MODEL ONLY. Under the WoW model ([limits] clientAuthority, the shipped default, so
+  // this world's) the avatar is PLACED on the owner's accepted poses and the owner is sent no
+  // self samples: selfDivergence is never written (_probe.mjs avatarRules), there is nothing to
+  // settle, and this wait cost a minute to say "divergence undefined" twice (bake-9 sweep).
+  await host.waitFor(`window.omw.state.clientAuthority === 'true' || window.omw.state.clientAuthority === 'false'`, STEP, 'the movement model is known');
+  const wow = String(await host.eval("String(window.omw.state.clientAuthority||'')")) === 'true';
+  if (!wow) for (const c of [host, guest]) {
     await c.waitFor('Number(window.omw.state.selfDivergence||999) < 10', 30_000, `${c.name} settled on its avatar after the walk`)
       .catch(async () => ctx.log(`  ${c.name} not settled: divergence ${await c.eval('window.omw.state.selfDivergence')}`));
   }
@@ -604,96 +593,86 @@ export default async function run(ctx) {
   await host.cmd('stance:weapon');
   await host.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
   const p0 = await probeOf(host, victim);
-  // A standing mark, so the legal hop approach (an announced jump; the avatar follows in ~10 s)
-  // is the reliable one; walking loses at this frame rate (fresh36: zero swings in five minutes).
+  // A standing mark, so the legal hop approach (announced jumps of at most 700 u: this server
+  // refuses a same-cell jump past 1024) is the reliable one.
   await hopTo(ctx, host, p0.x + 60, p0.y, p0.z + 8);
-  await avatarRules(ctx, host, 60_000, 'the avatar rules our pose beside the mark'); // _probe.mjs: WoW model aware
-  // The sting (a relay hit, refused by a production-shaped server: combat_hit_refused) is the
-  // only hit this client ever forwards; it goes out when the engine reaches it, which can be
-  // after a page-side clear of the mirror (fresh62). Count forwards instead, like s164.
-  // NO STING (a production-shaped server refuses the relay anyway): the fight is REAL swings --
-  // the pointer taken like a player takes it, the mouse button held -- and none is forwarded.
+  // The replay model only: there the avatar walks to us and has to arrive before a swing counts.
+  // Under the WoW model it is placed on our accepted poses, and hopTo waited on each leg.
+  if (!wow) await avatarRules(ctx, host, 60_000, 'the avatar rules our pose beside the mark'); // _probe.mjs
+  // NO STING (a production-shaped server refuses a relay hit anyway: combat_hit_refused): the
+  // fight is REAL swings -- the pointer taken like a player takes it, W held to step up, the mouse
+  // button held (_realfight.mjs swingUntil, the fight s109/s164/s198 have) -- and none is forwarded.
   await focus(host);
   const fwdBefore = String(await host.eval('String(window.omw.state.hitFwdCount||0)'));
   const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
-  // WHERE THE AVATAR IS, not where the local body is: at a frame every few seconds the body
-  // lags its avatar by hundreds of units (445; fresh29: divergence 314, zero swings in 180 s
-  // because the body never read within reach while the avatar stood by the mark). The
-  // avatar is what swings, and the friend's screen shows exactly where it stands.
-  const avatarPos = async () => { try { const q = JSON.parse(await guest.eval(`JSON.stringify(${puppetOf(hostId)})`)); if (Number.isFinite(q.x)) return q; } catch (e) {} return poseOf(host); };
-  let swings = 0, died = false, resnaps = 0, stalls = 0, lastHp = null, dry = 0, rehops = 0, reach = 130; // 130 (fCombatDistance 128; fresh51's kill came at 126-130 u; a wandering rat sat at 114-152 u for a 40 s wait per cycle in fresh63). Not 90: a hop aims 60 beside the mark and counts <40 as arrived, so 90-100 was a gap where the hop did nothing and the swing gate held (fresh57: a rat at 91-102 u, forty-second waits)
-  // 180 s (s164): a wandering mark costs a legal-hop approach per re-snap (fresh19: 8 swings in 90 s).
-  for (const by = Date.now() + 480_000; Date.now() < by && !died;) { // ~150 swings at skill 5 (fresh46: three hits in 60)
-    // ONE FRAME PER READ, ONE PER SWING. Every eval and every cmd waits for the client's
-    // current frame to end (~2.3 s here), and the old body spent ~12 of them per swing: seven
-    // swings in five minutes (fresh43, fresh44). Read everything in one eval; queue face,
-    // stance and attack together -- Lua drains the whole queue in one frame.
-    const t0 = Date.now();
-    const st = JSON.parse(await host.eval(`JSON.stringify({ p: (JSON.parse(window.omw.state.actorProbe||"{}"))[${JSON.stringify(victim)}] || null, me: JSON.parse(window.omw.state.pose||"{}"), div: Number(window.omw.state.selfDivergence||999) })`));
-    const p = st.p || p0;
-    died = st.p?.dead === true; if (died) break;
-    if (st.div >= 60) { if (++stalls % 10 === 1) ctx.log(`  body ${st.div.toFixed(0)} u from its avatar; waiting (stall ${stalls})`); await ctx.sleep(1_000); continue; } // a hop lands both; wait for the body to agree with the avatar (fresh37)
-    // Ten dry swings from one spot: come in again at a DIFFERENT range. At 60 u a standing
-    // forager took 50 swings without a scratch (fresh50); the hits so far came at 101-111 u
-    // (fresh32/34) and on a rat that was running in (fresh46). The melee test is a cone from
-    // the head along the aim, and a low creature may only fall inside it further out.
-    const gap0 = Math.hypot(p.x - st.me.x, p.y - st.me.y);
-    if (st.p && st.p.hp !== lastHp) { lastHp = st.p.hp; dry = 0; }
-    if (dry >= 10) { const off = [110, 40, 90, 130][rehops++ % 4]; ctx.log(`  ${dry} swings without a hit from ${Math.round(gap0)} u; coming in again at ${off} u`); dry = 0; reach = Math.max(130, off + 30); await hopTo(ctx, host, p.x + off, p.y, p.z + 8); continue; }
-    const gap = Math.hypot(p.x - st.me.x, p.y - st.me.y);
-    if (gap > reach) {
-      // A mark that is CLOSING IN gets waited for, not hopped to: a rat in combat runs at us,
-      // a hop takes ~15 s (the avatar has to come along) and the rat covers 400 u meanwhile,
-      // so every landing read 'far' again -- nine hops, one swing (fresh48). Hop only at a
-      // mark that is not coming.
-      // ...and a mark within a few hundred units is left to come on its own: a rat that
-      // near notices the player and attacks, while hopping after it as it wanders was a
-      // dance of step-backs that never ended (fresh55: nine hops at a rat circling 150-300 u).
-      let q = p, near = gap;
-      for (let t = 0; t < (gap < 500 ? 7 : 1); t++) {
-        await ctx.sleep(3_000);
-        q = (await probeOf(host, victim)) || p; const me2 = await poseOf(host);
-        near = Math.hypot(q.x - me2.x, q.y - me2.y);
-        if (near <= reach) break;
-      }
-      if (near <= reach) continue;
-      if (near < gap - 40) { if (++stalls % 5 === 1) ctx.log(`  the ${victim} is coming (${Math.round(gap)} -> ${Math.round(near)} u); standing`); continue; }
-      // WALK at a mark a few hundred units off, as a player does: a hop there is two snaps
-      // (overshoot, back) four seconds apart, and on a client at three seconds a frame the
-      // second one raced the first's follow -- the avatar went A, B, A and the hop never
-      // 'came along' (#133 rehearsal: six hop cycles at a rat 130-190 u off, then the timeout).
-      if (near < 400) {
-        ctx.log(`  the ${victim} keeps its distance (${Math.round(gap)} -> ${Math.round(near)} u); walking to it`);
-        await walkToward(ctx, host, q, reach, 3);
-        continue;
-      }
-      ctx.log(`  the ${victim} keeps its distance (${Math.round(gap)} -> ${Math.round(near)} u); hopping to it`);
-      if (resnaps++ < 12) await hopTo(ctx, host, q.x + 60, q.y, q.z + 8);
-      else await ctx.sleep(1_000);
+  // THE FAR SIDE OF THE FIGHT, read where this world writes it. The world and its peer were
+  // spawned by the gateway, not by the harness, so their lines are in the gateway's output
+  // (ctx.peerLogTail and ctx.serverLogTail are the harness's own idle server here): the
+  // peer's '[mp] avatar use press:' (avatar.lua: the avatar's use control rose, i.e. the
+  // host's press reached the body that fights) and the server's world.kill for the record.
+  // OT3-637: this step used to hold every swing until selfDivergence -- the owner's mirror of
+  // its avatar's distance -- read under 60 u. Under the WoW model that mirror is never written
+  // (the owner gets a self sample only for a refused move, OT3-300/OT3-635), the `|| 999`
+  // default stood in for it, and the loop said "body 999 u from its avatar; waiting" for
+  // eight minutes without one swing (bake-9 sweep, both attempts) while the avatar stood
+  // where the host was and the forager bit it.
+  const worldLog = () => String(ctx.childLogTail('gateway', 1_000_000)).split('\n');
+  const killsOf = () => worldLog().filter((l) => l.includes('"event":"world.kill"')
+    && l.toLowerCase().includes(`"refid":${JSON.stringify(String(victim).toLowerCase())}`)).length;
+  const pressesOf = () => worldLog().filter((l) => l.includes('[mp] avatar use press:')).length;
+  const kills0 = killsOf(), presses0 = pressesOf();
+  // Dead on the host's screen, or dead by the server's word: the probe is keyed by RECORD and
+  // shows one body of it, which with two foragers in view need not be the one that fell.
+  const dead = async () => (await host.eval(deadExpr)) === true || killsOf() > kills0;
+  let swings = 0, snaps = 0, rounds = 0, died = false, hostFell = false;
+  for (const by = Date.now() + 480_000; Date.now() < by && !died && !hostFell;) {
+    // A mark that wandered far is approached in LEGAL hops first: swingUntil's own snap goes
+    // straight beside the mark, and past 1024 u this server refuses that as a teleport.
+    const [t, at] = [await probeOf(host, victim), await poseOf(host)];
+    const off = t ? Math.hypot(t.x - at.x, t.y - at.y, t.z - at.z) : 0;
+    if (off > 700) {
+      ctx.log(`  the ${victim} is ${Math.round(off)} u off; hopping to it`);
+      await hopTo(ctx, host, t.x + 60, t.y, t.z + 8);
       continue;
     }
-    await host.evalAsync(`Promise.all([window.omw.send('face:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z + 20)}', 120000), window.omw.send('stance:weapon', 120000)]).then(function(r){ if (!r.every(function(x){ return x.ok; })) throw new Error('swing cmd failed: ' + JSON.stringify(r)); return 'ok'; })`);
-    await host.mouseHold(1500); // the swing: the mouse button, held
-    swings++; dry++;
-    const tSwing = Date.now() - t0;
-    if (swings % 5 === 1) { const av = await avatarPos(); const q = (await probeOf(host, victim)) || {}; ctx.log(`  swing ${swings}: avatar (${Math.round(av.x)},${Math.round(av.y)},${Math.round(av.z)}) mark (${Math.round(q.x)},${Math.round(q.y)},${Math.round(q.z)}) range ${Math.hypot(q.x - av.x, q.y - av.y).toFixed(0)} hp=${q.hp} dead=${q.dead} div=${st.div} flags=${await host.eval('window.omw.state.selfFlags')}`); }
-    else ctx.log(`  swing ${swings}: read+cmds took ${tSwing} ms`);
-    // The use bit is an EDGE on one avatar sample; a client taking a frame every few seconds
-    // reads it by luck (fresh28 missed it in 10 s after a fight that fresh21/25 won). Latch it
-    // in the page and treat it as narration: the kill below is the proof.
-    if (swings === 1) {
-      await host.eval(`window.__sawSwing = false; clearInterval(window.__sawSwingTimer); window.__sawSwingTimer = setInterval(function(){ try { if ((Number(window.omw.state.selfFlags||0) & 8) === 8) window.__sawSwing = true; } catch (e) {} }, 100); 'armed'`);
-      const swung = await host.waitFor('window.__sawSwing === true', 15_000, 'the avatar reports swinging').then(() => true).catch(() => false);
-      ctx.log(`  first swing: the avatar ${swung ? 'reported the use bit' : 'did not show the use bit within 15 s (edge sample; carrying on)'}`);
+    const round = await swingUntil(ctx, host, async () => (await probeOf(host, victim)) || null, dead,
+      { reach: REACH, budgetMs: Math.max(10_000, Math.min(120_000, by - Date.now())) });
+    swings += round.swings; snaps += round.snaps; died = round.done; hostFell = round.died === true;
+    // Two minutes of swings and it stands: come in again at ANOTHER range. The melee test is a
+    // cone from the head along the aim, and a low creature can sit outside it up close (fresh50:
+    // fifty dry swings at a forager from 60 u; the hits of fresh32/34 came at 101-111 u).
+    if (!died && !hostFell && round.swings > 0 && Date.now() < by) {
+      const q = await probeOf(host, victim);
+      const range = [110, 90, 130][rounds++ % 3];
+      ctx.log(`  ${round.swings} swings and the ${victim} stands (hp ${q?.hp ?? '?'}); coming in again at ${range} u`);
+      if (q) await hopTo(ctx, host, q.x + range, q.y, q.z + 8).catch((e) => ctx.log(`  (that approach did not land: ${String(e.message).split('\n')[0]})`));
     }
-    await ctx.sleep(2_000);
   }
-  assert.ok(died, `the ${victim} never died after ${swings} swings`);
+  const presses = pressesOf() - presses0;
+  ctx.log(`  ${swings} real swing(s), ${snaps} snap(s) beside the mark; ${presses} press(es) reached the host's avatar on the peer; dead=${died}`);
+  assert.ok(died, `the ${victim} never died after ${swings} real swings (${presses} of the presses reached the host's avatar on the peer${hostFell ? '; the host itself died in the fight' : ''})`);
+  // THE SERVER'S WORD for it, and the peer's for how: the avatar swung (the owner's copy sent
+  // no hit of its own), the peer reported the death, the world recorded it.
+  for (const until = Date.now() + STEP; killsOf() <= kills0 && Date.now() < until;) await ctx.sleep(500);
+  assert.ok(killsOf() > kills0, `the ${victim} reads dead on the host's screen but the world recorded no death of it (no world.kill in the world's log)`);
+  assert.ok(presses > 0, `the ${victim} died, but no press of the host's reached its avatar on the peer (no '[mp] avatar use press:' in the world's log during ${swings} swings): something else killed it`);
   assert.equal(String(await host.eval('String(window.omw.state.hitFwdCount||0)')), fwdBefore, 'the owner sent no hit of its own during the fight');
-  await guest.waitFor(deadExpr, STEP, "the creature is dead on the friend's screen too");
+  // ON THE FRIEND'S SCREEN TOO. With one body of the record in view the probe row is that body.
+  // With several, each client's row is whichever it listed first (actors.lua: first wins by
+  // record), which may be a living twin: then the friend's proof is the corpse itself, which
+  // only a dead body opens as (the loot step below).
+  const friendSaw = await guest.waitFor(deadExpr, STEP, "the creature is dead on the friend's screen too").then(() => true, (e) => e);
+  if (friendSaw !== true) {
+    const row = JSON.parse(await guest.eval('window.omw.state.actorProbe||"{}"'))[victim];
+    if (!(row && row.n > 1)) throw friendSaw;
+    ctx.log(`  the friend's probe shows another of the ${row.n} ${victim}s in view (alive); the corpse it opens below is the proof`);
+  }
   ctx.log(`ok: the peer's ${victim} killed with ${swings} real swing(s)`);
 
-  // LOOT: the corpse is a shared container; the friend takes what the host put in.
+  // LOOT, PER CHARACTER (OT3-82, worldstate.ts containerView): every corpse is looted from the
+  // character's own copy of it. Both open the same corpse and find the same roll; what one puts
+  // in or takes out never shows in the other's. This step used to have the friend take what the
+  // host put in -- a wait that can only time out now (s198 asserts the opposite, and passes).
   // THE HOST'S OWN CLOTHES, a content record. The equiptest helmet is a local `Generated:` record
   // the server never registers, and in a retail world the peer reads that id as one of ITS
   // generated records -- an avatar NPC: "Object Generated:0x10 of type NPC can not be placed into
@@ -725,15 +704,45 @@ export default async function run(ctx) {
     throw e;
   }
   await host.cmd(`chest:put:${itemId}`);
-  await host.waitFor(corpseHas(netId, itemId, 1), STEP, 'the corpse holds the item');
+  await host.waitFor(corpseHas(netId, itemId, 1), STEP, "the host's copy of the corpse holds the host's item");
+  const registered = `Object.prototype.hasOwnProperty.call(JSON.parse(window.omw.state.containerItems||"{}"), "n:${netId}")`;
   await guest.cmd(`chest:open:${netId}`);
-  await guest.waitFor(corpseHas(netId, itemId, 1), STEP, "the corpse's contents reached the friend");
-  await guest.cmd(`chesttake:${netId}:${itemId}`);
-  await guest.waitFor('!!window.omw.state.chestOp', STEP, 'the take was answered');
-  const op = JSON.parse(await guest.eval('window.omw.state.chestOp'));
-  assert.equal(op.ok, true, `the friend's take was refused: ${JSON.stringify(op)}`);
-  await host.waitFor(corpseHas(netId, itemId, 0), STEP, 'the corpse is empty on the host');
-  ctx.log('ok: looted the kill');
+  await guest.waitFor(registered, STEP, 'the friend opened the same corpse (so it is dead on the friend\'s screen too)');
+  await ctx.sleep(3_000); // a put that WAS relayed would have arrived by now
+  const corpseOf = async (c) => JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'))[`n:${netId}`] || {};
+  const friendView = await corpseOf(guest);
+  ctx.log(`  the corpse on the host: ${JSON.stringify(await corpseOf(host))}; on the friend: ${JSON.stringify(friendView)}`);
+  assert.ok(!friendView[itemId], `the host's put showed up in the friend's copy of the corpse (loot is per character, OT3-82): ${JSON.stringify(friendView)}`);
+  const rolled = Object.keys(friendView).find((id) => id !== itemId && friendView[id] > 0);
+  if (!rolled) {
+    // note:, not SKIP -- everything else here ran and asserted.
+    ctx.log(`  note: the ${victim}'s roll was empty; the both-take-the-same-loot branch was not exercised (s198 covers it)`);
+  } else {
+    // The take a player makes (OT3-602): the '*' form is the window's click -- a native move out
+    // of the corpse with the container watch armed, reported as a take and undone if the server
+    // refuses it. Re-open first: the watch chest:open armed lasts 15 s (objects.lua).
+    const had = { host: await countOf(host, rolled), friend: await countOf(guest, rolled) };
+    for (const c of [host, guest]) await c.cmd(`chest:open:${netId}`);
+    await ctx.sleep(2_000);
+    for (const c of [host, guest]) await c.eval("window.omw.state.chestTakeAll = ''; 'cleared'");
+    await Promise.all([host.cmd(`chesttake:${netId}:${rolled}*`), guest.cmd(`chesttake:${netId}:${rolled}*`)]);
+    for (const c of [host, guest]) {
+      await c.waitFor(`String(window.omw.state.chestTakeAll||'') !== ''`, STEP, `${c.name}'s take of ${rolled} answered`);
+      const res = String(await c.eval('window.omw.state.chestTakeAll'));
+      assert.ok(/=[1-9]/.test(res), `${c.name}'s copy of the corpse had no ${rolled} to take (chestTakeAll "${res}")`);
+    }
+    let now = had;
+    for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
+      now = { host: await countOf(host, rolled), friend: await countOf(guest, rolled) };
+      if (now.host > had.host && now.friend > had.friend) break;
+    }
+    // A refused take is undone a round trip later (MP_ContainerOpResult): it must still be there.
+    await ctx.sleep(4_000);
+    now = { host: await countOf(host, rolled), friend: await countOf(guest, rolled) };
+    ctx.log(`  both took ${rolled}: the host ${had.host}->${now.host}, the friend ${had.friend}->${now.friend}`);
+    assert.ok(now.host > had.host && now.friend > had.friend, `each looter must get their own ${rolled} (the host ${had.host}->${now.host}, the friend ${had.friend}->${now.friend})`);
+  }
+  ctx.log('ok: looted the kill, each from their own copy of the corpse');
 
   // DIE AND RESPAWN. Stock rules: where you fell, health restored (no respawn point set).
   // WHO IS TOLD (OT3-176, ccd77309): '<name> has fallen.' goes to the victim, the victim's party and
@@ -757,6 +766,11 @@ export default async function run(ctx) {
   // and the puppet's dead flag is true only for a moment between them -- a poll misses it.
   // A JS watcher on the host's page catches the moment; the guest lets go of the hold as
   // soon as it has died once.
+  // A NEW '<name> has fallen.', counted from here: a creature can kill the friend during the fight
+  // above (bake-9 sweep: the forager did, twice, while the host stood waiting), and that line --
+  // told to the friend and to the host as someone in the same cell -- is still in both chat logs.
+  const fallenN = `(String(window.omw.state.chatLog||"").split(${JSON.stringify(GUEST_HANDLE + ' has fallen')}).length - 1)`;
+  const fellBefore = { host: Number(await host.eval(fallenN)), guest: Number(await guest.eval(fallenN)) };
   await host.eval(`window.__guestDied = false; clearInterval(window.__guestDiedTimer); window.__guestDiedTimer = setInterval(function(){ try { if (${puppetOf(guestId)}.dead === true) window.__guestDied = true; } catch (e) {} }, 200); 'armed'`);
   await guest.eval(`window.__iDied = false; clearInterval(window.__iDiedTimer); window.__iDiedTimer = setInterval(function(){ try { if (Number(window.omw.state.hp||'1') <= 0) window.__iDied = true; } catch (e) {} }, 200); 'armed'`);
   await drown(guest, ctx, 180_000);
@@ -772,9 +786,8 @@ export default async function run(ctx) {
   // OUT OF VIEW OR NOT, THE HOST IS TOLD (486): the respawn plugin says '<name> has fallen.' to the
   // victim, the party and the cell (OT3-176); the host is in the party. The chat log, not the last
   // line: anything said since overwrites it.
-  const fallen = `String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(GUEST_HANDLE + ' has fallen')}) >= 0`;
-  await guest.waitFor(fallen, 60_000, 'the friend is told it fell');
-  await host.waitFor(fallen, 60_000, 'the host (party) is told the friend died');
+  await guest.waitFor(`${fallenN} > ${fellBefore.guest}`, 60_000, 'the friend is told it fell');
+  await host.waitFor(`${fallenN} > ${fellBefore.host}`, 60_000, 'the host (party) is told the friend died');
   ctx.log('ok: the friend and the host (party) were told the friend fell, in chat');
   await guest.waitFor('Number(window.omw.state.hp||"0") > 0', 90_000, 'health restored by the respawn (after the 30 s downed window)');
   { const [sx, sy, sz] = SPOT.split(',').map(Number); await hopTo(ctx, guest, sx, sy, sz); } // out of the water before it drowns again (stock rules respawn in place)
@@ -847,10 +860,21 @@ export default async function run(ctx) {
   // ===================================================================== 7. THE LOG
   phase(7, 'nothing in the server log a stranger would have to google');
   const log = gwLog() + '\n' + (existsSync(join(dataDir, 'logs', 'server.log')) ? readFileSync(join(dataDir, 'logs', 'server.log'), 'utf8') : '');
-  for (const bad of [/BAD_[A-Z_]+/, /conn\.cell_change_refused/, /simpeer\.crashed/, /players\.flush_failed/, /server\.setup_mode/, /gateway\.crash/, /world\.crashloop/]) {
+  for (const bad of [/BAD_[A-Z_]+/, /conn\.cell_change_refused/, /simpeer\.crashed/, /players\.flush_failed/, /gateway\.crash/, /world\.crashloop/]) {
     const m = log.match(bad);
     assert.ok(!m, `the server log carries ${bad}: ${log.split('\n').find((l) => bad.test(l))}`);
   }
+  // SETUP MODE IS THE FIRST BOOT'S, AND ONLY ITS. v2's gateway starts the one world at boot, and on
+  // the empty data dir that world says what it is missing (server.setup_mode: "game data directory
+  // is empty", the line the wizard's files step answers) -- by design, once. This list used to
+  // refuse the line anywhere in the log, which fails every v2 run that gets this far (bake-9
+  // sweep: it is in the first boot's output both times). What must hold: the world the RESTART
+  // started is not in setup mode.
+  const live = gwLog().split('\n');
+  const restartAt = live.findIndex((l) => l.includes('"event":"gateway.restart_requested"'));
+  assert.ok(restartAt >= 0, 'the restart is in the log');
+  const stillSetup = live.slice(restartAt).find((l) => l.includes('"event":"server.setup_mode"'));
+  assert.ok(!stillSetup, `after the wizard and the restart the world is still in setup mode: ${stillSetup}`);
   for (const c of [host, guest]) assert.equal(c.luaErrors().length, 0, `${c.name}: Lua errors:\n${c.luaErrors().slice(0, 5).join('\n')}`);
   ctx.log('PASS: a stranger can host this -- empty dir, wizard, restart, launcher sign-in, a session with a friend, clean logs');
 }
