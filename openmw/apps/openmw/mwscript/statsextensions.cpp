@@ -107,6 +107,24 @@ namespace
         MWMP::recordScriptNote(std::move(note));
     }
 
+    // OT3-451: a CLIENT-class script changed a puppet NPC's disposition outside dialogue
+    // (SetDisposition / ModDisposition: vivecArenaScript, the Follow scripts, the vampire
+    // clans...). Applied here as before; noted so the change becomes this character's own
+    // modifier (scripts/mp actors.noteScriptDisposition) instead of being overwritten by the
+    // holder's next shared base. `op` is set | mod, `before` the value the op started from.
+    // Only where ordersPuppet holds: a world or both-class script changes the shared base on
+    // the peer, and with the class table off nothing is noted.
+    void noteScriptDisposition(const MWWorld::Ptr& ptr, const char* op, int value, int before)
+    {
+        if (!MWMP::isClient() || !MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("disposition", ptr);
+        note.mRecordId = op;
+        note.mValue = static_cast<float>(value);
+        note.mLevel = before;
+        MWMP::recordScriptNote(std::move(note));
+    }
+
     template <class T>
     void updateBaseRecord(MWWorld::Ptr& ptr)
     {
@@ -805,8 +823,11 @@ namespace MWScript
                 runtime.pop();
 
                 if (ptr.getClass().isNpc())
-                    ptr.getClass().getNpcStats(ptr).setBaseDisposition(
-                        ptr.getClass().getNpcStats(ptr).getBaseDisposition() + value);
+                {
+                    const int before = ptr.getClass().getNpcStats(ptr).getBaseDisposition();
+                    ptr.getClass().getNpcStats(ptr).setBaseDisposition(before + value);
+                    noteScriptDisposition(ptr, "mod", value, before); // OT3-451
+                }
 
                 // else: must not throw exception (used by an Almalexia dialogue script)
             }
@@ -824,7 +845,11 @@ namespace MWScript
                 runtime.pop();
 
                 if (ptr.getClass().isNpc())
+                {
+                    const int before = ptr.getClass().getNpcStats(ptr).getBaseDisposition();
                     ptr.getClass().getNpcStats(ptr).setBaseDisposition(value);
+                    noteScriptDisposition(ptr, "set", value, before); // OT3-451
+                }
             }
         };
 

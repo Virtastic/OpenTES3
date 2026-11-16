@@ -1237,6 +1237,33 @@ function actors.noteDisposition(obj, disposition, ai, before)
     if body then outbox.send('ActorDisposition', body) end
 end
 
+-- OT3-451: A SCRIPT CHANGED HOW THIS NPC FEELS, OUTSIDE ANY CONVERSATION (ScriptNote
+-- 'disposition': a client-class script's SetDisposition / ModDisposition on a puppet --
+-- vivecArenaScript, the Follow scripts, the vampire clans, the Prison/Corprus "safe" scripts).
+-- The engine already holds the new value, but the holder's next shared base would land over it
+-- (applyPersonal writes base + OUR modifier), so the change becomes our modifier: kept here at
+-- once and stored on the character by the server (ScriptDisposition), which replays it on
+-- entering the cell like a persuasion. From the note's own numbers (`before`, set|mod `value`),
+-- not the engine's value now: a holder broadcast may have rewritten it since.
+function actors.noteScriptDisposition(n)
+    if mp.isSystem() or type(n) ~= 'table' then return end
+    local obj = n.ref
+    local ok, valid = pcall(function() return obj and obj:isValid() end)
+    if not (ok and valid) then return end
+    local value, before = tonumber(n.value), tonumber(n.before)
+    if value == nil or before == nil or (n.recordId ~= 'set' and n.recordId ~= 'mod') then return end
+    local key = refKeyOf(obj)
+    local base = dispBase[key]
+    if base == nil then base = before - (dispApplied[key] or 0) end
+    local now = (n.recordId == 'set') and value or (before + value)
+    local mod = math.max(-100, math.min(100, math.floor(now - base + 0.5)))
+    dispBase[key], dispMod[key] = base, mod
+    applyPersonal(obj)
+    local cellKey = n.cellKey or actors.cellKeyOfObj(obj)
+    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, script = n.script }, obj)
+    if body then outbox.send('ScriptDisposition', body) end
+end
+
 -- COMBAT STATE, the sending half. Holder-only (the holder is where the fight is real): who
 -- this actor is fighting, when that is a player. Rides ActorAI with a `combat` field so the
 -- client's AI-off puppet can be put into the same state and vanilla's own checks -- rest

@@ -123,6 +123,7 @@ export const QUEST_EVENTS = new Set([
   'PeerScriptStart', // OT3-292: peer -> the causing player's client
   'PeerMurder', // OT3-451: peer -> the murderer's client (ActorOnMurder)
   'PeerKnockout', // OT3-451: peer -> the fighters' clients (ActorOnKnockout)
+  'ScriptDisposition', // OT3-451: a client-class script's disposition change, the character's own
 ]);
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
@@ -396,6 +397,7 @@ export class Quests {
       case 'PeerScriptStart': this.peerScriptStart(player, body); break;
       case 'PeerMurder': this.peerMurder(player, body); break;
       case 'PeerKnockout': this.peerKnockout(player, body); break;
+      case 'ScriptDisposition': this.scriptDisposition(player, body); break;
     }
     return true;
   }
@@ -542,6 +544,39 @@ export class Quests {
       to.push(p.name);
     }
     log('info', 'quest.onknockout_grant', { cellKey, ref: ref.key, recordId, to, ...(bystanders.length ? { bystanders: bystanders.map((p) => p.name) } : {}) });
+  }
+
+  // OT3-451: A SCRIPT'S DISPOSITION CHANGE IS THE CHARACTER'S. A client-class script on this
+  // player's client set or modded an NPC's disposition outside any conversation (vivecArenaScript,
+  // the Follow scripts, the vampire clans...). Disposition is personal (OT3-278 modifier over the
+  // shared base): the client sends its new modifier and it is stored like a persuasion's, replayed
+  // on entering the cell and told to the holder. Not a dialogue: no lock is needed, so it is held
+  // to what a script can plausibly do -- a content NPC in a cell the player sees, the modifier in
+  // -100..100, at most SCRIPT_DISP_PER_MIN per character per minute (the rest dropped, logged).
+  private static readonly SCRIPT_DISP_PER_MIN = 20;
+  private scriptDispAt = new Map<number, number[]>();
+  private scriptDisposition(player: Player, body: LTable, now = Date.now()): void {
+    if (player.system === true) { this.drop(player, 'ScriptDisposition', 'not a client'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const mod = finite(body.get('mod'));
+    if (!ref || ref.kind !== 'ref' || !cellKey || mod === undefined) { this.drop(player, 'ScriptDisposition', 'invalid shape'); return; }
+    if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ScriptDisposition', 'from afar'); return; }
+    const recent = (this.scriptDispAt.get(player.id) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= Quests.SCRIPT_DISP_PER_MIN) {
+      this.scriptDispAt.set(player.id, recent);
+      this.drop(player, 'ScriptDisposition', 'rate');
+      return;
+    }
+    recent.push(now);
+    this.scriptDispAt.set(player.id, recent);
+    if (this.scriptDispAt.size > 4096) this.scriptDispAt.clear();
+    const m = Math.max(-100, Math.min(100, Math.round(mod)));
+    const base = this.sharedDispositionOf?.(ref.key);
+    const d = Math.max(0, Math.min(100, Math.round((base ?? 50) + m)));
+    const script = str(body.get('script'), 64);
+    log('info', 'actor.script_disposition', { from: player.name, cellKey, key: ref.key, mod: m, ...(script ? { script } : {}) });
+    this.notePersonalDisposition(player, ref, cellKey, d, m);
   }
 
   // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest

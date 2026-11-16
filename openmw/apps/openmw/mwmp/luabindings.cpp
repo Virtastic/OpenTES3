@@ -1077,6 +1077,11 @@ namespace MWMP
                     e["order"] = true;
                 if (n.mKind == "stat" || n.mKind == "ai") // ai: a follow / escort / wander's duration
                     e["value"] = n.mValue;
+                if (n.mKind == "disposition") // OT3-451: set | mod (recordId), its value, the value before
+                {
+                    e["value"] = n.mValue;
+                    e["before"] = n.mLevel;
+                }
                 // OT3-307 (puppets.hpp ScriptNote): a world script's sound and pose on the peer.
                 if (n.mKind.rfind("sound", 0) == 0)
                 {

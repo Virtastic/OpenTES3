@@ -330,7 +330,7 @@ namespace MWMP
         // mOn = start/stop) -- are relayed as ScriptEffect, not applied to the world yet.
         std::string mDestCellKey; // move, ai: the destination cell's wire key ("" = same / none)
         std::string mTarget; // ai, combat: the other actor's record id
-        int mLevel = 0; // lock: the lock level
+        int mLevel = 0; // lock: the lock level; OT3-451 disposition: the value before the op
         // Stamped by recordScriptNote, never by the producer: the script that was executing
         // when the note was recorded ("" outside any script; "@dialogue:<speaker>" for a
         // dialogue result) and, OT3-283, the player whose action caused that run (the sim
@@ -345,7 +345,7 @@ namespace MWMP
         // added), stat (mRecordId = "set:health" | "mod:magicka" | "modcurrent:fatigue" ...,
         // mValue), resurrect.
         bool mOrder = false;
-        float mValue = 0.f; // stat; OT3-307 sound*: the volume
+        float mValue = 0.f; // stat; OT3-307 sound*: the volume; OT3-451 disposition: the op's value
         // OT3-307: WHAT A WORLD SCRIPT SHOWED OR PLAYED ON THE SIM PEER, where nobody sees or hears
         // it (notesWorldEffect). pose (mRef in mCellKey; mPos, mRotX / mRotY / mRotZ, mHasRot): a
         // script moved or turned an object, the latest pose per ref. sound3d | soundloop |

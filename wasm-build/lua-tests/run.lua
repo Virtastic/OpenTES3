@@ -11142,6 +11142,56 @@ do
   package.loaded['scripts.mp.scriptfx'] = nil
 end
 
+print('OT3-451 script disposition: a client-class script\'s Set/ModDisposition outside dialogue is our modifier')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  local me = { id = 'player', isValid = function() return true end }
+  env.world.players = { me }
+  local engine = {}
+  env.types.NPC.getBaseDisposition = function(o) return engine[o.id] end
+  env.types.NPC.setBaseDisposition = function(o, _, v) engine[o.id] = v end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local npc = { id = 'huleeya', contentFile = 'morrowind.esm', isValid = function() return true end,
+    cell = { isExterior = false, name = 'Vivec, Black Shalk Cornerclub' } }
+  local function sent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'ScriptDisposition' then out[#out + 1] = c.body end end
+    return out
+  end
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = 'vivec, black shalk cornerclub', disposition = 40 })
+  -- HuleeyaFollow: ModDisposition 10 on our copy (the engine applied it: 50).
+  engine[npc.id] = 50
+  actors.noteScriptDisposition({ kind = 'disposition', ref = npc, cellKey = 'vivec, black shalk cornerclub',
+    recordId = 'mod', value = 10, before = 40, script = 'HuleeyaFollow' })
+  local s1 = sent()
+  check('a script ModDisposition becomes our modifier and goes to the server',
+    #s1 == 1 and s1[1].mod == 10 and s1[1].ref == npc and s1[1].script == 'HuleeyaFollow', #s1 == 1 and tostring(s1[1].mod) or 'nothing sent')
+  actors.handlers.MP_ActorDisposition({ ref = npc, cellKey = 'vivec, black shalk cornerclub', disposition = 40 })
+  check("the holder's next shared base no longer overwrites it", engine[npc.id] == 50, 'engine=' .. tostring(engine[npc.id]))
+  -- A broadcast rewrote the engine value before the note was handled: the note's own numbers win.
+  engine[npc.id] = 40
+  actors.noteScriptDisposition({ kind = 'disposition', ref = npc, cellKey = 'vivec, black shalk cornerclub',
+    recordId = 'set', value = 90, before = 50, script = 'vivecArenaScript' })
+  check('a SetDisposition is our modifier against the shared base (90 - 40)', sent()[2] and sent()[2].mod == 50 and engine[npc.id] == 90,
+    'engine=' .. tostring(engine[npc.id]))
+  actors.noteScriptDisposition({ kind = 'disposition', ref = npc, recordId = 'nonsense', value = 1, before = 1 })
+  actors.noteScriptDisposition({ kind = 'disposition', ref = npc, recordId = 'mod' })
+  check('a malformed note sends nothing', #sent() == 2)
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('avatars.lua routes the disposition note to actors.noteScriptDisposition',
+    av:find("elseif n.kind == 'disposition' then\n            actors.noteScriptDisposition(n)", 1, true) ~= nil)
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.actors'] = nil
+  local peerActors = require('scripts.mp.actors')
+  peerActors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  peerActors.noteScriptDisposition({ kind = 'disposition', ref = npc, recordId = 'mod', value = 5, before = 40 })
+  check('the peer never sends one', #sent() == 2)
+end
+
 print('OT3-278 personal disposition: the holder broadcasts the shared base, each client keeps its own modifier')
 do
   fresh()

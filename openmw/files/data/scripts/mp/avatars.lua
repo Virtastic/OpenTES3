@@ -1024,6 +1024,8 @@ function M.dispatchNote(n)
             worldmp.noteChangeWeather(n) -- OT3-83
         elseif n.kind == 'modregion' then
             worldmp.noteModRegion(n) -- OT3-83
+        elseif n.kind == 'disposition' then
+            actors.noteScriptDisposition(n) -- OT3-451
         elseif n.kind == 'crimepursue' then
             actors.noteCrimeCombat(n, true) -- a guard's arrest chase, same claim
         elseif objects.scriptfx and objects.scriptfx.KINDS[n.kind] then
