@@ -147,12 +147,28 @@ export default async function run(ctx) {
     ctx.log(`note: the ${victim}'s roll was empty; the both-take-the-same-loot branch was not exercised`);
   } else {
     const had = { a: await countOf(a, rolled), b: await countOf(b, rolled) };
-    await Promise.all([a.cmd(`chesttake:${netId}:${rolled}`), b.cmd(`chesttake:${netId}:${rolled}`)]);
+    // OT3-602: the take a player makes. The plain chesttake:<net>:<id> only ASKS the server for a
+    // unit (s31's race) and moves nothing, so no pack could ever rise (sweeps 3 and 4: 0->0 for
+    // both, though the server granted both takes). The '*' form is the window's click: a native
+    // move out of the corpse with the container watch armed, reported as a take, and undone if the
+    // server refuses it. Re-open first: the watch chest:open armed lasts 15 s (objects.lua).
+    for (const x of [a, b]) await x.cmd(`chest:open:${netId}`);
+    await ctx.sleep(2_000);
+    for (const x of [a, b]) await x.eval("window.omw.state.chestTakeAll = ''; 'cleared'");
+    await Promise.all([a.cmd(`chesttake:${netId}:${rolled}*`), b.cmd(`chesttake:${netId}:${rolled}*`)]);
+    for (const x of [a, b]) {
+      await x.waitFor(`String(window.omw.state.chestTakeAll||'') !== ''`, STEP, `${x.name}'s take of ${rolled} answered`);
+      const res = String(await x.eval('window.omw.state.chestTakeAll'));
+      assert.ok(/=[1-9]/.test(res), `${x.name}'s copy of the corpse had no ${rolled} to take (chestTakeAll "${res}")`);
+    }
     let now = had;
     for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
       now = { a: await countOf(a, rolled), b: await countOf(b, rolled) };
       if (now.a > had.a && now.b > had.b) break;
     }
+    // A refused take is undone a round trip later (MP_ContainerOpResult): it must still be there.
+    await ctx.sleep(4_000);
+    now = { a: await countOf(a, rolled), b: await countOf(b, rolled) };
     ctx.log(`both took ${rolled}: A ${had.a}->${now.a}, B ${had.b}->${now.b}`);
     assert.ok(now.a > had.a && now.b > had.b, `each looter must get their own ${rolled} (A ${had.a}->${now.a}, B ${had.b}->${now.b})`);
   }
