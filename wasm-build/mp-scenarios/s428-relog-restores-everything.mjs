@@ -21,7 +21,7 @@
 //      it is read from players.db. After the relog ONE more jump is made: the stored progress
 //      must then be above what six jumps had earned (an engine that came back at 0 would
 //      declare roughly a sixth of it);
-//   i. a weapon with wear: an iron longsword worn down to condition 150.
+//   i. a weapon with wear: an iron longsword at condition 150 (granted worn: givecond:).
 // One-time things that must NOT fire again: the restore gate opens on `open:restored` (MWScript
 // was held until the restore landed, never on the 20 s safety timeout); the journal stage is
 // still exactly 100 and the server's journal log for the quest did not grow; Vodunius does not
@@ -105,11 +105,19 @@ export default async function run(ctx) {
   await ctx.sleep(1_500);
   const faction0 = await factionOf(a, FACTION);
   assert.ok(String(faction0).startsWith(`${RANK}|`), `A's ${FACTION} rank is not ${RANK} (mirror "${faction0}")`);
-  // --- i: the worn sword.
-  await give(ctx, a, SWORD);
-  await a.cmd(`setcond:${SWORD}:${WORN}`);
+  // --- i: the worn sword. It ARRIVES worn (givecond:), the way a looted or picked-up blade does:
+  // a new stack's first state is the client's. setcond: on a sword the server already held a
+  // pristine state for was a client-side lowering, which the Phase 4D one-writer rule ignores
+  // (wear is the peer's: playerstate.ts PlayerInventory merge), and the avatar's next report
+  // (800) was forwarded back over it -- 800 !== 150 at 1e15ed9f. Real wear happens on the
+  // avatar and reaches the doc through the same per-stack state this relog restores.
+  await give(ctx, a, SWORD, 1, `givecond:${SWORD}:${WORN}`);
   await ctx.sleep(1_000);
-  assert.equal(await conditionOf(a), WORN, `the setcond: hook did not wear the ${SWORD} to ${WORN}`);
+  assert.equal(await conditionOf(a), WORN, `the givecond: hook did not grant the ${SWORD} worn to ${WORN}`);
+  // Past a client snapshot (2 s) and the avatar's next item-state report (2 s, forwarded back):
+  // the wear must be what the server and the body hold, not just this engine's copy.
+  await ctx.sleep(6_000);
+  assert.equal(await conditionOf(a), WORN, `the ${SWORD}'s wear did not survive the avatar's report (the server or the peer put it back to new)`);
   // --- h: six jumps.
   const skill0 = await skillBase(a);
   await jump(ctx, a, JUMPS);

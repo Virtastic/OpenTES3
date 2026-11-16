@@ -2610,6 +2610,10 @@ local eventHandlers = {
         if not player or type(data.id) ~= 'string' then return end
         local ok, item = pcall(function() return world.createObject(data.id) end)
         if ok then
+            -- givecond: (s428) worn before it lands: moveInto carries the CellRef's charge.
+            if type(data.condition) == 'number' then
+                pcall(function() types.Item.itemData(item).condition = data.condition end)
+            end
             item:moveInto(types.Actor.inventory(player))
         else
             print('[mp] mpGrantItem failed: ' .. tostring(item))

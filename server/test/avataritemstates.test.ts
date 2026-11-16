@@ -429,3 +429,45 @@ test('a lodged arrow on the avatar (a peer stack the record lacks) is never cred
   assert.equal(inv.find((i) => i.id === 'iron arrow')?.n, 10, 'the record still holds 10');
   assert.ok(!inv.some((i) => i.id === 'chitin arrow'), 'no lodged chitin arrow in the record');
 });
+
+test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh peer report; a client lowering of a known stack does not", async (t) => {
+  const { peer, a } = await world(t);
+  drive(t, a);
+  // Peer reports are fresh (one-writer rule on) for a dagger the player already holds.
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron dagger', n: 1 }], itemStates: { 'iron dagger': [{ n: 1, condition: 400 }] } });
+  await new Promise((r) => setTimeout(r, 150));
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { 'iron dagger': [{ n: 1, condition: 400 }] } }] });
+  await a.waitEvent('SelfItemStates');
+
+  // A sword arrives already worn (looted, picked up; the givecond: hook): the record held no
+  // state for it, so the client's first figure is the record's and reaches the avatar.
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', {
+    items: [{ id: 'iron dagger', n: 1 }, { id: 'iron longsword', n: 1 }],
+    itemStates: { 'iron dagger': [{ n: 1, condition: 400 }], 'iron longsword': [{ n: 1, condition: 150 }] },
+  });
+  const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId
+    && Boolean((v as { inventory?: { id: string }[] }).inventory?.some((i) => i.id === 'iron longsword')));
+  const body = st.value as { itemStates?: Record<string, { condition?: number }[]> };
+  assert.equal(body.itemStates?.['iron longsword']?.[0]?.condition, 150, "a new stack's first state is the client's");
+  // The avatar's copy is still pristine when it next reports: that must not repair the sword.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: 0, itemStates: {
+    'iron dagger': [{ n: 1, condition: 400 }], 'iron longsword': [{ n: 1, condition: 800 }],
+  } }] });
+  const back = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.['iron longsword']));
+  assert.equal((back.value as { itemStates: Record<string, { condition?: number }[]> }).itemStates['iron longsword']?.[0]?.condition, 150,
+    'a pristine avatar copy repaired a worn sword the owner brought in');
+
+  // A LOWERING of the dagger the record already holds is the client's engine claiming wear --
+  // the peer's alone (Phase 4D): ignored, and the peer's figure is what goes back. This is why
+  // s428's setcond: on a sword the record already held at 800 read 800 again a moment later.
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', {
+    items: [{ id: 'iron dagger', n: 1 }, { id: 'iron longsword', n: 1 }],
+    itemStates: { 'iron dagger': [{ n: 1, condition: 50 }], 'iron longsword': [{ n: 1, condition: 150 }] },
+  });
+  const st2 = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  assert.equal((st2.value as { itemStates?: Record<string, { condition?: number }[]> }).itemStates?.['iron dagger']?.[0]?.condition, 400,
+    "the client's engine does not wear a weapon on a peer-run world");
+});

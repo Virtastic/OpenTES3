@@ -1340,6 +1340,12 @@ local function dispatch(cmd)
         -- the way the inventory click does (drink a potion, read a scroll, light a torch).
         local giveId = cmd:match('^give:(.+)$')
         if giveId then core.sendGlobalEvent('mpGrantItem', { id = giveId }) end
+        -- givecond:<recordId>:<n>: one ALREADY WORN, as a looted or picked-up item arrives. setcond:
+        -- on a stack the server already holds a state for is a client-side LOWERING, which the
+        -- Phase 4D one-writer rule ignores (wear is the peer's) -- the avatar's next report puts
+        -- the old figure back (s428). A new stack's first state is the client's.
+        local gcId, gcN = cmd:match('^givecond:(.+):([%d.]+)$')
+        if gcId then core.sendGlobalEvent('mpGrantItem', { id = gcId, condition = tonumber(gcN) }) end
         local useId = cmd:match('^use:(.+)$')
         if useId then
             local item = types.Actor.inventory(self):find(useId)

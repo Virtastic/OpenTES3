@@ -43,10 +43,11 @@ export async function countUntil(ctx, c, id, pred, timeoutMs = STEP) {
   for (const until = Date.now() + timeoutMs; !pred(n) && Date.now() < until;) { await ctx.sleep(1_000); n = await countOf(c, id); }
   return n;
 }
-/** give: one at a time (mpGrantItem makes one object per command), then wait for the pack. */
-export async function give(ctx, c, id, n = 1) {
+/** give: one at a time (mpGrantItem makes one object per command), then wait for the pack.
+ *  `cmd` replaces the hook (givecond:<id>:<n> grants one already worn). */
+export async function give(ctx, c, id, n = 1, cmd = `give:${id}`) {
   const had = await countOf(c, id);
-  for (let i = 0; i < n; i++) await c.cmd(`give:${id}`);
+  for (let i = 0; i < n; i++) await c.cmd(cmd);
   const now = await countUntil(ctx, c, id, (x) => x >= had + n, 20_000);
   assert.ok(now >= had + n, `${c.name}: give:${id} x${n} did not land in the pack (${had} -> ${now}): is ${id} a record of the loaded content?`);
   return now;
