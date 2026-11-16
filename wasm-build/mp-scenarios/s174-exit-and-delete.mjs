@@ -48,7 +48,9 @@ export default async function run(ctx) {
     // launcher's POST /worlds {characterId}). A harness account only comes into being at its first world sign-in (?mpauto registers
     // there), and that sign-in gives it its first character. So A signs in once, in a
     // throwaway world, and that character is the one A then plays from the character screen.
-    const first = await addClient(ctx, GW_PORT, { name: 'del-leaver' });
+    // retail: the one world runs the retail ESMs, and a default (?nomw demo) boot is refused
+    // BAD_CONTENT in its first second (OT3-597: both sweep-4 attempts hung here 15 min).
+    const first = await addClient(ctx, GW_PORT, { name: 'del-leaver', boot: BOOT });
     await first.client.close();
     const accountA = first.account;
     const tokenA = await harnessSession(GW_PORT, accountA);

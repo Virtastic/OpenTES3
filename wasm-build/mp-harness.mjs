@@ -1052,10 +1052,24 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     };
     await checkRenderer('before the engine');
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
-    const waitExpr = opts.waitExpr ?? (opts.noJoin ? 'document.readyState === "complete"' : 'window.omw.state.state === "Joined"');
+    // OT3-597: the default join wait also ends on a refusal that can never turn into a join.
+    // BAD_CONTENT / BAD_ENGINE are terminal in net.lua (no auto-retry: the same game data is
+    // refused identically every time), and s174 sat 15 min per attempt on "Joined" after a
+    // demo-data client was refused by the retail world in its first second.
+    const TERMINAL_REFUSAL = 'window.omw.state.state === "Failed" && /^(BAD_CONTENT|BAD_ENGINE) /.test(String(window.omw.state.lastError || ""))';
+    const defaultJoin = !opts.waitExpr && !opts.noJoin;
+    const waitExpr = opts.waitExpr ?? (opts.noJoin ? 'document.readyState === "complete"'
+      : `window.omw.state.state === "Joined" || (${TERMINAL_REFUSAL})`);
     const waitWhat = opts.waitWhat ?? (opts.noJoin ? 'the page loaded (noJoin)' : 'omw.state.state === Joined');
     // Retail boots stream ~hundreds of MB of game data before the world exists.
     await handle.waitFor(waitExpr, opts.joinTimeoutMs ?? JOIN_TIMEOUT_MS, waitWhat);
+    if (defaultJoin && await handle.eval(TERMINAL_REFUSAL).catch(() => false)) {
+      const why = await handle.eval('String(window.omw.state.lastError || "")').catch(() => '?');
+      handle.close();
+      throw new Error(`[${name}] refused, never joined (terminal, no retry): ${why}`
+        + `\n(a BAD_CONTENT here usually means the scenario booted this client without the world's game data: pass retail: true)`
+        + `\n--- last logs ---\n${handle.logTail()}`);
+    }
     console.log(`[harness] ${name}: reached [${waitWhat}] in ${((Date.now() - boot0) / 1000).toFixed(1)}s`);
     await checkRenderer('engine up'); // an engine baked without WebGPU falls back only at runtime init
 
