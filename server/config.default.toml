@@ -78,6 +78,8 @@ allowStockSwap = false
 # origin ("https://data.example.com", no path) to send the bulk archive reads to an S3-compatible
 # bucket or a CDN in front of one; the manifest and mods stay here, and the page falls back to this
 # origin if the data origin does not answer. Upload with tools/mwdata-upload.mjs; docs/MWDATA-DATA-ORIGIN.md.
+# The data origin has NO account gate (only the manifest is gated here): the config check refuses a
+# non-empty value for production (OT3-586).
 # dataOrigin = ""
 # OT3-700: true -> an account that redeemed the invite code reads this server's own Data Files
 # (/mwdata) without uploading its ESMs. Off by default: handing out the game has legal weight
@@ -449,7 +451,10 @@ secretAccessKey = ""
 endpoint = ""
 region = "auto"
 bucket = ""
-maxBytesPerAccount = 6442450944   # 6 GiB — Morrowind GOTY + a few mods
+# What one account's uploads may hold on this disk, stored and in flight (OT3-586). v2 stores
+# only the three ESMs, and only until they are hashed (under 100 MB for a retail set); an upload
+# never confirmed is removed after 2 hours. 256 MiB is also the ceiling: a larger value is cut to it.
+maxBytesPerAccount = 268435456    # 256 MiB
 # The origin a BROWSER reaches this server on, which is what upload/download URLs are built
 # from. Wrong or empty and the browser cannot reach the URLs the server hands it (the server
 # itself still can). Set it whenever players are not on this machine.

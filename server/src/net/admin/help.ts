@@ -212,7 +212,7 @@ export const HELP: Record<string, FieldHelp> = {
   'locker.endpoint': { text: 'S3-compatible endpoint (Cloudflare R2, AWS, Backblaze, MinIO). Leave empty to store uploads on this server\'s own disk instead.' },
   'locker.bucket': { text: 'Bucket name for S3 storage.' },
   'locker.region': { text: 'Bucket region. Cloudflare R2 uses "auto".' },
-  'locker.maxBytesPerAccount': { text: 'Storage budget per player for game data. Morrowind plus both expansions is roughly 1.5 GB, so the default leaves room for mods.' },
+  'locker.maxBytesPerAccount': { text: 'What one player\'s uploads may hold on this server\'s disk, stored and in flight. Only the three ESMs are uploaded, and only until they are checked; 256 MiB is the ceiling.' },
   'locker.maxSaveBytesPerAccount': { text: 'Separate budget per player for savegames.' },
   'locker.acceptByNameAndSize': { text: 'Accept an uploaded file whose checksum is unknown when its name and size match a known retail file. Turning this off requires an exact checksum match, which rejects legitimately different regional releases.' },
   'locker.publicBase': { text: 'Public URL players\' browsers should use to reach files stored on this server\'s disk. Only needed when not using S3.' },

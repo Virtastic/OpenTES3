@@ -7,8 +7,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lockerPublicBase } from '../src/data/fsstorage';
-import { Locker } from '../src/data/locker';
+import { fsStorageFrom, lockerPublicBase } from '../src/data/fsstorage';
+import { Locker, LOCKER_ACCOUNT_MAX_BYTES } from '../src/data/locker';
 import { tmpDataDir } from './helpers';
 
 const VANILLA = {
@@ -80,6 +80,33 @@ test('quota is enforced before a URL is minted', async () => {
   await locker.attest('alice', [FILE], 'ip');
   assert.deepEqual(await locker.authorizeUpload('alice', FILE), { ok: false, reason: 'quota' });
   assert.equal(storage.puts.length, 0);
+});
+
+// OT3-586: the quota was compared with the sizes of files already verified (and deleted), never
+// with what the account had stored, and the URL was signed for whatever size the client claimed.
+test('OT3-586: the quota is over stored bytes, and the URL is signed for the size the server knows', async () => {
+  const storage = fsStorageFrom(tmpDataDir(), 'https://play.invalid');
+  const locker = new Locker({ dataDir: tmpDataDir(), maxBytesPerAccount: 200, storage });
+  locker.configureAccepted(VANILLA);
+  await locker.attest('alice', [FILE], 'ip');
+  const TRIB = { name: 'Tribunal.esm', size: 50, sha256: 'b'.repeat(64) };
+  // An upload that landed and was never confirmed: 150 bytes in the Tribunal slot.
+  await storage.write('gamedata/alice/Tribunal.esm', Buffer.alloc(150, 1));
+  assert.deepEqual(await locker.authorizeUpload('alice', FILE), { ok: false, reason: 'quota' }, '150 stored + 100 > 200');
+  const again = await locker.authorizeUpload('alice', TRIB);
+  assert.equal(again.ok, true, 'the slot an upload replaces is not charged twice');
+  // A claimed size up to 128 MB bought a URL good for that many bytes of anything.
+  await storage.delete('gamedata/alice/');
+  const roomy = new Locker({ dataDir: tmpDataDir(), maxBytesPerAccount: 6 * 2 ** 30, storage });
+  roomy.configureAccepted(VANILLA);
+  assert.equal(roomy.maxBytes, LOCKER_ACCOUNT_MAX_BYTES, 'a v1-sized [locker] maxBytesPerAccount is cut to the ceiling');
+  await roomy.attest('alice', [FILE], 'ip');
+  const signed = await roomy.authorizeUpload('alice', { ...FILE, size: 100 * 2 ** 20 });
+  assert.ok(signed.ok);
+  const token = /\/locker\/blob\/([^/]+)\//.exec(signed.url)?.[1] ?? '';
+  assert.equal(storage.verify(token, 'PUT', 'gamedata/alice/Morrowind.esm'), 100, 'signed for the manifest size, not the claim');
+  // The storage holds the account to the quota at the PUT too (the locker told it so).
+  assert.equal(storage.reservePut('gamedata/alice/Morrowind.esm', LOCKER_ACCOUNT_MAX_BYTES + 1), 507);
 });
 
 test('downloads go only to files the account itself holds', async () => {

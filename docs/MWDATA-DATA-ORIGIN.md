@@ -64,7 +64,9 @@ distributed to verified owners only (docs/LEGAL.md), so this is a decision for t
 a default. Options, in order of safety: keep the bucket private behind the Caddy data host and add a
 `forward_auth` to the gateway (not built); sign short-lived URLs (not built, and it breaks the
 persistent cache key unless `canon` is used, which it is); or accept obscurity (not recommended).
-Until that is decided, leave `dataOrigin` empty.
+Until that is decided, leave `dataOrigin` empty: the config check (`server/src/configcheck.ts`, rule
+`content.data_origin`, OT3-586) reports a non-empty value as an ERROR for the production profile and a
+WARN for a playtest, so `deploy-compose.sh` stops on it.
 
 ## Config and code map
 

@@ -108,6 +108,16 @@ const ESM_NAMES = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
 // GOTY Morrowind.esm is ~80 MB; anything far past that is not one of these files.
 export const ESM_MAX_BYTES = 128 * 2 ** 20;
 
+// OT3-586: what one account's uploads may hold on this server's disk, stored and in flight. v2
+// stores only the three ESMs, and only until they are hashed: under 100 MB for a retail set, so
+// 256 MiB leaves room for a retry beside a finished upload. [locker] maxBytesPerAccount can only
+// tighten this (it shipped as 6 GiB, a v1 library with mods, and was compared with the sizes of
+// files already verified and deleted, never with what was stored).
+export const LOCKER_ACCOUNT_MAX_BYTES = 2 * ESM_MAX_BYTES;
+// A finished upload is hashed and deleted when the client confirms it. One never confirmed is
+// abandoned once its upload URL (an hour) is long dead.
+export const LOCKER_STALE_UPLOAD_MS = 2 * 60 * 60 * 1000;
+
 type UploadRefusal =
   | 'no-attestation'
   | 'not-recognized'
@@ -126,6 +136,11 @@ interface LockerSettings {
     ensureCorsOrigin?(origin: string): Promise<void>;
     presignGet(key: string): Promise<string>;
     delete(prefix: string): Promise<void>;
+    /** OT3-586: a byte quota per `<prefix><segment>/` and an age past which a stored object is
+     *  removed. Optional: the test fakes store nothing. */
+    limitPrefix?(prefix: string, opts: { maxBytes: number; staleAfterMs: number }): void;
+    /** Bytes stored under a prefix, without `exceptKey`. */
+    storedBytes?(prefix: string, exceptKey?: string): number;
   };
 }
 
@@ -154,6 +169,12 @@ export class Locker {
 
   constructor(private readonly settings: LockerSettings) {
     this.db = openDb(join(settings.dataDir, 'locker.db'), LOCKER_MIGRATIONS);
+    settings.storage?.limitPrefix?.('gamedata/', { maxBytes: this.maxBytes, staleAfterMs: LOCKER_STALE_UPLOAD_MS });
+  }
+
+  /** OT3-586: the per-account stored-bytes quota in force. */
+  get maxBytes(): number {
+    return Math.min(this.settings.maxBytesPerAccount, LOCKER_ACCOUNT_MAX_BYTES);
   }
 
   get enabled(): boolean {
@@ -251,13 +272,20 @@ export class Locker {
         edition: describeEdition(name, Number(file.size)), fix: 'a genuine release this server does not know: add its hash to [locker] esmHashes (docs/DATA-RELEASE.md)' });
       return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, Number(file.size)) }; // OT3-369
     }
-    file = { ...file, name };
-    const existing = await this.filesOf(accountKey);
-    const used = existing.reduce((a, f) => a + f.size, 0);
-    if (used + file.size > this.settings.maxBytesPerAccount) return { ok: false, reason: 'quota' };
+    // OT3-586: the URL is signed for the size this server knows the claimed file has, not for
+    // whatever the client says (up to 128 MB): its own copies carry a size, an extra accepted
+    // hash does not.
+    const known = this.vanilla.files.find((f) => f.name.toLowerCase() === name.toLowerCase()
+      && f.sha256.toLowerCase() === String(file.sha256).toLowerCase())?.size;
+    file = { ...file, name, size: known ?? file.size };
     // Per-account prefix. Never a shared or content-addressed key: dedup across accounts
     // is precisely what would make this our copy rather than theirs.
     const key = `gamedata/${accountKey}/${file.name}`;
+    // OT3-586: the quota is over what the account has STORED (the slot this upload replaces is
+    // not charged twice). A verified file is deleted once hashed, so its record costs nothing.
+    // The PUT route checks again with the open uploads counted (fsstorage reservePut).
+    const used = this.settings.storage.storedBytes?.(`gamedata/${accountKey}/`, key) ?? 0;
+    if (used + file.size > this.maxBytes) return { ok: false, reason: 'quota' };
     return { ok: true, url: await this.settings.storage.presignPut(key, file.size), key };
   }
 

@@ -55,6 +55,70 @@ test('a disk below the free-space floor takes no upload', async () => {
   assert.equal(typeof release, 'function');
 });
 
+// OT3-586 leftover: the reservations bound the box, not the caller. One account's three slots
+// could each hold a finished 128 MB upload nobody confirmed, for good, and its open PUTs could
+// take the whole in-flight budget.
+test('one account\'s uploads are a quota over what it has stored and has in flight', async () => {
+  const MB = 1024 * 1024;
+  const storage = fsStorageFrom(tmpDataDir(), 'http://127.0.0.1:0');
+  storage.minFreeBytes = 0;
+  storage.limitPrefix('gamedata/', { maxBytes: 3 * MB, staleAfterMs: 2 * 3_600_000 });
+  const blobs = blobRoutes(storage);
+  let base = '';
+  const server: Server = createServer((req, res) => { void (async () => { if (!(await blobs(req, res, new URL(req.url ?? '/', base)))) { res.writeHead(404); res.end(); } })(); });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const put = async (key: string, bytes: number): Promise<number> => {
+    const url = (await storage.presignPut(key, bytes)).replace('http://127.0.0.1:0', base);
+    return (await fetch(url, { method: 'PUT', body: Buffer.alloc(bytes, 1) })).status;
+  };
+  try {
+    assert.equal(await put('gamedata/alice/Morrowind.esm', 2 * MB), 200);
+    assert.equal(await put('gamedata/alice/Tribunal.esm', 2 * MB), 507, 'a second slot would hold 4 MB of a 3 MB quota');
+    assert.equal(storage.storedBytes('gamedata/alice/'), 2 * MB, 'the refused upload left nothing behind');
+    assert.equal(await put('gamedata/alice/Morrowind.esm', 2 * MB), 200, 'replacing a slot is not charged twice');
+    assert.equal(await put('gamedata/alice/Bloodmoon.esm', 1 * MB), 200, 'what fits is taken');
+    assert.equal(await put('gamedata/bob/Morrowind.esm', 2 * MB), 200, 'the quota is per account');
+    // Open PUTs count: two stalled writers of 2 MB each do not fit one account's 3 MB.
+    const a = storage.reservePut('gamedata/carol/Morrowind.esm', 2 * MB);
+    assert.equal(typeof a, 'function');
+    assert.equal(storage.reservePut('gamedata/carol/Tribunal.esm', 2 * MB), 507);
+    assert.equal(typeof storage.reservePut('gamedata/dave/Tribunal.esm', 2 * MB), 'function', 'another account is not held up');
+    (a as () => void)();
+    assert.equal(typeof storage.reservePut('gamedata/carol/Tribunal.esm', 2 * MB), 'function', 'released with the writer');
+    // A key outside the limited prefix (savegames have their own budget) is not weighed here.
+    assert.equal(typeof storage.reservePut('saves/alice/big.omwsave', 8 * MB), 'function');
+  } finally {
+    await new Promise<void>((ok) => server.close(() => ok()));
+  }
+});
+
+test('an upload nobody confirmed is removed once its URL is long dead', async () => {
+  const { utimes } = await import('node:fs/promises');
+  const storage = fsStorageFrom(tmpDataDir(), 'http://127.0.0.1:0');
+  storage.limitPrefix('gamedata/', { maxBytes: 1024 * 1024, staleAfterMs: 2 * 3_600_000 });
+  await storage.write('gamedata/mallory/Morrowind.esm', Buffer.alloc(4096, 1));
+  await storage.write('gamedata/mallory/Tribunal.esm.123.0.tmp', Buffer.alloc(4096, 1)); // a dead PUT's temp file
+  await storage.write('gamedata/alice/Morrowind.esm', Buffer.alloc(4096, 1));
+  await storage.write('saves/mallory/old.omwsave', Buffer.alloc(4096, 1));
+  const old = new Date(Date.now() - 3 * 3_600_000);
+  for (const k of ['gamedata/mallory/Morrowind.esm', 'gamedata/mallory/Tribunal.esm.123.0.tmp', 'saves/mallory/old.omwsave']) {
+    await utimes(storage.pathFor(k), old, old);
+  }
+  assert.equal(await storage.sweepStale(), 2);
+  assert.equal(await storage.objectSize('gamedata/mallory/Morrowind.esm'), undefined, 'the abandoned upload is gone');
+  assert.equal(await storage.objectSize('gamedata/mallory/Tribunal.esm.123.0.tmp'), undefined);
+  assert.equal(await storage.objectSize('gamedata/alice/Morrowind.esm'), 4096, 'an upload still in its window stays');
+  assert.equal(await storage.objectSize('saves/mallory/old.omwsave'), 4096, 'savegames are not uploads awaiting a hash');
+  // The PUT route sweeps ahead of weighing an upload, at most once per sweepEveryMs.
+  await storage.write('gamedata/mallory/Bloodmoon.esm', Buffer.alloc(4096, 1));
+  await utimes(storage.pathFor('gamedata/mallory/Bloodmoon.esm'), old, old);
+  await storage.maybeSweep(Date.now() + 1000);
+  assert.equal(await storage.objectSize('gamedata/mallory/Bloodmoon.esm'), 4096, 'not again within the interval');
+  await storage.maybeSweep(Date.now() + storage.sweepEveryMs + 1000);
+  assert.equal(await storage.objectSize('gamedata/mallory/Bloodmoon.esm'), undefined, 'and again once the interval has passed');
+});
+
 test('/clientlog: one address gets a byte budget, and the endpoint a shared one', () => {
   const t0 = Date.now() + 60_000; // past any earlier use of the shared bucket
   let logged = 0;

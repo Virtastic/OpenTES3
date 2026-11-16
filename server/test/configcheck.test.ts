@@ -268,6 +268,17 @@ test('OT3-327: code-only keys and nested tables are known keys', () => {
   assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);
 });
 
+// OT3-586: a data origin serves the retail archives with no account gate; nothing flagged it.
+test('OT3-586: a non-empty [content] dataOrigin is an ERROR for production and a WARN for a playtest', () => {
+  assert.deepEqual(sev(run({ content: { dataOrigin: '"https://data.example.org"' } }, 'production').findings, 'content.data_origin'), ['ERROR']);
+  assert.deepEqual(sev(run({ content: { dataOrigin: '"https://data.example.org"' } }, 'playtest').findings, 'content.data_origin'), ['WARN']);
+  assert.deepEqual(sev(run({}, 'production').findings, 'content.data_origin'), ['OK']);
+  assert.deepEqual(sev(run({ content: { dataOrigin: '""' } }, 'production').findings, 'content.data_origin'), ['OK']);
+  // A v1-sized locker quota is reported as cut to the ceiling, not refused.
+  assert.deepEqual(sev(run({ locker: { maxBytesPerAccount: '6442450944' } }, 'production').findings, 'locker.quota'), ['INFO']);
+  assert.deepEqual(sev(run({}, 'production').findings, 'locker.quota'), []);
+});
+
 test('OT3-327: the checker\'s shipping modes and product values are the loader\'s defaults', () => {
   const cfg = loadConfig(tmpDir('omw-cc-defaults-'));
   for (const c of checkModes(cfg)) assert.equal(c.value, c.ships, c.key);

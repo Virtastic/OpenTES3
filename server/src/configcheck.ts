@@ -18,6 +18,7 @@ import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
 import { lockerPublicBase } from './data/fsstorage';
+import { LOCKER_ACCOUNT_MAX_BYTES } from './data/locker';
 import { DOOR_LINKS_FILE } from './core/doorlinks';
 import { CELL_WATER_FILE } from './core/cellwater';
 import { WEATHER_REGIONS_FILE } from './core/regiontable';
@@ -164,6 +165,10 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
       `files on this server's disk are linked as ${base} (data/fsstorage.ts lockerPublicBase): ${/127\.0\.0\.1/.test(base) ? 'a loopback address no player can reach (also the password-reset mail base)' : 'not https'}`,
       'publicBase = "<PUBLIC_ORIGIN>" or [setup] domain = "<PUBLIC_HOST>"');
     else add('locker.public_base', '[locker] publicBase', 'OK', base);
+    // OT3-586: the quota is over stored + in-flight bytes per account and cannot exceed the code's ceiling.
+    if (cfg.locker.maxBytesPerAccount > LOCKER_ACCOUNT_MAX_BYTES) add('locker.quota', '[locker] maxBytesPerAccount', 'INFO',
+      `${cfg.locker.maxBytesPerAccount} is above what an account may hold (${LOCKER_ACCOUNT_MAX_BYTES} bytes: three ESMs awaiting their hash, data/locker.ts LOCKER_ACCOUNT_MAX_BYTES); the lower value applies`,
+      `maxBytesPerAccount = ${LOCKER_ACCOUNT_MAX_BYTES}`);
   }
 
   // ---- admin dashboard (net/admin/auth.ts, net/http.ts gateAdmin) -----------------------------
@@ -295,6 +300,14 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   else add('server.capacity', '[server] maxPlayers', 'OK', `${cfg.server.maxPlayers}${measured ? ` (measured ${measured}/region)` : ''}`);
 
   // ---- content / rules ------------------------------------------------------------------------
+  // OT3-586: the bulk /mwdata reads leave for another origin (net/data-origin.ts, the X-Mwdata-Origin
+  // header in net/mwdata-routes.ts). Only the manifest stays behind the ownership gate: an object
+  // URL on that origin is readable by anyone who has or guesses it, and no gate for it is built
+  // (docs/MWDATA-DATA-ORIGIN.md "Account gate").
+  if (cfg.content.dataOrigin !== '') add('content.data_origin', '[content] dataOrigin', pt ? 'WARN' : 'ERROR',
+    `${cfg.content.dataOrigin}: the retail archives are served from that origin with no account gate (only the manifest is gated here), so anyone with an object URL reads them; they go to verified owners only (docs/LEGAL.md)`,
+    'dataOrigin = "" (every byte stays behind the ownership gate) until the data host has a gate (docs/MWDATA-DATA-ORIGIN.md)');
+  else add('content.data_origin', '[content] dataOrigin', 'OK', 'empty: every /mwdata byte is served here, behind the ownership gate');
   if (cfg.content.enforce === 'off') add('content.enforce', '[content] enforce', 'WARN', 'off: clients with a different content list join (core ContentGate)', 'enforce = "names"');
   add('rules.downed', '[rules] downed', 'INFO', cfg.rules.downed === true
     ? `on: a player at 0 health lies downed for ${(cfg.rules.bleedOutSec ?? [45, 30, 15]).join('/')} s and can be revived by ${cfg.rules.reviveBy ?? 'anyone'} (core/downed.ts)`

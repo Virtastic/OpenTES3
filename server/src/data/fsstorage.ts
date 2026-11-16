@@ -18,8 +18,8 @@
 // front door and every world process must verify each other's URLs.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
-import { rm, mkdir, rename, stat } from 'node:fs/promises';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { rm, mkdir, readdir, rename, rmdir, stat } from 'node:fs/promises';
 import { join, resolve, sep, dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { corsOrigin, isSecureRequest, type HttpRoute } from '../net/http';
@@ -51,15 +51,90 @@ export class FsStorage {
   freeBytes(): number | undefined {
     try { const s = statfsSync(this.root); return s.bavail * s.bsize; } catch { return undefined; }
   }
+  // OT3-586: WHAT ONE ACCOUNT MAY HOLD. The reservations above bound the box, not the caller: one
+  // account could hold the whole in-flight budget (8 writers x 3 keys x 128 MB), and a finished
+  // PUT nobody confirmed stayed on disk for good, so N sign-ins each left 3 x 128 MB behind until
+  // the free-space floor refused every upload. limitPrefix gives each `<prefix><segment>/`
+  // (an account's game-data folder) a byte quota over what it has STORED plus what its open PUTs
+  // have reserved (507 past it), and an age past which a stored object is abandoned and removed
+  // (a locker upload is hashed and deleted within seconds of landing; its URL lives an hour).
+  private readonly limits: { prefix: string; maxBytes: number; staleAfterMs: number }[] = [];
+  private readonly inflightPerUnit = new Map<string, number>();
+  private sweptAt = 0;
+  sweepEveryMs = 10 * 60_000;
+  limitPrefix(prefix: string, opts: { maxBytes: number; staleAfterMs: number }): void {
+    if (!prefix.endsWith('/')) throw new Error('a quota prefix ends in "/"');
+    this.limits.splice(0, this.limits.length, ...this.limits.filter((l) => l.prefix !== prefix), { prefix, ...opts });
+    void this.maybeSweep();
+  }
+  /** The quota unit of a key (`gamedata/alice/` for `gamedata/alice/Morrowind.esm`) and its limit. */
+  private unitOf(key: string): { unit: string; maxBytes: number } | undefined {
+    for (const l of this.limits) {
+      if (!key.startsWith(l.prefix)) continue;
+      const seg = key.slice(l.prefix.length).split('/')[0] ?? '';
+      if (seg !== '') return { unit: `${l.prefix}${seg}/`, maxBytes: l.maxBytes };
+    }
+    return undefined;
+  }
+  /** Bytes stored under a `dir/` prefix, without `exceptKey` (a PUT replaces it) and without
+   *  the temp files of open PUTs (their reservations count those). */
+  storedBytes(prefix: string, exceptKey?: string): number {
+    const except = exceptKey === undefined ? undefined : this.pathFor(exceptKey);
+    const walk = (dir: string, depth: number): number => {
+      let n = 0;
+      let entries: import('node:fs').Dirent[];
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+      for (const e of entries) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) { if (depth < 4) n += walk(p, depth + 1); continue; }
+        if (!e.isFile() || p === except || e.name.endsWith('.tmp')) continue;
+        try { n += statSync(p).size; } catch { /* removed meanwhile */ }
+      }
+      return n;
+    };
+    return walk(this.pathFor(prefix.replace(/\/+$/, '')), 0);
+  }
+  /** Remove what a limited prefix holds past its age (temp files of dead PUTs included). */
+  async sweepStale(now = Date.now()): Promise<number> {
+    let removed = 0;
+    for (const l of this.limits) {
+      if (!(l.staleAfterMs > 0)) continue;
+      const base = this.pathFor(l.prefix.slice(0, -1));
+      for (const unit of await readdir(base, { withFileTypes: true }).catch(() => [])) {
+        if (!unit.isDirectory()) continue;
+        const dir = join(base, unit.name);
+        for (const f of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (!f.isFile()) continue;
+          const p = join(dir, f.name);
+          const st = await stat(p).catch(() => undefined);
+          if (st && now - st.mtimeMs >= l.staleAfterMs) { await rm(p, { force: true }); removed += 1; }
+        }
+        await rmdir(dir).catch(() => { /* not empty: still in use */ });
+      }
+    }
+    if (removed > 0) log('info', 'blob.stale_removed', { objects: removed });
+    return removed;
+  }
+  /** sweepStale, at most once per sweepEveryMs. Runs at boot and ahead of a PUT. */
+  async maybeSweep(now = Date.now()): Promise<void> {
+    if (this.limits.length === 0 || now - this.sweptAt < this.sweepEveryMs) return;
+    this.sweptAt = now;
+    try { await this.sweepStale(now); } catch (err) { log('error', 'blob.sweep_failed', { error: String(err) }); }
+  }
+
   /** Reserve a PUT's cap; a release function, or why it is refused. */
-  reservePut(key: string, cap: number): (() => void) | 409 | 503 {
+  reservePut(key: string, cap: number): (() => void) | 409 | 503 | 507 {
     const n = this.inflightPerKey.get(key) ?? 0;
     if (n >= this.maxPutsPerKey) return 409;
+    const u = this.unitOf(key);
+    const unitHeld = u ? (this.inflightPerUnit.get(u.unit) ?? 0) : 0;
+    if (u && this.storedBytes(u.unit, key) + unitHeld + cap > u.maxBytes) return 507;
     if (this.inflightBytes + cap > this.maxInflightBytes) return 503;
     const free = this.freeBytes();
     if (free !== undefined && free - this.inflightBytes - cap < this.minFreeBytes) return 503;
     this.inflightBytes += cap;
     this.inflightPerKey.set(key, n + 1);
+    if (u) this.inflightPerUnit.set(u.unit, unitHeld + cap);
     let done = false;
     return () => {
       if (done) return;
@@ -67,6 +142,10 @@ export class FsStorage {
       this.inflightBytes -= cap;
       const m = (this.inflightPerKey.get(key) ?? 1) - 1;
       if (m > 0) this.inflightPerKey.set(key, m); else this.inflightPerKey.delete(key);
+      if (u) {
+        const left = (this.inflightPerUnit.get(u.unit) ?? cap) - cap;
+        if (left > 0) this.inflightPerUnit.set(u.unit, left); else this.inflightPerUnit.delete(u.unit);
+      }
     };
   }
 
@@ -271,6 +350,7 @@ export function blobRoutes(storage: FsStorage | undefined): HttpRoute {
     if (req.method === 'PUT') {
       const cap = storage.verify(token, 'PUT', key);
       if (cap === undefined) { res.writeHead(403); res.end(); return true; }
+      await storage.maybeSweep(); // OT3-586: abandoned uploads go before this one is weighed
       const release = storage.reservePut(key, cap); // OT3-586
       if (typeof release === 'number') {
         log('warn', 'blob.put_refused', { key, cap, status: release });
