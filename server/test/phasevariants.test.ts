@@ -241,7 +241,7 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   const kills: number[][] = [];
   server.world.onVariantDeath = (d) => deaths.push(d);
   server.world.onKill = (k) => kills.push(k.witnesses);
-  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0; peer.inbox.events.length = 0;
   peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'smuggler' });
   peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'smuggler' }); // duplicate
   await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > 0, 'the K viewer sees the death');
@@ -249,6 +249,10 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   assert.equal(evs(a.c, 'ActorDeath').length, 1);
   assert.equal(evs(b.c, 'ActorDeath').length, 0, 'the original still stands in B\'s world');
   assert.equal(evs(b.c, 'WorldKillCount').length, 0);
+  // OT3-549: the holder's engine counted the copy's death; the world's tally (the peer's) did not move.
+  await peer.waitUntil(() => evs(peer, 'WorldKillCount').length > 0, 'the holder is told the world tally');
+  assert.deepEqual(evs(peer, 'WorldKillCount').map((e) => [e['refId'], e['count']]), [['smuggler', 0]],
+    'the peer is held to the world tally (0), once: a private kill is not the world\'s GetDeadCount');
   assert.deepEqual(deaths.map((d) => [d.refKey, d.phase, d.recordId, d.witnesses]), [[ORIG, K, 'smuggler', [a.id]]], 'exposed as original refKey + phase');
   assert.deepEqual(kills, [[a.id]]);
   const after = await resync();

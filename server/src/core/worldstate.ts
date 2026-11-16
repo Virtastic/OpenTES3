@@ -1492,6 +1492,10 @@ export class WorldState {
     this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
     const killer = finite(body.get('killerPlayerId'));
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID);
+    // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
+    // peer's GetDeadCount is the WORLD's tally (its scripts read it). The world lost nobody: the
+    // unchanged tally goes back, and actors.lua (authKills) holds the peer to it.
+    if (recordId) player.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.cells.killCount(recordId) });
     const witnesses: number[] = [];
     for (const p of this.roster.inWorld()) {
       if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
