@@ -2264,6 +2264,15 @@ namespace MWMechanics
     {
         stats.setAttribute(frameNumber, "Mechanics Actors", static_cast<double>(mActors.size()));
         stats.setAttribute(frameNumber, "Mechanics Objects", static_cast<double>(mObjects.size()));
+        // OT3-656: what the sim peer's tiering did this frame (all zero off the peer, or with
+        // [simPeer] farActorTick = 0), for the capacity soak's OSG stats file.
+        const SimTierCounts& tiers = simTierCounts();
+        stats.setAttribute(frameNumber, "Mechanics Actors InRange", static_cast<double>(tiers.mInRange));
+        stats.setAttribute(frameNumber, "Mechanics Actors Asleep", static_cast<double>(tiers.mAsleep));
+        stats.setAttribute(
+            frameNumber, "Mechanics Actors AsleepTicked", static_cast<double>(tiers.mAsleepTicked));
+        stats.setAttribute(
+            frameNumber, "Mechanics Objects Skipped", static_cast<double>(tiers.mObjectsSkipped));
     }
 
     int MechanicsManager::getGreetingTimer(const MWWorld::Ptr& ptr) const

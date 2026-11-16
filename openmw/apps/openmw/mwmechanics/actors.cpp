@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <optional>
+#include <tuple>
+#include <utility>
 
 #include <osg/Vec3f>
 
@@ -270,6 +272,73 @@ namespace MWMechanics
             }
             throw std::logic_error("Invalid attack type value: " + std::to_string(static_cast<int>(attackType)));
         }
+
+        // OT3-656, SIM PEER ONLY: the actors near a point, for predictAndAvoidCollisions. That
+        // loop asks every steering actor about every other actor, each frame; a 3x3 around one
+        // player is a few dozen actors, a peer holding 160 cells has hundreds, and the pairs
+        // grow with the square. An actor only looks maxDistForPartialAvoiding (200 u) around
+        // itself, so anything it can react to lies in the 3x3 buckets round its own. nearby()
+        // returns those in the order they were added, which is the order the full loop visits
+        // them in: the grid drops only pairs the loop's own distance check drops. Same shape as
+        // MWWorld::SimAnchorGrid.
+        class AvoidanceGrid
+        {
+        public:
+            // Not below maxDistForPartialAvoiding, the farthest an actor looks.
+            static constexpr float sBucketSize = 256.f;
+
+            void add(const osg::Vec3f& pos, std::size_t index)
+            {
+                mEntries.push_back(Entry{ bucketOf(pos.x()), bucketOf(pos.y()), index });
+            }
+
+            void build()
+            {
+                std::sort(mEntries.begin(), mEntries.end(), [](const Entry& l, const Entry& r) {
+                    return std::tie(l.mX, l.mY, l.mIndex) < std::tie(r.mX, r.mY, r.mIndex);
+                });
+            }
+
+            void nearby(const osg::Vec3f& pos, std::vector<std::size_t>& out) const
+            {
+                out.clear();
+                const int bx = bucketOf(pos.x());
+                const int by = bucketOf(pos.y());
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    // The entries are sorted by (x, y): one column of three buckets is contiguous.
+                    const int x = bx + dx;
+                    auto it = std::lower_bound(mEntries.begin(), mEntries.end(), std::make_pair(x, by - 1),
+                        [](const Entry& e, const std::pair<int, int>& key) {
+                            return std::tie(e.mX, e.mY) < std::tie(key.first, key.second);
+                        });
+                    for (; it != mEntries.end() && it->mX == x && it->mY <= by + 1; ++it)
+                        out.push_back(it->mIndex);
+                }
+                std::sort(out.begin(), out.end());
+            }
+
+        private:
+            struct Entry
+            {
+                int mX;
+                int mY;
+                std::size_t mIndex;
+            };
+
+            // Clamped like SimAnchorGrid::bucketOf: a garbage coordinate cannot overflow the int.
+            static int bucketOf(float v)
+            {
+                const double b = std::floor(static_cast<double>(v) / static_cast<double>(sBucketSize));
+                if (!(b > -1e6))
+                    return -1000000;
+                if (b > 1e6)
+                    return 1000000;
+                return static_cast<int>(b);
+            }
+
+            std::vector<Entry> mEntries;
+        };
 
         float getTimeToDestination(const AiPackage& package, const osg::Vec3f& position, float speed, float duration,
             const osg::Vec3f& halfExtents)
@@ -1528,15 +1597,36 @@ namespace MWMechanics
             Movement& mMovement;
         };
 
+        // OT3-656, SIM PEER ONLY (0 on clients and in single player: the vanilla loop below).
+        const int farTick = simFarActorTick();
+
         std::vector<CacheEntry> cache;
         cache.reserve(mActors.size());
         for (const Actor& actor : mActors)
         {
             if (actor.isInvalid())
                 continue;
+            // OT3-656: an asleep actor neither steers nor is steered round. Its character
+            // controller does not run (Actors::update), so a correction written into its
+            // movement only sat there until it woke; and it stands outside every player's
+            // processing range, where nothing walks up to it.
+            if (farTick > 0 && actor.isSimAsleep())
+                continue;
             const MWWorld::Ptr& ptr = actor.getPtr();
             const MWWorld::Class& cls = ptr.getClass();
             cache.push_back({ ptr, cls.getMaxSpeed(ptr), world->getHalfExtents(ptr), cls.getMovementSettings(ptr) });
+        }
+
+        // OT3-656: on the peer, with more than a handful of actors, each one is checked against
+        // the actors near it (AvoidanceGrid) and not against every actor in every loaded cell.
+        const bool useGrid = farTick > 0 && cache.size() > 32;
+        AvoidanceGrid grid;
+        std::vector<std::size_t> nearby;
+        if (useGrid)
+        {
+            for (std::size_t i = 0; i < cache.size(); ++i)
+                grid.add(cache[i].mPtr.getRefData().getPosition().asVec3(), i);
+            grid.build();
         }
 
         for (const CacheEntry& cached : cache)
@@ -1602,12 +1692,11 @@ namespace MWMechanics
             osg::Vec2f movementCorrection(0, 0);
             float angleToApproachingActor = 0;
 
-            // Iterate through all other actors and predict collisions.
-            for (const CacheEntry& otherCached : cache)
-            {
+            // Predict a collision with one other actor (the loop below runs it for each).
+            const auto considerOther = [&](const CacheEntry& otherCached) {
                 const MWWorld::Ptr& otherPtr = otherCached.mPtr;
                 if (otherPtr == ptr || otherPtr == currentTarget)
-                    continue;
+                    return;
 
                 const osg::Vec3f& otherHalfExtents = otherCached.mHalfExtents;
                 const osg::Vec3f deltaPos = otherPtr.getRefData().getPosition().asVec3() - basePos;
@@ -1616,11 +1705,11 @@ namespace MWMechanics
 
                 // Ignore actors which are not close enough or come from behind.
                 if (dist > maxDistToCheck || relPos.y() < 0)
-                    continue;
+                    return;
 
                 // Don't check for a collision if vertical distance is greater then the actor's height.
                 if (deltaPos.z() > halfExtents.z() * 2 || deltaPos.z() < -otherHalfExtents.z() * 2)
-                    continue;
+                    return;
 
                 const osg::Vec3f speed = otherCached.mMovement.asVec3() * otherCached.mMaxSpeed;
                 const float rotZ = otherPtr.getRefData().getPosition().rot[2];
@@ -1635,17 +1724,17 @@ namespace MWMechanics
                 const float v2 = relSpeed.length2();
                 const float dh = vr * vr - v2 * (relPos.length2() - collisionDist * collisionDist);
                 if (dh <= 0 || v2 == 0)
-                    continue; // No solution; distance is always >= collisionDist.
+                    return; // No solution; distance is always >= collisionDist.
                 const float t = (-vr - std::sqrt(dh)) / v2;
 
                 if (t < 0 || t > timeToCollision)
-                    continue;
+                    return;
 
                 // Check visibility and awareness last as it's expensive.
                 if (!MWBase::Environment::get().getWorld()->getLOS(otherPtr, ptr))
-                    continue;
+                    return;
                 if (!MWBase::Environment::get().getMechanicsManager()->awarenessCheck(otherPtr, ptr))
-                    continue;
+                    return;
 
                 timeToCollision = t;
                 angleToApproachingActor = std::atan2(deltaPos.x(), deltaPos.y());
@@ -1659,6 +1748,19 @@ namespace MWMechanics
                 if (otherPtr.getClass().getCreatureStats(otherPtr).isDead())
                     // In case of dead body still try to go around (it looks natural), but reduce the correction twice.
                     movementCorrection.y() *= 0.5f;
+            };
+
+            // Iterate through all other actors and predict collisions.
+            if (useGrid)
+            {
+                grid.nearby(basePos, nearby);
+                for (const std::size_t index : nearby)
+                    considerOther(cache[index]);
+            }
+            else
+            {
+                for (const CacheEntry& otherCached : cache)
+                    considerOther(otherCached);
             }
 
             if (timeToCollision < timeToCheck)
@@ -1708,6 +1810,16 @@ namespace MWMechanics
             SidingCache cachedAllies{ *this, true }; // will be filled as engageCombat iterates
 
             const bool aiActive = MWBase::Environment::get().getMechanicsManager()->isAIActive();
+
+            // OT3-656, SIM PEER ONLY: 0 on clients and in single player, where everything below
+            // that reads it is the vanilla path.
+            const int farTick = simFarActorTick();
+            SimTierCounts& tiers = simTierCounts();
+            if (farTick > 0)
+            {
+                ++mSimTickFrame;
+                tiers.mActors = tiers.mInRange = tiers.mAsleep = tiers.mAsleepTicked = 0;
+            }
             const ESM::RefNum attackedByPlayerNum = player.getClass().getCreatureStats(player).getHitAttemptActor();
             if (attackedByPlayerNum.isSet())
             {
@@ -1736,6 +1848,42 @@ namespace MWMechanics
                 // distance across a door is meaningless, and the server asked for that room.
                 const bool inProcessingRange = inSimProcessingRange(actor.getPtr());
 
+                // OT3-656, SIM PEER ONLY: AN ACTOR NOBODY IS NEAR TICKS EVERY Nth FRAME. Out of
+                // every player's processing range its AI, animation and physics are already
+                // off (the gates below); what still ran for it every frame is the rest of this
+                // loop body: awareness, magic effects, fatigue, the engage timer. An asleep
+                // actor (actorutil isSimAsleep: idle, alive, not fighting, not following) pays
+                // that once in farTick frames with the skipped time added, so a spell's
+                // duration and a fatigue bar advance by the same total. The answer is
+                // recomputed every frame: it wakes the frame a player comes in range, a fight
+                // starts or a script gives it a package, and pays what it skipped first.
+                float actorDuration = duration;
+                if (farTick > 0)
+                {
+                    const bool asleep = !isPlayer && isSimAsleep(actor.getPtr(), inProcessingRange);
+                    actor.setSimAsleep(asleep);
+                    ++tiers.mActors;
+                    if (inProcessingRange)
+                        ++tiers.mInRange;
+                    if (asleep)
+                    {
+                        ++tiers.mAsleep;
+                        // Staggered by the ref's own number, so the ticks spread over frames.
+                        const unsigned slot = actor.getPtr().getCellRef().getRefNum().mIndex;
+                        if ((mSimTickFrame + slot) % static_cast<unsigned>(farTick) != 0)
+                        {
+                            actor.addSimSleepDt(duration);
+                            // The one piece on its own clock: a carried light burns by the second.
+                            if (mTimerUpdateEquippedLight == 0
+                                && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
+                                updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                            continue;
+                        }
+                        ++tiers.mAsleepTicked;
+                    }
+                    actorDuration += actor.takeSimSleepDt();
+                }
+
                 // If dead or no longer in combat, no longer store any actors who attempted to hit us. Also remove for
                 // the player.
                 if (!isPlayer
@@ -1749,14 +1897,14 @@ namespace MWMechanics
                         player.getClass().getCreatureStats(player).setHitAttemptActor({});
                 }
 
-                const Misc::TimerStatus engageCombatTimerStatus = actor.updateEngageCombatTimer(duration);
+                const Misc::TimerStatus engageCombatTimerStatus = actor.updateEngageCombatTimer(actorDuration);
 
                 // For dead actors we need to update looping spell particles
                 if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())
                 {
                     // They can be added during the death animation
                     if (!actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDeathAnimationFinished())
-                        adjustMagicEffects(actor.getPtr(), duration);
+                        adjustMagicEffects(actor.getPtr(), actorDuration);
                     ctrl.updateContinuousVfx();
                 }
                 else
@@ -1765,7 +1913,7 @@ namespace MWMechanics
                     const bool cellChanged = worldScene->hasCellChanged();
                     const MWWorld::Ptr actorPtr = actor.getPtr(); // make a copy of the map key to avoid it being
                                                                   // invalidated when the player teleports
-                    updateActor(actorPtr, duration);
+                    updateActor(actorPtr, actorDuration);
 
                     // Looping magic VFX update
                     // Note: we need to do this before any of the animations are updated.
@@ -1819,18 +1967,21 @@ namespace MWMechanics
                                     other == player || MWMP::isAvatar(other.getCellRef().getRefNum()));
                             }
                         }
-                        if (mTimerUpdateHeadTrack == 0)
+                        // OT3-656: not on the sim peer. Head tracking only turns a head bone,
+                        // which nothing on a headless peer reads, and finding the target is a
+                        // scan of every loaded actor for every actor in range.
+                        if (mTimerUpdateHeadTrack == 0 && farTick == 0)
                             updateHeadTracking(actor.getPtr(), mActors, isPlayer, ctrl);
 
                         if (actor.getPtr().getClass().isNpc() && !isPlayer)
-                            updateCrimePursuit(actor.getPtr(), duration, cachedAllies);
+                            updateCrimePursuit(actor.getPtr(), actorDuration, cachedAllies);
 
                         if (!isPlayer)
                         {
                             CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
                             if (isConscious(actor.getPtr()) && !(luaControls && luaControls->mDisableAI))
                             {
-                                stats.getAiSequence().execute(actor.getPtr(), ctrl, duration);
+                                stats.getAiSequence().execute(actor.getPtr(), ctrl, actorDuration);
                                 updateGreetingState(actor.getPtr(), actor, mTimerUpdateHello > 0);
                                 playIdleDialogue(actor.getPtr());
                                 updateMovementSpeed(actor.getPtr());
@@ -1852,14 +2003,14 @@ namespace MWMechanics
                         && !(luaControls && luaControls->mDisableAI))
                     {
                         CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
-                        stats.getAiSequence().execute(actor.getPtr(), ctrl, duration, /*outOfRange*/ true);
+                        stats.getAiSequence().execute(actor.getPtr(), ctrl, actorDuration, /*outOfRange*/ true);
                     }
 
                     if (inProcessingRange && actor.getPtr().getClass().isNpc())
                     {
                         // We can not update drowning state for actors outside of AI distance - they can not resurface
                         // to breathe
-                        updateDrowning(actor.getPtr(), duration, ctrl.isKnockedOut(), isPlayer);
+                        updateDrowning(actor.getPtr(), actorDuration, ctrl.isKnockedOut(), isPlayer);
                     }
                     if (mTimerUpdateEquippedLight == 0 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
                         updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
@@ -1871,6 +2022,14 @@ namespace MWMechanics
 
             if (Settings::game().mNPCsAvoidCollisions)
                 predictAndAvoidCollisions(duration);
+
+            // OT3-656: the peer's own line for the soak, once in 600 frames (30 s at 20 fps). The
+            // server log carries it (simpeer.output); the object counts are the previous frame's.
+            if (farTick > 0 && mSimTickFrame % 600 == 0)
+                Log(Debug::Info) << "[mp] sim tiers: actors=" << tiers.mActors << " inRange=" << tiers.mInRange
+                                 << " asleep=" << tiers.mAsleep << " asleepTicked=" << tiers.mAsleepTicked
+                                 << " objects=" << tiers.mObjects << " objectsSkipped=" << tiers.mObjectsSkipped
+                                 << " farActorTick=" << farTick;
 
             mTimerUpdateHeadTrack += duration;
             mTimerUpdateEquippedLight += duration;

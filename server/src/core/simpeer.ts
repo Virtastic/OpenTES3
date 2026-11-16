@@ -38,6 +38,8 @@ export interface SimPeerSettings {
   scriptRangeGate?: boolean;
   /** OT3-478: OPENMW_MP_THREAT for the peer; absent = on. */
   threatRule?: boolean;
+  /** OT3-656: OPENMW_MP_FAR_ACTOR_TICK for the peer ([simPeer] farActorTick); absent = 4, 0 = off. */
+  farActorTick?: number;
   /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
    *  0/absent = the full 3x3 around each anchor. */
   ringMargin?: number;
@@ -420,6 +422,10 @@ export class SimPeerSupervisor {
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
       // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
       OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
+      // OT3-656: the distance-tiered actor simulation (actorutil simFarActorTick): an idle actor
+      // outside every player's processing range ticks every Nth frame; '0' = every frame, as
+      // before. Always set, so the peer never guesses.
+      OPENMW_MP_FAR_ACTOR_TICK: String(s.farActorTick ?? 4),
       // OT3-500: the ring the peer loads around each live anchor (Scene::setSimAnchors); '0' = the
       // full 3x3. Always set, so the peer never guesses. Wider than the server's own margin by
       // RING_MARGIN_PEER_SLACK: the server must never hold a cell the peer has not loaded.

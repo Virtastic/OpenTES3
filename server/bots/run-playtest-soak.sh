@@ -55,6 +55,7 @@
 #           read-only and used as --iso-tables; default: the tables baked into the image, docker cp'd out)
 #           SOAK_MEM (container memory cap, default 3g)  SOAK_CONTENT (override the content list read from
 #           the log)  ISO_CELLKEYS (isolation cells)  OSG_STATS=1 (per-frame peer timings, [simPeer] osgStatsFile)
+#           FAR_ACTOR_TICK ([simPeer] farActorTick for the run, OT3-656: 0 = the peer's actor tiering off, 2..20)
 #           READY_TIMEOUT (seconds to wait for the peer, default 600)  MIN_FREE_GB (default 10)
 #           SOAK_ENV  extra server environment, KEY=VALUE words, e.g. "OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3"
 #                     (src/net/netdelay.ts: an in-process delay and a stall that models TCP loss; no root needed)
@@ -331,6 +332,9 @@ for s in "${STEPS[@]}"; do
   [ -n "$BASE_CONFIG" ] && CFGARGS+=(--base "$BASE_CONFIG")
   # Stage 1 writes osgStatsFile itself, beside its other [simPeer] keys.
   [ "${OSG_STATS:-0}" = 1 ] && [ -z "$SPROF" ] && CFGARGS+=(--osg-stats)
+  # OT3-656: FAR_ACTOR_TICK=0 runs the step with the peer's distance-tiered actors off (the A side
+  # of the A/B); unset = the config's own value (default 4).
+  [ -n "${FAR_ACTOR_TICK:-}" ] && CFGARGS+=(--far-actor-tick "$FAR_ACTOR_TICK")
   REGIONS=1
   if [ -n "$SPROF" ]; then
     REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1

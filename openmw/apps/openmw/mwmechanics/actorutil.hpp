@@ -49,6 +49,37 @@ namespace MWMechanics
      *  scripts as vanilla does, and on the peer when OPENMW_MP_SCRIPT_RANGE_GATE=0. */
     bool skipSimScripts(const MWWorld::Ptr& ptr);
 
+    /** SIM PEER ONLY, OT3-656: N of [simPeer] farActorTick (OPENMW_MP_FAR_ACTOR_TICK, read once;
+     *  unset on a peer = 4). An actor that isSimAsleep pays its remaining per-frame work (magic
+     *  effects, fatigue, timers) every Nth frame with the skipped time added, the peer leaves
+     *  out work nobody observes on it (head tracking, steering round actors nobody is near,
+     *  animating objects nobody is near). 0 = off: ALWAYS 0 on clients and in single player
+     *  (they run the vanilla path, untouched), and on a peer given 0 or 1. */
+    int simFarActorTick();
+
+    /** SIM PEER ONLY, OT3-656: is this actor asleep this frame? True when the tiering is on
+     *  (simFarActorTick > 0, anchors set) and the actor is outside every player's processing
+     *  range (`inProcessingRange` is the caller's inSimProcessingRange, so a held interior never
+     *  sleeps), alive, not knocked down, not in combat or pursuit, not following or escorting,
+     *  and idle (a Wander package or none: a script's AiTravel, AiActivate, AiCast keep it
+     *  awake). Never the peer's own player, an avatar or a puppet. Nothing is stored: the answer
+     *  is recomputed every frame, so an actor wakes the frame a player comes in range, a fight
+     *  starts or a script gives it a package. Always false on clients and in single player. */
+    bool isSimAsleep(const MWWorld::Ptr& actor, bool inProcessingRange);
+
+    /** OT3-656: what the tiering did in the last mechanics frame, for the peer's stats
+     *  (MechanicsManager::reportStats, the "[mp] sim tiers" log line). All zero off the peer. */
+    struct SimTierCounts
+    {
+        unsigned mActors = 0; ///< actors in loaded cells
+        unsigned mInRange = 0; ///< of those, inside a player's processing range (or a held interior)
+        unsigned mAsleep = 0; ///< asleep this frame
+        unsigned mAsleepTicked = 0; ///< asleep actors whose accumulated tick ran this frame
+        unsigned mObjects = 0; ///< animated objects (activators, containers, doors, lights)
+        unsigned mObjectsSkipped = 0; ///< of those, not updated: outside every player's range
+    };
+    SimTierCounts& simTierCounts();
+
     /** The player, or on the sim peer a PLAYER'S BODY (an avatar): every rule gated on
      *  "attacker == getPlayer()" -- the sneak-attack critical, weapon skill use, OnPCHitMe --
      *  ran on the owner's dead local copy and never on the avatar that actually lands the

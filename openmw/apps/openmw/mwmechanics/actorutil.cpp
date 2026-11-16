@@ -185,6 +185,50 @@ namespace MWMechanics
         return !inSimProcessingRange(ptr);
     }
 
+    int simFarActorTick()
+    {
+        // Read once. The server always sets it for a peer ([simPeer] farActorTick, simpeer.ts).
+        static const int tick = [] {
+            if (!MWMP::isSimPeer())
+                return 0;
+            const char* v = std::getenv("OPENMW_MP_FAR_ACTOR_TICK");
+            if (v == nullptr)
+                return 4;
+            const int n = std::atoi(v);
+            return n <= 1 ? 0 : std::min(n, 20);
+        }();
+        return tick;
+    }
+
+    bool isSimAsleep(const MWWorld::Ptr& actor, bool inProcessingRange)
+    {
+        if (inProcessingRange || simFarActorTick() == 0 || actor.isEmpty())
+            return false;
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        // No anchors yet (a peer still booting): vanilla, like skipSimScripts.
+        if (world->getSimAnchorGrid().empty() || actor == world->getPlayerPtr())
+            return false;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (MWMP::isAvatar(ref) || MWMP::isPuppet(ref) || MWMP::isPlayerPuppet(ref))
+            return false;
+        const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+        if (stats.isDead() || stats.getKnockedDown())
+            return false;
+        const AiSequence& seq = stats.getAiSequence();
+        if (seq.isInCombat() || seq.isInPursuit())
+            return false;
+        if (seq.hasPackage(AiPackageTypeId::Follow) || seq.hasPackage(AiPackageTypeId::Escort))
+            return false;
+        const AiPackageTypeId active = seq.getTypeId();
+        return active == AiPackageTypeId::Wander || active == AiPackageTypeId::None;
+    }
+
+    SimTierCounts& simTierCounts()
+    {
+        static SimTierCounts counts;
+        return counts;
+    }
+
     void applyLevelup(const MWWorld::Ptr& actor, const std::vector<ESM::Attribute::AttributeID>& attributes)
     {
         MWMechanics::NpcStats& stats = actor.getClass().getNpcStats(actor);

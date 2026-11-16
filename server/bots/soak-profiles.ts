@@ -219,7 +219,7 @@ export interface SoakConfig {
   dropped: string[];
 }
 
-export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean }): SoakConfig {
+export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number }): SoakConfig {
   if (!/^[A-Za-z0-9<>_-]+$/.test(o.token)) throw new Error('the metrics token must be letters, digits, - or _');
   const out: Record<string, Table> = {};
   const kept: string[] = [];
@@ -248,6 +248,11 @@ export function soakConfig(base: string | null, o: { token: string; osgStats?: b
   out['limits'] = { ...(out['limits'] ?? {}), maxConnsPerIp: FLEET.maxConnsPerIp, loginPerMinPerIp: FLEET.loginPerMinPerIp };
   out['metrics'] = { enabled: true, token: o.token };
   if (o.osgStats) out['simPeer'] = { ...(out['simPeer'] ?? {}), osgStatsFile: '/data/peer-osgstats.txt' };
+  // OT3-656: the A/B switch of the peer's distance-tiered actors (0 = off); absent = the config's own.
+  if (o.farActorTick !== undefined) {
+    if (!(o.farActorTick === 0 || (Number.isInteger(o.farActorTick) && o.farActorTick >= 2 && o.farActorTick <= 20))) throw new Error('--far-actor-tick is 0 (off) or 2..20');
+    out['simPeer'] = { ...(out['simPeer'] ?? {}), farActorTick: o.farActorTick };
+  }
   return { toml: stringify(out) + '\n', kept: kept.sort(), dropped: dropped.sort() };
 }
 
@@ -264,7 +269,7 @@ function cli(argv: string[]): number {
   const [cmd, ...rest] = argv;
   const flags = new Set<string>();
   const vals = new Map<string, string>();
-  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates'];
+  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates', 'far-actor-tick'];
   const FLAG = ['capacity', 'isolation', 'osg-stats'];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!.replace(/^--/, '');
@@ -299,7 +304,8 @@ function cli(argv: string[]): number {
     const token = vals.get('token');
     if (!token) throw new Error('config needs --token');
     const base = vals.get('base');
-    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats') });
+    const farActorTick = n('far-actor-tick');
+    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }) });
     process.stdout.write(c.toml);
     if (base) {
       console.error(`kept from ${base} (${c.kept.length} keys):`);

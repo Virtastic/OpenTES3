@@ -102,6 +102,14 @@ test('step config without a base: the fleet keys only, and the real loader takes
   assert.throws(() => soakConfig(null, { token: 'a"b' }), /metrics token/);
 });
 
+// OT3-656: FAR_ACTOR_TICK=0 is the A side of the capacity A/B (the peer's actor tiering off).
+test('step config: --far-actor-tick sets [simPeer] farActorTick, and only when asked', () => {
+  assert.equal(load(soakConfig(null, { token: 'abc123' }).toml).simPeer.farActorTick, 4, 'unset: the default stays');
+  assert.equal(load(soakConfig(null, { token: 'abc123', farActorTick: 0 }).toml).simPeer.farActorTick, 0);
+  assert.equal(load(soakConfig(null, { token: 'abc123', farActorTick: 8, osgStats: true }).toml).simPeer.farActorTick, 8);
+  assert.throws(() => soakConfig(null, { token: 'abc123', farActorTick: 1 }), /far-actor-tick/);
+});
+
 test('step config from the playtest example: the decided game values stay, the deployment keys do not', { skip: noExample }, () => {
   const c = soakConfig(readFileSync(EXAMPLE, 'utf8'), { token: 'abc123' });
   assert.doesNotMatch(c.toml, /<[A-Z][A-Z0-9_]*>/, 'no placeholder may reach the step config');

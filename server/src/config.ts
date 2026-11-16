@@ -60,6 +60,11 @@ export interface Config {
     /** OT3-288: skip local scripts (mwscript, Lua onUpdate) on objects outside every player's
      *  processing range on the peer. false = they all run, as before. */
     scriptRangeGate: boolean;
+    /** OT3-656: the peer's distance-tiered actor simulation (actorutil simFarActorTick). An idle
+     *  actor outside every player's processing range ticks its remaining per-frame work every
+     *  Nth frame with the skipped time added, and the peer skips work nobody observes on it.
+     *  Passed as OPENMW_MP_FAR_ACTOR_TICK. 0 = off (every actor every frame, as before); 2..20. */
+    farActorTick: number;
     /** OT3-478: the peer's threat-lite combat target rule (last avatar to hit it, and its current
      *  target, count as closer). Passed as OPENMW_MP_THREAT. false = nearest player, as vanilla. */
     threatRule: boolean;
@@ -983,6 +988,8 @@ function validate(t: Tree): Config {
       anchorRingIdleSec: optNum(t, 'simPeer', 'anchorRingIdleSec', 120),
       scriptRangeGate: optBool(t, 'simPeer', 'scriptRangeGate', true),
       threatRule: optBool(t, 'simPeer', 'threatRule', true),
+      farActorTick: ((v: number) => (v === 0 || (Number.isInteger(v) && v >= 2 && v <= 20)
+        ? v : fail('[simPeer] farActorTick', '0 (off) or a whole number of frames from 2 to 20')))(optNum(t, 'simPeer', 'farActorTick', 4)),
       ringMargin: ((v: number) => (v === 0 || (Number.isFinite(v) && v >= PROCESSING_RANGE_UNITS && v <= 3 * EXTERIOR_CELL_UNITS)
         ? v : fail('[simPeer] ringMargin', `0 (full 3x3) or ${PROCESSING_RANGE_UNITS}..${3 * EXTERIOR_CELL_UNITS} world units`)))(optNum(t, 'simPeer', 'ringMargin', 0)),
       cpuCores: ((v: unknown) => {

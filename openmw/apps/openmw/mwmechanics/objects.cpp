@@ -7,6 +7,7 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "actorutil.hpp"
 #include "character.hpp"
 
 namespace MWMechanics
@@ -59,6 +60,31 @@ namespace MWMechanics
     {
         if (!paused)
         {
+            // OT3-656, SIM PEER ONLY (simFarActorTick is 0 on clients and in single player): AN
+            // OBJECT NOBODY IS NEAR DOES NOT ANIMATE. Every activator, container, door and light
+            // of every loaded cell has a controller here (a wilderness cell's plants are
+            // containers), and a peer holding 160 cells updated thousands of them per frame for
+            // animations no player was within the processing range of. The same range already
+            // stops the actors and the local scripts out there (inSimProcessingRange,
+            // skipSimScripts); an animation in flight resumes when a player is back in range. A
+            // held interior always updates.
+            if (simFarActorTick() > 0)
+            {
+                SimTierCounts& tiers = simTierCounts();
+                tiers.mObjects = tiers.mObjectsSkipped = 0;
+                for (CharacterController& object : mObjects)
+                {
+                    ++tiers.mObjects;
+                    if (!inSimProcessingRange(object.getPtr()))
+                    {
+                        ++tiers.mObjectsSkipped;
+                        continue;
+                    }
+                    object.update(duration);
+                }
+                return;
+            }
+
             for (CharacterController& object : mObjects)
                 object.update(duration);
         }

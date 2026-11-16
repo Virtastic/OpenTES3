@@ -69,6 +69,19 @@ namespace MWMechanics
         }
         bool isInvalid() const { return mInvalid; }
 
+        /// OT3-656, sim peer only (MWMechanics::isSimAsleep): set by Actors::update every frame.
+        bool isSimAsleep() const { return mSimAsleep; }
+        void setSimAsleep(bool asleep) { mSimAsleep = asleep; }
+
+        /// OT3-656: the frame time an asleep actor skipped, paid in one piece on its next tick.
+        void addSimSleepDt(float duration) { mSimSleepDt += duration; }
+        float takeSimSleepDt()
+        {
+            const float skipped = mSimSleepDt;
+            mSimSleepDt = 0.f;
+            return skipped;
+        }
+
     private:
         CharacterController mCharacterController;
         int mGreetingTimer{ 0 };
@@ -79,6 +92,8 @@ namespace MWMechanics
         bool mIsTurningToPlayer{ false };
         bool mInvalid{ false };
         bool mPositionAdjusted;
+        bool mSimAsleep{ false };
+        float mSimSleepDt{ 0.f };
     };
 
 }

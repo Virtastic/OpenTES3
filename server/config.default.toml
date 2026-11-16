@@ -1175,6 +1175,22 @@ scriptRangeGate = true
 # players at about the same distance. Only between players; NPC-vs-NPC targets are vanilla.
 # false = nearest player (passed to the peer as OPENMW_MP_THREAT, read once at start).
 threatRule = true
+# OT3-656: DISTANCE-TIERED ACTORS ON THE PEER. One peer pays for every held cell on one thread
+# (docs/CAPACITY-2026-11-16.md), and most of a spread-out population's cells are the ring round a
+# player, with nobody inside the actors processing range (7168 u) of most of their actors. Those
+# actors already run no AI, animation or physics. With this on, an idle one (alive, not fighting,
+# not following or escorting, on a Wander package or none) also ticks the rest of its per-frame
+# work (magic effects, fatigue, timers) only every Nth frame, with the skipped time added, so
+# durations and regeneration total the same; it wakes the frame a player comes in range, a fight
+# starts or a script gives it a package. The peer also stops steering actors round actors nobody
+# is near, animating objects (containers, activators, lights, doors) outside every player's range,
+# and head tracking, which only a renderer shows. Clients and single player never tier.
+# N = frames between ticks, 2..20 (4 = every 0.2 s at the peer's 20 fps). 0 = off: every actor and
+# object every frame, as before (passed to the peer as OPENMW_MP_FAR_ACTOR_TICK, read once at
+# start). The peer logs "[mp] sim tiers: actors= inRange= asleep= ..." every 30 s and writes the
+# same counts per frame to [simPeer] osgStatsFile ("Mechanics Actors Asleep", "Mechanics Objects
+# Skipped"): compare a soak at 0 and at 4 before trusting a number.
+farActorTick = 4
 # OT3-500 (peer cluster Stage 1, ring cost): a live anchor loads only the neighbour cells within
 # this many units of the player, not always the full 3x3. A player at a cell's centre keeps all
 # 8; near a corner the far 5 go (no navmesh, physics or memory for them). 0 = the full 3x3.

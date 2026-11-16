@@ -189,6 +189,8 @@ namespace MWMechanics
         float mTimerUpdateHeadTrack = 0;
         float mTimerUpdateEquippedLight = 0;
         float mTimerUpdateHello = 0;
+        // OT3-656, sim peer only: counts update() calls, staggers the ticks of asleep actors.
+        unsigned mSimTickFrame = 0;
         float mSneakTimer = 0; // Times update of sneak icon
         float mSneakSkillTimer = 0; // Times sneak skill progress from "avoid notice"
 
