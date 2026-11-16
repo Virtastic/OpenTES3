@@ -56,7 +56,7 @@ path.
 | engine bake | 1.5 GB per job | `--build-arg BUILD_JOBS=16` |
 | peer (tier2) bake | 1 GB per job | `--build-arg BUILD_JOBS=12` |
 | full `npm test` | 3-4 GB | any number while more than 15 GB is available |
-| harness lane | about 3 GB, and CPU-bound: software rendering uses every core | 2 lanes at most |
+| harness lane | about 3 GB; renders on the Arc GPU by default (`HARNESS_GPU=auto`), CPU-bound only in software (`HARNESS_GPU=0`) | 2 lanes at most until the first GPU sweep measures more |
 
 - **Bake the engine and the peer in parallel.** They are independent images. A ready-made script
   holds the lock for both: `flock /tmp/omw-build.lock bash <bake script>`. A single build also
@@ -83,7 +83,16 @@ path.
   `HARNESS_CPUS`). On 2026-11-16, 5 lanes plus agents gave a load of 118 on 32 cores and clients
   at 1-2 fps, so the game ran slower than real time and timing scenarios failed for load, not code. The OT3-407 *gate* run is the
   exception: it stays at `HARNESS_LANES=1 HARNESS_RETRY=0` on an otherwise idle machine, because
-  software rendering makes timing assertions load-sensitive.
+  timing assertions are load-sensitive.
+- **The harness renders on the laptop's Intel Arc A750** (OT3-639). `HARNESS_GPU` defaults to
+  `auto`: with no NVIDIA runtime and a `/dev/dri/renderD128`, each lane container gets
+  `--device /dev/dri`, the host's `render` and `video` groups, and `SMOKE_GL=angle-gpu` (ANGLE
+  `gl-egl` on Mesa iris). The run prints `==> GPU: ... DRI GPU through Mesa`, and the WebGL
+  renderer is `ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)`.
+  `HARNESS_GPU=intel` insists on it and stops the run if there is no render node; `HARNESS_GPU=0`
+  goes back to SwiftShader. `--use-angle=vulkan` gives no GL context on this box, so do not use it.
+  The number of lanes the GPU sustains is not measured yet: keep 2 until the first GPU sweep's
+  client fps says otherwise.
 
 On 2026-11-12 the machine, which then had 31 GB, crashed: an engine bake ran beside several full
 `npm test` runs with no memory check. The guard above exists to prevent that, not to serialize
@@ -108,7 +117,7 @@ the work.
   (`--dry-run` prints the commands). It takes the build lock, checks memory, builds the engine with
   `TEST_HOOKS=0` and the peer with `BUILD_JOBS=2` and the phase tables, and fails unless the engine has
   no test hooks and the peer has non-empty phase tables. The two commands above are TEST builds.
-- sweep: `SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS="s98 s99" LOG=<file> bash ci/jenkins/run-harness.sh` (empty `SCENARIOS` = the full suite; `HARNESS_LANES=n` for parallel lanes; phase tables are on by default, built from `play/mwdata`, `HARNESS_PHASE_TABLES=off` to drop them). Docker has no NVIDIA runtime here, so browsers render in software: leave the machine idle during a sweep or timing assertions fail for load, not for the code.
+- sweep: `SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS="s98 s99" LOG=<file> bash ci/jenkins/run-harness.sh` (empty `SCENARIOS` = the full suite; `HARNESS_LANES=n` for parallel lanes; phase tables are on by default, built from `play/mwdata`, `HARNESS_PHASE_TABLES=off` to drop them). Browsers render on the Arc GPU (`HARNESS_GPU=auto`, see Sweeps above); the engine, the sim peer and the browsers still simulate on the CPU, so keep the machine quiet during a gate run.
 
 ### Fix everything first, then test ONCE
 

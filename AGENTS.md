@@ -231,7 +231,7 @@ contradict this section, this section wins.
 | Lua unit runner (client mp Lua, engine stubbed) | `bash wasm-build/lua-tests/run.sh` | seconds |
 | Server suite (tsc + node:test, ~355 files) | `cd server && npm test`, or a single file with `npx tsx --test test/<f>.test.ts` | minutes; parallel runs are fine (memory guard in CLAUDE.md) |
 | One or a few harness scenarios on already-built images | `SCENARIOS="s98 s99" … ci/jenkins/run-harness.sh` (full command in CLAUDE.md) | minutes |
-| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | `HARNESS_LANES=2` at most for triage; the gate run uses 1 lane on an idle machine |
+| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | `HARNESS_LANES=2` at most for triage; the gate run uses 1 lane on an idle machine. Clients render on the laptop's Arc GPU by default (`HARNESS_GPU=auto`/`intel`, OT3-639; `0` = SwiftShader) |
 | First-run scenarios | `ci/jenkins/run-fresh-install.sh` (s170, `FRESH_SCENARIO=s241`) | minutes |
 
 - Each scenario is one file, and its id is the filename up to the first dash. Duplicate ids are

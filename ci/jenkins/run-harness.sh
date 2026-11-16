@@ -89,18 +89,51 @@ for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNES
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
-# THE BOX'S GPU, when it has one (the retired build server had a Tesla M40). Without
-# it every client rendered on SwiftShader at a frame every ~2 s, and scenarios failed on the
-# box's pace rather than the game's (#152: s59, s175's weather, s10). The container gets the
-# device through the nvidia runtime, but not NVIDIA's EGL vendor file -- ci/jenkins/nvidia
-# supplies it, or glvnd picks Mesa's llvmpipe. HARNESS_GPU=0 forces software GL.
-# DEFAULT OFF: the laptop's Docker has no NVIDIA runtime, so browsers render in software. Leave
-# the machine idle during a sweep, or timing assertions fail for load rather than for the code.
-# HARNESS_GPU=1 turns it on where a box has the runtime.
+# THE BOX'S GPU, when it has one. Without it every client renders on SwiftShader at a frame
+# every 2-4 s, and scenarios fail on the box's pace rather than the game's (#152: s59, s175's
+# weather, s10; the laptop's 2026-11-16 sweeps at 0.25-0.5 fps).
+# HARNESS_GPU (default auto):
+#   auto/1   NVIDIA when Docker has the nvidia runtime, else the box's DRI render node
+#            (/dev/dri/renderD128, HARNESS_DRI_NODE) when it has one, else software GL.
+#   intel    (also dri, mesa) the DRI render node through Mesa: the laptop's Arc A750 (iris).
+#            The container gets /dev/dri plus the host's render and video groups (it runs as
+#            --user, so the device's group must be a supplementary one). The image's Mesa
+#            (libegl-mesa0, libgl1-mesa-dri, 50_mesa.json) is the only EGL vendor, so glvnd
+#            picks it with no override. ANGLE runs on Mesa's GLES through EGL (SMOKE_GL=angle-gpu,
+#            --use-angle=gl-egl): measured renderer "ANGLE (Intel, Mesa Intel(R) Arc(tm) A750
+#            Graphics (DG2), OpenGL ES 3.2)". --use-angle=vulkan gave no GL context here.
+#   nvidia   the nvidia runtime (the retired build server's Tesla M40). The container gets the
+#            device but not NVIDIA's EGL vendor file -- ci/jenkins/nvidia supplies it, or glvnd
+#            picks Mesa's llvmpipe.
+#   0/off    software GL (SwiftShader), the old default.
+# An explicit intel/nvidia the box cannot honour stops the run rather than silently sweeping in
+# software.
+HARNESS_GPU="${HARNESS_GPU:-auto}"
+DRI_NODE="${HARNESS_DRI_NODE:-/dev/dri/renderD128}"
+DOCKER_INFO="$(docker info 2>/dev/null || true)"
+HAS_NVIDIA=0; case "$DOCKER_INFO" in *Runtimes:*nvidia*) HAS_NVIDIA=1 ;; esac
+case "$HARNESS_GPU" in
+  0|off|no|none|false) GPU_KIND="" ;;
+  nvidia) GPU_KIND=nvidia ;;
+  intel|dri|mesa) GPU_KIND=dri ;;
+  *) if [ "$HAS_NVIDIA" = 1 ]; then GPU_KIND=nvidia; elif [ -e "$DRI_NODE" ]; then GPU_KIND=dri; else GPU_KIND=""; fi ;;
+esac
 GPU_ARGS=""
-if [ "${HARNESS_GPU:-0}" != "0" ] && docker info 2>/dev/null | grep -q 'Runtimes:.*nvidia'; then
+if [ "$GPU_KIND" = nvidia ]; then
+  [ "$HAS_NVIDIA" = 1 ] || { echo "HARNESS_GPU=nvidia but Docker has no nvidia runtime" >&2; exit 1; }
   GPU_ARGS="--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all -v $HOST_SRC/ci/jenkins/nvidia:/nvjson:ro -e __EGL_VENDOR_LIBRARY_FILENAMES=/nvjson/10_nvidia.json -e SMOKE_GL=angle-gpu"
   echo "==> GPU: the harness renders on the box's NVIDIA GPU (HARNESS_GPU=0 to turn off)"
+elif [ "$GPU_KIND" = dri ]; then
+  [ -e "$DRI_NODE" ] || { echo "HARNESS_GPU=$HARNESS_GPU but there is no render node at $DRI_NODE" >&2; exit 1; }
+  GPU_ARGS="--device $(dirname "$DRI_NODE")"
+  for g in render video; do
+    gid="$(getent group "$g" | cut -d: -f3 || true)"
+    if [ -n "$gid" ]; then GPU_ARGS="$GPU_ARGS --group-add $gid"; fi
+  done
+  GPU_ARGS="$GPU_ARGS -e SMOKE_GL=angle-gpu"
+  echo "==> GPU: the harness renders on the box's DRI GPU through Mesa ($DRI_NODE; HARNESS_GPU=0 to turn off)"
+else
+  echo "==> GPU: none, the harness renders in software (SwiftShader)"
 fi
 # OT3-256: the WebGPU mode, after the GPU decision (a later -e SMOKE_GL wins over the one in GPU_ARGS).
 if [ "$HARNESS_RENDERER" = webgpu ]; then
