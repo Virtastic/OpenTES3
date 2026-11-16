@@ -1197,6 +1197,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       hooks.playerHit({ id: attacker.id, name: attacker.name, rank: attacker.rank }, victimId, name),
     revive: (healer, victimId) =>
       hooks.playerRevive({ id: healer.id, name: healer.name, rank: healer.rank }, victimId),
+    // OT3-584: what a cast's record really does (a revive needs a real Restore Health).
+    effectsOf: (id) => (cureCheck.effectsOf?.(id) ?? customEffects(recordStore.get(id)?.data))?.map((e) => e[0]),
     isDowned: (id) => downed?.isDowned(id) ?? false, // OT3-294
     untouchable: (id) => downed?.untouchable(id) ?? false,
     pvpShielded: (id) => busy.pvpShielded(id), // OT3-278: busy/away/arriving
@@ -1262,7 +1264,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ghostRelease: (id, refKey) => world.ghosts.release(id, 'talk', refKey),
     helperReward: (w, h, q, i) => void helperRewards.reward(w, h, q, i),
     partyCreditRule: () => config.rules.partyCredit ?? 'adjacent', // OT3-278
-    questStages: (q) => contentTable.effectTables?.questStages.get(q),
+    // OT3-584: with the tables loaded, a quest they do not list has no stages ([]), so a made-up
+    // quest id earns no helper gold; with no tables, undefined (nothing is checked).
+    questStages: (q) => (contentTable.effectTables ? contentTable.effectTables.questStages.get(q) ?? [] : undefined),
+    isPeer: (p) => isPeerImpl(p), // OT3-584
     roster,
     cells: cellStore,
     players: playerStore,

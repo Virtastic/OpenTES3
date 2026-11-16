@@ -171,6 +171,9 @@ export interface QuestCtx {
   // Operator additions to the world-shared global set (total conversions).
   worldGlobals?: string[];
   worldPeer?(): Player | undefined;
+  /** OT3-584: is this connection one of the world's own sim peers (not merely `system`, which
+   *  anything holding the peer password can be)? Absent = every system player counts (unit tests). */
+  isPeer?(p: Player): boolean;
   /** Region peer for a cell (falls back to worldPeer). */
   peerFor?(cellKey?: string): Player | undefined;
   /** Every region peer, for world-wide facts (globals). */
@@ -478,7 +481,7 @@ export class Quests {
   // it again. Only a sim peer may say so, only for a player it names (`by`), and only toward
   // that player, who must still see the object's cell. Anything else is dropped.
   private defaultActivate(player: Player, body: LTable): void {
-    if (player.system !== true) { this.drop(player, 'ScriptDefaultActivate', 'not a peer'); return; }
+    if (this.notPeer(player)) { this.drop(player, 'ScriptDefaultActivate', 'not a peer'); return; }
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     if (!ref || !cellKey) { this.drop(player, 'ScriptDefaultActivate', 'invalid shape'); return; }
@@ -515,7 +518,7 @@ export class Quests {
   // the murderer's client -- and nobody else's -- is granted OnMurder on its copy (mwscript
   // OpOnMurder, mp.grantOnMurder). Peer only; the causer is the peer's `by`.
   private peerMurder(player: Player, body: LTable): void {
-    if (player.system !== true) { this.drop(player, 'PeerMurder', 'not a peer'); return; }
+    if (this.notPeer(player)) { this.drop(player, 'PeerMurder', 'not a peer'); return; }
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     if (!ref || !cellKey) { this.drop(player, 'PeerMurder', 'invalid shape'); return; }
@@ -538,7 +541,7 @@ export class Quests {
   // evidence #13 waits for: census unreferenced_ran by script, and one warn line per id.
   private unreferencedSeen = new Set<string>();
   private peerScriptRuns(player: Player, body: LTable): void {
-    if (player.system !== true) { this.drop(player, 'PeerScriptRuns', 'not a peer'); return; }
+    if (this.notPeer(player)) { this.drop(player, 'PeerScriptRuns', 'not a peer'); return; }
     const runs = body.get('runs');
     if (!(runs instanceof Map) || runs.size > MAX_SCRIPT_RUN_IDS) { this.drop(player, 'PeerScriptRuns', 'invalid shape'); return; }
     for (const [k, v] of runs) {
@@ -568,7 +571,7 @@ export class Quests {
   private static readonly KNOCKOUT_DEDUP_MS = 3_000;
   private knockedAt = new Map<string, number>();
   private peerKnockout(player: Player, body: LTable, now = Date.now()): void {
-    if (player.system !== true) { this.drop(player, 'PeerKnockout', 'not a peer'); return; }
+    if (this.notPeer(player)) { this.drop(player, 'PeerKnockout', 'not a peer'); return; }
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     if (!ref || !cellKey) { this.drop(player, 'PeerKnockout', 'invalid shape'); return; }
@@ -643,7 +646,7 @@ export class Quests {
   // drivers, the Great House councillor topics, the Dark Brotherhood attacks). Only the
   // causing player's client runs it. No causer: logged, counted and started on no one.
   private peerScriptStart(player: Player, body: LTable): void {
-    if (player.system !== true) { this.drop(player, 'PeerScriptStart', 'not a peer'); return; }
+    if (this.notPeer(player)) { this.drop(player, 'PeerScriptStart', 'not a peer'); return; }
     const script = str(body.get('script'), 64);
     if (!script || !SCRIPT_ID.test(script)) { this.drop(player, 'PeerScriptStart', 'invalid shape'); return; }
     const c = countedCauserOf(player, body, this.ctx.roster, 'PeerScriptStart');
@@ -1020,19 +1023,35 @@ export class Quests {
     return presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) });
   }
 
+  /** OT3-584: a peer-only event (attribution, OnMurder/OnKnockout grants, a client script start)
+   *  is taken only from one of the world's sim peers, not from any system-authenticated link. */
+  private notPeer(player: Player): boolean {
+    return player.system !== true || (this.ctx.isPeer !== undefined && !this.ctx.isPeer(player));
+  }
+
+  /** OT3-584: a stage the quest's content really has. Helper gold is paid for a stage a partner
+   *  reached; a made-up quest id or index (an alt writing its own journal) pays nothing. No stage
+   *  table at all (questStages unwired, or a server with no tables) checks nothing. */
+  private realStage(questId: string, idx: number): boolean {
+    if (!this.ctx.questStages) return true;
+    const stages = this.ctx.questStages(questId.toLowerCase());
+    return stages === undefined || stages.includes(idx);
+  }
+
   private creditParty(player: Player, questId: string, idx: number): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
+    const pays = this.realStage(questId, idx);
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
       if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
-      if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      if (have === undefined || have >= idx) { if (pays) this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
       const gap = this.creditGap(questId, have, idx);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
-        this.ctx.helperReward?.(player, m, questId, idx);
+        if (pays) this.ctx.helperReward?.(player, m, questId, idx);
         m.peer.sendEvent('ChatMessage', { channel: 'server',
           text: `Your party moved further along a quest you are behind on (${questId}). Catch up on your own to share the next step.` });
         continue;

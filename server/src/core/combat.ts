@@ -77,6 +77,9 @@ interface CombatCtx {
   // OT3-174: a Restore Health landed on a player. The respawn plugin decides whether it is
   // a party revive; a living target just gets the heal as before.
   revive?(healer: Player, victimId: number): boolean;
+  // OT3-584: the magic effect indices a spell / enchanted item / custom record carries (the
+  // content table, else the RecordStore record); undefined = unknown (the claim stands).
+  effectsOf?(id: string): readonly number[] | undefined;
   // OT3-294: a downed player sends no hits, and no harmful hit lands on a downed or
   // just-revived (protected) player -- not a finishing blow, not a duel's last swing.
   isDowned?(id: number): boolean;
@@ -151,6 +154,7 @@ function checkedMagnitude(v: LValue | undefined, cap: number): number | undefine
 // ponytail: the cast is the client's word too (no magicka seen spent); a peer-confirmed cast
 // replaces it when the peer reports the caster's magicka.
 const CAST_WINDOW_MS = 10_000;
+const RESTORE_HEALTH = 75; // ESM magic effect index (curecheck.ts EFFECT)
 const HITS_PER_SEC = 8;
 const HITS_BURST = 20;
 
@@ -180,6 +184,10 @@ const HOLD_MAX_PER_CELL = 64;
 // OT3-517: CombatProjectile bounds (see projectile()).
 const PROJECTILES_PER_SEC = 4;
 const PROJECTILES_BURST = 8;
+// OT3-584: CombatCast relays (cosmetic; a cast takes about a second of animation, so melee's
+// bound is far above any real caster and far below the 60/s a modified client sent).
+const CASTS_RELAYED_PER_SEC = 8;
+const CASTS_RELAYED_BURST = 20;
 const MAX_PROJECTILE_ID = 64;
 const MAX_PROJECTILE_SPEED = 10_000;
 const PROJECTILE_FROM_RANGE = 1_024;
@@ -190,6 +198,7 @@ export class Combat {
   private readonly hitRate = new WeakMap<Player, TokenBucket>();
   private readonly castRate = new WeakMap<Player, TokenBucket>();
   private readonly projectileRate = new WeakMap<Player, TokenBucket>();
+  private readonly castRelayRate = new WeakMap<Player, TokenBucket>(); // OT3-584
   // Per player: spellId -> the cast its hits are being counted against (see MAX_TARGETS_PER_CAST).
   private readonly castHits = new WeakMap<Player, Map<string, { stamp: number; targets: Set<string> }>>();
   // cellKey -> swings waiting for that cell to get a simulator back.
@@ -682,6 +691,11 @@ export class Combat {
     // (combat.lua MP_CombatSpellHit). The cap above only bounds what crosses the wire.
     const owner = this.resolveOwner(player, target, 'CombatSpellHit', beneficial);
     if (!owner) return;
+    // OT3-584: whether the cast heals is the RECORD's word, not the client's effect list: any
+    // known spell claimed as "restorehealth, beneficial" used to stand a downed member up. An id
+    // the tables cannot resolve keeps the claim (the owner applies the record either way).
+    const recorded = this.ctx.effectsOf?.(spellId);
+    if (recorded !== undefined) heals = recorded.includes(RESTORE_HEALTH);
     // A heal on a downed party member stands them up; a corpse has nothing to apply it to.
     if (target.kind === 'player' && beneficial && heals && this.ctx.revive?.(player, target.playerId)) return;
     if (!this.boundedBody(player, 'CombatSpellHit', body)) return;
@@ -721,6 +735,13 @@ export class Combat {
       }
       player.casts.set(spellId.toLowerCase(), now);
       if (kind === 'spell') castCheck.noteCast(player, spellId, now); // observe only
+      // OT3-584: the cast is the SENDER's. Viewers play it on puppetObjOf(casterId), so a claimed
+      // casterId put spell animations on another player's puppet. The relay is cosmetic and
+      // rate-bound like a projectile's; the stamp above (what a later hit pairs with) is kept.
+      body.set('casterId', player.id);
+      let b = this.castRelayRate.get(player);
+      if (!b) this.castRelayRate.set(player, (b = new TokenBucket(CASTS_RELAYED_PER_SEC, CASTS_RELAYED_BURST)));
+      if (!b.take(1)) { metrics.combatDropped.inc({ reason: 'cast relay rate' }); return; }
     }
     this.relayCosmetic(player, 'CombatCast', body);
   }

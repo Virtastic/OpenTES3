@@ -115,7 +115,10 @@ export class HookBus {
     return this.plugins.filter((p) => typeof p[hook] === 'function').map((p) => p.name);
   }
   // false = vetoed (player-targeted combat only).
+  // OT3-584: DEFAULT DENY. With no plugin answering (the builtin `pvp` taken out of [plugins]),
+  // a player could harm any player anywhere; harm between players needs a rule that allows it.
   playerHit(attacker: PluginPlayer, victimId: number, name: string): boolean {
+    if (!this.plugins.some((p) => typeof p.onPlayerHit === 'function')) return false;
     return this.run('onPlayerHit', (p) => p.onPlayerHit?.(this.api, attacker, victimId, name)) !== false;
   }
   // false = vetoed.
