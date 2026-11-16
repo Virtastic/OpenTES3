@@ -74,6 +74,17 @@ export interface Variant {
   follow?: number;
   escortTo?: { x: number; y: number; z: number; duration: number };
   kind?: 'rest' | 'escort';
+  /** OT3-547: the player whose withheld first blow forked this fight (fork.ts, a blow only; a
+   *  script-ordered fight, OT3-358, has none). The peer notes the fork assault only for them, so
+   *  killing an NPC that attacked first is not a murder. Kept for the life of the variant. */
+  struck?: number;
+  /** OT3-540: the first stand-up after that blow still has to replay its consequences on the copy
+   *  (OnPCHitMe, the vanilla fight-back rule and, with `crime`, the assault report). One-shot: cleared
+   *  by the holder's first report about the variant (noteStood), so a restarted peer that stands
+   *  it up again never reports the assault twice. */
+  blow?: boolean;
+  /** OT3-540: with `blow`, the replay commits the assault crime ([phases] forkAssaultCrime). */
+  crime?: boolean;
 }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
@@ -97,7 +108,7 @@ export class VariantRegistry {
   get size(): number { return this.total; }
 
   /** Stand a variant up (or keep the one there: a repeat request refreshes `combat`). */
-  request(cellKey: string, refKey: string, phase: string, opts: { combat?: number; now?: number } & ForeignOpts = {}):
+  request(cellKey: string, refKey: string, phase: string, opts: { combat?: number; now?: number } & BlowOpts & ForeignOpts = {}):
     { ok: true; variant: Variant; created: boolean } | { ok: false; reason: VariantRefusal } {
     if (!/^c:\d+:\d+$/.test(refKey)) return { ok: false, reason: 'not_content_ref' };
     if (typeof phase !== 'string' || phase.length === 0 || phase.length > MAX_KEY || phase === NO_PHASE || phase.includes('+')) {
@@ -114,7 +125,9 @@ export class VariantRegistry {
     if (this.total >= MAX_VARIANTS) return { ok: false, reason: 'full' };
     if (!cell) this.cells.set(cellKey, (cell = new Map()));
     const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
-      ...(opts.combat !== undefined ? { combat: opts.combat } : {}) };
+      ...(opts.combat !== undefined ? { combat: opts.combat } : {}),
+      // OT3-540/547: only a NEW variant replays a blow; a repeat request is the same fight.
+      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}) } : {}) };
     applyForeign(v, opts);
     cell.set(slot(refKey, phase), v);
     this.total++;
@@ -153,6 +166,13 @@ export class VariantRegistry {
     if (this.total === 0) return undefined;
     const k = viewerKey ?? BASE_PHASE;
     return this.cells.get(cellKey)?.has(slot(refKey, k)) ? k : undefined;
+  }
+
+  /** OT3-540: the holder reported on the variant, so it stood it up and replayed the blow: the
+   *  one-shot replay is not asked of any later stand-up (a restarted or another peer). */
+  noteStood(cellKey: string, refKey: string, phase: string): void {
+    const v = this.get(cellKey, refKey, phase);
+    if (v?.blow) { delete v.blow; delete v.crime; }
   }
 
   noteStats(cellKey: string, refKey: string, phase: string, stats: VariantStats): void {
@@ -206,6 +226,14 @@ export class VariantRegistry {
   all(): Variant[] { return [...this.cells.values()].flatMap((c) => [...c.values()]); }
 }
 
+/** OT3-540/547: a variant forked by a player's withheld first blow (fork.ts), not by a script. */
+export interface BlowOpts {
+  /** The player whose blow it was. */
+  struck?: number;
+  /** The replay commits the assault crime ([phases] forkAssaultCrime). */
+  crime?: boolean;
+}
+
 /** OT3-271: where and how a variant that does not stand in its original's cell is stood up. */
 export interface ForeignOpts {
   from?: string;
@@ -225,6 +253,8 @@ function applyForeign(v: Variant, o: ForeignOpts): void {
 
 /** The peer's WorldCellState row for one live variant. */
 export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
+  /** OT3-547: the player whose blow forked it; OT3-540: replay that blow now (one-shot), with the crime. */
+  struck?: number; blow?: boolean; crime?: boolean;
   /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
    *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
   inv?: Record<string, number>;
@@ -280,6 +310,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     if (v.state === 'live') {
       const inv = invOf?.(v.refKey, v.phase);
       rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
+        ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}),
         ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }

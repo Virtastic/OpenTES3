@@ -122,6 +122,26 @@ test('pure: a licensed first blow forks: fact for the attacker, a variant in the
   assert.equal(h.forks.request(req(99)), 'no_player');
 });
 
+test('OT3-540/547 pure: a blow fork replays the blow (with the crime unless [phases] forkAssaultCrime is off); a script fight does not', () => {
+  const h = harness();
+  assert.equal(h.forks.request(req(1, { blow: true })), 'forked');
+  const K = h.keyOf('B')!;
+  assert.deepEqual(h.variants.get(`${CELL}|${X}|${K}`), { state: 'live', combat: 1, struck: 1, crime: true, seed: { hp: { c: 70, b: 100 } } });
+  // A second actor joins the running fork by another blow: struck too.
+  assert.equal(h.forks.request(req(1, { blow: true, refKey: 'c:61:1', recordId: 'rat' })), 'forked');
+  assert.equal(h.variants.get(`${CELL}|c:61:1|${K}`)?.['struck' as never], 1);
+  // OT3-358: a scripted StartCombat forks with no blow: the NPC attacked, nobody struck first.
+  assert.equal(h.forks.request({ cellKey: CELL, refKey: 'c:62:1', playerId: 3 }), 'forked');
+  const KC = h.keyOf('C')!;
+  const scripted = h.variants.get(`${CELL}|c:62:1|${KC}`)!;
+  assert.equal('struck' in scripted || 'crime' in scripted, false, 'no struck, no crime: killing it is no murder (OT3-547)');
+  const off = harness();
+  (off.forks as unknown as { deps: ForkDeps }).deps.assaultCrime = () => false;
+  assert.equal(off.forks.request(req(1, { blow: true })), 'forked');
+  assert.deepEqual(off.variants.get(`${CELL}|${X}|${off.keyOf('B')!}`), { state: 'live', combat: 1, struck: 1, crime: false, seed: { hp: { c: 70, b: 100 } } },
+    'forkAssaultCrime off: the blow is still replayed (OnPCHitMe, fight-back), without the report');
+});
+
 test('pure: no peer phase slot -> refused, nothing written, the attacker told once per 10 s', () => {
   const h = harness({ room: false });
   assert.equal(h.forks.request(req(1)), 'capped');
@@ -309,8 +329,8 @@ test('wired: the first licensed blow forks; the bystander keeps, sees and talks 
   const K = server.phases.keyOf(b.charId, CELL)!;
   assert.ok(K, 'B is in a phase of their own');
   assert.equal(server.phases.keyOf(a.charId, CELL), undefined, 'A stays in the base');
-  assert.deepEqual(state['variants'], [{ ref: X, phase: K, combat: b.id, seed: { hp: { c: 70, b: 100 } } }],
-    'the first blow lands on the variant: it stands up wounded and fighting B');
+  assert.deepEqual(state['variants'], [{ ref: X, phase: K, combat: b.id, struck: b.id, blow: true, crime: true, seed: { hp: { c: 70, b: 100 } } }],
+    'the first blow lands on the variant: it stands up wounded and fighting B, and replays B\'s blow (OT3-540/547)');
   assert.deepEqual((state['phaseRefs'] as Record<string, string[]>)[X], ['base'], 'the original: in the base only (A\'s world)');
 
   // A talks to the original during the fight: granted, and the hold parks the ORIGINAL.
@@ -335,6 +355,12 @@ test('wired: the first licensed blow forks; the bystander keeps, sees and talks 
   // The fight: the variant's bars and death reach B only.
   a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
   peer.sendEvent('ActorStatsDynamic', { ref: R(50), cellKey: CELL, epoch, vphase: K, hp: { c: 20, b: 100 }, mp: { c: 0, b: 0 }, ft: { c: 1, b: 1 } });
+  // OT3-540: the holder reported on the copy, so it replayed the blow: a re-read (a restarted peer)
+  // stands it up still struck by B, but never replays (reports) the assault again.
+  const reread = await lastPeerState(() => peer.sendEvent('ResyncRequest', { cellKey: CELL }));
+  assert.deepEqual(reread['variants'], [{ ref: X, phase: K, combat: b.id, struck: b.id, seed: { hp: { c: 20, b: 100 }, mp: { c: 0, b: 0 }, ft: { c: 1, b: 1 } } }],
+    'the one-shot replay is gone after the first report; struck stays (OT3-547)');
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
   peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth' });
   await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length > 0, 'B sees the death');
   await settle(300);

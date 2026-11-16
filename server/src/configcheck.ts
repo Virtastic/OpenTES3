@@ -402,6 +402,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
+    { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
   ];
 }
 

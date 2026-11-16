@@ -8592,7 +8592,8 @@ do
     assaults[#assaults + 1] = { victim = victim.id, attacker = attacker.id, fightsBefore = #sentTo }
     return true
   end
-  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, seed = { hp = { c = 40, b = 60 } } } })
+  -- struck = 5 without `blow`: a fork by A's blow, stood up again (a restarted peer): no replay.
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, seed = { hp = { c = 40, b = 60 } } } })
   check('a row starts pending', variants.dump('3,4') == '3,4: c:42:1|K=pending', variants.dump('3,4'))
   variants.tick(1)
   local v = nil
@@ -8739,6 +8740,100 @@ do
   check('a player client keeps no variants', v2.count() == 0)
   package.loaded['scripts.mp.variants'] = nil
   package.loaded['scripts.mp.retry'] = nil
+end
+
+-- OT3-540 / OT3-547 / OT3-548: the fork's first blow. A row forked by a player's blow (`struck`)
+-- replays it once on its first stand-up (`blow`, with `crime`): mp.forkFirstBlow does the assault,
+-- OnPCHitMe and vanilla's fight-back choice, so no StartAIPackage follows it. A script-ordered
+-- fight (no `struck`) is the NPC attacking: never a fork assault, it just starts the fight.
+print('OT3-540/547/548 variants.lua -- the first blow replayed once; a script fight is no assault')
+do
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  local W = package.loaded['openmw.world']
+  local sentTo, removed = {}, {}
+  env.mp.setRefPhases = function() end
+  local n = 0
+  local function mkObj(id, recordId, extra)
+    local o = { id = id, recordId = recordId, count = 1, position = { x = 1, y = 2, z = 3 }, rotation = 'R' }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    function o:isValid() return not removed[self.id] end
+    function o:sendEvent(name, data) sentTo[#sentTo + 1] = { id = self.id, name = name, data = data } end
+    function o:teleport() end
+    function o:remove() removed[self.id] = true end
+    return o
+  end
+  local cell = { isExterior = true, gridX = 3, gridY = 4 }
+  local origs = { [42] = mkObj('o42', 'athyn', { contentFile = 'm', cell = cell }), [43] = mkObj('o43', 'guard', { contentFile = 'm', cell = cell }) }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return origs[index] end
+  local made = {}
+  W.createObject = function(rid)
+    n = n + 1
+    local o = mkObj('v' .. n, rid)
+    made[rid] = o
+    return o
+  end
+  env.types.Actor.objectIsInstance = function() return true end
+  env.types.Actor.inventory = function() return { getAll = function() return {} end } end
+  env.types.Actor.getEquipment = function() return {} end
+  env.types.Actor.isDead = function() return false end
+  env.types.NPC.objectIsInstance = function() return false end
+  local variants = require('scripts.mp.variants')
+  local avatar = { id = 'avatar5', isValid = function() return true end }
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return true end,
+    playerObjOf = function(id) return id == 5 and avatar or nil end, aiSettings = function() return {} end })
+  local notes, blows, fights = {}, {}, true
+  env.mp.noteForkAssault = function(v) notes[#notes + 1] = v.id; return true end
+  env.mp.forkFirstBlow = function(v, a, crime) blows[#blows + 1] = { id = v.id, a = a.id, crime = crime }; return fights end
+  local function standUp(rows)
+    variants.applyCellState('3,4', rows)
+    variants.tick(1)
+    for _, o in pairs(made) do o.cell = cell end
+    variants.tick(2); variants.tick(2.5)
+  end
+  local function aiOf(id) for _, e in ipairs(sentTo) do if e.id == id and e.name == 'StartAIPackage' then return e.data end end end
+  -- A's blow forked Athyn (Fight 0 + OnPCHitMe: the replay says it does not fight back).
+  fights = false
+  standUp({ { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, blow = true, crime = true } })
+  local va = made['athyn']
+  check('OT3-540: the blow is replayed once on the copy, with the crime', #blows == 1 and blows[1].id == va.id
+    and blows[1].a == 'avatar5' and blows[1].crime == true, #blows)
+  check('OT3-548: the replay decided the copy does not fight back: no forced StartAIPackage', aiOf(va.id) == nil)
+  check('the replay notes the assault itself (no second note)', #notes == 0, #notes)
+  -- The server re-sends the row (still flagged until it hears from the holder): no second replay.
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, blow = true, crime = true } })
+  variants.tick(3)
+  check('a repeated row never replays the blow twice', #blows == 1, #blows)
+  -- The body goes and comes back in this process (a cell reset): the fight resumes, no second report.
+  removed[va.id] = true
+  made = {}
+  variants.tick(4)
+  for _, o in pairs(made) do o.cell = cell end
+  variants.tick(5); variants.tick(5.5)
+  local vb = made['athyn']
+  check('a body stood up again keeps the fight without a second assault', vb ~= nil and #blows == 1
+    and #notes == 1 and notes[1] == vb.id and aiOf(vb.id) ~= nil and aiOf(vb.id).target == avatar, #blows .. '/' .. #notes)
+  -- crime off: the replay still runs, without the report.
+  variants.applyCellState('3,4', nil)
+  blows, notes, made, fights = {}, {}, {}, true
+  standUp({ { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, blow = true } })
+  check('[phases] forkAssaultCrime off: the replay runs without the crime', #blows == 1 and blows[1].crime == false)
+  -- OT3-547: a script's StartCombat forked the guard (no struck): the NPC attacked, nobody struck first.
+  variants.applyCellState('3,4', nil)
+  blows, notes, made = {}, {}, {}
+  standUp({ { ref = 'c:43:1', phase = 'K', combat = 5 } })
+  local vg = made['guard']
+  check('OT3-547: a script-ordered fork is never noted as the player\'s assault', #notes == 0 and #blows == 0, #notes)
+  check('...and it still starts the fight it was ordered', aiOf(vg.id) ~= nil and aiOf(vg.id).target == avatar)
+  -- Another player's fight on a variant A's blow forked (combat 7, struck 5): no replay, no note for 7.
+  variants.applyCellState('3,4', nil)
+  blows, notes, made = {}, {}, {}
+  variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return true end,
+    playerObjOf = function(id) return (id == 5 or id == 7) and avatar or nil end, aiSettings = function() return {} end })
+  standUp({ { ref = 'c:42:1', phase = 'K', combat = 7, struck = 5, blow = true, crime = true } })
+  check('a fight with someone other than the striker replays nothing and notes nothing', #blows == 0 and #notes == 0)
 end
 print('OT3-268 wiring -- actors/combat/objects route variants; the engine filters melee by phase')
 do

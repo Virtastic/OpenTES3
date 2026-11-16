@@ -27,7 +27,7 @@ import { itemSources } from './itemsource';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
-import { VariantRegistry, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
+import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
 import type { ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
 import { crossCell, type ArrivalRow } from '../phase/relocate';
@@ -1443,6 +1443,8 @@ export class WorldState {
       log('info', 'phase.variant_stale', { name, cellKey, key: ref.key, phase: vphase ?? null });
       return true;
     }
+    // OT3-540: a report about it means the holder stood it up and replayed the first blow.
+    this.variants.noteStood(cellKey, ref.key, vphase);
     const out = lToJs(body) as Record<string, JsLike>;
     switch (name) {
       case 'ActorDeath': this.variantDeath(player, cellKey, ref, body, vphase); return true;
@@ -1529,8 +1531,8 @@ export class WorldState {
 
   /** OT3-268 API: stand up a variant of content actor `refKey` in phase `phase` of `cellKey`
    *  (P7's story-fight fork calls this; `combat` = the player it starts fighting). */
-  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & ForeignOpts = {}): { ok: boolean; reason?: string } {
-    const { seed: _seed, ...rest } = opts; // OT3-271: from / pose / follow / escortTo / kind ride along
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts & ForeignOpts = {}): { ok: boolean; reason?: string } {
+    const { seed: _seed, ...rest } = opts; // OT3-271: from / pose / follow / escortTo / kind ride along (OT3-540: struck / crime)
     const r = this.variants.request(cellKey, refKey, phase, rest);
     if (!r.ok) { log('warn', 'phase.variant_refused', { cellKey, key: refKey, phase, reason: r.reason }); return { ok: false, reason: r.reason }; }
     if (opts.seed && r.created) this.variants.noteStats(cellKey, refKey, phase, opts.seed); // OT3-269: the withheld first blow
@@ -1597,7 +1599,7 @@ export class WorldState {
     const c = hpT instanceof Map ? finite(hpT.get('c')) : undefined;
     const b = hpT instanceof Map ? finite(hpT.get('b')) : undefined;
     const recordId = str(body.get('recordId'), MAX_RECORD_ID);
-    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(recordId ? { recordId } : {}),
+    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, blow: true, ...(recordId ? { recordId } : {}),
       ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
   }
 

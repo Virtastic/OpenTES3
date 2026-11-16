@@ -1316,6 +1316,11 @@ releaseGraceSec = 30              # a phase whose players walked off (still onli
 # per-character world is off or mis-keyed for the files named. Unset: true, false under
 # [login] allowHarnessAuth. An unstamped (old) set is logged loudly but not refused.
 # requireMatchingTables = true
+# OT3-540: a player's first blow on a peaceful NPC forks the fight into their own copy; the copy
+# replays that blow as vanilla's assault (the victim reports it: the iCrimeAttack bounty when a
+# witness of its phase has Alarm >= 100, the victim's own crime id). false = no assault bounty
+# in a forked fight (the rule before OT3-540). Decision noted on OT3-540.
+forkAssaultCrime = true
 maxGhostTargetsPerViewer = 6      # OT3-274: ghost NPCs (another phase's fight/talk/escort) one viewer sees at once, nearest first
 # TEST ONLY (OT3-209 soak): give every online character one synthetic peer-visible fact in the
 # cell they stand in (variant = hash(character) mod N), so a bot soak produces phased cells.

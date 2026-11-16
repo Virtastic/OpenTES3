@@ -77,7 +77,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
-import type { VariantDeath, VariantStats } from './variants';
+import type { BlowOpts, VariantDeath, VariantStats } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
@@ -102,6 +102,9 @@ export interface ForkRequest {
   playerId: number;
   /** The original's health after the withheld blow: the variant starts with it. */
   hp?: { c: number; b: number };
+  /** OT3-547: a player's withheld blow asked for this fork (ActorForkRequest), not a script's
+   *  StartCombat (OT3-358): the player struck first, and the variant replays that blow (OT3-540). */
+  blow?: boolean;
 }
 
 export interface ForkPlayer { id: number; charId: string; cellKey?: string; system?: boolean; bot?: boolean; accountKey?: string }
@@ -137,7 +140,10 @@ export interface ForkDeps {
   wantedKeyOf(charId: string, cellKey: string): string | undefined;
   /** Is there a peer phase slot for a new key in this cell? Absent = always. */
   hasRoom?(cellKey: string): boolean;
-  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats }): { ok: boolean; reason?: string };
+  requestVariant(cellKey: string, refKey: string, phase: string, opts: { combat?: number; seed?: VariantStats } & BlowOpts): { ok: boolean; reason?: string };
+  /** OT3-540: does the replayed first blow commit the assault crime ([phases] forkAssaultCrime)?
+   *  Absent = true, vanilla: the victim (and anyone of its phase) reports it. */
+  assaultCrime?(): boolean;
   retireVariant(cellKey: string, refKey: string, phase: string, why: string): boolean;
   variantState(cellKey: string, refKey: string, phase: string): 'live' | 'dead' | undefined;
   /** A protected story actor (content-table storyActors): only a licensed player forks it. */
@@ -247,6 +253,9 @@ export class PhaseForks {
     const hp = kept ? { c: Math.min(kept.c, req.hp?.c ?? kept.c), b: req.hp?.b ?? kept.b } : req.hp;
     if (kept) log('info', 'phase.fork_wounds_kept', { charId: p.charId, cellKey: req.cellKey, refKey: req.refKey, hp });
     const seed: VariantStats | undefined = hp ? { hp } : undefined;
+    // OT3-540/547: a blow (not a script's StartCombat) is the player striking first; the new
+    // variant replays it, with the assault report unless [phases] forkAssaultCrime is off.
+    const blow: BlowOpts = req.blow === true ? { struck: p.id, crime: this.deps.assaultCrime?.() ?? true } : {};
     // OT3-270: already fighting in a fork here -> this actor joins it (same id, same key).
     const running = this.forkOf(p.charId, req.cellKey);
     if (running && this.deps.keyOf(p.charId, req.cellKey) === running.phase) {
@@ -256,7 +265,7 @@ export class PhaseForks {
         count('refused_write');
         return 'refused';
       }
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...(seed ? { seed } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
       count('joined');
@@ -282,7 +291,7 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...(seed ? { seed } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.

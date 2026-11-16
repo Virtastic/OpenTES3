@@ -49,6 +49,27 @@ test('pure: registry request / refuse / route / death / retire', () => {
 const V = (refKey: string, phase: string, extra: Partial<Variant> = {}): Variant =>
   ({ cellKey: 'c', refKey, phase, state: 'live', since: 0, ...extra });
 
+test('OT3-540/547 pure: a blow variant carries struck + a one-shot replay (with the crime) until the holder reports on it', () => {
+  const r = new VariantRegistry();
+  assert.ok(r.request('1,1', 'c:5:0', 'K', { combat: 3, struck: 3, crime: true }).ok);
+  assert.ok(r.request('1,1', 'c:5:0', 'K', { combat: 3, struck: 9 }).ok, 'a repeat request is the same fight');
+  const body: Record<string, unknown> = {};
+  withPeerVariants(body, r.inCell('1,1'), ['K']);
+  assert.deepEqual(body['variants'], [{ ref: 'c:5:0', phase: 'K', combat: 3, struck: 3, blow: true, crime: true }]);
+  r.noteStood('1,1', 'c:5:0', 'K');
+  const again: Record<string, unknown> = {};
+  withPeerVariants(again, r.inCell('1,1'), ['K']);
+  assert.deepEqual(again['variants'], [{ ref: 'c:5:0', phase: 'K', combat: 3, struck: 3 }], 'replayed once: a re-read never reports the assault twice');
+  assert.ok(r.request('1,1', 'c:6:0', 'K', { combat: 3 }).ok);
+  const scripted: Record<string, unknown> = {};
+  withPeerVariants(scripted, r.inCell('1,1').filter((v) => v.refKey === 'c:6:0'), ['K']);
+  assert.deepEqual(scripted['variants'], [{ ref: 'c:6:0', phase: 'K', combat: 3 }], 'a script\'s fight: no struck, no replay');
+  assert.ok(r.request('1,1', 'c:7:0', 'K', { combat: 3, struck: 3 }).ok);
+  const quiet: Record<string, unknown> = {};
+  withPeerVariants(quiet, r.inCell('1,1').filter((v) => v.refKey === 'c:7:0'), ['K']);
+  assert.deepEqual(quiet['variants'], [{ ref: 'c:7:0', phase: 'K', combat: 3, struck: 3, blow: true }], 'crime off: the replay, no crime');
+});
+
 test('pure: the peer view retags the original and lists live variants; none = untouched', () => {
   const base = () => ({ cellKey: 'c', enabled: ['c:2:0'], disabled: ['c:3:0'], deaths: ['c:4:0'], placed: [] }) as Record<string, unknown>;
   const b0 = base();

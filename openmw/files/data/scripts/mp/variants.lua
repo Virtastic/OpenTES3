@@ -38,7 +38,7 @@ local variants = {}
 local deps = nil -- { ownIdFn, isHolderOf, playerObjOf, aiSettings } (actors.lua init)
 local byCell = {} -- cellKey -> { [refKey .. '|' .. phase] = v }
 local byObj = {} -- variant obj.id -> v
--- v = { cellKey, refKey, phase, combat, seed, state, obj, orig, nextTry, tracked = {} }
+-- v = { cellKey, refKey, phase, combat, struck, blow, crime, blowDone, seed, state, obj, orig, nextTry, tracked = {} }
 -- state: 'pending' (not stood up: original not loaded, cell not held) -> 'placed' (created,
 -- teleport queued) -> 'stocked' (in the world, inventory copied) -> 'ready' (equipment, bars,
 -- AI copied; streamed) ; 'dead' once the peer saw it die.
@@ -253,11 +253,23 @@ local function copyState(v)
     if v.combat ~= nil and deps and deps.playerObjOf then
         local foe = deps.playerObjOf(v.combat)
         if foe and foe:isValid() then
+            local struck = v.struck ~= nil and v.struck == v.combat
+            if struck and v.blow and not v.blowDone and mp.forkFirstBlow then
+                -- OT3-540 / OT3-548: the first stand-up after the blow replays it on the copy, once:
+                -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
+                -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
+                v.blowDone = true
+                local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true)
+                if okB then return end
+                print('[mp] variant first blow failed: ' .. tostring(fights))
+            end
             -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
             -- variant's starting health) is the player striking first. Noted BEFORE the fight
             -- starts: once the variant is engaged no later blow is an assault, so its death was
             -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
-            pcall(mp.noteForkAssault, v.obj, foe)
+            -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
+            -- is the NPC attacking, and killing it is no murder.
+            if struck then pcall(mp.noteForkAssault, v.obj, foe) end
             pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
         end
     end
@@ -287,6 +299,10 @@ function variants.applyCellState(cellKey, rows)
             byCell[cellKey][slot] = v
         end
         v.combat = tonumber(r.combat)
+        -- OT3-547: whose blow forked it (nil: a script's fight); OT3-540: the one-shot replay of
+        -- that blow, kept until this body (or the next one in this process) has replayed it.
+        v.struck = tonumber(r.struck)
+        if r.blow == true and not v.blowDone then v.blow, v.crime = true, r.crime == true end
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
         -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)

@@ -2693,6 +2693,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
+    assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
     variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363

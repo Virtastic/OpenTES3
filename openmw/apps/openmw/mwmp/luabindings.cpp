@@ -77,6 +77,8 @@
 #include "../mwworld/action.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/localscripts.hpp"
+#include "../mwworld/refdata.hpp" // OT3-548: mp.forkFirstBlow (OnPCHitMe)
+#include "../mwscript/locals.hpp"
 #include "../mwworld/scene.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
@@ -1069,6 +1071,73 @@ namespace MWMP
                 return false;
             noteForkAssault(v.getCellRef().getRefNum(), a.getCellRef().getRefNum());
             return true;
+        };
+        // OT3-540 / OT3-548: THE FORK'S FIRST BLOW, REPLAYED. The blow that forked the fight was
+        // withheld on the original (forkrule.lua), so Npc::onHit never ran for it: no assault, no
+        // OnPCHitMe, and no vanilla decision whether the victim fights back. variants.lua calls this
+        // ONCE, on the first stand-up of a variant forked by `avatar`'s blow (the server's one-shot
+        // row `blow`), before anything engages the copy. It does what Npc::onHit does for a blow
+        // from a player the victim is not yet fighting, minus the damage (already in the copy's
+        // starting health): the fork-assault note (OT3-451), setAttacked, then
+        //   crime = true:  MechanicsManager::actorAttacked -- the assault crime (canCommitCrimeAgainst;
+        //                  witnesses of the copy's phase only, crime-law F6; the victim reports it, an
+        //                  Alarm >= 100 witness raises iCrimeAttack for the avatar's owner) and the
+        //                  fight-back rule (a Fight 0 actor with an OnPCHitMe local does not fight);
+        //   crime = false: the same fight-back rule without the report ([phases] forkAssaultCrime off);
+        // then OnPCHitMe on the copy's script, the hit-attempt actors and the blow's causer (OT3-283).
+        // -> true when the copy now fights the avatar. Peer only.
+        api["forkFirstBlow"] = [](const sol::object& victim, const sol::object& attacker, const sol::object& crimeArg) -> bool {
+            if (!isSimPeer() || !victim.is<MWLua::Object>() || !attacker.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr v = victim.as<MWLua::Object>().ptrOrEmpty();
+            const MWWorld::Ptr a = attacker.as<MWLua::Object>().ptrOrEmpty();
+            if (v.isEmpty() || a.isEmpty() || !v.getClass().isActor() || !isAvatar(a.getCellRef().getRefNum()))
+                return false;
+            auto* mechanics
+                = dynamic_cast<MWMechanics::MechanicsManager*>(MWBase::Environment::get().getMechanicsManager());
+            if (mechanics == nullptr)
+                return false;
+            MWMechanics::CreatureStats& stats = v.getClass().getCreatureStats(v);
+            if (stats.isDead())
+                return false;
+            const ESM::RefNum vRef = v.getCellRef().getRefNum();
+            const ESM::RefNum aRef = a.getCellRef().getRefNum();
+            const bool crime = crimeArg.is<bool>() ? crimeArg.as<bool>() : true;
+            if (mechanics->canCommitCrimeAgainst(v, a))
+                noteForkAssault(vRef, aRef);
+            bool setOnPcHitMe = true;
+            if (!stats.getAiSequence().isInCombat(a))
+            {
+                stats.setAttacked(true);
+                if (crime)
+                    setOnPcHitMe = mechanics->actorAttacked(v, a);
+                else if (!stats.getAiSequence().isInPursuit())
+                {
+                    const ESM::RefId& script = v.getClass().getScript(v);
+                    const bool peaceful = !script.empty() && v.getRefData().getLocals().hasVar(script, "onpchitme")
+                        && stats.getAiSetting(MWMechanics::AiSetting::Fight).getModified() == 0;
+                    if (!peaceful)
+                        mechanics->startCombat(v, a, nullptr);
+                }
+            }
+            noteAvatarHit(vRef, aRef);
+            if (!stats.getHitAttemptActor().isSet())
+                stats.setHitAttemptActor(aRef);
+            MWMechanics::CreatureStats& aStats = a.getClass().getCreatureStats(a);
+            if (!aStats.getHitAttemptActor().isSet())
+                aStats.setHitAttemptActor(vRef);
+            if (setOnPcHitMe)
+            {
+                const ESM::RefId& script = v.getClass().getScript(v);
+                if (!script.empty())
+                    v.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+            }
+            if (const int hitter = avatarPlayer(aRef))
+            {
+                noteRefCause(vRef, CauseTrigger::Hit, hitter);
+                noteRefCause(vRef, CauseTrigger::Death, hitter);
+            }
+            return stats.getAiSequence().isInCombat(a);
         };
         // The guards that reached a wanted avatar since the last call (AiPursue on the peer
         // records instead of opening a dialogue nobody is there to see). Global context only:

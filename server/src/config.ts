@@ -156,6 +156,11 @@ export interface Config {
      *  the cell it stands in, variant = hash(charId) mod this. 0 = off. Refused unless
      *  [login] allowHarnessAuth is on. */
     soakVariantsPerCell: number;
+    /** OT3-540: a player's first blow that forks a peaceful NPC into their own copy is replayed on
+     *  the copy as vanilla's assault: the victim (and any actor of that phase) reports it, with
+     *  the iCrimeAttack bounty when a witness of Alarm >= 100 does. true = vanilla (the default);
+     *  false = the fight in a fork raises no assault bounty (the pre-OT3-540 rule). */
+    forkAssaultCrime: boolean;
   };
   login: {
     allowRegistration: boolean;
@@ -754,7 +759,9 @@ function parsePhases(t: Tree): Config['phases'] {
   }
   const harnessAuth = (t['login'] as Tree | undefined)?.['allowHarnessAuth'] === true;
   const requireMatchingTables = optBool(t, 'phases', 'requireMatchingTables', !harnessAuth);
-  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell, requireMatchingTables };
+  const forkAssaultCrime = optBool(t, 'phases', 'forkAssaultCrime', true);
+  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
+    requireMatchingTables, forkAssaultCrime };
 }
 
 /**
