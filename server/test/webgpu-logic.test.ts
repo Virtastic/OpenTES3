@@ -96,3 +96,26 @@ test('WG11: the GUI vertex layout matches what myguirendermanager.cpp feeds GL, 
   // No scissor in the platform: the WebGPU GUI path needs only the viewport (wg_gui.hpp).
   assert.doesNotMatch(src, /[Ss]cissor/);
 });
+
+test('WG12: one async readback path, no per-cell map readback, no GLctx in harness JS, CDP screenshots stay compositor-level', opts, () => {
+  const cpp = readFileSync(join(DIR, 'wg_readback.cpp'), 'utf8');
+  // copyTextureToBuffer + mapAsync, spontaneous callbacks, never a blocking wait.
+  assert.match(cpp, /wgpuCommandEncoderCopyTextureToBuffer\(/);
+  assert.match(cpp, /wgpuBufferMapAsync\(/);
+  assert.match(cpp, /WGPUCallbackMode_AllowSpontaneous/);
+  assert.doesNotMatch(cpp, /wgpuInstanceWaitAny\(|emscripten_sleep\(/);
+  // OT3-521 removed the local-map GPU readback diagnostic: WG12 must not bring a per-cell one back.
+  const localmap = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'localmap.cpp');
+  if (existsSync(localmap)) assert.doesNotMatch(readFileSync(localmap, 'utf8'), /glReadPixels|readPixels\(/);
+  for (const f of readdirSync(DIR).filter((n) => n.endsWith('.cpp'))) {
+    const text = readFileSync(join(DIR, f), 'utf8');
+    if (/CopyTextureToBuffer|MapAsync/.test(text)) assert.doesNotMatch(text, /localmap|LocalMap/, `${f} must not read back local-map cells`);
+  }
+  // No harness or page JS reaches into the WebGL context to read pixels (the old selftest.mjs and
+  // f10-gate.html probes are gone); harness screenshots go through CDP, which works on WebGPU.
+  const wb = join(ROOT, 'wasm-build');
+  for (const f of readdirSync(wb).filter((n) => /\.(mjs|html)$/.test(n))) {
+    assert.doesNotMatch(readFileSync(join(wb, f), 'utf8'), /GLctx\.readPixels|GLctx\b/, `${f} uses GLctx`);
+  }
+  assert.match(readFileSync(join(wb, 'mp-harness.mjs'), 'utf8'), /Page\.captureScreenshot/);
+});
