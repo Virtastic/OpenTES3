@@ -5,11 +5,20 @@
 // peer as that player's: every Startup-disabled ref (the Sarethi Manor assassins, Fight 90) stood
 // live in the base world and attacked any avatar. The first peer of a world is told to run it,
 // once; a Startup write sets a default only, never over a row the world already holds.
+// OT3-543: the same for Tribunal's MarkTRStartScript and Bloodmoon's BMStartUpScript (core/
+// worldsetup.ts). The peer runs those at every boot, but BMStartUpScript is client-class, so its
+// unattributed disables of phase-relevant refs were dropped and the base kept the Caenlorn wolves,
+// the Gandrung smugglers, the Hircine aspects ... enabled for everyone.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { isStartupWrite } from '../src/core/worldstate';
+import { WORLD_SETUP_SCRIPTS } from '../src/core/worldsetup';
+import { Quests } from '../src/core/quests';
+import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PEER_PASS = 'peer-secret-541';
@@ -23,6 +32,12 @@ test('isStartupWrite: the engine names vanilla Startup in any case, nothing else
   assert.equal(isStartupWrite('startupX'), false);
   assert.equal(isStartupWrite(undefined), false);
   assert.equal(isStartupWrite('@dialogue:athyn sarethi'), false);
+  // OT3-543: the expansions' new-game start scripts; not the per-character ones they start.
+  assert.equal(isStartupWrite('BMStartUpScript'), true);
+  assert.equal(isStartupWrite('MarkTRStartScript'), true);
+  for (const own of ['TribunalMain', 'TribFabAttackCheck', 'wereCheckScript', 'bloodmoonScript', 'dbAttackScript', 'VampireCheck', 'CharGen', 'Main']) {
+    assert.equal(isStartupWrite(own), false, own);
+  }
 });
 
 test('the first peer of a world runs Startup once; its disables are the world\'s, never over a row it has', async (t) => {
@@ -40,8 +55,9 @@ test('the first peer of a world runs Startup once; its disables are the world\'s
   await ann.waitEvent('PlayerCellChange');
 
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
-  const start = await peer.waitEvent('ScriptStart');
-  assert.deepEqual(start.value, { script: 'startup' }, 'no causer: the world\'s own run, not a player\'s');
+  await peer.waitUntil(() => peer.inbox.events.filter((e) => e.name === 'ScriptStart').length >= WORLD_SETUP_SCRIPTS.length, 'the world\'s new game');
+  // No causer: the world's own runs, not a player's. Startup first; then the expansions' (OT3-543).
+  assert.deepEqual(peer.inbox.events.filter((e) => e.name === 'ScriptStart').map((e) => e.value), WORLD_SETUP_SCRIPTS.map((script) => ({ script })));
   peer.sendCellChange('0,0', 0, 0, 0);
   await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
 
@@ -73,4 +89,69 @@ test('the first peer of a world runs Startup once; its disables are the world\'s
   await again.waitEvent('RestoreDone');
   await settle();
   assert.equal(again.inbox.events.filter((e) => e.name === 'ScriptStart').length, 0, 'once per world');
+});
+
+// OT3-543: per script, persisted. A world that ran Startup under OT3-541 (startupRan) still runs
+// the expansions' once; a script the loaded content does not define (no Bloodmoon) is neither
+// sent nor recorded, so adding the expansion later still runs it.
+test('the world new-game scripts are sent once each, per world, only when the content has them', () => {
+  const sent: string[] = [];
+  const peer = { id: 2, name: 'simpeer', system: true, peer: { sendEvent: (name: string, body: { script?: string }) => { if (name === 'ScriptStart') sent.push(body.script!); } } } as unknown as Player;
+  const shared: { scripts?: string[]; startupRan?: boolean; setupRan?: string[] } = { startupRan: true };
+  let saves = 0;
+  let content = new Set(['main', 'startup', 'marktrstartscript']); // Morrowind + Tribunal
+  const q = new Quests({
+    players: { getCached: () => undefined },
+    cells: { worldShared: () => shared, saveShared: () => { saves++; } },
+    roster: { humansInWorld: () => [] },
+    scriptCensusClass: (id: string) => (content.has(id) ? 'world' : undefined),
+  } as unknown as ConstructorParameters<typeof Quests>[0]);
+  q.sendScriptsSync(peer);
+  assert.deepEqual(sent, ['marktrstartscript'], 'Startup already ran (OT3-541); Bloodmoon is not loaded');
+  assert.deepEqual(shared.setupRan, ['startup', 'marktrstartscript']);
+  assert.equal(shared.startupRan, undefined, 'the old flag is folded in');
+  q.sendScriptsSync(peer);
+  assert.deepEqual(sent, ['marktrstartscript'], 'once');
+  content = new Set([...content, 'bmstartupscript']);
+  q.sendScriptsSync(peer);
+  assert.deepEqual(sent, ['marktrstartscript', 'bmstartupscript'], 'Bloodmoon added later: run then');
+  assert.equal(saves, 2);
+});
+
+// The s474 class on Solstheim: the peer's BMStartUpScript disables a quest ref (phase-refs.json
+// lists it). That is the shared world's base state -- every avatar stops seeing the Caenlorn wolf --
+// and nobody's fact; a human's later run of it is then nothing new.
+test('a peer BMStartUpScript disable of a phase-relevant ref is the world\'s, not dropped and not a fact', async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(tables, { recursive: true });
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify({ '-20,25': { 'c:11537:0': { id: 'bm_wolf_caenlorn1' } } }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } } as never,
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  const WOLF = { __refnum: { index: 11537, contentFile: 1 } };
+
+  const ann = await TestClient.connect(server.port);
+  t.after(() => ann.close());
+  await ann.joinAsNew('Ann');
+  ann.sendCellChange('-20,25', 0, 0, 0);
+  await ann.waitEvent('PlayerCellChange');
+  const charId = server.roster.inWorld().find((p) => p.name === 'Ann')!.charId!;
+
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  await peer.waitEvent('ScriptStart', (v) => (v as { script: string }).script === 'bmstartupscript');
+  assert.equal(server.phaseCapture.relevant('-20,25', 'c:11537:1'), true, 'the table lists the wolf');
+  peer.sendEvent('ObjectEnabled', { ref: WOLF, cellKey: '-20,25', enabled: false, script: 'BMStartUpScript' });
+  const off = await ann.waitEvent('ObjectEnabled', (v) => (v as { enabled: boolean }).enabled === false);
+  assert.deepEqual((off.value as { ref: unknown }).ref, WOLF);
+  assert.equal((await server.world.staffRefState('-20,25', 'c:11537:1')).enabled, false, 'the shared doc holds the disable');
+  assert.equal(server.world.viewerFacts?.(charId, '-20,25')?.['c:11537:1'], undefined, 'and it is nobody\'s fact');
+  await settle();
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ObjectEnabled' && (e.value as { enabled: boolean }).enabled === true).length, 0,
+    'the peer is not corrected back to enabled');
 });

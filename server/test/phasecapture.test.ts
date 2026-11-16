@@ -351,7 +351,7 @@ test('wired: double reporting either order leaves the world untouched; a lone pe
   // a peer effect no player caused (on a ref A has no fact about): applies to the world after the hold
   const before = metrics.phaseCaptures.get({ kind: 'enable', result: 'world_unattributed' }) ?? 0;
   b.c.inbox.events.length = 0;
-  peer.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: true, script: 'startup' });
+  peer.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: true, script: 'nscript' }); // not a world new-game script (OT3-543: those bypass the hold)
   await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(100)), 3000);
   assert.ok((await cellBody(b.c)).enabled.includes(PHASED));
   assert.equal(metrics.phaseCaptures.get({ kind: 'enable', result: 'world_unattributed' }), before + 1);

@@ -36,6 +36,7 @@ import type { CaptureEvent, PhaseCapture } from '../phase/capture';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
+import { isWorldSetupScript } from './worldsetup';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
@@ -510,8 +511,8 @@ function factRelayRef(name: string, body: JsLike): string | undefined {
   return typeof b['net'] === 'number' ? netRefKey(b['net']) : undefined;
 }
 
-/** OT3-541: an ObjectEnabled the engine made while running vanilla Startup. */
-export const isStartupWrite = (script: unknown): boolean => typeof script === 'string' && script.toLowerCase() === 'startup';
+/** OT3-541 / OT3-543: an ObjectEnabled the engine made while running a world new-game script. */
+export const isStartupWrite = isWorldSetupScript;
 
 const disabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === false);
 const enabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === true);
@@ -3630,6 +3631,10 @@ export class WorldState {
       log('debug', 'world.startup_kept_row', { cellKey, key: ref.key, enabled: row });
       return;
     }
+    // OT3-543: and the peer's run of one is the WORLD's, never a character's fact nor a dropped
+    // unattributed copy (BMStartUpScript is client-class: [sharing] peerUnattributedPhase dropped
+    // all of it, and the base kept the Caenlorn wolves, the Gandrung smugglers ... enabled).
+    if (player.system === true && isStartupWrite(body.get('script'))) bypassCapture = true;
     // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed
     // copy is held and dropped when an attributed one matches (phase/capture.ts).
     if (!bypassCapture && this.captured(player, body, {

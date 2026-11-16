@@ -26,6 +26,7 @@ import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
+import { WORLD_SETUP_SCRIPTS } from './worldsetup';
 import type { KillEffects } from './killeffects';
 import { metrics, census } from '../metrics';
 import { fanOut } from '../proto/fanout';
@@ -138,8 +139,6 @@ export const QUEST_EVENTS = new Set([
 ]);
 // OT3-451: one PeerScriptRuns report names at most this many ids (the engine keeps 2048 in all).
 const MAX_SCRIPT_RUN_IDS = 512;
-/** OT3-541: vanilla's new-game script (Main starts it at CharGenState 1); the world runs it once. */
-export const WORLD_STARTUP_SCRIPT = 'startup';
 // ...and an id there may carry a hyphen (vanilla BILL_TT_Bulfim_gra-Shugharz).
 const CENSUS_SCRIPT_ID = /^[A-Za-z0-9_ '-]{1,64}$/;
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
@@ -829,22 +828,33 @@ export class Quests {
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}) });
   }
 
-  // OT3-541: THE WORLD'S NEW GAME. Vanilla's Startup disables ~100 quest refs before anyone plays
-  // (the Sarethi Manor assassins, Dagoth Gares, the Ald-ruhn centurions ...): a new game's base
-  // state, the same for every character. Only Main starts it, at CharGenState 1. The sim peer
-  // boots with --skip-menu (bypass, CharGenState -1), so it never did; a chargen client's run
-  // reached the peer as THAT player's (ScriptStart by=), and its disables of phase-relevant refs
-  // became one character's facts. The base world kept every one of those refs enabled, and a
-  // hostile one (Fight 90, untagged, meeting every phase) attacked any avatar it saw. So the
-  // first peer to join a world runs it once, for nobody: its disables are the shared doc's rows
-  // (worldstate: a Startup write never overrides a row the world already has).
+  // OT3-541 / OT3-543: THE WORLD'S NEW GAME (core/worldsetup.ts). Vanilla's Startup, Tribunal's
+  // MarkTRStartScript and Bloodmoon's BMStartUpScript set a new game's base state, the same for
+  // every character. The first peer to join a world runs each once, for nobody (no causer): its
+  // writes are the shared doc's defaults (worldstate: a setup write never overrides a row the
+  // world already has, and never becomes one character's fact). Persisted per script, so a world
+  // that ran Startup before OT3-543 still runs the expansions' once; a script the loaded content
+  // does not define (no Bloodmoon) is neither sent nor recorded.
   private sendWorldStartup(peer: Player): void {
     const shared = this.ctx.cells.worldShared();
-    if (shared.startupRan === true) return;
-    shared.startupRan = true;
+    const ran = new Set(shared.setupRan ?? []);
+    if (shared.startupRan === true) ran.add('startup'); // OT3-541's flag
+    const defined = (id: string): boolean => {
+      const cls = this.ctx.scriptCensusClass;
+      // No table loaded (censusClassOf knows nothing, not even Main): send; the peer logs a miss.
+      if (!cls || cls('main') === undefined) return true;
+      return cls(id) !== undefined;
+    };
+    const due = WORLD_SETUP_SCRIPTS.filter((id) => !ran.has(id) && defined(id));
+    if (due.length === 0) return;
+    for (const id of due) ran.add(id);
+    shared.setupRan = [...ran];
+    delete shared.startupRan;
     this.ctx.cells.saveShared();
-    log('info', 'quest.world_startup', { peer: peer.name });
-    peer.peer.sendEvent('ScriptStart', { script: WORLD_STARTUP_SCRIPT });
+    for (const script of due) {
+      log('info', 'quest.world_startup', { peer: peer.name, script });
+      peer.peer.sendEvent('ScriptStart', { script });
+    }
   }
 
   // ---------------------------------------------------------------- journal

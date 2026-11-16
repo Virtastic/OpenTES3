@@ -314,8 +314,11 @@ interface WorldSharedState {
   // the world it simulates ran every gate the "not yet" way. Humans keep theirs on their docs.
   campaignGlobals?: Record<string, number>;
   scripts?: string[];
-  /** OT3-541: the world's own run of vanilla Startup was handed to a peer (once per world). */
+  /** OT3-541: the world's own run of vanilla Startup was handed to a peer (once per world).
+   *  Read only: OT3-543 folds it into setupRan. */
   startupRan?: boolean;
+  /** OT3-543: the world new-game scripts (core/worldsetup.ts) already handed to a peer. */
+  setupRan?: string[];
 }
 
 function emptyWorldSharedState(): WorldSharedState {
@@ -441,7 +444,7 @@ export class CellStore {
         this.nextNetId = g.nextNetIdCeiling;
         this.netIdCeiling = g.nextNetIdCeiling;
       }
-      if (g?.quest) this.quest = { globals: g.quest.globals ?? {}, ...(g.quest.campaignGlobals ? { campaignGlobals: g.quest.campaignGlobals } : {}), ...(g.quest.scripts ? { scripts: g.quest.scripts } : {}), ...(g.quest.startupRan === true ? { startupRan: true } : {}) };
+      if (g?.quest) this.quest = { globals: g.quest.globals ?? {}, ...(g.quest.campaignGlobals ? { campaignGlobals: g.quest.campaignGlobals } : {}), ...(g.quest.scripts ? { scripts: g.quest.scripts } : {}), ...(g.quest.startupRan === true ? { startupRan: true } : {}), ...(Array.isArray(g.quest.setupRan) ? { setupRan: g.quest.setupRan.map(String) } : {}) };
       if (Array.isArray(g?.content)) this.content = g.content.map(String);
       if (g?.m7) {
         const base = emptyWorldM7State();
