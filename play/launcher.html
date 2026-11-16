@@ -138,6 +138,11 @@
  .cs-acct{display:flex; justify-content:center; gap:14px; flex-wrap:wrap; margin-top:12px}
  /* The delete confirmation sits ABOVE the character screen (z-70). */
  #cd-bd{z-index:95}
+ /* The error dialog too. bootGame runs with the character screen still up (it stays until the
+    game page takes over), so at the dialogs' z-60 "Could not open the world", "The server is
+    busy" and "Session expired" opened BEHIND it: the player saw the character list and nothing
+    else, and Play did nothing visible. Above everything, so the one way out (OK) is seen. */
+ #modal-bd{z-index:96}
  .cs-confirm .warn{color:var(--mw-bad)}
  .cs-confirm .note:empty{min-height:0; margin:0}
  .cs-confirm .mw-msgbox-buttons{flex-direction:row-reverse}
