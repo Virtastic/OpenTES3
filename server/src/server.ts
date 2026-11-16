@@ -1248,11 +1248,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
   });
   // OT3-350: built once per loaded table (the table object changes only on a reload).
-  let peerClassesOf: { table: ScriptClassLists | undefined; out: ScriptClassLists | undefined } | undefined;
+  // OT3-607: plus the self-gating scripts (the scan's implicit Enable/Disable). Only while the
+  // server drops the peer's unattributed toggle of a phase ref (peerUnattributedPhase = "drop"):
+  // under "hold" that toggle is the shared world's after 3 s, so the peer must still make it.
+  let peerClassesOf: { table: ScriptClassLists | undefined; self: ReadonlySet<string> | undefined; out: ScriptClassLists | undefined } | undefined;
   const peerScriptClasses = (): ScriptClassLists | undefined => {
     if (config.sharing.scriptClasses) return undefined;
     const table = contentTable.scriptClasses;
-    if (!peerClassesOf || peerClassesOf.table !== table) peerClassesOf = { table, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts) };
+    const self = config.sharing.peerUnattributedPhase === 'drop' ? contentTable.effectTables?.selfToggles : undefined;
+    if (!peerClassesOf || peerClassesOf.table !== table || peerClassesOf.self !== self) {
+      peerClassesOf = { table, self, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts, self) };
+      if (peerClassesOf.out) log('info', 'content_table.peer_script_classes', { client: peerClassesOf.out.client.length, selfGates: peerClassesOf.out.selfGates?.length ?? 0 });
+    }
     return peerClassesOf.out;
   };
   // OT3-153: likewise, the client-class ids [sharing] ownLocalScripts names (class table off only).

@@ -1,0 +1,182 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// OT3-607: THE SIM PEER DOES NOT TOGGLE A QUEST REF FROM ITS OWN COPY OF A SELF-GATING SCRIPT.
+//
+// s223 (sweeps 4 and 5): A and B stand in Vivec, Telvanni Underworks on EB_Pest 20, their own
+// engines show the ten rats, and every hit A sends is answered on the peer with "hp=0 dead=true"
+// (sweep 4) or "dropped: body disabled" (sweep 5): the peer's rats are disabled. With [sharing]
+// scriptClasses off the peer runs the rats' eb_pestScript against its dummy player (journal 0):
+// "if GetJournalIndex EB_Pest < 20: Disable". The server drops the peer's report of that
+// (peerUnattributedPhase), corrects the copy once in 30 s, and the script disables it again the
+// next frame. The first fix skipped the toggle only while the ref carried a phase tag; the replay
+// below shows why that did not hold: at EB_Pest 20 both characters' `disabled` facts clear, no
+// overlay names the rats, and the peer's view of the cell carries no tag at all.
+//
+// The fix: the server names the scripts that toggle their own object (the scan's implicit
+// enable/disable) to the peer as ScriptClasses `selfGates`; the peer's engine skips their
+// implicit Enable/Disable (mwscript/miscextensions.cpp, covered by the Lua runner's source checks).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { buildEffectTables } from '../src/phase/effectcheck';
+import { peerOnlyScriptClasses } from '../src/core/content-table';
+import { PhaseCapture, type CaptureEvent } from '../src/phase/capture';
+import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../src/phase/peertags';
+import type { CellFacts, Fact } from '../src/phase/facts';
+import { Quests } from '../src/core/quests';
+import type { Player } from '../src/core/players';
+
+const CELL = 'vivec, telvanni underworks';
+const RAT = 'c:440500:0';
+
+// Rows as server/tools/scan-quests.mjs writes them (phase-ref-effects.json).
+const EFFECTS = {
+  stages: {
+    'eb_pest:20': [
+      { op: 'enable', cmd: 'enable', args: [], source: 'script:eb_pestscript', site: 'script:eb_pestscript:15', implicit: true, target: 'rat_telvanni_unique' },
+      // A dialogue result's Enable of a named ref: not a script toggling itself.
+      { op: 'enable', cmd: 'enable', args: [], source: 'info:rat infestation:1', site: 'info:rat infestation:1:3', target: 'rat_telvanni_unique' },
+      // An explicit x->Enable from a script: the peer still applies it (not covered here).
+      { op: 'enable', cmd: 'enable', args: [], source: 'script:controller', site: 'script:controller:4', target: 'some_npc' },
+      // A script started on an object: the id is the script that executes the line (`via`).
+      { op: 'disable', cmd: 'disable', args: [], source: 'script:starter', via: ['Started_One'], site: 'script:Started_One:7', implicit: true, target: 'crate_x' },
+      // An implicit AddItem is not a toggle.
+      { op: 'additem', cmd: 'additem', args: ['gold_001', '5'], source: 'script:giver', site: 'script:giver:2', implicit: true, target: 'npc_y' },
+    ],
+  },
+  unattributed: [
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:eb_pestscript', site: 'script:eb_pestscript:19', implicit: true, target: 'rat_telvanni_unique' },
+    // The scan could not place the object: its refs are not phase refs, the toggle stays the world's.
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:nowhere', site: 'script:nowhere:3', implicit: true, target: 'never_placed', unresolved: 'not-placed' },
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:noobject', site: 'script:noobject:3', implicit: true, target: null, unresolved: 'script-no-object' },
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:worldtimer', site: 'script:worldtimer:9', implicit: true, target: 'gate_z' },
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:strong1', site: 'script:strong1:5', implicit: true, target: 'wall_1' },
+  ],
+};
+
+test('the scan\'s implicit enable/disable names the scripts that toggle their own object', () => {
+  const t = buildEffectTables(EFFECTS);
+  assert.deepEqual([...t.selfToggles].sort(), ['eb_pestscript', 'started_one', 'strong1', 'worldtimer']);
+  assert.equal(buildEffectTables({ stages: {} }).selfToggles.size, 0);
+  // The op|target index is unchanged by it.
+  assert.equal(t.byOpTarget.get('enable|rat_telvanni_unique')?.length, 2);
+  assert.equal(t.byOpTarget.get('disable|never_placed')?.length, 1);
+});
+
+test('the peer\'s table lists them as selfGates: never a world-class script, never one it skips anyway', () => {
+  const table = { world: ['worldtimer', 'lookout'], client: ['eb_pestscript', 'strong1', 'main_quest'], both: ['Started_One', 'ambient'] };
+  const self = buildEffectTables(EFFECTS).selfToggles;
+  const out = peerOnlyScriptClasses(table, ['strong*'], self)!;
+  assert.deepEqual(out.selfGates?.slice().sort(), ['Started_One', 'eb_pestscript']);
+  assert.deepEqual(out.client, ['strong1'], 'OT3-350 is unchanged');
+  assert.ok(out.both.includes('eb_pestscript') && out.both.includes('worldtimer'), 'a self-gating script still RUNS on the peer');
+  assert.deepEqual(out.world, []);
+  // No pattern configured: the self-gating scripts alone still make a table.
+  const only = peerOnlyScriptClasses(table, [], self)!;
+  assert.deepEqual(only.client, []);
+  assert.deepEqual(only.selfGates?.slice().sort(), ['Started_One', 'eb_pestscript', 'strong1']);
+  // Nothing to say: no table at all, as before.
+  assert.equal(peerOnlyScriptClasses(table, [], new Set()), undefined);
+  assert.equal(peerOnlyScriptClasses(table, [], undefined), undefined);
+  assert.equal(peerOnlyScriptClasses(table, ['nomatch'], new Set(['not_in_the_table'])), undefined);
+  assert.equal(peerOnlyScriptClasses(undefined, ['strong*'], self), undefined);
+  assert.equal(peerOnlyScriptClasses(table, ['strong*'])!.selfGates, undefined, 'no list from the tables: the key is absent');
+});
+
+test('selfGates goes to the sim peer only, in the ScriptClasses parts', () => {
+  const table = { world: [], client: ['strong1'], both: ['eb_pestscript', 'lookout'], selfGates: ['eb_pestscript'] };
+  const sent: { who: string; body: Record<string, unknown> }[] = [];
+  const mk = (who: string, system: boolean) => ({ system, peer: { sendEvent: (_n: string, b: Record<string, unknown>) => sent.push({ who, body: b }) } }) as unknown as Player;
+  const q = new Quests({ scriptClasses: () => undefined, peerScriptClasses: () => table } as unknown as ConstructorParameters<typeof Quests>[0]);
+  q.sendScriptClasses(mk('human', false));
+  assert.equal(sent.length, 0, 'a client gets no table with the class split off: its own script copy toggles its own view');
+  q.sendScriptClasses(mk('peer', true));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0]!.body.selfGates, ['eb_pestscript']);
+  assert.deepEqual(sent[0]!.body.both, ['eb_pestscript', 'lookout']);
+  // A table without the list carries no such key (an engine that does not know it is unaffected).
+  sent.length = 0;
+  new Quests({ scriptClasses: () => undefined, peerScriptClasses: () => ({ world: [], client: ['strong1'], both: [] }) } as unknown as ConstructorParameters<typeof Quests>[0])
+    .sendScriptClasses(mk('peer', true));
+  assert.equal('selfGates' in sent[0]!.body, false);
+});
+
+// The server half of s223, replayed through PhaseCapture and the peer's phase view.
+test('s223: at EB_Pest 20 nothing tags the rats on the peer, and the peer\'s own Disable is dropped', () => {
+  const facts: Record<string, CellFacts> = { a: {}, b: {} };
+  const corrected: { on: boolean; baseOn: boolean | undefined }[] = [];
+  const cap = new PhaseCapture({
+    isPhaseRef: (cellKey, refKey) => cellKey === CELL && refKey === RAT,
+    facts: (charId) => facts[charId],
+    writeFacts: (chars, _cell, refKey, fact: Fact | undefined) => {
+      for (const c of chars) { if (fact) facts[c]![refKey] = fact; else delete facts[c]![refKey]; }
+      return true;
+    },
+    peerUnattributed: () => 'drop', // [sharing] peerUnattributedPhase default; eb_pestScript is client-class
+    correctPeer: (_id, _cell, _ref, on, baseOn) => corrected.push({ on, baseOn }),
+  });
+  const human = (charId: string, id: number, on: boolean): CaptureEvent => ({
+    kind: on ? 'enable' : 'disable', origin: 'object', cellKey: CELL, refKey: RAT, args: {}, causerCharId: charId, fromId: id, system: false, script: 'eb_pestScript',
+  });
+  const peer = (on: boolean): CaptureEvent => ({
+    kind: on ? 'enable' : 'disable', origin: 'object', cellKey: CELL, refKey: RAT, args: {}, fromId: 1, system: true, script: 'eb_pestScript',
+  });
+  const overlays = (): Record<string, PhaseOverlay> | undefined => {
+    const out: Record<string, PhaseOverlay> = {};
+    for (const [c, f] of Object.entries(facts)) {
+      const off = Object.keys(f).filter((k) => f[k]!.t === 'disabled');
+      const on = Object.keys(f).filter((k) => f[k]!.t === 'enabled');
+      if (off.length + on.length > 0) out[`k-${c}`] = { ...(on.length ? { enabled: on } : {}), ...(off.length ? { disabled: off } : {}) };
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  // Both arrive on EB_Pest 0: each client's own eb_pestScript disables the rat for that character.
+  assert.equal(cap.capture(human('a', 2, false)), 'captured');
+  assert.equal(cap.capture(human('b', 3, false)), 'captured');
+  assert.deepEqual(facts.a, { [RAT]: { t: 'disabled' } });
+  // The base has it (content default): tagged for the base phase only, standing on the peer.
+  let view = peerPhaseView({ enabled: [], disabled: [] }, overlays())!;
+  assert.deepEqual(view.phaseRefs[RAT], [BASE_PHASE]);
+  assert.ok(view.enabled.includes(RAT));
+
+  // EB_Pest 20 on both: each client's script enables it, which clears the fact (back to the base).
+  assert.equal(cap.capture(human('a', 2, true)), 'captured');
+  assert.equal(cap.capture(human('b', 3, true)), 'captured');
+  assert.deepEqual(facts, { a: {}, b: {} });
+  view = peerPhaseView({ enabled: [], disabled: [] }, overlays())!;
+  assert.equal(view, undefined, 'no overlay, no phaseRefs: the peer clears every tag in the cell (objects.lua applyPhaseRefs)');
+
+  // 3 s later (outside the dedupe window) the peer's copy of the script, journal 0, disables it.
+  // The world never takes that; the one correction is rate-limited to 30 s in server.ts while the
+  // script runs every frame. So the engine must not make the toggle in the first place.
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 10_000;
+    assert.equal(cap.capture(peer(false), () => assert.fail('the peer\'s unattributed disable must never reach the shared world')), 'dropped');
+  } finally { Date.now = realNow; }
+  assert.deepEqual(corrected, [{ on: false, baseOn: undefined }]);
+  cap.close();
+});
+
+// With a real table set on the box (OMW_PHASE_TABLES, as the harness and the image set it).
+const TABLES = process.env.OMW_PHASE_TABLES;
+// Only a set scanned from retail Morrowind (it has the rats' script); a fixture set is skipped.
+const haveTables = !!TABLES && existsSync(join(TABLES, 'phase-ref-effects.json')) && existsSync(join(TABLES, 'script-classes.json'))
+  && /"eb_pestscript"\s*:/i.test(readFileSync(join(TABLES, 'script-classes.json'), 'utf8'));
+test('retail tables: eb_pestScript and the other self-gating quest scripts are listed for the peer', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+  const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+  const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
+  const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
+  for (const [id, row] of Object.entries(classes)) if (row.run === 'world' || row.run === 'client' || row.run === 'both') table[row.run].push(id.toLowerCase());
+  const out = peerOnlyScriptClasses(table, ['strong*'], buildEffectTables(effects).selfToggles)!;
+  const gates = new Set(out.selfGates);
+  assert.ok(gates.has('eb_pestscript'), 'the Underworks rats\' script');
+  assert.ok(gates.size >= 100, `expected the 230 self-gating quest scripts, got ${gates.size}`);
+  const world = new Set(table.world);
+  for (const id of gates) {
+    assert.ok(!world.has(id), `${id} is world-class: its toggle is the world's`);
+    assert.ok(!id.startsWith('strong'), `${id} is already skipped whole by the peer`);
+  }
+});

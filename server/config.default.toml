@@ -356,6 +356,11 @@ weatherOverrides = "character"
 # its character. "drop" (default): never applied to the shared world (counted
 # omwmp_phase_captures_total{result="peer_dropped"}), except one a world-class script made.
 # "hold": the OT3-265 rule (held 3 s, then applied to the shared world when no client claims it).
+# OT3-607: under "drop" the server also names the scripts that Enable/Disable their OWN object
+# (the quest scan's implicit toggles, 230 in the retail data: eb_pestScript on the Underworks
+# rats, the Raven Rock colonists, the plague rats ...) to the peer, and the peer's engine skips
+# that toggle: otherwise its copy of the script, reading journal 0, switches the peer's one copy
+# of the ref off for every character and nothing brings it back. Under "hold" the peer makes it.
 peerUnattributedPhase = "drop"
 # OT3-278: an actor a character's client-run script places (PlaceAtPC on sleep: the Dark
 # Brotherhood assassin, a sleeper, a werewolf or Hircine spawn) is PRIVATE to that character's

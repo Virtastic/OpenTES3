@@ -820,7 +820,8 @@ export class Quests {
     }
     // OT3-290: worldOnActivate rides in the same parts (an engine that does not know it ignores it).
     const all: [keyof ScriptClassLists, string][] = [];
-    for (const k of ['world', 'client', 'both', 'worldOnActivate'] as const) for (const id of table[k] ?? []) all.push([k, id]);
+    // OT3-607: and selfGates (the peer's table only).
+    for (const k of ['world', 'client', 'both', 'worldOnActivate', 'selfGates'] as const) for (const id of table[k] ?? []) all.push([k, id]);
     if (all.length > MAX_SCRIPT_CLASS_IDS) {
       log('error', 'quest.script_classes_capped', { ids: all.length, cap: MAX_SCRIPT_CLASS_IDS });
       all.length = MAX_SCRIPT_CLASS_IDS;
@@ -829,6 +830,7 @@ export class Quests {
     for (let part = 1; part <= parts; part++) {
       const body: ScriptClassLists & { [k: string]: JsLike } = { world: [], client: [], both: [], part, parts };
       if (table.worldOnActivate) body.worldOnActivate = [];
+      if (table.selfGates) body.selfGates = [];
       for (const [k, id] of all.slice((part - 1) * SCRIPT_CLASSES_PER_FRAME, part * SCRIPT_CLASSES_PER_FRAME)) (body[k] ??= []).push(id);
       player.peer.sendEvent('ScriptClasses', body);
     }

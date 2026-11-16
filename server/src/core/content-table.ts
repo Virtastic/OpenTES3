@@ -190,21 +190,39 @@ const DEFAULT_REWARD_ARTIFACTS = [
 /** OT3-451: a script's class as the run census files it (ContentTable.censusClassOf). */
 export type CensusClass = 'world' | 'client' | 'both' | 'unreferenced' | 'ambient';
 
-export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[] }
+export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[];
+  /** OT3-607: sim peer only (peerOnlyScriptClasses): the scripts whose implicit Enable/Disable the
+   *  peer's engine skips (mwmp/puppets.hpp setScriptGatesSelf). They still run there. */
+  selfGates?: string[] }
 
 /** OT3-350: with [sharing] scriptClasses off, the table the SIM PEER gets: every script the game
  *  data classes runs everywhere ('both', what an empty table means), except the ids matching
  *  `patterns` (exact, or a prefix with a trailing *), which are 'client': the peer skips them.
- *  World-class ids are never moved (the world's scripts stay the peer's). Undefined when there is
- *  no table or nothing matches -- the peer then gets no table at all, exactly as before. */
-export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patterns: readonly string[]): ScriptClassLists | undefined {
-  if (!table || patterns.length === 0) return undefined;
+ *  World-class ids are never moved (the world's scripts stay the peer's).
+ *  OT3-607: `selfToggles` (EffectTables.selfToggles: the scripts the scan found toggling their own
+ *  object) become `selfGates`, less the world-class ids (a world script's toggle is the world's;
+ *  capture.ts holds it instead of dropping it) and the ids the peer skips anyway. The peer still
+ *  runs a self-gating script; only its implicit Enable/Disable does nothing there.
+ *  Undefined when there is no table or neither list has an entry -- the peer then gets no table
+ *  at all, exactly as before. */
+export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patterns: readonly string[],
+  selfToggles?: ReadonlySet<string>): ScriptClassLists | undefined {
+  if (!table || (patterns.length === 0 && !selfToggles?.size)) return undefined;
   const pats = patterns.map((p) => p.toLowerCase());
   const hit = (id: string) => pats.some((p) => (p.endsWith('*') ? id.startsWith(p.slice(0, -1)) : id === p));
   const client: string[] = [];
   const both: string[] = [...table.world];
-  for (const id of [...table.client, ...table.both]) (hit(id.toLowerCase()) ? client : both).push(id);
-  return client.length > 0 ? { world: [], client, both } : undefined;
+  const selfGates: string[] = [];
+  for (const id of [...table.client, ...table.both]) {
+    const lc = id.toLowerCase();
+    if (hit(lc)) client.push(id);
+    else {
+      both.push(id);
+      if (selfToggles?.has(lc)) selfGates.push(id);
+    }
+  }
+  if (client.length === 0 && selfGates.length === 0) return undefined;
+  return { world: [], client, both, ...(selfGates.length > 0 ? { selfGates } : {}) };
 }
 
 /** OT3-153: with the class table off, the client-class ids matching `patterns` (a trailing * matches

@@ -536,6 +536,17 @@ namespace MWMP
      *  that does not send it) forwards every world script, the pre-OT3-290 behaviour. */
     void setScriptUsesOnActivate(std::string_view scriptId);
     bool scriptUsesOnActivate(std::string_view scriptId);
+    /** OT3-607: THE SCRIPTS THAT GATE THEIR OWN OBJECT (ScriptClasses `selfGates`, sim peer only).
+     *  A quest script that Enables / Disables the object it runs on from the player's journal
+     *  (eb_pestScript on the Underworks rats, 230 in the retail data). With the class table off
+     *  the peer runs it against its dummy player (a fresh game's journal) on its ONE copy of the
+     *  ref, while the server keeps that ref's presence per character and drops the peer's report
+     *  ([sharing] peerUnattributedPhase): the copy went away for every character and nothing
+     *  brought it back. For a listed script the peer's implicit Enable / Disable does nothing
+     *  (mwscript/miscextensions.cpp); the rest of the script runs. Cleared with the class table;
+     *  an empty list changes nothing. */
+    void setScriptGatesSelf(std::string_view scriptId);
+    bool scriptGatesSelf(std::string_view scriptId);
     /** OT3-292: ONDEATH FOR CLIENT SCRIPTS. A puppet's death animation sets the engine's died
      *  flag on every client that sees it, but only the characters the server credits with the
      *  kill (ActorOnDeath) may run a client-class script's OnDeath. The grant waits on the ref

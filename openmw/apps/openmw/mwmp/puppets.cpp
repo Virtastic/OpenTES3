@@ -1337,6 +1337,11 @@ namespace MWMP
             static std::unordered_set<std::string> v;
             return v;
         }
+        std::unordered_set<std::string>& selfGateScripts()
+        {
+            static std::unordered_set<std::string> v;
+            return v;
+        }
         struct DeathGrant
         {
             ESM::RefNum mRef;
@@ -1438,6 +1443,17 @@ namespace MWMP
         return set.empty() || set.count(Misc::StringUtils::lowerCase(scriptId)) > 0;
     }
 
+    void setScriptGatesSelf(std::string_view scriptId)
+    {
+        selfGateScripts().insert(Misc::StringUtils::lowerCase(scriptId));
+    }
+
+    bool scriptGatesSelf(std::string_view scriptId)
+    {
+        const auto& set = selfGateScripts();
+        return !set.empty() && !scriptId.empty() && set.count(Misc::StringUtils::lowerCase(scriptId)) > 0;
+    }
+
     void grantOnDeath(ESM::RefNum ref)
     {
         if (!ref.isSet())
@@ -1502,6 +1518,7 @@ namespace MWMP
     {
         scriptClasses().clear();
         onActivateScripts().clear();
+        selfGateScripts().clear();
     }
 
     ScriptClass scriptClassOf(std::string_view scriptId)

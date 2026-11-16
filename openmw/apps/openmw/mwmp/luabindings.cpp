@@ -1349,6 +1349,16 @@ namespace MWMP
                     setScriptUsesOnActivate(*id);
             }
         };
+        // OT3-607: ScriptClasses `selfGates` -- the scripts whose implicit Enable / Disable the sim
+        // peer skips (puppets.hpp setScriptGatesSelf). Call after setScriptClasses, which clears it.
+        api["setScriptsGatingSelf"] = [](sol::table ids) {
+            for (std::size_t i = 1; i <= ids.size(); ++i)
+            {
+                sol::optional<std::string> id = ids[i];
+                if (id && !id->empty())
+                    setScriptGatesSelf(*id);
+            }
+        };
         // OT3-290: the activating player's half of a default action a world script asked for on
         // the peer (ScriptDefaultActivate): the standard activation, run here directly, so it is
         // NOT forwarded again (the forward lives in _runStandardActivationAction) and does not

@@ -14902,12 +14902,54 @@ do
   combat.handlers.MP_CombatHit({ target = { ref = on, cellKey = 'vivec, telvanni underworks', epoch = 7 },
     damage = { health = 80 }, successful = true, attackerId = 2 })
   check('a hit on an enabled body lands as before', #hits == 1 and hits[1].obj == on and hits[1].name == 'Hit')
-  -- A player client (not the peer) never applies this rule: it holds no cells.
   local cpp = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
-  check('OpEnable/OpDisable skip an implicit (self) toggle of a phase-tagged ref on the peer',
+  local gate = cpp:match('static bool peerPhaseGated%(const MWWorld::Ptr& ptr%)(.-)\n        }\n') or ''
+  check('OpEnable/OpDisable skip an implicit (self) toggle on the peer only, never an explicit x->Disable',
     cpp:find('if (R::implicit && peerPhaseGated(ptr))', 1, true) ~= nil
       and cpp:find('ptr = R()(runtime);\n                    if (peerPhaseGated(ptr))', 1, true) ~= nil
-      and cpp:find('MWMP::isSimPeer() && ptr.isInCell()\n                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) != 0', 1, true) ~= nil)
+      and gate:find('if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())\n                return false;', 1, true) ~= nil)
+  check('...of a phase-tagged ref', gate:find('if (MWMP::phaseMaskOf(ref) != 0)\n                return true;', 1, true) ~= nil)
+  -- Release sweep 5 (bake fa334381, the tag rule alone): the peer still answered 21 hits with
+  -- "dropped: body disabled". A and B both reached EB_Pest 20, their `disabled` facts cleared, no
+  -- overlay named the rats any more, the tags went and the peer's eb_pestScript ran again.
+  check('...and of a content ref whose running script the server lists as gating its own object (untagged too)',
+    gate:find('return ref.hasContentFile() && MWMP::scriptGatesSelf(MWMP::runningScript());', 1, true) ~= nil)
+  local pp = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('an empty self-gate list gates nothing; the class table clears the list',
+    pp:find('return !set.empty() && !scriptId.empty() && set.count(Misc::StringUtils::lowerCase(scriptId)) > 0;', 1, true) ~= nil
+      and pp:find('onActivateScripts().clear();\n        selfGateScripts().clear();', 1, true) ~= nil)
+  check('mp.setScriptsGatingSelf fills it', lb:find('api["setScriptsGatingSelf"]', 1, true) ~= nil
+    and lb:find('setScriptGatesSelf(*id);', 1, true) ~= nil)
+
+  -- quests.lua: ScriptClasses `selfGates` reaches the engine on the peer, after the classes.
+  local function boot(system)
+    package.loaded['scripts.mp.quests'] = nil
+    local e = stubs.install({ system = system })
+    local q = require('scripts.mp.quests')
+    q.init({ playerFn = function() return nil end })
+    return e, q
+  end
+  local e, q = boot(true)
+  local order = {}
+  e.mp.setScriptClasses = function() order[#order + 1] = 'classes' end
+  e.mp.setScriptsGatingSelf = function(ids) order[#order + 1] = 'gates:' .. table.concat(ids, ',') end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'strong1' }, both = { 'eb_pestscript', 'lookout' }, selfGates = { 'eb_pestscript' }, part = 1, parts = 2 })
+  q.handlers.MP_ScriptClasses({ world = {}, client = {}, both = { 'plaguerat1' }, selfGates = { 'plaguerat1' }, part = 2, parts = 2 })
+  check('the peer hands selfGates to the engine, collected over the parts, after setScriptClasses',
+    #order == 2 and order[1] == 'classes' and order[2] == 'gates:eb_pestscript,plaguerat1', table.concat(order, ' '))
+  local saidGates = false
+  for _, l in ipairs(e.calls.prints) do if l:find('2 self-gating', 1, true) then saidGates = true end end
+  check('and logs how many', saidGates)
+  order = {}
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'strong1' }, both = { 'lookout' }, part = 1, parts = 1 })
+  check('a table without the list sets none', #order == 1 and order[1] == 'classes', table.concat(order, ' '))
+  e, q = boot(false)
+  order = {}
+  e.mp.setScriptClasses = function() order[#order + 1] = 'classes' end
+  e.mp.setScriptsGatingSelf = function() order[#order + 1] = 'gates' end
+  q.handlers.MP_ScriptClasses({ world = { 'w' }, client = {}, both = { 'eb_pestscript' }, selfGates = { 'eb_pestscript' }, part = 1, parts = 1 })
+  check('a player client never sets it (its own script copy is the one that toggles)', #order == 1 and order[1] == 'classes', table.concat(order, ' '))
 end
 
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while

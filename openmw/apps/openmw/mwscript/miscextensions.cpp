@@ -270,21 +270,33 @@ namespace MWScript
             }
         };
 
-        // OT3-607: ON THE SIM PEER A PHASE-TAGGED REF'S PRESENCE IS THE SERVER'S PHASE VIEW. The peer
-        // runs one copy of a phased cell for every phase (mwmp/phases.hpp): a ref tagged with phase
-        // keys stands because some character's facts put it there (WorldCellState enabled +
-        // phaseRefs). A local script that gates its OWN object on the journal (eb_pestScript:
-        // "if GetJournalIndex EB_Pest < 20: Disable") reads the peer's dummy player, whose journal
-        // is a fresh game's, so with [sharing] scriptClasses off it disabled the Underworks rats
-        // the frame after the view stood them up for the EB_Pest 20 phase. Disabled, they left the
-        // scene: no pose stream, no death edge (actors.lua), a hit killed the body silently (no
-        // ActorDeath, no world.kill) and every client kept swinging at a corpse it saw standing
-        // (s223). Such a self toggle is skipped while the ref is tagged; untagged (no phase holds
-        // it apart) the script runs as vanilla, and an explicit `x->Disable` is unchanged.
+        // OT3-607: ON THE SIM PEER A QUEST REF'S PRESENCE IS THE SERVER'S, NOT A SCRIPT'S. The peer
+        // runs ONE copy of each ref for every character. Whether a quest ref stands is kept per
+        // character on the server (facts; the peer's cell state lists it enabled and tags it
+        // with the phases it is present in, mwmp/phases.hpp). A script that gates its OWN object
+        // on the journal (eb_pestScript: "if GetJournalIndex EB_Pest < 20: Disable") reads the
+        // peer's dummy player, whose journal is a fresh game's, so with [sharing] scriptClasses
+        // off it disabled the Underworks rats on the peer for everyone, whatever stage they were
+        // on; the server drops the peer's report of it (peerUnattributedPhase) and corrects the
+        // copy once in 30 s, and the script disabled it again the next frame. Disabled, the rats
+        // left the scene: no pose stream, no death edge (actors.lua), and a character on EB_Pest
+        // 20 struck bodies only its own screen showed (s223).
+        // An implicit (self) Enable / Disable does nothing on the peer when
+        //   - the ref carries a phase tag (some online character's world differs here), or
+        //   - the running script is one the server lists as gating its own object (ScriptClasses
+        //     `selfGates`: every non-world script with such a toggle in the quest tables) and the
+        //     ref is a content ref (a runtime spawn is not a phase ref: its toggle is the world's).
+        // The first rule alone (bake fa334381) did not hold: once both characters reached the
+        // stage their facts cleared, the tags went with them and the script ran again.
+        // An explicit `x->Disable`, every world-class script and every client are unchanged.
         static bool peerPhaseGated(const MWWorld::Ptr& ptr)
         {
-            return !ptr.isEmpty() && MWMP::isSimPeer() && ptr.isInCell()
-                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) != 0;
+            if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())
+                return false;
+            const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+            if (MWMP::phaseMaskOf(ref) != 0)
+                return true;
+            return ref.hasContentFile() && MWMP::scriptGatesSelf(MWMP::runningScript());
         }
 
         template <class R>

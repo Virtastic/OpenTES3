@@ -40,6 +40,10 @@ export interface EffectTables {
   byOpTarget: Map<string, Listing[]>;
   /** quest -> its journal stage indices, ascending. */
   questStages: Map<string, number[]>;
+  /** OT3-607: the scripts (lowercased ids) with an IMPLICIT enable/disable in the scan: they
+   *  toggle the object they run on (`implicit: true`; the id is the executing script, from
+   *  `site`, so a script started on an object counts as itself). */
+  selfToggles: Set<string>;
 }
 
 /** The scanner ops a capture kind may appear as. */
@@ -48,14 +52,24 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown };
+const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[] },
   quests?: Record<string, { stages?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
+  const selfToggles = new Set<string>();
   const add = (e: Eff, l: Listing) => {
     if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
-    const k = `${e.op.toLowerCase()}|${e.target.toLowerCase()}`;
+    const op = e.op.toLowerCase();
+    // Only with a target the scan placed in the world: those refs are in phase-refs.json, so the
+    // server already treats their presence as per character. A script whose object the scan
+    // could not find (`unresolved`) is left out: its toggle is still the shared world's.
+    if (e.implicit === true && e.unresolved === undefined && (op === 'enable' || op === 'disable') && typeof e.site === 'string') {
+      const m = SITE_SCRIPT.exec(e.site);
+      if (m) selfToggles.add(m[1]!.toLowerCase());
+    }
+    const k = `${op}|${e.target.toLowerCase()}`;
     let a = byOpTarget.get(k);
     if (!a) byOpTarget.set(k, (a = []));
     a.push(l);
@@ -78,7 +92,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages };
+  return { byOpTarget, questStages, selfToggles };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

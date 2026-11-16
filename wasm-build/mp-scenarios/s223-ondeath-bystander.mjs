@@ -28,15 +28,21 @@
 // peer every ~16 s and the settlement respawn put them back in the same water. They are snapped
 // onto the walkway at the south-west trapdoor's landing (1744,1168,96), beside three rats.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time.
-// OT3-607 (sweep 4, 34ad269c, failed twice on "the server logged a rat kill"): with the class table
-// off the PEER ran eb_pestScript too, read its own fresh-game journal (EB_Pest 0) and disabled
-// the rats the phase view had just stood up for EB_Pest 20. Out of the scene, the peer streamed
-// nothing for them, A's first hit killed rat 0x106b8b4 silently (no ActorDeath, so no world.kill)
-// and A struck that "standing" corpse for 150 s (peer: hp=0 dead=true on every hit). The engine
-// now skips a peer script's self Enable/Disable of a phase-tagged ref; the peer drops a hit on a
-// disabled body. Needs the engine/peer rebuild (miscextensions.cpp, combat.lua).
+// OT3-607 (sweep 4 on 34ad269c, release sweep 5 on fa334381: failed on "the server logged a rat
+// kill"): with the class table off the PEER ran eb_pestScript too, read its dummy's fresh-game
+// journal (EB_Pest 0) and disabled its one copy of each rat, for every character. The server
+// drops that report and corrects the copy once in 30 s; the script disabled it again the next
+// frame. Out of the scene, the peer streamed nothing for the rats and A struck bodies only its
+// own screen showed (sweep 4: a silent kill, hp=0 dead=true on every hit; sweep 5: "dropped:
+// body disabled" x21). A skip tied to the ref's phase tag (sweep 5's bake) did not hold: at
+// EB_Pest 20 both characters' `disabled` facts clear and the tags go with them. The server now
+// names the self-gating scripts to the peer (ScriptClasses selfGates) and the peer's engine skips
+// their implicit Enable/Disable. Needs the engine bake and the peer rebuild.
+// The rats now really stand on the peer and bite: both characters take two health steps first
+// (while they are still on EB_Pest 0, where the rats are not in their phase).
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP, hitUntil, realTables, srvEvents, waitSrv } from './_phase.mjs';
+import { toughen } from './_journey.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[sharing]\nscriptClasses = false\nkillEffectCheck = "enforce"\n[rules]\nrespawnCellKey = ""\n';
@@ -64,8 +70,9 @@ export default async function run(ctx) {
   for (const c of [a, b]) {
     await c.waitFor('window.omw.state.journalSynced === "true"', 300_000, `${c.name} synced`);
     await c.cmd(`snapto:${WALKWAY}`); // out of the water before the first breath runs out
-    await c.cmd(`quest:${QUEST}:${RATS_FROM}`);
   }
+  await Promise.all([a, b].map((c) => toughen(ctx, c))); // ten live rats against a level 1 character
+  for (const c of [a, b]) await c.cmd(`quest:${QUEST}:${RATS_FROM}`);
   for (const c of [a, b]) await c.waitFor(stageExpr(RATS_FROM), STEP, `${c.name} on ${QUEST} ${RATS_FROM} (the rats are enabled for it)`);
   for (const c of [a, b]) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, `${c.name} puppets the Underworks rats (the managed peer anchors it)`);

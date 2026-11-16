@@ -66,6 +66,13 @@ local function applyScriptClasses(classes)
         local ok, err = pcall(mp.setScriptsUsingOnActivate, classes.worldOnActivate)
         if not ok then print('[mp] setScriptsUsingOnActivate failed: ' .. tostring(err)) end
     end
+    -- OT3-607: the scripts that gate their own object on the journal (sim peer only; after
+    -- setScriptClasses, which clears them). The peer's copy of such a script no longer Enables /
+    -- Disables its object: that ref's presence is each character's, kept by the server.
+    if type(classes.selfGates) == 'table' and #classes.selfGates > 0 and mp.isSystem() and mp.setScriptsGatingSelf then
+        local ok, err = pcall(mp.setScriptsGatingSelf, classes.selfGates)
+        if not ok then print('[mp] setScriptsGatingSelf failed: ' .. tostring(err)) end
+    end
 end
 applyScriptClasses(scriptClasses)
 
@@ -1402,8 +1409,8 @@ end
 local pendingClasses = nil
 handlers.MP_ScriptClasses = function(data)
     local part, parts = tonumber(data.part) or 1, tonumber(data.parts) or 1
-    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {}, worldOnActivate = {} } end
-    for _, k in ipairs({ 'world', 'client', 'both', 'worldOnActivate' }) do
+    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {}, worldOnActivate = {}, selfGates = {} } end
+    for _, k in ipairs({ 'world', 'client', 'both', 'worldOnActivate', 'selfGates' }) do
         local dst = pendingClasses[k]
         for _, id in ipairs(type(data[k]) == 'table' and data[k] or {}) do
             if type(id) == 'string' and id ~= '' then dst[#dst + 1] = id end
@@ -1413,8 +1420,9 @@ handlers.MP_ScriptClasses = function(data)
     local t = pendingClasses
     pendingClasses = nil
     if not guard.entry('ScriptClasses', applyScriptClasses, t) then return end -- OT3-278: said, not thrown
-    print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both',
-        #t.world, #t.worldOnActivate, #t.client, #t.both))
+    print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both%s',
+        #t.world, #t.worldOnActivate, #t.client, #t.both,
+        #t.selfGates > 0 and (', ' .. #t.selfGates .. ' self-gating') or ''))
 end
 
 handlers.MP_GlobalScriptsSync = function(data)
