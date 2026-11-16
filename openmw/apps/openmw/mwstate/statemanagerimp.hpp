@@ -3,6 +3,8 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "../mwbase/statemanager.hpp"
@@ -17,6 +19,18 @@ namespace MWState
         bool mAskLoadRecent;
         bool mNewGameRequest = false;
         std::optional<std::pair<const Character*, std::filesystem::path>> mLoadRequest;
+        // OT3-608 (web): the browser build's interactive message box does not block, so a load
+        // that asks the player first (missing or reordered content files) returns with the box
+        // still up. The load is remembered here and finished from update() when the box is
+        // answered Yes; mConfirmedLoadPath lets that one load past the prompt it already passed.
+        struct PendingLoadPrompt
+        {
+            const Character* mCharacter;
+            std::filesystem::path mPath;
+            std::string mCopyText; // the missing-files list for that box's Copy button; empty: no Copy
+        };
+        std::optional<PendingLoadPrompt> mPendingLoadPrompt;
+        std::filesystem::path mConfirmedLoadPath;
         State mState;
         CharacterManager mCharacterManager;
         double mTimePlayed;

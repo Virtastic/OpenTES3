@@ -145,7 +145,10 @@ namespace
         buttons.emplace_back("#{Interface:No}");
 
         auto windowManager = MWBase::Environment::get().getWindowManager();
-        windowManager->interactiveMessageBox(message, buttons, true, -1);
+        // Yes is the default key focus by index, not by caption: the caption match falls back on
+        // the sYes GMST, which a game without Morrowind's settings (the free demo) does not have,
+        // and Enter then pressed nothing (OT3-608).
+        windowManager->interactiveMessageBox(message, buttons, true, 0);
         return windowManager->readPressedButton() == 0;
     }
 }
@@ -649,9 +652,27 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
                     profile.load(reader);
                     const auto& selectedContentFiles = MWBase::Environment::get().getWorld()->getContentFiles();
                     auto missingFiles = profile.getMissingContentFiles(selectedContentFiles);
-                    if (missingFiles.empty() ? !confirmLoadOrder(profile.mContentFiles, selectedContentFiles)
-                                             : !confirmLoading(missingFiles))
+                    // OT3-608: a load the player already said Yes to (web, see update()) skips the prompt.
+                    const bool confirmed = !mConfirmedLoadPath.empty() && mConfirmedLoadPath == filepath;
+                    mConfirmedLoadPath.clear();
+                    if (!confirmed
+                        && (missingFiles.empty() ? !confirmLoadOrder(profile.mContentFiles, selectedContentFiles)
+                                                 : !confirmLoading(missingFiles)))
                     {
+#ifdef __EMSCRIPTEN__
+                        // The box does not block on the web (WindowManager::interactiveMessageBox), so
+                        // a false here is "not answered yet", never "No": the box is still up. Keep
+                        // the load and finish it when the player answers (update()). Before this, Yes
+                        // on the load-order prompt could never load the save (s304, 34ad269c).
+                        std::string copyText;
+                        for (std::string_view file : missingFiles)
+                        {
+                            if (!copyText.empty())
+                                copyText += "\n";
+                            copyText += file;
+                        }
+                        mPendingLoadPrompt = PendingLoadPrompt{ character, filepath, std::move(copyText) };
+#endif
                         cleanup(true);
                         MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
                         return;
@@ -942,6 +963,29 @@ void MWState::StateManager::update(float duration)
         {
             mAskLoadRecent = false;
             MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
+        }
+    }
+
+    // OT3-608 (web): the answer to a load's prompt (see loadGame). Yes loads that save, past the
+    // prompt; Copy (missing files only) copies the list and asks again, as the desktop loop does;
+    // No leaves the player at the main menu, where loadGame already put them.
+    if (mPendingLoadPrompt)
+    {
+        const int iButton = MWBase::Environment::get().getWindowManager()->readPressedButton();
+        if (iButton != -1)
+        {
+            PendingLoadPrompt pending = std::move(*mPendingLoadPrompt);
+            mPendingLoadPrompt.reset();
+            if (iButton == 0)
+            {
+                mConfirmedLoadPath = pending.mPath;
+                mLoadRequest.emplace(pending.mCharacter, pending.mPath);
+            }
+            else if (iButton == 1 && !pending.mCopyText.empty())
+            {
+                SDL_SetClipboardText(pending.mCopyText.c_str());
+                mLoadRequest.emplace(pending.mCharacter, pending.mPath);
+            }
         }
     }
 
