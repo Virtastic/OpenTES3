@@ -23,11 +23,15 @@
 //      A's disabled set), B's set is unchanged.
 //   5. B logs out and in: B's ColonyState and disable facts are the same (the stored character,
 //      not the session, holds the layout); A is untouched.
+// THE FIRST-HOUSE REFS (OT3-630) are the refs of -25,19 whose base record runs Colony_E_1_F or
+// Colony_Door_Uryn (script-classes.json attachedTo): the houses, barns, miners' office, doors and
+// chimney, hidden while ColonyState < 3 and enabled at >= 3. NOT every ex_colony_*_1 ref: the
+// construction scaffolding (ex_colony_const_*_1) runs Colony_E_1_M (shown at 1-2, hidden at >= 3)
+// or Colony_D_1_Mine (shown at 1, hidden at >= 2), so vanilla hides it at stage 0 AND at stage 3.
+// Sweep 4 (34ad269c) counted it as a first house and failed step 4 on a correct world.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - ?start=-25,19 puts both in the exterior with Raven Rock's statics loaded; the colony
 //     scripts run on the engine of the player whose global they read.
-//   - ex_colony_house01_1 (c:8658) is hidden while ColonyState < 3; if the table has it under
-//     another number, the first-house refs are taken as every ex_colony_*_1 ref in the table.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS (gvar). Unrun at commit time.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -41,14 +45,21 @@ export const timeoutMs = 25 * 60_000;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 const CELL = '-25,19', STATE = 'ColonyState', STAGE_B = 3;
 
-/** The refKeys (wire keys) of the first-house refs: ex_colony_*_1 statics in the cell's table. */
-function firstHouseKeys() {
+/** The refKeys (wire keys) of the cell's refs whose base record runs one of `scripts`
+ *  (script-classes.json attachedTo, read from the ESM by the scanner). */
+function refsRunning(scripts) {
   const d = realTables();
   if (!d) return [];
+  const classes = JSON.parse(readFileSync(join(d, 'script-classes.json'), 'utf8'));
+  const ids = new Set(scripts.flatMap((s) => classes[s]?.attachedTo ?? []).map((id) => String(id).toLowerCase()));
   const refs = JSON.parse(readFileSync(join(d, 'phase-refs.json'), 'utf8'))[CELL] ?? {};
-  return Object.entries(refs).filter(([, r]) => /^ex_colony_.*_1(_|$)/.test(String(r.id)) && r.ops.includes('disable'))
+  return Object.entries(refs).filter(([, r]) => ids.has(String(r.id).toLowerCase()) && r.ops.includes('disable'))
     .map(([k]) => { const [, n, i] = /^c:(\d+):(\d+)$/.exec(k); return `c:${n}:${Number(i) + 1}`; });
 }
+/** Hidden while ColonyState < 3, enabled at >= 3 (Colony_E_1_F, Colony_Door_Uryn). */
+const firstHouseKeys = () => refsRunning(['colony_e_1_f', 'colony_door_uryn']);
+/** The construction scaffolding: hidden at 0 and again at 3 (logged, not asserted). */
+const scaffoldKeys = () => refsRunning(['colony_e_1_m', 'colony_d_1_mine']);
 const disabledSet = (facts) => {
   const s = new Set();
   for (const c of facts?.cells ?? []) if (c.cellKey === CELL) for (const f of c.facts ?? []) if (f.fact?.t === 'disabled') s.add(f.refKey);
@@ -60,8 +71,8 @@ export default async function run(ctx) {
   if (!RETAIL || !existsSync(join(ROOT, 'play', 'mwdata', 'Bloodmoon.esm'))) { ctx.log('SKIP: Morrowind.esm + Bloodmoon.esm required in play/mwdata'); return; }
   if (!realTables()) { ctx.log('SKIP: no phase tables (scanner needs retail data)'); return; }
   if (!ctx.startSimPeer(CELL)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const houses = firstHouseKeys();
-  assert.ok(houses.length > 0, `the phase table lists no ex_colony_*_1 ref in ${CELL}`);
+  const houses = firstHouseKeys(), scaffold = scaffoldKeys();
+  assert.ok(houses.length > 0, `the phase table lists no Colony_E_1_F / Colony_Door_Uryn ref in ${CELL}`);
   const boot = { ...BOOT, startCell: CELL };
   let a = await ctx.launchClient('rr-a', '', boot);
   let b = await ctx.launchClient('rr-b', '', boot);
@@ -83,7 +94,8 @@ export default async function run(ctx) {
   for (const until = Date.now() + 90_000; Date.now() < until; await ctx.sleep(2_000)) {
     [fa, fb] = [await factsOf(ctx, token, acct('rr-a')), await factsOf(ctx, token, acct('rr-b'))];
     [sa, sb] = [disabledSet(fa), disabledSet(fb)];
-    if (only(sa, sb).length > 0) break;
+    // OT3-630: the end state, not the first difference (B's enables can still be landing).
+    if (houses.every((k) => sa.has(k) && !sb.has(k))) break;
   }
   const aOnly = only(sa, sb), bOnly = only(sb, sa);
   assert.ok(aOnly.length > 0, `A (${STATE} 0) holds no disabled colony ref that B (${STATE} ${STAGE_B}) lacks: A ${sa.size} facts, B ${sb.size}; facts ${JSON.stringify(fa).slice(0, 400)}`);
@@ -108,7 +120,8 @@ export default async function run(ctx) {
     sa3 = disabledSet(await factsOf(ctx, token, acct('rr-a')));
     if (!houses.some((k) => sa3.has(k))) break;
   }
-  assert.ok(!houses.some((k) => sa3.has(k)), 'the first-house refs are still hidden for A at the new stage');
+  assert.ok(!houses.some((k) => sa3.has(k)), `the first-house refs are still hidden for A at the new stage: ${JSON.stringify(houses.filter((k) => sa3.has(k)).slice(0, 8))}`);
+  ctx.log(`scaffolding hidden for A at ${STATE} ${STAGE_B}: ${scaffold.filter((k) => sa3.has(k)).length}/${scaffold.length} (vanilla: all)`);
   const sb3 = disabledSet(await factsOf(ctx, token, acct('rr-b')));
   assert.deepEqual([only(sb3, sb), only(sb, sb3)], [[], []], "B's facts changed when A raised A's stage");
 
