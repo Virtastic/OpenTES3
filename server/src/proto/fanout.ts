@@ -24,6 +24,16 @@ export function fanOut<T extends JsLike>(body: T, run: (body: T) => void): void 
   try { run(body); } finally { cache.delete(body); }
 }
 
+// OT3-452: A PINNED BODY is never mutated again for as long as it lives (worldstate.ts keeps the
+// shared base of a cell's WorldCellState this way), so its encoding is kept with it, across
+// turns, until the body is collected. Pin only a body nobody will change.
+const pinned = new WeakMap<object, { name: string; payload: Buffer } | null>();
+
+/** Marks `body` immutable for life: every later sendEvent of it reuses one encoding. */
+export function pinPayload(body: object): void {
+  if (!pinned.has(body)) pinned.set(body, null);
+}
+
 /** Encode-once hits, for the benchmark and the tests. */
 export const fanoutStats = { encoded: 0, reused: 0 };
 
@@ -40,6 +50,13 @@ function encode(name: string, body: JsLike): Buffer {
 
 /** The event payload `[u8 nameLen][name][LSER body]`, encoded once per fanOut for its body. */
 export function eventPayload(name: string, body: JsLike): Buffer {
+  if (body !== null && typeof body === 'object' && pinned.has(body)) {
+    const pin = pinned.get(body);
+    if (pin && pin.name === name) { fanoutStats.reused++; return pin.payload; }
+    const payload = encode(name, body);
+    pinned.set(body, { name, payload });
+    return payload;
+  }
   if (body === null || typeof body !== 'object' || !cache.has(body)) return encode(name, body);
   const hit = cache.get(body);
   if (hit && hit.name === name) { fanoutStats.reused++; return hit.payload; }

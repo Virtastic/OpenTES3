@@ -727,7 +727,17 @@ export class CellStore {
 
   markDirty(cellKey: string): void {
     this.dirty.add(cellKey);
+    this.touch(cellKey);
   }
+
+  // OT3-452: A CHANGE COUNTER PER CELL, for caches of what a doc renders to (worldstate.ts keeps
+  // the shared base of each cell's WorldCellState). Every markDirty bumps it, and so does every
+  // op on the cell's world lane (worldstate.ts enqueue), before and after it runs; a reload or a
+  // rollback hands out a new doc object, which a cache also compares. A doc changed with no
+  // markDirty is a persistence bug already (evictClean drops a clean cell's unwritten change).
+  private readonly gens = new Map<string, number>();
+  generation(cellKey: string): number { return this.gens.get(cellKey) ?? 0; }
+  touch(cellKey: string): void { this.gens.set(cellKey, (this.gens.get(cellKey) ?? 0) + 1); }
 
   /** OT3-102: drop a cell from the cache once it is on disk. Only a CLEAN cell goes (a dirty
    *  one still has unwritten deltas), and only the world queue may call this -- every mutation
@@ -736,6 +746,7 @@ export class CellStore {
   evictClean(cellKey: string): boolean {
     if (this.dirty.has(cellKey)) return false;
     this.savedTaken.delete(cellKey);
+    this.gens.delete(cellKey); // the next get() is a new doc object
     return this.cache.delete(cellKey);
   }
 
@@ -749,6 +760,7 @@ export class CellStore {
   /** Undo a throwing op: the cell goes back to its snapshot, or, if it was not loaded before the
    *  op, out of the cache (it reloads from disk, which the op never reached). */
   restoreCell(cellKey: string, snap: { json: string; dirty: boolean } | undefined): void {
+    this.touch(cellKey);
     if (!snap) { this.cache.delete(cellKey); this.dirty.delete(cellKey); this.savedTaken.delete(cellKey); return; }
     this.cache.set(cellKey, JSON.parse(snap.json) as CellDoc);
     if (snap.dirty) this.dirty.add(cellKey); else this.dirty.delete(cellKey);

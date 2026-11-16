@@ -1406,12 +1406,15 @@ export class Quests {
   private async storeMemberVarNow(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
     const doc = await this.ctx.cells.get(cellKey);
     const vars = (doc.memberVars ??= {});
-    const own = (vars[ref.key] ??= {});
+    const own = vars[ref.key] ?? {};
     // Capped on STORE, not only on send (worldstate.ts drops the whole map from the snapshot
     // past the cap): a doc that kept growing was still persisted and still too big to ship.
     let total = 0;
     for (const v of Object.values(vars)) total += Object.keys(v).length;
+    // OT3-452: a refused store leaves the doc as it was (it used to leave an empty row for the
+    // ref, unmarked, which the next cell-state send carried).
     if (cellMapFull(own, name, cellKey, 'memberVars', by, total)) return;
+    vars[ref.key] = own;
     own[name] = value;
     this.ctx.cells.markDirty(cellKey);
   }

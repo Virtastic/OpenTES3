@@ -20,7 +20,7 @@ import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type 
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
-import { fanOut } from '../proto/fanout';
+import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
@@ -393,6 +393,24 @@ export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc,
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
   return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
+}
+
+/** OT3-452: shared cell-state bases kept (worldstate.ts sharedCellBase), oldest dropped first. */
+const CELL_BASE_MAX = 256;
+
+/** OT3-452: does this viewer get exactly the viewer-less cellStateBody of this cell? True when
+ *  nothing in it is theirs: no ref they took or opened by hand, no container copy of their own,
+ *  no own NPC locals (pass undefined when the body carries none), no facts, no arrivals. */
+export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVars: Record<string, unknown> | undefined,
+  facts: CellFacts | undefined, arrivals: readonly ArrivalRow[] | undefined): boolean {
+  if (ownMemberVars && Object.keys(ownMemberVars).length > 0) return false;
+  if (facts && Object.keys(facts).length > 0) return false;
+  if (arrivals && arrivals.length > 0) return false;
+  if (charId === undefined) return true;
+  for (const who of Object.values(doc.taken ?? {})) if (who.includes(charId)) return false;
+  for (const who of Object.values(doc.unlocked ?? {})) if (who.includes(charId)) return false;
+  for (const c of Object.values(doc.containers)) if (c.views?.[charId] !== undefined) return false;
+  return true;
 }
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
@@ -1081,7 +1099,14 @@ export class WorldState {
   // `cellKey` names the ONE cell the op touches (it then waits only for that cell's earlier ops);
   // without it the op takes the global lane and serialises against everything.
   private enqueue(fn: () => Promise<void> | void, cellKey?: string): void {
-    void (cellKey ? this.queue.run(cellKey, fn) : this.queue.runGlobal(fn));
+    if (!cellKey) { void this.queue.runGlobal(fn); return; }
+    // OT3-452: an op on a cell's lane may change its doc, marked dirty or not: it moves the cell's
+    // generation before and after it runs, so a cached cell-state base built across it is not
+    // reused (sendCellState's own read-only sends do not).
+    void this.queue.run(cellKey, async () => {
+      this.cells.touch(cellKey);
+      try { await fn(); } finally { this.cells.touch(cellKey); }
+    });
   }
 
   // The cell an object/container op names, for lane selection. Absent or oversize -> global lane
@@ -4454,15 +4479,60 @@ export class WorldState {
       for (const [k, pl] of Object.entries(doc.placed)) {
         if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at });
       }
-      const body = cellStateBody(cellKey, doc, deaths, player.inChargen !== true, viewer,
-        player.system ? undefined : this.charMemberVars?.(player.charId, cellKey),
-        viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey),
-        viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey));
+      const withMv = player.inChargen !== true;
+      const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
+      const facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
+      const arrivals = viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey);
+      // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
+      // and encoded once for everyone (most cells of a nine-cell entry, for most players).
+      const body = !player.system && this.shareCellBase && viewerFree(doc, viewer, withMv ? ownMv : undefined, facts, arrivals)
+        ? this.sharedCellBase(cellKey, doc, deaths, withMv)
+        : cellStateBody(cellKey, doc, deaths, withMv, viewer, ownMv, facts, arrivals);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
     }
+  }
+
+  // OT3-452: THE SHARED BASE OF A CELL'S STATE. A cell entry sends nine cell docs, each built and
+  // LSER-encoded for its one recipient, though for most of them the recipient has nothing of
+  // their own there (viewerFree) and gets exactly cellStateBody without a viewer. That body is
+  // kept per cell, pinned (proto/fanout.ts: its encoding is kept with it) and handed to every
+  // such viewer until the doc changes: the doc object, its generation (cellstore.ts: every
+  // markDirty and every op on the cell's lane), the live deaths and the memberVars flag all
+  // match, or it is rebuilt. withoutPrivateSpawns still runs per viewer on top (a copy when it
+  // hides anything). Every cellBaseVerifyEvery-th reuse is rebuilt and compared byte for byte; a
+  // mismatch is logged (world.cell_base_stale), the fresh body is sent and replaces the entry.
+  shareCellBase = true;
+  cellBaseVerifyEvery = 32;
+  readonly cellBaseStats = { built: 0, reused: 0, stale: 0 };
+  private readonly cellBase = new Map<string, { doc: CellDoc; gen: number; deaths: string; mv: boolean; body: Record<string, JsLike> }>();
+
+  private sharedCellBase(cellKey: string, doc: CellDoc, deaths: string[], withMv: boolean): Record<string, JsLike> {
+    const gen = this.cells.generation(cellKey);
+    const deathsKey = deaths.join('\n');
+    const hit = this.cellBase.get(cellKey);
+    if (hit && hit.doc === doc && hit.gen === gen && hit.mv === withMv && hit.deaths === deathsKey) {
+      this.cellBaseStats.reused++;
+      if (this.cellBaseVerifyEvery <= 0 || this.cellBaseStats.reused % this.cellBaseVerifyEvery !== 0) return hit.body;
+      const fresh = cellStateBody(cellKey, doc, deaths, withMv);
+      if (eventPayload('WorldCellState', fresh).equals(eventPayload('WorldCellState', hit.body))) return hit.body;
+      this.cellBaseStats.stale++;
+      log('warn', 'world.cell_base_stale', { cellKey });
+      pinPayload(fresh);
+      hit.body = fresh;
+      return fresh;
+    }
+    const body = cellStateBody(cellKey, doc, deaths, withMv);
+    pinPayload(body);
+    this.cellBaseStats.built++;
+    // Bounded, oldest first: a ring cell nobody stands in is never vacated, and an entry holds its
+    // doc and body (tens of KB for a busy cell).
+    this.cellBase.delete(cellKey);
+    if (this.cellBase.size >= CELL_BASE_MAX) this.cellBase.delete(this.cellBase.keys().next().value!);
+    this.cellBase.set(cellKey, { doc, gen, deaths: deathsKey, mv: withMv, body });
+    return body;
   }
 
   // WHO IS STILL DEAD HERE. A death older than fCorpseRespawnDelay is forgotten, and with it
@@ -4568,6 +4638,7 @@ export class WorldState {
     this.actorBatchNo.delete(cellKey); // no occupants -> no holder -> no stride phase to keep
     for (const k of [...this.actorBatchNo.keys()]) if (k.startsWith(`${cellKey}#`)) this.actorBatchNo.delete(k); // OT3-267 tag sets
     this.actorRefs.delete(cellKey);
+    this.cellBase.delete(cellKey); // OT3-452: nobody here to send it to
     this.enqueue(async () => {
       await this.cells.flushKey(cellKey);
       // OT3-102: an empty, clean cell leaves memory; somebody who entered meanwhile keeps it.
