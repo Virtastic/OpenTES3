@@ -224,6 +224,19 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   assert.deepEqual(evs(b.c, 'ActorStatsDynamic').map((e) => (e['hp'] as Body)['c']), [60], 'B sees the original\'s health only');
   assert.equal('vphase' in evs(a.c, 'ActorStatsDynamic')[0]!, false, 'a client never learns a variant exists');
 
+  // OT3-562: the copy's combat memory and target (GetAttacked / GetTarget for the phase's
+  // client-class scripts) reach phase K only, bounded, and touch no shared disposition.
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: R(50), cellKey: CELL, epoch, vphase: K,
+    cm: { fh: 9, att: true, al: false }, ap: { t: 1, tp: a.id } });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDisposition').length > 0, 'the K viewer gets the copy\'s mind');
+  await settle();
+  const mind = evs(a.c, 'ActorDisposition')[0]!;
+  assert.equal('vphase' in mind, false, 'stripped of the variant\'s name');
+  assert.deepEqual([(mind['cm'] as Body)['att'], (mind['cm'] as Body)['fh'], (mind['ap'] as Body)['tp']], [true, 4, a.id]);
+  assert.equal('disposition' in mind, false, 'no shared disposition rides it');
+  assert.equal(evs(b.c, 'ActorDisposition').length, 0, 'the base viewer\'s original was never attacked');
+
   // The pose stream: the peer sends the variant under the original's ref in K's batch.
   for (const x of [a, b]) x.c.inbox.actorBatches.length = 0;
   for (let i = 0; i < 6; i++) {

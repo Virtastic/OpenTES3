@@ -106,10 +106,28 @@ local function forget(v)
     end
 end
 
+-- OT3-562: WHOSE FIGHT THIS BODY IS, for the engine (phases.hpp setVariantOf). A script naming
+-- the NPC by id ("X"->GetHealth / GetAttacked / GetTarget) found whichever body with that record
+-- the cell search met first; registered, a read made for one of these players (the running
+-- script's causer) gets this copy and every other read the original (mwscript/ref.cpp).
+local function registerReaders(v)
+    if not (mp.setVariantOf and v.obj and v.orig) then return end
+    local players = {}
+    for _, k in ipairs({ 'combat', 'struck', 'follow' }) do
+        if type(v[k]) == 'number' then players[#players + 1] = v[k] end
+    end
+    pcall(mp.setVariantOf, v.obj, v.orig, players)
+end
+
+local function unregisterReaders(obj)
+    if mp.setVariantOf and obj then pcall(mp.setVariantOf, obj, nil) end
+end
+
 -- The body goes; the row may stay (pending) when the server still wants it.
 local function removeBody(v, why)
     if v.obj then
         byObj[v.obj.id] = nil
+        unregisterReaders(v.obj)
         if valid(v.obj) then
             pcall(mp.setRefPhases, v.obj, {})
             retry.remove(v.obj)
@@ -169,6 +187,7 @@ local function trySpawn(v, now)
     pcall(mp.setRefPhases, obj, { v.phase })
     v.obj, v.orig, v.state, v.tracked, v.fails = obj, orig, 'placed', {}, nil
     byObj[obj.id] = v
+    registerReaders(v) -- OT3-562
     if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271: where the server says
         retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(v.pose.x, v.pose.y or 0, v.pose.z or 0), nil,
             { rotation = util.transform.rotateZ(tonumber(v.pose.rotZ) or 0) })
@@ -314,6 +333,7 @@ function variants.applyCellState(cellKey, rows)
         end
         v.follow = follow
         v.escort = type(r.escort) == 'table' and r.escort or nil
+        registerReaders(v) -- OT3-562: the fight may have changed hands
     end
 end
 
@@ -467,6 +487,28 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                         end
                     end
                 end
+                -- OT3-562: THE FIGHT'S MEMORY AND TARGET, for the phase's client-class scripts. A
+                -- K viewer's copy of the original shows the variant's bars and death, but a script
+                -- there asking "X"->GetAttacked (uupse_bagrum) or "X"->GetTarget Player (the
+                -- bill_mt_writ bodyguards) read the puppet's own flags, which nothing set: the
+                -- original's beat (actors.lua, OT3-505 `cm` / OT3-356 `ap`) never reaches phase K
+                -- and the variant sent none. Same beat, change-only, under the original + vphase
+                -- (the server relays it to K only); no disposition or `ai`, which stay the shared
+                -- original's.
+                if not t.nextMind or now >= t.nextMind then
+                    t.nextMind = now + EQUIP_MIN_INTERVAL
+                    local cm = deps and deps.combatMemory and deps.combatMemory(v.obj) or nil
+                    local ap = deps and deps.aiPackageState and deps.aiPackageState(v.obj) or nil
+                    if cm or ap then
+                        local fp = (cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')) or '')
+                            .. '|' .. (ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or '')
+                        if fp ~= t.mindFp then
+                            t.mindFp = fp
+                            mp.sendEvent('ActorDisposition', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
+                                cm = cm, ap = ap })
+                        end
+                    end
+                end
                 if dead and v.state ~= 'dead' then
                     v.state = 'dead'
                     t.deathNo = (t.deathNo or 0) + 1
@@ -528,7 +570,7 @@ end
 function variants.reset()
     for _, cell in pairs(byCell) do
         for _, v in pairs(cell) do
-            if v.obj then pcall(mp.setRefPhases, v.obj, {}) end
+            if v.obj then pcall(mp.setRefPhases, v.obj, {}); unregisterReaders(v.obj) end
         end
     end
     byCell, byObj = {}, {}

@@ -29,6 +29,19 @@ namespace
         return sRegistry;
     }
 
+    // OT3-562: variant body -> its original and the players whose fight it is.
+    struct VariantEntry
+    {
+        ESM::RefNum mOriginal;
+        std::vector<int> mPlayers;
+    };
+
+    std::unordered_map<ESM::RefNum, VariantEntry>& variantRegistry()
+    {
+        static std::unordered_map<ESM::RefNum, VariantEntry> sVariants;
+        return sVariants;
+    }
+
     int acquire(Registry& r, const std::string& key)
     {
         auto it = r.mKeys.find(key);
@@ -120,8 +133,48 @@ namespace MWMP
         return registry().mRefs.size();
     }
 
+    void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players)
+    {
+        if (!variant.isSet() || !original.isSet() || variant == original)
+            return;
+        std::vector<int> list;
+        for (int p : players)
+            if (p > 0 && std::find(list.begin(), list.end(), p) == list.end())
+                list.push_back(p);
+        variantRegistry()[variant] = VariantEntry{ original, std::move(list) };
+    }
+
+    void forgetVariant(ESM::RefNum variant)
+    {
+        variantRegistry().erase(variant);
+    }
+
+    bool hasVariants()
+    {
+        return !variantRegistry().empty();
+    }
+
+    ESM::RefNum variantOriginal(ESM::RefNum ref)
+    {
+        const auto& v = variantRegistry();
+        auto it = v.find(ref);
+        return it == v.end() ? ESM::RefNum() : it->second.mOriginal;
+    }
+
+    ESM::RefNum variantForPlayer(ESM::RefNum original, int playerId)
+    {
+        if (playerId <= 0)
+            return ESM::RefNum();
+        for (const auto& [variant, entry] : variantRegistry())
+            if (entry.mOriginal == original
+                && std::find(entry.mPlayers.begin(), entry.mPlayers.end(), playerId) != entry.mPlayers.end())
+                return variant;
+        return ESM::RefNum();
+    }
+
     void clearPhases()
     {
         registry() = Registry();
+        variantRegistry().clear();
     }
 }

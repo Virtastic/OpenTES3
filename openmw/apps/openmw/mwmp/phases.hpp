@@ -50,7 +50,22 @@ namespace MWMP
     /** How many refs carry a tag (OT3-80 measurement; 0 on an unphased world). */
     std::size_t phasedRefCount();
 
-    /** Forget every tag -- session loss. */
+    /** OT3-562: WHICH PHASE'S COPY AN EXPLICIT REFERENCE READS (sim peer). A variant
+     *  (scripts/mp/variants.lua) is a runtime copy of a content actor, same record id, that only
+     *  phase K sees; the fight with a forked NPC X happens on it. A script that names X by id
+     *  ("X"->GetHealth, GetAttacked, GetTarget) found whichever copy the cell search met first.
+     *  variants.lua registers each copy with its original and the players whose fight it is
+     *  (the row's combat / struck / follow); mwscript/ref.cpp resolves a read made for one of
+     *  them (the running script's causer) to their copy, and every other read to the original. */
+    void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players);
+    void forgetVariant(ESM::RefNum variant);
+    bool hasVariants();
+    /** The original a variant copies; an unset RefNum when `ref` is not a registered variant. */
+    ESM::RefNum variantOriginal(ESM::RefNum ref);
+    /** The copy of `original` registered for `playerId`; an unset RefNum when none (or id <= 0). */
+    ESM::RefNum variantForPlayer(ESM::RefNum original, int playerId);
+
+    /** Forget every tag (and every registered variant) -- session loss. */
     void clearPhases();
 }
 

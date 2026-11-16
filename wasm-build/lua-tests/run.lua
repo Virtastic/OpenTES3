@@ -8643,9 +8643,18 @@ do
   env.types.NPC.objectIsInstance = function() return false end
   local variants = require('scripts.mp.variants')
   local held = true
+  -- OT3-562: the engine's registry of fork bodies (whose fight each is) and the copy's mind.
+  local readers = {}
+  env.mp.setVariantOf = function(body, original, players)
+    if original == nil then readers[body.id] = nil; return end
+    readers[body.id] = { orig = original.id, players = table.concat(players or {}, ',') }
+  end
+  local mind = { cm = { fh = 0, att = true, al = false }, ap = { t = 1, tp = 5 } }
   variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
-    aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end })
+    aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end,
+    combatMemory = function(o) return o.id ~= 'orig' and mind.cm or nil end,
+    aiPackageState = function(o) return o.id ~= 'orig' and mind.ap or nil end })
 
   -- OT3-451: the fork's first blow is noted before the fight starts (the variant's death a murder).
   local assaults = {}
@@ -8664,6 +8673,9 @@ do
   -- the variant object, through resolve (the only public way in)
   local vobj = variants.resolve({ ref = orig, vphase = 'K' })
   check('the original + K resolves to the copy once it is placed', vobj ~= nil and vobj.id == v.id)
+  check('OT3-562: the body is registered with its original and the players whose fight it is (combat, struck)',
+    readers[vobj.id] ~= nil and readers[vobj.id].orig == 'orig' and readers[vobj.id].players == '5,5',
+    readers[vobj.id] and readers[vobj.id].players)
   check('the original is never returned for another phase', variants.resolve({ ref = orig, vphase = 'J' }) == nil)
   check('no vphase: not ours to resolve', variants.resolve({ ref = orig }) == nil)
   check('the variant is a variant, the original is not', variants.isVariant(vobj) and not variants.isVariant(orig)
@@ -8706,6 +8718,24 @@ do
   local st = nil
   for _, e in ipairs(env.calls.events) do if e.name == 'ActorStatsDynamic' then st = e.body end end
   check('bars name the original plus vphase', st and st.ref == orig and st.vphase == 'K' and st.net == nil)
+  -- OT3-562: the copy's GetAttacked / GetTarget reach the phase's clients (the original's beat never does).
+  local function mindsSent()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ActorDisposition' then out[#out + 1] = e.body end end
+    return out
+  end
+  local minds = mindsSent()
+  check('OT3-562: the copy\'s combat memory and target go out under the original + vphase, nothing shared',
+    #minds == 1 and minds[1].ref == orig and minds[1].vphase == 'K' and minds[1].cm.att == true and minds[1].ap.tp == 5
+    and minds[1].disposition == nil and minds[1].ai == nil, #minds)
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 4.0, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  check('OT3-562: change-only (unchanged: not sent again)', #mindsSent() == 0, #mindsSent())
+  mind.ap = { t = 1, tp = 7 }
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 4.6, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  minds = mindsSent()
+  check('OT3-562: a new target goes out', #minds == 1 and minds[1].ap.tp == 7, #minds)
   deadSet[vobj.id] = true
   env.calls.events = {}
   variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
@@ -8724,6 +8754,7 @@ do
   variants.applyCellState('3,4', nil)
   check('torn down: body removed, tag cleared, nothing left', removed[vobj.id] and tags[vobj.id] == nil
     and variants.count() == 0 and variants.resolve({ ref = orig, vphase = 'K' }) == nil)
+  check('OT3-562: a torn-down body is no longer registered with the engine', readers[vobj.id] == nil)
   -- Not the holder: stays pending.
   held = false
   variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K' } })
@@ -8919,6 +8950,37 @@ do
     and cpp:find('#include "../mwmp/phases.hpp"', 1, true) ~= nil)
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('variants.lua ships to the peer', cm:find('scripts/mp/variants.lua', 1, true) ~= nil)
+end
+
+-- OT3-562: an explicit "X"-> read on the sim peer resolves to the copy of X whose fight the
+-- running script's causer is in, and to the original for everyone else (never a stranger's copy).
+print('OT3-562 explicit references read the reader\'s fork')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local ref, ph, phh, lb = src('mwscript/ref.cpp'), src('mwmp/phases.cpp'), src('mwmp/phases.hpp'), src('mwmp/luabindings.cpp')
+  local pv = ref:match('MWWorld::Ptr phaseView%(const MWWorld::Ptr& found%)(.-)\n    }\n') or ''
+  check('phaseView: peer only, a no-op with no registered copy',
+    pv:find('if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())', 1, true) ~= nil)
+  check('phaseView: a found copy counts as its original; the causer\'s copy, else the original',
+    pv:find('MWMP::variantOriginal(foundRef)', 1, true) ~= nil
+    and pv:find('MWMP::variantForPlayer(original, MWMP::currentCauser())', 1, true) ~= nil
+    and pv:find('want = original;', 1, true) ~= nil
+    and pv:find('getWorldModel()->getPtr(want)', 1, true) ~= nil
+    and pv:find('return view.isEmpty() ? found : view;', 1, true) ~= nil)
+  check('both explicit lookups go through it',
+    ref:find('return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly));', 1, true) ~= nil
+    and ref:find('return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly));', 1, true) ~= nil)
+  check('the registry is declared, filled per player and cleared with the tags',
+    phh:find('void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players);', 1, true) ~= nil
+    and ph:find('if (playerId <= 0)', 1, true) ~= nil and ph:find('variantRegistry().clear();', 1, true) ~= nil)
+  local b = lb:match('api%["setVariantOf"%](.-)\n        };') or ''
+  check('mp.setVariantOf: a non-object original forgets the body', b:find('forgetVariant(body);', 1, true) ~= nil
+    and b:find('setVariantOf(body, original.as<MWLua::Object>().id(), list);', 1, true) ~= nil)
+  check('no dynamic_cast on an Environment getter in the new code (NotNullPtr)', not (pv .. b):find('dynamic_cast', 1, true))
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('actors.lua hands variants.lua the beat readers', ac:find('combatMemory = actors.combatMemory, -- OT3-562', 1, true) ~= nil
+    and ac:find('aiPackageState = actors.aiPackageState,', 1, true) ~= nil)
 end
 
 -- OT3-291: a client-class script's order on a peer-owned actor is reported, not applied to the

@@ -2378,6 +2378,8 @@ function actors.init(d)
         isHolderOf = function(cellKey) return actors.isHolderOf(cellKey) end,
         playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end,
         aiSettings = actors.aiSettings,
+        combatMemory = actors.combatMemory, -- OT3-562: the fight's GetAttacked ...
+        aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
     })
     ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274

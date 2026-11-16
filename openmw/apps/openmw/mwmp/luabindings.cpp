@@ -643,6 +643,25 @@ namespace MWMP
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(ptr, mask);
         };
+        // OT3-562 (phases.hpp setVariantOf): variants.lua registers a fork body with its original
+        // and the player ids whose fight it is, so an explicit "X"-> read made for one of them
+        // resolves to it (mwscript/ref.cpp). A non-object original forgets the body.
+        api["setVariantOf"] = [](const sol::object& variant, const sol::object& original, sol::optional<sol::table> players) {
+            if (!variant.is<MWLua::Object>())
+                return;
+            const ESM::RefNum body = variant.as<MWLua::Object>().id();
+            if (!original.is<MWLua::Object>())
+            {
+                forgetVariant(body);
+                return;
+            }
+            std::vector<int> list;
+            if (players)
+                for (const auto& kv : *players)
+                    if (kv.second.get_type() == sol::type::number)
+                        list.push_back(static_cast<int>(kv.second.as<double>()));
+            setVariantOf(body, original.as<MWLua::Object>().id(), list);
+        };
         api["refPhases"] = [](sol::this_state state, const sol::object& obj) {
             sol::table res(state, sol::create);
             if (!obj.is<MWLua::Object>())

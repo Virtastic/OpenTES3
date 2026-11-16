@@ -6,9 +6,39 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwworld/worldmodel.hpp"
 
 #include "interpretercontext.hpp"
+
+namespace
+{
+    // OT3-562: ON THE SIM PEER an explicit `"X"->` names a record id, and a forked X has two
+    // bodies with that id: the shared original and a phase's private copy (variants.lua), where
+    // that phase's fight with X happens. The cell search returned whichever it met first, so a
+    // script reading X for the player fighting it ("X"->GetHealth, GetAttacked, GetTarget) saw
+    // the untouched original, and one reading X for anyone else could see a stranger's fight.
+    // A read made for a player the copy is registered to (the running script's causer: the
+    // fighter, the striker, the escorted) gets that copy; every other read gets the original.
+    // Clients and singleplayer have no registered copies: unchanged.
+    MWWorld::Ptr phaseView(const MWWorld::Ptr& found)
+    {
+        if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())
+            return found;
+        const ESM::RefNum foundRef = found.getCellRef().getRefNum();
+        ESM::RefNum original = MWMP::variantOriginal(foundRef);
+        if (!original.isSet())
+            original = foundRef;
+        ESM::RefNum want = MWMP::variantForPlayer(original, MWMP::currentCauser());
+        if (!want.isSet())
+            want = original;
+        if (want == foundRef)
+            return found;
+        const MWWorld::Ptr view = MWBase::Environment::get().getWorldModel()->getPtr(want);
+        return view.isEmpty() ? found : view;
+    }
+}
 
 MWWorld::Ptr MWScript::ExplicitRef::operator()(Interpreter::Runtime& runtime, bool required, bool activeOnly) const
 {
@@ -28,9 +58,9 @@ MWWorld::Ptr MWScript::ExplicitRef::operator()(Interpreter::Runtime& runtime, bo
     }
 
     if (required)
-        return MWBase::Environment::get().getWorld()->getPtr(id, activeOnly);
+        return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly));
     else
-        return MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly);
+        return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly));
 }
 
 MWWorld::Ptr MWScript::ImplicitRef::operator()(Interpreter::Runtime& runtime, bool required, bool activeOnly) const
