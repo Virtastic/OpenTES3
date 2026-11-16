@@ -196,7 +196,10 @@ function classSpecOf(v: LValue | undefined): PlayerAppearanceDoc['classSpec'] | 
 // in the character's stored spellbook (the disease's progression adds it there), and a change of
 // `isWerewolf` (Bloodmoon's nightly transformation is a client script with no server-side
 // trace) is counted and logged, not refused.
-const FROZEN_KEYS = ['race', 'isMale', 'birthsign', 'class', 'classSpec', 'head', 'hair'] as const;
+// OT3-570: and the name. Vanilla has no rename after creation, and a name change makes every
+// viewer (and the peer) rebuild the puppet, plus a scan of every account's characters: two
+// alternating names at the message rate tore down the avatar for everyone in sight.
+const FROZEN_KEYS = ['race', 'isMale', 'birthsign', 'class', 'classSpec', 'head', 'hair', 'name'] as const;
 function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc): boolean {
   const doc = ctx.store.getCached(player.charId);
   const stored = doc?.appearance;
@@ -217,7 +220,7 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
     }
     if (changed.length > 0) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
-      log('warn', 'state.appearance_frozen', { from: player.name, fields: changed.join(','), note: 'race/sex/birthsign/class/head/hair are fixed after character creation' });
+      log('warn', 'state.appearance_frozen', { from: player.name, fields: changed.join(','), note: 'race/sex/birthsign/class/head/hair/name are fixed after character creation' });
     }
     if ((a.isWerewolf === true) !== (stored.isWerewolf === true)) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'observed' });
@@ -264,7 +267,9 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   if (!player.system && !player.bot && !freezeAppearance(ctx, player, appearance)) return false;
   // OT3-32: chargen cannot be stalled from here, so a refused name is swapped for the session
   // name (a placeholder or the vetted handle) and the player is told why. Bots and the peer skip it.
-  const refused = player.system || player.bot ? null : ctx.characterNameRefusal?.(player, appearance.name) ?? null;
+  const storedName = ctx.store.getCached(player.charId)?.appearance?.name;
+  const refused = player.system || player.bot || (player.inChargen !== true && appearance.name === storedName) ? null // OT3-570: vetted once
+    : ctx.characterNameRefusal?.(player, appearance.name) ?? null;
   if (refused !== null) {
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
     appearance.name = player.name;

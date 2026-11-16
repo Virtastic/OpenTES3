@@ -31,7 +31,9 @@ test('a look changed after creation is put back; a vampire spell needs the spell
   // The disease's progression puts the spell in the book: then the face follows.
   a.sendEvent('PlayerSpellbook', { add: ['vampire aundae specials'], remove: [] });
   await sleep(150);
-  assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');
+  assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Someone Else' }); // OT3-570: no rename after creation
+  await sleep(100);
+  assert.equal(looks().at(-1)!['name'], 'Vel', 'the name is fixed after creation (OT3-570)');
 });
 
 // s183 (the real-chargen journey): a character IN creation picks race, class and sign one window

@@ -15,7 +15,7 @@ import type { Socket } from 'node:net';
 import type { Config } from '../config';
 import { isLoopback } from './http';
 import { remotePinDecision, type RemotePeers } from '../peers/remotepeer';
-import { validEmail, DEFAULT_CHARACTER_NAME, type AccountStore, type Account, type CharacterSummary } from '../core/accounts';
+import { validEmail, DEFAULT_CHARACTER_NAME, MAX_CHARACTERS, type AccountStore, type Account, type CharacterSummary } from '../core/accounts';
 import type { ContentGate, EngineGate } from '../core/manifest';
 import type { Player, Peer, Roster } from '../core/players';
 import { INPUT_DRIVING_MS, PEER_POSE_FRESH_MS } from '../core/players';
@@ -1048,6 +1048,12 @@ export class Connection implements Peer {
     if (!this.account || this.isSystem) return;
     const slots = (): WelcomeCharacter[] =>
       (this.account?.characters ?? []).map(({ id, name, lastPlayedAt }) => ({ id, name, lastPlayedAt }));
+    // OT3-570: full first. The name check scans every account's characters, and with all slots
+    // taken it was the only work a repeated CharacterCreate did.
+    if ((this.account.characters ?? []).length >= MAX_CHARACTERS) {
+      this.sendText(characterResult(false, slots(), 'full'));
+      return;
+    }
     const refused = this.ctx.accounts.characterNameRefusal(msg.name, this.account.name);
     if (refused !== null) {
       this.sendText(characterResult(false, slots(), 'badname', refused));
