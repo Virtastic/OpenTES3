@@ -234,6 +234,9 @@ export class Social {
   // which is what the memory-only design was really buying.
   /** Cached for a second: a friend list of N would otherwise scan the table N times. */
   private presenceCache: { at: number; rows: PresenceRow[] } | undefined;
+  /** OT3-632: the party invites this process has already pushed to each player here (inviter
+   *  accounts), so the heartbeat sends only the ones that were never pushed. */
+  private partyInvitePushed = new Map<AccountKey, Set<AccountKey>>();
 
   constructor(deps: SocialDeps, tuning: SocialTuning = socialTuning) {
     this.d = deps;
@@ -393,7 +396,37 @@ export class Social {
     for (const p of this.d.roster.inWorld()) {
       if (p.system || p.bot) continue; // nothing is listening on those peers
       this.sendFriendList(p);
+      this.pushPendingPartyInvites(p);
     }
+  }
+
+  /** OT3-632: A PARTY INVITE CROSSES A WORLD OR LAYER ON THE HEARTBEAT. partyInvite pushes
+   *  PartyInviteReceived through the local roster only, and drainInvites runs at join, so an
+   *  invite to someone playing in another process (another layer of a crowded world, s540) was
+   *  stored, answered 'ok' to the leader and never shown until the invitee reconnected: two
+   *  friends in one town but different layers could not party up, and the party is the only
+   *  way to join the leader's layer. Friend requests and world invites cross in the FriendList
+   *  snapshot; party invites have their own event, so the heartbeat pushes each pending one
+   *  that this process has not pushed yet (the client keeps one per inviter either way). */
+  private pushPendingPartyInvites(player: Player): void {
+    const acct = player.accountKey;
+    const pending = this.d.store.partyOf(acct) ? [] // in a party: an invite is moot (partyAccept refuses)
+      : this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+    const was = this.partyInvitePushed.get(acct);
+    const now = new Set<AccountKey>();
+    for (const from of pending) {
+      now.add(from);
+      if (was?.has(from)) continue;
+      player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
+    }
+    // Only the still-pending ones are remembered: a declined or expired invite sent again is new.
+    if (now.size > 0) this.partyInvitePushed.set(acct, now); else this.partyInvitePushed.delete(acct);
+  }
+
+  private markPartyInvitePushed(to: AccountKey, from: AccountKey): void {
+    const set = this.partyInvitePushed.get(to) ?? new Set<AccountKey>();
+    set.add(from);
+    this.partyInvitePushed.set(to, set);
   }
 
   // cellKey is included ONLY for friends. It is a location disclosure, and a stranger — or
@@ -548,6 +581,7 @@ export class Social {
     // unref() hides it in production (the process exits first) but under test the process
     // stays alive and it kills whatever test is running.
     if (this.stopped) return;
+    this.partyInvitePushed.delete(acct); // a rejoin drains every pending invite again
     // Invites deliberately SURVIVE a disconnect now: they live in the shared store so they
     // can reach another world, and binning them on logout would defeat that.
     const existing = this.offlineTimers.get(acct);
@@ -683,6 +717,7 @@ export class Social {
     for (const from of this.d.store.partyInvitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, from)) continue;
       player.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: this.nameOf(from) });
+      this.markPartyInvitePushed(player.accountKey, from);
     }
   }
 
@@ -1117,7 +1152,13 @@ export class Social {
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
     this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
-    this.onlinePlayer(targetAcct)?.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
+    // In this process: pushed now. Elsewhere (another world or layer): the target's own process
+    // pushes it on its next presence heartbeat (pushPendingPartyInvites, OT3-632).
+    const here = this.onlinePlayer(targetAcct);
+    if (here) {
+      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
+      this.markPartyInvitePushed(targetAcct, from);
+    }
     return 'ok';
   }
 
