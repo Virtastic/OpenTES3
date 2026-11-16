@@ -32,6 +32,8 @@
 
 #include <webgpu/webgpu.h>
 
+#include "wg_device.hpp"
+
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
 
@@ -85,7 +87,18 @@ namespace
         int height = 0;
         std::uint64_t frames = 0;
         bool destroying = false;
+        // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
+        std::uint32_t features = 0;
     };
+
+    // WG9-WG12 frame hooks (wg_device.hpp). Slots, not a vector: no allocation per frame.
+    struct FrameHooks
+    {
+        const void* owner = nullptr;
+        omw::wg::BeforeSubmitHook before = nullptr;
+        omw::wg::AfterSubmitHook after = nullptr;
+    };
+    FrameHooks gHooks[omw::wg::kMaxFrameHooks];
 
     Gpu g;
 
@@ -187,8 +200,15 @@ namespace
         wgpuRenderPassEncoderEnd(rp);
         wgpuRenderPassEncoderRelease(rp);
 
+        for (const FrameHooks& hk : gHooks)
+            if (hk.owner != nullptr && hk.before != nullptr)
+                hk.before(enc, st.texture, w, h);
+
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
         wgpuQueueSubmit(g.queue, 1, &cmd);
+        for (const FrameHooks& hk : gHooks)
+            if (hk.owner != nullptr && hk.after != nullptr)
+                hk.after();
 
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(enc);
@@ -268,11 +288,16 @@ namespace
         WGPUFeatureName want[kFeatureCount];
         std::size_t n = 0;
         std::string have, missing;
-        for (const Feature& f : kFeatures)
+        g.features = 0;
+        for (std::size_t i = 0; i < kFeatureCount; ++i)
         {
+            const Feature& f = kFeatures[i];
             const bool ok = wgpuAdapterHasFeature(adapter, f.name);
             if (ok)
+            {
                 want[n++] = f.name;
+                g.features |= 1u << i;
+            }
             std::string& list = ok ? have : missing;
             list += list.empty() ? "" : ",";
             list += f.label;
@@ -341,5 +366,56 @@ extern "C"
     EMSCRIPTEN_KEEPALIVE double omw_webgpu_frames()
     {
         return static_cast<double>(g.frames);
+    }
+}
+
+// wg_device.hpp: the device for the WG9-WG12 helpers (wg_*.cpp).
+namespace omw::wg
+{
+    WGPUDevice device()
+    {
+        return g.state == State::Running ? g.device : nullptr;
+    }
+
+    WGPUQueue queue()
+    {
+        return g.state == State::Running ? g.queue : nullptr;
+    }
+
+    WGPUTextureFormat surfaceFormat()
+    {
+        return g.format;
+    }
+
+    bool hasFeature(WGPUFeatureName feature)
+    {
+        for (std::size_t i = 0; i < kFeatureCount; ++i)
+            if (kFeatures[i].name == feature)
+                return (g.features & (1u << i)) != 0;
+        return false;
+    }
+
+    bool setFrameHooks(const void* owner, BeforeSubmitHook before, AfterSubmitHook after)
+    {
+        FrameHooks* freeSlot = nullptr;
+        for (FrameHooks& hk : gHooks)
+        {
+            if (hk.owner == owner)
+            {
+                if (before == nullptr && after == nullptr)
+                    hk = FrameHooks{};
+                else
+                    hk.before = before, hk.after = after;
+                return true;
+            }
+            if (hk.owner == nullptr && freeSlot == nullptr)
+                freeSlot = &hk;
+        }
+        if (before == nullptr && after == nullptr)
+            return true;
+        if (freeSlot == nullptr)
+            return false;
+        *freeSlot = FrameHooks{ owner, before, after };
+        return true;
     }
 }

@@ -226,10 +226,17 @@ ninja apps/openmw/CMakeFiles/openmw.dir/main.cpp.o
 # EXPORTED_RUNTIME_METHODS below (a later -s wins), keep the two in step.
 WEBGPU_LINK=()
 if [ "${OMW_WEBGPU:-0}" = 1 ]; then
-  echo "==> OMW_WEBGPU=1: linking emdawnwebgpu + wasm-build/webgpu/omw_webgpu.cpp (dual renderer, WebGL2 default)"
-  "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 \
-    -c "$ROOT/wasm-build/webgpu/omw_webgpu.cpp" -o "$BUILD/omw_webgpu.o"
-  WEBGPU_LINK=(--use-port=emdawnwebgpu "$BUILD/omw_webgpu.o"
+  # Every wasm-build/webgpu/*.cpp: omw_webgpu.cpp (WG4 bring-up) and the wg_*.cpp helpers (WG9
+  # shadows, WG10 post, WG11 GUI/maps, WG12 readback). Their tests (webgpu/test/) are host-only.
+  echo "==> OMW_WEBGPU=1: linking emdawnwebgpu + wasm-build/webgpu/*.cpp (dual renderer, WebGL2 default)"
+  WEBGPU_OBJS=()
+  for src in "$ROOT"/wasm-build/webgpu/*.cpp; do
+    obj="$BUILD/$(basename "${src%.cpp}").o"
+    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 \
+      -c "$src" -o "$obj"
+    WEBGPU_OBJS+=("$obj")
+  done
+  WEBGPU_LINK=(--use-port=emdawnwebgpu "${WEBGPU_OBJS[@]}"
     "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory','specialHTMLTargets']")
 fi
 

@@ -1,0 +1,303 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-251 (WG9): shadows on WebGPU, the renderer-independent part. Pure C++17, no webgpu.h, so
+// it compiles on the host too (wasm-build/webgpu/test/wg_shadows_test.cpp, run by
+// server/test/webgpu-logic.test.ts).
+//
+// The five web changes in openmw/components/sceneutil/mwshadowtechnique.cpp stay where they are
+// and keep running on WebGPU: the cull (cascade splits, light basis, ortho fit, texel snap) is CPU
+// work that does not care which API draws the result. This header restates them as functions,
+// line for line, for two reasons: the WebGPU backend (WG6) can call the same math for anything
+// it computes itself, and a host test can prove the stabilisation property (the snapped grid
+// does not move under camera yaw) that the bake cannot. server/test/webgpu-logic.test.ts pins the
+// mwshadowtechnique.cpp lines these mirror, so a change on either side fails the suite.
+//
+// What changes on WebGPU is only the format line (:557), the clip-space depth range, and the
+// sampling (texture_depth_2d / _2d_array + sampler_comparison); see wg_shadows.cpp.
+
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <map>
+
+namespace omw::wg::shadows
+{
+    // ---- cascade splits (mwshadowtechnique.cpp ~:1425-1460, the PSSM branch) ----------------
+
+    // View distance of split i of m between reducedNear n and reducedFar f.
+    // ratio = _splitPointUniformLogRatio, bias = _splitPointDeltaBias.
+    inline double splitDistance(double n, double f, int i, int m, double ratio, double bias)
+    {
+        const double ciLog = n * std::pow(f / n, double(i) / double(m));
+        const double ciUniform = n + (f - n) * double(i) / double(m);
+        return ratio * ciLog + (1.0 - ratio) * ciUniform + bias;
+    }
+
+    struct CascadeRange
+    {
+        double nearDist;
+        double farDist;
+    };
+
+    // Cascade sm_i covers [split(i), split(i+1)]; the first starts at n and the last ends at f
+    // (r_start = -1 / r_end = 1 in the source, i.e. the whole light-space range).
+    inline CascadeRange cascadeRange(double n, double f, int i, int m, double ratio, double bias)
+    {
+        CascadeRange r;
+        r.nearDist = i == 0 ? n : splitDistance(n, f, i, m, ratio, bias);
+        r.farDist = i + 1 == m ? f : splitDistance(n, f, i + 1, m, ratio, bias);
+        return r;
+    }
+
+    // ---- stable light basis (:1908) ---------------------------------------------------------
+
+    struct Vec3
+    {
+        double x, y, z;
+    };
+
+    inline double dot(Vec3 a, Vec3 b)
+    {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+
+    inline Vec3 cross(Vec3 a, Vec3 b) // osg's operator^
+    {
+        return Vec3{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+    }
+
+    inline Vec3 normalize(Vec3 v)
+    {
+        const double l = std::sqrt(dot(v, v));
+        return l > 0.0 ? Vec3{ v.x / l, v.y / l, v.z / l } : v;
+    }
+
+    // lightSide from a FIXED world up (+Z), so the shadow raster axes do not turn with the camera.
+    // Independent of the view by construction: there is no camera argument.
+    inline Vec3 stableLightSide(Vec3 lightDir)
+    {
+        Vec3 worldUp{ 0.0, 0.0, 1.0 };
+        if (std::abs(dot(lightDir, worldUp)) > 0.99) // light ~parallel to up (noon sun)
+            worldUp = Vec3{ 0.0, 1.0, 0.0 };
+        return normalize(cross(lightDir, worldUp));
+    }
+
+    // ---- fixed-size ortho + texel snap (:1999 base ortho, :2762 cascade crop) ----------------
+
+    // Power-of-two half extent: texel size does not follow the frustum box as the camera turns.
+    inline double pow2Half(double half)
+    {
+        if (half <= 0.0)
+            half = 1.0;
+        return std::pow(2.0, std::ceil(std::log2(half)));
+    }
+
+    // The grow-only latch, keyed per view camera (base ortho) or per cascade camera (crop). The
+    // source keeps these as function statics keyed by osg::Camera*; the key is opaque here.
+    class HalfLatch
+    {
+    public:
+        double apply(const void* key, double half)
+        {
+            double& stable = mMax[key];
+            if (half < stable)
+                half = stable;
+            else
+                stable = half;
+            return half;
+        }
+
+        void clear() { mMax.clear(); }
+
+    private:
+        std::map<const void*, double> mMax;
+    };
+
+    inline double texelSize(double half, double mapRes)
+    {
+        if (mapRes < 1.0)
+            mapRes = 1024.0;
+        return (2.0 * half) / mapRes;
+    }
+
+    inline double snapToTexel(double c, double texel)
+    {
+        return texel > 0.0 ? std::floor(c / texel) * texel : c;
+    }
+
+    struct Square
+    {
+        double xMin, xMax, yMin, yMax;
+        double half;
+        double texel;
+    };
+
+    // The whole stabilisation step as both sites run it: square the box, pow2 its half extent,
+    // latch it per key, snap the centre to whole texels.
+    inline Square stabilise(
+        double xMin, double xMax, double yMin, double yMax, double mapRes, HalfLatch& latch, const void* key)
+    {
+        double cx = 0.5 * (xMin + xMax);
+        double cy = 0.5 * (yMin + yMax);
+        double half = 0.5 * (xMax - xMin > yMax - yMin ? xMax - xMin : yMax - yMin);
+        half = pow2Half(half);
+        half = latch.apply(key, half);
+        const double texel = texelSize(half, mapRes);
+        cx = snapToTexel(cx, texel);
+        cy = snapToTexel(cy, texel);
+        return Square{ cx - half, cx + half, cy - half, cy + half, half, texel };
+    }
+
+    // ---- the shadow map format (:557) --------------------------------------------------------
+
+    // GL internal formats an osg::Texture can carry for depth (glext values).
+    constexpr std::uint32_t GL_DEPTH_COMPONENT = 0x1902;
+    constexpr std::uint32_t GL_DEPTH_COMPONENT16 = 0x81A5;
+    constexpr std::uint32_t GL_DEPTH_COMPONENT24 = 0x81A6;
+    constexpr std::uint32_t GL_DEPTH_COMPONENT32F = 0x8CAC;
+    constexpr std::uint32_t GL_DEPTH24_STENCIL8 = 0x88F0;
+    constexpr std::uint32_t GL_DEPTH32F_STENCIL8 = 0x8CAD;
+
+    // The WebGPU depth formats we use (mapped to WGPUTextureFormat in the .cpp).
+    enum class DepthFormat
+    {
+        None, // not a depth format
+        Depth16Unorm,
+        Depth32Float,
+        Depth24PlusStencil8,
+        Depth32FloatStencil8,
+    };
+
+    // The WebGPU format for an osg depth texture. Depth without stencil is always depth32float:
+    // it is core, comparison-sampleable, and what reversed-Z needs (DepthConvention below). The
+    // WebGL2 sized-format fix (GL_DEPTH_COMPONENT24, :557) and the unsized desktop one both land
+    // here. depth32float-stencil8 is an optional feature; without it, depth24plus-stencil8.
+    inline DepthFormat depthFormatFor(std::uint32_t glInternalFormat, bool haveDepth32FloatStencil8)
+    {
+        switch (glInternalFormat)
+        {
+            case GL_DEPTH_COMPONENT:
+            case GL_DEPTH_COMPONENT24:
+            case GL_DEPTH_COMPONENT32F:
+                return DepthFormat::Depth32Float;
+            case GL_DEPTH_COMPONENT16:
+                return DepthFormat::Depth16Unorm;
+            case GL_DEPTH24_STENCIL8:
+                return DepthFormat::Depth24PlusStencil8;
+            case GL_DEPTH32F_STENCIL8:
+                return haveDepth32FloatStencil8 ? DepthFormat::Depth32FloatStencil8 : DepthFormat::Depth24PlusStencil8;
+            default:
+                return DepthFormat::None;
+        }
+    }
+
+    inline int bytesPerTexel(DepthFormat f)
+    {
+        switch (f)
+        {
+            case DepthFormat::Depth16Unorm:
+                return 2;
+            case DepthFormat::Depth32Float:
+            case DepthFormat::Depth24PlusStencil8: // implementation-defined; 4 on D3D12/Vulkan/Metal
+                return 4;
+            case DepthFormat::Depth32FloatStencil8:
+                return 8; // 5 rounded up by every backend we know of
+            default:
+                return 0;
+        }
+    }
+
+    // Shadow map memory: one res x res depth map per cascade per shadowed view (main,
+    // water reflection, local map each have their own ViewDependentData in OSG). WebGL2 stores
+    // GL_DEPTH_COMPONENT24 in 4 bytes per texel (24 + 8 padding) on every driver ANGLE targets;
+    // WebGPU uses the same layout as one 2D array per view, depth32float, also 4 bytes. So the
+    // WebGPU number equals the WebGL2 one by construction (the acceptance: "no larger").
+    inline std::uint64_t shadowMapBytes(int res, int cascades, int views, DepthFormat f)
+    {
+        return std::uint64_t(res) * std::uint64_t(res) * std::uint64_t(cascades) * std::uint64_t(views)
+            * std::uint64_t(bytesPerTexel(f));
+    }
+
+    inline std::uint64_t shadowMapBytesWebGL2(int res, int cascades, int views)
+    {
+        return std::uint64_t(res) * std::uint64_t(res) * std::uint64_t(cascades) * std::uint64_t(views) * 4u;
+    }
+
+    // ---- depth convention, and the reversed-Z decision ------------------------------------------
+
+    // WebGPU clip space has z in [0, w] where GL has [-w, w]. Every projection OSG builds is a GL
+    // one, so the backend (WG6) remaps it once, in double, on the CPU. Reversed-Z additionally
+    // maps near to 1 and far to 0.
+    //
+    // DECISION (WG9, recorded in docs/WEBGPU.md): reversed-Z is ADOPTED for the main scene camera
+    // on WebGPU (depth32float, clear 0, compare greater-equal); shadow maps keep standard Z
+    // (orthographic, so depth is linear and gains nothing) with the less-equal comparison sampler
+    // the GL path uses. WebGL2 is unchanged (no clip_control). Precision evidence: the host test
+    // computes the smallest distance step depth can resolve at the far plane for both (with near
+    // 1 and far 2^17 standard-Z float32 cannot separate surfaces hundreds of units apart; reversed
+    // separates them at under one unit).
+    struct DepthConvention
+    {
+        bool reversed;
+        double clearDepth;     // 0 reversed, 1 standard
+        bool greaterPasses;    // compare greater-equal (reversed) or less-equal (standard)
+    };
+
+    inline DepthConvention sceneDepthConvention()
+    {
+        return DepthConvention{ true, 0.0, true };
+    }
+
+    inline DepthConvention shadowDepthConvention()
+    {
+        return DepthConvention{ false, 1.0, false };
+    }
+
+    // OSG matrices are row-vector (v' = v * M): clip.z = sum_i v_i * m[i*4 + 2], clip.w uses
+    // column 3. Rewrite column 2 so z lands in [0, w] (standard) or [w, 0] (reversed).
+    inline void remapGlProjection(double m[16], bool reversed)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            const double z = m[i * 4 + 2];
+            const double w = m[i * 4 + 3];
+            m[i * 4 + 2] = reversed ? 0.5 * (w - z) : 0.5 * (z + w);
+        }
+    }
+
+    // osg::Matrixd::makePerspective / makeFrustum, row-vector layout, for tests and for the
+    // backend's sanity checks.
+    inline void glPerspective(double m[16], double fovyDeg, double aspect, double n, double f)
+    {
+        const double t = 1.0 / std::tan(fovyDeg * 3.14159265358979323846 / 360.0);
+        for (int i = 0; i < 16; ++i)
+            m[i] = 0.0;
+        m[0] = t / aspect;
+        m[5] = t;
+        m[10] = -(f + n) / (f - n);
+        m[11] = -1.0;
+        m[14] = -2.0 * f * n / (f - n);
+    }
+
+    // NDC depth (z/w) of a point at view distance d (eye space z = -d) under a remapped matrix,
+    // as the GPU would store it: computed in double, then rounded to float32.
+    inline float storedDepth(const double m[16], double d)
+    {
+        const double z = -d * m[10] + m[14];
+        const double w = -d * m[11] + m[15];
+        return static_cast<float>(z / w);
+    }
+
+    // Smallest distance step at d that changes the stored float32 depth (searched, so it is what
+    // the depth buffer really does, not a derivative estimate).
+    inline double resolvableStep(const double m[16], double d)
+    {
+        const float base = storedDepth(m, d);
+        double step = 1e-6 * (d > 1.0 ? d : 1.0);
+        while (storedDepth(m, d + step) == base && step < d)
+            step *= 1.25;
+        return step;
+    }
+}

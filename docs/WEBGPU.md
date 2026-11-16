@@ -30,7 +30,7 @@ The rules this work keeps:
 | OT3-248 | WG6 core scene | planned | below |
 | OT3-249 | WG7 sky/weather | planned | below |
 | OT3-250 | WG8 water | planned | below |
-| OT3-251 | WG9 shadows | planned | below |
+| OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | planned | below |
 | OT3-253 | WG11 GUI and maps | planned | below |
 | OT3-254 | WG12 readback | planned | below |
@@ -299,14 +299,43 @@ Risk: storage-texture format support (rgba16float is core for storage).
 
 ### WG9 (OT3-251) shadows
 
-1. Keep all five web stabilisation changes in `mwshadowtechnique.cpp` (per-view latch :1243,
-   world-up basis :1908, fixed-size ortho :1999, texel snap :2762); only the format line (:557)
-   becomes `depth32float` (or `depth24plus`).
-2. Sampling: `texture_depth_2d_array` + `sampler_comparison` in the WG5 bake of
-   `shadows_fragment.glsl`; `shadowcasting.*` as a depth-only pipeline.
-3. Reversed-Z: decide here. Recommendation: adopt on WebGPU only (depth clear 0, compare
-   `greater`, float depth), check precision at max view distance, record in this file.
-4. Measure shadow-map memory against WebGL2 at the same `shadow map resolution`.
+**Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_shadows.hpp` (pure, host-tested) and
+`wg_shadows.cpp` (WebGPU objects, syntax-checked against webgpu-headers only).
+
+1. **The five web stabilisation changes stay in `mwshadowtechnique.cpp` and run unchanged on
+   WebGPU**: the cull (splits :1425, per-view latch :1243, world-up basis :1908, fixed-size pow2
+   ortho :1999, texel-snapped crop :2762) is CPU work that does not depend on the API.
+   `wg_shadows.hpp` restates it line for line; the host test turns the camera through 360 degrees
+   with a frustum box that crosses a pow2 boundary and checks one texel size after warm-up, the
+   square always on the texel grid, and that a reflection pass cannot inflate the main view's
+   latch. `server/test/webgpu-logic.test.ts` pins the mirrored source lines on both sides.
+2. **Format** (:557): every depth-only osg format maps to `depth32float`
+   (`depthFormatFor`); `GL_DEPTH32F_STENCIL8` to `depth32float-stencil8` when the optional feature
+   is on, else `depth24plus-stencil8`. The shadow map is one 2D array per shadowed view (main,
+   reflection, local map), a layer per cascade, with a 2D view per layer (render attachment, or
+   the straight WG5 translation of N `sampler2DShadow`) and an array view
+   (`texture_depth_2d_array`). Sampler: linear, clamp-to-edge, compare `less-equal`, as the GL setup.
+   WGSL helpers `omw/shadows/sample` use `textureSampleCompareLevel`. **Y convention assumed for
+   WG6** (`wasm-build/webgpu/wg_conventions.hpp`): RTTs are rendered with clip-space y flipped
+   (ANGLE's approach), so texel rows are in GL order and GL texcoords sample them unchanged; only
+   the canvas surface is native (row 0 at the top). WG10-WG12 assume the same.
+3. **Reversed-Z: ADOPTED on WebGPU for the scene camera only** (depth32float, clear 0, compare
+   `greater-equal`; `sceneDepthConvention()`); shadow maps keep standard Z (orthographic, linear
+   depth, nothing to gain). Every GL projection is remapped once on the CPU in double
+   (`remapGlProjection`, z to [0,1] or [1,0]). Precision checked by the host test with near 1 and
+   far 131072 (a long distant-terrain view): at 0.9 x far the smallest distance step a float32
+   depth can separate is **~710 units standard vs ~0.12 units reversed**. (Computed in double then
+   rounded, so it is the storage limit, not the per-vertex float maths.) WebGL2 is unchanged.
+4. **Memory**: `shadowMapBytes` equals the WebGL2 figure (4 bytes per texel both ways) at every
+   resolution/cascade/view count tested; the default web setting (2048, 3 cascades, 3 views) is
+   144 MiB on both. To confirm on a bake: the `[gpu] shadow map` log line per view.
+
+**Left (needs WG6's OSG draw recording):** create the maps from the shadow RTT cameras
+(`createShadowMap`, one per ViewDependentData), bind them where the WG5 output of
+`shadows_fragment.glsl` expects them, build the caster pipeline (`casterDepthState`,
+`shadowcasting.*` through the WG5 bake), apply `remapGlProjection` + `sceneDepthCompare()` /
+`sceneDepthClear()` in the scene passes; then on a bake: shadows match WebGL2 and do not shimmer
+on camera turn (s11/s172 screenshots), and the memory line.
 
 ### WG10 (OT3-252) post-processing
 

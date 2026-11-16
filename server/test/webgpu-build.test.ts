@@ -19,7 +19,12 @@ const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
 test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to no argument when empty', opts, () => {
   const s = read('wasm-build', 'link-openmw.sh');
   assert.match(s, /WEBGPU_LINK=\(\)\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then/);
-  assert.match(s, /--use-port=emdawnwebgpu "\$BUILD\/omw_webgpu\.o"/);
+  // Every wasm-build/webgpu/*.cpp (omw_webgpu.cpp + the WG9-WG12 wg_*.cpp), all inside the if.
+  assert.match(s, /for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do/);
+  assert.match(s, /WEBGPU_LINK=\(--use-port=emdawnwebgpu "\$\{WEBGPU_OBJS\[@\]\}"/);
+  const block = /\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then\n([\s\S]*?)\nfi\n/.exec(s)![1]!;
+  assert.match(block, /wasm-build\/webgpu\/\*\.cpp/, 'the webgpu sources compile only inside the OMW_WEBGPU=1 branch');
+  assert.equal(s.split('wasm-build/webgpu/*.cpp').length - 1, block.split('wasm-build/webgpu/*.cpp').length - 1);
   assert.equal(s.match(/\$\{WEBGPU_LINK\[@\]\+"\$\{WEBGPU_LINK\[@\]\}"\}/g)?.length, 1, 'one use, on the link line');
   assert.doesNotMatch(s, /-sUSE_WEBGPU=/, 'the deprecated setting is not used');
   // The exact expansion the link line uses, under the script's own set -u.
