@@ -1756,17 +1756,28 @@ handlers.MP_ContainerOpResult = function(data)
     if op.op == 'take' then
         local player = deps.playerFn()
         if player then
+            local localId = worldmp.toLocal(op.itemId)
+            local removed = 0
             pcall(function()
                 local left = op.n
-                local localId = worldmp.toLocal(op.itemId)
                 for _, item in ipairs(types.Actor.inventory(player):getAll()) do
                     if item.recordId == localId and left > 0 then
                         local take = math.min(left, item.count)
                         item:remove(take)
                         left = left - take
+                        removed = removed + take
                     end
                 end
             end)
+            -- The pack's baseline still holds the +n this take was reported from, and a rebase
+            -- keeps the pack's (OT3-529): without this the undo books p=-n, a retake inside
+            -- MATCH_WINDOW_S nets against it, no take is sent, and the item sits in our pack while
+            -- the server's container still holds it (the mirror of the refused put below).
+            local watch = op.obj and containerWatch[op.obj.id]
+            if watch and watch.pack and removed > 0 then
+                watch.pack[localId] = math.max(0, (watch.pack[localId] or 0) - removed)
+                if watch.pack[localId] == 0 then watch.pack[localId] = nil end
+            end
         end
     elseif op.op == 'put' then
         -- OT3-278: A REFUSED PUT COMES BACK. The item already left the pack, and the resync below

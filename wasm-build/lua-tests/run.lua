@@ -12114,6 +12114,69 @@ do
   end
 end
 
+-- OT3-529 (review): a REFUSED TAKE takes its +n back out of the pack's baseline. The rebase keeps the
+-- pack's, so without it the undo booked p=-n, a retake inside MATCH_WINDOW_S netted against it, no
+-- take was sent, and the item sat in our pack while the server's container still held it.
+print('OT3-529 a refused take, the resync, then a retake inside the match window: the retake is sent')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, logged, t = {}, {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do
+      out[#out + 1] = { recordId = id, count = n,
+        remove = function(_, k) pack[id] = pack[id] - k; if pack[id] <= 0 then pack[id] = nil end end }
+    end
+    return out
+  end
+  local cw, pending = {}, {}
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = cw, pendingOps = pending,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end, ownCellKeyFn = function() return '0,0' end },
+    worldmp = { toLocal = function(x) return x end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
+    nil, 'return diffContainer', names)
+  local hfn, herr = excerpt(OB, 'handlers.MP_ContainerOpResult = function(data)', '-- Phase 3.7: authoritative full-cell REPLACE',
+    'local handlers = {}', 'return handlers.MP_ContainerOpResult', names)
+  check('diffContainer and MP_ContainerOpResult are where this test expects them', fn ~= nil and hfn ~= nil,
+    tostring(err) .. ' ' .. tostring(herr))
+  if fn and hfn then
+    local diff, refused = fn(), hfn()
+    local obj = { id = 'chest' }
+    cw.chest = { obj = obj, last = { pants = 1 }, pack = { gold = 5 } }
+    local w = cw.chest
+    local function poll(dt) t = t + (dt or 0.1); names.frameNo = names.frameNo + 1; diff(obj, w) end
+    store, pack = { pants = 1 }, { gold = 5 }
+    -- The take: both halves land, the take is reported.
+    store, pack = {}, { pants = 1, gold = 5 }
+    poll()
+    check('the take is reported', #sent == 1 and sent[1] == 'take:pants:1', table.concat(sent, ','))
+    -- Refused ('gone' / 'rolling'): the item leaves the pack again, the resync puts it back in the store.
+    pending[7] = { op = 'take', obj = obj, itemId = 'pants', n = 1 }
+    refused({ opId = 7, ok = false, reason = 'gone' })
+    check('the refused take is undone in the pack and taken out of the pack\'s baseline',
+      pack.pants == nil and (w.pack.pants or 0) == 0, tostring(pack.pants) .. ' ' .. tostring(w.pack.pants))
+    poll() -- a poll before the resync lands: nothing
+    w.last, w.rebase, w.expect, w.expectFrame = nil, true, { pants = 1 }, names.frameNo + 3
+    store = { pants = 1 }
+    poll() -- the rebase poll
+    -- The retake, well inside MATCH_WINDOW_S of the undo.
+    store, pack = {}, { pants = 1, gold = 5 }
+    poll()
+    check('the retake inside the match window IS sent', #sent == 2 and sent[2] == 'take:pants:1',
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+    for _ = 1, 20 do poll() end
+    check('...once, and nothing expires as "not ours"', #sent == 2 and not saidLine(logged, 'not ours'),
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+  end
+end
+
 -- Finding 13: a container watch whose final diff throws was never let go (threw every frame).
 do
   local OB = './openmw/files/data/scripts/mp/objects.lua'
