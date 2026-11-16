@@ -415,7 +415,13 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
 
     if (seg.length === 3) {
       const provider = seg[1] ?? '';
-      if (!isProviderId(provider)) return fail(req, res, 'unknown_provider', provider, clientIp(req));
+      // OT3-624: not a provider = maybe another front-door route (GET /auth/account/export).
+      // Refusing here first answered every such GET with a redirect to the return page, so the
+      // export never ran; offer it to `also` and only then call it an unknown provider.
+      if (!isProviderId(provider)) {
+        if (also && await also(req, res, url)) return true;
+        return fail(req, res, 'unknown_provider', provider, clientIp(req));
+      }
       if (seg[2] === 'start') return startFlow(req, res, url, provider);
       if (seg[2] === 'callback') return callback(req, res, url, provider);
     }
