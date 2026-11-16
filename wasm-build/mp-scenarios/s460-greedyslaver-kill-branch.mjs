@@ -11,10 +11,25 @@
 // non-hostile NPC, a looted item from a unique actor (the quest-item strip must leave the ring),
 // and the per-character journal.
 //
+// OT3-628: WHERE BRALLION IS AT STAGE 10. His own script (brallionScript, Morrowind.esm) runs
+//   if ( GetJournalIndex TG_SS_GreedySlaver >= 10 )
+//       brallion->PositionCell 80,100,140,0 "Sadrith Mora, Fara's Hole in the Wall"
+// so the moment the errand is given he leaves the Great Market for Fara's tavern (and at 50 he is
+// put back). The first version swung at him in 17,4 after writing journal 10: sweep 4 (34ad269c)
+// logged "mpTestHit: no victim for brallion" on every blow, twice, because he was no longer in
+// the loaded grid at all. Not a game bug: the script is client-class (reads-player), the phase
+// tables list the move (phase-refs: c:359946:0, home 17,4, stage tg_ss_greedyslaver:10), and the
+// player at stage 10 is meant to find him in Fara's (OT3-271: the `moved` fact hides him at home
+// and stands him in the destination for that character). The scenario now proves that too: he
+// leaves 17,4 on A's screen, and A walks into Fara's through its door and finds him there.
+//
 // What it proves (one player, A):
 //   1. A has TG_SS_GreedySlaver 10 (quest: hook: the Stacey conversations that give it are
-//      Thieves Guild membership steps not played here) and starts in Sadrith Mora.
-//   2. A kills Brallion (hitn: relay hook) and the body is dead on A's screen.
+//      Thieves Guild membership steps not played here) and starts in Sadrith Mora, where
+//      Brallion stands in the Great Market (17,4) until the journal reads 10.
+//   1b. Brallion's own script moves him to Fara's Hole in the Wall: he leaves 17,4 on A's screen,
+//      A walks in through Fara's door (18,4) and sees him there, near the script's 80,100,140.
+//   2. A kills Brallion (hitn: relay hook) in Fara's and the body is dead on A's screen.
 //   3. A loots exquisite_ring_brallion from the body (loot: hook = the container window's
 //      take): the pack holds exactly one, still one 12 s later, no "container op rejected".
 //   4. A is placed in Stacey's room (mwscript PositionCell, the line MHTransportScript-style
@@ -22,18 +37,19 @@
 //      journal reads 120; A still holds the ring (it was not handed over).
 //   5. THE SERVER'S RECORD (players.db) holds journal 120 and the ring for A.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - Brallion stands in the exterior cell 17,4 within the managed peer's reach and the ring is
-//     on the body in A's engine (the actor strip keeps quest-critical loot; with no
+//   - the stage-10 move (a client-class PositionCell into an interior) is relocated for A, and
+//     the peer holds Fara's when A walks in, and the ring is on the body in A's engine (the actor strip keeps quest-critical loot; with no
 //     content-table.json on a harness server nothing is stripped).
-//   - Sadrith Mora's guards do not kill A before the loot (toughen: +120 health first).
+//   - Fara's patrons and Sadrith Mora's guards do not kill A before the loot (toughen: +120
+//     health first).
 //   - Stacey's "brallion's ring" topic answers 120 once Brallion's death count is 1 (the INFO
 //     whose result is Journal TG_SS_GreedySlaver 120); if another INFO answers the report says so.
 //   - the mwscript: hook runs PositionCell on the dead Brallion's ref (the nearest content ref
 //     of that record).
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, hitUntil } from './_phase.mjs';
-import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, toughen } from './_journey.mjs';
+import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, rowOf } from './_phase.mjs';
+import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, toughen } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -42,6 +58,11 @@ export const timeoutMs = 30 * 60_000;
 const START = '17,4', BRALLION = 'brallion', RING = 'exquisite_ring_brallion', STACEY = 'stacey';
 const QUEST = 'tg_ss_greedyslaver', TOPIC = "brallion's ring";
 const ROOM = 'Vivec, Simine Fralinie: Bookseller', MARK = 'FreedSlavesCounter', MARK_A = 61;
+// OT3-628: where brallionScript puts him at stage 10, and the way in: Fara's door (ex_t_door_01)
+// stands in 18,4 at (147533,39900); `outside` is the tavern exit's own destination (DODT of its
+// in_t_s_plain_door), 160 u from that door, the nearest load door there.
+const FARA = { cell: "Sadrith Mora, Fara's Hole in the Wall", outsideCell: '18,4', outside: { x: 147590, y: 39748, z: 1037 } };
+const FARA_SPOT = { x: 80, y: 100, z: 140 };
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -55,6 +76,16 @@ export default async function run(ctx) {
   await a.cmd(`quest:${QUEST}:10`);
   await a.waitFor(hasExpr('journalEngine', QUEST, 10), STEP, `the journal never read ${QUEST} 10`);
   assert.equal(await countOf(a, RING), 0, 'A starts with the ring');
+
+  // --- 1b. stage 10 sends him to Fara's (brallionScript's PositionCell), for A.
+  await a.waitFor(goneExpr(BRALLION), LONG, `${BRALLION} is still in ${START} on A's screen at ${QUEST} 10 (brallionScript moves him to Fara's)`);
+  await enterDoor(ctx, a, FARA);
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(BRALLION)}]`, LONG,
+    `A does not see ${BRALLION} in ${FARA.cell} at ${QUEST} 10 (the moved fact did not stand him there; cell "${await cellOf(a)}")`);
+  const row = await rowOf(a, BRALLION);
+  const off = Math.hypot(row.x - FARA_SPOT.x, row.y - FARA_SPOT.y);
+  ctx.log(`${BRALLION} in Fara's: ${Math.round(off)} u from the script's spot, puppet=${row.puppet}, n=${row.n}`);
+  assert.ok(off < 800, `${BRALLION} stands ${Math.round(off)} u from where brallionScript put him (${JSON.stringify(row)})`);
   await toughen(ctx, a, 2);
 
   // --- 2. the kill.
