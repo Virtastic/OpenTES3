@@ -105,6 +105,8 @@ summonFriend = false
 # [B6] nameplate level: party | friends | all (ships "party"); friend cue on the plate (ships true).
 plateLevel = "party"
 friendCue = true
+# [OT3-535 decision 4] busy is social only; one unbroken claim shields for at most 10 min (ships 10).
+maxBusyMin = 10
 
 [economy]
 # [B2] traded/dropped/put-away items declared back: observe (ships) | enforce | off.

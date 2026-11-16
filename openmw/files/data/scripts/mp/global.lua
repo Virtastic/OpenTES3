@@ -290,7 +290,6 @@ local isChargenCell = shared.isChargenCell -- the sanctuary objects.lua and the 
 local PUPPET_TEMPLATE_ID = 'villager_00' -- demo NPC record (race "Imperial"), neutral kit
 
 local puppets = {} -- id -> {obj=GameObject, name=string}
-local busyPlayers = {} -- OT3-105: playerId -> true while the server says they are in a menu/dialogue
 -- body object id -> player id: "is this actor a puppet?" is asked for every active actor
 -- several times a second (actors.lua actorsByCell), and a scan of every puppet per actor was
 -- ~1000 binding calls a pass with a crowd of 20 (#159 s177).
@@ -542,7 +541,8 @@ end
 local av = require('scripts.mp.avatars') -- the peer driving the avatars (OT3-238)
 av.init({ puppets = puppets, remoteIdentity = remoteIdentity, applyItemStates = applyItemStates,
     pushEquipmentToPuppet = pushEquipmentToPuppet, kit = kit, ownCellKey = function() return ownCellKeyCache end })
-av.busyOf = function(id) return busyPlayers[id] == true end -- OT3-294: restored after a revive's protection
+-- OT3-535 decision 4: busy is social only, so a revive's protection ends with the avatar not busy
+-- (avatars.lua M.busyOf stays false): no NPC ever spares a player for being in a menu.
 
 -- remove() refused (teleport in flight): retry.remove. NO DEADLINE: giving up after 30 s left
 -- a live, solid, AI-off body standing -- on the peer, usually right where the reconnected
@@ -2231,8 +2231,7 @@ local eventHandlers = {
         -- seq under the stale one -- no reconciliation and no teleport gate for that player.
         av.appliedSeq[data.id] = nil
         av.lastInputSeq[data.id] = nil
-        -- OT3-278: and the rest keyed by player id (a reused id inherited a stale busy flag).
-        busyPlayers[data.id] = nil
+        -- OT3-278: and the rest keyed by player id.
         avatarPhase[data.id] = nil
         av.forgetPlayer(data.id)
         mirrorRoster()
@@ -2542,22 +2541,16 @@ local eventHandlers = {
         pushStatsToPuppet(data.id)
     end,
 
-    -- OT3-105: the server's busy flag for a player (menu/dialogue). The sim peer records it
-    -- here and mirrors it to the engine (mp.setAvatarBusy); actors.cpp skips a busy avatar.
-    -- OT3-278: viewers' nameplate marks (a client only; the peer gets PlayerBusy).
+    -- OT3-278: viewers' nameplate marks (a client only).
     MP_PlayerBusyMarks = function(data)
         if mp.isSystem() then return end
         toPlayer('MP_PlayerBusyMarks', { marks = data.marks or {} })
     end,
-    MP_PlayerBusy = function(data)
-        if type(data.id) ~= 'number' then return end
-        busyPlayers[data.id] = data.busy == true or nil
-        -- The C++ half: actors.cpp skips a busy avatar when choosing who to start a fight with.
-        local p = puppets[data.id]
-        if p and p.obj and p.obj:isValid() then
-            pcall(mp.setAvatarBusy, p.obj, data.busy == true)
-        end
-    end,
+    -- OT3-535 decision 4: BUSY IS SOCIAL ONLY. The server no longer sends PlayerBusy (OT3-105
+    -- made actors.cpp skip a player in a menu as a fresh NPC target: a menu was an
+    -- invulnerability window, OT3-580). An older server's flag is ignored here: it never reaches
+    -- the engine. The engine's avatar-busy switch now serves a revive's protection only (avatars.lua).
+    MP_PlayerBusy = function() end,
 
     -- M2 respawn service: teleport self, then let player.lua revive/refill.
     MP_PlayerResurrect = function(data)

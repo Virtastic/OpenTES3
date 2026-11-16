@@ -7222,14 +7222,16 @@ do
   check('PlaceItem, PlaceItemCell and PlaceAt mark their object; the binding exists',
     select(2, tx:gsub('markScriptPlaced', '')) == 3 and lb:find('api["takeScriptPlaced"]', 1, true) ~= nil)
 end
--- OT3-105 C++ half: peer AI ignores busy players.
-print('global.lua / actors.cpp -- a busy avatar is not picked as a fresh combat target (OT3-105)')
+-- OT3-105 C++ half, narrowed by OT3-535 decision 4: the engine's avatar-busy switch is a revive's
+-- protection only; a player's menu (the server's busy) never reaches the peer's AI.
+print('global.lua / actors.cpp -- a protected avatar is not picked as a fresh combat target; busy is social only (OT3-105, OT3-535 d4)')
 do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local ac = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
   local pp = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
-  check('MP_PlayerBusy mirrors the flag onto the avatar body', gl:find('pcall(mp.setAvatarBusy, p.obj, data.busy == true)', 1, true) ~= nil
+  check('MP_PlayerBusy never reaches the engine (busy is social only)', gl:find('MP_PlayerBusy = function() end,', 1, true) ~= nil
+    and gl:find('setAvatarBusy', 1, true) == nil and gl:find('busyPlayers', 1, true) == nil
     and lb:find('api["setAvatarBusy"]', 1, true) ~= nil)
   local i = ac:find('MWMP::isAvatarBusy(other', 1, true)
   local j = ac:find('engageCombat(actor.getPtr(), other, cachedAllies', 1, true)
@@ -9550,13 +9552,14 @@ do
     check('the stat report skips the frames between the resurrect and the revive\'s hp', (avs.statsHoldUntil[1] or 0) > env.now())
     env.advance(3.2)
     avs.downedTick(env.now())
-    check('the window ends on its own clock; the OT3-105 busy flag is restored', not avs.isProtected(1) and busy[#busy].b == false)
+    check('the window ends on its own clock; the switch goes off', not avs.isProtected(1) and busy[#busy].b == false)
+    -- OT3-535 decision 4: busy is social only, so the switch goes off even for a player in a menu.
     avs.busyOf = function() return true end
     avs.downedRevive(1, { hp = 20, protectMs = 3000 })
     env.advance(3.2)
     avs.downedTick(env.now())
-    check('...restored to busy when the player is in a menu', busy[#busy].b == true)
-    avs.busyOf = function() return false end
+    check('...and stays off for a player in a menu (busy never shields from NPCs)', busy[#busy].b == false)
+    avs.busyOf = nil
     avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
     avs.downedRevive(1, { protectMs = 3000 })
     avs.downedForget(1)
@@ -9581,8 +9584,8 @@ do
     and gl:find('eventHandlers[name] = base and function(data) base(data); fn(data) end or fn', 1, true) ~= nil)
   check('global.lua: AvatarResurrect hands the bars and the window on', gl:find('av.downedRevive(data.id, data)', 1, true) ~= nil)
   check('global.lua: a removed body forgets its flags', gl:find('av.downedForget(id)', 1, true) ~= nil)
-  check('global.lua: the tick runs and the busy flag is readable', gl:find('av.downedTick(now)', 1, true) ~= nil
-    and gl:find('av.busyOf = function(id) return busyPlayers[id] == true end', 1, true) ~= nil)
+  check('global.lua: the tick runs; no busy flag reaches the avatars (OT3-535 decision 4)', gl:find('av.downedTick(now)', 1, true) ~= nil
+    and gl:find('av.busyOf', 1, true) == nil)
   local avsrc = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('avatar.lua: the hit veto checks downed/protected before the pvp policy',
     avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if not pvp.allows(attack.attacker) then return false end', 1, true) ~= nil)
@@ -13277,8 +13280,8 @@ do
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local lw = g:match('MP_PlayerLeaveWorld = function%(data%)(.-)\n    end,') or ''
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
-  check('PlayerLeaveWorld clears busyPlayers, avatarPhase and the avatars rows; actors.lua prunes dead puppet rows',
-    lw:find('busyPlayers[data.id] = nil', 1, true) ~= nil and lw:find('avatarPhase[data.id] = nil', 1, true) ~= nil
+  check('PlayerLeaveWorld clears avatarPhase and the avatars rows; actors.lua prunes dead puppet rows',
+    lw:find('avatarPhase[data.id] = nil', 1, true) ~= nil
       and lw:find('av.forgetPlayer(data.id)', 1, true) ~= nil
       and ac:find('if not (okV and v) then puppetActors[key] = nil end', 1, true) ~= nil)
 end

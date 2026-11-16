@@ -1209,7 +1209,6 @@ local protectSet = {} -- id -> { untilT = realtime, sweptAt = realtime }
 local DOWNED_SLACK_S = 10
 local PROTECT_MAX_S = 10 -- a protectMs beyond this is a bad message, not a rule
 local downedTickAt = 0
-M.busyOf = function() return false end -- global.lua: the OT3-105 busy flag (restored after the window)
 local function downedSafetyS(bleedMs)
     local f = (net.flags and net.flags.downed) or {}
     local bleed = math.max(tonumber(f.bleedMaxMs) or 45000, tonumber(bleedMs) or 0)
@@ -1252,7 +1251,7 @@ local function endProtect(id, why)
     if not protectSet[id] then return end
     protectSet[id] = nil
     local o = bodyOf(id)
-    if o then pcall(mp.setAvatarBusy, o, M.busyOf(id) == true) end
+    if o then pcall(mp.setAvatarBusy, o, false) end -- OT3-535 decision 4: a menu never spares a player from NPCs
     setUnharmed(id, downedSet[id] ~= nil)
     print(string.format('[mp] downed: #%s protection over (%s)', tostring(id), why))
 end

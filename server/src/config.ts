@@ -714,7 +714,7 @@ function parsePresence(t: Tree): NonNullable<Config['presence']> {
     arrivalCapMs: Math.max(graceSec, num('arrivalCapSec', 20, 0, 120)) * 1000,
     pvpShield: optBool(t, 'presence', 'pvpShield', true),
     hiddenMoveCounts: optBool(t, 'presence', 'hiddenMoveCounts', false),
-    maxBusyMs: num('maxBusyMin', 0, 0, 1440) * 60_000,
+    maxBusyMs: num('maxBusyMin', 10, 0, 1440) * 60_000, // OT3-535 decision 4
     plateLevel: plateLevel(optStr(t, 'presence', 'plateLevel', 'party')),
     friendCue: optBool(t, 'presence', 'friendCue', true),
   };

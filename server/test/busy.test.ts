@@ -163,6 +163,16 @@ test('OT3-580: a declared displacement ends busy (window or hidden); tiny jitter
   assert.equal(rig().busy.isBusy(7), false);
 });
 
+test('OT3-535 decision 4: the shipped 10-minute ceiling ends the shield, never the AFK clock or mark', () => {
+  const r = rig(); // PRESENCE_DEFAULTS: maxBusyMs 10 min, afkMs 10 min
+  for (let t = 0; t < 33; t++) { r.busy.set(r.p, true); r.sweep(); r.advance(20_000); } // 11 min in a window, renewed
+  r.busy.set(r.p, true);
+  assert.equal(r.busy.isBusy(7), false, 'past the ceiling: no longer shielded');
+  assert.equal(r.busy.pvpShielded(7), false);
+  assert.equal(r.busy.isAfk(7), true, 'still AFK: quiet in a window for longer than afkMin');
+  assert.equal(r.busy.markOf(7), 'afk');
+});
+
 test('arrival grace: from the door to arrivalGraceMs after the arrival, whatever the fight before; ends on own attack', () => {
   const r = rig();
   r.busy.damaged(r.p);
@@ -204,7 +214,7 @@ test('arrival grace is capped from the start of the load; no announced load, no 
   assert.equal(o.busy.isBusy(7), false);
 });
 
-test('pvpShield = false keeps the NPC rule only', () => {
+test('pvpShield = false: busy shields from nothing (it never shielded from NPCs: OT3-535 decision 4)', () => {
   const r = rig({ pvpShield: false });
   r.busy.set(r.p, true);
   assert.equal(r.busy.isBusy(7), true);
@@ -222,7 +232,10 @@ test('wiring: connection feeds input, visibility, arrival and activity; combat a
   assert.match(ps, /hp\.c < hpBefore\) \{? ?ctx\.onDamaged\?\.\(p\)/); // the combat-linger note shares the branch (braces)
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   assert.match(srv, /busy\.sweep\(\(id\) => roster\.get\(id\)\)/);
-  assert.match(srv, /sendEvent\('PlayerBusy'/);
+  // OT3-535 decision 4: busy is SOCIAL ONLY. The peers are never sent PlayerBusy (their AI
+  // skipped a busy avatar as a fresh target), and the ceiling ships at 10 minutes.
+  assert.doesNotMatch(srv, /sendEvent\('PlayerBusy'/);
+  assert.equal(D.maxBusyMs, 10 * 60_000);
   assert.match(srv, /sendEvent\('PlayerBusyMarks'/);
   assert.match(srv, /pvpShielded: \(id\) => busy\.pvpShielded\(id\)/);
   assert.match(srv, /onAttack: \(p\) => busy\.acted\(p\)/);

@@ -1042,15 +1042,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     plateLevel: config.presence?.plateLevel, friendCue: config.presence?.friendCue,
     partyOf: (a) => { const party = socialStore.partyOf(a); return party ? new Set(party.members) : undefined; },
     friendsOf: (a) => new Set(socialStore.friendsOf(a).map((f) => f.account)) });
-  // OT3-105: busy players (menus, dialogue). The world peer is told every edge.
-  // OT3-278: one presence rule (windows, hidden tab, cell load; core/busy.ts). Every region peer
-  // that may hold an avatar of the player is told; viewers get the nameplate marks.
+  // OT3-105: busy players (menus, dialogue). OT3-278: one presence rule (windows, hidden tab,
+  // cell load; core/busy.ts); viewers get the nameplate marks. OT3-535 decision 4: busy is
+  // SOCIAL ONLY. The peers are no longer sent PlayerBusy, so no NPC spares a player in a menu
+  // (the peer's AI used it to skip a busy avatar as a fresh target).
   const busy = new BusyFlags({
     now: () => Date.now(),
     config: config.presence,
     notify: (p, b) => {
-      const peers = allPeersImpl();
-      for (const peer of peers.length > 0 ? peers : [worldPeerImpl()].filter((x): x is Player => x !== undefined)) peer.peer.sendEvent('PlayerBusy', { id: p.id, busy: b });
       downed?.onBusy(p, b);
       if (config.presence?.pvpShield !== false) pushPvpPairsSoon(); // integration: the peers' PvP table follows the shield
     },

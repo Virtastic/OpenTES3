@@ -1805,8 +1805,9 @@ namespace MWMechanics
                                 // (mechanicsmanagerimp.cpp actorAttacked) had the same blind
                                 // spot and is fixed beside this. See mwmp/puppets.hpp.
                                 const MWWorld::Ptr& other = otherActor.getPtr();
-                                // OT3-105: a player in a menu or dialogue is not picked as a
-                                // fresh target (a fight already running carries on).
+                                // A protected avatar (a revive's window) is not picked as a fresh
+                                // target (a fight already running carries on). A player in a menu
+                                // is (OT3-535 decision 4: busy is social only).
                                 if (MWMP::isAvatarBusy(other.getCellRef().getRefNum()))
                                     continue;
                                 // OT3-208: an actor only sees, and so only picks, actors in its

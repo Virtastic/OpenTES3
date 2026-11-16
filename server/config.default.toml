@@ -219,7 +219,8 @@ hiddenAwaySec = 10
 # at arrivalCapSec after the load starts. Ends on the player's own first attack or cast.
 arrivalGraceSec = 3
 arrivalCapSec = 20
-# false = busy players can still be hit by other players (NPC rule unchanged).
+# false = busy players can still be hit by other players. Busy never shields from NPCs: it is
+# social only (OT3-535 decision 4).
 pvpShield = true
 # true = movement input from a hidden tab ends its busy state. Default false: a key stuck down
 # after alt-tab is honest, so it is only counted (log busy.hidden_input).
@@ -227,7 +228,8 @@ hiddenMoveCounts = false
 # OT3-580: a hard ceiling, in minutes, on one unbroken busy claim (a window renewed, or a hidden
 # tab); past it the player is no longer shielded until the claim ends. 0 = off: AFK marking and
 # [limits] afkKickMin bound it. (A declared move always ends busy, whatever this says.)
-maxBusyMin = 0
+# OT3-535 decision 4: ships 10.
+maxBusyMin = 10
 # OT3-504: who sees another player's level on their nameplate: "party" (party members only),
 # "friends" (party members and friends) or "all" (everyone in view). What a stranger may learn
 # about you is a product call; the default shows it to your party only.

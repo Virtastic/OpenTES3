@@ -5,11 +5,13 @@
 // renewed by the client while it lasts), a hidden tab (ClientVisibility), and a cell load
 // (UiBusy{kind='loading'} at the door, ended by the arrival's PlayerCellChange).
 //
-// WHAT BUSY BUYS (and what it does not):
-//  - NPCs do not START a fight with a busy player (the peer's one flag, PlayerBusy{id,busy} ->
-//    mp.setAvatarBusy; actors.cpp skips such an avatar when picking a new target). A fight that
-//    is already running keeps going: busy is not an escape.
-//  - No PvP damage lands and no duel can be asked (pvpShielded).
+// WHAT BUSY BUYS (and what it does not). OT3-535 decision 4: BUSY IS SOCIAL ONLY.
+//  - It shields from other PLAYERS: no PvP damage lands, no duel can be asked, no trade or
+//    invite reaches them (pvpShielded / isBusy at those call sites).
+//  - It NEVER shields from NPCs: a menu must not be an invulnerability window in a shared world
+//    (OT3-580). The peer is not told (OT3-105's PlayerBusy -> mp.setAvatarBusy, which made
+//    actors.cpp skip a busy avatar as a fresh target, is gone); the engine's avatar-busy switch
+//    is left only for a revive's protection window (avatars.lua).
 //  - Being IN COMBAT cancels it: a player hit, or who attacked/cast, within recentCombatMs is not
 //    busy, whatever the client says. So opening the inventory mid-fight protects nothing.
 //  - Acting cancels it: a client claiming a window while it sends movement or attack input is
@@ -22,8 +24,8 @@
 //  - ARRIVAL GRACE: from the door (loading claim) until arrivalGraceMs after the arrival's
 //    PlayerCellChange, capped at arrivalCapMs from the start, the player is protected even if
 //    they were in a fight before the door. Ends early on their first attack or cast.
-// Every edge of the peer flag is told to the world peer(s) (`notify`); viewers get the marks
-// (`marks`: '…' busy, away, afk) for nameplates.
+// Every edge of the flag is told to `notify` (downed holds, the PvP table; never the peers'
+// NPCs); viewers get the marks (`marks`: '…' busy, away, afk) for nameplates.
 
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
@@ -52,7 +54,7 @@ export interface PresenceConfig {
 export const PRESENCE_DEFAULTS: PresenceConfig = {
   renewMs: 45_000, afkMs: 10 * 60_000, recentCombatMs: 10_000, hiddenAwayMs: 10_000,
   arrivalGraceMs: 3_000, arrivalCapMs: 20_000, pvpShield: true, hiddenMoveCounts: false,
-  maxBusyMs: 0,
+  maxBusyMs: 10 * 60_000, // OT3-535 decision 4: [presence] maxBusyMin = 10
 };
 /** @deprecated the old fixed cap; a claim now lapses after renewMs without renewal. */
 export const BUSY_CAP_MS = PRESENCE_DEFAULTS.renewMs;
@@ -66,7 +68,8 @@ export type BusyMark = 'busy' | 'away' | 'afk';
 
 export interface BusyDeps {
   now(): number;
-  /** Told on every change of the peer flag (to the world peer). */
+  /** Told on every change of the busy flag (the server's PvP table and downed holds; never the
+   *  peer's NPCs: OT3-535 decision 4). */
   notify(player: Player, busy: boolean): void;
   /** The marks viewers draw (full set; sent on change and every 10 s while not empty). */
   marks?(marks: { id: number; mark: BusyMark }[]): void;
@@ -236,14 +239,18 @@ export class BusyFlags {
     return (s.lastHit !== undefined && now - s.lastHit < w) || (s.lastAct !== undefined && now - s.lastAct < w);
   }
   private arriving(s: State, now: number): boolean { return s.arriveUntil !== undefined && now < s.arriveUntil; }
-  private computeBusy(s: State, now: number): boolean {
+  /** `ceiling` false: the claim as made, ignoring [presence] maxBusyMin. The ceiling ends the
+   *  SHIELD (isBusy / pvpShielded / the flag), never the AFK clock or the AFK mark: a player
+   *  quiet in a window past the ceiling is still AFK (OT3-535 decision 4 ships the ceiling at 10
+   *  min, the same as afkMin: with the ceiling on the AFK clock nobody would ever be AFK). */
+  private computeBusy(s: State, now: number, ceiling = true): boolean {
     if (this.arriving(s, now)) return true;
     if (this.inCombat_(s, now)) return false;
     if (s.lastMove !== undefined && now - s.lastMove < ACTING_MS) return false; // acting
     const claimed = this.uiClaimed(s, now) || s.hiddenSince !== undefined;
     if (!claimed) return false;
     // OT3-580: the optional hard ceiling on one unbroken claim (renewals do not restart it).
-    const max = this.cfg.maxBusyMs ?? 0;
+    const max = ceiling ? this.cfg.maxBusyMs ?? 0 : 0;
     return !(max > 0 && s.claimSince !== undefined && now - s.claimSince >= max);
   }
 
@@ -252,12 +259,13 @@ export class BusyFlags {
     if (!s) return;
     const now = this.d.now();
     if (this.uiClaimed(s, now) || s.hiddenSince !== undefined) s.claimSince ??= now; else s.claimSince = undefined;
+    if (this.computeBusy(s, now, false)) s.busySince ??= now; else s.busySince = undefined;
     const b = this.computeBusy(s, now);
-    if (b) s.busySince ??= now; else s.busySince = undefined;
     if (b !== s.flag) { s.flag = b; this.d.notify(p, b); }
   }
 
-  /** The peer flag: NPCs start no fight with this player. */
+  /** Busy (social only, OT3-535 decision 4): trade, invite and duel requests and PvP are held
+   *  off; NPCs are never affected. */
   isBusy(id: number): boolean {
     const s = this.st.get(id);
     return s !== undefined && this.computeBusy(s, this.d.now());
@@ -290,7 +298,7 @@ export class BusyFlags {
   afkSince(id: number): number | undefined {
     const s = this.st.get(id);
     const now = this.d.now();
-    if (!s || !this.computeBusy(s, now) || s.busySince === undefined) return undefined;
+    if (!s || !this.computeBusy(s, now, false) || s.busySince === undefined) return undefined;
     const quietFrom = Math.max(s.busySince, s.lastActivity ?? 0);
     return now - quietFrom >= this.cfg.afkMs ? quietFrom + this.cfg.afkMs : undefined;
   }
@@ -313,8 +321,9 @@ export class BusyFlags {
   }
 
   markOf(id: number): BusyMark | undefined {
-    if (!this.isBusy(id) || this.isArriving(id)) return undefined;
-    if (this.isAfk(id)) return 'afk';
+    if (this.isArriving(id)) return undefined;
+    if (this.isAfk(id)) return 'afk'; // past the maxBusyMin ceiling too (not shielded, still AFK)
+    if (!this.isBusy(id)) return undefined;
     if (this.isAway(id)) return 'away';
     return 'busy';
   }

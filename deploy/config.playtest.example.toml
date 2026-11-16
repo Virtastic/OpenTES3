@@ -159,6 +159,9 @@ summonFriend = false
 # OT3-504 / OT3-535 B6: nameplate level party | friends | all; friend cue on the plate.
 plateLevel = "party"
 friendCue = true
+# OT3-535 decision 4: busy (a menu, a hidden tab) is social only (never shields from NPCs) and
+# one unbroken claim shields from players for at most this many minutes.
+maxBusyMin = 10
 
 # =============================================================================== LEAVE
 # Defaults that are right for the playtest; listed so nobody changes them by accident.
