@@ -225,7 +225,9 @@ test('OT3-544: the pre-flight summary, with the owner-only config read through s
     assert.match(r.stdout, re);
   }
   assert.ok(r.calls.includes('sudo -n true'), 'sudo -n checked');
-  assert.ok(r.calls.some((c) => /^sudo -n test -r \S+config\.toml$/.test(c)), 'config checked through sudo');
+  // 45e552b1: the check is the shell's own test (sudo -n sh -c 'test -r "$1" …' _ <path>), because
+  // /usr/bin/test -r misreports the owner-only config on the play.opentes3.com host.
+  assert.ok(r.calls.some((c) => /^sudo -n sh -c .*test -r .*\S+config\.toml$/.test(c)), 'config checked through sudo');
   // The config file was never made readable: still 000 afterwards, and never printed.
   assert.equal(statSync(join(h.dataDir, 'config.toml')).mode & 0o777, 0);
   assert.doesNotMatch(r.stdout + r.stderr, /s3cret/);
@@ -455,7 +457,7 @@ test('smoke host script: too little host memory refuses before starting anything
 test('OT3-544 G1: the smoke reads an owner-only config through sudo -n, and only pipes it into the scratch volume', skip, () => {
   const r = runSmoke('ok', { sudo: 'sudo', cfgMode: 0o000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.ok(r.calls.some((c) => /^sudo -n test -r \S+config\.toml$/.test(c)));
+  assert.ok(r.calls.some((c) => /^sudo -n sh -c .*test -r .*\S+config\.toml$/.test(c)));
   assert.ok(r.calls.some((c) => /^sudo -n cat -- \S+config\.toml$/.test(c)));
   assert.equal(readFileSync(join(r.dir, 'cfg-copy'), 'utf8'), '[server]\npassword = "s3cret"\n', 'config copied');
   assert.equal(statSync(join(r.dir, 'config.toml')).mode & 0o777, 0, 'mode unchanged');
