@@ -181,3 +181,37 @@ test('hitters named by the peer are fighters; a non-human id is not', () => {
     sharesKill: () => false, isHuman: (id) => id !== 99 });
   assert.deepEqual(k.fightersOf({ recordId: 'rat', cellKey: '0,0', hitters: [3, 99, 4] }).sort(), [3, 4]);
 });
+
+// OT3-616 (s430): A kills, the NPC attacked B (ActorAI combat, and B is its target at death).
+// B never landed a blow: B's journal, global and tally do not move under enforce, and the peer's
+// unattributed copy of the stage goes to A only.
+test('enforce: a bystander the NPC attacked is not a fighter next to a known hitter (s430)', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteTarget('c:9', b.id);
+  h.kills.noteFight('c:9', a.id); // A's relayed hit
+  const kill = { recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: b.id, hitters: [a.id] };
+  assert.ok(!h.kills.fightersOf(kill).includes(b.id), 'B is no fighter');
+  assert.equal(h.kills.tallyCredit(b, kill), false, 'B\'s tally');
+  assert.equal(h.kills.tallyCredit(a, kill), true);
+  h.kills.noteKill(kill);
+  bothReport(h, a, b);
+  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20, 'the killer keeps it');
+  assert.equal(h.docs.get('c2')?.journal?.[QUEST], 10, 'the attacked bystander does not');
+  assert.equal(h.docs.get('c2')?.globals?.[GLOBAL], 0);
+  const p = harness('observe');
+  const pa = p.add(1), pb = p.add(2);
+  p.kills.noteTarget('c:9', pb.id);
+  p.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: pb.id, hitters: [pa.id] });
+  p.quests.handleEvent(p.peer, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
+  assert.equal(p.docs.get('c1')?.journal?.[QUEST], 20);
+  assert.equal(p.docs.get('c2')?.journal?.[QUEST], 10, 'the peer\'s copy is not the attacked bystander\'s');
+});
+
+test('no blow known (a peer without hitters): the humans it targeted are its fighters, as before', () => {
+  const k = new KillEffects({ mode: () => 'enforce', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false });
+  k.noteTarget('c:9', 2);
+  assert.deepEqual(k.fightersOf({ recordId: 'x', cellKey: '0,0', refKey: 'c:9', foe: 3 }).sort(), [2, 3]);
+  k.noteFight('c:9', 4);
+  assert.deepEqual(k.fightersOf({ recordId: 'x', cellKey: '0,0', refKey: 'c:9', foe: 3 }), [4]);
+});

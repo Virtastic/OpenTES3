@@ -844,7 +844,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     hooks.actorKilled({ recordId: kill.recordId, cellKey: kill.cellKey, ...(kill.killerId !== undefined ? { killerId: kill.killerId } : {}), witnesses: kill.witnesses });
   };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
-  world.onFight = (refKey, playerId) => killEffects.noteFight(refKey, playerId); // OT3-319 assists
+  world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {

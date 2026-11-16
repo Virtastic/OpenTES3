@@ -704,7 +704,8 @@ export class WorldState {
    *  the killer, the party sharing it and, OT3-319 assists, who fought it; [sharing]
    *  killEffectCheck decides what happens to a bystander.) Unset = every witness, as before. */
   tallyCredit?: (p: Player, kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => boolean;
-  /** OT3-319: an actor's holder says it now fights this player (ActorAI combat): an assist. */
+  /** OT3-319: an actor's holder says it now fights this player (ActorAI combat). OT3-616: only a
+   *  fighter of its death when no human is known to have landed a blow (killeffects noteTarget). */
   onFight?: (refKey: string, playerId: number) => void;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must

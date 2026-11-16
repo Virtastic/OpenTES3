@@ -67,10 +67,23 @@ test('enforce: a melee co-fighter the peer names in `hitters` gets the tally', a
   const s = await scene(t, 'enforce');
   s.peer.sendEvent('ActorAI', { cellKey: '0,0', epoch: s.epoch, ref: REF, combat: s.killer.playerId });
   s.peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: s.epoch, ref: REF, killerPlayerId: s.peer.playerId, deathNo: 1,
-    killedRecordId: 'smuggler', hitters: [s.watcher.playerId] });
+    killedRecordId: 'smuggler', hitters: [s.killer.playerId, s.watcher.playerId] });
   s.peer.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
   for (const c of [s.killer, s.watcher, s.far]) await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
   assert.equal(tallies(s.killer), 1);
   assert.equal(tallies(s.watcher), 1, 'the co-fighter the NPC never targeted');
   assert.equal(tallies(s.far), 0);
+});
+
+// OT3-616 (s430): the NPC attacked the watcher, but only the killer's blows landed. Being
+// attacked is not fighting: the watcher gets no tally under enforce.
+test('enforce: a witness the NPC attacked gets no tally when the killer\'s blows are known', async (t) => {
+  const s = await scene(t, 'enforce');
+  s.peer.sendEvent('ActorAI', { cellKey: '0,0', epoch: s.epoch, ref: REF, combat: s.watcher.playerId });
+  s.peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: s.epoch, ref: REF, killerPlayerId: s.peer.playerId, deathNo: 1,
+    killedRecordId: 'smuggler', hitters: [s.killer.playerId] });
+  s.peer.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
+  for (const c of [s.killer, s.watcher, s.far]) await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+  assert.equal(tallies(s.killer), 1);
+  assert.equal(tallies(s.watcher), 0, 'attacked, never landed a blow: a bystander');
 });

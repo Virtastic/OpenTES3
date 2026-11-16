@@ -332,13 +332,14 @@ test('4: tally: no human killer (a guard, a fall, the peer as holder): every wit
 
 // ---------------------------------------------------------------- 5. assists
 
-test('5: enforce: a non-party co-fighter (hit it, or it targeted them) keeps the stage; a mere witness does not', () => {
+test('5: enforce: a non-party co-fighter (hit it; OT3-616: being targeted only when no blow is known) keeps the stage; a mere witness does not', () => {
   const h = harness({ mode: 'enforce' });
   const a = h.add(1), helper = h.add(2), watcher = h.add(4), far = h.add(3, '30,30');
   h.kills.noteFight('c:9', helper.id); // helper's spell landed on it
-  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id }); // the peer reported it
+  // the peer reported it: A's own blows (hitters), A its target at death
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id, hitters: [a.id] });
   for (const p of [a, helper, watcher, far]) h.quests.handleEvent(p, 'JournalEntry', ev({ questId: QUEST, index: 20 }));
-  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20, 'the target at death');
+  assert.equal(h.docs.get('c1')?.journal?.[QUEST], 20, 'the killer (its blows)');
   assert.equal(h.docs.get('c2')?.journal?.[QUEST], 20, 'the assist');
   assert.equal(h.docs.get('c4')?.journal?.[QUEST], 10, 'the witness');
   assert.equal(h.docs.get('c3')?.journal?.[QUEST], 20, 'cannot see the death: not its bystander');
@@ -364,7 +365,7 @@ test('5: both orders: the helper\'s report before the killer\'s, and the tally f
   const h = harness({ mode: 'enforce' });
   const a = h.add(1), b = h.add(2), w = h.add(3);
   h.kills.noteFight('c:9', b.id);
-  const kill = { recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id };
+  const kill = { recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', foe: a.id, hitters: [a.id] };
   assert.equal(h.kills.tallyCredit(b, kill), true, 'assist: tally');
   assert.equal(h.kills.tallyCredit(w, kill), false, 'witness: no tally under enforce');
   h.kills.noteKill(kill);

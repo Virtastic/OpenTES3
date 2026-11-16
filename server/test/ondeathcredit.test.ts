@@ -100,6 +100,36 @@ test('OnDeath is the fighter\'s: a bystander in the same cell is not granted; no
   assert.equal(forRef(near, REF), 0, 'the fighter gets it exactly once (waitEvent took the one)');
 });
 
+// OT3-616 (s430): a hostile NPC swung at the bystander (ActorAI combat), the killer's blows
+// are the peer's `hitters`. Being attacked is not fighting: the bystander gets no OnDeath.
+test('OnDeath: a bystander the NPC attacked is not a fighter when the killer\'s blows are known', async (t) => {
+  const { server, peer, epoch, near } = await scene(t, true);
+  const side = await TestClient.connect(server.port);
+  t.after(() => side.close());
+  side.playerId = (await side.joinAsNew('Side')).playerId;
+  await side.waitEvent('JournalSync');
+  side.sendCellChange('0,0', 0, 0, 0);
+  await side.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === '0,0');
+  // She targets Side (and is still on Side at her death); Near kills her.
+  peer.sendEvent('ActorAI', { cellKey: '0,0', epoch, ref: REF, combat: side.playerId });
+  await near.waitEvent('ActorAI', (v) => (v as { combat?: unknown }).combat === side.playerId);
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: REF, killerPlayerId: peer.playerId, deathNo: 1,
+    killedRecordId: 'smuggler', hitters: [near.playerId] });
+  await near.waitEvent('ActorOnDeath');
+  await side.waitEvent('ActorDeath');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(count(side, 'ActorOnDeath'), 0, 'the attacked bystander is not granted the killer\'s OnDeath');
+  // Nobody landed a blow (a peer without `hitters`): the one it fought is still its fighter.
+  const REF3 = { __refnum: { index: 44, contentFile: 0 } };
+  peer.sendEvent('ActorAI', { cellKey: '0,0', epoch, ref: REF3, combat: side.playerId });
+  await near.waitEvent('ActorAI', (v) => JSON.stringify((v as { ref?: unknown }).ref) === JSON.stringify(REF3));
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: REF3, killerPlayerId: peer.playerId, deathNo: 1, killedRecordId: 'smuggler' });
+  await side.waitEvent('ActorOnDeath', (v) => JSON.stringify((v as { ref?: unknown }).ref) === JSON.stringify(REF3));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(near.inbox.events.filter((e) => e.name === 'ActorOnDeath' && JSON.stringify((e.value as { ref?: unknown }).ref) === JSON.stringify(REF3)).length, 0,
+    'with no blow known, the target owns it and the watcher does not');
+});
+
 test('deathOwners: fighters, a summon\'s owner and the party sharing the kill own it; bystanders never (any mode)', async () => {
   const { KillEffects } = await import('../src/core/killeffects');
   const killer = fake(1, '0,0'), mate = fake(2, '0,0'), summoner = fake(3, '0,0'), stranger = fake(4, '0,0');

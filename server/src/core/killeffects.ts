@@ -29,6 +29,13 @@
 // spells, test hooks) within ASSIST_MS. No fighter = the witness rule. The peer also names, with
 // the death (ActorDeath `hitters`), every player whose avatar, summon or follower landed a blow in
 // the last 30 s, so a melee co-fighter the NPC never targeted, and a summon's kill, are fighters.
+//
+// OT3-616: BEING ATTACKED IS NOT FIGHTING. A hostile NPC targets whoever is in the room, so the
+// targeting proxy (ActorAI combat, the target at death) made the bystander it swung at an owner
+// of the death: s430's B, who never touched Odaishah, got the writ's stage 90, the tally and the
+// OnDeath grant. The blows are now known (the peer's `hitters`, relayed hits), so a target counts
+// only when NO human is known to have landed one (degraded attribution: a peer without
+// `hitters`); next to a known hitter it is a bystander like any other witness.
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { cellsVisible } from './movement';
@@ -58,6 +65,7 @@ export interface KillInfo { recordId: string; cellKey: string; killerId?: number
 // target, and anyone who hit it or was its target within ASSIST_MS. Empty = no human killer
 // known (a guard, a fall, and -- ActorDeath names the HOLDER -- most peer-held deaths).
 interface Death { recordId: string; cellKey: string; fighters: number[]; at: number }
+type Recent = Map<string, Map<number, number>>;
 
 export class KillEffects {
   static WINDOW_MS = 15_000;
@@ -65,37 +73,55 @@ export class KillEffects {
   static ASSIST_MS = 30_000;
   private static readonly MAX = 256;
   private deaths: Death[] = [];
-  // refKey -> human id -> when they last hit it or it last targeted them.
-  private fights = new Map<string, Map<number, number>>();
+  // refKey -> human id -> when they last landed a relayed hit on it (combat.ts).
+  private fights: Recent = new Map();
+  // OT3-616: refKey -> human id -> when it last targeted them (ActorAI combat). Weak evidence.
+  private targets: Recent = new Map();
 
-  /** OT3-319: `playerId` hit actor `refKey` (combat.ts) or became its combat target (ActorAI). */
+  /** OT3-319: `playerId` landed a harmful hit on actor `refKey` (combat.ts actorHit). */
   noteFight(refKey: string, playerId: number, now = Date.now()): void {
+    this.note(this.fights, refKey, playerId, now);
+  }
+
+  /** OT3-616: actor `refKey` made `playerId` its combat target (ActorAI). A fighter only when
+   *  no human is known to have landed a blow on it (fightersOf). */
+  noteTarget(refKey: string, playerId: number, now = Date.now()): void {
+    this.note(this.targets, refKey, playerId, now);
+  }
+
+  private note(map: Recent, refKey: string, playerId: number, now: number): void {
     if (this.ctx.mode() === 'off' || (this.ctx.isHuman && !this.ctx.isHuman(playerId))) return;
-    let m = this.fights.get(refKey);
+    let m = map.get(refKey);
     if (!m) {
-      if (this.fights.size >= 4096) this.pruneFights(now);
-      this.fights.set(refKey, (m = new Map()));
+      if (map.size >= 4096) KillEffects.pruneRecent(map, now);
+      map.set(refKey, (m = new Map()));
     }
     m.set(playerId, now);
   }
 
-  private pruneFights(now: number): void {
-    for (const [k, m] of this.fights) {
+  private static pruneRecent(map: Recent, now: number): void {
+    for (const [k, m] of map) {
       for (const [id, at] of m) if (now - at > KillEffects.ASSIST_MS) m.delete(id);
-      if (m.size === 0) this.fights.delete(k);
+      if (m.size === 0) map.delete(k);
     }
   }
 
-  /** The humans credited with fighting this death (see Death.fighters). */
+  /** The humans credited with fighting this death (see Death.fighters): those who dealt it
+   *  damage; the ones it merely targeted only when nobody is known to have (OT3-616). */
   fightersOf(kill: KillInfo, now = Date.now()): number[] {
     const out = new Set<number>();
     const human = (id: number | undefined): id is number => id !== undefined && (this.ctx.isHuman?.(id) ?? true);
+    const recent = (map: Recent) => {
+      for (const [id, at] of (kill.refKey !== undefined ? map.get(kill.refKey) : undefined) ?? []) {
+        if (now - at <= KillEffects.ASSIST_MS) out.add(id);
+      }
+    };
     if (human(kill.killerId)) out.add(kill.killerId);
-    if (human(kill.foe)) out.add(kill.foe);
     for (const id of kill.hitters ?? []) if (human(id)) out.add(id);
-    for (const [id, at] of (kill.refKey !== undefined ? this.fights.get(kill.refKey) : undefined) ?? []) {
-      if (now - at <= KillEffects.ASSIST_MS) out.add(id);
-    }
+    recent(this.fights);
+    if (out.size > 0) return [...out];
+    if (human(kill.foe)) out.add(kill.foe);
+    recent(this.targets);
     return [...out];
   }
 
@@ -111,7 +137,7 @@ export class KillEffects {
     if (this.ctx.mode() === 'off') return;
     this.prune(now);
     this.deaths.push({ recordId: kill.recordId.toLowerCase(), cellKey: kill.cellKey, fighters: this.fightersOf(kill, now), at: now });
-    if (kill.refKey !== undefined) this.fights.delete(kill.refKey);
+    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); }
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 
