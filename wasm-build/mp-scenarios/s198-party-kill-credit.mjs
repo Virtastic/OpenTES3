@@ -22,7 +22,16 @@
 //      stage) HELPER_GOLD = 40; B's journal stays without the quest, C's stays at 30.
 //   4. PARTY CREDIT (OT3-90 creditParty): A advances to 40, past C: C's own journal moves to 40
 //      (C is behind and already on the quest), and C is not paid for it.
-//   5. DAILY CAP (OT3-91 HELPER_DAILY_CAP 600): B is paid 60 per stage until 600, then nothing.
+//   5. DAILY CAP (OT3-91 HELPER_DAILY_CAP 600): B is paid 60 per stage until 600, then nothing,
+//      while C (40 a stage, under its own cap) is still paid for the stage B gets nothing for.
+//
+// EVERY STAGE WRITTEN HERE IS ONE THE RETAIL CONTENT HAS (OT3-659). Helper gold is paid only for
+// a stage the quest tables list (OT3-584: an alt writing made-up indexes farmed it), and the
+// sweep runs with the real tables (HARNESS_PHASE_TABLES=auto). The cap step used to count
+// ms_lookout up 50, 60, ... 110: that quest stops at 40 then 100, so release sweep 5 failed
+// "stage 50: B should be paid 60, got 0" with the server doing exactly what it should. The cap
+// is now walked on a second real quest neither helper is on. server/test/s198-stage-plan.test.ts
+// replays the exports below against the retail stage lists.
 //
 // Supersedes s111-loot-the-kill, whose "first take wins, the corpse empties for everyone" is
 // exactly what OT3-82 removed (RETIRED.md).
@@ -33,19 +42,24 @@ import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.m
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 30 * 60_000; // three retail clients, a real fight and eleven quest stages
+export const timeoutMs = 30 * 60_000; // three retail clients, a real fight and thirteen quest stages
 const SPOT = '-12500,-53100,512'; // inside -2,-7 (s111); C waits in Seyda Neen (-2,-9), not visible from it
-const QUEST = 'ms_lookout';
+export const QUEST = 'ms_lookout'; // Fargoth's Hiding Place: stages 10 20 30 40 100
+export const HELPED_STAGES = [20, 40]; // sections 3 and 4: what A writes on QUEST with the party beside it
+// Section 5. The Drunken Bounty Hunter: 10 20 30 40 50 60 65 70 80 90 100 110 120 130 140. B has
+// 120 from sections 3-4, so eight stages take it to the cap exactly; the ninth is the capped one.
+export const CAP_QUEST = 'mv_bountyhunter';
+export const CAP_STAGES = [10, 20, 30, 40, 50, 60, 65, 70, 80];
 const GOLD = 'gold_001';
 const HELPER_GOLD = 40, MENTOR_BONUS = 20, DAILY_CAP = 600; // core/helperrewards.ts
 const MENTOR_LEVEL = 10; // core/chat.ts MENTOR_MIN_LEVEL
 
 const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
 const containerOf = async (c, netId) => (JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'))[`n:${netId}`]) || null;
-const stageExpr = (stage) =>
-  `Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v===${stage})`;
-const stageOf = async (c) => {
-  for (const [k, v] of Object.entries(JSON.parse(await c.eval('window.omw.state.journalEngine||"{}"')))) if (k.toLowerCase() === QUEST) return v;
+const stageExpr = (stage, quest = QUEST) =>
+  `Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(quest)}&&v===${stage})`;
+const stageOf = async (c, quest = QUEST) => {
+  for (const [k, v] of Object.entries(JSON.parse(await c.eval('window.omw.state.journalEngine||"{}"')))) if (k.toLowerCase() === quest) return v;
   return undefined;
 };
 // "<record>=<n>": the character's own server tally for the last record it was told about.
@@ -202,23 +216,35 @@ export default async function run(ctx) {
   assert.equal(await countOf(c, GOLD), goldC, 'C was credited the stage and must not also be paid for it');
   ctx.log(`ok: C credited to 40 by the party; B paid ${paidB} so far`);
 
-  // --- 5. the daily cap: keep paying B 60 a stage until 600, then nothing.
-  let stage = 40;
+  // --- 5. the daily cap: keep paying B 60 a stage until 600, then nothing. On CAP_QUEST, which
+  // neither helper is on, so each is a helper at every stage (B 60 as a mentor, C 40) and nobody
+  // is credited a journal entry. Real stages only (OT3-659, the header).
+  const capStages = [...CAP_STAGES];
+  const writeCap = async () => {
+    const stage = capStages.shift();
+    await a.cmd(`quest:${CAP_QUEST}:${stage}`);
+    await a.waitFor(stageExpr(stage, CAP_QUEST), STEP, `A reached ${CAP_QUEST} ${stage}`);
+    return stage;
+  };
   while (paidB + HELPER_GOLD + MENTOR_BONUS <= DAILY_CAP) {
-    stage += 10;
-    await a.cmd(`quest:${QUEST}:${stage}`);
-    await a.waitFor(stageExpr(stage), STEP, `A reached ${stage}`);
+    assert.ok(capStages.length > 1, `CAP_STAGES ran out before the cap (B paid ${paidB}); one more is needed for the capped stage`);
+    const stage = await writeCap();
     const g = await goldAfter(ctx, b, goldB, HELPER_GOLD + MENTOR_BONUS);
-    assert.equal(g - goldB, HELPER_GOLD + MENTOR_BONUS, `stage ${stage}: B should be paid ${HELPER_GOLD + MENTOR_BONUS}, got ${g - goldB}`);
-    paidB += g - goldB; goldB = g;
+    assert.equal(g - goldB, HELPER_GOLD + MENTOR_BONUS, `${CAP_QUEST} ${stage}: B should be paid ${HELPER_GOLD + MENTOR_BONUS}, got ${g - goldB}`);
+    const gc = await goldAfter(ctx, c, goldC, HELPER_GOLD);
+    assert.equal(gc - goldC, HELPER_GOLD, `${CAP_QUEST} ${stage}: C should be paid ${HELPER_GOLD}, got ${gc - goldC}`);
+    paidB += g - goldB; goldB = g; goldC = gc;
   }
   ctx.log(`B has been paid ${paidB} today (cap ${DAILY_CAP})`);
-  stage += 10;
-  await a.cmd(`quest:${QUEST}:${stage}`);
-  await a.waitFor(stageExpr(stage), STEP, `A reached ${stage}`);
-  await c.waitFor(stageExpr(stage), STEP, `C credited to ${stage}`); // the stage went through: the party pass ran
+  const over = await writeCap();
+  // C is far under its own cap, so its 40 shows the party pass ran for this stage too.
+  const gcOver = await goldAfter(ctx, c, goldC, HELPER_GOLD);
+  assert.equal(gcOver - goldC, HELPER_GOLD, `${CAP_QUEST} ${over}: C (under its cap) should still be paid ${HELPER_GOLD}, got ${gcOver - goldC}`);
   await ctx.sleep(4_000);
   assert.equal(await countOf(b, GOLD), goldB, `the daily cap (${DAILY_CAP}) must stop the helper gold`);
+  for (const [x, label] of [[b, 'B'], [c, 'C']]) {
+    assert.equal(await stageOf(x, CAP_QUEST), undefined, `helper gold put a quest ${label} never started into ${label}'s journal`);
+  }
   ctx.log('ok: the daily cap held');
 
   const errs = a.luaErrors().concat(b.luaErrors(), c.luaErrors());
