@@ -79,7 +79,10 @@ test('#359 an active effect needs a source the player has, and adds are budgeted
   await fence(c, peer);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'an unknown source reached the avatar');
   // OT3-278 (false-positives F13): not silent: the client is told, and staff see it on the roster.
-  assert.ok(c.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'active_spell_unknown'), 'the client was not told');
+  // The Refused rides c's socket and the fence was seen on the peer's: two sockets have no order
+  // between them, so the fence does not prove the Refused has ARRIVED (it was sent first). Waited for.
+  await c.waitEvent('Refused', (v) => (v as { what?: string }).what === 'active_spell_unknown')
+    .catch(() => assert.fail('the client was not told'));
   const ov = await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as
     { players: { account: string; refusals: { check: string }[] }[] };
   assert.ok(ov.players.find((p) => p.account === 'mage')?.refusals.some((r) => r.check === 'active_spell_unknown'), 'not on the staff roster');
@@ -251,8 +254,9 @@ test('a respawn move is explained after resurrectedAt clears; a refused jump cor
   a.inbox.stateBatches.length = 0;
   a.sendCellChange('0,0', 3000, 3000, 0);
   await fence(a, b);
-  assert.ok(a.inbox.stateBatches.some((sb) => sb.entries.some((e) => e.id === a.playerId && Math.abs(e.pose.x - 3000) < 1 && Math.abs(e.pose.y) < 1)),
-    'the refused jump did not send the owner back to the spot the server holds');
+  // The correction rides a's socket and the fence was seen on b's (no order between two sockets): waited for.
+  await a.waitUntil(() => a.inbox.stateBatches.some((sb) => sb.entries.some((e) => e.id === a.playerId && Math.abs(e.pose.x - 3000) < 1 && Math.abs(e.pose.y) < 1)),
+    'the snap-back').catch(() => assert.fail('the refused jump did not send the owner back to the spot the server holds'));
 });
 
 // #362 spellbook half: pins playerstate.ts handleSpellbook's byAccount check (commit 56e147e1) --
