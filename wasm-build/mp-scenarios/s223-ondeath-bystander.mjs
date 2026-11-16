@@ -28,6 +28,13 @@
 // peer every ~16 s and the settlement respawn put them back in the same water. They are snapped
 // onto the walkway at the south-west trapdoor's landing (1744,1168,96), beside three rats.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time.
+// OT3-607 (sweep 4, 34ad269c, failed twice on "the server logged a rat kill"): with the class table
+// off the PEER ran eb_pestScript too, read its own fresh-game journal (EB_Pest 0) and disabled
+// the rats the phase view had just stood up for EB_Pest 20. Out of the scene, the peer streamed
+// nothing for them, A's first hit killed rat 0x106b8b4 silently (no ActorDeath, so no world.kill)
+// and A struck that "standing" corpse for 150 s (peer: hp=0 dead=true on every hit). The engine
+// now skips a peer script's self Enable/Disable of a phase-tagged ref; the peer drops a hit on a
+// disabled body. Needs the engine/peer rebuild (miscextensions.cpp, combat.lua).
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP, hitUntil, realTables, srvEvents, waitSrv } from './_phase.mjs';
 

@@ -14415,6 +14415,45 @@ do
   end
 end
 
+-- ===================================================== OT3-607: no hit on a body out of the scene
+-- s223: the peer's own eb_pestScript disabled the Underworks rats the phase view had stood up, and
+-- every relayed hit killed a disabled body (hp=0 dead=true) that actors.lua never streams: no
+-- ActorDeath, no world.kill, and the clients struck the "standing" rat for 150 s.
+print('combat.lua -- OT3-607: the peer drops a hit on a disabled body; the engine skips a peer self toggle of a phased ref')
+do
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({
+    playerFn = function() return nil end, ownIdFn = function() return 1 end,
+    puppetObjOf = function() return nil end, epochOf = function() return 7 end,
+    isHolderOf = function() return true end, cellKeyOfObj = function() return 'vivec, telvanni underworks' end,
+    isPvpEnabled = function() return true end,
+  })
+  local hits = {}
+  local function rat(enabled)
+    return { recordId = 'rat_telvanni_unique', id = enabled and 'r1' or 'r2', enabled = enabled, cell = {},
+      isValid = function() return true end,
+      sendEvent = function(self, name, info) hits[#hits + 1] = { obj = self, name = name, info = info } end }
+  end
+  local off, on = rat(false), rat(true)
+  combat.handlers.MP_CombatHit({ target = { ref = off, cellKey = 'vivec, telvanni underworks', epoch = 7 },
+    damage = { health = 80 }, successful = true, attackerId = 2 })
+  check('a hit on a disabled body is not applied on the peer', #hits == 0, tostring(#hits))
+  local said = false
+  for _, l in ipairs(env.calls.prints) do if l:find('dropped: body disabled', 1, true) then said = true end end
+  check('and the CombatHit line says why', said)
+  combat.handlers.MP_CombatHit({ target = { ref = on, cellKey = 'vivec, telvanni underworks', epoch = 7 },
+    damage = { health = 80 }, successful = true, attackerId = 2 })
+  check('a hit on an enabled body lands as before', #hits == 1 and hits[1].obj == on and hits[1].name == 'Hit')
+  -- A player client (not the peer) never applies this rule: it holds no cells.
+  local cpp = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
+  check('OpEnable/OpDisable skip an implicit (self) toggle of a phase-tagged ref on the peer',
+    cpp:find('if (R::implicit && peerPhaseGated(ptr))', 1, true) ~= nil
+      and cpp:find('ptr = R()(runtime);\n                    if (peerPhaseGated(ptr))', 1, true) ~= nil
+      and cpp:find('MWMP::isSimPeer() && ptr.isInCell()\n                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) != 0', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

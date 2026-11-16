@@ -73,6 +73,7 @@
 #include "../mwmechanics/spellcasting.hpp"
 
 #include "../mwrender/animation.hpp"
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "interpretercontext.hpp"
@@ -269,6 +270,23 @@ namespace MWScript
             }
         };
 
+        // OT3-607: ON THE SIM PEER A PHASE-TAGGED REF'S PRESENCE IS THE SERVER'S PHASE VIEW. The peer
+        // runs one copy of a phased cell for every phase (mwmp/phases.hpp): a ref tagged with phase
+        // keys stands because some character's facts put it there (WorldCellState enabled +
+        // phaseRefs). A local script that gates its OWN object on the journal (eb_pestScript:
+        // "if GetJournalIndex EB_Pest < 20: Disable") reads the peer's dummy player, whose journal
+        // is a fresh game's, so with [sharing] scriptClasses off it disabled the Underworks rats
+        // the frame after the view stood them up for the EB_Pest 20 phase. Disabled, they left the
+        // scene: no pose stream, no death edge (actors.lua), a hit killed the body silently (no
+        // ActorDeath, no world.kill) and every client kept swinging at a corpse it saw standing
+        // (s223). Such a self toggle is skipped while the ref is tagged; untagged (no phase holds
+        // it apart) the script runs as vanilla, and an explicit `x->Disable` is unchanged.
+        static bool peerPhaseGated(const MWWorld::Ptr& ptr)
+        {
+            return !ptr.isEmpty() && MWMP::isSimPeer() && ptr.isInCell()
+                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) != 0;
+        }
+
         template <class R>
         class OpEnable : public Interpreter::Opcode0
         {
@@ -276,6 +294,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (R::implicit && peerPhaseGated(ptr))
+                    return;
                 MWBase::Environment::get().getWorld()->enable(ptr);
             }
         };
@@ -305,6 +325,8 @@ namespace MWScript
                 else
                 {
                     ptr = R()(runtime);
+                    if (peerPhaseGated(ptr))
+                        return;
                 }
                 MWBase::Environment::get().getWorld()->disable(ptr);
             }

@@ -316,6 +316,15 @@ local function resolveVictim(data)
     if target.net ~= nil and deps.objOfNet then obj = deps.objOfNet(target.net) end
     -- OT3-268: the server routed a hit from a viewer in a variant's phase to that variant.
     if data.vphase ~= nil then obj = variants.resolve({ ref = obj, vphase = data.vphase }) end
+    -- OT3-607: never a DISABLED body on the peer. It is out of the scene: not in activeActors, so
+    -- actors.lua streams nothing for it and never sees its death edge. The Hit still drove its
+    -- health to 0 (s223: the Underworks rats a peer script had disabled), and the kill was
+    -- silent -- no ActorDeath, no world.kill -- while every client went on striking the body
+    -- it saw standing. The hit is dropped instead; the CombatHit line says why.
+    if obj and mp.isSystem() then
+        local okE, on = pcall(function() return obj.enabled end)
+        if okE and on == false then return nil, 'disabled' end
+    end
     if obj and obj:isValid() and deps.isHolderOf(deps.cellKeyOfObj(obj)) then
         return obj
     end
@@ -325,7 +334,13 @@ end
 combat.handlers = {}
 
 combat.handlers.MP_CombatHit = function(data)
-    local victim = resolveVictim(data)
+    local victim, why = resolveVictim(data)
+    if why then
+        local t = data.target or {}
+        print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s dropped: body %s (out of the scene)',
+            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey), why))
+        return
+    end
     if mp.isSystem() then
         local t = data.target or {}
         -- hp and whether its scripts run (active): "resolved" alone could not tell a hit that
