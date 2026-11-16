@@ -65,6 +65,12 @@ export default async function run(ctx) {
     await b.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${b0.b + 58}`, STEP, "B's max rose");
     await b.cmd(`sethp:${b0.b + 60}`);
     await b.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${b0.b + 50}`, STEP, "B's pool filled"); }
+  // B's deaths on the server (server.ts PlayerDeath -> player.death): since OT3-524 a peer-ruled
+  // harness world respawns at Seyda Neen's start, the very spot B snaps back to below, so where B
+  // stands no longer tells a drowned B from a living one. The server's count does.
+  const deathsOfB = () => String(ctx.serverLogTail(400_000)).split(String.fromCharCode(10))
+    .filter((l) => l.includes('"event":"player.death"') && l.includes(`"name":${JSON.stringify(b.name)}`)).length;
+  const bDeaths0 = deathsOfB();
   await b.cmd(`snapto:${SEABED.x + 300},${SEABED.y},${SEABED.z}`);
   await b.waitFor('JSON.parse(window.omw.state.pose||"{}").z < -250', STEP, 'B is at the sea spot');
   // ONE KILL A FRAME: a kill lands at the END of the frame, so six in one frame all went to the
@@ -106,8 +112,9 @@ export default async function run(ctx) {
 
   await b.cmd('snapto:-12288,-69632,87'); // back onto land (the retail start), as A does after the hold
   await b.waitFor('JSON.parse(window.omw.state.pose||"{}").z > 0', STEP, 'B is back on land');
-  { const bp = await pose(b); // ON LAND AT THE START, not respawned somewhere dry after dying
-    assert.ok(Math.hypot(bp.x + 12288, bp.y + 69632) < 1024, `B is not back at the start (${bp.x.toFixed(0)},${bp.y.toFixed(0)}): it died at the sea spot`); }
+  { const bp = await pose(b); // ON LAND AT THE START, and alive: it did not die at the sea spot
+    assert.ok(Math.hypot(bp.x + 12288, bp.y + 69632) < 1024, `B is not back at the start (${bp.x.toFixed(0)},${bp.y.toFixed(0)})`);
+    assert.equal(deathsOfB() - bDeaths0, 0, 'B died at the sea spot (player.death on the server): the clearing ran on a drowning body'); }
   await ctx.sleep(4_000); // the deaths travel client -> server -> peer
   const start = await bars(a);
   await a.cmd(`snapto:${SEABED.x},${SEABED.y},${SEABED.z}`);
