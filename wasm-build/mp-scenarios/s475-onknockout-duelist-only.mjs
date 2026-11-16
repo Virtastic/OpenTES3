@@ -13,7 +13,12 @@
 // (OnDeath, GetHealth < 50) are not reached: the blows are hand-to-hand (fatigue only).
 //   1. A and B are both set to HR_HonorChallenge 50 (quest: hook) and stand in the manor;
 //   2. A punches him down (hitnfat: relay hook);
-//   3. the server granted OnKnockout to A, never to B; A's journal reaches 70;
+//   3. the server granted OnKnockout to A, never to B; A's journal reaches 70, or 80: the
+//      OnKnockout branch ends in ForceGreeting, and Ondres's greeting INFO for HR_HonorChallenge
+//      == 70 ("You fight pretty well for a Redoran...") runs `Journal HR_HonorChallenge 80` +
+//      Goodbye within the same frames, so a poll rarely sees 70 itself (at 1e15ed9f A was
+//      granted, took it, and sat at 80 while this waited for exactly 70). 80 is only reachable
+//      from 70, so either proves the script read OnKnockout;
 //   4. B's stays at 50 over the next 10 s.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time (needs an engine + peer bake).
 import assert from 'node:assert/strict';
@@ -65,11 +70,12 @@ export default async function run(ctx) {
   assert.ok(!to.some((x) => String(x).startsWith('ko-b')), `B (a watcher) was granted OnKnockout: ${JSON.stringify(grantsFor(ctx))}`);
 
   try {
-    await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v===70)`, STEP,
-      `A's ${QUEST} reached 70 (A's ondresNeranoScript read OnKnockout)`);
+    await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&(v===70||v===80))`, STEP,
+      `A's ${QUEST} reached 70 or 80 (A's ondresNeranoScript read OnKnockout; its ForceGreeting moves 70 on to 80)`);
   } catch (e) {
     throw new Error(`${e.message}\n  A's stage: ${await stageOf(a)}\n  A's engine: ${a.logMatches(/\[mp\] OnKnockout (granted|taken|grant stored).*/).join(' | ') || 'none'}`);
   }
+  ctx.log(`A's ${QUEST}: ${await stageOf(a)}`);
   await ctx.sleep(10_000);
   assert.equal(await stageOf(b), 50, `B, who only watched, left ${QUEST} 50`);
   assert.equal(b.logMatches(/\[mp\] OnKnockout taken/).length, 0, 'B\'s engine took an OnKnockout');
