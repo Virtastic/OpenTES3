@@ -5091,6 +5091,12 @@ do
     and h:find('containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }', 1, true) ~= nil)
   objects.handlers.MP_ContainerSeedAsk({ cellKey = '0,0', ref = { __refnum = { index = 1, contentFile = 0 } } })
   check('a browser ignores a seed ask', true)
+  -- OT3-655: a container's levelled lists roll at resolve(); the peer has no window to do it.
+  local resolveAt = h:find('pcall(function() types.Container.content(obj):resolve() end)', 1, true)
+  check('the peer resolves a container before its seed read (levelled loot rolls at resolve)',
+    resolveAt ~= nil and h:find('if types.Container.objectIsInstance(obj) then', 1, true) ~= nil
+    and resolveAt < h:find('containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }', 1, true)
+    and resolveAt > h:find('if not mp.isSystem() then return end', 1, true))
   local r = o:sub((o:find('handlers.MP_ContainerOpResult', 1, true)))
   check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
     and r:find('piece:moveInto(inv)', 1, true) ~= nil)

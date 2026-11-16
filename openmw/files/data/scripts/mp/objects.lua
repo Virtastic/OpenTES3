@@ -1829,6 +1829,17 @@ handlers.MP_ContainerSeedAsk = function(data)
         live = not (okd and dead) -- a living actor is asked about for its barter stock
     end
     if not lootStore(obj, live) or containerOpenPending[obj.id] then return end
+    -- OT3-655: A CONTAINER'S LEVELLED LOOT ROLLS WHEN IT IS RESOLVED, and nothing resolved it here.
+    -- The engine fills a container with its fixed items only (fillNonRandom) and rolls its
+    -- levelled lists at the first resolve(): on a client the Container window does that, and the
+    -- peer has no window. Its seed read saw the fixed items alone, and that seed is the world's:
+    -- every barrel, crate and chest of a held cell opened without its random_* loot (one that
+    -- holds only levelled lists: empty, for everyone). Resolved first, the roll is the holder's,
+    -- at the lowest level of the avatars in the cell (OT3-599). A no-op on a resolved store; an
+    -- actor's inventory fills at load and is not touched.
+    if types.Container.objectIsInstance(obj) then
+        pcall(function() types.Container.content(obj):resolve() end)
+    end
     containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }
 end
 
