@@ -1,0 +1,44 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// Class audit 2026-11-16 (pre-release trust audit): what a modified client may no longer do.
+// One case per finding, named by its ticket. Each fails without its fix.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const PEER_PASS = 'peer-secret-audit';
+const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+
+async function rig(t: test.TestContext, configOverride: Record<string, unknown> = {}) {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, ...configOverride },
+  });
+  t.after(() => server.close());
+  const join = async (name: string, cell = '0,0') => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    c.sendCellChange(cell, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, id: playerId };
+  };
+  return { server, join };
+}
+
+test('OT3-560: a human cannot place an object in a cell it cannot see', async (t) => {
+  const { join } = await rig(t);
+  const a = await join('Ann', '0,0');
+  const watcher = await join('Wat', '20,20');
+  const place = (tempId: number, cellKey: string) =>
+    a.c.sendEvent('ObjectSpawnRequest', { tempId, recordId: 'misc_com_bottle_01', cellKey, x: 1, y: 1, z: 0, rotZ: 0, count: 1 });
+  place(1, '20,20');
+  const far = (await a.c.waitEvent('ObjectSpawnRefused', (v) => (v as { tempId: number }).tempId === 1)).value as { ok: boolean; reason: string };
+  assert.deepEqual([far.ok, far.reason], [false, 'reach']);
+  await settle();
+  assert.equal(watcher.c.inbox.events.filter((e) => e.name === 'ObjectPlace').length, 0, 'nothing appears in the far cell');
+  // Beside the player it still works.
+  place(2, '0,0');
+  await a.c.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 2);
+});

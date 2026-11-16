@@ -1931,6 +1931,8 @@ export class WorldState {
   }
   private static readonly MAX_ACTOR_SPAWNS_PER_MIN = 10; // a sleeper ambush is one or two
   private actorSpawnsBy = new Map<number, number[]>(); // playerId -> recent request times (spawn)
+  static readonly MAX_HUMAN_PLACES_PER_MIN = 120; // OT3-560: drops and item placements
+  private placesBy = new Map<number, number[]>(); // playerId -> recent placement times
   private static readonly SCRIPT_SPAWN_DEDUPE_MS = 5_000; // OT3-109: one script, N clients
   private recentScriptSpawns = new Map<string, { at: number; by: number }>(); // cellKey|recordId -> first asker
   /** OT3-278: [sharing] privateScriptSpawns: a human's script actor spawn is private to its
@@ -2955,6 +2957,28 @@ export class WorldState {
       to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id });
       log('info', 'world.actor_spawn_forwarded', { recordId, cellKey, by: player.name, to: to.name });
       return;
+    }
+    // OT3-560: A HUMAN PLACES ONLY WHERE THEY ARE. The actor ask above was reach-checked and
+    // rate-capped, but a plain placement was neither: a modified client could litter any cell of
+    // the world (and push honest drops out under the per-cell cap) from anywhere. A drop or a
+    // script's PlaceAtPC lands beside the player, so the cell must be one they can see, and a
+    // per-player rate bounds the rest.
+    if (!player.system) {
+      if (!cellsVisible(player.cellKey, cellKey)) {
+        log('warn', 'object.place_out_of_reach', { from: player.name, recordId, cellKey, at: player.cellKey ?? null });
+        player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'reach' });
+        return;
+      }
+      const now = Date.now();
+      const recent = (this.placesBy.get(player.id) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= WorldState.MAX_HUMAN_PLACES_PER_MIN) {
+        log('warn', 'object.place_rate', { from: player.name, recordId, cellKey, inLastMinute: recent.length });
+        player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'rate' });
+        return;
+      }
+      recent.push(now);
+      if (this.placesBy.size > 4096) this.placesBy.clear();
+      this.placesBy.set(player.id, recent);
     }
     // COUNTED, NOT REFUSED — and that is a measured decision, not caution.
     //
