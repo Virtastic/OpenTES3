@@ -356,6 +356,10 @@ export function aiClaimBody(body: LTable, keys: readonly string[]): Record<strin
 }
 
 function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): boolean {
+  // OT3-611: a character's own copy (a put or a take, OT3-82) means the row was used: a placed chest
+  // opened empty and then filled by its placer is not "unseeded". Read as one, the next holder's open
+  // re-seeded the base row with its claim and dropped the views (anyone could take the placer's item).
+  if (c.views && Object.keys(c.views).length > 0) return false;
   return c.stateSeq === 1 && c.items.length === 0 && c.gold === undefined && !dead;
 }
 

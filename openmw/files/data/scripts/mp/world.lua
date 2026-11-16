@@ -550,6 +550,11 @@ function worldmp.toNet(localId)
     return localId
 end
 
+-- OT3-611: the server's id for a local record, or nil (a pure lookup: toNet registers a dynamic one).
+function worldmp.netOfLocal(localId)
+    return localToNet[localId]
+end
+
 -- Local record id for a wire id (identity for content records / unknown ids).
 function worldmp.toLocal(netId)
     return netToLocal[netId] or netId

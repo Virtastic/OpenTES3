@@ -4884,7 +4884,7 @@ do
   -- holds many cells; a client past a door still gets the old cell's late updates).
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local _, n = o:gsub('cellArgFor%(data%.cellKey%)', '')
-  check('ObjectPlace, ObjectMove and WorldCellState moves teleport into the named cell', n == 3, n .. ' of 3')
+  check('ObjectPlace (and its OT3-611 re-adoption), ObjectMove and WorldCellState moves teleport into the named cell', n == 4, n .. ' of 4')
 end
 
 -- OT3-366: a trap that was there and is gone (a probe, a springing) is reported once; the server's
@@ -14452,6 +14452,81 @@ do
     cpp:find('if (R::implicit && peerPhaseGated(ptr))', 1, true) ~= nil
       and cpp:find('ptr = R()(runtime);\n                    if (peerPhaseGated(ptr))', 1, true) ~= nil
       and cpp:find('MWMP::isSimPeer() && ptr.isInCell()\n                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) != 0', 1, true) ~= nil)
+end
+
+-- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while
+-- they stayed in the world, so the rejoin's cell state placed a second copy of each. An author's own
+-- chest of a dynamic record came back as a placeholder item, with the real chest orphaned beside it,
+-- and the chest:open after the deploy never answered.
+print('objects.lua -- OT3-611 a reconnect re-adopts its net objects, and drops what the server no longer has')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.objectIsInstance = function(o) return o.isItem == true end
+  ty.Actor.objectIsInstance = function(o) return o.isActor == true end
+  local ut = package.loaded['openmw.util']
+  ut.transform = ut.transform or { rotateZ = function() return {} end }
+  local made, removed, moved = {}, {}, {}
+  local function body(id, rec, isItem, x)
+    local o = { id = id, recordId = rec, isItem = isItem, count = 1, position = { x = x or 10, y = 20, z = 0 } }
+    o.isValid = function() return removed[id] == nil end
+    o.remove = function() removed[id] = true end
+    o.teleport = function(self, cellArg, pos) moved[id] = pos; self.position = pos end
+    return o
+  end
+  env.world.createObject = function(rid)
+    local o = body('new' .. (#made + 1), rid, rid ~= 'Generated:0x12', 10)
+    made[#made + 1] = o
+    return o
+  end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end,
+    placeholderItemFn = function() return 'mp_placeholder' end, noticeFn = function() end })
+  local h = objects.handlers
+  -- Before the deploy: our chest (net 1, acked) and a friend's drop (net 2) and a drop that will be taken
+  -- while we are away (net 3).
+  local chest = body('chest', 'Generated:0x12', false)
+  objects.markNetSpawned(chest)
+  objects.requestSpawn(chest, chest.position, '0,0')
+  h.MP_ObjectSpawnAck({ tempId = 1, netId = 1 })
+  h.MP_ObjectPlace({ netId = 2, recordId = 'iron dagger', cellKey = '0,0', x = 50, y = 20, z = 0, count = 1 })
+  h.MP_ObjectPlace({ netId = 3, recordId = 'iron longsword', cellKey = '0,0', x = 90, y = 20, z = 0, count = 1 })
+  local dagger, sword = objects.objOfNet(2), objects.objOfNet(3)
+  check('before the reconnect: the chest and both drops are net objects', objects.objOfNet(1) == chest and dagger ~= nil and sword ~= nil)
+  -- The connection drops; reset runs on every state short of Joined (twice here).
+  objects.reset()
+  objects.reset()
+  check('reset forgets the net ids', objects.objOfNet(1) == nil and objects.objOfNet(2) == nil)
+  local before = #made
+  -- The rejoin's cell state: the chest and the dagger are still there (the dagger moved), the sword is gone.
+  h.MP_WorldCellState({ cellKey = '0,0', actorsComplete = true, placed = {
+    { netId = 1, recordId = 'Generated:0x12', cellKey = '0,0', x = 10, y = 20, z = 0, count = 1, byId = 1 },
+    { netId = 2, recordId = 'iron dagger', cellKey = '0,0', x = 70, y = 20, z = 0, count = 1 },
+  } })
+  check('our own chest is net 1 again, the same object (not a placeholder beside an orphan)',
+    objects.objOfNet(1) == chest and objects.netIdOf(chest) == 1 and removed.chest == nil)
+  check('the dagger is the same object, moved to where the server has it',
+    objects.objOfNet(2) == dagger and moved[dagger.id] ~= nil and moved[dagger.id].x == 70)
+  check('nothing new was built for them', #made == before, string.format('%d new object(s)', #made - before))
+  check('the drop taken while we were away is removed, not left lying unaddressable',
+    removed[sword.id] == true and objects.objOfNet(3) == nil)
+  -- A net id the server now gives to another record: our old copy goes, the new one is built.
+  objects.reset()
+  h.MP_WorldCellState({ cellKey = '0,0', actorsComplete = true, placed = {
+    { netId = 2, recordId = 'iron mace', cellKey = '0,0', x = 70, y = 20, z = 0, count = 1 },
+  } })
+  check('another record under the same net id: the old copy removed, the new one built',
+    removed[dagger.id] == true and objects.objOfNet(2) ~= nil and objects.objOfNet(2).recordId == 'iron mace')
+  check('and the chest the list no longer names is removed with the rest', removed.chest == true)
+  local ws = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua resets objects before worldmp (reset reads the record net ids before they are cleared)',
+    ws:find('objects.reset()\n            actors.reset()\n            quests.reset()\n            worldmp.reset()', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

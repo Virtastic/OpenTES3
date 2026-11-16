@@ -60,6 +60,13 @@ local recentTakes = {} -- netId -> realTime of our granted take (its delete echo
 local netToObj = {} -- netId -> GameObject
 local objIdToNet = {} -- obj.id (string) -> netId
 local netSpawned = {} -- obj.id -> true (objects created FROM the network or net-acked)
+-- OT3-611: THE NET OBJECTS OF THE SESSION A RECONNECT ENDED. reset() forgets the net ids, but the
+-- objects stay in the world: the rejoin's cell state then placed a SECOND copy of every drop, and
+-- the old one could not be named on the wire (picked up natively, with no server take). An author's
+-- own chest of a dynamic record came back as a placeholder item, with the real chest orphaned
+-- beside it (s426). The rejoin's ObjectPlace adopts the object it had instead; whatever the server
+-- no longer has goes once that cell's complete list says so. netId -> { obj=, rec=, recNet= }
+local prevNet = {}
 local pendingSpawns = {} -- tempId -> GameObject (local drop awaiting ObjectSpawnAck)
 local tempCounter = 0
 local opCounter = 0
@@ -1389,8 +1396,64 @@ handlers.MP_ObjectSpawnRefused = function(data)
     end
 end
 
+-- OT3-611: the object we had under this net id before a reconnect, when it is still the same
+-- record (local id, or the server's recordNetId it went out as). It is the net object again, moved
+-- to where the server has it. An item, not a placed actor: the holder streams those.
+local function readopt(data)
+    local p = prevNet[data.netId]
+    if not p then return false end
+    prevNet[data.netId] = nil
+    local okV, live = pcall(function() return p.obj:isValid() and inWorld(p.obj) end)
+    if not (okV and live) then return false end
+    local wire = type(data.recordId) == 'string' and string.lower(data.recordId) or nil
+    local rec = string.lower(tostring(p.rec))
+    local same = wire ~= nil and (wire == rec or (p.recNet ~= nil and wire == string.lower(p.recNet))
+        or string.lower(tostring(worldmp.toLocal(data.recordId))) == rec)
+    if not same then
+        retry.remove(p.obj) -- another object holds this net id now: our old copy is nobody's
+        return false
+    end
+    netToObj[data.netId] = p.obj
+    objIdToNet[p.obj.id] = data.netId
+    netSpawned[p.obj.id] = true
+    if not data.actor and type(data.x) == 'number' and type(data.y) == 'number' and type(data.z) == 'number' then
+        local to = util.vector3(data.x, data.y, data.z)
+        local okD, d = pcall(function() return (p.obj.position - to):length() end)
+        local okC, ck = pcall(cellKeyOfObj, p.obj)
+        if not okD or d > 1 or (data.cellKey and not (okC and ck == data.cellKey)) then
+            retry.teleport(p.obj, cellArgFor(data.cellKey), to, nil, { rotation = util.transform.rotateZ(data.rotZ or 0) })
+        end
+    end
+    return true
+end
+
+-- OT3-611: a cell's COMPLETE placed list (actorsComplete) has been applied: what we had there before
+-- the reconnect and it did not name is gone on the server (taken or deleted while we were away).
+local function dropStalePrev(cellKey)
+    local gone = {}
+    for netId, p in pairs(prevNet) do
+        local okV, v = pcall(function() return p.obj:isValid() end)
+        if not (okV and v) then
+            gone[#gone + 1] = netId
+        else
+            local okC, ck = pcall(cellKeyOfObj, p.obj)
+            if okC and ck == cellKey then gone[#gone + 1] = netId end
+        end
+    end
+    for _, netId in ipairs(gone) do
+        local p = prevNet[netId]
+        prevNet[netId] = nil
+        local okV, v = pcall(function() return p.obj:isValid() end)
+        if okV and v then
+            if types.Actor.objectIsInstance(p.obj) then netActorCount = math.max(0, netActorCount - 1) end
+            retry.remove(p.obj)
+        end
+    end
+end
+
 handlers.MP_ObjectPlace = function(data)
     if not data.netId or netToObj[data.netId] then return end -- own echo: already mapped
+    if readopt(data) then return end -- OT3-611: the object we had before a reconnect
     -- M7 RecordsSync: a player-made item arrives as a server recordNetId; resolve it to the
     -- record we built locally for that id. Before M7 this string was the AUTHOR's local
     -- dynamic id, which could collide with an unrelated local record here.
@@ -1970,6 +2033,7 @@ handlers.MP_WorldCellState = function(data)
     -- list (actorsComplete: the server did not trim it) says which of ours are still real.
     -- Never on the peer: its named actors are the originals, not copies.
     if data.actorsComplete == true and data.cellKey and not (mp.isSystem()) then
+        dropStalePrev(data.cellKey) -- OT3-611
         local purge = {}
         for netId, obj in pairs(netToObj) do
             guard.entry('WorldCellState.actorsComplete', function()
@@ -2675,6 +2739,14 @@ end
 
 function objects.reset()
     relocated = {} -- OT3-271
+    -- OT3-611: kept, not forgotten (readopt). Merged: reset runs on every state short of Joined.
+    for netId, obj in pairs(netToObj) do
+        pcall(function()
+            if obj:isValid() and netSpawned[obj.id] and inWorld(obj) then
+                prevNet[netId] = { obj = obj, rec = obj.recordId, recNet = worldmp.netOfLocal(obj.recordId) }
+            end
+        end)
+    end
     netToObj = {}
     objIdToNet = {}
     netSpawned = {}
