@@ -75,8 +75,8 @@ export default async function run(ctx) {
     // the revive. Nobody asserted this before; a death that only the dying player saw is
     // half a death.
     // OUT OF VIEW OR NOT, THE HOST IS TOLD (486): the respawn plugin says '<name> has fallen.' to the
-    // victim's cell and party (OT3-176), and the host is in the party. The puppet is not the witness -- the sea bed is a cell from the host and the
-    // harness respawn puts the guest 28 cells away, so the host's puppet of the guest is despawned by view
+    // victim's cell and party (OT3-176), and the host is in the party. The puppet is not the witness -- the sea bed is a cell from the host (the
+    // respawn then brings the guest back to Seyda Neen's spawn point, OT3-524), so the host's puppet of the guest is despawned by view
     // culling before, during or after the fall, and 'puppet.dead' / a counter of it passed one run in two
     // (#179, #181, #183, #186). The server's line reaches the host whatever the geometry.
     await host.client.waitFor(`String(window.omw.state.chatLog||"").indexOf(${JSON.stringify(guestHandle + ' has fallen')}) >= 0`, 300_000, 'the host is told the guest died (20 s of breath, then 3 hp/s on the peer)');

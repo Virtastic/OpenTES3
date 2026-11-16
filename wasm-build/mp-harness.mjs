@@ -133,9 +133,10 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // Per-run MOTD so scenario asserts can prove THIS server's welcome line reached the client
   // (not a stale mirror from a previous run). Merged over config.default.toml.
   const motd = `MOTD-${RUN_ID} welcome`;
-  // Respawn coords = the ?start=Village drop point (measured; see M1/M2 scenarios). The
-  // shipped default is "" (where you fell, backlog 355); the Example Suite village lives
-  // HERE so `?nomw` runs keep their respawn.
+  // Respawn coords = the ?start=Village drop point (measured; see M1/M2 scenarios) for the
+  // `?nomw` worlds, Seyda Neen for a peer-ruled (retail) world. The shipped default is ""
+  // (where you fell, backlog 355); the Example Suite village lives HERE so `?nomw` runs keep
+  // their respawn.
   // Merge by SECTION rather than concatenating TOML text. A scenario that wants one more
   // key in a table the harness already wrote (e.g. [server] maxPlayers alongside our motd)
   // would otherwise emit a second [server] header, and TOML rejects a redefined table —
@@ -148,7 +149,14 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // servers refuse it (see [login].allowHarnessAuth). These servers exist for exactly
     // that traffic, so they opt in explicitly rather than the client being trusted.
     ['login', ['allowHarnessAuth = true']],
-    ['rules', ['respawnCellKey = "26,25"', 'respawnX = 216831.0', 'respawnY = 204909.0', 'respawnZ = 513.0']],
+    // A PEER-RULED WORLD IS RETAIL (managedPeer: the peer only loads Morrowind.esm), and there the
+    // village's coordinates are open water in the far north-east with slaughterfish in it: s131's
+    // guest drowned, came back at 26,25 and was bitten to death again (OT3-524). Those worlds get
+    // Seyda Neen's spawn point on dry land, as production pins Seyda Neen (7d2d8e70) and as
+    // s205/s451 already set for themselves. A scenario's own [rules] still win (last writer).
+    ['rules', opts.managedPeer
+      ? ['respawnCellKey = "-2,-9"', 'respawnX = -12288.0', 'respawnY = -69632.0', 'respawnZ = 87.0']
+      : ['respawnCellKey = "26,25"', 'respawnX = 216831.0', 'respawnY = 204909.0', 'respawnZ = 513.0']],
     // EVERY browser client dials from 127.0.0.1, so the shipped per-IP defaults
     // (maxConnsPerIp = 3, loginPerMinPerIp = 5) throttle the harness itself. s30 launches
     // four clients and was intermittently losing the last one to the connection cap — which

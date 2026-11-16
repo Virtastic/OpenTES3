@@ -4,7 +4,7 @@
 // breath runs out on the peer, its bars hit zero, the owner is killed by the report); the
 // death edge sends PlayerStatsDynamic+PlayerDeath, the server's respawn plugin answers
 // PlayerResurrect, and the client must teleport back to the configured respawn point
-// (the harness config pins it to 26,25 @ 216831,204909,513), revive (mp.resurrect binding)
+// (the harness config pins a peer-ruled world's to Seyda Neen, -2,-9 @ -12288,-69632,87), revive (mp.resurrect binding)
 // and refill dynamic stats. Used to die by sethp:0 -- a client claim -- so death FROM DAMAGE
 // was never exercised (backlog 241).
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { drown } from './_death.mjs';
 
 export const managedPeer = true; // the peer must rule the body for the drowning to be its verdict
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
-const RESPAWN = { x: 216831, y: 204909, z: 513 }; // must match mp-harness config.toml [rules]
+const RESPAWN = { x: -12288, y: -69632, z: 87 }; // must match mp-harness config.toml [rules] for managedPeer (OT3-524)
 const RESPAWN_EPS = 128;
 const DROWN_TIMEOUT = 300_000; // 20 s of breath, then ~3 hp/s, on the peer's clock
 
