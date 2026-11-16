@@ -30,8 +30,9 @@
 // PART 2, WHAT THE SERVER KEPT (the gateway's HTTP routes, with the same session):
 //   d. after a-c the account does NOT own the game (/locker/needed owned=false) and the hosted
 //      manifest is a 404 for it;
-//   e. A LYING CLIENT: the right hash is CLAIMED for Morrowind.esm, other bytes are PUT. The
-//      server's own read of the object refuses it (/locker/uploaded ok=false, not-recognized);
+//   e. A LYING CLIENT: the genuine size and hash are CLAIMED for Morrowind.esm, other bytes are PUT. The
+//      server's own read of the object refuses it (/locker/uploaded ok=false, not-recognized, an
+//      OT3-369 detail with the size the server MEASURED, not the claimed one);
 //   f. A CANCELLED UPLOAD: authorized, never PUT (the tab was closed mid-upload), then
 //      confirmed: refused, still not an owner;
 //   g. THE GENUINE FILE: uploaded and verified; with Tribunal and Bloodmoon already verified in
@@ -165,14 +166,28 @@ export default async function run(ctx) {
     const verified = (await api('GET', '/locker/files')).body.files.filter((f) => f.verified).map((f) => f.name).sort();
     assert.deepEqual(verified, ['Bloodmoon.esm', 'Tribunal.esm'], `the server verified ${JSON.stringify(verified)} from the wizard's pick`);
 
-    // e. the right hash claimed, other bytes sent.
-    const claim = { name: 'Morrowind.esm', size: OTHER_RELEASE.length, sha256: sha(GENUINE['Morrowind.esm']) };
+    // e. the genuine file claimed (its size AND its hash), other bytes sent. The PUT cap is a
+    // maximum, so the shorter OTHER_RELEASE lands. The refusal must come from the server's own
+    // read of the object: reason not-recognized, and the OT3-369 detail names the file and the
+    // size the server MEASURED (OTHER_RELEASE.length), never the size the client claimed.
+    const claim = { name: 'Morrowind.esm', size: GENUINE['Morrowind.esm'].length, sha256: sha(GENUINE['Morrowind.esm']) };
+    assert.notEqual(claim.size, OTHER_RELEASE.length, 'test setup: the claimed and the sent sizes must differ');
     const lie = await api('POST', '/locker/authorize-upload', claim);
     assert.equal(lie.body.ok, true, `a claim of the genuine hash was not even authorized: ${JSON.stringify(lie.body)}`);
     const putLie = await fetch(lie.body.url, { method: 'PUT', body: OTHER_RELEASE });
     assert.ok(putLie.ok, `the PUT of the lying upload answered ${putLie.status}`);
     const lieDone = await api('POST', '/locker/uploaded', claim);
-    assert.deepEqual(lieDone.body, { ok: false, reason: 'not-recognized' }, `the server took the client's word for the hash: ${JSON.stringify(lieDone.body)}`);
+    ctx.log(`e. lying client: ${JSON.stringify(lieDone.body)}`);
+    assert.equal(lieDone.body?.ok, false, `the server took the client's word for the hash: ${JSON.stringify(lieDone.body)}`);
+    assert.equal(lieDone.body.reason, 'not-recognized', `the lying upload was refused for the wrong reason: ${JSON.stringify(lieDone.body)}`);
+    assert.deepEqual(Object.keys(lieDone.body).sort(), ['detail', 'ok', 'reason'], `the refusal carries unexpected fields: ${JSON.stringify(lieDone.body)}`);
+    assert.match(String(lieDone.body.detail), new RegExp(`^Morrowind\\.esm: yours is a ${OTHER_RELEASE.length}-byte copy`),
+      `the refusal does not report the size the server read (${OTHER_RELEASE.length}) for Morrowind.esm: ${JSON.stringify(lieDone.body)}`);
+    assert.ok(!String(lieDone.body.detail).includes(`${claim.size}-byte`), `the refusal echoes the CLAIMED size ${claim.size}: the server took the client's word: ${JSON.stringify(lieDone.body)}`);
+    assert.ok(!String(lieDone.body.detail).includes(claim.sha256), 'the refusal leaks an accepted hash');
+    assert.match(String(lieDone.body.detail), /accepts /, `the refusal does not say which release this server accepts (OT3-369): ${JSON.stringify(lieDone.body)}`);
+    const keptLie = (await api('GET', '/locker/files')).body.files.filter((f) => f.name === 'Morrowind.esm');
+    assert.deepEqual(keptLie, [], `the lying upload was recorded: ${JSON.stringify(keptLie)}`);
     assert.equal((await api('GET', '/locker/needed')).body.owned, false, 'a lying upload made the account an owner');
 
     // f. authorized, never sent.
