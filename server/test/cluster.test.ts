@@ -147,15 +147,44 @@ test('handover timeouts: no load report and no snapshot still finish, flagged', 
   assert.equal(m.regionOf('1,1'), 'c1');
 });
 
-test('an empty cluster moves at once (cold); one handover at a time', () => {
+test('a cluster with no held cell moves at once (cold); one handover at a time', () => {
   const { m } = twoSlots();
   const was = m.regionOf('21,21');
   const other = was === 'c0' ? 'c1' : 'c0';
-  const st = stats(m, [[ring(1, 1), 1], [['21,21'], 0]]);
+  const st = stats(m, [[ring(1, 1), 1]]);
   assert.deepEqual(m.begin('e:5,5', other, 100, { clusters: st }), [{ kind: 'moved', cluster: 'e:5,5', from: was, to: other, why: 'cold' }]);
   assert.equal(m.regionOf('21,21'), other);
   assert.equal(m.begin('e:0,0', 'c1', 100, { clusters: st })[0]!.kind, 'prepare');
   assert.deepEqual(m.begin('e:5,5', was, 100, { clusters: { get: () => ({ cells: ['21,21'], players: 1 }) } as never }), [], 'a second handover waits');
+});
+
+test('held cells nobody stands in (a neighbour\'s ring) are handed over, not flipped cold', () => {
+  // A player at 3,1 (cluster e:0,0) holds the ring cells 4,0 4,1 4,2 of e:1,0: no player stands
+  // in e:1,0, but its actors are on that player's screen. A cold flip granted them to a peer that
+  // had not loaded them, from a snapshot up to 5 s old.
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2 }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  m.regionOf('3,1');
+  m.regionOf('4,1');
+  const st = stats(m, [[['2,0', '2,1', '2,2', '3,0', '3,1', '3,2'], 1], [['4,0', '4,1', '4,2'], 0]]);
+  const input = (extra: Partial<StepInput> = {}): StepInput => ({ live: live('c0', 'c1'), clusters: st, heldBy: () => 'c0', ...extra });
+  m.step(10, input());
+  assert.deepEqual(m.begin('e:1,0', 'c1', 100, { clusters: st }),
+    [{ kind: 'prepare', cluster: 'e:1,0', from: 'c0', to: 'c1', cells: ['4,0', '4,1', '4,2'] }]);
+  assert.equal(m.regionOf('4,1'), 'c0', 'the old peer keeps simulating until the grant');
+  // The target loads them through the neighbour player's anchor meanwhile.
+  assert.deepEqual(partitionAnchors(m, [{ cellKey: '3,1', x: 3.5 * 8192, y: 1.5 * 8192, z: 0 }], ['4,1']).get('c1')!.anchors.length, 1);
+  m.noteLoaded('c1', ['4,0', '4,1', '4,2']);
+  assert.equal(m.step(200, input())[0]!.kind, 'freeze');
+  for (const ck of ['4,0', '4,1', '4,2']) m.noteSnapshot('c0', ck);
+  assert.equal(m.step(300, input())[0]!.kind, 'granted');
+  assert.equal(m.regionOf('4,1'), 'c1');
+  // The old peer gone: nothing to wait for.
+  const d = new ClusterMap(S({ clusterCells: 4, peers: 2 }), 0);
+  d.step(0, { live: live('c0'), clusters: new Map() });
+  d.regionOf('4,1');
+  d.step(10, { live: live('c1'), clusters: st });
+  assert.equal(d.begin('e:1,0', 'c1', 20, { clusters: st })[0]!.kind, 'moved');
 });
 
 test('a slot at its admission budget gets no new cluster, failover or rebalance while another live slot has room', () => {
@@ -227,7 +256,12 @@ test('rebalance: moves the cluster that best halves the gap off the hottest peer
   // e:5,5 (11) is the best fit.
   assert.deepEqual(acts, [{ kind: 'prepare', cluster: 'e:5,5', from: 'c0', to: 'c1', cells: [...ring(21, 21)].sort() }]);
   // While it is in flight no other move starts.
-  assert.deepEqual(m.step(20_000, { live: live('c0', 'c1'), clusters: st }).filter((a) => a.kind === 'prepare'), []);
+  assert.deepEqual(m.step(12_000, { live: live('c0', 'c1'), clusters: st }), []);
+  // The step that grants it plans nothing on the scores from before the grant (c0 27, c1 0)...
+  assert.deepEqual(m.step(20_000, { live: live('c0', 'c1'), clusters: st }).map((a) => a.kind), ['granted']);
+  // ...and with the real ones (c0 16, c1 11) nothing is left to move.
+  assert.deepEqual(m.step(22_000, { live: live('c0', 'c1'), clusters: st }), []);
+  assert.deepEqual(m.step(40_000, { live: live('c0', 'c1'), clusters: st }), []);
 });
 
 test('rebalance: balanced peers and a single heavy cluster stay put; a slow peer counts heavier', () => {

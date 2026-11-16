@@ -27,14 +27,17 @@
 //      3. grant: once every snapshot is in (or snapshotTimeoutMs passed) ownership flips; the
 //         same pass enters B into each cell before A leaves it, so authority.ts hands the cell
 //         straight to B (epoch + 1 fences A's late frames) and no client ever sees it unheld.
-//    A cluster nobody stands in moves at once (a "cold" move): nothing visible is lost.
+//    A cluster with no held cell moves at once (a "cold" move): nothing is simulated there. One
+//    with held cells and nobody standing in it (the ring of a player next door, an idle anchor)
+//    goes through the same handover: its actors are on that player's screen, and a flip before
+//    the target had loaded them froze them there and set them back to a snapshot up to 5 s old.
 //  * FAILOVER: a slot with no live peer for failoverGraceSec has its clusters reassigned to live
 //    slots; they claim from the last snapshot (<= 5 s old). A handover from a dead slot
 //    completes at once to its target; a handover to a dead slot is aborted.
 //  * REBALANCE every rebalanceSec, only with no handover in flight: if the hottest live slot's
 //    score exceeds the coldest's by `imbalance` x and by minMoveScore, move the cluster off it
-//    that best halves the gap (empty clusters weighted up: they move for free). A moved cluster
-//    is not moved again for moveCooldownSec.
+//    that best halves the gap (clusters nobody stands in weighted up: no avatar goes with them).
+//    A moved cluster is not moved again for moveCooldownSec.
 //  * A cluster with no held cell and nobody in it for forgetSec is forgotten (re-assigned
 //    afresh next time), so the map follows where the population is now.
 //
@@ -419,8 +422,10 @@ export class ClusterMap implements CellOwnership {
       }
     }
 
-    // Rebalance.
-    if (!this.handover && now - this.lastRebalance >= this.s.rebalanceSec * 1000) {
+    // Rebalance. Not in a step that already moved a cluster: the scores above are from before it
+    // (a grant followed at once by a second move chosen on the old gap); the next pass has them.
+    const settled = !out.some((a) => a.kind === 'granted' || a.kind === 'moved');
+    if (!this.handover && settled && now - this.lastRebalance >= this.s.rebalanceSec * 1000) {
       this.lastRebalance = now;
       const plan = this.plan(now, input, factor, weight);
       if (plan) out.push(...this.begin(plan.cluster, plan.to, now, input));
@@ -455,7 +460,9 @@ export class ClusterMap implements CellOwnership {
     const from = this.owner.get(cluster);
     if (from === undefined || from === to || this.handover || !this.ids.includes(to)) return [];
     const st = input.clusters.get(cluster);
-    if (!st || st.players === 0 || !this.live.has(from)) {
+    // Cold only when nothing is simulated there (no held cell) or nobody simulates it (the old
+    // peer is gone). Held cells with no player in them are a neighbour's ring: handed over.
+    if (!st || st.cells.length === 0 || !this.live.has(from)) {
       this.owner.set(cluster, to);
       this.cooldown.set(cluster, now + this.s.moveCooldownSec * 1000);
       return [{ kind: 'moved', cluster, from, to, why: 'cold' }];
