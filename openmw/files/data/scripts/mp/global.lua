@@ -3847,6 +3847,7 @@ return guard.script({
                 tickStep('av.avatarMurderTick', av.avatarMurderTick) -- OT3-451: before actors.tick (PeerMurder ahead of ActorDeath)
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)
+                tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
                 tickStep('quests.tick', function() quests.tick(now) end)
                 tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell
                 tickStep('worldmp.tick', function() worldmp.tick(now) end)

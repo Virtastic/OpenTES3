@@ -242,6 +242,12 @@ namespace MWMP
      *  murderer's client, and only it, reads OnMurder on its copy of the victim. */
     void recordMurder(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar);
+    /** OT3-451: an actor this peer SIMULATES was knocked out (the frame OnKnockout reads 1 here,
+     *  actors.cpp). Every client's puppet is knocked down too (its fatigue is mirrored), so the
+     *  peer's scripts forward it (PeerKnockout) and the server grants OnKnockout to the ones who
+     *  fought it. Sim peer only; avatars and puppets are never recorded. Bounded. */
+    void recordKnockout(ESM::RefNum actor);
+    std::vector<ESM::RefNum> takeKnockouts();
 
     /** CLIENT ONLY. While a peer simulates the cell the player stands in, the player's own
      *  Summon effects must not spawn a creature here: the same effect reaches the avatar
@@ -478,6 +484,12 @@ namespace MWMP
      *  reads OnMurder on that ref (bounded, oldest dropped first; no time limit). */
     void grantOnMurder(ESM::RefNum ref);
     bool takeOnMurderGrant(ESM::RefNum ref);
+    /** OT3-451: ONKNOCKOUT FOR THE FIGHTERS. A client-class script on a client reads OnKnockout
+     *  only with the server's grant (ActorOnKnockout), not from its puppet's knockdown, which
+     *  every client that watches plays. The grant is read once within 5 s (a one-frame event in
+     *  vanilla: a script that does not look then never sees it). */
+    void grantOnKnockout(ESM::RefNum ref);
+    bool takeOnKnockoutGrant(ESM::RefNum ref);
     /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
     bool hasOnDeathGrant(ESM::RefNum ref);
     /** s214 diagnostics: true once per stored grant on `ref` and trace point `bit` (a power of

@@ -1264,7 +1264,25 @@ namespace MWScript
 
                 Interpreter::Type_Integer value = 0;
                 if (ptr.getClass().isActor())
+                {
                     value = ptr.getClass().getCreatureStats(ptr).getKnockedDownOneFrame();
+
+                    // OT3-451: on a client, a CLIENT-class script's OnKnockout is the server's
+                    // grant (ActorOnKnockout -> grantOnKnockout) to those who fought it, not
+                    // this puppet's knockdown, which every client that watches plays (a
+                    // bystander at the same duel stage advanced too).
+                    if (MWMP::isClient() && ptr.isInCell())
+                    {
+                        const ESM::RefId& script = ptr.getClass().getScript(ptr);
+                        if (!script.empty()
+                            && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
+                        {
+                            value = MWMP::takeOnKnockoutGrant(ptr.getCellRef().getRefNum());
+                            if (value)
+                                Log(Debug::Info) << "[mp] OnKnockout taken: " << ptr.getCellRef().getRefId();
+                        }
+                    }
+                }
 
                 runtime.push(value);
             }

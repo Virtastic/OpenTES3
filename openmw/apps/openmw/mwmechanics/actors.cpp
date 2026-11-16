@@ -1968,6 +1968,14 @@ namespace MWMechanics
                 if (stats.getKnockedDown() && !stats.getKnockedDownOneFrame() && !stats.getKnockedDownOverOneFrame())
                 { // Start it for one frame if necessary
                     stats.setKnockedDownOneFrame(true);
+                    // OT3-451: a knockout this peer simulates is forwarded, so OnKnockout reaches
+                    // the clients of those who fought it, not every client that watched.
+                    if (MWMP::isSimPeer() && actor.getPtr().isInCell())
+                    {
+                        const ESM::RefNum ref = actor.getPtr().getCellRef().getRefNum();
+                        if (!MWMP::isAvatar(ref) && !MWMP::isPuppet(ref) && !MWMP::isPlayerPuppet(ref))
+                            MWMP::recordKnockout(ref);
+                    }
                 }
                 else if (stats.getKnockedDownOneFrame() && !stats.getKnockedDownOverOneFrame())
                 { // Turn off KnockedOutOneframe

@@ -1552,6 +1552,35 @@ function actors.hittersOf(actor, now)
     table.sort(out)
     return out
 end
+-- OT3-451 (peer): the actors this engine knocked out since the last frame (actors.cpp, the frame
+-- OnKnockout reads 1 here). Every client's puppet goes down too, so the server grants the
+-- client-class OnKnockout (the Redoran duels) to the players who fought it -- `hitters`, the same
+-- 30 s blow list as the death -- and never to a watcher. A fork's variant goes as its original
+-- plus `vphase`. Drained every frame; nothing is kept.
+function actors.knockoutTick()
+    if not mp.isSystem() or not mp.takeKnockouts then return end
+    local ok, list = pcall(mp.takeKnockouts)
+    if not ok or type(list) ~= 'table' then return end
+    for _, obj in ipairs(list) do
+        pcall(function()
+            if not obj:isValid() then return end
+            local body
+            local orig, ck = variants.originalOf(obj)
+            if orig then
+                body = { ref = orig, cellKey = ck, vphase = variants.phaseOf(obj) }
+            else
+                local addr = actorAddr(obj)
+                if not addr then return end
+                body = { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(obj.cell) }
+            end
+            local h = actors.hittersOf(obj)
+            body.hitters = #h > 0 and h or nil
+            body.recordId = obj.recordId
+            mp.sendEvent('PeerKnockout', body)
+        end)
+    end
+end
+
 function actors.forgetHits(actor)
     local key = refKeyOf(actor)
     if hitBy[key] then hitBy[key], hitByN = nil, hitByN - 1 end
@@ -1754,6 +1783,15 @@ actors.handlers.MP_ActorOnDeath = function(data)
         local t = core.getRealTime()
         onDeathWatch[#onDeathWatch + 1] = { obj = obj, recordId = tostring(obj.recordId), at = t, marks = { 0, 1, 3, 8 }, next = 1 }
     end
+end
+
+-- OT3-451: this character fought that actor when it was knocked out (server: quests.ts
+-- peerKnockout). Its client-class script may read OnKnockout once; a watcher's never does.
+actors.handlers.MP_ActorOnKnockout = function(data)
+    if mp.isSystem() or not mp.grantOnKnockout then return end
+    local obj = actorOf(data)
+    if obj then pcall(mp.grantOnKnockout, obj) end
+    print(string.format('[mp] OnKnockout granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
 end
 
 -- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder

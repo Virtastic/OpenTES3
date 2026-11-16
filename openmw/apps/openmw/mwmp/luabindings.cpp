@@ -1263,6 +1263,20 @@ namespace MWMP
                 return;
             grantOnMurder(obj.as<MWLua::Object>().id());
         };
+        // OT3-451: the server granted this character OnKnockout on `obj` (ActorOnKnockout).
+        api["grantOnKnockout"] = [](const sol::object& obj) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            grantOnKnockout(obj.as<MWLua::Object>().id());
+        };
+        // OT3-451: the actors knocked out on this peer since the last call (GObjects; peer).
+        api["takeKnockouts"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const ESM::RefNum ref : takeKnockouts())
+                out[i++] = MWLua::GObject(ref);
+            return out;
+        };
         // s214 diagnostics: the engine's view of a granted body, logged as one line: is its
         // script in LocalScripts (and if not, the evident reason), does it run here, the GUI
         // mode (MenuMode returns before OnDeath), the grant and the death flags.

@@ -213,3 +213,42 @@ test('OnMurder goes to the murderer the peer names, nobody else; a human cannot 
   assert.deepEqual(sentOf(b, 'ActorOnMurder'), []);
   assert.deepEqual(sentOf(peerP, 'ActorOnMurder'), []);
 });
+
+// ---------------------------------------------------------------- PeerKnockout (unit, OT3-451)
+
+test('OnKnockout goes to the fighters (the peer\'s hitters), not a watcher at the same duel; once per knockout', async () => {
+  const { KillEffects } = await import('../src/core/killeffects');
+  const players = new Map<number, Player>();
+  const roster = { get: (id: number) => players.get(id), inWorld: () => [...players.values()] } as unknown as Roster;
+  const peerP = fake(99, '0,0', true);
+  const a = fake(1, '0,0'), b = fake(2, '0,0'), far = fake(3, '30,30');
+  for (const p of [peerP, a, b, far]) players.set(p.id, p);
+  const killEffects = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false });
+  let on = true;
+  const q = new Quests({ roster, killEffects, scriptClasses: () => (on ? { world: [], client: ['ondresneranoscript'], both: [] } : undefined) } as unknown as ConstructorParameters<typeof Quests>[0]);
+  const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
+  const N = { __refnum: { index: 11, contentFile: 0 } };
+  const hitters = new Map([[1, 1]]);
+
+  q.handleEvent(peerP, 'PeerKnockout', ev({ ref: N, cellKey: '0,0', hitters, recordId: 'ondres nerano' }));
+  assert.deepEqual(sentOf(a, 'ActorOnKnockout'), [{ ref: N, cellKey: '0,0' }]);
+  assert.deepEqual(sentOf(b, 'ActorOnKnockout'), [], 'a watcher in the same room is a bystander');
+  assert.deepEqual(sentOf(far, 'ActorOnKnockout'), []);
+  q.handleEvent(peerP, 'PeerKnockout', ev({ ref: N, cellKey: '0,0', hitters, recordId: 'ondres nerano' }));
+  assert.equal(sentOf(a, 'ActorOnKnockout').length, 1, 'a second report of the same knockout grants nothing');
+
+  // No human fought it: every witness who sees the cell (as for OnDeath).
+  const M = { __refnum: { index: 12, contentFile: 0 } };
+  q.handleEvent(peerP, 'PeerKnockout', ev({ ref: M, cellKey: '0,0', recordId: 'garding' }));
+  assert.equal(sentOf(a, 'ActorOnKnockout').length, 2);
+  assert.equal(sentOf(b, 'ActorOnKnockout').length, 1);
+  assert.deepEqual(sentOf(far, 'ActorOnKnockout'), []);
+
+  // A human cannot report one; with the class table off nothing is granted.
+  const K = { __refnum: { index: 13, contentFile: 0 } };
+  q.handleEvent(a, 'PeerKnockout', ev({ ref: K, cellKey: '0,0', hitters: new Map([[1, 2]]) }));
+  on = false;
+  q.handleEvent(peerP, 'PeerKnockout', ev({ ref: K, cellKey: '0,0', hitters: new Map([[1, 2]]) }));
+  assert.equal(sentOf(b, 'ActorOnKnockout').length, 1);
+  assert.deepEqual(sentOf(peerP, 'ActorOnKnockout'), []);
+});

@@ -10592,6 +10592,38 @@ do
       check('a client grants OnMurder on the loaded victim only', okM and #granted == 1 and granted[1] == victim, tostring(errM))
     end
   end
+  -- OT3-451: OnKnockout. A client grants it on the loaded actor; the peer forwards each
+  -- knockout with its hitters, never a client.
+  for _, system in ipairs({ false, true }) do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local envK = stubs.install({ system = system })
+    local granted = {}
+    envK.mp.grantOnKnockout = function(o) granted[#granted + 1] = o end
+    local duelist = { id = '0x1002', recordId = 'ondres nerano', contentFile = 'morrowind.esm',
+      cell = { isExterior = false, name = 'Balmora, Nerano Manor' }, isValid = function() return true end }
+    local drained = 0
+    envK.mp.takeKnockouts = function() drained = drained + 1; return { duelist } end
+    local actorsK = require('scripts.mp.actors')
+    actorsK.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return '0,0' end })
+    local okG, errG = pcall(actorsK.handlers.MP_ActorOnKnockout, { ref = duelist, cellKey = 'balmora, nerano manor' })
+    local okT, errT = pcall(actorsK.knockoutTick)
+    local sent = {}
+    for _, c in ipairs(envK.calls.events) do if c.name == 'PeerKnockout' then sent[#sent + 1] = c.body end end
+    if system then
+      check('the peer forwards a knockout (ref, cell, record) and takes no grant',
+        okG and okT and #granted == 0 and #sent == 1 and sent[1].ref == duelist and sent[1].cellKey == 'balmora, nerano manor'
+          and sent[1].recordId == 'ondres nerano' and sent[1].vphase == nil, tostring(errT))
+    else
+      check('a client grants OnKnockout on the loaded actor and never drains or forwards knockouts',
+        okG and okT and #granted == 1 and granted[1] == duelist and drained == 0 and #sent == 0, tostring(errG))
+    end
+  end
+  do
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check('the peer drains knockouts every frame (OT3-451)', gl:find("tickStep('actors.knockoutTick', actors.knockoutTick)", 1, true) ~= nil)
+  end
   do
     local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
     check('the peer forwards an avatar\'s murders with the murderer as causer (OT3-451)',

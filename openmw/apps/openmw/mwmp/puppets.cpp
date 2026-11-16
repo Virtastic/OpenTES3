@@ -603,6 +603,29 @@ namespace MWMP
         Log(Debug::Info) << "[mp] avatar " << avatar.mIndex << " murdered " << victim.toString();
     }
 
+    namespace
+    {
+        std::vector<ESM::RefNum>& knockouts()
+        {
+            static std::vector<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void recordKnockout(ESM::RefNum actor)
+    {
+        if (!actor.isSet() || knockouts().size() >= sMaxPending)
+            return;
+        knockouts().push_back(actor);
+    }
+
+    std::vector<ESM::RefNum> takeKnockouts()
+    {
+        std::vector<ESM::RefNum> out;
+        out.swap(knockouts());
+        return out;
+    }
+
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar)
     {
         std::vector<ESM::RefNum> out;
@@ -1138,6 +1161,18 @@ namespace MWMP
             static std::vector<DeathGrant> v;
             return v;
         }
+        struct KnockoutGrant
+        {
+            ESM::RefNum mRef;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        constexpr std::size_t sMaxKnockoutGrants = 64;
+        constexpr int sKnockoutGrantTtlSeconds = 5;
+        std::vector<KnockoutGrant>& knockoutGrants()
+        {
+            static std::vector<KnockoutGrant> v;
+            return v;
+        }
         constexpr std::size_t sMaxMurderGrants = 64;
         std::vector<ESM::RefNum>& murderGrants()
         {
@@ -1156,6 +1191,39 @@ namespace MWMP
             v.erase(v.begin());
         v.push_back(ref);
         Log(Debug::Info) << "[mp] OnMurder grant stored: " << ref.toString();
+    }
+
+    void grantOnKnockout(ESM::RefNum ref)
+    {
+        if (!ref.isSet())
+            return;
+        auto& v = knockoutGrants();
+        const auto now = std::chrono::steady_clock::now();
+        v.erase(std::remove_if(v.begin(), v.end(),
+                    [&](const KnockoutGrant& g) {
+                        return g.mRef == ref || now - g.mAt > std::chrono::seconds(sKnockoutGrantTtlSeconds);
+                    }),
+            v.end());
+        if (v.size() >= sMaxKnockoutGrants)
+            v.erase(v.begin());
+        v.push_back(KnockoutGrant{ ref, now });
+        Log(Debug::Info) << "[mp] OnKnockout grant stored: " << ref.toString();
+    }
+
+    bool takeOnKnockoutGrant(ESM::RefNum ref)
+    {
+        auto& v = knockoutGrants();
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = v.begin(); it != v.end(); ++it)
+        {
+            if (it->mRef == ref)
+            {
+                const bool fresh = now - it->mAt <= std::chrono::seconds(sKnockoutGrantTtlSeconds);
+                v.erase(it);
+                return fresh;
+            }
+        }
+        return false;
     }
 
     bool takeOnMurderGrant(ESM::RefNum ref)

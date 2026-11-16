@@ -122,6 +122,7 @@ export const QUEST_EVENTS = new Set([
   'ScriptDefaultActivate', // OT3-290: peer -> the activating player's client
   'PeerScriptStart', // OT3-292: peer -> the causing player's client
   'PeerMurder', // OT3-451: peer -> the murderer's client (ActorOnMurder)
+  'PeerKnockout', // OT3-451: peer -> the fighters' clients (ActorOnKnockout)
 ]);
 // OT3-95: a script record id (MWScript ids are short; vanilla's longest is well under 32).
 const SCRIPT_ID = /^[A-Za-z0-9_ ]{1,64}$/;
@@ -394,6 +395,7 @@ export class Quests {
       case 'ScriptDefaultActivate': this.defaultActivate(player, body); break;
       case 'PeerScriptStart': this.peerScriptStart(player, body); break;
       case 'PeerMurder': this.peerMurder(player, body); break;
+      case 'PeerKnockout': this.peerKnockout(player, body); break;
     }
     return true;
   }
@@ -490,6 +492,56 @@ export class Quests {
     }
     target.peer.sendEvent('ActorOnMurder', { ...objRefToJs(ref), cellKey });
     log('info', 'quest.onmurder_grant', { cellKey, ref: ref.key, to: target.name });
+  }
+
+  // OT3-451: ONKNOCKOUT IS THE FIGHTERS'. An actor the peer simulates was knocked out; every
+  // client's puppet goes down with it (the fatigue is mirrored), so a client-class script's
+  // OnKnockout (the Redoran duels: Garding, Giras Indaram, Ondres Nerano, Denegor) reads only
+  // this grant (mwscript OpOnKnockout, mp.grantOnKnockout). Its owners are a death's
+  // (killeffects deathOwners): the peer's `hitters`, the fights the server saw, the party
+  // sharing them -- every witness when no human fought it. A watcher at the same duel stage is
+  // a bystander and gets nothing. Witnesses: humans who see the cell, in the actor's phase (a
+  // fork's knockout names its `vphase`). The same knockout reported twice (a second peer's
+  // copy) within KNOCKOUT_DEDUP_MS grants once.
+  private static readonly KNOCKOUT_DEDUP_MS = 3_000;
+  private knockedAt = new Map<string, number>();
+  private peerKnockout(player: Player, body: LTable, now = Date.now()): void {
+    if (player.system !== true) { this.drop(player, 'PeerKnockout', 'not a peer'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || !cellKey) { this.drop(player, 'PeerKnockout', 'invalid shape'); return; }
+    if (!this.ctx.scriptClasses?.()) return; // classes off: every client runs the script anyway
+    const vphase = str(body.get('vphase'), 64);
+    const dedupKey = `${ref.key}|${vphase ?? ''}`;
+    const last = this.knockedAt.get(dedupKey);
+    if (last !== undefined && now - last < Quests.KNOCKOUT_DEDUP_MS) return;
+    if (this.knockedAt.size >= 1024) this.knockedAt.clear();
+    this.knockedAt.set(dedupKey, now);
+    const hitters: number[] = [];
+    const hv = body.get('hitters');
+    if (hv instanceof Map) {
+      for (const x of hv.values()) {
+        if (hitters.length >= 32) break;
+        if (typeof x === 'number' && Number.isInteger(x) && x > 0 && !hitters.includes(x)) hitters.push(x);
+      }
+    }
+    const witnesses: Player[] = [];
+    for (const p of this.ctx.roster.inWorld()) {
+      if (p.system === true || p.bot || !cellsVisible(p.cellKey, cellKey)) continue;
+      if ((this.ctx.variantRoute?.(p, cellKey, ref.key) ?? undefined) !== vphase) continue;
+      witnesses.push(p);
+    }
+    const recordId = (str(body.get('recordId'), 64) ?? '').toLowerCase();
+    const kill = { recordId, cellKey, refKey: ref.key, ...(hitters.length ? { hitters } : {}) };
+    const { owners, bystanders } = this.ctx.killEffects
+      ? this.ctx.killEffects.deathOwners(kill, witnesses, now)
+      : { owners: witnesses.filter((p) => hitters.length === 0 || hitters.includes(p.id)), bystanders: witnesses.filter((p) => hitters.length > 0 && !hitters.includes(p.id)) };
+    const to: string[] = [];
+    for (const p of owners) {
+      p.peer.sendEvent('ActorOnKnockout', { ...objRefToJs(ref), cellKey });
+      to.push(p.name);
+    }
+    log('info', 'quest.onknockout_grant', { cellKey, ref: ref.key, recordId, to, ...(bystanders.length ? { bystanders: bystanders.map((p) => p.name) } : {}) });
   }
 
   // OT3-292: a world script on the peer started a CLIENT-class global script (Main-like quest
