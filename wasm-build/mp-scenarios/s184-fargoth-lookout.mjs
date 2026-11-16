@@ -24,6 +24,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
+// THE PERSONAL SKY (OT3-278, 053a05f4). The night comes from A's rest, and under the default
+// [rules] restSky = "shared" only whole days of a rest offset reach the rester's clock: a rest to
+// 23:00 is filed (time.personal) but A's clock slews back onto the shared sky, so A's
+// lookoutScript never sees GameHour >= 22 (the "night on A" wait passed, if at all, mid-slew).
+// The walk -- not the sky -- is what this scenario is about, so the world shows a rest in full.
+export const serverRules = 'restSky = "personal"';
 
 const LOOKOUT = { x: -12090, y: -74375, z: 1152 }; // active_lookout_unique, the lighthouse top
 // lookoutScript's AiTravel targets, in order.
