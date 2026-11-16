@@ -105,6 +105,13 @@ namespace MWGui
 
         bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-626 (test builds only, mp.testDialogue "msgbox"): the box's text and its buttons, in
+        /// the order GetButtonPressed numbers them. Release builds do not have these.
+        std::string testMessage() const;
+        const std::vector<MyGUI::Button*>& testButtons() const { return mButtons; }
+#endif
+
     private:
         void buttonActivated(MyGUI::Widget* widget);
 

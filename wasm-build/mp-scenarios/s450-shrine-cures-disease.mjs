@@ -11,30 +11,30 @@
 // What it proves:
 //   1. A player with a common disease (ataxia, learned into the book: spell type Disease) and
 //      40 gold walks into Fort Pelagiad through its real door, activates the altar (the hand's
-//      Activate on the nearest ref, the engine's own activation) and answers the two message
-//      boxes from the keyboard: Enter (Yes), then Tab + Enter (Cure Disease).
+//      Activate on the nearest ref, the engine's own activation) and answers the script's two
+//      message boxes: Yes, then Cure Disease.
 //   2. The disease is gone from the server's record of the character (players.db spells) and
 //      from the engine, the donation of 25 is taken (40 -> 15) and the server logged no
 //      state.cure_refused for them: the activation was the cause the cure check looks for.
 //   3. A second visit to the altar with no disease takes nothing ("You are not afflicted...").
+//   4. THE KEYBOARD (OT3-626): Enter on the first box answers it (its Yes has the default key
+//      focus: mwgui/messagebox.cpp getDefaultKeyFocus), so the script asks its second question.
+//      Checked on both visits and asserted LAST, so a keyboard fault cannot hide 1-3.
 // THE HOOKS, plainly: learnspell: (to catch the disease) and give: (the gold) and activate: (the
-// click on the altar; the message boxes are MyGUI, not DOM, so Enter is the only way to answer).
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - THE KEYBOARD, as the engine reads it (mwgui/messagebox.cpp getDefaultKeyFocus,
-//     keyboardnavigation.cpp): an interactive box gets a default key focus only on a button
-//     captioned OK or Yes. The first box ("Yes" "No") has it, so Enter answers Yes. The second
-//     ("Cure Disease" "Cure Blight" ...) has NONE, so Enter alone does nothing -- the first run
-//     sat on that box with the gold untouched (uiMode MessageBox). Tab with no focus selects the
-//     modal's first button (Cure Disease; the message text is NeedKey=false), then Enter clicks
-//     it. A try that went wrong (Tab on the first box moves Yes -> No, which only closes it) is
-//     retried with a fresh activation.
-//   - door:enter from the fort door's outside spot leads into Fort Pelagiad (s401's route).
-//   - the disease declaration and its removal both land in the stored spellbook.
-// RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. Unrun at commit time.
+// click on the altar) and bot:msgbox[:<n>] (OT3-626, questbot.lua -> mp.testDialogue "msgbox":
+// reads the box's text and buttons, and presses button n through the button's own click handler,
+// the one a mouse click fires; the script reads it with GetButtonPressed as in play).
+// WHY NOT KEYS ALONE (sweeps 3 and 4 on 34ad269c): the old run pressed Enter, Tab + Enter, Enter
+// blind and read only uiMode, which says 'MessageBox' for ANY box: six reads, all 'MessageBox',
+// gold untouched, and no way to tell which box was up or whether a key reached it. The box text
+// now says it at every step.
+// RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1 (and OT3-626's binding).
+// Not run at commit time.
 import assert from 'node:assert/strict';
 import { RETAIL, SEYDA } from './_phase.mjs';
 import { GOLD, STEP, LONG, countOf, countUntil, docByGlobal, give, hasExpr, srvMatching } from './_journey.mjs';
 import { heldByPeer, snapTo, throughDoor } from './_dayone.mjs';
+import { bot } from './_dialogue.mjs';
 
 export const serverRules = 'respawnCellKey = ""';
 export const managedPeer = true;
@@ -47,37 +47,48 @@ const ALTAR = 'furn_imp_altar_cure_01', DISEASE = 'ataxia', DONATION = 25;
 const MARK = 'FreedSlavesCounter', VALUE = 63;
 const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
 
-const TAB = { key: 'Tab', code: 'Tab', keyCode: 9, text: '\t' };
+const ASK = /donation of 25/i, BLESSING = /what blessing/i, NOT_AFFLICTED = /not afflicted with a common disease/i;
 const uiModeOf = async (c) => String(await c.eval('window.omw.state.uiMode||""'));
-async function press(c, def) {
-  await c.eval(`document.getElementById('canvas').focus(); 1`);
-  await c.key(def);
-}
-/** Activate the altar and ask for "Cure Disease": Enter on the Yes/No box (Yes is its default
- *  key focus), then Tab + Enter on the blessing box (no default focus: Tab selects its first
- *  button). Retries with a fresh activation until done() (or `tries` run out); each try's
- *  window modes are logged so a failure says which box did not take the key. */
-async function askCure(ctx, c, done, { tries = 3 } = {}) {
-  for (let i = 0; i < tries; i++) {
-    const seen = [];
-    await c.cmd(`activate:${ALTAR}`);
-    for (const until = Date.now() + 10_000; Date.now() < until && (await uiModeOf(c)) !== 'MessageBox';) await ctx.sleep(250);
-    seen.push(`activate:${await uiModeOf(c)}`);
-    await press(c, ENTER); // box 1: Yes
-    await ctx.sleep(1_500);
-    seen.push(`yes:${await uiModeOf(c)}`);
-    if ((await uiModeOf(c)) === 'MessageBox') {
-      await press(c, TAB); // box 2: focus its first button, Cure Disease
-      await ctx.sleep(300);
-      await press(c, ENTER);
-      await ctx.sleep(2_000);
-      seen.push(`cure:${await uiModeOf(c)}`);
-    }
-    // A reply box ("You are not afflicted...", OK = default focus) closes on Enter.
-    if ((await uiModeOf(c)) === 'MessageBox') { await press(c, ENTER); await ctx.sleep(1_000); seen.push(`ok:${await uiModeOf(c)}`); }
-    ctx.log(`  altar try ${i + 1}: ${seen.join(' ')}`);
-    if (await done()) return true;
+/** The script message box on screen: { msgbox, msgboxText, msgboxButtons } (bot:msgbox). */
+const boxOf = (c) => bot(c, 'msgbox', { what: 'the message box on screen' });
+/** Wait for a box whose text matches `re` (null: for no box at all); its report, or null. */
+async function waitBox(ctx, c, re, ms = 20_000) {
+  let r = null;
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    r = await boxOf(c);
+    if (re ? r.msgbox && re.test(r.msgboxText) : !r.msgbox) return r;
+    await ctx.sleep(500);
   }
+  ctx.log(`  (waited for ${re ?? 'no box'}; on screen: ${r?.msgbox ? JSON.stringify(r.msgboxText) + ' ' + JSON.stringify(r.msgboxButtons) : 'no box'})`);
+  return null;
+}
+/** Press the button captioned `caption` of the box on screen (the button's click handler). */
+async function pressButton(ctx, c, caption) {
+  const r = await boxOf(c);
+  const n = r.msgbox ? r.msgboxButtons.findIndex((b) => b.toLowerCase() === caption.toLowerCase()) : -1;
+  assert.ok(n >= 0, `no "${caption}" button: on screen ${r.msgbox ? JSON.stringify(r.msgboxText) + ' ' + JSON.stringify(r.msgboxButtons) : 'no box'}`);
+  await bot(c, `msgbox:${n}`, { what: `the "${caption}" button` });
+}
+/** Activate the altar until its first box ("...a donation of 25...") is up. */
+async function openAltar(ctx, c) {
+  const stale = await boxOf(c);
+  assert.ok(!stale.msgbox, `a box is already up before the altar: ${JSON.stringify(stale.msgboxText)}`);
+  for (let i = 0; i < 3; i++) {
+    await c.cmd(`activate:${ALTAR}`);
+    if (await waitBox(ctx, c, ASK, 15_000)) return;
+  }
+  assert.fail(`the altar never asked for its donation (uiMode ${await uiModeOf(c)})`);
+}
+/** Box 1: Enter (its Yes has the default key focus) -- the keyboard check; if the key did not
+ *  answer it, Yes is pressed by its button so the rest still runs. Returns whether Enter worked. */
+async function answerYes(ctx, c) {
+  await c.eval(`document.getElementById('canvas').focus(); 1`);
+  await c.key(ENTER);
+  if (await waitBox(ctx, c, BLESSING, 15_000)) return true;
+  const r = await boxOf(c);
+  ctx.log(`  KEYBOARD: Enter did not answer the Yes/No box (on screen: ${r.msgbox ? JSON.stringify(r.msgboxText) : 'no box'}, uiMode ${await uiModeOf(c)}); pressing Yes by its button`);
+  if (r.msgbox && ASK.test(r.msgboxText)) await pressButton(ctx, c, 'Yes');
+  assert.ok(await waitBox(ctx, c, BLESSING), 'the altar did not ask "What blessing do you ask for?" after Yes');
   return false;
 }
 const spellsOf = async (ctx) => (await docByGlobal(ctx, MARK, VALUE))?.spells?.map((s) => String(s).toLowerCase()) ?? null;
@@ -104,8 +115,9 @@ export default async function run(ctx) {
   await snapTo(ctx, c, FORT_DOOR_OUTSIDE, { cell: '0,-7', what: 'the door of Fort Pelagiad' });
   await throughDoor(ctx, c, FORT, 'Fort Pelagiad');
   await heldByPeer(c, 'Fort Pelagiad');
-  const paid = () => countOf(c, GOLD).then((n) => n <= gold0 - DONATION);
-  assert.ok(await askCure(ctx, c, paid), `the donation was never taken (gold ${gold0} -> ${await countOf(c, GOLD)}): the boxes were not answered or the altar did not run (uiMode ${await uiModeOf(c)})`);
+  await openAltar(ctx, c);
+  const keys1 = await answerYes(ctx, c);
+  await pressButton(ctx, c, 'Cure Disease');
   assert.equal(await countUntil(ctx, c, GOLD, (n) => n === gold0 - DONATION, 10_000), gold0 - DONATION, 'the donation is not exactly 25');
 
   // --- the cure, in the engine and in the record.
@@ -118,9 +130,14 @@ export default async function run(ctx) {
   // --- healthy: the altar takes nothing.
   await give(ctx, c, GOLD, 30); // 15 left would be "not enough gold", which proves nothing
   const gold1 = await countOf(c, GOLD);
-  await askCure(ctx, c, async () => false, { tries: 1 });
-  assert.notEqual(await uiModeOf(c), 'MessageBox', 'a box of the altar was left open on the healthy visit');
+  await openAltar(ctx, c);
+  const keys2 = await answerYes(ctx, c);
+  await pressButton(ctx, c, 'Cure Disease');
+  assert.ok(await waitBox(ctx, c, NOT_AFFLICTED), 'the healthy visit did not say "You are not afflicted with a common disease."');
+  await pressButton(ctx, c, 'OK');
+  assert.ok(await waitBox(ctx, c, null), 'a box of the altar was left open on the healthy visit');
   assert.equal(await countOf(c, GOLD), gold1, 'the altar took a donation from a player with no disease');
+  assert.ok(keys1 && keys2, `Enter did not answer the altar's Yes/No box (visit 1: ${keys1}, visit 2: ${keys2}): a keyboard player cannot answer a script message box`);
   assert.equal(c.luaErrors().length, 0, 'Lua errors:\n' + c.luaErrors().join('\n'));
-  ctx.log('PASS: the altar cured the disease for its donation, the server accepted the cure, and a healthy player paid nothing');
+  ctx.log('PASS: the altar cured the disease for its donation, the server accepted the cure, a healthy player paid nothing, and Enter answered its Yes/No box');
 }

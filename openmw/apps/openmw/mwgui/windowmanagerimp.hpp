@@ -198,6 +198,8 @@ namespace MWGui
 #ifdef OMW_TEST_HOOKS
         /// OT3-404 (test builds only, mp.testDialogue). Release builds do not have it.
         DialogueWindow* testDialogueWindow() { return mDialogueWindow; }
+        /// OT3-626 (test builds only, mp.testDialogue "msgbox"): the script message box, if one is up.
+        MessageBoxManager* testMessageBoxManager() { return mMessageBoxManager.get(); }
 #endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;

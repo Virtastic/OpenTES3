@@ -449,6 +449,13 @@ namespace MWGui
         return mButtonPressed;
     }
 
+#ifdef OMW_TEST_HOOKS
+    std::string InteractiveMessageBox::testMessage() const
+    {
+        return mMessageWidget->getCaption().asUTF8();
+    }
+#endif
+
     bool InteractiveMessageBox::onControllerButtonEvent(const SDL_ControllerButtonEvent& arg)
     {
         if (arg.button == SDL_CONTROLLER_BUTTON_A)

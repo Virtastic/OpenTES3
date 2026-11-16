@@ -53,6 +53,8 @@ Sent with `c.cmd('bot:...')`. One at a time per client. Each ends with one repor
 | `bot:travel:<n \| cell name>` | the Travel window's nth row, or the row of that name | `no-destination`, `cannot-afford` |
 | `bot:disp:<npc record id>` | disposition toward us (and the purse, in any window) | `no-npc` |
 | `bot:close` | drop every window (cleanup) | |
+| `bot:msgbox` | the script message box on screen: `msgbox`, `msgboxText`, `msgboxButtons` (OT3-626; it pushes no UI mode, so it is read whatever window is open) | |
+| `bot:msgbox:<n>` | press its button n (0 = the first, GetButtonPressed's numbering) through the button's own click event; reports the box up a moment later (the script's next question, or none) | `no-msgbox`, `no-such-button` |
 
 Also possible on any command: `busy:<running command>`, `bad-command`, `no-binding` (the
 engine was built without `mp.testDialogue`).
@@ -116,9 +118,9 @@ same NPC), `s442` (two players at one merchant, with the race for a single item)
   Max Sale and typed offers are not driven.
 - **Inside the other service windows**: `service:` opens spell buying, spellmaking, enchanting
   and repair, but nothing clicks inside them. Companion share is not opened at all.
-- **Script message boxes with buttons** (`MessageBox "..." "Yes" "No"`): not driven; several
-  quest scripts ask this way. Plain message boxes that pause the world (the tutorial boxes near
-  the census office) are not closed by the bot either (`_realfight.mjs` shows the Space key way).
+- **Script message boxes, the keyboard**: `bot:msgbox:<n>` presses a button by its click event
+  (OT3-626), so a run says nothing about Enter/Tab on the box. s450 checks Enter on a Yes/No box
+  separately; Tab between buttons is not covered.
 - **The mouse itself**: the hit-test is skipped. A topic row scrolled out of view, a row under
   another window or a widget MyGUI would not deliver a click to is still "clicked". The
   hyperlinks inside response text are not clicked (the topic list reaches the same handler).

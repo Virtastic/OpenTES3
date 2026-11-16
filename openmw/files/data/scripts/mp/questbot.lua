@@ -26,6 +26,10 @@
 --   bot:travel:<n | cell name>        the travel window's nth row, or the row of that name
 --   bot:disp:<npc record id>          the NPC's disposition toward us
 --   bot:close                         drop every window (a scenario's cleanup)
+--   bot:msgbox                        the script message box on screen: msgbox, msgboxText,
+--                                     msgboxButtons (OT3-626)
+--   bot:msgbox:<n>                    press its button n (0 = the first: GetButtonPressed's
+--                                     numbering), the button's own click handler
 -- One command at a time. Each ends with ONE report in window.omw.state.bot (JSON):
 --   { seq, cmd, ok, result, info, responses = [{type, topic, info, actor}], topics, choices,
 --     inChoice, goodbye, mode, gold, goldDelta, purse, disposition, ... }
@@ -48,6 +52,9 @@ M.SERVICE_GMST = SERVICE_GMST
 function M.parse(text)
     if type(text) ~= 'string' then return nil, 'bad-command' end
     if text == 'topics' or text == 'bye' or text == 'close' then return { kind = text } end
+    if text == 'msgbox' then return { kind = 'msgbox' } end
+    local button = text:match('^msgbox:(%d+)$')
+    if button then return { kind = 'msgbox', n = tonumber(button) } end
     if text == 'barter:offer' or text == 'barter:accept' then return { kind = 'offer' } end
     local npc = text:match('^talk:(.+)$')
     if npc then return { kind = 'talk', npc = npc:lower() } end
@@ -153,7 +160,8 @@ function M.new(env)
         local rep = { seq = bot.seq, cmd = p.cmd, ok = ok == true, result = tostring(result or (ok and 'ok' or 'failed')),
             info = last and last.info or '', responses = said, topics = lowerList(s.topics),
             choices = copyList(s.choices), inChoice = s.inChoice == true, goodbye = s.goodbye == true,
-            mode = uiMode() or 'none', gold = g, goldDelta = g - p.gold0 }
+            mode = uiMode() or 'none', gold = g, goldDelta = g - p.gold0,
+            msgbox = s.msgbox == true, msgboxText = tostring(s.msgboxText or ''), msgboxButtons = copyList(s.msgboxButtons) }
         -- The NPC's side, as this client sees it: its purse and what it thinks of us.
         pcall(function()
             if bot.target and bot.target:isValid() then
@@ -371,6 +379,29 @@ function M.new(env)
         elseif uiMode() == nil and (here() ~= p.cell0 or (self.position - p.pos0):length() > 1000) then
             bot.target = nil
             finish(p, true, 'ok', { from = p.cell0, cell = here() })
+        end
+    end
+
+    -- OT3-626: a script's message box (MessageBox "..." "Yes" "No"). It pushes no UI mode, so it
+    -- is read and answered whatever window is (or is not) open. Without n: what it shows. With n:
+    -- press that button, then report the box that is up a moment later (the script's next
+    -- question, or none) -- the script reads the press with GetButtonPressed on its next run.
+    function steps.msgbox(p, now)
+        if p.phase == nil then
+            if p.n == nil then cppCall('sync') else cppCall('msgbox', '', p.n) end
+            p.phase = 'asked'
+        elseif p.phase == 'asked' then
+            if not cppOk(p) then return end
+            if p.n == nil then return finish(p, true, 'ok') end
+            p.phase = 'settling'
+            p.settle = now + 1
+            p.waiting = 'the script to read the press'
+        elseif p.phase == 'settling' then
+            if now < p.settle then return end
+            p.phase = 'reread'
+            cppCall('sync')
+        elseif cppOk(p) then
+            finish(p, true, 'ok', { button = p.n })
         end
     end
 

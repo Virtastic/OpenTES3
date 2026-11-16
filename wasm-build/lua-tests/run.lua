@@ -13912,6 +13912,9 @@ do
   check('train:<skill> and travel:<n|name>', questbot.parse('train:LongBlade').skill == 'longblade'
     and questbot.parse('travel:2').n == 2 and questbot.parse('travel:Balmora').name == 'Balmora')
   check('anything else is a bad command, not an error', kind('dance') == 'bad-command' and kind(nil) == 'bad-command')
+  check('msgbox reads the script message box, msgbox:<n> presses button n (OT3-626)',
+    kind('msgbox') == 'msgbox' and questbot.parse('msgbox').n == nil and questbot.parse('msgbox:1').n == 1
+    and kind('msgbox:x') == 'bad-command' and kind('msgbox:-1') == 'bad-command')
 
   -- ---- a model of the engine
   local function vec(x, y, z)
@@ -13980,13 +13983,20 @@ do
         if w.mode ~= 'Travel' then result = 'no-travel'
         elseif (arg == '' and n ~= 1) or (arg ~= '' and arg ~= 'Balmora') then result = 'no-destination'
         else w.gold = w.gold - 15; w.cell = 'Balmora'; w.mode = nil end
+      elseif op == 'msgbox' then
+        -- InteractiveMessageBox: the press closes the box; the script asks its next question
+        -- (opts.onPress) on a later frame, as GetButtonPressed reads the press on its next run.
+        if not w.box then result = 'no-msgbox'
+        elseif n < 0 or n >= #w.box.buttons then result = 'no-such-button'
+        else w.pressed = n; w.box = nil; w.boxNext = 3 end
       elseif op ~= 'sync' then result = 'bad-op' end
       w.seq = w.seq + 1
       local talkingNow = w.mode == 'Dialogue' or w.mode == 'Barter' or w.mode == 'Training' or w.mode == 'Travel'
       w.state = { seq = w.seq, op = op, result = result, dialogue = talkingNow, barter = w.mode == 'Barter',
         inChoice = w.inChoice, goodbye = w.goodbye, balance = w.mode == 'Barter' and w.balance or 0,
         topics = talkingNow and w.topics or {}, choices = talkingNow and w.choices or {},
-        destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {} }
+        destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {},
+        msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {} }
     end
     w.mp = {
       set = function(k, v) w.set[k] = v; w.sets = w.sets + 1 end,
@@ -14018,6 +14028,7 @@ do
       local q = w.queue; w.queue = {}
       for _, a in ipairs(q) do run(a[1], a[2], a[3]) end
       if w.opening then w.opening = false; w.mode = 'Dialogue'; w.respond('greeting', 'Greeting 1', 'INFO-HELLO') end
+      if w.boxNext then w.boxNext = w.boxNext - 1; if w.boxNext == 0 then w.boxNext = nil; if opts.onPress then w.box = opts.onPress(w.pressed) end end end
       local ev = w.pendingEvents; w.pendingEvents = {}
       for _, e in ipairs(ev) do w.bot.onResponse(e) end
     end
@@ -14138,6 +14149,28 @@ do
     check('an engine without mp.testDialogue answers no-binding instead of throwing', r.ok == false and r.result == 'no-binding' and #w.events == 0)
     local r2 = w.cmd('nonsense')
     check('a bad command is reported, not thrown', r2.ok == false and r2.result == 'bad-command')
+  end
+
+  -- ---- a script's message box (OT3-626): no UI mode, read and answered by its buttons
+  do
+    local w = world({ onPress = function(n)
+      if n == 0 then return { text = 'What blessing do you ask for?', buttons = { 'Cure Disease', 'Cure Blight' } } end
+    end })
+    local r0 = w.cmd('msgbox:0')
+    check('msgbox:<n>: no box on screen is no-msgbox', r0.ok == false and r0.result == 'no-msgbox' and r0.msgbox == false, w.set.bot)
+    w.box = { text = 'Would you like to make a donation of 25 and receive a blessing?', buttons = { 'Yes', 'No' } }
+    local r = w.cmd('msgbox')
+    check('msgbox: reports the box text and its buttons, with no UI mode open',
+      r.ok == true and r.mode == 'none' and r.msgbox == true and r.msgboxText:find('donation of 25', 1, true) ~= nil
+      and #r.msgboxButtons == 2 and r.msgboxButtons[1] == 'Yes' and r.msgboxButtons[2] == 'No', w.set.bot)
+    local r2 = w.cmd('msgbox:2')
+    check('msgbox:<n>: a button the box does not have is refused, the box stays', r2.ok == false and r2.result == 'no-such-button' and w.box ~= nil)
+    local r3 = w.cmd('msgbox:0')
+    check('msgbox:<n>: presses button n and reports the script\'s next question',
+      r3.ok == true and r3.button == 0 and w.pressed == 0 and r3.msgbox == true
+      and r3.msgboxText == 'What blessing do you ask for?' and r3.msgboxButtons[1] == 'Cure Disease', w.set.bot)
+    local r4 = w.cmd('msgbox:1')
+    check('msgbox:<n>: the last answer leaves no box', r4.ok == true and w.pressed == 1 and r4.msgbox == false and r4.msgboxText == '', w.set.bot)
   end
 
   -- ---- release bakes carry none of it

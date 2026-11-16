@@ -39,6 +39,7 @@
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
 #include "../mwgui/inventorywindow.hpp"
+#include "../mwgui/messagebox.hpp"
 #include "../mwgui/sortfilteritemmodel.hpp"
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
@@ -107,6 +108,11 @@ namespace MWMP
             std::vector<int> mChoices;
             std::vector<std::string> mDestinations; // "<price>:<cell name>"
             std::vector<std::string> mTrainings; // skill names
+            // OT3-626: a script's interactive message box (MessageBox "..." "Yes" "No"), if one is
+            // up and not yet answered: its text and its buttons, numbered as GetButtonPressed reads them.
+            bool mMsgBox = false;
+            std::string mMsgBoxText;
+            std::vector<std::string> mMsgBoxButtons;
         };
         TestDialogueState sTestDialogue;
 
@@ -118,6 +124,14 @@ namespace MWMP
                 out.push_back(button);
             for (size_t i = 0; i < widget->getChildCount(); ++i)
                 testCollectButtons(widget->getChildAt(i), out);
+        }
+
+        // OT3-626: the interactive message box on screen, or null (none, or answered and closing).
+        const MWGui::InteractiveMessageBox* testOpenMessageBox(MWGui::WindowManager* wm)
+        {
+            MWGui::MessageBoxManager* boxes = wm->testMessageBoxManager();
+            const MWGui::InteractiveMessageBox* box = boxes != nullptr ? boxes->getInteractiveMessageBox() : nullptr;
+            return box != nullptr && !box->mMarkedToDelete ? box : nullptr;
         }
 
         // One step of a conversation or a service, through the handler the window's own widget
@@ -286,6 +300,22 @@ namespace MWMP
                 else
                     target->eventMouseButtonClick(target);
             }
+            else if (op == "msgbox")
+            {
+                // OT3-626: press button `count` (0 = the first, GetButtonPressed's numbering) of the
+                // script message box: the button's own eventMouseButtonClick, which is what a mouse
+                // click on it fires (InteractiveMessageBox::mousePressed -> buttonActivated).
+                const MWGui::InteractiveMessageBox* box = testOpenMessageBox(wm);
+                if (box == nullptr)
+                    result = "no-msgbox";
+                else if (count < 0 || static_cast<size_t>(count) >= box->testButtons().size())
+                    result = "no-such-button";
+                else
+                {
+                    MyGUI::Button* button = box->testButtons()[static_cast<size_t>(count)];
+                    button->eventMouseButtonClick(button);
+                }
+            }
             else
                 result = "bad-op";
 
@@ -303,6 +333,13 @@ namespace MWMP
             s.mChoices.clear();
             s.mDestinations.clear();
             s.mTrainings.clear();
+            s.mMsgBoxButtons.clear();
+            const MWGui::InteractiveMessageBox* openBox = testOpenMessageBox(wm);
+            s.mMsgBox = openBox != nullptr;
+            s.mMsgBoxText = openBox != nullptr ? openBox->testMessage() : std::string();
+            if (openBox != nullptr)
+                for (MyGUI::Button* button : openBox->testButtons())
+                    s.mMsgBoxButtons.push_back(button->getCaption().asUTF8());
             if (s.mDialogue)
             {
                 for (const std::string& k : dialogue->testKeywords())
@@ -1367,7 +1404,7 @@ namespace MWMP
         // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
         // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
         // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
-        // <skill name>. mp.testDialogueState() is what the step answered and what the windows
+        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626). mp.testDialogueState() is what the step answered and what the windows
         // offer after it (seq counts the steps run).
         api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
             std::string what(op);
@@ -1401,6 +1438,12 @@ namespace MWMP
             for (size_t i = 0; i < s.mTrainings.size(); ++i)
                 trainings[i + 1] = s.mTrainings[i];
             out["trainings"] = trainings;
+            out["msgbox"] = s.mMsgBox;
+            out["msgboxText"] = s.mMsgBoxText;
+            sol::table msgboxButtons(state, sol::create);
+            for (size_t i = 0; i < s.mMsgBoxButtons.size(); ++i)
+                msgboxButtons[i + 1] = s.mMsgBoxButtons[i];
+            out["msgboxButtons"] = msgboxButtons;
             return out;
         };
 #endif
