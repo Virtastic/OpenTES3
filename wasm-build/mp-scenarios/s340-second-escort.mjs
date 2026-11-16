@@ -47,20 +47,55 @@ export default async function run(ctx) {
   await b.cmd(`snapto:${Math.round(now.x - 80)},${Math.round(now.y)},${Math.round(now.z + 8)}`);
   await ctx.sleep(4_000);
   await b.eval('window.omw.state.scriptOrderRefused = ""');
+  // Evidence of a park, counted from here: the server's hold for a talk (quests.dialogue_hold
+  // hold=true) and the peer's park of the body ('[mp] dialogue hold ON on <rec>').
+  const recRe = rec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const holdsOn = () => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => l.includes('"quests.dialogue_hold"') && l.includes('"hold":true'));
+  const peerHoldsOn = () => (String(ctx.peerLogFull?.() ?? '').match(new RegExp(`\\[mp\\] dialogue hold ON on ${recRe}:`, 'g')) || []).length;
+  const escortDests = () => [...String(ctx.peerLogFull?.() ?? '').matchAll(new RegExp(`\\[mp\\] Escort on peer: ${recRe} leader=\\S+ at \\S+; dest (\\d+) away`, 'g'))].map((m) => Number(m[1]));
+  const holds0 = holdsOn().length, peerHolds0 = peerHoldsOn();
   await startEscort(b, 'B');
-  // Not parked for A: while B talks, A's guide still walks (A strides after it as in s123).
-  // At 1-2 fps A's probe can briefly miss the NPC (attempt 2 of the 2026-11-16 sweep read
-  // undefined here): wait for it rather than crash on a missing sample.
+  // Not parked for A: while B talks, A's guide still walks. The server decides at the grant
+  // (dialogue_not_parked why=follow) and the peer's body never gets the park; that is the
+  // verdict. Walking is the other half, judged where it is simulated -- the peer's escort
+  // line, every ~5 s, "dest N away" -- and on A's screen as a fallback. An escort walks only
+  // while its charge is within ~450 (+ half extent) and, once it stopped, waits until the
+  // charge is back within ~250 (aiescort.cpp): one fixed +300 snap left A outside that and
+  // the guide waited for A on both sweep-4 attempts (the peer logged leader 526/376/2383 u
+  // away, active=Escort, no hold). So A strides after it as in s123, for as long as it takes
+  // at the harness's 1-2 fps, landing just short of it (strides of 512+ so the avatar follows).
   let before;
   for (const until = Date.now() + 20_000; !before && Date.now() < until;) {
     before = (await probeOf(a))[rec];
     if (!before) await ctx.sleep(1_000);
   }
   assert.ok(before, `"${rec}" is not on A's screen while B talks to it`);
-  await a.cmd(`snapto:${Math.round(before.x + 300)},${Math.round(before.y)},${Math.round(before.z + 8)}`);
-  await ctx.sleep(8_000);
-  const after = (await probeOf(a))[rec];
-  ctx.log(`while B talked, "${rec}" moved ${Math.round(dist2(before, after))} units on A's screen`);
+  const pose0 = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  let stood = pose0 ? { x: pose0.x, y: pose0.y, z: pose0.z } : { x: before.x + 300, y: before.y, z: before.z + 8 };
+  const dests0 = escortDests(), peerDest0 = dests0.length ? dests0[dests0.length - 1] : undefined, nDests0 = dests0.length;
+  let after = before, peerGain = 0, screenGain = 0, strides = 0;
+  for (const until = Date.now() + 45_000; Date.now() < until;) {
+    const q = (await probeOf(a))[rec];
+    if (q) {
+      after = q;
+      screenGain = dist2(before, DEST) - dist2(q, DEST);
+      const gap = Math.hypot(q.x - stood.x, q.y - stood.y, q.z - stood.z);
+      if (gap >= 330) {
+        const step = Math.max(540, gap - 40);
+        stood = { x: stood.x + (q.x - stood.x) * step / gap, y: stood.y + (q.y - stood.y) * step / gap, z: q.z + 8 };
+        await a.cmd(`snapto:${Math.round(stood.x)},${Math.round(stood.y)},${Math.round(stood.z)}`);
+        strides++;
+      }
+    }
+    const ds = escortDests();
+    if (peerDest0 !== undefined && ds.length > nDests0) peerGain = peerDest0 - Math.min(...ds.slice(nDests0));
+    if (peerGain > 40 || screenGain > 40) break;
+    await ctx.sleep(2_000);
+  }
+  ctx.log(`while B talked, "${rec}" got ${Math.round(peerGain)} u closer to the destination on the peer (from ${peerDest0 ?? 'n/a'}), `
+    + `${Math.round(screenGain)} u on A's screen (moved ${Math.round(dist2(before, after))}); A strode ${strides}x`);
+  const newHolds = holdsOn().slice(holds0);
+  const peerParks = peerHoldsOn() - peerHolds0;
   await b.cmd('dlg:release');
 
   // The second claim: a private copy, or a refusal B is told about. Never neither.
@@ -80,6 +115,8 @@ export default async function run(ctx) {
     const qb = (await probeOf(b))[rec];
     assert.ok(qb, `"${rec}" vanished from B's screen with neither a copy nor a refusal`);
   }
-  assert.ok(dist2(before, after) > 40, `"${rec}" stood still for A while B talked to it: the talk parked another player's escort`);
+  assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
+  assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
+  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it`);
   ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's escort kept walking`);
 }
