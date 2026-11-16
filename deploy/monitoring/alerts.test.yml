@@ -12,7 +12,7 @@ tests:
       - series: probe_success{job="probe",instance="https://morrowind.virtastic.app/",check="http"}
         values: 1 1 0 0 0
       - series: omwmp_peer_frame_interval_ms{job="omwmp",region="vvardenfell",quantile="0.99"}
-        values: 40 60 60 60 60 60 60 60
+        values: 70 120 120 120 120 120 120 120
       - series: omwmp_simpeer_spawned_total{job="omwmp"}
         values: 3 3 3 0 1 1
       - series: node_filesystem_avail_bytes{job="node",fstype="ext4",mountpoint="/"}
@@ -45,7 +45,7 @@ tests:
         exp_alerts:
           - exp_labels: { severity: page, job: omwmp, region: vvardenfell, quantile: "0.99" }
             exp_annotations:
-              summary: Region vvardenfell peer frame p99 60 ms for 5 min.
+              summary: Region vvardenfell peer frame p99 120 ms for 5 min.
               runbook_url: deploy/monitoring/RUNBOOK.md#peerframeslow
       - eval_time: 4m
         alertname: ProcessRestarted

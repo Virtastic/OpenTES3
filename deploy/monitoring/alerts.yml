@@ -40,8 +40,10 @@ groups:
           runbook_url: deploy/monitoring/RUNBOOK.md#simpeercrashing
 
       - alert: PeerFrameSlow
-        # 50 ms is the peer's frame pace; a p99 over it for 5 min slows sim time in the region.
-        expr: omwmp_peer_frame_interval_ms{job="omwmp",quantile="0.99"} > 50
+        # 50 ms is the peer's frame pace, so a healthy idle peer's p99 already reads 57-76 ms
+        # (OT3-587). Two frames (100 ms) for 5 min means sim time runs slow in the region; the same
+        # line as the soak gate (DECISIONS-V2 OT3-535 decision 8).
+        expr: omwmp_peer_frame_interval_ms{job="omwmp",quantile="0.99"} > 100
         for: 5m
         labels: { severity: page }
         annotations:

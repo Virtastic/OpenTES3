@@ -25,7 +25,7 @@ errors.
 Stage: `pkill -KILL -f openmw` (the headless peer) three times inside the container.
 
 ## PeerFrameSlow
-A region's sim peer frame interval p99 is over 50 ms (its pace) for 5 min: sim time runs slow
+A region's sim peer frame interval p99 is over 100 ms (two frames of its 50 ms pace) for 5 min: sim time runs slow
 there, so NPCs and combat lag for everyone in the region.
 First: `omwmp_peer_active_actors` and `omwmp_peer_held_cells` for the region; box CPU.
 Stage: on the test box, `stress-ng --cpu 0` for 6 min with a player in the region.

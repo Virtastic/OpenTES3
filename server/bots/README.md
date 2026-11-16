@@ -47,7 +47,7 @@ gets `config.kept.txt` (the keys taken) next to the config it ran with.
 The run ends with these lines, and exits 1 on FAIL (missing data is a FAIL):
 
 ```
-THRESHOLDS (profile playtest, playtest config): peer sim_real_ratio >= 0.95, peer frame p99 < 50 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0
+THRESHOLDS (profile playtest, playtest config): peer sim_real_ratio >= 0.95, peer frame p99 < 100 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0
 CAPACITY: PASS (4 of 4 steps; worst sim_real_ratio …, frame p99 … ms, loop p99 … ms, move drops … %)
 ISOLATION: PASS (1 of 1 steps; cross-character writes 0)
 VERDICT: PASS (5 steps)
@@ -56,7 +56,7 @@ VERDICT: PASS (5 steps)
 | threshold | measured as | `--gates` name |
 | --- | --- | --- |
 | peer sim_real_ratio >= 0.95 | `omwmp_peer_sim_real_ratio`, worst region at the end of the step | `simRealMin` |
-| peer frame p99 < 50 ms | `omwmp_peer_frame_interval_ms` p99, worst region | `peerFrameP99MaxMs` |
+| peer frame p99 < 100 ms (the peer is paced at 50 ms a frame; OT3-587) | `omwmp_peer_frame_interval_ms` p99, worst region | `peerFrameP99MaxMs` |
 | node event-loop p99 < 50 ms | the server's event-loop delay p99 over the step | `loopP99MaxMs` |
 | backpressure move drops < 2 % | `omwmp_backpressure_dropped_total{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step | `bpDropMaxPct` |
 | cross-character writes = 0 | isolation violations: a value of one character seen on another, live, in a resync, in the staff facts listing or after relog | fixed |

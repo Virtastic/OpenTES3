@@ -26,7 +26,9 @@ import { pathToFileURL } from 'node:url';
 export interface Gates {
   /** omwmp_peer_sim_real_ratio, worst region at the end of the step: at least this. */
   simRealMin: number;
-  /** omwmp_peer_frame_interval_ms p99, worst region: below this. */
+  /** omwmp_peer_frame_interval_ms p99, worst region: below this. The peer is paced at exactly
+   *  50 ms a frame, so the gate is 100 ms (OT3-587; DECISIONS-V2 OT3-535 decision 8): a 50 ms
+   *  gate could never pass, 100 ms still catches a peer that misses every other frame. */
   peerFrameP99MaxMs: number;
   /** Node event-loop delay p99 over the step: below this. */
   loopP99MaxMs: number;
@@ -35,7 +37,7 @@ export interface Gates {
 }
 export const GATES: Gates = Object.freeze({
   simRealMin: 0.95,
-  peerFrameP99MaxMs: 50,
+  peerFrameP99MaxMs: 100,
   loopP99MaxMs: 50,
   bpDropMaxPct: 2,
 });

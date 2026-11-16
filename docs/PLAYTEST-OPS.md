@@ -109,7 +109,7 @@ only. Both are recorded as follow-ups under OT3-389.
 |---|---|
 | `omwmp_world_simulated` / `omwmp_world_unsimulated_seconds` / `omwmp_region_unsimulated_seconds` | simulated 0 for more than 120 s (joins refused), any outage over 10 min |
 | `omwmp_simpeer_crashed_total`, `omwmp_simpeer_disabled` | more than 1 crash in the session; disabled = 1 |
-| `omwmp_peer_frame_interval_ms` (p99), `omwmp_peer_sim_real_ratio` | p99 > 50 ms (peer behind); ratio well under 1 |
+| `omwmp_peer_frame_interval_ms` (p99), `omwmp_peer_sim_real_ratio` | p99 > 100 ms (peer behind; its pace is 50 ms, OT3-587); ratio well under 1 |
 | `omwmp_item_increase_total{result="unexplained"}` vs `explained` | a steady stream from ONE character (`/admin/api/itemsources`); a sprinkle across everyone is missing coverage |
 | `omwmp_item_redeclared_total{mode,basis}` (OT3-513) | any count: a cheat's redeclare (`basis="none"`, log `item.redeclared` names the character) or, with another basis, an honest source the server cannot see -- the data for moving `[economy] redeclareCheck` to enforce |
 | `omwmp_phase_captures_total{result="unattributed"}` vs `captured` | unattributed growing with quest activity: effects landing in the shared world (incident 3) |

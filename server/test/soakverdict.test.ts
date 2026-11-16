@@ -60,7 +60,9 @@ test('clean capacity and isolation steps pass; boot-time sim.state lines are out
 
 test('each capacity gate fails on its own', () => {
   assert.deepEqual(failed(step({ rows: [{ ...ROW, peerSimReal: 0.9 }] })), ['peer sim/real >= 0.95']);
-  assert.deepEqual(failed(step({ rows: [{ ...ROW, peerFrameP99: 50 }] })), ['peer frame p99 < 50 ms']);
+  assert.deepEqual(failed(step({ rows: [{ ...ROW, peerFrameP99: 100 }] })), ['peer frame p99 < 100 ms']);
+  // The peer is paced at 50 ms a frame: a p99 a little above the pace passes (OT3-587).
+  assert.deepEqual(failed(step({ rows: [{ ...ROW, peerFrameP99: 58 }] })), []);
   assert.deepEqual(failed(step({ rows: [{ ...ROW, loopP99Ms: 75 }] })), ['node event-loop p99 < 50 ms']);
   assert.deepEqual(failed(step({ after: prom({ frames: 1000, bpMove: 20 }) })), ['backpressure move drops < 2 %']);
   assert.deepEqual(failed(step({ meta: { exitCode: 1 } })), ['soak.ts exit 0 (its own drop/leak/latency gate)']);
@@ -94,7 +96,7 @@ test('isolation: violations, self-check failures, unread counters and an unloade
 
 test('missing data fails, never passes', () => {
   // NaN serialises to null in --json: no peer sample.
-  assert.deepEqual(failed(step({ rows: [{ ...ROW, peerSimReal: null, peerFrameP99: null }] })), ['peer sim/real >= 0.95', 'peer frame p99 < 50 ms']);
+  assert.deepEqual(failed(step({ rows: [{ ...ROW, peerSimReal: null, peerFrameP99: null }] })), ['peer sim/real >= 0.95', 'peer frame p99 < 100 ms']);
   assert.ok(failed(step({ rows: [] })).includes('step row present, all bots alive'));
   assert.ok(failed(step({ after: null })).includes('metrics scraped before and after'));
   assert.ok(failed(step({ before: 'not prometheus' })).includes('metrics scraped before and after'));

@@ -28,7 +28,7 @@
 #            s1_border                             2 regions, 16 bots on Seyda Neen's west/east border
 #                                                  cells (-2,-9 | -1,-9): one simulator per actor, no lost blow
 #            s1_phased100 (OT3-209)                100 bots on spread20, 2 synthetic phases per cell,
-#                                                  10 minutes: peer RSS and frame p99 against 0.5 GB / 50 ms
+#                                                  10 minutes: peer RSS and frame p99 against 0.5 GB / 100 ms
 #            The region cuts are PLACEHOLDERS around spread20 (x<=-2 | x>=-1, and y<=-1 | y>=0 for 4):
 #            set STAGE1_REGIONS2 / STAGE1_REGIONS4 to [[simPeer.regions]] TOML cut from the Stage-0
 #            heat map (OT3-443) when there is one. PIN_CORES="2,3,4,5,6" pins each peer to a core.
@@ -45,7 +45,7 @@
 #                PIN_CORES pins the peers. Memory cap 6g.
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
-#           --gates simRealMin=0.95,peerFrameP99MaxMs=50,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
+#           --gates simRealMin=0.95,peerFrameP99MaxMs=100,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
 #           --netem "delay 75ms loss 2%"  (OT3-444) shape every step's server link with tc netem, from a throwaway
 #                     container that shares the server's network namespace (NETEM_IMAGE, default nicolaka/netshoot,
 #                     needs a pull the first time). Egress only: set half the RTT. If tc cannot run the step carries

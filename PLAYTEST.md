@@ -923,7 +923,7 @@ first boot), `simpeer.crashed`, `authority.silent_peer`, `simpeer.cells_unsimula
 `players.flush_failed`. Metrics (`[metrics] enabled` with a token): `omwmp_phase_active_peer_phases`,
 `omwmp_phase_max_per_cell`, `omwmp_phase_capped_total`, `omwmp_phase_cells_over_alert` (> 0 is a
 problem), `omwmp_phase_ghost_targets_max_per_viewer`, `omwmp_quest_effect_checks_total{result}`,
-`omwmp_peer_frame_interval_ms` (p99 > 50 = the peer is behind), `omwmp_peer_sim_real_ratio`,
+`omwmp_peer_frame_interval_ms` (p99 > 100 = the peer is behind; its pace is 50 ms), `omwmp_peer_sim_real_ratio`,
 `omwmp_simpeer_crashed_total`, `omwmp_disconnects_total`, `omwmp_persist_flush_failed_total`,
 `omwmp_item_increase_total{result,source}` (the share of `unexplained` vs `explained` is the
 number this playtest is for; per character: `GET /admin/api/itemsources`, now with

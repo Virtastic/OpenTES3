@@ -166,7 +166,7 @@ test('thresholds: defaults, overrides, and refusal of unknown names and values o
   assert.deepEqual(parseGates(undefined), GATES);
   assert.deepEqual(parseGates(''), GATES);
   assert.deepEqual(parseGates('simRealMin=0.9, loopP99MaxMs=80'), { ...GATES, simRealMin: 0.9, loopP99MaxMs: 80 });
-  assert.deepEqual(GATES, { simRealMin: 0.95, peerFrameP99MaxMs: 50, loopP99MaxMs: 50, bpDropMaxPct: 2 });
+  assert.deepEqual(GATES, { simRealMin: 0.95, peerFrameP99MaxMs: 100, loopP99MaxMs: 50, bpDropMaxPct: 2 });
   for (const bad of ['simReal=0.9', 'simRealMin', 'simRealMin=abc', 'simRealMin=0', 'simRealMin=-1', 'bpDropMaxPct=101', 'peerFrameP99MaxMs=0', 'constructor=1', 'simRealMin=0.9;loopP99MaxMs=1']) {
     assert.throws(() => parseGates(bad), /threshold/, bad);
   }
@@ -175,7 +175,7 @@ test('thresholds: defaults, overrides, and refusal of unknown names and values o
   assert.throws(() => gatesFromJson({ simRealMin: 0.95 }), /peerFrameP99MaxMs/);
   assert.throws(() => gatesFromJson(null), /not an object/);
   assert.equal(describeGates(GATES),
-    'peer sim_real_ratio >= 0.95, peer frame p99 < 50 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0');
+    'peer sim_real_ratio >= 0.95, peer frame p99 < 100 ms, node event-loop p99 < 50 ms, backpressure move drops < 2 %, cross-character writes = 0');
   const m = profileMeta('default', { gates: 'simRealMin=0.9' });
   assert.deepEqual(m, { profile: 'default', config: 'minimal', base: null, gates: { ...GATES, simRealMin: 0.9 } });
   assert.throws(() => profileMeta('playtest'), /--base/);
@@ -201,10 +201,10 @@ function step(name: string, kind: 'capacity' | 'isolation', row: Record<string, 
 }
 
 test('a step is judged against the thresholds the run was started with', () => {
-  const slow = step('town10', 'capacity', { peerSimReal: 0.92, peerFrameP99: 61, loopP99Ms: 55 });
+  const slow = step('town10', 'capacity', { peerSimReal: 0.92, peerFrameP99: 121, loopP99Ms: 55 });
   assert.deepEqual(evaluateStep(slow).checks.filter((c) => !c.ok).map((c) => c.gate),
-    ['peer sim/real >= 0.95', 'peer frame p99 < 50 ms', 'node event-loop p99 < 50 ms']);
-  const loose = parseGates('simRealMin=0.9,peerFrameP99MaxMs=70,loopP99MaxMs=60');
+    ['peer sim/real >= 0.95', 'peer frame p99 < 100 ms', 'node event-loop p99 < 50 ms']);
+  const loose = parseGates('simRealMin=0.9,peerFrameP99MaxMs=130,loopP99MaxMs=60');
   assert.equal(evaluateStep(slow, loose).pass, true);
   assert.ok(evaluateStep(slow, loose).checks.some((c) => c.gate === 'peer sim/real >= 0.9'));
   // 0.5 % of move frames dropped: under the default 2 %, over a 0.25 % threshold.
