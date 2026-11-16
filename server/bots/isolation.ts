@@ -224,11 +224,14 @@ export function ownView(p: IsoPlan, r: IsoRef, base: RefView): RefView | undefin
   }
 }
 
-/** The fact the staff listing must show for this plan on r (facts.ts shapes). */
-function ownFact(p: IsoPlan, r: IsoRef): Record<string, unknown> | undefined {
+/** The fact the staff listing must show for this plan on r (facts.ts shapes). `base` is what a
+ *  fresh observer saw: disabling a ref the world already has disabled changes nothing, so the
+ *  server records no fact for it (capture.ts nextFact: baseOn === on -> noop). Retail has such
+ *  refs: DA_Boethiah's shrine scaffolds in -9,4 start disabled (OT3-306, the first iso24 run). */
+export function ownFact(p: IsoPlan, r: IsoRef, base?: RefView): Record<string, unknown> | undefined {
   if (r.quest !== p.quest || r.stage > p.stage) return undefined;
   switch (r.op) {
-    case 'disable': return { t: 'disabled' };
+    case 'disable': return base?.hidden ? undefined : { t: 'disabled' };
     case 'kill': return { t: 'dead' };
     case 'lock': return { t: 'lock', level: p.lockLevel };
     case 'unlock': return { t: 'lock', level: 0 };
@@ -612,7 +615,8 @@ export class IsoSession {
       const k = `${r0.cellKey.toLowerCase()}|${r0.refKey}`;
       const got = have.get(k);
       const acted = b.actedIn.has(r0.cellKey) && (r0.op !== 'additem' || b.addedItem.has(k));
-      const want = acted ? ownFact(b.plan, r0) : undefined;
+      const base = this.baseOf(r0.cellKey, r0.refKey);
+      const want = acted ? ownFact(b.plan, r0, base) : undefined;
       const g = JSON.stringify(got ?? null);
       if (g === JSON.stringify(want ?? null)) continue;
       if (want && !got) {
@@ -620,7 +624,7 @@ export class IsoSession {
           expected: JSON.stringify(want), causers: [] }, b);
         continue;
       }
-      const causers = this.bots.filter((o) => o && o !== b && JSON.stringify(ownFact(o.plan, r0) ?? null) === g).slice(0, 8).map((o) => o.name);
+      const causers = this.bots.filter((o) => o && o !== b && JSON.stringify(ownFact(o.plan, r0, base) ?? null) === g).slice(0, 8).map((o) => o.name);
       this.flag({ kind: 'crossover', source: 'admin', seer: b.name, key: `${r0.cellKey}|${r0.refKey}`, observed: g,
         expected: want ? JSON.stringify(want) : 'no fact', causers }, b);
     }

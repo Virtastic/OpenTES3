@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { startServer } from '../src/server';
 import { MANIFEST, tmpDataDir } from './helpers';
-import { IsoSession, isoPlan, isoTableFromPhaseDir, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
+import { IsoSession, isoPlan, isoTableFromPhaseDir, ownFact, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
 
 const CELL = '0,0';
 const NAMES = MANIFEST.map((m) => m.name);
@@ -40,6 +40,16 @@ test('plan: 8 bots cover both quests at every cohort, stage 0 included', () => {
   const t = syntheticIsoTable([CELL], NAMES);
   const seen = new Set(Array.from({ length: 8 }, (_, i) => { const p = isoPlan(i, t); return `${p.quest}@${p.stage}`; }));
   assert.deepEqual([...seen].sort(), ['isoq_a@0', 'isoq_a@10', 'isoq_a@20', 'isoq_a@30', 'isoq_b@0', 'isoq_b@10', 'isoq_b@20', 'isoq_b@30']);
+});
+
+test('OT3-306: a disable on a ref the world already has disabled expects no fact (the server writes none)', () => {
+  const t = syntheticIsoTable([CELL], NAMES);
+  const p = isoPlan(3, t); // a cohort past stage 0
+  const r = { cellKey: CELL, scanKey: 'c:1:0', refKey: 'c:1:1', id: 'scaffold', op: 'disable' as const, quest: p.quest, stage: 10 };
+  assert.deepEqual(ownFact(p, r, { hidden: false, lock: null, inv: 0 }), { t: 'disabled' });
+  assert.equal(ownFact(p, r, { hidden: true, lock: null, inv: 0 }), undefined);
+  assert.deepEqual(ownFact(p, { ...r, op: 'kill' }, { hidden: true, lock: null, inv: 0 }), { t: 'dead' });
+  assert.equal(ownFact(p, { ...r, quest: 'other' }, { hidden: false, lock: null, inv: 0 }), undefined);
 });
 
 test('retail-shaped tables: single-stage refs with one supported op, re-keyed into the world list', () => {
