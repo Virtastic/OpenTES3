@@ -3145,7 +3145,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       runClusterActions(cluster.step(now, {
         live: new Set(cluster.ids.filter((s) => regionHasPeer(s))),
         clusters: stats,
-        simReal: (s) => peerLoad.sample(s, now)?.simReal,
+        simReal: (s) => peerLoad.measured(s, now), // measured frames only: a silent slot is not a slow one
         heldBy: (ck) => {
           const h = world.holderOf(ck);
           const hp = h !== undefined ? roster.get(h) : undefined;

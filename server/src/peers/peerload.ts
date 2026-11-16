@@ -93,6 +93,18 @@ export class PeerLoad {
     };
   }
 
+  /**
+   * OT3-501: the sim/real the cluster scheduler weighs a slot by (ClusterMap.step): measured
+   * frames only, and only with enough of them in the window. undefined = no verdict. sample()
+   * is the wrong figure for that: it reports SILENCE as the frame interval, so a slot whose cells
+   * hold no actor (open sea, an empty room) or that is still loading them read as sim/real 0.01,
+   * weighed 4x, and the rebalance moved clusters off a peer that was merely idle.
+   */
+  measured(region: string, nowMs: number, windowMs = 30_000, minFrames = 100): number | undefined {
+    const r = this.recent(region, nowMs, windowMs);
+    return r !== undefined && r.frames >= minFrames ? r.simReal : undefined;
+  }
+
   /** Forget a region's history (its peer restarted). */
   reset(region: string): void { this.regions.delete(region); }
 }

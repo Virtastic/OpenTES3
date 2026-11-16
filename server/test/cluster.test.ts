@@ -10,6 +10,8 @@ import type { ChildProcess } from 'node:child_process';
 import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput } from '../src/peers/cluster';
 import { partitionAnchors } from '../src/peers/regions';
 import { DoorLinks } from '../src/core/doorlinks';
+import { PeerLoad } from '../src/peers/peerload';
+import { readFileSync } from 'node:fs';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -308,6 +310,36 @@ test('rebalance: balanced peers and a single heavy cluster stay put; a slow peer
   m.step(6_000, { live: live('c0', 'c1'), clusters: three, simReal: (s) => (s === 'c1' ? 0.25 : 1) });
   const st = m.status();
   assert.ok(st.slots.find((x) => x.slot === 'c1')!.score > st.slots.find((x) => x.slot === 'c0')!.score);
+});
+
+test('a slot that streams nothing is not a slow slot: the scheduler weighs measured frames only', () => {
+  const load = new PeerLoad();
+  let now = 1_000_000;
+  for (let i = 0; i < 150; i++) { load.noteBatch('c0', now, 3); now += 100; } // 150 frames at half speed
+  assert.equal(load.measured('c0', now), 0.5);
+  for (let i = 0; i < 50; i++) { load.noteBatch('c1', now - (50 - i) * 50, 3); }
+  assert.equal(load.measured('c1', now), undefined, 'too few frames to judge (a peer just started)');
+  // c0's cells empty out (or it is loading new ones): no batch for 40 s.
+  now += 40_000;
+  assert.ok(load.sample('c0', now)!.simReal < 0.01, 'sample() reports the silence as the frame time');
+  assert.equal(load.measured('c0', now), undefined, 'no frames = no verdict, not a 4x weight');
+  assert.equal(load.measured('never-seen', now), undefined);
+  // And that is what server.ts hands the scheduler.
+  const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+  assert.match(src, /simReal: \(s\) => peerLoad\.measured\(s, now\)/);
+  // What the difference does: two slots with three equal clusters each, one of them silent.
+  const world = (simReal: (s: string) => number | undefined) => {
+    const m = new ClusterMap(S({ clusterCells: 4, peers: 2, rebalanceSec: 1 }), 0);
+    m.step(0, { live: live('c0', 'c1'), clusters: new Map() });
+    const cells = [1, 21, 41, 61, 81, 101];
+    for (const n of cells) m.regionOf(`${n},${n}`);
+    const st = stats(m, cells.map((n) => [ring(n, n), 1] as [string[], number]));
+    assert.deepEqual(m.status().slots.map((x) => x.clusters), [3, 3]);
+    return m.step(5_000, { live: live('c0', 'c1'), clusters: st, simReal });
+  };
+  assert.equal(world((s) => (s === 'c1' ? load.sample('c0', now)!.simReal : 1))[0]?.kind, 'prepare',
+    'read as silence-is-slowness, a balanced world starts moving clusters off the quiet peer');
+  assert.deepEqual(world((s) => (s === 'c1' ? load.measured('c0', now) : 1)), [], 'measured: balanced, nothing moves');
 });
 
 test('a cluster unused for forgetSec is forgotten and assigned afresh next time', () => {
