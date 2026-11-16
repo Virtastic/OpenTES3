@@ -749,6 +749,13 @@ do
     g:find('cost = math.max(1, math.floor(data.magnitude * math.max(1, data.duration or 1) / 100)),', 1, true) ~= nil
       and g:find('cost = 1,', 1, true) == nil,
     'a minted spell costs 1 and the cost floor refuses it')
+  -- OT3-592 (s175): chest:open:<net> adopts only a lootable body. Another client's test chest is a
+  -- placeholder ITEM here (its author's dynamic record), which onActivate reads as a pickup: the
+  -- open sent nothing and the guest's chest never registered. It is announced by net id instead.
+  check('global.lua mpChestOpen adopts only a lootable net body, else announces it by net id',
+    g:find("if o and o:isValid%(%) and objects%.isLootable%(o%) then%s+chestObj = o%s+else.-mp.sendEvent%('ContainerOpen', { net = data.netId, cellKey = ownCellKeyCache }%)%s+return") ~= nil
+      and io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a'):find('objects.isLootable = isLootable', 1, true) ~= nil,
+    'chest:open adopts a placeholder item again: the guest never opens the chest (s175)')
   check('global.lua drains mp.takeScriptNotes inside the Joined tick',
     g:find("if net.state == 'Joined' then.-scriptNotesTick%(%)") ~= nil and g:find('pcall(mp.takeScriptNotes)', 1, true) ~= nil)
   check("objects.onScriptNote sends ObjectEnabled under the OBJECT's cell key",

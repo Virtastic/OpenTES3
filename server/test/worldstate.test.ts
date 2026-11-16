@@ -1280,6 +1280,29 @@ test('a holder that never answers about a ref nobody knows: no fallback seed', a
   assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0);
 });
 
+// OT3-592 (s175): a player-placed chest is never seeded by a waiter's claim (OT3-585), but when
+// its row already exists (the placer opened it first, in a cell it held) a later opener whose
+// seed ask went unanswered is served that row. Left parked, the chest never registered for them.
+test('a silent holder about a player-placed chest that already has a row: the waiter gets the row, not its claim', async (t) => {
+  const { server, peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 100 });
+  server.world.contentRefPos = () => undefined;
+  const doc = await (server.world as unknown as { cells: { get(k: string): Promise<import('../src/persist/cellstore').CellDoc> } }).cells.get('0,0');
+  doc.placed['n:900'] = { netId: 900, recordId: 'Generated:0x12', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1, byId: 9, byAccount: 'placer' } as never;
+  doc.containers['n:900'] = { items: [], stateSeq: 1, origin: [] };
+  doc.placed['n:901'] = { netId: 901, recordId: 'Generated:0x12', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1, byId: 9, byAccount: 'placer' } as never;
+  bob.sendEvent('ContainerOpen', { net: 900, cellKey: '0,0', contents: [{ id: 'daedric_longsword', n: 3 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  const st = (await bob.waitEvent('ContainerState')).value as { items: unknown[]; net?: number };
+  assert.equal(st.items.length, 0, `the waiter's claim became the row: ${JSON.stringify(st.items)}`);
+  assert.equal(doc.containers['n:900']!.items.length, 0, 'the row took the claim');
+  // No row yet: nothing of the opener's seeds it, and no state is made up for it (OT3-585).
+  bob.sendEvent('ContainerOpen', { net: 901, cellKey: '0,0', contents: [{ id: 'daedric_longsword', n: 3 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0, 'a state for a row that does not exist');
+  assert.equal(doc.containers['n:901'], undefined, 'the claim seeded a player-placed chest');
+});
+
 test('containerSeedFallback = false: no answer leaves the container unseeded', async (t) => {
   const { peer, bob } = await heldCellWithBob(t, { containerSeedWaitMs: 100, containerSeedFallback: false });
   bob.sendEvent('ContainerOpen', { ref: CONT_REF, cellKey: '0,0', contents: [{ id: 'ash_yam', n: 9 }] });

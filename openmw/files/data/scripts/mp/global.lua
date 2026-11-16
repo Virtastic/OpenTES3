@@ -2744,15 +2744,22 @@ local eventHandlers = {
     mpChestOpen = function(data)
         -- A NET ID names any lootable body: the test chest, or a corpse the peer named
         -- (s111). Adopt it as the chest so chest:put / chesttake work on it too.
+        -- OT3-592: only a LOOTABLE body is adopted. Another client's test chest is built from its
+        -- author's dynamic record, which nobody else has (MP_ObjectPlace stands a placeholder ITEM
+        -- in for it); adopting that made onActivate read a pickup, so the open sent nothing and
+        -- the guest's chest was never registered (s175). It is announced by net id instead.
         if data and data.netId then
             local o = objects.objOfNet(data.netId)
-            if o and o:isValid() then chestObj = o end
+            if o and o:isValid() and objects.isLootable(o) then
+                chestObj = o
+            else
+                -- No real chest here (a placeholder): announce with nil contents.
+                mp.sendEvent('ContainerOpen', { net = data.netId, cellKey = ownCellKeyCache })
+                return
+            end
         end
         if chestObj and chestObj:isValid() then
             objects.onActivate(chestObj, playerScript())
-        elseif data and data.netId then
-            -- Peer without a real chest (placeholder object): announce with nil contents.
-            mp.sendEvent('ContainerOpen', { net = data.netId, cellKey = ownCellKeyCache })
         end
     end,
 

@@ -312,6 +312,7 @@ end
 local function isLootable(obj)
     return lootStore(obj) ~= nil
 end
+objects.isLootable = isLootable -- OT3-592: the chest:open test hook adopts only a lootable body
 
 local function snapshotContainer(obj, allowLive)
     local store = lootStore(obj, allowLive)

@@ -4034,6 +4034,11 @@ export class WorldState {
     if (fallback) {
       await this.containerOpen(waiters[0]!.player, waiters[0]!.body, 'fallback');
       for (const w of waiters.slice(1)) await this.containerOpen(w.player, w.body, 'answered');
+    } else if (waiters.length && (await this.cells.get(cellKey)).containers[refKey] !== undefined) {
+      // OT3-592: no claim may seed it, but a row is already there (its placer's first open in a
+      // cell it held, s175): the waiters get that row as it is, nothing of theirs becomes it.
+      // Left parked they never got a state at all.
+      for (const w of waiters) await this.containerOpen(w.player, w.body, 'answered');
     }
     for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
   }
