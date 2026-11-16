@@ -1091,7 +1091,7 @@ do
     ocn:find('rec.isOrganic == true or rec.isRespawning == true', 1, true) ~= nil
       and ocn:find('organic = isOrganic or nil', 1, true) ~= nil,
     'a Respawn-flagged chest never refills')
-  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n%)(.-)\nend') or ''
+  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n, watch%)(.-)\nend') or ''
   check('sendContainerOp maps the item id toNet before it is pended and sent', sco:find('itemId = worldmp.toNet(itemId)', 1, true) ~= nil)
   local scc = o:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''
   check('setContainerContents creates from worldmp.toLocal(entry.id)', scc:find('id = worldmp.toLocal(entry.id)', 1, true) ~= nil and scc:find('reconcile.reconcileInventory', 1, true) ~= nil,
@@ -4063,7 +4063,7 @@ do
   check('setContainerContents, applyContainerDelta and a refused put\'s return (OT3-278) record what the store will hold',
     select(2, o:gsub('watch%.expect, watch%.expectFrame = expect', '')) == 3)
   check('the rebase poll diffs against the expected store once the apply has had its frames',
-    o:find('elseif frameNo < watch.expectFrame then', 1, true) ~= nil and o:find('watch.last = watch.expect', 1, true) ~= nil)
+    o:find('elseif frameNo < watch.expectFrame and not final then', 1, true) ~= nil and o:find('watch.last = watch.expect', 1, true) ~= nil)
   check('objects.tick counts frames', o:find('function objects.tick(now)' .. string.char(10) .. '    frameNo = frameNo + 1', 1, true) ~= nil
     or o:find('function objects.tick(now)' .. string.char(13, 10) .. '    frameNo = frameNo + 1', 1, true) ~= nil)
 end
@@ -14748,6 +14748,102 @@ do
   local sc = io.open('./wasm-build/mp-scenarios/s427-next-day.mjs'):read('*a')
   check('s427 reads the stronghold counter through gscript:, not a scratch global set by a dialogue result',
     sc:find('gscript:${SCRIPT}:${nonce}', 1, true) ~= nil and not sc:find('Set ${SCRATCH} to', 1, true))
+end
+
+-- OT3-617 (s442): TWO PLAYERS BUY THE SHOP'S ONLY ITEM; THE LOSER'S TAKE IS SENT AND REFUSED, NEVER
+-- ABSORBED. Sweep 4 ended with the only Dwemer coin in both packs: the loser's engine had already
+-- taken it when the winner's ContainerUpdate arrived, the -1 removed nothing, the expected store
+-- matched, and the take became the rebase's baseline (never sent). And a barter closed inside a
+-- rebase's expect frames (a purchase right after a reopen's ContainerState) returned from its last
+-- diff with nothing said; the watch was then dropped.
+print('OT3-617 a shop item taken just before a network apply, or closed inside the expect frames, is still sent')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, logged, t = {}, {}, {}, {}, 100
+  local function packItems(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local storeObj = { getAll = function()
+    local out = {}
+    for id, n in pairs(store) do
+      out[#out + 1] = { recordId = id, count = n,
+        remove = function(_, k) store[id] = store[id] - k; if store[id] <= 0 then store[id] = nil end end }
+    end
+    return out
+  end }
+  local cw, theObj = {}, { id = 'arrille' }
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = cw, pendingOps = {}, containerData = {},
+    CONTAINER_POLL = 0.25, EXPECT_FRAMES = 3,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    worldmp = { toLocal = function(x) return x end },
+    world = { createObject = function(id, n) return { moveInto = function() store[id] = (store[id] or 0) + n end } end },
+    lootStore = function() return storeObj end,
+    types = { Actor = { inventory = function() return { getAll = function() return packItems(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n, w) sent[#sent + 1] = { s = op .. ':' .. id .. ':' .. n, w = w } end },
+    resolveBody = function() return theObj end, netKey = tostring, refKeyOfObj = function() return 'c:1:1' end,
+    applyMerchantGold = function() end,
+  }
+  local dfn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  local afn, aerr = excerpt(OB, 'local function applyContainerDelta(obj, itemId, dn)', 'local function sameCounts(a, b)', nil, 'return applyContainerDelta', names)
+  check('diffContainer and applyContainerDelta are where this test expects them', dfn ~= nil and afn ~= nil, tostring(err) .. ' ' .. tostring(aerr))
+  if dfn and afn then
+    names.diffContainer, names.applyContainerDelta = dfn(), afn()
+  end
+  local ufn, uerr = excerpt(OB, 'handlers.MP_ContainerUpdate = function(data)\n', '\nhandlers.MP_ContainerOpResult', 'local handlers = {}',
+    'return handlers.MP_ContainerUpdate', names)
+  check('MP_ContainerUpdate is where this test expects it', ufn ~= nil, tostring(uerr))
+  if dfn and afn and ufn then
+    local diff, upd = names.diffContainer, ufn()
+    local obj = theObj
+    local function poll() t = t + 0.25; names.frameNo = names.frameNo + 1; diff(obj, cw.arrille) end
+    local function sentList() local o = {}; for _, s in ipairs(sent) do o[#o + 1] = s.s end; return table.concat(o, ',') end
+    -- The race: B's window lists the coin (the store and the baseline hold it).
+    store, pack = { misc_dwrv_coin00 = 1, ingred_scrib_jerky_01 = 4 }, { gold_001 = 195 }
+    cw.arrille = { obj = obj, live = true, gold = 800, last = { misc_dwrv_coin00 = 1, ingred_scrib_jerky_01 = 4 }, pack = { gold_001 = 195 } }
+    -- B presses Offer: the coin leaves the merchant and lands in B's pack, before any poll...
+    store.misc_dwrv_coin00 = nil
+    pack = { misc_dwrv_coin00 = 1, gold_001 = 136 }
+    -- ...and the winner's Update arrives.
+    upd({ net = 7, delta = { itemId = 'misc_dwrv_coin00', dn = -1 } })
+    for _ = 1, 12 do poll() end
+    check('the loser\'s take, made before the winner\'s Update landed, is sent (once) for the server to refuse',
+      #sent == 1 and sent[1].s == 'take:misc_dwrv_coin00:1' and sent[1].w == cw.arrille, sentList() .. ' | ' .. table.concat(logged, ' | '))
+    -- A purchase inside a rebase's expect frames, then the window closes (the final diff).
+    sent, logged = {}, {}
+    local w = cw.arrille
+    w.last, w.rebase, w.expect, w.expectFrame = nil, true, { ingred_scrib_jerky_01 = 4 }, names.frameNo + 3
+    w.pack = { gold_001 = 136, misc_dwrv_coin00 = 1 }
+    store.ingred_scrib_jerky_01 = 3
+    pack = { misc_dwrv_coin00 = 1, ingred_scrib_jerky_01 = 1, gold_001 = 131 }
+    diff(obj, w) -- a plain poll inside the expect frames waits
+    check('a poll inside the expect frames still waits', #sent == 0, sentList())
+    diff(obj, w, true) -- the window closed: the last diff
+    check('the barter\'s last diff inside the expect frames sends the take, linked to that barter\'s watch',
+      #sent == 1 and sent[1].s == 'take:ingred_scrib_jerky_01:1' and sent[1].w == w, sentList())
+    -- An apply still landing (its create not in the store yet) is not reported at the close: no pack half.
+    sent = {}
+    w.last, w.rebase, w.expect, w.expectFrame = nil, true, { ingred_scrib_jerky_01 = 3, misc_dwrv_coin00 = 1 }, names.frameNo + 3
+    w.pack = { misc_dwrv_coin00 = 1, ingred_scrib_jerky_01 = 1, gold_001 = 131 }
+    diff(obj, w, true)
+    check('a create still landing at the close is not a take', #sent == 0, sentList())
+  end
+  local o = io.open(OB):read('*a')
+  local sc = o:match('function objects%.sendContainerOp%((.-)\nend') or ''
+  check('sendContainerOp links a take to the watch that diffed it (onBarterClose lets the watch go first)',
+    sc:find('obj, op, itemId, n, watch)', 1, true) == 1 and sc:find('local bw = watch or containerWatch[obj.id]', 1, true) ~= nil)
+  local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
+  check('onBarterClose and the expiry run the FINAL diff',
+    bc:find("diffContainer, watch.obj, watch, true)", 1, true) ~= nil and o:find("'containerWatch.final', diffContainer, obj, watch, true)", 1, true) ~= nil)
+  local cs = o:match('handlers%.MP_ContainerState = function%(data%)(.-)\nend') or ''
+  check('a ContainerState says our unreported moves before it rewrites the store',
+    cs:find("'containerState.flush', diffContainer", 1, true) ~= nil
+      and cs:find('containerState.flush', 1, true) < cs:find('setContainerContents(obj', 1, true))
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

@@ -511,7 +511,15 @@ local function packSnapshot()
     end)
     return counts
 end
-local function diffContainer(obj, watch)
+-- `final`: the watch ends with this diff (the barter window closed, a chest's window expired).
+-- OT3-617: a rebase still inside its expect frames used to return here with nothing reported, and
+-- the watch was then dropped: a purchase made right after the server's ContainerState (a reopen)
+-- or a friend's ContainerUpdate, with the window closed inside EXPECT_FRAMES, was never sent. The
+-- server's stock kept the item and the buyer kept its copy too (s442: the shop's only Dwemer coin
+-- in both packs). A final diff takes the expected store as the baseline at once: a removal applies
+-- at once, and a create still landing shows as a container drop with no pack change, which is
+-- never reported (a take needs the pack's half).
+local function diffContainer(obj, watch, final)
     local pack = packSnapshot()
     local current = snapshotContainer(obj, watch.live)
     if not current then
@@ -534,7 +542,7 @@ local function diffContainer(obj, watch)
                 watch.last = current
                 watch.pack = watch.pack or pack
                 return
-            elseif frameNo < watch.expectFrame then
+            elseif frameNo < watch.expectFrame and not final then
                 return -- still landing; look again next poll
             end
             -- Landed frames ago and the store still differs: the difference is the player's.
@@ -579,7 +587,7 @@ local function diffContainer(obj, watch)
         if a.c < 0 and a.p > 0 then mine = math.min(-a.c, a.p)
         elseif a.c > 0 and a.p < 0 then mine = math.min(a.c, -a.p) end
         if mine > 0 then
-            objects.sendContainerOp(obj, a.c < 0 and 'take' or 'put', recId, mine)
+            objects.sendContainerOp(obj, a.c < 0 and 'take' or 'put', recId, mine, watch) -- OT3-617: its barter's, even once let go
             if a.c < 0 then a.c, a.p = a.c + mine, a.p - mine else a.c, a.p = a.c - mine, a.p + mine end
         end
         if a.c == 0 and a.p == 0 then acc[recId] = nil
@@ -1205,7 +1213,7 @@ function objects.onBarterClose()
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then
             containerWatch[id] = nil -- OT3-278: let go FIRST: a diff that throws must not leave it watched
-            guard.entry('barterClose.diffContainer', diffContainer, watch.obj, watch)
+            guard.entry('barterClose.diffContainer', diffContainer, watch.obj, watch, true) -- OT3-617: final
             -- The purse delta, reported once for the whole trade. A DELTA rather than the new
             -- total: two players trading with one merchant at the same time would each compute
             -- a different absolute from their own view and the later write would erase the
@@ -1766,6 +1774,13 @@ handlers.MP_ContainerState = function(data)
     local obj = resolveBody(data)
     local key = data.net and netKey(data.net) or (obj and refKeyOfObj(obj))
     if key then trackContainerData(key, data.items or {}, data.stateSeq) end
+    -- OT3-617: WHAT WE DID SINCE THE LAST POLL IS SAID BEFORE THE SERVER'S WORD LANDS. A purchase
+    -- between our open's snapshot and this reply (a reopened shop) was otherwise rewritten away:
+    -- the store came back to the server's list (which still holds the item), the expected store
+    -- matched, and the take became the new baseline, never reported. Said first, it is a pending
+    -- op, so withPendingOps leaves it out of the list and the server arbitrates it.
+    local watch = obj and containerWatch[obj.id]
+    if watch then guard.entry('containerState.flush', diffContainer, obj, watch) end
     if obj then setContainerContents(obj, objects.withPendingOps(key, data.items or {})) end
     applyMerchantGold(obj, data.gold)
 end
@@ -1844,7 +1859,15 @@ handlers.MP_ContainerUpdate = function(data)
     end
     -- OT3-278: and nothing to apply. A purse-only update during an open barter reached
     -- applyContainerDelta with no item and threw "table index is nil" on the watch's expect.
-    if obj and type(delta.itemId) == 'string' then applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0) end
+    if obj and type(delta.itemId) == 'string' then
+        -- OT3-617: our own unreported move first (MP_ContainerState). Two players buy the shop's
+        -- only coin: the winner's Update reaches the loser after the loser's engine already took
+        -- it; the -1 removed nothing, the expected store (baseline - 1) matched the store, and the
+        -- loser's take was absorbed into the rebase: never sent, never refused, a second copy.
+        local watch = containerWatch[obj.id]
+        if watch then guard.entry('containerUpdate.flush', diffContainer, obj, watch) end
+        applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0)
+    end
 end
 
 handlers.MP_ContainerOpResult = function(data)
@@ -2610,7 +2633,7 @@ function objects.tick(now)
                 -- OT3-278: and let go FIRST: a final diff that threw left the watch in place, and it
                 -- threw again every frame, cutting the rest of objects.tick short.
                 containerWatch[id] = nil
-                guard.entry('containerWatch.final', diffContainer, obj, watch)
+                guard.entry('containerWatch.final', diffContainer, obj, watch, true) -- OT3-617
             elseif now >= watch.nextPoll then
                 watch.nextPoll = now + CONTAINER_POLL
                 -- A poll that throws is retried on the next poll, three times at most, then dropped.
@@ -2670,7 +2693,7 @@ function objects.tick(now)
     end)
 end
 
-function objects.sendContainerOp(obj, op, itemId, n)
+function objects.sendContainerOp(obj, op, itemId, n, watch)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) then
@@ -2688,7 +2711,10 @@ function objects.sendContainerOp(obj, op, itemId, n)
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
     pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime() }
     -- OT3-278: an op a barter window made settles with that barter's purse delta (settleBarter).
-    local bw = containerWatch[obj.id]
+    -- OT3-617: the watch that diffed it, when given: onBarterClose lets the watch go BEFORE its last
+    -- diff, so a take that diff found was linked to no barter: a lost race ('gone') took the item
+    -- back but the purse kept the whole delta and the loser was never refunded.
+    local bw = watch or containerWatch[obj.id]
     if bw and bw.live and bw.gold ~= nil then
         pendingOps[opCounter].barter = bw
         bw.ops = bw.ops or {}
